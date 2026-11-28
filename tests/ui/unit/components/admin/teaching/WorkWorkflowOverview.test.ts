@@ -364,7 +364,7 @@ it('opens notification preparation without sending and reflects only saved notic
     const put = vi.fn()
     const get = vi.fn(async (url: string) => url.endsWith('/result-notifications/draft') ? { data: { data: {
         work_id: work.id, course_id: work.teaching_course_id, rows: [{ student_id: 12, eligible: true }],
-        student_ids: [12], subject: 'Ergebnisse', body: '', messages: [], deliveries: [], draft_id: null, ready: false,
+        student_ids: [12], subject: 'Ergebnisse', body: '', messages: [], deliveries: [], draft_id: null, preview_hash: 'a'.repeat(64),
     } } } : { data: connection })
     vi.stubGlobal('axios', { get, post, put })
     const privateWork = { ...work, status: {
@@ -391,7 +391,8 @@ it('opens notification preparation without sending and reflects only saved notic
         expect(dialog.text()).not.toMatch(/Alles erledigt|ABGESCHLOSSEN/i)
         const footer = dialog.get('[aria-label="Dialogaktionen"]')
         expect(footer.text()).toContain('Kontext kopieren')
-        expect(footer.text()).toContain('Benachrichtigung vorbereiten')
+        expect(footer.text()).toContain('Benachrichtigung versenden')
+        expect(dialog.text()).not.toMatch(/Klartext anzeigen|Mitteilung im Schülerbereich und bisherige Versandbelege/)
         expect(get).toHaveBeenCalledWith(expect.stringContaining('/result-notifications/draft'), expect.any(Object))
         expect(post).not.toHaveBeenCalled()
         expect(put).not.toHaveBeenCalled()
@@ -402,7 +403,7 @@ it('opens notification preparation without sending and reflects only saved notic
         const prepared = { ...visible.status, dispatch_logs: [log], dispatch_attempts: [attempt] }
         await wrapper.setProps({ work: { ...visible, status: prepared } })
         expect(notice().text()).toContain('E-Mail-Benachrichtigung vorbereitet')
-        expect(dialog.get('[href]').attributes('href')).toContain(`/dispatch/${log.sha256}`)
+        expect(dialog.find(`[href*="/dispatch/${log.sha256}"]`).exists()).toBe(false)
 
         const portal = { ...visible.status, grade_visibility: { visible: true, student_notice: { student_ids: [12] } } }
         await wrapper.setProps({ work: { ...visible, status: portal } })

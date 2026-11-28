@@ -14,6 +14,7 @@ use App\Services\TeachingWorkResultMail;
 use App\Services\TeachingWorkResultNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -92,6 +93,12 @@ function runQueuedResultMail(): void
     }
 }
 
+function resultMailConfirmation(array $preview, ?string $date): array
+{
+    return ['date' => $date, 'student_ids' => $preview['student_ids'], 'subject' => $preview['subject'], 'body' => $preview['body'],
+        'previous_id' => $preview['draft_id'], 'preview_hash' => $preview['preview_hash']];
+}
+
 test('opening is read-only and preparation stores a reproducible personal draft for the authorized slot', function (): void {
     $empty = $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.draft_id', null)
         ->assertJsonPath('data.ready', false)->assertJsonCount(2, 'data.rows')->json('data');
@@ -121,30 +128,101 @@ test('opening is read-only and preparation stores a reproducible personal draft 
     Http::assertNothingSent();
 });
 
-test('an explicit send uses the reviewed Postmark HTML, account and recipient once, across repeated requests and date scopes', function (): void {
+test('an explicit send uses the reviewed signature, Postmark account and recipient once across requests and date scopes', function (
+    string $account, string $sender, string $school, bool $personalSignature,
+): void {
+    $this->teacher->update(['email' => $account, 'first_name' => 'Günther', 'last_name' => 'Kron', 'email_verified_at' => now()]);
+    $this->work->teachingCourse->school->update(['long_name' => $school]);
     $id = (string) Str::uuid();
     $email = $this->students[0]->email;
     Http::fake(['https://api.postmarkapp.com/email' => Http::response(['ErrorCode' => 0, 'MessageID' => $id, 'To' => $email,
         'SubmittedAt' => '2026-11-22T10:15:00Z'])]);
-    $batch = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data');
-    $payload = ['draft_id' => $batch['draft_id'], 'date' => $this->date];
-    $this->postJson($this->url.'/send', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'queued');
-    $this->postJson($this->url.'/send', $payload)->assertOk();
+    $preview = $this->getJson($this->url.'/draft?review=1&date='.$this->date)->assertOk()->assertJsonPath('data.draft_id', null)
+        ->assertJsonPath('data.reply_to', $account)->assertJsonPath('data.sender', $sender)->json('data');
+    $this->assertDatabaseCount(TeachingWorkResultMail::DRAFTS, 0);
+    Queue::assertNothingPushed();
+    $message = $preview['messages'][0];
+    $signature = $personalSignature
+        ? "Freundliche Grüße\nDipl.-Ing. Günther Kron\nProfessor für Informatik\nChristian-Doppler-Gymnasium Salzburg\nAbendgymnasium Salzburg"
+        : "Mit freundlichen Grüßen\nGünther Kron\nAbendgymnasium Salzburg";
+    expect($message['text'])->toEndWith($signature."\n\nAnhänge: keine");
+    $document = new DOMDocument;
+    $document->loadHTML($message['html'], LIBXML_NOERROR | LIBXML_NOWARNING);
+    $xpath = new DOMXPath($document);
+    $signatureNodes = $xpath->query('//*[@data-signature-greeting or @data-signature-name or @data-signature-detail]');
+    expect(collect(iterator_to_array($signatureNodes))->map(fn (DOMNode $node): string => trim($node->textContent))->all())
+        ->toBe(explode("\n", $signature));
+    expect($xpath->query('//*[@data-signature-name]/strong')->length)->toBe(1)
+        ->and($xpath->query('//*[@data-signature-detail]/strong')->length)->toBe(0)
+        ->and($xpath->evaluate('string(//*[@data-email-attachments]/span)'))->toBe('Anhänge')
+        ->and($xpath->evaluate('string(//*[@data-email-attachments])'))->toBe('Anhänge: keine');
+    $payload = resultMailConfirmation($preview, $this->date);
+    $this->postJson($this->url.'/confirm', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'queued')
+        ->assertJsonPath('data.messages', $preview['messages']);
+    $this->postJson($this->url.'/confirm', $payload)->assertOk();
     Queue::assertPushed(SendTeachingWorkResultMail::class, 1);
     Http::assertNothingSent();
     runQueuedResultMail();
     runQueuedResultMail();
-    $this->postJson($this->url.'/send', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'accepted')
+    $this->postJson($this->url.'/confirm', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'accepted')
         ->assertJsonPath('work.result_mail_deliveries.0.origin', 'schooltool_postmark');
     $this->postJson($this->url.'/prepare', resultMailPrepareInput($this, ['date' => null]))->assertConflict();
     Http::assertSentCount(1);
-    $message = $batch['messages'][0];
     Http::assertSent(fn (Request $request): bool => $request['To'] === $message['email'] && $request['Subject'] === $message['subject']
         && $request['HtmlBody'] === $message['html'] && $request['TextBody'] === $message['text']
-        && $request['ReplyTo'] === TeachingWorkAssignmentMessage::SCHOOL_REPLY_TO
-        && $request['From'] === (new Address('school@example.test', 'Schooltool'))->toString()
+        && $request['ReplyTo'] === $account
+        && $request['From'] === (new Address($sender, 'Schooltool'))->toString()
         && $request['MessageStream'] === 'outbound' && ! isset($request['Attachments']));
     $this->assertDatabaseHas(TeachingWorkResultMail::DELIVERIES, ['provider_id' => $id, 'state' => 'accepted']);
+})->with([
+    'CDGym' => ['guenther.kron@cdgym.at', 'school@example.test', 'Christian-Doppler-Gymnasium Salzburg', true],
+    'Abendgymnasium' => ['guenther.kron@bildung.gv.at', 'other@example.test', 'Abendgymnasium Salzburg', true],
+    'another account with the same name and school' => ['other-teacher@example.test', 'other@example.test', 'Abendgymnasium Salzburg', false],
+]);
+
+test('an existing evening-school draft stays unchanged until the corrected preview is confirmed', function (): void {
+    $account = 'guenther.kron@bildung.gv.at';
+    $this->teacher->update(['email' => 'other-teacher@example.test', 'first_name' => 'Günther', 'last_name' => 'Kron', 'email_verified_at' => now()]);
+    $this->work->teachingCourse->school->update(['long_name' => 'Abendgymnasium Salzburg']);
+    $old = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data');
+    $drafts = DB::table(TeachingWorkResultMail::DRAFTS)->where('id', $old['draft_id']);
+    $content = json_decode(Crypt::decryptString($drafts->value('content')), true, flags: JSON_THROW_ON_ERROR);
+    $content['reply_to'] = $account;
+    $oldContent = Crypt::encryptString(json_encode($content, JSON_THROW_ON_ERROR));
+    $drafts->update(['content' => $oldContent]);
+    $this->teacher->update(['email' => $account, 'email_verified_at' => now()]);
+
+    $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.ready', false)
+        ->assertJsonPath('data.draft_id', $old['draft_id'])->assertJsonPath('data.messages', $old['messages']);
+    $this->postJson($this->url.'/send', ['draft_id' => $old['draft_id'], 'date' => $this->date])->assertConflict();
+    $next = $this->getJson($this->url.'/draft?review=1&date='.$this->date)
+        ->assertOk()->assertJsonPath('data.draft_id', $old['draft_id'])->assertJsonPath('data.reply_to', $account)->json('data');
+    expect($next['messages'][0]['text'])->toContain(implode("\n", TeachingWorkAssignmentMessage::SCHOOL_SIGNATURE));
+    expect($drafts->value('content'))->toBe($oldContent);
+    Queue::assertNothingPushed();
+
+    $sent = $this->postJson($this->url.'/confirm', resultMailConfirmation($next, $this->date))->assertOk()
+        ->assertJsonPath('data.messages', $next['messages'])->assertJsonPath('data.deliveries.0.state', 'queued')->json('data');
+    expect($sent['draft_id'])->not->toBe($old['draft_id']);
+    Queue::assertPushed(SendTeachingWorkResultMail::class, 1);
+    Http::assertNothingSent();
+});
+
+test('editing is read-only and a modified or withdrawn preview cannot be confirmed', function (): void {
+    $edited = resultMailPrepareInput($this, ['subject' => 'Geänderter Betreff', 'body' => 'Geänderter Text']);
+    $preview = $this->postJson($this->url.'/preview', $edited)->assertOk()->assertJsonPath('data.draft_id', null)->json('data');
+    expect($preview['messages'][0]['html'])->toContain('Geänderter Text');
+    $this->postJson($this->url.'/preview', [...$edited, 'student_ids' => []])->assertOk()->assertJsonPath('data.preview_hash', null)
+        ->assertJsonCount(0, 'data.messages');
+    $this->postJson($this->url.'/preview', [...$edited, 'student_ids' => [$this->students[1]->id]])->assertConflict();
+    $payload = resultMailConfirmation($preview, $this->date);
+    $this->postJson($this->url.'/confirm', [...$payload, 'body' => 'Nicht geprüfter Text'])->assertConflict();
+    $this->patchJson($this->base.'/grade-visibility', ['visible' => false, 'expected_changed_at' => '2026-11-22T10:00:00Z'])->assertOk();
+    $this->postJson($this->url.'/confirm', $payload)->assertConflict();
+    $this->assertDatabaseCount(TeachingWorkResultMail::DRAFTS, 0);
+    $this->assertDatabaseCount(TeachingWorkResultMail::DELIVERIES, 0);
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
 });
 
 test('retraction prevents a queued delivery and re-release requires a newly prepared draft', function (): void {
@@ -188,11 +266,13 @@ test('unknown provider responses reserve the delivery until an exact receipt can
 
         return Http::response(['Messages' => $messages]);
     }]);
-    $id = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data.draft_id');
+    $preview = $this->getJson($this->url.'/draft?review=1&date='.$this->date)->assertOk()->json('data');
+    $confirmed = resultMailConfirmation($preview, $this->date);
+    $id = $this->postJson($this->url.'/confirm', $confirmed)->assertOk()->json('data.draft_id');
     $payload = ['draft_id' => $id, 'date' => $this->date];
-    $this->postJson($this->url.'/send', $payload)->assertOk();
     runQueuedResultMail();
-    $this->postJson($this->url.'/send', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'uncertain');
+    $this->postJson($this->url.'/confirm', $confirmed)->assertOk()->assertJsonPath('data.deliveries.0.state', 'uncertain');
+    $this->getJson($this->url.'/draft?review=1&date='.$this->date)->assertOk()->assertJsonPath('data.preview_hash', null);
     $this->postJson($this->url.'/prepare', resultMailPrepareInput($this, ['previous_id' => $id]))->assertConflict();
     $receipt = ['MessageID' => (string) Str::uuid(), 'Tag' => $submitted['Tag'], 'Subject' => $submitted['Subject'],
         'To' => [['Email' => 'wrong@example.test']], 'ReceivedAt' => '2026-11-22T10:15:00Z'];

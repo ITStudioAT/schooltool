@@ -22,22 +22,6 @@
         </v-btn>
     </span>
     <WorkResultNotification v-if="resultMailOpen && !studentDistributionOpen" v-model="dialog" :work="work" :date="date" @saved="emit('saved', $event)">
-        <template #history>
-            <details class="mt-4">
-                <summary>Mitteilung im Schülerbereich und bisherige Versandbelege</summary>
-                <p class="mt-2">{{ resultNotificationLabel }}</p>
-                <p v-if="selectedStage?.manuallyCompleted" class="mt-3">Dieser Schritt ist manuell als erledigt markiert. Die Markierung bestätigt keinen Versand.</p>
-                <v-alert v-if="selectedStage?.review" type="warning" variant="tonal" class="mt-3">Versandzeitpunkt und Bewertungsstand weichen ab. Vor einer weiteren Nachricht den bestätigten Stand abgleichen.</v-alert>
-                <WorkGradeVisibility v-if="slots.workflow" mode="notice" :work="work" :disabled="disabled || savingCompletion"
-                    class="mt-4" @saved="emit('saved', $event)" />
-                <div class="mt-3"><WorkDispatchLog :work="work" :purposes="['results']" /></div>
-                <v-alert v-if="completionError" type="error" variant="tonal" class="mt-3">{{ completionError }}</v-alert>
-                <v-btn v-if="selectedStage?.completionField && !selectedStage.blocked" variant="tonal" class="mt-3" :loading="savingCompletion"
-                    :disabled="savingCompletion" @click="saveCompletion(selectedStage.completionField, !selectedStage.manuallyCompleted)">
-                    {{ selectedStage.manuallyCompleted ? 'Markierung aufheben' : 'Als erledigt markieren' }}
-                </v-btn>
-            </details>
-        </template>
         <template #additional-actions><slot name="notification-actions" /></template>
     </WorkResultNotification>
     <v-dialog v-else-if="!studentDistributionOpen" v-model="dialog" max-width="640" scrollable :persistent="savingCompletion">
@@ -336,7 +320,7 @@ const preparationActionLabel = computed(() => modernPrepared.value ? 'Aufgaben b
 const sendBlocked = computed(() => !preparation.value.complete)
 const selectedStage = computed(() => opened.value === 'preparation' ? preparation.value : stages.value.find(stage => stage.key === opened.value))
 const resultMailOpen = computed(() => opened.value === 'notification' && gradesVisible.value && workAutomationEnabled(props.work)
-    && !props.disabled)
+    && Boolean(slots.workflow) && !props.disabled)
 const nextAction = computed(() => props.workflowProgress?.next?.label
     || (modernPrepared.value && !portalEnded.value && !portalRelease.value ? 'E-Mails vorbereiten'
         : workProgressNextAction(progressWork.value) || (preparation.value.complete ? 'E-Mails versenden' : opened.value === 'preparation' ? 'E-Mails vorbereiten' : 'Abgaben einsammeln')))

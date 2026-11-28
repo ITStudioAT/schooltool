@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Support\SchooltoolAssessmentJson;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -21,15 +22,29 @@ class TeachingWorkResultMail
 
     public const DELIVERIES = 'teaching_work_result_mail_deliveries';
 
+    private const SCHOOL_SIGNATURE_ACCOUNTS = [TeachingWorkAssignmentMessage::SCHOOL_REPLY_TO, 'guenther.kron@bildung.gv.at'];
+
     public function __construct(private TeachingWorkResultNotification $notifications, private TeachingSimulationMailpit $mailpit) {}
 
-    public function view(TeachingCourseWork $work, User $actor, ?string $date): array
+    public function view(TeachingCourseWork $work, User $actor, ?string $date, ?array $review = null): array
     {
         $transport = $this->transport($work, $actor);
         $source = $this->source($work, $actor, $date, $transport);
         $draft = $this->drafts($work, $actor, $date, $transport)->first();
-        $current = $draft ? $this->open($draft) : $this->compose($work, $actor, $source, []);
+        $current = $draft ? $this->open($draft) : null;
         $deliveries = $draft ? $this->deliveries($draft->id)->orderBy('student_id')->get() : collect();
+        $previewHash = null;
+        if ($review !== null && ! $this->hasPendingDelivery($deliveries) && ($review !== [] || $source['student_ids'] !== [])) {
+            if ($review === [] && $current) {
+                $selected = array_values(array_intersect($current['student_ids'], $source['student_ids']));
+                $review = ['student_ids' => $selected ?: $source['student_ids'], 'subject' => $current['subject'], 'body' => $current['body']];
+            }
+            $current = $this->compose($work, $actor, $source, $review);
+            if ($current['messages'] !== []) {
+                $previewHash = $this->previewHash($work, $actor, $date, $transport, $draft?->id, $current);
+            }
+        }
+        $current ??= $this->compose($work, $actor, $source, []);
         $states = $deliveries->map(fn (object $delivery): array => [
             'student_id' => $delivery->student_id,
             'state' => $this->stalled($delivery) ? 'uncertain' : $delivery->state,
@@ -42,8 +57,8 @@ class TeachingWorkResultMail
             'draft_id' => $draft?->id, 'prepared_at' => $draft ? $this->date($draft->prepared_at)->toIso8601String() : null,
             'student_ids' => $current['student_ids'], 'subject' => $current['subject'], 'body' => $current['body'],
             'sender' => $current['sender'], 'sender_name' => $current['sender_name'], 'reply_to' => $current['reply_to'],
-            'messages' => $current['messages'], 'deliveries' => $states,
-            'ready' => $draft && $deliveries->isEmpty() && $this->matches($work, $actor, $source, $current),
+            'messages' => $current['messages'], 'deliveries' => $states, 'preview_hash' => $previewHash,
+            'ready' => $review === null && $draft && $deliveries->isEmpty() && $this->matches($work, $actor, $source, $current),
             'can_resume' => $deliveries->contains(fn (object $row): bool => $row->state === 'queued' && $this->date($row->updated_at)->lt(now()->subMinutes(2))),
         ];
     }
@@ -62,13 +77,38 @@ class TeachingWorkResultMail
                 409, 'Bitte zuerst den laufenden Versand abschließen oder seinen Status prüfen.');
             $draft = $this->compose($locked, $actor, $source, $input);
             abort_if($draft['messages'] === [], 422, 'Bitte mindestens eine zulässige Person auswählen.');
-            $values = ['id' => (string) Str::uuid(), 'content' => Crypt::encryptString(json_encode($draft, JSON_THROW_ON_ERROR)), 'prepared_at' => now()];
-            if ($previous) {
-                $query->update($values);
-            } else {
-                $query->insert(['work_id' => $locked->id, 'actor_id' => $actor->id, 'slot' => $date ?? 'all', 'transport' => $transport, ...$values]);
-            }
+            $this->saveDraft($query, $locked, $actor, $date, $transport, $previous, $draft);
         });
+    }
+
+    public function confirm(TeachingCourseWork $work, User $actor, array $input): void
+    {
+        $ids = DB::transaction(function () use ($work, $actor, $input): array {
+            $locked = TeachingCourseWork::query()->lockForUpdate()->findOrFail($work->id);
+            $date = $input['date'] ?? null;
+            $transport = $this->transport($locked, $actor);
+            $this->assertVisible($locked);
+            $query = $this->drafts($locked, $actor, $date, $transport);
+            $previous = $query->first();
+            $saved = $previous ? $this->open($previous) : [];
+            if (($saved['confirmed_preview_hash'] ?? null) === $input['preview_hash']) {
+                return [];
+            }
+            $conflict = 'Die angezeigte Vorschau hat sich geändert. Bitte prüfen Sie die aktuelle Fassung.';
+            abort_unless($previous?->id === ($input['previous_id'] ?? null), 409, $conflict);
+            abort_if($previous && $this->hasPendingDelivery($this->deliveries($previous->id)->get()), 409,
+                'Bitte zuerst den laufenden Versand abschließen oder seinen Status prüfen.');
+
+            $source = $this->source($locked, $actor, $date, $transport);
+            $draft = $this->compose($locked, $actor, $source, $input);
+            $hash = $this->previewHash($locked, $actor, $date, $transport, $previous?->id, $draft);
+            abort_unless($draft['messages'] !== [] && hash_equals($hash, $input['preview_hash']), 409, $conflict);
+            $this->assertTransportReady($transport);
+            $id = $this->saveDraft($query, $locked, $actor, $date, $transport, $previous, [...$draft, 'confirmed_preview_hash' => $hash]);
+
+            return $this->reserve($locked, $transport, $id, $draft);
+        });
+        $this->dispatch($ids);
     }
 
     public function queue(TeachingCourseWork $work, User $actor, ?string $date, string $id): void
@@ -84,23 +124,63 @@ class TeachingWorkResultMail
                 return $pending->filter(fn (object $row): bool => $row->state === 'queued' && $this->date($row->updated_at)->lt(now()->subMinutes(2)))
                     ->pluck('id')->all();
             }
-            if ($transport === 'postmark') {
-                abort_unless(filled(config('services.postmark.token')), 422, 'Der Postmark-Versandzugang ist nicht konfiguriert.');
-            } else {
-                $this->mailpit->assertSafe();
-            }
+            $this->assertTransportReady($transport);
             $prepared = $this->open($draft);
             $source = $this->source($locked, $actor, $date, $transport);
             abort_unless($this->matches($locked, $actor, $source, $prepared), 409, 'Bewertungen, Empfänger oder Nachricht haben sich geändert. Bitte erneut vorbereiten.');
-            $rows = [];
-            foreach ($prepared['bindings'] as $studentId => $binding) {
-                $rows[] = ['id' => (string) Str::uuid(), 'draft_id' => $id, 'work_id' => $locked->id, 'student_id' => $studentId,
-                    'revision' => $binding['record_checksum'], 'transport' => $transport, 'state' => 'queued', 'updated_at' => now()];
-            }
-            DB::table(self::DELIVERIES)->upsert($rows, ['work_id', 'student_id', 'revision', 'transport'], ['id', 'draft_id', 'state', 'updated_at']);
 
-            return array_column($rows, 'id');
+            return $this->reserve($locked, $transport, $id, $prepared);
         });
+        $this->dispatch($ids);
+    }
+
+    private function assertTransportReady(string $transport): void
+    {
+        if ($transport === 'mailpit') {
+            $this->mailpit->assertSafe();
+
+            return;
+        }
+        abort_unless(filled(config('services.postmark.token')), 422, 'Der Postmark-Versandzugang ist nicht konfiguriert.');
+    }
+
+    private function hasPendingDelivery(Collection $deliveries): bool
+    {
+        return $deliveries->contains(fn (object $row): bool => in_array($row->state, ['queued', 'sending', 'uncertain'], true));
+    }
+
+    private function previewHash(TeachingCourseWork $work, User $actor, ?string $date, string $transport, ?string $previous, array $draft): string
+    {
+        return hash_hmac('sha256', SchooltoolAssessmentJson::canonical([$work->id, $actor->id, $date, $transport, $previous, $draft]), (string) config('app.key'));
+    }
+
+    private function saveDraft(Builder $query, TeachingCourseWork $work, User $actor, ?string $date, string $transport, ?object $previous, array $draft): string
+    {
+        $id = (string) Str::uuid();
+        $values = ['id' => $id, 'content' => Crypt::encryptString(json_encode($draft, JSON_THROW_ON_ERROR)), 'prepared_at' => now()];
+        if ($previous) {
+            $query->update($values);
+        } else {
+            $query->insert(['work_id' => $work->id, 'actor_id' => $actor->id, 'slot' => $date ?? 'all', 'transport' => $transport, ...$values]);
+        }
+
+        return $id;
+    }
+
+    private function reserve(TeachingCourseWork $work, string $transport, string $id, array $draft): array
+    {
+        $rows = [];
+        foreach ($draft['bindings'] as $studentId => $binding) {
+            $rows[] = ['id' => (string) Str::uuid(), 'draft_id' => $id, 'work_id' => $work->id, 'student_id' => $studentId,
+                'revision' => $binding['record_checksum'], 'transport' => $transport, 'state' => 'queued', 'updated_at' => now()];
+        }
+        DB::table(self::DELIVERIES)->upsert($rows, ['work_id', 'student_id', 'revision', 'transport'], ['id', 'draft_id', 'state', 'updated_at']);
+
+        return array_column($rows, 'id');
+    }
+
+    private function dispatch(array $ids): void
+    {
         foreach ($ids as $deliveryId) {
             Bus::dispatch(new SendTeachingWorkResultMail($deliveryId));
         }
@@ -243,6 +323,9 @@ class TeachingWorkResultMail
         sort($ids);
         abort_unless(array_diff($ids, $source['student_ids']) === [], 409, 'Die Auswahl enthält offene, nicht mehr zugeordnete oder bereits informierte Personen.');
         $identity = TeachingWorkAssignmentMessage::deliveryIdentity($actor, (string) $work->teachingCourse->school->long_name);
+        if (in_array(strtolower(trim((string) $actor->email)), self::SCHOOL_SIGNATURE_ACCOUNTS, true)) {
+            $identity['signature'] = TeachingWorkAssignmentMessage::SCHOOL_SIGNATURE;
+        }
         $title = trim(preg_replace('/\s+/u', ' ', $work->title));
         $subject = trim($input['subject'] ?? 'Ergebnisse zur Leistungsfeststellung: '.$title);
         abort_if($subject === '' || preg_match('/[\r\n]/', $subject), 422, 'Bitte einen gültigen Betreff eingeben.');

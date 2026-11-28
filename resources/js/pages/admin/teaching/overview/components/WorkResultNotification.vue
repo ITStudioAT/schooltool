@@ -1,9 +1,9 @@
 <template>
-    <v-dialog v-model="opened" scrollable max-width="900" :persistent="busy">
+    <v-dialog v-model="opened" scrollable max-width="900" :persistent="busy || Boolean(confirmation)">
         <v-card>
             <v-card-title class="text-wrap">Schüler:innen informieren · {{ work.title }}</v-card-title>
             <v-card-text>
-                <v-progress-linear v-if="busy" indeterminate class="mb-3" />
+                <v-progress-linear v-if="busy || previewPending" indeterminate class="mb-3" />
                 <v-alert v-if="error" type="error" variant="tonal" class="mb-3" role="alert">{{ error }}</v-alert>
                 <template v-if="result">
                     <v-alert v-if="result.transport === 'mailpit'" type="info" variant="tonal" class="mb-3">
@@ -16,16 +16,16 @@
                     <v-table density="compact" aria-label="Empfänger der Ergebnisbenachrichtigung">
                         <thead><tr><th>Auswahl</th><th>Nachname, Vorname</th><th>Status</th></tr></thead>
                         <tbody><tr v-for="row in sortedPeople(result.rows)" :key="row.student_id">
-                            <td><input v-model="selected" type="checkbox" :value="row.student_id" :disabled="busy || processing || !row.eligible"
-                                :aria-label="`${row.last_name}, ${row.first_name} informieren`" @change="dirty = true" /></td>
+                            <td><input v-model="selected" type="checkbox" :value="row.student_id" :disabled="busy || processing || uncertain || !row.eligible"
+                                :aria-label="`${row.last_name}, ${row.first_name} informieren`" @change="updatePreview" /></td>
                             <td>{{ row.last_name }}, {{ row.first_name }}<div class="text-caption">{{ row.email || 'E-Mail-Adresse fehlt' }}</div></td>
                             <td>{{ deliveryLabels[deliveryFor(row.student_id)] || row.status }}</td>
                         </tr></tbody>
                     </v-table>
-                    <v-text-field v-model="subject" label="Betreff" maxlength="200" :disabled="busy || processing || !hasEligible" class="mt-4" @update:model-value="dirty = true" />
-                    <v-textarea v-model="body" label="Ergänzender Nachrichtentext" maxlength="3000" :disabled="busy || processing || !hasEligible"
+                    <v-text-field v-model="subject" label="Betreff" maxlength="200" :disabled="busy || processing || uncertain || !hasEligible" class="mt-4" @update:model-value="updatePreview" />
+                    <v-textarea v-model="body" label="Ergänzender Nachrichtentext" maxlength="3000" :disabled="busy || processing || uncertain || !hasEligible"
                         hint="Gemeinsamer Text für alle ausgewählten Personen. Bitte keine Noten oder Punkte eintragen."
-                        rows="2" auto-grow @update:model-value="dirty = true" />
+                        rows="2" auto-grow @update:model-value="updatePreview" />
                     <template v-if="!dirty && previewMessage">
                         <v-select v-if="examples.length > 1" v-model="example" :items="examples" label="Persönliche Vorschau" />
                         <section aria-label="Persönliche Nachricht" class="mt-2">
@@ -36,24 +36,37 @@
                                 <dt>Betreff</dt><dd>{{ previewMessage.subject }}</dd>
                             </dl>
                             <iframe :srcdoc="previewMessage.html" sandbox="" title="E-Mail-Vorschau" class="notification-html" />
-                            <details class="mt-2"><summary>Klartext anzeigen</summary><pre class="notification-preview">{{ previewMessage.text }}</pre></details>
                         </section>
                     </template>
                 </template>
-                <slot name="history" />
             </v-card-text>
             <v-card-actions class="d-flex flex-wrap ga-2" aria-label="Dialogaktionen">
                 <slot name="additional-actions" />
                 <v-spacer />
-                <v-btn v-if="hasEligible && !processing && !uncertain" variant="tonal" min-height="44" prepend-icon="mdi-email-edit-outline"
-                    :disabled="busy || !selected.length" @click="prepare">
-                    {{ result?.draft_id ? 'Erneut vorbereiten' : 'Benachrichtigung vorbereiten' }}
-                </v-btn>
-                <v-btn v-if="result?.draft_id && result.ready" color="primary" variant="tonal" min-height="44" prepend-icon="mdi-send-outline"
-                    :disabled="busy || dirty" @click="send">Benachrichtigung versenden</v-btn>
-                <v-btn v-if="result?.can_resume" color="primary" variant="tonal" min-height="44" :disabled="busy" @click="send">Versand fortsetzen</v-btn>
+                <v-btn v-if="hasEligible && !processing && !uncertain" color="primary" variant="tonal" min-height="44" prepend-icon="mdi-send-outline"
+                    :disabled="!canConfirm" @click="openConfirmation">Benachrichtigung versenden</v-btn>
+                <v-btn v-if="result?.can_resume" color="primary" variant="tonal" min-height="44" :disabled="busy" @click="resume">Versand fortsetzen</v-btn>
                 <v-btn v-if="uncertain" variant="tonal" min-height="44" :disabled="busy" @click="checkReceipt">Versandbeleg prüfen</v-btn>
                 <v-btn variant="text" min-height="44" :disabled="busy" @click="opened = false">Schließen</v-btn>
+            </v-card-actions>
+        </v-card>
+    </v-dialog>
+    <v-dialog :model-value="Boolean(confirmation)" persistent scrollable max-width="540" aria-label="Versand bestätigen">
+        <v-card v-if="confirmation">
+            <v-card-title class="text-wrap">Benachrichtigung versenden?</v-card-title>
+            <v-card-text>
+                <p v-if="confirmation.recipients.length === 1">Eine persönliche E-Mail an die folgende Person senden?</p>
+                <p v-else>Je eine persönliche E-Mail an {{ confirmation.recipients.length }} ausgewählte Schüler:innen senden?</p>
+                <ul class="pl-5 mt-3">
+                    <li v-for="recipient in confirmation.recipients" :key="recipient.student_id" class="text-break">
+                        {{ recipient.name }} &lt;{{ recipient.email }}&gt;
+                    </li>
+                </ul>
+            </v-card-text>
+            <v-card-actions>
+                <v-spacer />
+                <v-btn variant="text" min-height="44" @click="confirmation = null">Abbrechen</v-btn>
+                <v-btn color="primary" variant="tonal" min-height="44" @click="confirmSend">Versenden</v-btn>
             </v-card-actions>
         </v-card>
     </v-dialog>
@@ -61,7 +74,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { draft, prepare as prepareNotification, reconcile, send as sendNotification } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkResultNotificationController'
+import { draft, preview, confirm, reconcile, send as sendNotification } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkResultNotificationController'
 import { sortedPeople } from '@/helpers/personNames'
 
 const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' } })
@@ -74,15 +87,20 @@ const selected = ref([])
 const subject = ref('')
 const body = ref('')
 const dirty = ref(false)
+const previewPending = ref(false)
+const confirmation = ref(null)
 const example = ref(null)
 let sequence = 0
 let pollTimer
+let previewTimer
 
 const deliveries = computed(() => result.value?.deliveries || [])
 const deliveryFor = id => deliveries.value.find(row => String(row.student_id) === String(id))?.state
 const processing = computed(() => deliveries.value.some(row => ['queued', 'sending'].includes(row.state)))
 const uncertain = computed(() => deliveries.value.some(row => row.state === 'uncertain'))
 const hasEligible = computed(() => result.value?.rows.some(row => row.eligible))
+const canConfirm = computed(() => opened.value && !busy.value && !dirty.value && !processing.value && !uncertain.value
+    && Boolean(result.value?.preview_hash) && selected.value.length > 0)
 const deliveryLabels = computed(() => ({
     queued: 'Für den Versand vorgemerkt',
     sending: 'Versand läuft',
@@ -98,17 +116,16 @@ const statusText = computed(() => {
         const accepted = deliveries.value.filter(row => row.state === 'accepted').length
         return `${accepted} von ${deliveries.value.length} Nachrichten ${deliveryLabels.value.accepted === 'In Mailpit bestätigt' ? 'in Mailpit bestätigt' : 'von Postmark angenommen'}.`
     }
-    if (result.value?.ready && !dirty.value) return 'Nachricht vorbereitet'
-    if (result.value?.draft_id) return 'Bitte die Nachricht erneut vorbereiten.'
     return ''
 })
 const statusType = computed(() => uncertain.value || deliveries.value.some(row => ['rejected', 'blocked'].includes(row.state)) ? 'warning'
-    : result.value?.ready && !dirty.value || deliveries.value.length && !processing.value ? 'success' : 'info')
+    : deliveries.value.length && !processing.value ? 'success' : 'info')
 const previewMessage = computed(() => result.value?.messages.find(message => message.student_id === example.value) || result.value?.messages[0])
 const examples = computed(() => (result.value?.messages || []).map(message => ({ title: message.name, value: message.student_id })))
 const dateInput = () => props.date ? { date: props.date } : {}
-const loadDraft = () => axios.get(draft.url(props.work.id), { params: dateInput() })
-const draftInput = () => ({ draft_id: result.value.draft_id, ...dateInput() })
+const loadDraft = () => axios.get(draft.url(props.work.id), { params: { ...dateInput(), review: 1 } })
+const draftInput = () => ({ draft_id: result.value.draft_id, ...dateInput(), review: 1 })
+const messageInput = () => ({ ...dateInput(), student_ids: [...selected.value], subject: subject.value, body: body.value })
 const failureText = failure => Object.values(failure.response?.data?.errors || {}).flat().join(' ') || failure.response?.data?.message || failure.message || 'Die Benachrichtigung konnte nicht geladen werden.'
 
 function acceptResponse(response) {
@@ -119,7 +136,6 @@ function acceptResponse(response) {
     const eligibleIds = new Set(data.rows.filter(row => row.eligible).map(row => row.student_id))
     result.value = data
     selected.value = data.student_ids.filter(id => eligibleIds.has(id))
-    if (data.deliveries.length && !selected.value.length) selected.value = [...eligibleIds]
     subject.value = data.subject
     body.value = data.body
     dirty.value = false
@@ -132,33 +148,74 @@ function acceptResponse(response) {
     }
 }
 
-async function request(action, background = false) {
+async function request(action, background = false, refreshOnConflict = false) {
     if (busy.value || !opened.value) return
     clearTimeout(pollTimer)
     if (!background) busy.value = true
     error.value = ''
     const operation = ++sequence
+    let conflict
     try {
         const response = await action()
         if (operation === sequence && opened.value) acceptResponse(response)
     } catch (failure) {
-        if (operation === sequence && opened.value) error.value = failureText(failure)
+        if (operation === sequence && opened.value) {
+            error.value = failureText(failure)
+            if (refreshOnConflict && failure.response?.status === 409) {
+                dirty.value = true
+                conflict = error.value
+            }
+        }
     } finally {
         if (operation === sequence) {
             busy.value = false
-            if (processing.value && !error.value) pollTimer = setTimeout(() => request(loadDraft, true), 3000)
+            if (conflict) {
+                await request(loadDraft)
+                if (opened.value && !error.value) error.value = conflict
+            } else if (processing.value && !error.value) {
+                pollTimer = setTimeout(() => request(loadDraft, true), 3000)
+            }
         }
     }
 }
 
-function prepare() {
-    if (!selected.value.length || processing.value || uncertain.value) return
-    request(() => axios.post(prepareNotification.url(props.work.id), { ...dateInput(), previous_id: result.value.draft_id,
-        student_ids: selected.value, subject: subject.value, body: body.value }))
+function updatePreview() {
+    clearTimeout(previewTimer)
+    const operation = ++sequence
+    dirty.value = true
+    previewPending.value = false
+    error.value = ''
+    if (!subject.value.trim() || !selected.value.length) return
+    previewPending.value = true
+    previewTimer = setTimeout(async () => {
+        try {
+            const response = await axios.post(preview.url(props.work.id), messageInput())
+            if (operation === sequence && opened.value) acceptResponse(response)
+        } catch (failure) {
+            if (operation === sequence && opened.value) error.value = failureText(failure)
+        } finally {
+            if (operation === sequence) previewPending.value = false
+        }
+    }, 350)
 }
 
-function send() {
-    if (!result.value?.can_resume && (!result.value?.ready || dirty.value)) return
+function openConfirmation() {
+    if (!canConfirm.value || confirmation.value) return
+    confirmation.value = {
+        input: { ...messageInput(), previous_id: result.value.draft_id, preview_hash: result.value.preview_hash },
+        recipients: result.value.messages,
+    }
+}
+
+function confirmSend() {
+    if (!confirmation.value || !canConfirm.value) return
+    const { input } = confirmation.value
+    confirmation.value = null
+    request(() => axios.post(confirm.url(props.work.id), input), false, true)
+}
+
+function resume() {
+    if (!result.value?.can_resume) return
     request(() => axios.post(sendNotification.url(props.work.id), draftInput()))
 }
 
@@ -169,7 +226,10 @@ function checkReceipt() {
 function reset() {
     sequence++
     clearTimeout(pollTimer)
+    clearTimeout(previewTimer)
     busy.value = false
+    previewPending.value = false
+    confirmation.value = null
     result.value = null
     example.value = null
 }
@@ -190,7 +250,6 @@ onBeforeUnmount(reset)
 }
 .notification-envelope dt { font-weight: 600; }
 .notification-envelope dd { overflow-wrap: anywhere; }
-.notification-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.6; padding: 16px; }
 .notification-html { display: block; width: 100%; height: 725px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); margin-top: 10px; }
 
 @media (max-width: 480px) {

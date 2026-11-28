@@ -872,6 +872,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         });
         Route::prefix('/admin/teaching/course_works/{course_work}/result-notifications')->name('teaching.work-results.')->group(function (): void {
             Route::get('/draft', [WorkResultNotificationController::class, 'draft'])->name('draft');
+            Route::post('/preview', [WorkResultNotificationController::class, 'preview'])->name('preview');
+            Route::post('/confirm', [WorkResultNotificationController::class, 'confirm'])->middleware('throttle:5,1,result-mail-confirm')->name('confirm');
             Route::post('/prepare', [WorkResultNotificationController::class, 'prepare'])->middleware('throttle:12,1,result-mail-prepare')->name('prepare');
             Route::post('/reconcile', [WorkResultNotificationController::class, 'reconcile'])->middleware('throttle:5,1,result-mail-reconcile')->name('reconcile');
             Route::post('/send', [WorkResultNotificationController::class, 'send'])->middleware('throttle:5,1,result-mail-send')->name('send');
