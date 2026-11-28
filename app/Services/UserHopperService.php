@@ -31,11 +31,7 @@ class UserHopperService
             return collect();
         }
 
-        $accounts = User::query()
-            ->with(['roles', 'selectedSchool:id,long_name,short_name'])
-            ->whereIn('id', $accountIds)
-            ->get()
-            ->filter(fn (User $account) => $this->canUseAsHopperTarget($account))
+        $accounts = $this->availableHopperTargets($accountIds)
             ->keyBy('id');
 
         $resolvedAccountIds = collect($accountIds)
@@ -53,6 +49,35 @@ class UserHopperService
             ->map(fn (int $accountId) => $accounts->get($accountId))
             ->filter()
             ->values();
+    }
+
+    /**
+     * @return Collection<int, User>
+     */
+    public function switchableAccountUsers(User $user): Collection
+    {
+        $accountIds = User::query()->whereKey($user->id)->value('hopper_account_ids');
+
+        return $this->availableHopperTargets($this->normalizeHopperAccountIds($accountIds))
+            ->filter(fn (User $target): bool => $this->isActiveHopperTarget($target) && ! $this->requiresTwoFactor($target))
+            ->values();
+    }
+
+    /**
+     * @param  list<int>  $accountIds
+     * @return Collection<int, User>
+     */
+    private function availableHopperTargets(array $accountIds): Collection
+    {
+        if ($accountIds === []) {
+            return collect();
+        }
+
+        return User::query()
+            ->with(['roles', 'selectedSchool'])
+            ->whereIn('id', $accountIds)
+            ->get()
+            ->filter(fn (User $target): bool => $this->canUseAsHopperTarget($target));
     }
 
     /**
@@ -253,11 +278,11 @@ class UserHopperService
             abort(404, 'Das Hopper-Konto wurde nicht gefunden.');
         }
 
-        if (! $this->canUseAsHopperTarget($targetUser)) {
+        if (! $this->canUseAsHopperTarget($targetUser) || ! $this->isActiveHopperTarget($targetUser)) {
             abort(403, 'Dieses Hopper-Konto ist nicht mehr verfügbar.');
         }
 
-        if ($targetUser->hasEnabledTwoFactorAuthentication()) {
+        if ($this->requiresTwoFactor($targetUser)) {
             abort(423, 'Dieses Konto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte melden Sie sich direkt beim Zielkonto an.');
         }
 
@@ -284,6 +309,16 @@ class UserHopperService
     public function canUseAsHopperTarget(User $user): bool
     {
         return $user->hasAdminShellAccess();
+    }
+
+    private function isActiveHopperTarget(User $target): bool
+    {
+        return (bool) $target->is_active && filled($target->confirmed_at);
+    }
+
+    private function requiresTwoFactor(User $target): bool
+    {
+        return $target->hasEnabledTwoFactorAuthentication() || (bool) $target->is_2fa;
     }
 
     /**

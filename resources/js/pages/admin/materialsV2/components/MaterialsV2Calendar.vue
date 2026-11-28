@@ -88,7 +88,9 @@
                         <span class="materials-v2-calendar-event-time">
                             {{ item.reminder_time || 'Ganztägig' }}
                         </span>
-                        <span class="materials-v2-calendar-event-title">{{ item.title }}</span>
+                        <span class="materials-v2-calendar-event-title">
+                            {{ item.title }}<template v-if="item.source_school_name"> · {{ item.source_school_name }}</template>
+                        </span>
                     </button>
                     <span v-if="!day.items.length" class="materials-v2-calendar-day-empty">Keine Termine</span>
                 </div>

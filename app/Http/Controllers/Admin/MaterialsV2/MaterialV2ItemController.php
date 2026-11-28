@@ -18,6 +18,7 @@ use App\Services\Materials\MaterialAttachmentPreviewService;
 use App\Services\MaterialsV2\MaterialV2CategoryService;
 use App\Services\MaterialsV2\MaterialV2ClusterService;
 use App\Services\MaterialsV2\MaterialV2KeywordService;
+use App\Services\MaterialsV2\MaterialV2ReadScope;
 use App\Services\MaterialsV2\MaterialV2ScoutSearchService;
 use App\Services\MaterialsV2\MaterialV2StorageService;
 use Illuminate\Http\JsonResponse;
@@ -41,16 +42,35 @@ class MaterialV2ItemController extends Controller
     ): JsonResponse {
         /** @var User $user */
         $user = $request->user();
+        $validated = $request->validate(['source_school_id' => ['nullable', 'integer', 'min:1']]);
+        $sourceSchoolId = isset($validated['source_school_id']) ? (int) $validated['source_school_id'] : null;
         $maxUploadSizeKb = (int) ($user->selectedSchool?->schoolTool?->material_max_file_upload_size ?? 0);
-        $categoryDetails = $categoryService->categoryDetails($user);
+        $scope = MaterialV2ReadScope::includingHopperAccounts($user);
+        $filteredScope = $scope->forSchool($sourceSchoolId);
+        $categoryDetails = $categoryService->categoryDetails($user, $filteredScope);
+        $combinedCategoryDetails = [...$categoryDetails['system'], ...$categoryDetails['custom']];
+        $ownCategoryDetails = $scope->includesLinkedAccounts()
+            ? $categoryService->categoryDetails($user)
+            : $categoryDetails;
+        $clusterDetails = $clusterService->clusterDetails($user, $filteredScope);
+        $items = MaterialV2Item::query();
+        $filteredScope->constrain($items);
 
         return response()->json([
             'module' => 'materials_v2',
             'storage_disk' => (string) config('filesystems.default', 'local'),
             'max_file_upload_size_kb' => $maxUploadSizeKb > 0 ? $maxUploadSizeKb : 20480,
-            'categories' => collect($categoryDetails)->pluck('name')->all(),
-            'category_details' => $categoryDetails,
-            'cluster_details' => $clusterService->clusterDetails($user),
+            'categories' => collect($combinedCategoryDetails)->pluck('name')->unique()->values()->all(),
+            'items_count' => $items->count(),
+            'category_details' => $combinedCategoryDetails,
+            'system_category_details' => $categoryDetails['system'],
+            'custom_category_details' => $categoryDetails['custom'],
+            'own_custom_category_details' => $ownCategoryDetails['custom'],
+            'cluster_details' => $clusterDetails,
+            'own_cluster_details' => $scope->includesLinkedAccounts() && $sourceSchoolId !== (int) $user->school_id
+                ? $clusterService->clusterDetails($user, MaterialV2ReadScope::forAccount($user))
+                : $clusterDetails,
+            'source_schools' => $scope->schools(),
             'automatic_tag_extraction' => 'local',
             'ai_keyword_enrichment' => false,
         ]);
@@ -63,6 +83,7 @@ class MaterialV2ItemController extends Controller
         /** @var User $user */
         $user = $request->user();
         $validated = $request->validated();
+        $sourceSchoolId = isset($validated['source_school_id']) ? (int) $validated['source_school_id'] : null;
 
         $items = $searchService->search(
             user: $user,
@@ -74,6 +95,9 @@ class MaterialV2ItemController extends Controller
             reminderFrom: trim((string) ($validated['reminder_from'] ?? '')),
             reminderTo: trim((string) ($validated['reminder_to'] ?? '')),
             reminderOrder: trim((string) ($validated['reminder_order'] ?? '')),
+            readScope: $request->readScope()->forSchool($sourceSchoolId),
+            systemCategory: (string) ($validated['system_category'] ?? ''),
+            customCategory: trim((string) ($validated['custom_category'] ?? '')),
         );
 
         return MaterialV2ItemResource::collection($items);
@@ -88,11 +112,12 @@ class MaterialV2ItemController extends Controller
         /** @var User $user */
         $user = $request->user();
         $validated = $request->validated();
+        $systemCategory = $validated['system_category'] ?? null;
         $files = $request->file('attachments', []);
         $files = is_array($files) ? $files : [$files];
         $categoryResolution = $categoryService->resolve(
             $user,
-            $validated['category'] ?? null,
+            $validated['custom_category'] ?? null,
             (bool) ($validated['force_new_category'] ?? false),
         );
 
@@ -100,15 +125,16 @@ class MaterialV2ItemController extends Controller
             return $this->categoryConflictResponse($categoryResolution);
         }
 
-        $isReminder = $categoryService->isReminderCategory($categoryResolution['category']);
-        $isScreenshot = $categoryService->isScreenshotCategory($categoryResolution['category']);
-        $isLink = $categoryService->isLinkCategory($categoryResolution['category']);
-        $isNote = $categoryService->isNoteCategory($categoryResolution['category']);
+        $isReminder = $categoryService->isReminderCategory($systemCategory);
+        $isScreenshot = $categoryService->isScreenshotCategory($systemCategory);
+        $isLink = $categoryService->usesLinkUrl($systemCategory);
+        $isVideo = $categoryService->isVideoCategory($systemCategory);
+        $isNote = $categoryService->isNoteCategory($systemCategory);
         $skipsProcessing = $isReminder || $isScreenshot || $isLink || $isNote;
         $this->validateReminder($validated, $isReminder);
         $this->validateClusterAssignment(
             $validated['cluster_name'] ?? null,
-            $categoryResolution['category'],
+            $systemCategory,
             $categoryService,
         );
         $clusterResolution = $clusterService->resolve(
@@ -127,10 +153,12 @@ class MaterialV2ItemController extends Controller
             $files,
             $storageService,
             $categoryResolution,
+            $systemCategory,
             $clusterResolution,
             $clusterService,
             $isReminder,
             $isLink,
+            $isVideo,
             $skipsProcessing,
         ): MaterialV2Item {
             $cluster = $clusterService->persist($user, $clusterResolution);
@@ -140,6 +168,7 @@ class MaterialV2ItemController extends Controller
                 'material_v2_cluster_id' => $cluster?->id,
                 'title' => Str::squish($validated['title']),
                 'category' => $categoryResolution['category'],
+                'system_category' => $systemCategory ?? '',
                 'description' => $this->nullableString($validated['description'] ?? null),
                 'reminder_date' => $isReminder ? $validated['reminder_date'] : null,
                 'reminder_time' => $isReminder
@@ -148,6 +177,9 @@ class MaterialV2ItemController extends Controller
                 'link_url' => $isLink
                     ? $this->nullableString($validated['link_url'] ?? null)
                     : null,
+                ...($isVideo && isset($validated['duration_seconds'])
+                    ? ['duration_seconds' => $validated['duration_seconds']]
+                    : []),
                 'user_keywords' => $skipsProcessing
                     ? []
                     : $this->normalizeKeywords($validated['user_keywords'] ?? []),
@@ -174,7 +206,7 @@ class MaterialV2ItemController extends Controller
 
     public function show(Request $request, MaterialV2Item $materialV2Item): MaterialV2ItemResource
     {
-        $this->authorizeItem($request, $materialV2Item);
+        $this->authorizeItemRead($request, $materialV2Item);
 
         return new MaterialV2ItemResource(
             $materialV2Item->load(['attachments', 'automaticTagSuggestions', 'cluster']),
@@ -188,13 +220,13 @@ class MaterialV2ItemController extends Controller
         MaterialV2ClusterService $clusterService,
         MaterialV2KeywordService $keywordService,
     ): MaterialV2ItemResource|JsonResponse {
-        $this->authorizeItem($request, $materialV2Item);
         $validated = $request->validated();
+        $systemCategory = $validated['system_category'] ?? null;
         /** @var User $user */
         $user = $request->user();
         $categoryResolution = $categoryService->resolve(
             $user,
-            $validated['category'] ?? null,
+            $validated['custom_category'] ?? null,
             (bool) ($validated['force_new_category'] ?? false),
         );
 
@@ -202,20 +234,25 @@ class MaterialV2ItemController extends Controller
             return $this->categoryConflictResponse($categoryResolution);
         }
 
-        $isReminder = $categoryService->isReminderCategory($categoryResolution['category']);
-        $isScreenshot = $categoryService->isScreenshotCategory($categoryResolution['category']);
-        $isLink = $categoryService->isLinkCategory($categoryResolution['category']);
-        $isNote = $categoryService->isNoteCategory($categoryResolution['category']);
-        $skipsProcessing = $isReminder || $isScreenshot || $isLink || $isNote;
+        $isReminder = $categoryService->isReminderCategory($systemCategory);
+        $isScreenshot = $categoryService->isScreenshotCategory($systemCategory);
+        $isLink = $categoryService->usesLinkUrl($systemCategory);
+        $isVideo = $categoryService->isVideoCategory($systemCategory);
+        $isNote = $categoryService->isNoteCategory($systemCategory);
+        $skipsProcessing = $isReminder || $isScreenshot || ($isLink && filled($validated['link_url'] ?? null)) || $isNote;
         $this->validateReminder($validated, $isReminder);
+        $this->validateCategoryChange($materialV2Item, $systemCategory, $categoryService);
+        $clusterName = array_key_exists('cluster_name', $validated)
+            ? $validated['cluster_name']
+            : $materialV2Item->cluster()->whereBelongsTo($user)->where('school_id', $user->school_id)->value('name');
         $this->validateClusterAssignment(
-            $validated['cluster_name'] ?? null,
-            $categoryResolution['category'],
+            $clusterName,
+            $systemCategory,
             $categoryService,
         );
         $clusterResolution = $clusterService->resolve(
             $user,
-            $validated['cluster_name'] ?? null,
+            $clusterName,
             (bool) ($validated['force_new_cluster'] ?? false),
         );
 
@@ -225,10 +262,11 @@ class MaterialV2ItemController extends Controller
 
         $previousTitle = $materialV2Item->title;
         $previousDescription = $materialV2Item->description;
-        $wasReminder = $categoryService->isReminderCategory($materialV2Item->category);
-        $wasScreenshot = $categoryService->isScreenshotCategory($materialV2Item->category);
-        $wasLink = $categoryService->isLinkCategory($materialV2Item->category);
-        $wasNote = $categoryService->isNoteCategory($materialV2Item->category);
+        $previousSystemCategory = $categoryService->systemCategory($materialV2Item);
+        $wasReminder = $categoryService->isReminderCategory($previousSystemCategory);
+        $wasScreenshot = $categoryService->isScreenshotCategory($previousSystemCategory);
+        $wasLink = $categoryService->usesLinkUrl($previousSystemCategory) && filled($materialV2Item->link_url);
+        $wasNote = $categoryService->isNoteCategory($previousSystemCategory);
         $previouslySkippedProcessing = $wasReminder || $wasScreenshot || $wasLink || $wasNote;
 
         DB::transaction(function () use (
@@ -238,9 +276,10 @@ class MaterialV2ItemController extends Controller
             $materialV2Item,
             $validated,
             $categoryResolution,
+            $systemCategory,
             $isReminder,
             $isLink,
-            $skipsProcessing,
+            $isVideo,
         ): void {
             $cluster = $clusterService->persist($user, $clusterResolution);
 
@@ -248,17 +287,23 @@ class MaterialV2ItemController extends Controller
                 'material_v2_cluster_id' => $cluster?->id,
                 'title' => Str::squish($validated['title']),
                 'category' => $categoryResolution['category'],
-                'description' => $this->nullableString($validated['description'] ?? null),
-                'reminder_date' => $isReminder ? $validated['reminder_date'] : null,
+                'system_category' => $systemCategory ?? '',
+                'description' => ($validated['description'] ?? null) === $materialV2Item->description
+                    ? $materialV2Item->description
+                    : $this->nullableString($validated['description'] ?? null),
+                'reminder_date' => $isReminder ? $validated['reminder_date'] : $materialV2Item->reminder_date,
                 'reminder_time' => $isReminder
                     ? $this->nullableString($validated['reminder_time'] ?? null)
-                    : null,
+                    : $materialV2Item->reminder_time,
                 'link_url' => $isLink
                     ? $this->nullableString($validated['link_url'] ?? null)
-                    : null,
-                'user_keywords' => $skipsProcessing
-                    ? []
-                    : $this->normalizeKeywords($validated['user_keywords'] ?? []),
+                    : $materialV2Item->link_url,
+                ...($isVideo && array_key_exists('duration_seconds', $validated)
+                    ? ['duration_seconds' => $validated['duration_seconds']]
+                    : []),
+                'user_keywords' => array_key_exists('user_keywords', $validated)
+                    ? $this->normalizeKeywords($validated['user_keywords'] ?? [])
+                    : $materialV2Item->user_keywords,
             ]);
         });
 
@@ -268,23 +313,21 @@ class MaterialV2ItemController extends Controller
             || $previouslySkippedProcessing
         );
 
+        $materialV2Item->search_text = $keywordService->rebuildSearchText($materialV2Item);
+        $materialV2Item->save();
+
         if ($requiresTagExtraction) {
             $materialV2Item->update([
                 'processing_status' => MaterialV2Item::STATUS_PENDING,
                 'processing_error' => null,
             ]);
             $this->dispatchProcessing($materialV2Item);
-        } elseif ($skipsProcessing) {
+        } elseif ($skipsProcessing && ! $previouslySkippedProcessing) {
             $materialV2Item->update([
                 'processing_status' => MaterialV2Item::STATUS_READY,
                 'processing_error' => null,
                 'processed_at' => now(),
             ]);
-            $materialV2Item->search_text = $keywordService->rebuildSearchText($materialV2Item);
-            $materialV2Item->save();
-        } else {
-            $materialV2Item->search_text = $keywordService->rebuildSearchText($materialV2Item);
-            $materialV2Item->save();
         }
 
         return new MaterialV2ItemResource(
@@ -426,7 +469,7 @@ class MaterialV2ItemController extends Controller
         MaterialV2Attachment $materialV2Attachment,
         MaterialAttachmentPreviewService $previewService,
     ): Response {
-        $this->authorizeAttachment($request, $materialV2Attachment);
+        $this->authorizeItemRead($request, $this->attachmentItem($materialV2Attachment));
 
         return $previewService->preview(
             $materialV2Attachment,
@@ -437,7 +480,7 @@ class MaterialV2ItemController extends Controller
 
     public function downloadAttachment(Request $request, MaterialV2Attachment $materialV2Attachment): StreamedResponse
     {
-        $this->authorizeAttachment($request, $materialV2Attachment);
+        $this->authorizeItemRead($request, $this->attachmentItem($materialV2Attachment));
 
         return $this->attachmentResponse($materialV2Attachment, 'attachment');
     }
@@ -519,10 +562,24 @@ class MaterialV2ItemController extends Controller
 
     private function authorizeAttachment(Request $request, MaterialV2Attachment $attachment): void
     {
+        $this->authorizeItem($request, $this->attachmentItem($attachment));
+    }
+
+    private function authorizeItemRead(Request $request, MaterialV2Item $item): void
+    {
+        abort_unless(
+            MaterialV2ReadScope::includingHopperAccounts($request->user())->allows($item),
+            403,
+            'Sie haben keine Berechtigung für dieses Material.',
+        );
+    }
+
+    private function attachmentItem(MaterialV2Attachment $attachment): MaterialV2Item
+    {
         $attachment->loadMissing('item');
         abort_unless($attachment->item !== null, 404);
 
-        $this->authorizeItem($request, $attachment->item);
+        return $attachment->item;
     }
 
     /**
@@ -589,8 +646,34 @@ class MaterialV2ItemController extends Controller
         }
 
         throw ValidationException::withMessages([
-            'cluster_name' => 'Cluster können nur Termine, Screenshots, Links und Notizen enthalten.',
+            'cluster_name' => 'Cluster können Termine, Screenshots, Links, Videos, Dateien und Notizen enthalten.',
         ]);
+    }
+
+    private function validateCategoryChange(
+        MaterialV2Item $item,
+        ?string $category,
+        MaterialV2CategoryService $categories,
+    ): void {
+        if ($category === $categories->systemCategory($item)) {
+            return;
+        }
+
+        $message = match (true) {
+            filled($item->link_url) && ! $categories->usesLinkUrl($category) => 'Ein Material mit URL kann nur zu Links oder Videos verschoben werden.',
+            filled($item->reminder_date) && ! $categories->isReminderCategory($category) => 'Ein Material mit Termindatum muss in der Kategorie Termine bleiben.',
+            $categories->isNoteCategory($category) && $item->attachments()->exists() => 'Notizen können keine Anlagen enthalten.',
+            $categories->isFileCategory($category) && ! $item->attachments()->exists() => 'Für die Kategorie Dateien ist mindestens eine Anlage erforderlich.',
+            $categories->isScreenshotCategory($category) && (
+                $item->attachments()->count() !== 1
+                || ! $item->attachments()->whereIn('mime_type', ['image/gif', 'image/jpeg', 'image/png', 'image/webp'])->exists()
+            ) => 'Für die Kategorie Screenshots ist genau eine Bildanlage erforderlich.',
+            default => null,
+        };
+
+        if ($message !== null) {
+            throw ValidationException::withMessages(['category' => $message, 'system_category' => $message]);
+        }
     }
 
     /**

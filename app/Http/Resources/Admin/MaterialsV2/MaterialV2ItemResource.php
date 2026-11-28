@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Admin\MaterialsV2;
 
+use App\Services\MaterialsV2\MaterialV2CategoryService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -14,15 +15,24 @@ class MaterialV2ItemResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $categories = app(MaterialV2CategoryService::class);
+        $systemCategory = $categories->systemCategory($this->resource);
+        $customCategory = $categories->customCategory($this->resource);
+
         return [
             'id' => (int) $this->id,
             'title' => $this->title,
-            'category' => $this->category,
+            'category' => $systemCategory ?? $customCategory,
+            'system_category' => $systemCategory,
+            'custom_category' => $customCategory,
+            'school_id' => (int) $this->school_id,
+            'can_edit' => (int) $this->user_id === (int) $request->user()?->id
+                && (int) $this->school_id === (int) $request->user()?->school_id,
             'cluster' => $this->whenLoaded(
                 'cluster',
                 fn (): ?array => $this->cluster === null
-                    || (int) $this->cluster->user_id !== (int) $request->user()?->id
-                    || (int) $this->cluster->school_id !== (int) $request->user()?->school_id
+                    || (int) $this->cluster->user_id !== (int) $this->user_id
+                    || (int) $this->cluster->school_id !== (int) $this->school_id
                     ? null
                     : [
                         'id' => (int) $this->cluster->id,
@@ -35,6 +45,7 @@ class MaterialV2ItemResource extends JsonResource
                 ? mb_substr((string) $this->reminder_time, 0, 5)
                 : null,
             'link_url' => $this->link_url,
+            'duration_seconds' => $this->duration_seconds,
             'user_keywords' => $this->user_keywords ?? [],
             'generated_keywords' => $this->generated_keywords ?? [],
             'automatic_tag_suggestions' => $this->when(

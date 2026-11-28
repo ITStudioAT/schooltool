@@ -3,11 +3,20 @@
 namespace App\Http\Requests\Admin\MaterialsV2;
 
 use App\Models\MaterialV2Cluster;
+use App\Services\MaterialsV2\MaterialV2CategoryService;
+use App\Services\MaterialsV2\MaterialV2ReadScope;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class MaterialV2IndexRequest extends FormRequest
 {
+    private ?MaterialV2ReadScope $readScope = null;
+
+    public function readScope(): MaterialV2ReadScope
+    {
+        return $this->readScope ??= MaterialV2ReadScope::includingHopperAccounts($this->user());
+    }
+
     public function authorize(): bool
     {
         return $this->user() !== null;
@@ -15,18 +24,17 @@ class MaterialV2IndexRequest extends FormRequest
 
     public function rules(): array
     {
-        $user = $this->user();
-
         return [
             'search' => ['nullable', 'string', 'max:255'],
             'category' => ['nullable', 'string', 'max:255'],
+            'system_category' => ['nullable', 'string', Rule::in(MaterialV2CategoryService::DEFAULT_CATEGORIES)],
+            'custom_category' => ['nullable', 'string', 'max:255'],
+            'source_school_id' => ['nullable', 'integer', 'min:1'],
             'cluster_id' => [
                 'nullable',
                 'integer',
                 Rule::exists(MaterialV2Cluster::class, 'id')->where(
-                    fn ($query) => $query
-                        ->where('school_id', $user?->school_id)
-                        ->where('user_id', $user?->id),
+                    fn ($query) => $this->readScope()->constrain($query),
                 ),
             ],
             'reminder_from' => ['nullable', 'date_format:Y-m-d'],

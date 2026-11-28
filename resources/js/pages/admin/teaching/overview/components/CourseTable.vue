@@ -81,7 +81,6 @@
                 <div
                     ref="courseTableScroll"
                     class="course-table-scroll"
-                    :class="{ 'course-table-scroll--dragging': courseTableDrag?.active }"
                     @pointerdown.capture="startCourseTableDrag"
                     @pointermove="moveCourseTableDrag"
                     @pointerup="finishCourseTableDrag"
@@ -6916,31 +6915,35 @@ export default {
                 return
             }
 
+            const scrollContainer = event.currentTarget
             const distanceX = event.clientX - drag.lastX
-            if (!drag.active) {
+            const startingDrag = !drag.active
+            if (startingDrag) {
                 const horizontal = Math.abs(distanceX)
                 const vertical = Math.abs(event.clientY - drag.startY)
-                const threshold = 6
-                if (vertical >= threshold && vertical >= horizontal) {
+                if (vertical >= 6 && vertical >= horizontal) {
                     this.finishCourseTableDrag(event)
                     return
                 }
-                if (horizontal < threshold) return
+                if (horizontal < 2 || horizontal <= vertical) return
 
-                event.currentTarget.setPointerCapture(event.pointerId)
+                scrollContainer.setPointerCapture(event.pointerId)
                 drag.active = true
                 this.courseTableDragClickPending = true
             }
 
             event.preventDefault()
-            const scrollContainer = event.currentTarget
             const maximumScrollLeft = scrollContainer.scrollWidth - scrollContainer.clientWidth
             drag.scrollLeft = Math.min(Math.max(0, maximumScrollLeft), Math.max(0, drag.scrollLeft - distanceX))
             scrollContainer.scrollLeft = drag.scrollLeft
             drag.lastX = event.clientX
+
+            // The cursor feedback needs no Vue update of the table on the first move.
+            if (startingDrag) scrollContainer.classList.add('course-table-scroll--dragging')
         },
         finishCourseTableDrag(event) {
             if (this.courseTableDrag?.pointerId === event.pointerId) {
+                if (this.courseTableDrag.active) event.currentTarget.classList.remove('course-table-scroll--dragging')
                 this.courseTableDrag = null
             }
         },

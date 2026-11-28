@@ -2,6 +2,7 @@ export const allCategoriesValue = '__all_categories__'
 export const reminderCategoryName = 'Termine'
 export const screenshotCategoryName = 'Screenshots'
 export const linkCategoryName = 'Links'
+export const videoCategoryName = 'Videos'
 export const fileCategoryName = 'Dateien'
 export const noteCategoryName = 'Notizen'
 
@@ -109,6 +110,14 @@ export function isLinkCategory(category) {
     return normalizedCategory(category) === linkCategoryName.toLocaleLowerCase('de-AT')
 }
 
+export function isVideoCategory(category) {
+    return normalizedCategory(category) === videoCategoryName.toLocaleLowerCase('de-AT')
+}
+
+export function usesLinkUrl(category) {
+    return isLinkCategory(category) || isVideoCategory(category)
+}
+
 export function isFileCategory(category) {
     return normalizedCategory(category) === fileCategoryName.toLocaleLowerCase('de-AT')
 }
@@ -120,7 +129,7 @@ export function isNoteCategory(category) {
 export function isDefaultCategory(category) {
     return isReminderCategory(category)
         || isScreenshotCategory(category)
-        || isLinkCategory(category)
+        || usesLinkUrl(category)
         || isFileCategory(category)
         || isNoteCategory(category)
 }
@@ -130,6 +139,10 @@ export function supportsDocumentProcessing(category) {
 }
 
 export function categoryIcon(category) {
+    if (isVideoCategory(category)) {
+        return 'mdi-video-outline'
+    }
+
     if (isReminderCategory(category)) {
         return 'mdi-calendar-clock-outline'
     }
@@ -150,6 +163,10 @@ export function categoryIcon(category) {
 }
 
 export function createActionIcon(category) {
+    if (isVideoCategory(category)) {
+        return 'mdi-video-plus-outline'
+    }
+
     if (isReminderCategory(category)) {
         return 'mdi-calendar-plus'
     }
@@ -170,6 +187,10 @@ export function createActionIcon(category) {
 }
 
 export function createActionLabel(category, fallback) {
+    if (isVideoCategory(category)) {
+        return 'Video hinzufügen'
+    }
+
     if (isReminderCategory(category)) {
         return 'Termin hinzufügen'
     }
@@ -229,6 +250,31 @@ export function formatFileSize(bytes) {
     if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
 
     return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export function parseVideoDuration(value) {
+    const duration = String(value || '').trim()
+    if (!/^(?:[0-5]?\d|\d{1,6}:[0-5]\d):[0-5]\d$/u.test(duration)) {
+        return null
+    }
+
+    const seconds = duration.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+
+    return seconds > 0 && seconds <= 2147483647 ? seconds : null
+}
+
+export function formatVideoDuration(seconds) {
+    if (!Number.isInteger(seconds) || seconds <= 0) {
+        return ''
+    }
+
+    const hours = Math.floor(seconds / 3600)
+    const minutes = Math.floor((seconds % 3600) / 60)
+    const remainingSeconds = String(seconds % 60).padStart(2, '0')
+
+    return hours > 0
+        ? `${hours}:${String(minutes).padStart(2, '0')}:${remainingSeconds}`
+        : `${minutes}:${remainingSeconds}`
 }
 
 export function formatDateTime(value) {

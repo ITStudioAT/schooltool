@@ -10,6 +10,8 @@ use Illuminate\Support\Str;
 
 class MaterialV2SearchService
 {
+    public function __construct(private MaterialV2CategoryService $categories) {}
+
     private const MAX_FUZZY_CANDIDATES = 500;
 
     public function search(
@@ -22,16 +24,17 @@ class MaterialV2SearchService
         string $reminderFrom = '',
         string $reminderTo = '',
         string $reminderOrder = '',
+        ?MaterialV2ReadScope $readScope = null,
+        string $systemCategory = '',
+        string $customCategory = '',
     ): LengthAwarePaginator {
-        $query = MaterialV2Item::query()
-            ->whereBelongsTo($user)
-            ->where('school_id', $user->school_id)
-            ->with(['attachments', 'automaticTagSuggestions', 'cluster']);
+        $query = MaterialV2Item::query()->with(['attachments', 'automaticTagSuggestions', 'cluster']);
+        ($readScope ?? MaterialV2ReadScope::forAccount($user))->constrain($query);
 
         $normalizedCategory = Str::squish($category);
-        if ($normalizedCategory !== '') {
-            $query->where('category', $normalizedCategory);
-        }
+        $this->categories->filterItems($query, $normalizedCategory, $systemCategory, $customCategory);
+        $reminderCategory = ($systemCategory ?: $this->categories->systemCategoryFromName($normalizedCategory))
+            === MaterialV2CategoryService::REMINDER_CATEGORY;
 
         if ($clusterId > 0) {
             $query->where('material_v2_cluster_id', $clusterId);
@@ -48,7 +51,7 @@ class MaterialV2SearchService
         $normalizedSearch = $this->normalize($search);
         if ($normalizedSearch === '') {
             if (
-                $normalizedCategory === MaterialV2CategoryService::REMINDER_CATEGORY
+                $reminderCategory
                 && in_array($reminderOrder, ['asc', 'desc'], true)
             ) {
                 return $query
@@ -58,7 +61,7 @@ class MaterialV2SearchService
                     ->paginate($perPage, page: $page);
             }
 
-            if ($normalizedCategory === MaterialV2CategoryService::REMINDER_CATEGORY) {
+            if ($reminderCategory) {
                 return $query
                     ->orderByRaw('CASE WHEN reminder_date >= ? THEN 0 ELSE 1 END', [now()->toDateString()])
                     ->orderByRaw(
@@ -125,7 +128,7 @@ class MaterialV2SearchService
     private function score(MaterialV2Item $item, string $normalizedSearch, Collection $queryTokens): array
     {
         $title = $this->normalize($item->title);
-        $category = $this->normalize((string) $item->category);
+        $category = $this->normalize($this->categories->systemCategory($item).' '.$this->categories->customCategory($item));
         $description = $this->normalize((string) $item->description);
         $linkUrl = $this->normalize((string) $item->link_url);
         $keywords = $this->normalize(collect([

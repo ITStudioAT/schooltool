@@ -871,9 +871,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             Route::post('/action', [WorkAssignmentMailController::class, 'act'])->middleware('throttle:30,1')->name('act');
         });
         Route::prefix('/admin/teaching/course_works/{course_work}/result-notifications')->name('teaching.work-results.')->group(function (): void {
-            Route::post('/preview', [WorkResultNotificationController::class, 'preview'])->name('preview');
-            Route::post('/send', [WorkResultNotificationController::class, 'send'])->middleware('throttle:5,1')->name('send');
-            Route::post('/office-order', [WorkResultNotificationController::class, 'officeOrder'])->name('office-order');
+            Route::get('/draft', [WorkResultNotificationController::class, 'draft'])->name('draft');
+            Route::post('/prepare', [WorkResultNotificationController::class, 'prepare'])->middleware('throttle:12,1,result-mail-prepare')->name('prepare');
+            Route::post('/reconcile', [WorkResultNotificationController::class, 'reconcile'])->middleware('throttle:5,1,result-mail-reconcile')->name('reconcile');
+            Route::post('/send', [WorkResultNotificationController::class, 'send'])->middleware('throttle:5,1,result-mail-send')->name('send');
         });
         Route::prefix('/admin/teaching/course_works/{course_work}/dropbox')->name('teaching.work-dropbox.')->group(function (): void {
             Route::get('/', [WorkDropboxController::class, 'show'])->name('show');

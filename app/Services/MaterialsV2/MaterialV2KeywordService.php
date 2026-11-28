@@ -203,6 +203,8 @@ class MaterialV2KeywordService
                 $item->title,
                 $item->description,
                 $item->link_url,
+                $item->category,
+                $item->system_category,
                 ...($item->user_keywords ?? []),
                 ...($item->generated_keywords ?? []),
                 ...$item->attachments->pluck('original_name')->all(),

@@ -362,7 +362,11 @@ it('keeps an older paused release reachable and identifies a local mail receipt'
 it('opens notification preparation without sending and reflects only saved notice evidence while grades are visible', async () => {
     const post = vi.fn()
     const put = vi.fn()
-    vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: connection }), post, put })
+    const get = vi.fn(async (url: string) => url.endsWith('/result-notifications/draft') ? { data: { data: {
+        work_id: work.id, course_id: work.teaching_course_id, rows: [{ student_id: 12, eligible: true }],
+        student_ids: [12], subject: 'Ergebnisse', body: '', messages: [], deliveries: [], draft_id: null, ready: false,
+    } } } : { data: connection })
+    vi.stubGlobal('axios', { get, post, put })
     const privateWork = { ...work, status: {
         grade_visibility: { visible: false }, submission_collection_completed: true, evaluation_completed: true,
         publication_completed: true, notification_completed: true,
@@ -381,12 +385,14 @@ it('opens notification preparation without sending and reflects only saved notic
         expect(notice().findAll('button').map(button => button.text())).toEqual(['Schüler:innen informieren'])
         expect(wrapper.text()).not.toContain('Verständigung und Versandbelege')
         await notice().get('button').trigger('click')
+        await flushPromises()
         const dialog = wrapper.get('[role="dialog"]')
         expect(dialog.text()).toContain('Schüler:innen informieren')
         expect(dialog.text()).not.toMatch(/Alles erledigt|ABGESCHLOSSEN/i)
         const footer = dialog.get('[aria-label="Dialogaktionen"]')
         expect(footer.text()).toContain('Kontext kopieren')
         expect(footer.text()).toContain('Benachrichtigung vorbereiten')
+        expect(get).toHaveBeenCalledWith(expect.stringContaining('/result-notifications/draft'), expect.any(Object))
         expect(post).not.toHaveBeenCalled()
         expect(put).not.toHaveBeenCalled()
 

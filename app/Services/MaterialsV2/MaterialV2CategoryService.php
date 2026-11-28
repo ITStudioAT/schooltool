@@ -5,8 +5,10 @@ namespace App\Services\MaterialsV2;
 use App\Models\MaterialV2Category;
 use App\Models\MaterialV2Item;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class MaterialV2CategoryService
 {
@@ -16,26 +18,128 @@ class MaterialV2CategoryService
 
     public const LINK_CATEGORY = 'Links';
 
+    public const VIDEO_CATEGORY = 'Videos';
+
     public const FILE_CATEGORY = 'Dateien';
 
     public const NOTE_CATEGORY = 'Notizen';
 
-    private const DEFAULT_CATEGORIES = [
+    public const DEFAULT_CATEGORIES = [
         self::REMINDER_CATEGORY,
         self::SCREENSHOT_CATEGORY,
         self::LINK_CATEGORY,
+        self::VIDEO_CATEGORY,
         self::FILE_CATEGORY,
         self::NOTE_CATEGORY,
     ];
 
     /**
+     * @param  array<string,mixed>  $input
+     * @return array{system_category:mixed,custom_category:mixed}
+     */
+    public function classificationInput(array $input, ?MaterialV2Item $item = null): array
+    {
+        if (! array_key_exists('system_category', $input) && ! array_key_exists('custom_category', $input)
+            && array_key_exists('category', $input)) {
+            $legacyCategory = is_string($input['category']) ? $input['category'] : null;
+            $systemCategory = $this->legacySystemCategory($legacyCategory);
+            if ($systemCategory !== null) {
+                $input['system_category'] = $systemCategory;
+            } else {
+                $input['system_category'] = null;
+                $input['custom_category'] = $legacyCategory;
+            }
+        }
+
+        return array_intersect_key($input, array_flip(['system_category', 'custom_category'])) + [
+            'system_category' => $item ? $this->systemCategory($item) : null,
+            'custom_category' => $item ? $this->customCategory($item) : null,
+        ];
+    }
+
+    public function systemCategory(MaterialV2Item $item): ?string
+    {
+        // Only a SQL NULL represents a legacy row. An empty string records an explicit unassigned choice.
+        if ($item->system_category !== null) {
+            return $item->system_category ?: null;
+        }
+
+        return $this->legacySystemCategory($item->category) ?? match (true) {
+            $item->reminder_date !== null && $item->link_url === null && $item->duration_seconds === null => self::REMINDER_CATEGORY,
+            $item->duration_seconds > 0 && $item->reminder_date === null => self::VIDEO_CATEGORY,
+            default => null,
+        };
+    }
+
+    public function customCategory(MaterialV2Item $item): ?string
+    {
+        return $this->legacySystemCategory($item->category) === null ? $item->category : null;
+    }
+
+    private function legacySystemCategory(?string $name): ?string
+    {
+        $category = $this->systemCategoryFromName($name);
+
+        return $category === self::VIDEO_CATEGORY ? null : $category;
+    }
+
+    public function systemCategoryFromName(?string $name): ?string
+    {
+        $normalized = Str::lower(trim((string) $name));
+
+        foreach (self::DEFAULT_CATEGORIES as $category) {
+            if ($normalized === Str::lower($category)) {
+                return $category;
+            }
+        }
+
+        return null;
+    }
+
+    public function filterItems(Builder $query, string $legacyCategory, string $systemCategory, string $customCategory): void
+    {
+        $legacySystemCategory = $this->legacySystemCategory($legacyCategory);
+        $systemCategory = $systemCategory ?: ($legacySystemCategory ?? '');
+        $customCategory = $customCategory ?: ($legacySystemCategory === null ? $legacyCategory : '');
+
+        if ($systemCategory !== '') {
+            $query->whereRaw($this->systemCategoryExpression().' = ?', [$systemCategory]);
+        }
+
+        if ($customCategory !== '') {
+            $query->where('category', $customCategory)
+                ->whereNotIn(DB::raw('LOWER(TRIM(category))'), array_map(Str::lower(...), $this->legacySystemCategories()));
+        }
+    }
+
+    private function systemCategoryExpression(): string
+    {
+        $legacyCases = collect($this->legacySystemCategories())
+            ->map(fn (string $name): string => "WHEN LOWER(TRIM(category)) = '".Str::lower($name)."' THEN '{$name}'")
+            ->implode(' ');
+
+        return "NULLIF(COALESCE(system_category, CASE {$legacyCases}
+            WHEN reminder_date IS NOT NULL AND link_url IS NULL AND duration_seconds IS NULL THEN 'Termine'
+            WHEN duration_seconds > 0 AND reminder_date IS NULL THEN 'Videos' ELSE NULL END), '')";
+    }
+
+    /** @return list<string> */
+    private function legacySystemCategories(): array
+    {
+        return array_values(array_diff(self::DEFAULT_CATEGORIES, [self::VIDEO_CATEGORY]));
+    }
+
+    /**
      * @return array<int, string>
      */
-    public function categories(User $user): array
+    private function customCategories(User $user, ?MaterialV2ReadScope $readScope = null): array
     {
-        $itemCategories = MaterialV2Item::query()
-            ->whereBelongsTo($user)
-            ->where('school_id', $user->school_id)
+        $scope = $readScope ?? MaterialV2ReadScope::forAccount($user);
+        $items = MaterialV2Item::query();
+        $saved = MaterialV2Category::query();
+        $scope->constrain($items);
+        $scope->constrain($saved);
+        $itemCategories = $items
             ->whereNotNull('category')
             ->where('category', '!=', '')
             ->distinct()
@@ -43,65 +147,57 @@ class MaterialV2CategoryService
             ->limit(500)
             ->pluck('category');
 
-        $savedCategories = MaterialV2Category::query()
-            ->whereBelongsTo($user)
-            ->where('school_id', $user->school_id)
+        $savedCategories = $saved
             ->orderBy('name')
             ->limit(500)
             ->pluck('name');
 
-        return collect(self::DEFAULT_CATEGORIES)
-            ->concat($itemCategories)
+        return $itemCategories
             ->concat($savedCategories)
             ->map(fn (string $category): string => Str::squish($category))
-            ->filter()
+            ->filter(fn (string $name): bool => $name !== '' && $this->legacySystemCategory($name) === null)
             ->unique(fn (string $category): string => $this->normalize($category))
-            ->sort(function (string $first, string $second): int {
-                $firstDefaultPosition = $this->defaultCategoryPosition($first);
-                $secondDefaultPosition = $this->defaultCategoryPosition($second);
-
-                if ($firstDefaultPosition !== $secondDefaultPosition) {
-                    return $firstDefaultPosition <=> $secondDefaultPosition;
-                }
-
-                if ($firstDefaultPosition < count(self::DEFAULT_CATEGORIES)) {
-                    return 0;
-                }
-
-                return strnatcasecmp($first, $second);
-            })
+            ->sort(strnatcasecmp(...))
             ->take(500)
             ->values()
             ->all();
     }
 
     /**
-     * @return array<int, array{name:string,items_count:int}>
+     * @return array{system:list<array{name:string,items_count:int}>,custom:list<array{name:string,items_count:int}>}
      */
-    public function categoryDetails(User $user): array
+    public function categoryDetails(User $user, ?MaterialV2ReadScope $readScope = null): array
     {
-        $itemCounts = MaterialV2Item::query()
-            ->whereBelongsTo($user)
-            ->where('school_id', $user->school_id)
-            ->whereNotNull('category')
-            ->where('category', '!=', '')
-            ->selectRaw('category, COUNT(*) as items_count')
-            ->groupBy('category')
+        $scope = $readScope ?? MaterialV2ReadScope::forAccount($user);
+        $items = MaterialV2Item::query();
+        $scope->constrain($items);
+        $systemCategory = $this->systemCategoryExpression();
+        $itemCounts = $items
+            ->selectRaw("category, {$systemCategory} AS assigned_category, COUNT(*) as items_count")
+            ->groupBy('category', DB::raw($systemCategory))
             ->get()
             ->reduce(function (array $counts, MaterialV2Item $item): array {
-                $normalizedCategory = $this->normalize((string) $item->category);
-                $counts[$normalizedCategory] = ($counts[$normalizedCategory] ?? 0)
-                    + (int) $item->getAttribute('items_count');
+                $categories = ['system' => $item->getAttribute('assigned_category'), 'custom' => $this->customCategory($item)];
+                foreach (array_filter($categories) as $type => $category) {
+                    $key = $this->normalize($category);
+                    $counts[$type][$key] = ($counts[$type][$key] ?? 0) + (int) $item->getAttribute('items_count');
+                }
 
                 return $counts;
             }, []);
 
-        return collect($this->categories($user))
-            ->map(fn (string $category): array => [
+        $details = fn (array $categories, string $type): array => array_map(
+            fn (string $category): array => [
                 'name' => $category,
-                'items_count' => $itemCounts[$this->normalize($category)] ?? 0,
-            ])
-            ->all();
+                'items_count' => $itemCounts[$type][$this->normalize($category)] ?? 0,
+            ],
+            $categories,
+        );
+
+        return [
+            'system' => $details(self::DEFAULT_CATEGORIES, 'system'),
+            'custom' => $details($this->customCategories($user, $scope), 'custom'),
+        ];
     }
 
     public function existingCategory(User $user, string $name, ?string $except = null): ?string
@@ -111,7 +207,7 @@ class MaterialV2CategoryService
             ? null
             : $this->normalize(Str::squish($except));
 
-        $defaultCategory = collect(self::DEFAULT_CATEGORIES)->first(
+        $defaultCategory = collect($this->legacySystemCategories())->first(
             fn (string $category): bool => $normalizedName === $this->normalize($category),
         );
 
@@ -164,7 +260,7 @@ class MaterialV2CategoryService
     public function rename(User $user, string $originalName, string $name): MaterialV2Category
     {
         abort_if(
-            $this->isDefaultCategory($originalName),
+            $this->legacySystemCategory($originalName) !== null,
             409,
             'Standardkategorien können nicht umbenannt werden.',
         );
@@ -215,7 +311,7 @@ class MaterialV2CategoryService
     public function delete(User $user, string $name): void
     {
         abort_if(
-            $this->isDefaultCategory($name),
+            $this->legacySystemCategory($name) !== null,
             409,
             'Standardkategorien können nicht gelöscht werden.',
         );
@@ -253,7 +349,11 @@ class MaterialV2CategoryService
         }
 
         $normalizedCategory = $this->normalize($enteredCategory);
-        $categories = $this->categories($user);
+        if ($this->legacySystemCategory($enteredCategory) !== null) {
+            throw ValidationException::withMessages(['custom_category' => 'Bitte wähle dafür die Zuordnung.']);
+        }
+
+        $categories = $this->customCategories($user);
         $exactCategory = collect($categories)->first(
             fn (string $existingCategory): bool => $this->normalize($existingCategory) === $normalizedCategory,
         );
@@ -290,6 +390,17 @@ class MaterialV2CategoryService
             === $this->normalize(self::LINK_CATEGORY);
     }
 
+    public function isVideoCategory(?string $category): bool
+    {
+        return $this->normalize(Str::squish((string) $category))
+            === $this->normalize(self::VIDEO_CATEGORY);
+    }
+
+    public function usesLinkUrl(?string $category): bool
+    {
+        return $this->isLinkCategory($category) || $this->isVideoCategory($category);
+    }
+
     public function isFileCategory(?string $category): bool
     {
         return $this->normalize(Str::squish((string) $category))
@@ -302,16 +413,11 @@ class MaterialV2CategoryService
             === $this->normalize(self::NOTE_CATEGORY);
     }
 
-    public function isDefaultCategory(?string $category): bool
-    {
-        return $this->defaultCategoryPosition($category) < count(self::DEFAULT_CATEGORIES);
-    }
-
     public function isClusterableCategory(?string $category): bool
     {
         return $this->isReminderCategory($category)
             || $this->isScreenshotCategory($category)
-            || $this->isLinkCategory($category)
+            || $this->usesLinkUrl($category)
             || $this->isFileCategory($category)
             || $this->isNoteCategory($category);
     }
@@ -366,18 +472,5 @@ class MaterialV2CategoryService
             ->replaceMatches('/[^\p{L}\p{N}]+/u', ' ')
             ->squish()
             ->toString();
-    }
-
-    private function defaultCategoryPosition(?string $category): int
-    {
-        $normalizedCategory = $this->normalize(Str::squish((string) $category));
-
-        foreach (self::DEFAULT_CATEGORIES as $position => $defaultCategory) {
-            if ($normalizedCategory === $this->normalize($defaultCategory)) {
-                return $position;
-            }
-        }
-
-        return count(self::DEFAULT_CATEGORIES);
     }
 }

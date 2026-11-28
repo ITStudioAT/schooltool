@@ -12,7 +12,6 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -453,7 +452,6 @@ class TeachingWorkAssignmentMail
 
     private function postmark(): PendingRequest
     {
-        return Http::baseUrl('https://api.postmarkapp.com')->withHeaders(['X-Postmark-Server-Token' => (string) config('services.postmark.token')])
-            ->acceptJson()->withoutRedirecting()->connectTimeout(4)->timeout(12);
+        return TeachingPostmark::request();
     }
 }

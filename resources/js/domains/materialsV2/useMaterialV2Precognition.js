@@ -3,7 +3,8 @@ import { materialsV2Api } from './api'
 
 const initialData = {
     title: '',
-    category: '',
+    system_category: null,
+    custom_category: null,
     cluster_name: null,
     description: null,
     reminder_date: null,
@@ -27,7 +28,8 @@ export function useMaterialV2Precognition({ dialog, source }) {
     function sync() {
         form.setData({
             title: String(source.title || '').trim(),
-            category: String(source.category || '').trim() || null,
+            system_category: String(source.category || '').trim() || null,
+            custom_category: String(source.personalCategory || '').trim() || null,
             cluster_name: String(source.clusterName || '').trim() || null,
             description: String(source.description || '').trim() || null,
             reminder_date: String(source.reminderDate || '').trim() || null,

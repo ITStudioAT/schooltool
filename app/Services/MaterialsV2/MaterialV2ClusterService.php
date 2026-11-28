@@ -11,17 +11,18 @@ use Illuminate\Validation\ValidationException;
 class MaterialV2ClusterService
 {
     /**
-     * @return array<int, array{id:int,name:string,items_count:int}>
+     * @return array<int, array{id:int,name:string,items_count:int,school_id:int,can_edit:bool}>
      */
-    public function clusterDetails(User $user): array
+    public function clusterDetails(User $user, MaterialV2ReadScope $scope): array
     {
-        return MaterialV2Cluster::query()
-            ->whereBelongsTo($user)
-            ->where('school_id', $user->school_id)
+        $clusters = MaterialV2Cluster::query();
+        $scope->constrain($clusters);
+
+        return $clusters
             ->withCount([
                 'items' => fn (Builder $query): Builder => $query
-                    ->whereBelongsTo($user)
-                    ->where('school_id', $user->school_id),
+                    ->whereColumn('material_v2_items.user_id', 'material_v2_clusters.user_id')
+                    ->whereColumn('material_v2_items.school_id', 'material_v2_clusters.school_id'),
             ])
             ->orderBy('name')
             ->limit(500)
@@ -30,6 +31,8 @@ class MaterialV2ClusterService
                 'id' => (int) $cluster->id,
                 'name' => $cluster->name,
                 'items_count' => (int) $cluster->items_count,
+                'school_id' => (int) $cluster->school_id,
+                'can_edit' => (int) $cluster->user_id === (int) $user->id,
             ])
             ->all();
     }

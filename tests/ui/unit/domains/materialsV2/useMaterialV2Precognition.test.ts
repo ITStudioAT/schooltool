@@ -29,7 +29,8 @@ describe('useMaterialV2Precognition', () => {
         const dialog = { mode: 'create', item: null }
         const source = {
             title: '  Bruchrechnen  ',
-            category: ' Mathematik ',
+            category: ' Links ',
+            personalCategory: ' Mathematik ',
             clusterName: ' Wochenplan ',
             description: '',
             reminderDate: '',
@@ -44,7 +45,8 @@ describe('useMaterialV2Precognition', () => {
 
         expect(form.setData).toHaveBeenCalledWith({
             title: 'Bruchrechnen',
-            category: 'Mathematik',
+            system_category: 'Links',
+            custom_category: 'Mathematik',
             cluster_name: 'Wochenplan',
             description: null,
             reminder_date: null,

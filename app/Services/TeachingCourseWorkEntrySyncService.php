@@ -48,6 +48,8 @@ class TeachingCourseWorkEntrySyncService
 
     public function deleteForWork(TeachingCourseWork $work): void
     {
+        TeachingWorkResultMail::forgetWork($work->id);
+
         TeachingCourseStudentEntry::where('teaching_course_work_id', $work->id)
             ->where('source', self::SOURCE_COURSE_WORK)
             ->delete();
@@ -78,11 +80,13 @@ class TeachingCourseWorkEntrySyncService
         return count($rows);
     }
 
-    public function serializeWork(TeachingCourseWork $work, ?array $testDetails = null, ?array $assessmentRuns = null): array
+    public function serializeWork(TeachingCourseWork $work, ?array $testDetails = null, ?array $assessmentRuns = null, ?array $resultMail = null): array
     {
         $payload = $work->toArray();
         $assessmentRuns ??= app(TeachingAssessmentRuns::class)->summaries([$work->id]);
         $payload['assessment_run'] = $assessmentRuns[$work->id] ?? null;
+        $resultMail ??= TeachingWorkResultMail::evidence([$work->id]);
+        $payload['result_mail_deliveries'] = $resultMail[$work->id] ?? [];
         $payload['student_distribution_version'] = app(TeachingWorkStudentDistribution::class)->version($work);
         $payload['automation_enabled'] = $work->automationEnabled();
         $payload['local_task_copy'] = app()->isLocal() && ($work->status['local_test_copy']['source_work_id'] ?? null) !== null;
@@ -119,9 +123,11 @@ class TeachingCourseWorkEntrySyncService
         $ids = $works->flatMap(fn (TeachingCourseWork $work): array => $this->multipleChoiceTestIds($work))->unique()->values()->all();
         $details = $this->multipleChoiceTestDetails($ids, $course);
 
-        $runs = app(TeachingAssessmentRuns::class)->summaries($works->pluck('id')->values()->all());
+        $workIds = $works->pluck('id')->values()->all();
+        $runs = app(TeachingAssessmentRuns::class)->summaries($workIds);
+        $resultMail = TeachingWorkResultMail::evidence($workIds);
 
-        return $works->map(fn (TeachingCourseWork $work): array => $this->serializeWork($work, $details, $runs))->values();
+        return $works->map(fn (TeachingCourseWork $work): array => $this->serializeWork($work, $details, $runs, $resultMail))->values();
     }
 
     /** @return list<int> */

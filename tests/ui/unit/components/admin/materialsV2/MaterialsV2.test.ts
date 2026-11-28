@@ -27,7 +27,7 @@ config.global.stubs = {
     ...Object.fromEntries([
         'v-alert', 'v-btn', 'v-btn-toggle', 'v-card', 'v-card-actions', 'v-card-text', 'v-card-title',
         'v-chip', 'v-col', 'v-combobox', 'v-container', 'v-dialog', 'v-divider', 'v-file-input',
-        'v-icon', 'v-list', 'v-list-item', 'v-list-item-title', 'v-menu', 'v-pagination', 'v-row',
+        'v-icon', 'v-list', 'v-list-item', 'v-list-item-title', 'v-menu', 'v-pagination', 'v-row', 'v-select',
         'v-sheet', 'v-skeleton-loader', 'v-spacer', 'v-text-field', 'v-textarea',
     ].map((name) => [name, true])),
     'v-tab': {
@@ -100,11 +100,12 @@ describe('MaterialsV2', () => {
             if (url === '/api/admin/materials-v2/config') {
                 return {
                     data: {
-                        categories: ['Termine', 'Screenshots', 'Links', 'Dateien', 'Notizen', 'Biologie', 'Mathematik'],
+                        categories: ['Termine', 'Screenshots', 'Links', 'Videos', 'Dateien', 'Notizen', 'Biologie', 'Mathematik'],
                         category_details: [
                             { name: 'Termine', items_count: 0 },
                             { name: 'Screenshots', items_count: 0 },
                             { name: 'Links', items_count: 0 },
+                            { name: 'Videos', items_count: 0 },
                             { name: 'Dateien', items_count: 0 },
                             { name: 'Notizen', items_count: 0 },
                             { name: 'Biologie', items_count: 1 },
@@ -729,7 +730,8 @@ describe('MaterialsV2', () => {
         expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
             params: {
                 search: undefined,
-                category: 'Biologie',
+                category: undefined,
+                custom_category: 'Biologie',
                 page: 1,
                 per_page: 18,
             },
@@ -741,6 +743,7 @@ describe('MaterialsV2', () => {
             Termine: { category: 'Termine', view: 'standard' },
             Screenshots: { category: 'Screenshots' },
             Links: { category: 'Links' },
+            Videos: { category: 'Videos' },
             Dateien: { category: 'Dateien' },
             Notizen: { category: 'Notizen' },
             Mathematik: { category: 'Mathematik', view: 'compact' },
@@ -891,7 +894,8 @@ describe('MaterialsV2', () => {
         expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
             params: {
                 search: undefined,
-                category: 'Termine',
+                category: undefined,
+                system_category: 'Termine',
                 reminder_from: '2026-09-14',
                 reminder_to: '2026-09-20',
                 page: 1,
@@ -906,7 +910,7 @@ describe('MaterialsV2', () => {
         expect(component.calendarFocusDate).toBe('2026-09-29')
         expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
             params: {
-                category: 'Termine',
+                system_category: 'Termine',
                 reminder_from: '2026-09-16',
                 reminder_to: undefined,
                 reminder_order: 'asc',
@@ -923,7 +927,7 @@ describe('MaterialsV2', () => {
         expect(component.calendarFocusDate).toBe('2026-09-02')
         expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
             params: {
-                category: 'Termine',
+                system_category: 'Termine',
                 reminder_from: undefined,
                 reminder_to: '2026-09-14',
                 reminder_order: 'desc',
@@ -1090,11 +1094,12 @@ describe('MaterialsV2', () => {
         const createButtons = wrapper.findAll('.materials-v2-system-tab-create-button')
         const component = wrapper.vm as any
 
-        expect(createButtons).toHaveLength(5)
+        expect(createButtons).toHaveLength(6)
         expect(createButtons.map((button) => button.attributes('title'))).toEqual([
             'Termin hinzufügen',
             'Screenshot hinzufügen',
             'Link hinzufügen',
+            'Video hinzufügen',
             'Dateien hinzufügen',
             'Notiz hinzufügen',
         ])
@@ -1117,12 +1122,18 @@ describe('MaterialsV2', () => {
 
         component.materialDialog.open = false
         await createButtons[3].trigger('click')
+        expect(component.materialForm.category).toBe('Videos')
+        expect(component.materialDialogTitle).toBe('Video hinzufügen')
+        expect(wrapper.find('.materials-v2-link-input').exists()).toBe(true)
+
+        component.materialDialog.open = false
+        await createButtons[4].trigger('click')
         expect(component.materialForm.category).toBe('Dateien')
         expect(component.materialForm.title).toBe('Dateien')
         expect(component.materialDialog.open).toBe(true)
 
         component.materialDialog.open = false
-        await createButtons[4].trigger('click')
+        await createButtons[5].trigger('click')
         expect(component.materialForm.category).toBe('Notizen')
         expect(component.materialForm.title).toBe('Notiz')
         expect(component.materialDialog.open).toBe(true)
@@ -1172,7 +1183,7 @@ describe('MaterialsV2', () => {
         expect(component.materialForm.title).toBe('Dateien')
         expect(component.isFileForm).toBe(true)
         expect(component.materialDialogTitle).toBe('Dateien hinzufügen')
-        expect(wrapper.find('.materials-v2-fixed-category').exists()).toBe(true)
+        expect(wrapper.find('.materials-v2-system-chooser').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-cluster-chooser').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-cluster-chooser').attributes()).toHaveProperty('always-filter')
         expect(component.clusterSearchFilter('Wochenplanung', 'Wochenplannung')).toBe(true)
@@ -1200,7 +1211,7 @@ describe('MaterialsV2', () => {
 
         const payload = vi.mocked(axios.post).mock.calls[0][1] as FormData
 
-        expect(payload.get('category')).toBe('Dateien')
+        expect(payload.get('system_category')).toBe('Dateien')
         expect(payload.get('cluster_name')).toBe('Wochenplanung')
         expect(payload.getAll('attachments[]')).toEqual([worksheet, notes])
         expect(payload.getAll('user_keywords[]')).toEqual(['Mathematik', 'Planung'])
@@ -1250,7 +1261,7 @@ describe('MaterialsV2', () => {
 
         const component = wrapper.vm as any
 
-        expect(component.categoryOptions).toContain('Termine')
+        expect(component.systemCategoryOptions).toContainEqual({ name: 'Termine', value: 'Termine' })
 
         component.openReminderDialog()
         await wrapper.vm.$nextTick()
@@ -1258,8 +1269,8 @@ describe('MaterialsV2', () => {
         expect(component.materialDialog.open).toBe(true)
         expect(component.materialForm.category).toBe('Termine')
         expect(component.isReminderForm).toBe(true)
-        expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(false)
-        expect(wrapper.find('.materials-v2-fixed-category').exists()).toBe(true)
+        expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(true)
+        expect(wrapper.find('.materials-v2-system-chooser').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-reminder-fields').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-keywords-field').exists()).toBe(false)
         expect(component.formatReminderDate('2026-09-15')).toContain('15.09.2026')
@@ -1285,7 +1296,7 @@ describe('MaterialsV2', () => {
 
         const payload = vi.mocked(axios.post).mock.calls[0][1] as FormData
 
-        expect(payload.get('category')).toBe('Termine')
+        expect(payload.get('system_category')).toBe('Termine')
         expect(payload.get('reminder_date')).toBe('2026-09-15')
         expect(payload.get('reminder_time')).toBe('18:30')
         expect(payload.getAll('user_keywords[]')).toEqual([])
@@ -1341,8 +1352,8 @@ describe('MaterialsV2', () => {
         expect(component.materialForm.category).toBe('Screenshots')
         expect(component.materialForm.title).toBe('Screenshot')
         expect(component.isScreenshotForm).toBe(true)
-        expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(false)
-        expect(wrapper.find('.materials-v2-fixed-category').exists()).toBe(true)
+        expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(true)
+        expect(wrapper.find('.materials-v2-system-chooser').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-screenshot-paste-zone').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-keywords-field').exists()).toBe(false)
 
@@ -1389,7 +1400,7 @@ describe('MaterialsV2', () => {
 
         const payload = vi.mocked(axios.post).mock.calls[0][1] as FormData
 
-        expect(payload.get('category')).toBe('Screenshots')
+        expect(payload.get('system_category')).toBe('Screenshots')
         expect(payload.getAll('attachments[]')).toEqual([image])
         expect(payload.get('reminder_date')).toBeNull()
         expect(payload.getAll('user_keywords[]')).toEqual([])
@@ -1462,8 +1473,8 @@ describe('MaterialsV2', () => {
         expect(component.materialForm.category).toBe('Links')
         expect(component.materialForm.title).toBe('Link')
         expect(component.isLinkForm).toBe(true)
-        expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(false)
-        expect(wrapper.find('.materials-v2-fixed-category').exists()).toBe(true)
+        expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(true)
+        expect(wrapper.find('.materials-v2-system-chooser').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-link-paste-zone').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-keywords-field').exists()).toBe(false)
 
@@ -1529,7 +1540,7 @@ describe('MaterialsV2', () => {
             .find(([url]) => url === '/api/admin/materials-v2/items')
         const payload = saveCall?.[1] as FormData
 
-        expect(payload.get('category')).toBe('Links')
+        expect(payload.get('system_category')).toBe('Links')
         expect(payload.get('link_url')).toBe('https://schooltool.at/admin/materials-v2')
         expect(payload.getAll('attachments[]')).toEqual([])
         expect(payload.getAll('user_keywords[]')).toEqual([])
@@ -1646,8 +1657,8 @@ describe('MaterialsV2', () => {
         expect(component.materialForm.category).toBe('Notizen')
         expect(component.materialForm.title).toBe('Notiz')
         expect(component.isNoteForm).toBe(true)
-        expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(false)
-        expect(wrapper.find('.materials-v2-fixed-category').exists()).toBe(true)
+        expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(true)
+        expect(wrapper.find('.materials-v2-system-chooser').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-cluster-chooser').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-note-body').attributes('label')).toBe('Notiz')
         expect(wrapper.find('.materials-v2-reminder-fields').exists()).toBe(false)
@@ -1675,7 +1686,7 @@ describe('MaterialsV2', () => {
         const payload = vi.mocked(axios.post).mock.calls[0][1] as FormData
 
         expect(payload.get('title')).toBe('Notiz')
-        expect(payload.get('category')).toBe('Notizen')
+        expect(payload.get('system_category')).toBe('Notizen')
         expect(payload.get('cluster_name')).toBe('Wochenplanung')
         expect(payload.get('description')).toBe('Arbeitsblätter für Montag kopieren.')
         expect(payload.getAll('user_keywords[]')).toEqual([])
@@ -1853,14 +1864,15 @@ describe('MaterialsV2', () => {
 
         const systemTabs = wrapper.findAll('.materials-v2-system-tab')
         const categoryItems = wrapper.findAll('.materials-v2-category-item')
-        expect(systemTabs).toHaveLength(7)
+        expect(systemTabs).toHaveLength(8)
         expect(systemTabs[0].text()).toContain('Alle Materialien')
         expect(systemTabs[1].text()).toContain('Termine')
         expect(systemTabs[2].text()).toContain('Screenshots')
         expect(systemTabs[3].text()).toContain('Links')
-        expect(systemTabs[4].text()).toContain('Dateien')
-        expect(systemTabs[5].text()).toContain('Notizen')
-        expect(systemTabs[6].text()).toContain('Clusters')
+        expect(systemTabs[4].text()).toContain('Videos')
+        expect(systemTabs[5].text()).toContain('Dateien')
+        expect(systemTabs[6].text()).toContain('Notizen')
+        expect(systemTabs[7].text()).toContain('Clusters')
         expect(categoryItems).toHaveLength(2)
         expect(categoryItems[0].text()).toContain('Biologie')
         expect(categoryItems[1].text()).toContain('Mathematik')
@@ -1875,7 +1887,8 @@ describe('MaterialsV2', () => {
         expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
             params: {
                 search: 'Zellen',
-                category: 'Biologie',
+                category: undefined,
+                custom_category: 'Biologie',
                 page: 1,
                 per_page: 18,
             },
@@ -1921,8 +1934,8 @@ describe('MaterialsV2', () => {
         const component = wrapper.vm as any
         const systemTabs = wrapper.findAll('.materials-v2-system-tab')
 
-        expect(systemTabs[5].text()).toContain('Notizen')
-        expect(systemTabs[6].text()).toContain('Clusters')
+        expect(systemTabs[6].text()).toContain('Notizen')
+        expect(systemTabs[7].text()).toContain('Clusters')
 
         vi.mocked(axios.get).mockClear()
         component.selectCategory('__clusters__')
@@ -2202,7 +2215,7 @@ describe('MaterialsV2', () => {
         const screenshotCreateButtons = wrapper.findAll('.materials-v2-screenshot-create-button')
         const linkCreateButtons = wrapper.findAll('.materials-v2-link-create-button')
 
-        expect(systemCounters.map((counter) => counter.text())).toEqual(['1', '0', '0', '0', '0', '0', '1'])
+        expect(systemCounters.map((counter) => counter.text())).toEqual(['1', '0', '0', '0', '0', '0', '0', '1'])
         expect(counters.map((counter) => counter.text())).toEqual(['1', '0'])
         expect(deleteButtons).toHaveLength(1)
         expect(reminderCreateButtons).toHaveLength(0)
@@ -2230,6 +2243,188 @@ describe('MaterialsV2', () => {
             type: 'success',
             timeout: 3200,
         })
+    })
+
+    it('moves an editable link to Videos from the regular dialog without rechecking its URL', async () => {
+        routeQuery.category = 'Links'
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const store = useMaterialsV2Store()
+        store.items = [{
+            id: 9,
+            title: 'Lehrfilm',
+            category: 'Links',
+            can_edit: true,
+            link_url: 'https://example.com',
+            description: 'Vorhandene Beschreibung',
+            user_keywords: ['Physik'],
+            attachments: [],
+        }]
+        await wrapper.vm.$nextTick()
+
+        await wrapper.get('[aria-label="Details zu Lehrfilm öffnen"]').trigger('click')
+        const category = wrapper.getComponent('.materials-v2-system-chooser')
+        category.vm.$emit('update:modelValue', 'Videos')
+        wrapper.getComponent('.materials-v2-category-chooser').vm.$emit('update:modelValue', 'Unterricht')
+        await wrapper.vm.$nextTick()
+        expect(wrapper.text()).toContain('Video bearbeiten')
+        await wrapper.getComponent('[label="Dauer"]').vm.$emit('update:modelValue', '1:05')
+
+        vi.mocked(axios.put).mockResolvedValueOnce({ data: { data: { system_category: 'Videos', custom_category: 'Unterricht' } } })
+        const save = wrapper.findAll('v-btn-stub').find((button) => button.text() === 'Speichern')
+        expect(save).toBeDefined()
+        await save!.trigger('click')
+        await flushPromises()
+
+        expect(axios.put).toHaveBeenCalledWith('/api/admin/materials-v2/items/9', expect.objectContaining({
+            title: 'Lehrfilm',
+            system_category: 'Videos',
+            custom_category: 'Unterricht',
+            duration_seconds: 65,
+        }))
+        expect(vi.mocked(axios.put).mock.calls[0][1]).not.toHaveProperty('link_url')
+        expect(vi.mocked(axios.put).mock.calls[0][1]).not.toHaveProperty('description')
+        expect(vi.mocked(axios.put).mock.calls[0][1]).not.toHaveProperty('user_keywords')
+        expect(axios.post).not.toHaveBeenCalled()
+        expect(routerReplace).toHaveBeenLastCalledWith({ query: { category: 'Videos' } })
+        wrapper.unmount()
+    })
+
+    it('creates a video with a manual duration without requesting a remote preview', async () => {
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const component = wrapper.vm as any
+        await wrapper.get('[aria-label="Video hinzufügen"]').trigger('click')
+        component.materialForm.title = 'Manuell erfasstes Video'
+        component.materialForm.linkUrl = 'https://example.com/video'
+        component.materialForm.duration = '1:02:03'
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { data: { id: 4 } } })
+
+        await component.saveMaterial()
+
+        expect(axios.post).toHaveBeenCalledTimes(1)
+        const [url, payload] = vi.mocked(axios.post).mock.calls[0] as [string, FormData]
+        expect(url).toBe('/api/admin/materials-v2/items')
+        expect(payload.get('link_url')).toBe('https://example.com/video')
+        expect(payload.get('duration_seconds')).toBe('3723')
+        expect(component.selectedCategory).toBe('Videos')
+        wrapper.unmount()
+    })
+
+    it('edits and reopens manual keywords on a saved video alongside automatic tags and both assignments', async () => {
+        const item = {
+            id: 9,
+            title: 'Lehrfilm',
+            system_category: 'Videos',
+            custom_category: 'Unterricht',
+            can_edit: true,
+            link_url: 'https://example.com',
+            duration_seconds: 245,
+            user_keywords: ['Optik'],
+            generated_keywords: ['Licht'],
+            attachments: [],
+        }
+        const axiosMock = vi.mocked(axios.get)
+        const defaultGet = axiosMock.getMockImplementation()
+        const refreshedItems = deferredResponse()
+        let refreshPending = false
+        let persistedItem = item
+        axiosMock.mockImplementation(async (url, config) => url === '/api/admin/materials-v2/items'
+            ? (refreshPending ? refreshedItems.promise : { data: { data: [item] } })
+            : defaultGet?.(url, config))
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+
+        const card = wrapper.get('[aria-label="Details zu Lehrfilm öffnen"]')
+        await card.trigger('click')
+        const keywords = wrapper.getComponent('.materials-v2-keywords-field')
+        expect(keywords.attributes('modelvalue')).toBe('Optik')
+        keywords.vm.$emit('update:modelValue', 'Optik, Reflexionswinkel, optik')
+        vi.mocked(axios.put).mockImplementationOnce(async (_url, payload: any) => {
+            persistedItem = { ...item, user_keywords: payload.user_keywords }
+            refreshPending = true
+            return { data: { data: persistedItem } }
+        })
+        const saving = (wrapper.vm as any).saveMaterial()
+        await flushPromises()
+        expect(axios.put).toHaveBeenCalledWith('/api/admin/materials-v2/items/9', expect.objectContaining({
+            system_category: 'Videos',
+            custom_category: 'Unterricht',
+            user_keywords: ['Optik', 'Reflexionswinkel'],
+        }))
+        expect(vi.mocked(axios.put).mock.calls[0][1]).not.toHaveProperty('generated_keywords')
+        await card.trigger('click')
+        expect(wrapper.getComponent('.materials-v2-keywords-field').attributes('modelvalue')).toBe('Optik, Reflexionswinkel')
+        expect(wrapper.get('[label="Dauer"]').attributes('modelvalue')).toBe('4:05')
+        refreshedItems.resolve({ data: { data: [persistedItem] } })
+        await saving
+        wrapper.unmount()
+    })
+
+    it('shows the source schools and opens linked materials with read-only details', async () => {
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const store = useMaterialsV2Store()
+        const item = {
+            id: 29,
+            title: 'Verknüpfter Lehrfilm',
+            category: 'Videos',
+            can_edit: false,
+            school_id: 2,
+            link_url: 'https://example.com/video',
+            duration_seconds: 245,
+            attachments: [],
+        }
+        store.sourceSchools = [{ id: 1, name: 'Erste Testschule' }, { id: 2, name: 'Zweite Testschule' }]
+        store.items = [item]
+        await wrapper.vm.$nextTick()
+
+        const schoolFilter = wrapper.getComponent('.materials-v2-school-filter')
+        expect(schoolFilter.attributes('modelvalue')).toBe('0')
+        expect((wrapper.vm as any).schoolOptions).toEqual([
+            { id: 0, name: 'Alle Schulen' },
+            { id: 1, name: 'Erste Testschule' },
+            { id: 2, name: 'Zweite Testschule' },
+        ])
+        expect(wrapper.get('.materials-v2-source-school').text()).toContain('Zweite Testschule')
+        expect(wrapper.get('.materials-v2-link-target').attributes('href')).toBe(item.link_url)
+        expect(wrapper.get('[aria-label="Details zu Verknüpfter Lehrfilm öffnen"]').find('v-menu-stub').exists()).toBe(false)
+
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: { data: item } })
+        await wrapper.get('[aria-label="Details zu Verknüpfter Lehrfilm öffnen"]').trigger('click')
+        await flushPromises()
+        expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items/29')
+        expect(wrapper.text()).toContain('Zum Bearbeiten in das Quellkonto wechseln.')
+        expect(wrapper.text()).toContain('Dauer 4:05')
+        expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(false)
+        wrapper.unmount()
+    })
+
+    it('loads school-specific tab counts and combines school, category and search', async () => {
+        routeQuery.category = 'Videos'
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const component = wrapper.vm as any
+        component.search = 'Lehrfilm'
+        const axiosMock = vi.mocked(axios.get)
+        axiosMock.mockImplementationOnce(async () => ({
+            data: {
+                items_count: 1,
+                source_schools: [{ id: 2, name: 'Zweite Testschule' }],
+                category_details: [{ name: 'Videos', items_count: 1 }],
+            },
+        }))
+        wrapper.getComponent('.materials-v2-school-filter').vm.$emit('update:modelValue', 2)
+        await flushPromises()
+
+        expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/config', {
+            params: { source_school_id: 2 },
+        })
+        expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
+            params: expect.objectContaining({ source_school_id: 2, system_category: 'Videos', search: 'Lehrfilm' }),
+        })
+        expect(wrapper.findAll('.materials-v2-system-tab-count')[4].text()).toBe('1')
+        wrapper.unmount()
     })
 
     it('opens attachments in an embedded browser preview', async () => {
@@ -2447,7 +2642,7 @@ describe('MaterialsV2', () => {
         const component = wrapper.vm as any
         component.openCreateDialog()
         component.materialForm.title = 'Zellen'
-        component.materialForm.category = 'Biolgie'
+        component.materialForm.personalCategory = 'Biolgie'
         vi.mocked(axios.post).mockRejectedValueOnce({
             response: {
                 status: 409,
@@ -2479,7 +2674,7 @@ describe('MaterialsV2', () => {
         await component.useSuggestedCategory()
 
         const savedPayload = vi.mocked(axios.post).mock.calls[1][1] as FormData
-        expect(savedPayload.get('category')).toBe('Biologie')
+        expect(savedPayload.get('custom_category')).toBe('Biologie')
         expect(savedPayload.get('force_new_category')).toBeNull()
     })
 
@@ -2522,7 +2717,7 @@ describe('MaterialsV2', () => {
         const component = wrapper.vm as any
         component.openCreateDialog()
         component.materialForm.title = 'Zellen'
-        component.materialForm.category = 'Biolgie'
+        component.materialForm.personalCategory = 'Biolgie'
         component.categorySuggestionDialog.entered = 'Biolgie'
         component.categorySuggestionDialog.existing = 'Biologie'
         component.categorySuggestionDialog.open = true
@@ -2539,7 +2734,7 @@ describe('MaterialsV2', () => {
         await component.keepNewCategory()
 
         const savedPayload = vi.mocked(axios.post).mock.calls[0][1] as FormData
-        expect(savedPayload.get('category')).toBe('Biolgie')
+        expect(savedPayload.get('custom_category')).toBe('Biolgie')
         expect(savedPayload.get('force_new_category')).toBe('1')
     })
 
@@ -2588,7 +2783,7 @@ describe('MaterialsV2', () => {
 
         component.openCreateDialog()
         component.materialForm.title = 'Neues Material'
-        component.materialForm.category = 'Mathematik'
+        component.materialForm.personalCategory = 'Mathematik'
         vi.mocked(axios.post).mockResolvedValueOnce({
             data: {
                 data: {

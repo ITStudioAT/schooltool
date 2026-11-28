@@ -147,5 +147,5 @@ export function compareReminderItems(left, right) {
 }
 
 export function calendarEventTitle(item) {
-    return `${item.reminder_time || 'Ganztägig'} · ${item.title}`
+    return [item.reminder_time || 'Ganztägig', item.title, item.source_school_name].filter(Boolean).join(' · ')
 }

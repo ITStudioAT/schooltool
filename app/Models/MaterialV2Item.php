@@ -29,16 +29,20 @@ class MaterialV2Item extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    public const MAX_VIDEO_DURATION_SECONDS = 2147483647;
+
     protected $fillable = [
         'school_id',
         'user_id',
         'material_v2_cluster_id',
         'title',
         'category',
+        'system_category',
         'description',
         'reminder_date',
         'reminder_time',
         'link_url',
+        'duration_seconds',
         'user_keywords',
         'generated_keywords',
         'search_text',
@@ -58,6 +62,7 @@ class MaterialV2Item extends Model
             'user_keywords' => 'array',
             'generated_keywords' => 'array',
             'reminder_date' => 'date:Y-m-d',
+            'duration_seconds' => 'integer',
             'processing_started_at' => 'datetime',
             'processed_at' => 'datetime',
         ];
@@ -75,6 +80,7 @@ class MaterialV2Item extends Model
             'user_id' => $this->user_id,
             'title' => $this->title,
             'category' => $this->category,
+            'system_category' => $this->system_category,
             'description' => $this->description,
             'reminder_date' => $this->reminder_date?->format('Y-m-d'),
             'link_url' => $this->link_url,

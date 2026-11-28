@@ -13,6 +13,12 @@ export const workManualCompletionFields = {
     evaluation: 'evaluation_completed', publication: 'publication_completed', notification: 'notification_completed',
 }
 
+function currentResultMailDeliveries(work) {
+    return (work?.result_mail_deliveries || []).filter(row => ['schooltool_postmark', 'schooltool_mailpit'].includes(row.origin)
+        && row.record_checksum && row.record_checksum === personalWorkAssessment(work, row.student_id)?.record_checksum
+        && Number.isFinite(Date.parse(row.sent_at)))
+}
+
 export function workResultNotificationLabel(work) {
     const studentIds = new Set((work?.groups || []).flatMap(group => group.student_ids || []).map(String))
     const portalIds = new Set((work?.status?.grade_visibility?.student_notice?.student_ids || []).map(String).filter(id => studentIds.has(id)))
@@ -26,11 +32,16 @@ export function workResultNotificationLabel(work) {
         .filter(record => isForCurrentResult(record, record.sent_at)).map(record => String(record.student_id)))
     const prepared = workDispatchPlanningRecords(work, 'results')
         .some(record => isForCurrentResult(record, record.prepared_at || record.planned_at))
+    const direct = currentResultMailDeliveries(work).filter(row => studentIds.has(String(row.student_id)))
+    const accepted = direct.filter(row => row.origin === 'schooltool_postmark')
+    const mailpit = direct.filter(row => row.origin === 'schooltool_mailpit')
 
-    if (portalIds.size || sent.size) {
+    if (portalIds.size || sent.size || direct.length) {
         const people = count => `${count} ${count === 1 ? 'Person' : 'Personen'}`
         return [portalIds.size ? `Mitteilung im Schülerbereich für ${people(portalIds.size)} veröffentlicht` : '',
-            sent.size ? `E-Mail-Versand für ${people(sent.size)} bestätigt` : ''].filter(Boolean).join(' · ')
+            sent.size ? `E-Mail-Versand für ${people(sent.size)} bestätigt` : '',
+            accepted.length ? `E-Mail für ${people(accepted.length)} von Postmark angenommen` : '',
+            mailpit.length ? `Lokale E-Mail für ${people(mailpit.length)} in Mailpit bestätigt` : ''].filter(Boolean).join(' · ')
     }
     return prepared ? 'E-Mail-Benachrichtigung vorbereitet' : 'Schüler:innen sind noch nicht verständigt'
 }
@@ -100,18 +111,23 @@ export function workProgressStages(work, now = Date.now(), assessmentStudentIds)
         && String(pdf.student_id) === id && /^[a-f0-9]{64}$/.test(pdf.sha256 || '') && pdf.file_path
         && (!personalWorkAssessment(work, id)?.pdf?.sha256 || personalWorkAssessment(work, id).pdf.sha256 === pdf.sha256))).length
     const notifications = workDispatchNotifications(work, 'results')
-    const informed = publicationIds.filter(id => (simulatedNotifications?.rows || notifications).some(row => String(row.student_id) === id)).length
+    const direct = currentResultMailDeliveries(work)
+    const notificationRows = [...(simulatedNotifications?.rows || notifications), ...direct]
+    const informed = publicationIds.filter(id => notificationRows.some(row => String(row.student_id) === id)).length
     const publicationComplete = evaluationComplete && (gradingRunComplete ? published === readyIds.length : total > 0 && published === total)
     const earlier = assessmentIds.filter(id => {
         const latest = notifications.find(row => String(row.student_id) === id)
-        return latest && Date.parse(latest.sent_at) < Date.parse(personalWorkAssessment(work, id)?.evaluation_completed_at)
+        return latest && !direct.some(row => String(row.student_id) === id)
+            && Date.parse(latest.sent_at) < Date.parse(personalWorkAssessment(work, id)?.evaluation_completed_at)
     }).length
     const notificationComplete = publicationComplete && (gradingRunComplete ? informed === readyIds.length : total > 0 && informed === total)
-        && earlier === 0 && (!simulatedNotifications || (simulatedNotifications.teacher_count > 0
+        && earlier === 0 && (!simulatedNotifications || publicationIds.every(id => direct.some(row => String(row.student_id) === id))
+            || (simulatedNotifications.teacher_count > 0
             && (simulatedNotifications.completed_at === undefined || Number.isFinite(Date.parse(simulatedNotifications.completed_at)))))
-    const notificationCompletedAt = notificationComplete ? simulatedNotifications?.completed_at
-        || notifications.filter(row => publicationIds.includes(String(row.student_id))).map(row => row.sent_at)
-            .sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null : null
+    const notificationCompletedAt = notificationComplete
+        ? [simulatedNotifications?.completed_at, ...[...notifications, ...direct].filter(row => publicationIds.includes(String(row.student_id))).map(row => row.sent_at)]
+            .filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null
+        : null
     return [
         { key: 'collection', title: 'Abgaben einsammeln', icon: 'mdi-inbox-arrow-down-outline', count: simulation ? simulation.processed_count : received + missing,
             simulation: Boolean(simulation), lastCollectedAt: simulation?.last_collected_at || null,

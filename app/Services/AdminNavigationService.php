@@ -15,7 +15,7 @@ class AdminNavigationService
 
     private const TEACHING_DASHBOARD_ROLES = ['admin', 'teaching_admin', 'teacher'];
 
-    private const MATERIALS_DASHBOARD_ROLES = ['materials_admin', 'materials_moderator'];
+    public const MATERIALS_DASHBOARD_ROLES = ['materials_admin', 'materials_moderator'];
 
     private const RESTAURANT_DASHBOARD_ROLES = ['lunch_admin'];
 

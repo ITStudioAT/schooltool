@@ -3,10 +3,12 @@ import {
     categoryIcon,
     createActionLabel,
     formatFileSize,
+    formatVideoDuration,
     fuzzyTextMatch,
     isDefaultCategory,
     isFileCategory,
     isReminderCategory,
+    parseVideoDuration,
     reminderBadge,
 } from '@/domains/materialsV2/presentation'
 
@@ -33,6 +35,17 @@ describe('Materials V2 presentation helpers', () => {
         expect(reminderBadge('2026-09-15', today)).toEqual({ label: 'Heute', color: 'error' })
         expect(reminderBadge('2026-09-16', today)).toEqual({ label: 'Morgen', color: 'warning' })
         expect(reminderBadge('2026-09-20', today)).toBeNull()
+    })
+
+    it('validates and round-trips minute and hour video durations', () => {
+        expect(parseVideoDuration('4:05')).toBe(245)
+        expect(parseVideoDuration('1:02:03')).toBe(3723)
+        expect(formatVideoDuration(245)).toBe('4:05')
+        expect(formatVideoDuration(3723)).toBe('1:02:03')
+        expect(formatVideoDuration(null)).toBe('')
+        for (const value of ['', '4:60', '1:2:03', '4:5', '0:00']) {
+            expect(parseVideoDuration(value)).toBeNull()
+        }
     })
 
     it('matches cluster names by fragments, normalized characters, and small typing errors', () => {

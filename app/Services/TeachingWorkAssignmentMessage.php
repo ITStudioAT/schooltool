@@ -43,13 +43,7 @@ class TeachingWorkAssignmentMessage
             422, 'Für die Online-Abgabe braucht jede Person der Prüfungsgruppe ein zugeordnetes Schülerkonto.');
         abort_if($method['channel'] === 'email' && ! filter_var($method['email'] ?? null, FILTER_VALIDATE_EMAIL),
             422, 'Für die Abgabe per E-Mail fehlt die Zieladresse.');
-        $reply = trim((string) $actor->email);
-        $school = strcasecmp($reply, self::SCHOOL_REPLY_TO) === 0;
-        abort_unless(filter_var($reply, FILTER_VALIDATE_EMAIL) && $actor->email_verified_at, 422, 'Die E-Mail-Adresse der Lehrkraft muss bestätigt sein.');
-        $sender = $school ? config('services.postmark.work_test_sender') : config('mail.from.address');
-        $senderName = $school ? config('services.postmark.work_test_sender_name') : config('mail.from.name');
-        abort_unless(filter_var($sender, FILTER_VALIDATE_EMAIL) && filled($senderName), 422, 'Bitte einen gültigen Versandabsender einrichten.');
-        $signature = $school ? self::SCHOOL_SIGNATURE : ['Mit freundlichen Grüßen', trim($actor->first_name.' '.$actor->last_name), $context['school']['name']];
+        $identity = self::deliveryIdentity($actor, $context['school']['name']);
         $release = $work->status['student_distribution'] ?? [];
         $instructions = trim((string) ($release['instructions'] ?? ''));
         $stored = collect($work->status['student_task_files'] ?? [])->whereInStrict('id', $release['file_ids'] ?? [])->values()->all();
@@ -98,10 +92,23 @@ class TeachingWorkAssignmentMessage
             'method' => $method, 'instructions' => $instructions, 'files' => $stored, 'mc' => $mc, 'student_url' => $baseUrl,
             'module' => $module?->only(['id', 'folder_id', 'module_id']), 'folder' => $exercise['dropbox_folder_id'] ?? null,
             'assessment' => $assessment, 'prior' => $prior,
-            'sender' => $sender, 'sender_name' => $senderName, 'reply_to' => $reply, 'signature' => $signature,
-            'stream' => (string) (config('mail.mailers.postmark.message_stream_id') ?: 'outbound'), 'transport' => $transport];
+            'transport' => $transport, ...$identity];
 
         return $source;
+    }
+
+    public static function deliveryIdentity(User $actor, string $schoolName): array
+    {
+        $reply = trim((string) $actor->email);
+        $school = strcasecmp($reply, self::SCHOOL_REPLY_TO) === 0;
+        abort_unless(filter_var($reply, FILTER_VALIDATE_EMAIL) && $actor->email_verified_at, 422, 'Die E-Mail-Adresse der Lehrkraft muss bestätigt sein.');
+        $sender = $school ? config('services.postmark.work_test_sender') : config('mail.from.address');
+        $senderName = $school ? config('services.postmark.work_test_sender_name') : config('mail.from.name');
+        abort_unless(filter_var($sender, FILTER_VALIDATE_EMAIL) && filled($senderName), 422, 'Bitte einen gültigen Versandabsender einrichten.');
+
+        return ['sender' => $sender, 'sender_name' => $senderName, 'reply_to' => $school ? self::SCHOOL_REPLY_TO : $reply,
+            'signature' => $school ? self::SCHOOL_SIGNATURE : ['Mit freundlichen Grüßen', trim($actor->first_name.' '.$actor->last_name), $schoolName],
+            'stream' => (string) (config('mail.mailers.postmark.message_stream_id') ?: 'outbound')];
     }
 
     /** @return list<array{name: string, bytes: string}> */

@@ -1,9 +1,7 @@
 <?php
 
-use App\Models\DropboxConnection;
 use App\Models\TeachingCourseWork;
 use App\Models\User;
-use App\Services\DropboxWorkImport;
 use App\Services\TeachingCourseWorkEntrySyncService;
 use App\Services\TeachingSimulation;
 use App\Services\TeachingSimulationMailpit;
@@ -205,22 +203,11 @@ test('a changed assessment during a batch stops subsequent messages while retain
     expect($payloads)->toHaveCount(1);
 });
 
-test('live result preparation uses the existing Office workflow and never sends through a fallback', function (): void {
+test('the legacy Mailpit simulation cannot run in production', function (): void {
     [$service, $mailpit, $work, $actor] = resultNotificationFixture();
     $this->app['env'] = 'production';
     $mailpit->shouldNotReceive('send');
-    $dropbox = Mockery::mock(DropboxWorkImport::class);
-    $connection = new DropboxConnection;
-    $dropbox->shouldReceive('connection')->with($actor)->andReturn($connection);
-    $dropbox->shouldReceive('resultsFolder')->with($connection, $work, null)->andReturn(['id' => 'id:existing-work']);
-    $this->app->instance(DropboxWorkImport::class, $dropbox);
-    $preview = $service->preview($work, $actor);
-    $input = array_intersect_key($preview, array_flip(['subject', 'body', 'student_ids', 'hash']));
-    $order = $service->officeOrder($work, $actor, $input);
-    expect($preview['transport'])->toBe('office_outlook')->and($order)->toContain('announce-exercise-results')
-        ->toContain('id:existing-work')->toContain('"send": false')->toContain('"preserve_prepared_html": true')
-        ->toContain('school-standard-v1')->toContain('data-school-email-layout');
-    expect(fn () => $service->sendSimulation($work, $actor, $input))->toThrow(HttpException::class);
+    expect(fn () => $service->sendSimulation($work, $actor, []))->toThrow(HttpException::class);
     Http::assertNothingSent();
 });
 

@@ -94,6 +94,17 @@
                 :class="{ 'materials-v2-workspace--resizing': isCategoryPanelResizing }"
                 :style="{ '--materials-category-width': `${visibleCategoryPanelWidth}px` }">
                 <aside id="materials-v2-categories" class="materials-v2-category-panel">
+                    <v-select
+                        v-model="selectedSchoolId"
+                        :items="schoolOptions"
+                        item-title="name"
+                        item-value="id"
+                        label="Quellschule"
+                        variant="outlined"
+                        density="compact"
+                        prepend-inner-icon="mdi-school-outline"
+                        hide-details
+                        class="materials-v2-school-filter mb-4" />
                     <div class="materials-v2-category-panel-heading">
                         <span>{{ isClusterView ? 'Clusters' : 'Eigene Kategorien' }}</span>
                         <v-btn
@@ -128,6 +139,9 @@
                             </template>
                             <v-list-item-title class="text-body-2">
                                 {{ cluster.name }}
+                                <div class="text-caption text-medium-emphasis">
+                                    {{ sourceSchoolName(cluster.school_id) }}
+                                </div>
                             </v-list-item-title>
                             <template #append>
                                 <span
@@ -154,9 +168,9 @@
                             class="materials-v2-category-item mb-1 px-2"
                             min-height="42"
                             rounded="lg"
-                            :active="selectedCategory === category.name"
+                            :active="selectedCategory === customCategoryKey(category.name)"
                             color="primary"
-                            @click="selectCategory(category.name)">
+                            @click="selectCategory(customCategoryKey(category.name))">
                             <template #prepend>
                                 <v-icon size="18" class="mr-2">mdi-shape-outline</v-icon>
                             </template>
@@ -171,6 +185,7 @@
                                         {{ category.items_count }}
                                     </span>
                                     <v-btn
+                                        v-if="ownCategory(category.name)"
                                         class="materials-v2-category-edit-button"
                                         icon="mdi-pencil-outline"
                                         size="x-small"
@@ -178,7 +193,7 @@
                                         title="Kategorie bearbeiten"
                                         @click.stop="openCategoryDialog(category.name)" />
                                     <v-btn
-                                        v-if="category.items_count === 0"
+                                        v-if="ownCategory(category.name)?.items_count === 0"
                                         class="materials-v2-category-delete-button"
                                         icon="mdi-delete-outline"
                                         size="x-small"
@@ -320,11 +335,11 @@
                         :class="[
                             'materials-v2-card',
                             `materials-v2-card--${activeCardDisplayMode}`,
-                            { 'materials-v2-card--reminder': isReminderCategory(item.category) },
-                            { 'materials-v2-card--screenshot': isScreenshotCategory(item.category) },
-                            { 'materials-v2-card--link': isLinkCategory(item.category) },
-                            { 'materials-v2-card--file': isFileCategory(item.category) },
-                            { 'materials-v2-card--note': isNoteCategory(item.category) },
+                            { 'materials-v2-card--reminder': isReminderCategory(itemSystemCategory(item)) },
+                            { 'materials-v2-card--screenshot': isScreenshotCategory(itemSystemCategory(item)) },
+                            { 'materials-v2-card--link': usesLinkUrl(itemSystemCategory(item)) },
+                            { 'materials-v2-card--file': isFileCategory(itemSystemCategory(item)) },
+                            { 'materials-v2-card--note': isNoteCategory(itemSystemCategory(item)) },
                             'h-100',
                         ]"
                         :rounded="activeCardDisplayMode === 'large' ? 'xl' : 'lg'"
@@ -347,7 +362,7 @@
                                             {{ Math.round(item.search_score) }} Punkte
                                         </v-chip>
                                         <v-chip
-                                            v-if="supportsDocumentProcessing(item.category)"
+                                            v-if="supportsDocumentProcessing(itemSystemCategory(item))"
                                             size="x-small"
                                             :color="statusMeta(item.processing_status).color"
                                             variant="tonal"
@@ -359,12 +374,28 @@
                                     <div class="d-flex align-center flex-wrap ga-2">
                                         <h2 class="materials-v2-card-title">{{ item.title }}</h2>
                                         <v-chip
-                                            v-if="item.category"
+                                            v-if="itemSystemCategory(item)"
                                             size="x-small"
                                             color="secondary"
                                             variant="tonal"
-                                            :prepend-icon="categoryIcon(item.category)">
-                                            {{ item.category }}
+                                            :prepend-icon="categoryIcon(itemSystemCategory(item))">
+                                            {{ itemSystemCategory(item) }}
+                                        </v-chip>
+                                        <v-chip
+                                            v-if="itemCustomCategory(item)"
+                                            size="x-small"
+                                            color="secondary"
+                                            variant="outlined"
+                                            prepend-icon="mdi-tag-outline">
+                                            {{ itemCustomCategory(item) }}
+                                        </v-chip>
+                                        <v-chip
+                                            v-if="isVideoCategory(itemSystemCategory(item)) && item.duration_seconds"
+                                            size="x-small"
+                                            variant="tonal"
+                                            prepend-icon="mdi-timer-outline"
+                                            :aria-label="`Dauer ${formatVideoDuration(item.duration_seconds)}`">
+                                            {{ formatVideoDuration(item.duration_seconds) }}
                                         </v-chip>
                                         <v-chip
                                             v-if="item.cluster"
@@ -374,10 +405,17 @@
                                             prepend-icon="mdi-folder-outline">
                                             {{ item.cluster.name }}
                                         </v-chip>
+                                        <v-chip
+                                            class="materials-v2-source-school"
+                                            size="x-small"
+                                            variant="outlined"
+                                            prepend-icon="mdi-school-outline">
+                                            {{ sourceSchoolName(item.school_id) }}
+                                        </v-chip>
                                     </div>
                                 </div>
 
-                                <v-menu>
+                                <v-menu v-if="item.can_edit !== false">
                                     <template #activator="{ props }">
                                         <v-btn
                                             v-bind="props"
@@ -392,18 +430,18 @@
                                             title="Bearbeiten"
                                             @click.stop="openEditDialog(item)" />
                                         <v-list-item
-                                            v-if="supportsDocumentProcessing(item.category)"
+                                            v-if="supportsDocumentProcessing(itemSystemCategory(item))"
                                             prepend-icon="mdi-paperclip-plus"
                                             title="Anlagen hinzufügen"
                                             @click.stop="openAttachmentDialog(item)" />
                                         <v-list-item
-                                            v-if="supportsDocumentProcessing(item.category)"
+                                            v-if="supportsDocumentProcessing(itemSystemCategory(item))"
                                             prepend-icon="mdi-refresh"
                                             title="Automatische Tags neu berechnen"
                                             @click.stop="recalculateAutomaticTags(item)" />
                                         <v-list-item
                                             v-if="
-                                                supportsDocumentProcessing(item.category)
+                                                supportsDocumentProcessing(itemSystemCategory(item))
                                                 && ['failed', 'partial'].includes(item.processing_status)
                                             "
                                             prepend-icon="mdi-file-refresh-outline"
@@ -420,7 +458,7 @@
                             </div>
 
                             <button
-                                v-if="isScreenshotCategory(item.category) && item.attachments?.[0]?.preview_url"
+                                v-if="isScreenshotCategory(itemSystemCategory(item)) && item.attachments?.[0]?.preview_url"
                                 type="button"
                                 class="materials-v2-screenshot-thumbnail-button"
                                 :aria-label="`${item.title} in der Vorschau öffnen`"
@@ -439,7 +477,7 @@
                             </button>
 
                             <div
-                                v-if="isReminderCategory(item.category) && item.reminder_date"
+                                v-if="isReminderCategory(itemSystemCategory(item)) && item.reminder_date"
                                 class="materials-v2-reminder-date">
                                 <div class="materials-v2-reminder-calendar-sheet" aria-hidden="true">
                                     <span>{{ reminderMonthLabel(item.reminder_date) }}</span>
@@ -460,7 +498,7 @@
                             </div>
 
                             <a
-                                v-if="isLinkCategory(item.category) && isHttpUrl(item.link_url)"
+                                v-if="isHttpUrl(item.link_url)"
                                 class="materials-v2-link-target"
                                 :href="normalizedHttpUrl(item.link_url)"
                                 target="_blank"
@@ -470,14 +508,14 @@
                                     <v-icon size="22">mdi-web</v-icon>
                                 </span>
                                 <span class="materials-v2-link-copy">
-                                    <small>Web-Link</small>
+                                    <small>{{ isVideoCategory(itemSystemCategory(item)) ? 'Video-Link' : 'Web-Link' }}</small>
                                     <strong>{{ linkDisplay(item.link_url) }}</strong>
                                 </span>
                                 <v-icon class="materials-v2-link-open-icon" size="18">mdi-arrow-top-right</v-icon>
                             </a>
 
                             <div
-                                v-if="isNoteCategory(item.category) && activeCardDisplayMode !== 'compact'"
+                                v-if="isNoteCategory(itemSystemCategory(item)) && activeCardDisplayMode !== 'compact'"
                                 class="materials-v2-note-sheet">
                                 <div class="materials-v2-note-sheet-label">
                                     <v-icon size="16">mdi-note-text-outline</v-icon>
@@ -493,11 +531,11 @@
                             <p
                                 v-else-if="activeCardDisplayMode === 'large'"
                                 class="materials-v2-description materials-v2-description--empty">
-                                {{ isReminderCategory(item.category) || isLinkCategory(item.category) ? 'Keine Notiz' : 'Keine Beschreibung' }}
+                                {{ isReminderCategory(itemSystemCategory(item)) || usesLinkUrl(itemSystemCategory(item)) ? 'Keine Notiz' : 'Keine Beschreibung' }}
                             </p>
 
                             <v-alert
-                                v-if="supportsDocumentProcessing(item.category) && item.processing_error"
+                                v-if="supportsDocumentProcessing(itemSystemCategory(item)) && item.processing_error"
                                 class="mb-4"
                                 density="compact"
                                 type="warning"
@@ -507,8 +545,7 @@
 
                             <div
                                 v-if="
-                                    supportsDocumentProcessing(item.category)
-                                    && activeCardDisplayMode !== 'compact'
+                                    activeCardDisplayMode !== 'compact'
                                     && item.user_keywords?.length
                                 "
                                 class="materials-v2-keyword-block">
@@ -533,21 +570,21 @@
 
                             <div
                                 v-if="
-                                    !isReminderCategory(item.category)
-                                    && !isLinkCategory(item.category)
-                                    && !isNoteCategory(item.category)
+                                    !isReminderCategory(itemSystemCategory(item))
+                                    && (!usesLinkUrl(itemSystemCategory(item)) || item.attachments?.length)
+                                    && !isNoteCategory(itemSystemCategory(item))
                                 "
                                 :class="[
                                     'materials-v2-attachments',
-                                    { 'materials-v2-file-browser': isFileCategory(item.category) },
+                                    { 'materials-v2-file-browser': isFileCategory(itemSystemCategory(item)) },
                                 ]">
                                 <div class="materials-v2-attachment-heading">
                                     <v-icon size="18">
-                                        {{ isFileCategory(item.category) ? 'mdi-folder-open-outline' : 'mdi-paperclip' }}
+                                        {{ isFileCategory(itemSystemCategory(item)) ? 'mdi-folder-open-outline' : 'mdi-paperclip' }}
                                     </v-icon>
                                     {{ item.attachments?.length || 0 }}
                                     {{
-                                        isFileCategory(item.category)
+                                        isFileCategory(itemSystemCategory(item))
                                             ? item.attachments?.length === 1 ? 'Datei' : 'Dateien'
                                             : item.attachments?.length === 1 ? 'Anlage' : 'Anlagen'
                                     }}
@@ -555,7 +592,7 @@
 
                                 <div
                                     v-if="
-                                        (activeCardDisplayMode === 'large' || isFileCategory(item.category))
+                                        (activeCardDisplayMode === 'large' || isFileCategory(itemSystemCategory(item)))
                                         && item.attachments?.length
                                     "
                                     class="d-flex flex-column ga-2 mt-2">
@@ -569,7 +606,7 @@
                                         <button type="button" class="materials-v2-attachment-name" @click="previewAttachment(attachment)">
                                             {{ attachment.original_name }}
                                         </button>
-                                        <span v-if="isFileCategory(item.category)" class="materials-v2-file-kind">
+                                        <span v-if="isFileCategory(itemSystemCategory(item))" class="materials-v2-file-kind">
                                             {{ fileExtension(attachment.original_name) }}
                                         </span>
                                         <span class="materials-v2-file-size">{{ formatFileSize(attachment.size_bytes) }}</span>
@@ -588,6 +625,7 @@
                                             variant="text"
                                             title="Herunterladen" />
                                         <v-btn
+                                            v-if="item.can_edit !== false"
                                             icon="mdi-close"
                                             size="x-small"
                                             variant="text"
@@ -665,17 +703,72 @@
                     {{ materialDialogTitle }}
                     <v-spacer />
                     <v-btn
-                        v-if="materialDialog.mode === 'edit'"
+                        v-if="materialDialog.mode !== 'create'"
                         class="materials-v2-material-dialog-close"
                         icon="mdi-close"
                         size="small"
                         variant="text"
                         title="Schließen"
-                        aria-label="Material bearbeiten schließen"
+                        :aria-label="materialDialog.mode === 'view' ? 'Materialdetails schließen' : 'Material bearbeiten schließen'"
                         :disabled="materialDialog.saving"
                         @click="closeMaterialDialog" />
                 </v-card-title>
-                <v-card-text class="pa-6 pt-3">
+                <v-card-text v-if="materialDialog.mode === 'view'" class="pa-6 pt-3">
+                    <p class="text-body-2 text-medium-emphasis mb-3">
+                        {{ sourceSchoolName(materialDialog.item.school_id) }} · Zum Bearbeiten in das Quellkonto wechseln.
+                    </p>
+                    <div class="d-flex flex-wrap align-center ga-2 mb-3">
+                        <v-chip v-if="itemSystemCategory(materialDialog.item)" size="small">{{ itemSystemCategory(materialDialog.item) }}</v-chip>
+                        <v-chip v-if="itemCustomCategory(materialDialog.item)" size="small" variant="outlined">
+                            {{ itemCustomCategory(materialDialog.item) }}
+                        </v-chip>
+                        <v-chip v-if="materialDialog.item.cluster" size="small">{{ materialDialog.item.cluster.name }}</v-chip>
+                        <span v-if="isVideoCategory(itemSystemCategory(materialDialog.item)) && materialDialog.item.duration_seconds">
+                            Dauer {{ formatVideoDuration(materialDialog.item.duration_seconds) }}
+                        </span>
+                        <span v-if="materialDialog.item.reminder_date">
+                            {{ formatReminderDate(materialDialog.item.reminder_date) }}
+                            {{ materialDialog.item.reminder_time }}
+                        </span>
+                    </div>
+                    <p v-if="materialDialog.item.description" class="materials-v2-description mb-3">
+                        {{ materialDialog.item.description }}
+                    </p>
+                    <a
+                        v-if="isHttpUrl(materialDialog.item.link_url)"
+                        class="materials-v2-link-preview mb-3"
+                        :href="normalizedHttpUrl(materialDialog.item.link_url)"
+                        target="_blank"
+                        rel="noopener noreferrer">
+                        {{ linkDisplay(materialDialog.item.link_url) }}
+                        <v-icon size="16">mdi-open-in-new</v-icon>
+                    </a>
+                    <ul v-if="materialDialog.item.attachments?.length" class="list-unstyled">
+                        <li
+                            v-for="attachment in materialDialog.item.attachments"
+                            :key="attachment.id"
+                            class="materials-v2-attachment-row">
+                            <button
+                                type="button"
+                                class="materials-v2-attachment-name"
+                                @click="previewAttachment(attachment)">
+                                {{ attachment.original_name }}
+                            </button>
+                            <v-btn
+                                :href="attachment.download_url"
+                                icon="mdi-download"
+                                size="small"
+                                variant="text"
+                                :aria-label="`${attachment.original_name} herunterladen`" />
+                        </li>
+                    </ul>
+                    <div class="d-flex flex-wrap ga-2">
+                        <v-chip v-for="keyword in materialDialog.item.user_keywords" :key="keyword" size="small">
+                            {{ keyword }}
+                        </v-chip>
+                    </div>
+                </v-card-text>
+                <v-card-text v-else class="pa-6 pt-3">
                     <v-row dense>
                         <v-col cols="12" md="7">
                             <v-text-field
@@ -690,36 +783,38 @@
                                 @blur="validateMaterialField('title')" />
                         </v-col>
                         <v-col cols="12" md="5">
-                            <v-combobox
-                                v-if="!isDefaultForm"
+                            <v-select
                                 v-model="materialForm.category"
+                                class="materials-v2-system-chooser"
+                                label="Zuordnung"
+                                :items="systemCategoryOptions"
+                                item-title="name"
+                                item-value="value"
+                                variant="outlined"
+                                :error-messages="materialErrorMessages('system_category')"
+                                :disabled="materialDialog.saving" />
+                        </v-col>
+                        <v-col cols="12">
+                            <v-combobox
+                                v-model="materialForm.personalCategory"
                                 class="materials-v2-category-chooser"
-                                label="Kategorie (optional)"
+                                label="Eigene Kategorie (optional)"
                                 variant="outlined"
                                 maxlength="255"
                                 clearable
                                 :items="categoryOptions"
                                 :return-object="false"
-                                :error-messages="materialErrorMessages('category')"
+                                :error-messages="materialErrorMessages('custom_category')"
                                 :disabled="materialDialog.saving"
                                 hint="Bestehende Kategorie wählen oder eine neue eingeben"
                                 persistent-hint
-                                @blur="validateMaterialField('category')" />
-                            <v-text-field
-                                v-else
-                                class="materials-v2-fixed-category"
-                                :model-value="materialForm.category"
-                                label="Kategorie"
-                                variant="outlined"
-                                :prepend-inner-icon="categoryIcon(materialForm.category)"
-                                readonly
-                                hide-details />
+                                @blur="validateMaterialField('custom_category')" />
                         </v-col>
                     </v-row>
                     <v-combobox
                         v-if="isClusterableForm"
                         v-model="materialForm.clusterName"
-                        class="materials-v2-cluster-chooser mb-3"
+                        class="materials-v2-cluster-chooser mt-3 mb-3"
                         label="Cluster (optional)"
                         variant="outlined"
                         maxlength="255"
@@ -847,6 +942,21 @@
                             <v-icon size="16">mdi-open-in-new</v-icon>
                         </a>
                     </section>
+                    <v-text-field
+                        v-if="isVideoForm"
+                        v-model="materialForm.duration"
+                        class="mt-3"
+                        label="Dauer"
+                        placeholder="4:05"
+                        hint="Optional · M:ss oder H:mm:ss, z. B. 4:05"
+                        persistent-hint
+                        variant="outlined"
+                        prepend-inner-icon="mdi-timer-outline"
+                        maxlength="12"
+                        :error-messages="invalidVideoDuration
+                            ? ['Bitte eine Dauer im Format M:ss oder H:mm:ss eingeben.']
+                            : formErrors.duration_seconds"
+                        :disabled="materialDialog.saving" />
                     <v-file-input
                         v-if="isFileForm && materialDialog.mode === 'create'"
                         v-model="materialForm.attachments"
@@ -882,10 +992,10 @@
                         :disabled="materialDialog.saving"
                         @blur="validateMaterialField('description')" />
                     <v-text-field
-                        v-if="!isDefaultForm || isFileForm"
+                        v-if="materialDialog.mode === 'edit' || isDocumentForm"
                         v-model="materialForm.keywords"
                         class="materials-v2-keywords-field mt-2"
-                        label="Eigene Suchwörter (optional)"
+                        label="Eigene Stichworte (optional)"
                         hint="Mit Komma trennen, z. B. Bruchrechnen, Übung, 2. Klasse"
                         persistent-hint
                         variant="outlined"
@@ -894,7 +1004,9 @@
                         :disabled="materialDialog.saving"
                         @blur="validateMaterialField('user_keywords')" />
                     <section
-                        v-if="materialDialog.mode === 'edit' && !isReminderForm && !isLinkForm && !isNoteForm"
+                        v-if="materialDialog.mode === 'edit' && (
+                            materialDialog.item?.attachments?.length || (!isReminderForm && !isLinkForm && !isNoteForm)
+                        )"
                         class="materials-v2-edit-attachments">
                         <div class="materials-v2-edit-attachments-heading">
                             <div class="materials-v2-attachment-heading">
@@ -903,7 +1015,7 @@
                                 <span>({{ materialDialog.item?.attachments?.length || 0 }})</span>
                             </div>
                             <v-btn
-                                v-if="!isScreenshotForm"
+                                v-if="!isScreenshotForm && !isLinkForm && !isReminderForm && !isNoteForm"
                                 icon="mdi-paperclip-plus"
                                 size="x-small"
                                 variant="plain"
@@ -1071,7 +1183,7 @@
                         :error-messages="formErrors.attachments"
                         :disabled="materialDialog.saving" />
                 </v-card-text>
-                <v-card-actions class="px-6 pb-5">
+                <v-card-actions v-if="materialDialog.mode !== 'view'" class="px-6 pb-5">
                     <v-spacer />
                     <v-btn variant="text" :disabled="materialDialog.saving" @click="closeMaterialDialog">Abbrechen</v-btn>
                     <v-btn
@@ -1083,8 +1195,9 @@
                             || (isReminderForm && !materialForm.reminderDate)
                             || (isScreenshotForm && materialDialog.mode === 'create' && !screenshotFile)
                             || (isFileForm && materialDialog.mode === 'create' && !materialFiles.length)
-                            || (isLinkForm && !materialForm.linkUrl.trim())
+                            || (isLinkForm && !materialForm.linkUrl.trim() && !canKeepLegacyVideoWithoutLink)
                             || (isLinkForm && linkPreview.state === 'checking')
+                            || (isVideoForm && invalidVideoDuration)
                             || (isNoteForm && !materialForm.description.trim())
                         "
                         @click="saveMaterial()">
@@ -1344,23 +1457,27 @@ import {
     formatDateTime,
     formatFileSize,
     formatReminderDate,
+    formatVideoDuration,
     fuzzyTextMatch,
     fileCategoryName,
     isDefaultCategory,
     isFileCategory,
-    isLinkCategory,
     isNoteCategory,
     isReminderCategory,
     isScreenshotCategory,
+    isVideoCategory,
     keywordStatusMeta,
     linkCategoryName,
     noteCategoryName,
+    parseVideoDuration,
     reminderBadge,
     reminderCategoryName,
     reminderDate,
     screenshotCategoryName,
     statusMeta,
     supportsDocumentProcessing,
+    usesLinkUrl,
+    videoCategoryName,
 } from '@/domains/materialsV2/presentation'
 import { useMaterialV2Precognition } from '@/domains/materialsV2/useMaterialV2Precognition'
 import { useMaterialsV2Polling } from '@/domains/materialsV2/useMaterialsV2Polling'
@@ -1527,8 +1644,13 @@ function stopCategoryPanelResize(persist = true) {
 
 const {
     items,
+    itemsCount,
     categoryDetails,
+    customCategoryDetails,
+    ownCategoryDetails,
     clusterDetails,
+    ownClusterDetails,
+    sourceSchools,
     maxUploadSizeKb,
     loading,
     loadError,
@@ -1543,7 +1665,9 @@ const reminderDisplayModeOptions = ['standard', 'calendar']
 const calendarDisplayModeOptions = ['month', 'week']
 const calendarWeekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
 const clustersViewValue = '__clusters__'
+const customCategoryPrefix = 'custom:'
 const search = ref('')
+const selectedSchoolId = ref(0)
 const selectedCategory = ref(categoryFromRoute(route.query.category, route.query.section))
 const selectedClusterId = ref(clusterIdFromQuery(route.query.cluster))
 const displayMode = ref(displayModeFromQuery(route.query.view) || loadStoredDisplayMode())
@@ -1563,22 +1687,26 @@ const materialDialog = reactive({
 const materialForm = reactive({
     title: '',
     category: '',
+    personalCategory: '',
     clusterName: '',
     description: '',
     reminderDate: '',
     reminderTime: '',
     linkUrl: '',
+    duration: '',
     keywords: '',
     attachments: [],
 })
 const formErrors = reactive({
     title: [],
-    category: [],
+    system_category: [],
+    custom_category: [],
     cluster_name: [],
     description: [],
     reminder_date: [],
     reminder_time: [],
     link_url: [],
+    duration_seconds: [],
     user_keywords: [],
     attachments: [],
 })
@@ -1659,17 +1787,21 @@ const { configurePolling } = useMaterialsV2Polling(() => {
 const hasProcessingItems = computed(() =>
     items.value.some((item) => ['pending', 'processing'].includes(item.processing_status)),
 )
-const categoryOptions = computed(() => categoryDetails.value.map((category) => category.name))
-const clusterOptions = computed(() => clusterDetails.value.map((cluster) => cluster.name))
-const customCategoryDetails = computed(() =>
-    categoryDetails.value.filter((category) => !isDefaultCategory(category.name)),
-)
+const categoryOptions = computed(() => ownCategoryDetails.value.map((category) => category.name))
+const systemCategoryOptions = [
+    { name: 'Keine Zuordnung', value: '' },
+    ...[reminderCategoryName, screenshotCategoryName, linkCategoryName, videoCategoryName, fileCategoryName, noteCategoryName]
+        .map((name) => ({ name, value: name })),
+]
+const clusterOptions = computed(() => ownClusterDetails.value.map((cluster) => cluster.name))
+const schoolOptions = computed(() => [{ id: 0, name: 'Alle Schulen' }, ...sourceSchools.value])
 const systemCategoryDetails = computed(() => [
     {
         name: allCategoriesValue,
         label: 'Alle Materialien',
         icon: 'mdi-view-grid-outline',
-        items_count: categoryDetails.value.reduce((total, category) => total + Number(category.items_count || 0), 0),
+        items_count: itemsCount.value
+            ?? [...categoryDetails.value, ...customCategoryDetails.value].reduce((total, category) => total + Number(category.items_count || 0), 0),
     },
     {
         name: reminderCategoryName,
@@ -1688,6 +1820,12 @@ const systemCategoryDetails = computed(() => [
         label: linkCategoryName,
         icon: categoryIcon(linkCategoryName),
         items_count: categoryItemCount(linkCategoryName),
+    },
+    {
+        name: videoCategoryName,
+        label: videoCategoryName,
+        icon: categoryIcon(videoCategoryName),
+        items_count: categoryItemCount(videoCategoryName),
     },
     {
         name: fileCategoryName,
@@ -1717,7 +1855,7 @@ const selectedCategoryLabel = computed(() => {
         return selectedCluster.value ? `Clusters · ${selectedCluster.value.name}` : 'Clusters'
     }
 
-    return selectedCategory.value === allCategoriesValue ? 'Alle Materialien' : selectedCategory.value
+    return selectedCategory.value === allCategoriesValue ? 'Alle Materialien' : customCategoryName(selectedCategory.value)
 })
 const isCustomCategorySelected = computed(
     () =>
@@ -1760,7 +1898,7 @@ const calendarDays = computed(() => {
     return buildCalendarDays({
         focusDate,
         range: calendarVisibleRange.value,
-        items: items.value,
+        items: items.value.map((item) => ({ ...item, source_school_name: sourceSchoolName(item.school_id) })),
     })
 })
 const calendarPeriodLabel = computed(() => {
@@ -1784,7 +1922,16 @@ const schoolLogoSrc = computed(() =>
 )
 const isReminderForm = computed(() => isReminderCategory(materialForm.category))
 const isScreenshotForm = computed(() => isScreenshotCategory(materialForm.category))
-const isLinkForm = computed(() => isLinkCategory(materialForm.category))
+const isLinkForm = computed(() => usesLinkUrl(materialForm.category))
+const isVideoForm = computed(() => isVideoCategory(materialForm.category))
+const videoDurationSeconds = computed(() => parseVideoDuration(materialForm.duration))
+const invalidVideoDuration = computed(() => materialForm.duration.trim() !== '' && videoDurationSeconds.value === null)
+const canKeepLegacyVideoWithoutLink = computed(() =>
+    materialDialog.mode === 'edit'
+    && isVideoForm.value
+    && isVideoCategory(itemSystemCategory(materialDialog.item))
+    && !materialDialog.item?.link_url,
+)
 const isFileForm = computed(() => isFileCategory(materialForm.category))
 const isNoteForm = computed(() => isNoteCategory(materialForm.category))
 const isDefaultForm = computed(
@@ -1794,6 +1941,9 @@ const isDefaultForm = computed(
         || isLinkForm.value
         || isFileForm.value
         || isNoteForm.value,
+)
+const isDocumentForm = computed(() =>
+    !isDefaultForm.value || isFileForm.value || (canKeepLegacyVideoWithoutLink.value && !materialForm.linkUrl),
 )
 const isClusterableForm = computed(
     () =>
@@ -1817,6 +1967,10 @@ const linkPreviewAlertTitle = computed(() => ({
     warning: 'Zieladresse nicht bestätigt',
 }[linkPreview.state] || ''))
 const materialDialogIcon = computed(() => {
+    if (materialDialog.mode === 'view') {
+        return categoryIcon(itemSystemCategory(materialDialog.item))
+    }
+
     if (isReminderForm.value) {
         return materialDialog.mode === 'create' ? 'mdi-calendar-plus' : 'mdi-calendar-edit'
     }
@@ -1826,6 +1980,10 @@ const materialDialogIcon = computed(() => {
     }
 
     if (isLinkForm.value) {
+        if (isVideoForm.value) {
+            return materialDialog.mode === 'create' ? 'mdi-video-plus-outline' : 'mdi-video-outline'
+        }
+
         return materialDialog.mode === 'create' ? 'mdi-link-plus' : 'mdi-link-variant'
     }
 
@@ -1840,6 +1998,10 @@ const materialDialogIcon = computed(() => {
     return materialDialog.mode === 'create' ? 'mdi-file-plus-outline' : 'mdi-file-edit-outline'
 })
 const materialDialogTitle = computed(() => {
+    if (materialDialog.mode === 'view') {
+        return materialDialog.item.title
+    }
+
     if (isReminderForm.value) {
         return materialDialog.mode === 'create' ? 'Termin hinzufügen' : 'Termin bearbeiten'
     }
@@ -1849,6 +2011,10 @@ const materialDialogTitle = computed(() => {
     }
 
     if (isLinkForm.value) {
+        if (isVideoForm.value) {
+            return materialDialog.mode === 'create' ? 'Video hinzufügen' : 'Video bearbeiten'
+        }
+
         return materialDialog.mode === 'create' ? 'Link hinzufügen' : 'Link bearbeiten'
     }
 
@@ -1888,6 +2054,39 @@ function clusterSearchFilter(value, query) {
     return fuzzyTextMatch(value, query)
 }
 
+function sourceSchoolName(schoolId) {
+    return sourceSchools.value.find((school) => school.id === schoolId)?.name
+        || (schoolId ? `Schule #${schoolId}` : schoolName.value)
+}
+
+function ownCategory(name) {
+    return ownCategoryDetails.value.find((category) =>
+        category.name.toLocaleLowerCase('de-AT') === name.toLocaleLowerCase('de-AT'),
+    )
+}
+
+function itemSystemCategory(item) {
+    return item && Object.hasOwn(item, 'system_category')
+        ? item.system_category
+        : (isDefaultCategory(item?.category) ? item.category : null)
+}
+
+function itemCustomCategory(item) {
+    return Object.hasOwn(item, 'custom_category')
+        ? item.custom_category
+        : (isDefaultCategory(item.category) ? null : item.category)
+}
+
+function customCategoryKey(name) {
+    return isDefaultCategory(name) || [allCategoriesValue, clustersViewValue].includes(name) || name.startsWith(customCategoryPrefix)
+        ? customCategoryPrefix + name
+        : name
+}
+
+function customCategoryName(key) {
+    return key.startsWith(customCategoryPrefix) ? key.slice(customCategoryPrefix.length) : key
+}
+
 watch(search, () => {
     window.clearTimeout(searchTimer)
 
@@ -1901,16 +2100,41 @@ watch(search, () => {
     }, 350)
 })
 
+watch(selectedSchoolId, async (schoolId) => {
+    if (isResettingFiltersAfterCreate) {
+        return
+    }
+
+    page.value = 1
+    if (!isClusterView.value) {
+        await Promise.all([loadConfig(), loadItems()])
+
+        return
+    }
+
+    materialsStore.clearItems()
+    const previousClusterId = selectedClusterId.value
+    if (await loadConfig() && selectedSchoolId.value === schoolId && selectedClusterId.value === previousClusterId) {
+        await loadItems()
+    }
+})
+
 watch(
     () => materialForm.linkUrl,
     () => {
-        if (!materialDialog.open || !isLinkForm.value) {
+        if (!materialDialog.open || !isLinkForm.value || isVideoForm.value || hasUnchangedLink()) {
             return
         }
 
         scheduleLinkInspection()
     },
 )
+
+watch(isVideoForm, (isVideo) => {
+    if (isVideo) {
+        resetLinkPreview()
+    }
+})
 
 watch(selectedCategory, (category) => {
     if (category === clustersViewValue) {
@@ -2075,11 +2299,12 @@ async function loadItems() {
 
     await materialsStore.loadItems({
         search: search.value,
-        category:
-            selectedCategory.value === allCategoriesValue || isClusterView.value
-                ? undefined
-                : selectedCategory.value,
+        systemCategory: isDefaultCategory(selectedCategory.value) ? selectedCategory.value : undefined,
+        customCategory: isCustomCategorySelected.value
+            ? customCategoryName(selectedCategory.value)
+            : undefined,
         clusterId: isClusterView.value ? selectedClusterId.value : undefined,
+        sourceSchoolId: selectedSchoolId.value,
         page: page.value,
         calendarRange: range,
         reminderCategory: reminderCategoryName,
@@ -2094,8 +2319,12 @@ async function loadItems() {
 }
 
 async function loadConfig() {
-    await materialsStore.loadConfig()
-    ensureSelectedCluster()
+    const loaded = await materialsStore.loadConfig(selectedSchoolId.value)
+    if (loaded) {
+        ensureSelectedCluster()
+    }
+
+    return loaded
 }
 
 function clearSearch() {
@@ -2276,11 +2505,13 @@ async function jumpToAdjacentReminder(direction) {
     const isNext = direction === 'next'
     const referenceDate = parseCalendarDate(calendarFocusDate.value)
     const boundaryDate = formatCalendarDate(addCalendarDays(referenceDate, isNext ? 1 : -1))
+    const sourceSchoolId = selectedSchoolId.value
 
     try {
         const response = await axios.get(materialsV2Api.items(), {
             params: {
-                category: reminderCategoryName,
+                system_category: reminderCategoryName,
+                ...(sourceSchoolId ? { source_school_id: sourceSchoolId } : {}),
                 reminder_from: isNext ? boundaryDate : undefined,
                 reminder_to: isNext ? undefined : boundaryDate,
                 reminder_order: isNext ? 'asc' : 'desc',
@@ -2288,6 +2519,10 @@ async function jumpToAdjacentReminder(direction) {
                 per_page: 6,
             },
         })
+        if (selectedSchoolId.value !== sourceSchoolId) {
+            return
+        }
+
         const adjacentReminder = (response.data?.data || []).find((item) => item.reminder_date)
 
         if (!adjacentReminder) {
@@ -2380,7 +2615,7 @@ async function deleteCategory() {
             },
         })
 
-        if (selectedCategory.value === categoryName) {
+        if (selectedCategory.value === customCategoryKey(categoryName)) {
             selectedCategory.value = allCategoriesValue
         }
 
@@ -2417,8 +2652,8 @@ async function saveCategory() {
             })
         const savedCategoryName = response.data?.data?.name || categoryName
 
-        if (isEditing && selectedCategory.value === categoryDialog.originalName) {
-            selectedCategory.value = savedCategoryName
+        if (isEditing && selectedCategory.value === customCategoryKey(categoryDialog.originalName)) {
+            selectedCategory.value = customCategoryKey(savedCategoryName)
         }
 
         await Promise.all([loadConfig(), isEditing ? loadItems() : Promise.resolve()])
@@ -2446,12 +2681,13 @@ function openCreateDialog() {
     isAutomaticTagEditing.value = false
     materialDialog.mode = 'create'
     materialDialog.item = null
-    materialForm.category = selectedCategory.value === allCategoriesValue ? '' : selectedCategory.value
+    materialForm.category = isDefaultCategory(selectedCategory.value) ? selectedCategory.value : ''
+    materialForm.personalCategory = isCustomCategorySelected.value ? customCategoryName(selectedCategory.value) : ''
     if (isScreenshotCategory(materialForm.category)) {
         materialForm.title = 'Screenshot'
     }
-    if (isLinkCategory(materialForm.category)) {
-        materialForm.title = 'Link'
+    if (usesLinkUrl(materialForm.category)) {
+        materialForm.title = isVideoForm.value ? 'Video' : 'Link'
     }
     if (isFileCategory(materialForm.category)) {
         materialForm.title = 'Dateien'
@@ -2484,8 +2720,8 @@ function openSystemCategoryCreateDialog(category) {
         return
     }
 
-    if (isLinkCategory(category)) {
-        openLinkDialog()
+    if (usesLinkUrl(category)) {
+        openLinkDialog(category)
 
         return
     }
@@ -2511,13 +2747,13 @@ function openScreenshotDialog() {
     materialDialog.open = true
 }
 
-function openLinkDialog() {
+function openLinkDialog(category = linkCategoryName) {
     resetForm()
     isAutomaticTagEditing.value = false
     materialDialog.mode = 'create'
     materialDialog.item = null
-    materialForm.title = 'Link'
-    materialForm.category = linkCategoryName
+    materialForm.title = isVideoCategory(category) ? 'Video' : 'Link'
+    materialForm.category = category
     materialDialog.open = true
 }
 
@@ -2630,6 +2866,16 @@ function scheduleLinkInspection() {
 async function inspectLinkUrl({ force = false } = {}) {
     window.clearTimeout(linkPreviewTimer)
 
+    if (isVideoForm.value) {
+        return isHttpUrl(materialForm.linkUrl)
+    }
+
+    if (hasUnchangedLink()) {
+        resetLinkPreview()
+
+        return true
+    }
+
     const requestedUrl = normalizedHttpUrl(materialForm.linkUrl)
     if (!requestedUrl) {
         linkPreviewRequestId += 1
@@ -2703,7 +2949,7 @@ function applySuggestedLinkTitle(title) {
     }
 
     const currentTitle = materialForm.title.trim()
-    if (!currentTitle || currentTitle === 'Link' || currentTitle === linkPreview.suggestedTitle) {
+    if (!currentTitle || (materialDialog.mode === 'create' && currentTitle === 'Link') || currentTitle === linkPreview.suggestedTitle) {
         materialForm.title = suggestedTitle
     }
 
@@ -2824,20 +3070,40 @@ function revokeScreenshotPreview() {
     screenshotPreviewUrl.value = ''
 }
 
-function openEditDialog(item) {
+async function openEditDialog(item) {
     resetForm()
     isAutomaticTagEditing.value = false
-    materialDialog.mode = 'edit'
     materialDialog.item = item
+    materialDialog.mode = item.can_edit === false ? 'view' : 'edit'
+    if (materialDialog.mode === 'view') {
+        try {
+            const response = await axios.get(materialsV2Api.item(item))
+            if (materialDialog.mode === 'view' && materialDialog.item?.id === item.id) {
+                materialDialog.item = response.data.data
+                materialDialog.open = true
+            }
+        } catch (error) {
+            notify(apiErrorMessage(error, 'Das Material konnte nicht geöffnet werden.'), 'error')
+        }
+
+        return
+    }
+
     materialForm.title = item.title || ''
-    materialForm.category = item.category || ''
+    materialForm.category = itemSystemCategory(item) || ''
+    materialForm.personalCategory = itemCustomCategory(item) || ''
     materialForm.clusterName = item.cluster?.name || ''
     materialForm.description = item.description || ''
     materialForm.reminderDate = item.reminder_date || ''
     materialForm.reminderTime = item.reminder_time || ''
     materialForm.linkUrl = item.link_url || ''
+    materialForm.duration = formatVideoDuration(item.duration_seconds)
     materialForm.keywords = (item.user_keywords || []).join(', ')
     materialDialog.open = true
+}
+
+function hasUnchangedLink() {
+    return materialDialog.mode === 'edit' && materialForm.linkUrl === materialDialog.item?.link_url
 }
 
 function openMaterialCard(item, event) {
@@ -2862,18 +3128,23 @@ function closeMaterialDialog() {
 }
 
 async function saveMaterial({ forceNewCategory = false, forceNewCluster = false } = {}) {
+    if (isVideoForm.value && invalidVideoDuration.value) {
+        return
+    }
+
     clearFormErrors()
     materialDialog.saving = true
     const isCreating = materialDialog.mode === 'create'
     const isSavingReminder = isReminderForm.value
     const isSavingScreenshot = isScreenshotForm.value
     const isSavingLink = isLinkForm.value
+    const isSavingVideo = isVideoForm.value
     const isSavingFile = isFileForm.value
     const isSavingNote = isNoteForm.value
 
     try {
         const initialLinkUrl = normalizedHttpUrl(materialForm.linkUrl)
-        if (isSavingLink && initialLinkUrl && linkPreview.checkedUrl !== initialLinkUrl) {
+        if (isSavingLink && !isSavingVideo && initialLinkUrl && !hasUnchangedLink() && linkPreview.checkedUrl !== initialLinkUrl) {
             await inspectLinkUrl({ force: true })
         }
 
@@ -2883,8 +3154,11 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
             const payload = new FormData()
             payload.append('title', materialForm.title.trim())
 
+            if (materialForm.category) {
+                payload.append('system_category', materialForm.category)
+            }
             if (normalizedCategory()) {
-                payload.append('category', normalizedCategory())
+                payload.append('custom_category', normalizedCategory())
             }
 
             if (forceNewCategory) {
@@ -2910,6 +3184,9 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
                 }
             } else if (isSavingLink) {
                 payload.append('link_url', linkUrl)
+                if (isSavingVideo && videoDurationSeconds.value !== null) {
+                    payload.append('duration_seconds', String(videoDurationSeconds.value))
+                }
             } else {
                 if (!isSavingScreenshot) {
                     normalizedKeywords().forEach((keyword) => payload.append('user_keywords[]', keyword))
@@ -2919,18 +3196,44 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
 
             await axios.post(materialsV2Api.storeItem(), payload)
         } else {
-            await axios.put(materialsV2Api.updateItem(materialDialog.item), {
+            const editedItem = materialDialog.item
+            const response = await axios.put(materialsV2Api.updateItem(editedItem), {
                 title: materialForm.title.trim(),
-                category: normalizedCategory() || null,
+                system_category: materialForm.category || null,
+                custom_category: normalizedCategory() || null,
                 force_new_category: forceNewCategory,
                 cluster_name: normalizedClusterName() || null,
                 force_new_cluster: forceNewCluster,
-                description: materialForm.description.trim() || null,
+                ...(materialForm.description !== (editedItem.description || '')
+                    ? { description: materialForm.description.trim() || null }
+                    : {}),
                 reminder_date: isSavingReminder ? materialForm.reminderDate : null,
                 reminder_time: isSavingReminder ? materialForm.reminderTime || null : null,
-                link_url: isSavingLink ? linkUrl : null,
-                user_keywords: isDefaultForm.value && !isSavingFile ? [] : normalizedKeywords(),
+                ...(isSavingLink && !hasUnchangedLink() ? { link_url: linkUrl } : {}),
+                ...(isSavingVideo && videoDurationSeconds.value !== (editedItem.duration_seconds ?? null)
+                    ? { duration_seconds: videoDurationSeconds.value }
+                    : {}),
+                ...(materialForm.keywords !== (editedItem.user_keywords || []).join(', ')
+                    ? { user_keywords: normalizedKeywords() }
+                    : {}),
             })
+            const saved = response?.data?.data
+            const previousCustomCategory = itemCustomCategory(editedItem)
+            const isPersonalFilter = isCustomCategorySelected.value
+            const previousCategory = isPersonalFilter && previousCustomCategory
+                ? customCategoryKey(previousCustomCategory)
+                : itemSystemCategory(editedItem)
+            const newCustomCategory = saved?.custom_category ?? normalizedCategory()
+            const newCategory = isPersonalFilter
+                ? (newCustomCategory && customCategoryKey(newCustomCategory))
+                : (saved?.system_category ?? materialForm.category)
+            if (selectedCategory.value === previousCategory && newCategory !== previousCategory) {
+                isResettingFiltersAfterCreate = true
+                selectedCategory.value = newCategory || allCategoriesValue
+                await nextTick()
+                isResettingFiltersAfterCreate = false
+            }
+            applyUpdatedMaterial(saved)
         }
 
         materialDialog.open = false
@@ -2943,7 +3246,7 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
                     : isSavingScreenshot
                       ? screenshotCategoryName
                       : isSavingLink
-                        ? linkCategoryName
+                        ? (isSavingVideo ? videoCategoryName : linkCategoryName)
                         : isSavingFile
                           ? fileCategoryName
                         : isSavingNote
@@ -2961,7 +3264,7 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
                 : isSavingScreenshot
                   ? 'Screenshot gespeichert.'
                   : isSavingLink
-                    ? 'Link gespeichert.'
+                    ? (isSavingVideo ? 'Video gespeichert.' : 'Link gespeichert.')
                     : isSavingFile
                       ? 'Dateien gespeichert.'
                     : isSavingNote
@@ -2990,6 +3293,9 @@ async function resetFiltersAfterCreate(category = null) {
     window.clearTimeout(searchTimer)
     isResettingFiltersAfterCreate = true
     search.value = ''
+    if (selectedSchoolId.value && selectedSchoolId.value !== sourceSchools.value[0]?.id) {
+        selectedSchoolId.value = 0
+    }
     selectedCategory.value = category || allCategoriesValue
     page.value = 1
 
@@ -3012,13 +3318,13 @@ function showCategorySuggestion(error) {
 }
 
 async function useSuggestedCategory() {
-    materialForm.category = categorySuggestionDialog.existing
+    materialForm.personalCategory = categorySuggestionDialog.existing
     categorySuggestionDialog.open = false
     await saveMaterial()
 }
 
 async function keepNewCategory() {
-    materialForm.category = categorySuggestionDialog.entered
+    materialForm.personalCategory = categorySuggestionDialog.entered
     categorySuggestionDialog.open = false
     await saveMaterial({ forceNewCategory: true })
 }
@@ -3225,11 +3531,13 @@ function resetForm() {
     resetLinkPreview()
     materialForm.title = ''
     materialForm.category = ''
+    materialForm.personalCategory = ''
     materialForm.clusterName = ''
     materialForm.description = ''
     materialForm.reminderDate = ''
     materialForm.reminderTime = ''
     materialForm.linkUrl = ''
+    materialForm.duration = ''
     materialForm.keywords = ''
     materialForm.attachments = []
     clearFormErrors()
@@ -3252,12 +3560,14 @@ function materialErrorMessages(field) {
 
 function applyValidationErrors(error) {
     formErrors.title = validationMessages(error, 'title')
-    formErrors.category = validationMessages(error, 'category')
+    formErrors.system_category = validationMessages(error, 'system_category')
+    formErrors.custom_category = validationMessages(error, 'custom_category')
     formErrors.cluster_name = validationMessages(error, 'cluster_name')
     formErrors.description = validationMessages(error, 'description')
     formErrors.reminder_date = validationMessages(error, 'reminder_date')
     formErrors.reminder_time = validationMessages(error, 'reminder_time')
     formErrors.link_url = validationMessages(error, 'link_url')
+    formErrors.duration_seconds = validationMessages(error, 'duration_seconds')
     formErrors.user_keywords = validationMessages(error, 'user_keywords')
     formErrors.attachments = [
         ...validationMessages(error, 'attachments'),
@@ -3266,7 +3576,7 @@ function applyValidationErrors(error) {
 }
 
 function normalizedCategory() {
-    return String(materialForm.category || '').trim()
+    return String(materialForm.personalCategory || '').trim()
 }
 
 function normalizedClusterName() {

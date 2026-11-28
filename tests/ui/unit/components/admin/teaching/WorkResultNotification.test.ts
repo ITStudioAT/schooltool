@@ -2,134 +2,122 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import WorkResultNotification from '@/pages/admin/teaching/overview/components/WorkResultNotification.vue'
 
-const work = { id: 86, teaching_course_id: 16, title: 'E-Mails' }
+const work = { id: 86, teaching_course_id: 16, title: 'Wordtest – Fiktiv' }
+const draftId = 'af6798c8-d756-4b25-9aaa-3bc897005619'
+const rows = [
+    { student_id: 1, first_name: 'Anna', last_name: 'Zeller', email: 'anna@example.test', eligible: true, status: 'Ergebnis verfügbar' },
+    { student_id: 2, first_name: 'Emil', last_name: 'Alpha', email: 'emil@example.test', eligible: false, status: 'Bewertung noch offen' },
+    { student_id: 3, first_name: 'Maria', last_name: 'Berger', email: 'maria@example.test', eligible: true, status: 'Ergebnis verfügbar' },
+]
+const messages = [rows[2], rows[0]].map(row => ({
+    student_id: row.student_id, name: `${row.first_name} ${row.last_name}`, email: row.email, subject: 'Ergebnisse zum Wordtest',
+    text: `Sehr geehrte Frau ${row.last_name},\n\nAnhänge: keine`, html: `<p>Sehr geehrte Frau ${row.last_name},</p><p>Anhänge: keine</p>`,
+}))
 const data = {
-    work_id: 86, course_id: 16, simulation: true, transport: 'mailpit', subject: 'Ergebnisse E-Mails', body: '{PersönlicheAnrede}\n\nDie Testauswertung ist verfügbar.',
-    hash: 'a'.repeat(64), student_ids: [1], teacher: { first_name: 'Günther', last_name: 'Kron' },
-    rows: [
-        { student_id: 1, first_name: 'Anna', last_name: 'Zeller', email: 'anna@example.test', eligible: true, status: 'Ergebnis verfügbar' },
-        { student_id: 2, first_name: 'Emil', last_name: 'Alpha', email: 'emil@example.test', eligible: false, status: 'Bewertung noch offen' },
-    ],
-    messages: [
-        { student_id: 1, subject: '[Simulation] Ergebnisse E-Mails', text: 'Guten Tag Anna Zeller,\n\ndie Testauswertung ist verfügbar.', html: '<p>Anna Zeller</p>' },
-        { student_id: null, subject: '[Simulation] Ergebnisse E-Mails', text: 'Guten Tag Günther Kron,', html: '<p>Günther Kron</p>' },
-    ],
+    work_id: work.id, course_id: work.teaching_course_id, transport: 'postmark', subject: messages[0].subject, body: 'Ihre Ergebnisse sind verfügbar.',
+    sender: 'schule@example.test', sender_name: 'Schooltool', reply_to: 'lehrer@example.test', rows, student_ids: [1, 3],
+    messages, draft_id: null, ready: false, deliveries: [],
 }
-
-const mountDialog = () => mount(WorkResultNotification, { props: { work, date: '2026-10-16' }, global: { stubs: {
+const prepared = { ...data, draft_id: draftId, ready: true }
+const mountDialog = () => mount(WorkResultNotification, { props: { work, date: '2026-11-20', modelValue: true }, global: { stubs: {
     'v-btn': { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
     'v-dialog': { props: ['modelValue'], template: '<section v-if="modelValue" role="dialog"><slot /></section>' },
     'v-text-field': { props: ['modelValue', 'label'], emits: ['update:modelValue'], template: '<input :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
     'v-textarea': { props: ['modelValue', 'label'], emits: ['update:modelValue'], template: '<textarea :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
+    'v-select': { props: ['modelValue', 'label', 'items'], emits: ['update:modelValue'], template: '<select :aria-label="label" @change="$emit(\'update:modelValue\', Number($event.target.value))"><option v-for="item in items" :key="item.value" :value="item.value">{{ item.title }}</option></select>' },
 } } })
-const button = (wrapper: any, label: string) => wrapper.findAll('button').find((item: any) => item.text() === label)!
+const button = (wrapper: ReturnType<typeof mountDialog>, label: string) => wrapper.findAll('button').find(item => item.text() === label)
+const response = (data: object, evidence: object[] = []) => ({ data: { data, work: { result_mail_deliveries: evidence } } })
+
 afterEach(() => vi.unstubAllGlobals())
 
-it('shows a personal preview, surname sorting, excluded open work and a separate teacher copy before sending', async () => {
-    const post = vi.fn().mockResolvedValue({ data: { data } })
-    vi.stubGlobal('axios', { post })
+it('opens read-only, renders the full message and lets the teacher select a different personalized example', async () => {
+    const get = vi.fn().mockResolvedValue(response(data))
+    const post = vi.fn()
+    vi.stubGlobal('axios', { get, post })
     const wrapper = mountDialog()
     try {
-        await button(wrapper, 'Benachrichtigung vorbereiten').trigger('click'); await flushPromises()
-        expect(post).toHaveBeenCalledTimes(1)
-        expect(post.mock.calls[0][0]).toContain('/result-notifications/preview')
-        expect(wrapper.text()).toContain('separate Nachricht an die Lehrperson')
-        expect(wrapper.get('[aria-label="Persönliche Nachricht"]').text()).toContain('Guten Tag Anna Zeller,')
-        const rows = wrapper.get('[aria-label="Empfänger der Ergebnisbenachrichtigung"]').findAll('tbody tr')
-        expect(rows[0].text()).toContain('Alpha, Emil')
-        expect(rows[0].get('input').attributes('disabled')).toBeDefined()
-        expect(rows[1].get('input').element.checked).toBe(true)
-        expect(wrapper.get('iframe').attributes('sandbox')).toBe('')
+        await flushPromises()
+        expect(get).toHaveBeenCalledWith(expect.stringContaining('/result-notifications/draft'), { params: { date: '2026-11-20' } })
+        expect(post).not.toHaveBeenCalled()
+        expect(button(wrapper, 'Benachrichtigung vorbereiten')).toBeDefined()
+        expect(button(wrapper, 'Benachrichtigung versenden')).toBeUndefined()
+        const mail = wrapper.get('[aria-label="Persönliche Nachricht"]')
+        expect(mail.text()).toContain('Maria Berger <maria@example.test>')
+        expect(mail.text()).toContain('lehrer@example.test')
+        const iframe = mail.get('iframe')
+        expect(iframe.attributes('sandbox')).toBe('')
+        expect(iframe.attributes('srcdoc')).toBe(messages[0].html)
+        await wrapper.get('[aria-label="Persönliche Vorschau"]').setValue('1')
+        expect(iframe.attributes('srcdoc')).toBe(messages[1].html)
+        const recipients = wrapper.get('[aria-label="Empfänger der Ergebnisbenachrichtigung"]').findAll('tbody tr')
+        expect(recipients[0].text()).toContain('Alpha, Emil')
+        expect(recipients[0].get('input').attributes('disabled')).toBeDefined()
+        expect(wrapper.text()).not.toContain('Office-Auftrag')
     } finally { wrapper.unmount() }
 })
 
-it('requires a refreshed preview after edits and sends only the selected confirmed snapshot', async () => {
-    const updated = { ...data, subject: 'Angepasster Betreff', hash: 'b'.repeat(64) }
-    const after = { ...updated, student_ids: [], messages: [], rows: data.rows.map(row => ({ ...row, eligible: false, status: 'Bereits informiert' })) }
-    const saved = { ...work, simulation_notification: { rows: [{ student_id: 1 }] } }
-    const post = vi.fn().mockResolvedValueOnce({ data: { data } }).mockResolvedValueOnce({ data: { data: updated } })
-        .mockResolvedValueOnce({ data: { data: saved } }).mockResolvedValueOnce({ data: { data: after } })
-    vi.stubGlobal('axios', { post })
+it('requires a persisted unchanged draft and submits only its identifier in the separate send action', async () => {
+    const next = { ...prepared, draft_id: '4ce0a361-e690-4bdd-b4e4-1328688b0583', subject: 'Neuer Betreff', student_ids: [1],
+        messages: [{ ...messages[1], subject: 'Neuer Betreff' }] }
+    const evidence = [{ student_id: 1, origin: 'schooltool_postmark' }]
+    const sent = { ...next, ready: false, rows: rows.map(row => row.student_id === 1 ? { ...row, eligible: false } : row),
+        deliveries: [{ student_id: 1, state: 'accepted' }] }
+    const get = vi.fn().mockResolvedValue(response(data))
+    const post = vi.fn().mockResolvedValueOnce(response(prepared)).mockResolvedValueOnce(response(next)).mockResolvedValueOnce(response(sent, evidence))
+    vi.stubGlobal('axios', { get, post })
     const wrapper = mountDialog()
     try {
-        await button(wrapper, 'Benachrichtigung vorbereiten').trigger('click'); await flushPromises()
-        await wrapper.get('[aria-label="Betreff"]').setValue('Angepasster Betreff')
-        expect(button(wrapper, 'Testbenachrichtigungen senden').element.disabled).toBe(true)
-        await button(wrapper, 'Vorschau aktualisieren').trigger('click'); await flushPromises()
-        expect(button(wrapper, 'Testbenachrichtigungen senden').element.disabled).toBe(false)
-        await button(wrapper, 'Testbenachrichtigungen senden').trigger('click'); await flushPromises()
+        await flushPromises()
+        await button(wrapper, 'Benachrichtigung vorbereiten')!.trigger('click'); await flushPromises()
+        expect(wrapper.text()).toContain('Nachricht vorbereitet')
+        expect(post.mock.calls[0][0]).toContain('/result-notifications/prepare')
+        expect(post.mock.calls[0][1]).toMatchObject({ previous_id: null, student_ids: [1, 3] })
+        await wrapper.get('[aria-label="Betreff"]').setValue('Neuer Betreff')
+        await wrapper.get('[aria-label="Berger, Maria informieren"]').setValue(false)
+        expect((button(wrapper, 'Benachrichtigung versenden')!.element as HTMLButtonElement).disabled).toBe(true)
+        expect(wrapper.find('iframe').exists()).toBe(false)
+        await button(wrapper, 'Erneut vorbereiten')!.trigger('click'); await flushPromises()
+        expect(post.mock.calls[1][1]).toMatchObject({ previous_id: draftId, subject: 'Neuer Betreff', student_ids: [1] })
+        await button(wrapper, 'Benachrichtigung versenden')!.trigger('click'); await flushPromises()
         expect(post.mock.calls[2][0]).toContain('/result-notifications/send')
-        expect(post.mock.calls[2][1]).toEqual({ student_ids: [1], subject: updated.subject, body: updated.body, date: '2026-10-16', hash: updated.hash })
-        expect(wrapper.emitted('saved')).toEqual([[saved]])
-        expect(button(wrapper, 'Testbenachrichtigungen senden').element.disabled).toBe(true)
+        expect(post.mock.calls[2][1]).toEqual({ draft_id: next.draft_id, date: '2026-11-20' })
+        expect(wrapper.text()).toContain('1 von 1 Nachrichten von Postmark angenommen')
+        expect(button(wrapper, 'Benachrichtigung versenden')).toBeUndefined()
+        expect(wrapper.emitted('saved')).toEqual([[{ ...work, result_mail_deliveries: evidence }]])
     } finally { wrapper.unmount() }
 })
 
-it('copies an Office preparation order without posting to the local send route', async () => {
-    const office = { ...data, simulation: false, transport: 'office_outlook' }
-    const post = vi.fn().mockResolvedValueOnce({ data: { data: office } }).mockResolvedValueOnce({ data: { text: 'Geprüfter Vorbereitungsauftrag' } })
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    vi.stubGlobal('axios', { post }); vi.stubGlobal('navigator', { clipboard: { writeText } })
+it('restores the saved draft and distinguishes an unresolved response from acceptance', async () => {
+    const unknown = { ...prepared, transport: 'mailpit', ready: false, deliveries: [{ student_id: 1, state: 'uncertain' }] }
+    const get = vi.fn().mockResolvedValueOnce(response(prepared)).mockResolvedValueOnce(response(unknown))
+    const post = vi.fn().mockResolvedValue(response({ ...unknown, deliveries: [{ student_id: 1, state: 'accepted' }] }))
+    vi.stubGlobal('axios', { get, post })
     const wrapper = mountDialog()
     try {
-        await button(wrapper, 'Benachrichtigung vorbereiten').trigger('click'); await flushPromises()
-        await button(wrapper, 'Office-Auftrag kopieren').trigger('click'); await flushPromises()
-        expect(post.mock.calls[1][0]).toContain('/result-notifications/office-order')
-        expect(writeText).toHaveBeenCalledWith('Geprüfter Vorbereitungsauftrag')
-        expect(wrapper.emitted('saved')).toBeUndefined()
-        expect(wrapper.text()).toContain('versendet noch keine Nachrichten')
+        await flushPromises()
+        expect(wrapper.text()).toContain('Nachricht vorbereitet')
+        expect(wrapper.get('iframe').attributes('srcdoc')).toBe(messages[0].html)
+        await wrapper.setProps({ modelValue: false })
+        await wrapper.setProps({ modelValue: true }); await flushPromises()
+        expect(wrapper.text()).toContain('Lokaler Versand über Mailpit')
+        expect(wrapper.text()).toContain('Versandstatus ungeklärt')
+        expect(button(wrapper, 'Benachrichtigung versenden')).toBeUndefined()
+        expect(button(wrapper, 'Erneut vorbereiten')).toBeUndefined()
+        expect(post).not.toHaveBeenCalled()
+        await button(wrapper, 'Versandbeleg prüfen')!.trigger('click'); await flushPromises()
+        expect(post.mock.calls[0][0]).toContain('/result-notifications/reconcile')
+        expect(wrapper.text()).toContain('in Mailpit bestätigt')
     } finally { wrapper.unmount() }
 })
 
-it('does not publish a preview returned for another work', async () => {
-    vi.stubGlobal('axios', { post: vi.fn().mockResolvedValue({ data: { data: { ...data, work_id: 99 } } }) })
+it('ignores a draft returned for another work', async () => {
+    vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue(response({ ...data, work_id: 99 })) })
     const wrapper = mountDialog()
     try {
-        await button(wrapper, 'Benachrichtigung vorbereiten').trigger('click'); await flushPromises()
+        await flushPromises()
         expect(wrapper.text()).toContain('gehört nicht zu dieser Arbeit')
         expect(wrapper.find('[aria-label="Persönliche Nachricht"]').exists()).toBe(false)
-    } finally { wrapper.unmount() }
-})
-
-it('refreshes the default text for Du-Form and preserves manually edited text when switching back', async () => {
-    const initial = { ...data, default_body: data.body, address_form: 'sie' }
-    const informal = { ...initial, address_form: 'du', body: 'Lieber Günther,\n\ndeine Auswertung ist verfügbar.', default_body: 'Lieber Günther,\n\ndeine Auswertung ist verfügbar.' }
-    const post = vi.fn().mockResolvedValueOnce({ data: { data: initial } }).mockResolvedValueOnce({ data: { data: informal } })
-        .mockResolvedValueOnce({ data: { data: { ...informal, address_form: 'sie', body: 'Mein eigener Nachrichtentext' } } })
-    vi.stubGlobal('axios', { post })
-    const wrapper = mountDialog()
-    try {
-        await button(wrapper, 'Benachrichtigung vorbereiten').trigger('click'); await flushPromises()
-        await wrapper.get('input[type="radio"][value="du"]').setValue(true)
-        expect(button(wrapper, 'Testbenachrichtigungen senden').element.disabled).toBe(true)
-        await button(wrapper, 'Vorschau aktualisieren').trigger('click'); await flushPromises()
-        expect(post.mock.calls[1][1]).toMatchObject({ address_form: 'du' })
-        expect(post.mock.calls[1][1]).not.toHaveProperty('body')
-        await wrapper.get('[aria-label="Nachrichtentext"]').setValue('Mein eigener Nachrichtentext')
-        await wrapper.get('input[type="radio"][value="sie"]').setValue(true)
-        await button(wrapper, 'Vorschau aktualisieren').trigger('click'); await flushPromises()
-        expect(post.mock.calls[2][1].body).toBe('Mein eigener Nachrichtentext')
-    } finally { wrapper.unmount() }
-})
-
-it('shows the actual completion in Vienna time and sends a separate teacher-only styling preview', async () => {
-    const previewId = '44e828ba-e391-470d-ab66-ee2e784e9810'
-    const initial = { ...data, last_completed_at: '2026-10-24T18:00:00Z', student_ids: [], messages: [],
-        rows: data.rows.map(row => ({ ...row, eligible: false, status: 'Bereits informiert' })) }
-    const test = { ...initial, teacher_preview: true, preview_id: previewId, messages: [data.messages[1]] }
-    const post = vi.fn().mockResolvedValueOnce({ data: { data: initial } }).mockResolvedValueOnce({ data: { data: test } })
-        .mockResolvedValueOnce({ data: { data: work } }).mockResolvedValueOnce({ data: { data: test } })
-    vi.stubGlobal('axios', { post })
-    const wrapper = mountDialog()
-    try {
-        await button(wrapper, 'Benachrichtigung vorbereiten').trigger('click'); await flushPromises()
-        expect(wrapper.text()).toContain('24.10.2026, 20:00 Uhr')
-        expect(button(wrapper, 'Simulator-Mailpit öffnen').attributes('href')).toBe('http://127.0.0.1:8025')
-        await wrapper.findAll('label').find(label => label.text().includes('Nur eine Testvorschau'))!.get('input').setValue(true)
-        expect(button(wrapper, 'Testvorschau an mich senden').element.disabled).toBe(true)
-        await button(wrapper, 'Vorschau aktualisieren').trigger('click'); await flushPromises()
-        await button(wrapper, 'Testvorschau an mich senden').trigger('click'); await flushPromises()
-        expect(post.mock.calls[2][1]).toMatchObject({ student_ids: [], teacher_preview: true, preview_id: previewId, hash: test.hash })
-        expect(wrapper.text()).toContain('Schülernachrichten wurden nicht wiederholt')
+        expect(button(wrapper, 'Benachrichtigung vorbereiten')).toBeUndefined()
     } finally { wrapper.unmount() }
 })

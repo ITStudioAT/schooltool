@@ -977,9 +977,10 @@ test('foreign teachers schools and students cannot access Dropbox work endpoints
     $this->postJson($this->url.'/folder', ['folder_id' => 'id:folder'])->assertForbidden();
     $this->postJson($this->url.'/import')->assertForbidden();
     $notificationUrl = '/api/admin/teaching/course_works/'.$this->work->id.'/result-notifications';
-    $this->postJson($notificationUrl.'/preview')->assertForbidden();
+    $this->getJson($notificationUrl.'/draft')->assertForbidden();
+    $this->postJson($notificationUrl.'/prepare')->assertForbidden();
     $this->postJson($notificationUrl.'/send')->assertForbidden();
-    $this->postJson($notificationUrl.'/office-order')->assertForbidden();
+    $this->postJson($notificationUrl.'/reconcile')->assertForbidden();
     $this->deleteJson($this->url.'/connection')->assertForbidden();
     Http::assertNothingSent();
 })->with(['teacher', 'school', 'student']);

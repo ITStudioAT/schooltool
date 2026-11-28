@@ -4,6 +4,7 @@ use App\Jobs\MaterialsV2\ProcessMaterialV2Item;
 use App\Models\Licence;
 use App\Models\MaterialV2Attachment;
 use App\Models\MaterialV2Category;
+use App\Models\MaterialV2Cluster;
 use App\Models\MaterialV2Item;
 use App\Models\School;
 use App\Models\SchoolTool;
@@ -67,6 +68,203 @@ it('requires authentication', function () {
     $this->deleteJson('/api/admin/materials-v2/categories', ['name' => 'Biologie'])->assertUnauthorized();
 });
 
+it('shows directly linked personal materials in both accounts and revokes the read scope on unlink', function () {
+    Storage::fake('local');
+    Queue::fake();
+    $linkedSchool = School::factory()->create(['long_name' => 'Hop Testschule']);
+    $linkedSchool->licences()->attach(Licence::query()->sole()->id, [
+        'valid_until' => now()->addYear()->toDateString(),
+    ]);
+    $linked = User::factory()->create(['school_id' => $linkedSchool->id]);
+    $linked->assignRole('materials_admin');
+
+    $this->actingAs($this->user, 'web')
+        ->postJson('/api/admin/hopper_accounts', [
+            'school_id' => $linkedSchool->id,
+            'email' => $linked->email,
+            'password' => 'password',
+        ])->assertOk();
+    $this->user->refresh();
+
+    $cluster = MaterialV2Cluster::factory()->create([
+        'school_id' => $linkedSchool->id,
+        'user_id' => $linked->id,
+    ]);
+    [$ownItem, $linkedItem, $foreignItem, $mismatchedItem] = collect([
+        [$this->user, $this->school->id, 'Eigener Quantenversuch'],
+        [$linked, $linkedSchool->id, 'Verknüpfter Quantenversuch'],
+        [$this->otherUser, $this->school->id, 'Fremder Quantenversuch'],
+        [$linked, $this->school->id, 'Falsch zugeordneter Quantenversuch'],
+    ])->map(fn (array $source) => MaterialV2Item::factory()->create([
+        'user_id' => $source[0]->id,
+        'school_id' => $source[1],
+        'title' => $source[2],
+        'link_url' => 'https://example.com/quantenversuch',
+        'category' => $source[0]->is($linked) ? 'Versuchsplanung' : 'Notizen',
+        'system_category' => $source[0]->is($linked) ? 'Termine' : null,
+        'reminder_date' => $source[0]->is($linked) ? '2026-12-03' : null,
+        'material_v2_cluster_id' => $source[0]->is($linked) ? $cluster->id : null,
+    ]))->all();
+    $attachment = MaterialV2Attachment::factory()->create(['material_v2_item_id' => $linkedItem->id]);
+    Storage::disk('local')->put($attachment->path, 'Synthetischer Anhang');
+    $configUrl = '/api/admin/materials-v2/config';
+    $itemsUrl = '/api/admin/materials-v2/items';
+    $linkedItemUrl = "$itemsUrl/{$linkedItem->id}";
+    $attachmentUrl = "/api/admin/materials-v2/attachments/{$attachment->id}";
+
+    $this->getJson($configUrl)->assertOk()
+        ->assertJsonPath('source_schools.*.id', [$this->school->id, $linkedSchool->id])
+        ->assertJsonPath('source_schools.1.name', 'Hop Testschule')
+        ->assertJsonPath('category_details.0.items_count', 1)
+        ->assertJsonPath('cluster_details.0.id', $cluster->id)
+        ->assertJsonPath('cluster_details.0.items_count', 1);
+    $this->getJson($itemsUrl)->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonFragment(['id' => $ownItem->id, 'can_edit' => true])
+        ->assertJsonFragment(['id' => $linkedItem->id, 'can_edit' => false]);
+    $this->getJson("$itemsUrl?category=Termine&reminder_from=2026-12-01&reminder_to=2026-12-04")
+        ->assertOk()->assertJsonPath('data.*.id', [$linkedItem->id]);
+    $this->getJson("$itemsUrl?cluster_id={$cluster->id}")->assertOk()
+        ->assertJsonPath('data.*.id', [$linkedItem->id]);
+    $this->getJson("$configUrl?source_school_id={$linkedSchool->id}")->assertOk()
+        ->assertJsonPath('source_schools.*.id', [$this->school->id, $linkedSchool->id])
+        ->assertJsonPath('items_count', 1)
+        ->assertJsonPath('category_details.0.items_count', 1)
+        ->assertJsonPath('category_details.5.items_count', 0);
+    $this->getJson("$itemsUrl?source_school_id={$linkedSchool->id}&system_category=Termine&custom_category=Versuchsplanung")
+        ->assertOk()->assertJsonPath('data.*.id', [$linkedItem->id]);
+    $this->getJson("$itemsUrl?source_school_id={$this->school->id}")->assertOk()
+        ->assertJsonPath('data.*.id', [$ownItem->id]);
+
+    foreach (['database', 'collection', 'null'] as $driver) {
+        config()->set('scout.driver', $driver);
+        $this->getJson("$itemsUrl?search=Quantenversuch")
+            ->assertOk()->assertJsonPath('meta.total', 2)
+            ->assertJsonFragment(['title' => $ownItem->title])
+            ->assertJsonFragment(['title' => $linkedItem->title]);
+        $this->getJson("$itemsUrl?source_school_id={$linkedSchool->id}&category=Termine&search=Quantenversuch")
+            ->assertOk()->assertJsonPath('meta.total', 1)->assertJsonPath('data.*.id', [$linkedItem->id]);
+    }
+
+    $this->getJson($linkedItemUrl)->assertOk()
+        ->assertJsonPath('data.school_id', $linkedSchool->id)
+        ->assertJsonPath('data.system_category', 'Termine')
+        ->assertJsonPath('data.custom_category', 'Versuchsplanung')
+        ->assertJsonPath('data.cluster.id', $cluster->id);
+    $this->get("$attachmentUrl/preview")->assertOk();
+    $this->get("$attachmentUrl/download")->assertOk()->assertStreamedContent('Synthetischer Anhang');
+    $this->getJson("$itemsUrl/{$foreignItem->id}")->assertForbidden();
+    $this->getJson("$itemsUrl/{$mismatchedItem->id}")->assertForbidden();
+    $this->putJson($linkedItemUrl, ['title' => 'Unzulässige Änderung', 'category' => 'Notizen', 'description' => 'Test'])
+        ->assertForbidden();
+    $this->deleteJson($linkedItemUrl)->assertForbidden();
+    $this->deleteJson($attachmentUrl)->assertForbidden();
+
+    $this->app['auth']->shouldUse('web');
+    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $linked->id])->assertNoContent();
+    $this->app['auth']->forgetGuards();
+    $this->getJson($itemsUrl)->assertOk()->assertJsonCount(2, 'data')
+        ->assertJsonFragment(['id' => $ownItem->id, 'can_edit' => false])
+        ->assertJsonFragment(['id' => $linkedItem->id, 'can_edit' => true]);
+    $this->postJson($itemsUrl, [
+        'title' => 'Eigenes Video nach Hop',
+        'system_category' => 'Videos',
+        'link_url' => 'https://example.com/video',
+        'school_id' => $this->school->id,
+        'user_id' => $this->user->id,
+    ])->assertCreated()->assertJsonPath('data.school_id', $linkedSchool->id);
+    $this->assertDatabaseHas('material_v2_items', [
+        'title' => 'Eigenes Video nach Hop',
+        'user_id' => $linked->id,
+        'school_id' => $linkedSchool->id,
+    ]);
+
+    $this->deleteJson('/api/admin/hopper_accounts', ['target_user_id' => $this->user->id])->assertOk()
+        ->assertJsonPath('data', []);
+    expect($this->user->fresh()->hopper_account_ids)->toBe([])
+        ->and($linked->fresh()->hopper_account_ids)->toBe([]);
+    $this->app['auth']->forgetGuards();
+    $this->actingAs($this->user->fresh(), 'web');
+    $this->getJson($itemsUrl)->assertOk()->assertJsonPath('data.*.id', [$ownItem->id]);
+    $this->getJson("$itemsUrl?cluster_id={$cluster->id}")->assertUnprocessable();
+    $this->getJson($linkedItemUrl)->assertForbidden();
+    $this->get("$attachmentUrl/preview")->assertForbidden();
+    $this->get("$attachmentUrl/download")->assertForbidden();
+});
+
+it('excludes accounts without a direct usable hop and materials licence', function (string $boundary) {
+    $school = School::factory()->create();
+    if ($boundary !== 'unlicensed') {
+        $school->licences()->attach(Licence::query()->sole()->id, [
+            'valid_until' => now()->addYear()->toDateString(),
+        ]);
+    }
+    $target = User::factory()->create([
+        'school_id' => $school->id,
+        'email' => $this->user->email,
+        'first_name' => $this->user->first_name,
+        'last_name' => $this->user->last_name,
+    ]);
+    $role = match ($boundary) {
+        'unavailable' => 'user',
+        'api-only' => 'admin',
+        default => 'materials_admin',
+    };
+    $target->assignRole(Role::findOrCreate($role, 'web'));
+    if ($boundary === 'two-factor') {
+        $target->forceFill(['two_factor_secret' => 'test-secret', 'two_factor_confirmed_at' => now()])->save();
+    }
+    if ($boundary === 'legacy-two-factor') {
+        $target->forceFill(['is_2fa' => true])->save();
+    }
+    if ($boundary === 'inactive') {
+        $target->forceFill(['is_active' => false])->save();
+    }
+    if ($boundary === 'transitive') {
+        $this->otherUser->forceFill(['hopper_account_ids' => [$target->id]])->save();
+    }
+    if ($boundary !== 'unlinked') {
+        $this->user->forceFill([
+            'hopper_account_ids' => [$boundary === 'transitive' ? $this->otherUser->id : $target->id],
+        ])->save();
+    }
+    $item = MaterialV2Item::factory()->create([
+        'school_id' => $school->id,
+        'user_id' => $target->id,
+        'category' => 'Nur im Zielkonto',
+    ]);
+
+    $this->actingAs($this->user, 'web');
+    $this->getJson('/api/admin/materials-v2/config')->assertOk()
+        ->assertJsonPath('source_schools.*.id', [$this->school->id])
+        ->assertJsonMissing(['name' => 'Nur im Zielkonto']);
+    $this->getJson('/api/admin/materials-v2/items')->assertOk()->assertJsonCount(0, 'data');
+    $this->getJson("/api/admin/materials-v2/items?source_school_id={$school->id}")
+        ->assertUnprocessable()->assertJsonValidationErrors('source_school_id');
+    $this->getJson("/api/admin/materials-v2/config?source_school_id={$school->id}")
+        ->assertUnprocessable()->assertJsonValidationErrors('source_school_id');
+    $this->getJson("/api/admin/materials-v2/items/{$item->id}")->assertForbidden();
+    if (in_array($boundary, ['two-factor', 'legacy-two-factor', 'inactive'], true)) {
+        $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $target->id])
+            ->assertStatus($boundary === 'inactive' ? 403 : 423);
+    }
+})->with(['unlinked', 'transitive', 'two-factor', 'legacy-two-factor', 'inactive', 'unavailable', 'api-only', 'unlicensed']);
+
+it('offers an eligible linked school even when it has no materials', function () {
+    $school = School::factory()->create();
+    $school->licences()->attach(Licence::query()->sole()->id, ['valid_until' => now()->addYear()->toDateString()]);
+    $account = User::factory()->create(['school_id' => $school->id]);
+    $account->assignRole('materials_admin');
+    $this->user->forceFill(['hopper_account_ids' => [$account->id]])->save();
+
+    $this->actingAs($this->user, 'web');
+    $this->getJson("/api/admin/materials-v2/config?source_school_id={$school->id}")
+        ->assertOk()->assertJsonPath('source_schools.*.id', [$this->school->id, $school->id])
+        ->assertJsonPath('items_count', 0);
+    $this->getJson("/api/admin/materials-v2/items?source_school_id={$school->id}")
+        ->assertOk()->assertJsonPath('meta.total', 0);
+});
+
 it('creates a persistent user category without a material', function () {
     $this->actingAs($this->user, 'sanctum');
 
@@ -93,17 +291,19 @@ it('creates a persistent user category without a material', function () {
         ->assertJsonPath('category_details.1.items_count', 0)
         ->assertJsonPath('category_details.2.name', 'Links')
         ->assertJsonPath('category_details.2.items_count', 0)
-        ->assertJsonPath('category_details.3.name', 'Dateien')
+        ->assertJsonPath('category_details.3.name', 'Videos')
         ->assertJsonPath('category_details.3.items_count', 0)
-        ->assertJsonPath('category_details.4.name', 'Notizen')
+        ->assertJsonPath('category_details.4.name', 'Dateien')
         ->assertJsonPath('category_details.4.items_count', 0)
-        ->assertJsonPath('category_details.5.name', 'Biologie')
-        ->assertJsonPath('category_details.5.items_count', 0);
+        ->assertJsonPath('category_details.5.name', 'Notizen')
+        ->assertJsonPath('category_details.5.items_count', 0)
+        ->assertJsonPath('category_details.6.name', 'Biologie')
+        ->assertJsonPath('category_details.6.items_count', 0);
 
     $this->actingAs($this->otherUser, 'sanctum')
         ->getJson('/api/admin/materials-v2/config')
         ->assertSuccessful()
-        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Dateien', 'Notizen']);
+        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Videos', 'Dateien', 'Notizen']);
 
     $this->putJson('/api/admin/materials-v2/categories', [
         'original_name' => 'Biologie',
@@ -138,14 +338,16 @@ it('counts category items and only deletes an empty category', function () {
         ->assertJsonPath('category_details.1.items_count', 0)
         ->assertJsonPath('category_details.2.name', 'Links')
         ->assertJsonPath('category_details.2.items_count', 0)
-        ->assertJsonPath('category_details.3.name', 'Dateien')
+        ->assertJsonPath('category_details.3.name', 'Videos')
         ->assertJsonPath('category_details.3.items_count', 0)
-        ->assertJsonPath('category_details.4.name', 'Notizen')
+        ->assertJsonPath('category_details.4.name', 'Dateien')
         ->assertJsonPath('category_details.4.items_count', 0)
-        ->assertJsonPath('category_details.5.name', 'Biologie')
-        ->assertJsonPath('category_details.5.items_count', 2)
-        ->assertJsonPath('category_details.6.name', 'Mathematik')
-        ->assertJsonPath('category_details.6.items_count', 0);
+        ->assertJsonPath('category_details.5.name', 'Notizen')
+        ->assertJsonPath('category_details.5.items_count', 0)
+        ->assertJsonPath('category_details.6.name', 'Biologie')
+        ->assertJsonPath('category_details.6.items_count', 2)
+        ->assertJsonPath('category_details.7.name', 'Mathematik')
+        ->assertJsonPath('category_details.7.items_count', 0);
 
     $this->deleteJson('/api/admin/materials-v2/categories', ['name' => 'Biologie'])
         ->assertConflict();
@@ -183,7 +385,7 @@ it('warns instead of creating the same category with different casing', function
 
     $this->getJson('/api/admin/materials-v2/config')
         ->assertSuccessful()
-        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Dateien', 'Notizen', 'Video']);
+        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Videos', 'Dateien', 'Notizen', 'Video']);
 });
 
 it('prefers the original material spelling over a legacy manual duplicate', function () {
@@ -204,7 +406,7 @@ it('prefers the original material spelling over a legacy manual duplicate', func
 
     $this->getJson('/api/admin/materials-v2/config')
         ->assertSuccessful()
-        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Dateien', 'Notizen', 'Video']);
+        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Videos', 'Dateien', 'Notizen', 'Video']);
 });
 
 it('renames a category and updates its materials', function () {
@@ -232,7 +434,7 @@ it('renames a category and updates its materials', function () {
 
     $this->getJson('/api/admin/materials-v2/config')
         ->assertSuccessful()
-        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Dateien', 'Notizen', 'Medien']);
+        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Videos', 'Dateien', 'Notizen', 'Medien']);
 });
 
 it('warns instead of renaming a category to an existing category', function () {
@@ -383,17 +585,19 @@ it('provides protected default categories', function () {
 
     $this->getJson('/api/admin/materials-v2/config')
         ->assertSuccessful()
-        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Dateien', 'Notizen'])
+        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Videos', 'Dateien', 'Notizen'])
         ->assertJsonPath('category_details.0.name', 'Termine')
         ->assertJsonPath('category_details.0.items_count', 0)
         ->assertJsonPath('category_details.1.name', 'Screenshots')
         ->assertJsonPath('category_details.1.items_count', 0)
         ->assertJsonPath('category_details.2.name', 'Links')
         ->assertJsonPath('category_details.2.items_count', 0)
-        ->assertJsonPath('category_details.3.name', 'Dateien')
+        ->assertJsonPath('category_details.3.name', 'Videos')
         ->assertJsonPath('category_details.3.items_count', 0)
-        ->assertJsonPath('category_details.4.name', 'Notizen')
-        ->assertJsonPath('category_details.4.items_count', 0);
+        ->assertJsonPath('category_details.4.name', 'Dateien')
+        ->assertJsonPath('category_details.4.items_count', 0)
+        ->assertJsonPath('category_details.5.name', 'Notizen')
+        ->assertJsonPath('category_details.5.items_count', 0);
 
     $this->postJson('/api/admin/materials-v2/categories', ['name' => 'termine'])
         ->assertConflict()
@@ -483,12 +687,12 @@ it('creates and updates reminders without tag processing', function () {
         'description' => null,
         'reminder_date' => '2026-09-16',
         'reminder_time' => null,
-        'user_keywords' => ['Weiterhin nicht speichern'],
+        'user_keywords' => ['Kollegium'],
     ])
         ->assertSuccessful()
         ->assertJsonPath('data.reminder_date', '2026-09-16')
         ->assertJsonPath('data.reminder_time', null)
-        ->assertJsonPath('data.user_keywords', []);
+        ->assertJsonPath('data.user_keywords', ['Kollegium']);
 
     Queue::assertNothingPushed();
 });
@@ -654,11 +858,11 @@ it('creates and updates links without tag processing', function () {
         'category' => 'Links',
         'description' => 'Framework-Dokumentation',
         'link_url' => 'https://laravel.com/docs',
-        'user_keywords' => ['Weiterhin nicht speichern'],
+        'user_keywords' => ['Framework'],
     ])
         ->assertSuccessful()
         ->assertJsonPath('data.link_url', 'https://laravel.com/docs')
-        ->assertJsonPath('data.user_keywords', []);
+        ->assertJsonPath('data.user_keywords', ['Framework']);
 
     Queue::assertNothingPushed();
 });
@@ -684,6 +888,174 @@ it('requires an http or https URL for links', function () {
 
     $this->assertDatabaseCount('material_v2_items', 0);
     Queue::assertNothingPushed();
+});
+
+it('moves a saved link to videos without replacing its content and updates the category filters', function () {
+    Queue::fake();
+    $item = MaterialV2Item::factory()->create([
+        'school_id' => $this->school->id,
+        'user_id' => $this->user->id,
+        'category' => 'Links',
+        'description' => 'Vorhandene Beschreibung',
+        'link_url' => 'https://example.com',
+        'user_keywords' => ['Vorhandenes Suchwort'],
+        'generated_keywords' => ['Automatisches Suchwort'],
+    ]);
+    $attachment = MaterialV2Attachment::factory()->create(['material_v2_item_id' => $item->id]);
+    $itemUrl = "/api/admin/materials-v2/items/{$item->id}";
+    $this->actingAs($this->user, 'web');
+
+    $this->putJson($itemUrl, ['title' => $item->title, 'system_category' => 'Videos'])
+        ->assertOk()
+        ->assertJsonPath('data.id', $item->id)
+        ->assertJsonPath('data.category', 'Videos')
+        ->assertJsonPath('data.link_url', $item->link_url)
+        ->assertJsonPath('data.description', $item->description)
+        ->assertJsonPath('data.user_keywords', $item->user_keywords)
+        ->assertJsonPath('data.generated_keywords', $item->generated_keywords)
+        ->assertJsonPath('data.attachments.0.id', $attachment->id)
+        ->assertJsonPath('data.processed_at', $item->processed_at->toIso8601String());
+    $this->putJson($itemUrl, ['title' => $item->title, 'system_category' => 'Videos', 'duration_seconds' => 245])
+        ->assertOk()->assertJsonPath('data.duration_seconds', 245);
+
+    $this->getJson('/api/admin/materials-v2/config')->assertOk()
+        ->assertJsonPath('category_details.2.items_count', 0)
+        ->assertJsonPath('category_details.3.items_count', 1);
+    $this->getJson('/api/admin/materials-v2/items?category=Links')->assertOk()->assertJsonCount(0, 'data');
+    $this->getJson('/api/admin/materials-v2/items?system_category=Videos')->assertOk()
+        ->assertJsonPath('data.*.id', [$item->id]);
+    $this->putJson($itemUrl, ['title' => $item->title, 'category' => 'Notizen', 'link_url' => null])
+        ->assertUnprocessable()->assertJsonValidationErrors('category');
+    $this->getJson($itemUrl)->assertOk()->assertJsonPath('data.link_url', $item->link_url);
+    $this->putJson($itemUrl, ['title' => $item->title, 'category' => 'Links'])
+        ->assertOk()->assertJsonPath('data.duration_seconds', 245);
+    $this->putJson($itemUrl, ['title' => $item->title, 'system_category' => 'Videos'])
+        ->assertOk()->assertJsonPath('data.duration_seconds', 245);
+    Queue::assertNothingPushed();
+});
+
+it('requires a safe web URL for new videos while preserving existing video category data', function () {
+    Queue::fake();
+    $legacy = MaterialV2Item::factory()->create([
+        'school_id' => $this->school->id,
+        'user_id' => $this->user->id,
+        'category' => 'Videos',
+    ]);
+    $this->actingAs($this->user, 'web');
+
+    $this->postJson('/api/admin/materials-v2/items', ['title' => 'Video', 'system_category' => 'Videos'])
+        ->assertUnprocessable()->assertJsonValidationErrors('link_url');
+    $this->postJson('/api/admin/materials-v2/items', [
+        'title' => 'Video',
+        'system_category' => 'Videos',
+        'link_url' => 'https://example.com/video',
+        'attachments' => [UploadedFile::fake()->create('film.mp4', 10, 'video/mp4')],
+    ])->assertUnprocessable()->assertJsonValidationErrors('attachments.0');
+    $this->putJson("/api/admin/materials-v2/items/{$legacy->id}", [
+        'title' => $legacy->title,
+        'system_category' => null,
+        'custom_category' => 'Videos',
+    ])->assertOk()
+        ->assertJsonPath('data.system_category', null)
+        ->assertJsonPath('data.custom_category', 'Videos')
+        ->assertJsonPath('data.link_url', null)
+        ->assertJsonPath('data.duration_seconds', null)
+        ->assertJsonPath('data.user_keywords', $legacy->user_keywords);
+    $this->getJson('/api/admin/materials-v2/items?system_category=Videos')->assertOk()
+        ->assertJsonCount(0, 'data');
+    $this->getJson('/api/admin/materials-v2/items?custom_category=Videos')->assertOk()
+        ->assertJsonPath('data.*.id', [$legacy->id]);
+    Queue::assertNothingPushed();
+});
+
+it('validates, stores and intentionally clears manual video durations', function () {
+    $this->actingAs($this->user, 'web');
+    $itemsUrl = '/api/admin/materials-v2/items';
+    $video = ['title' => 'Lernvideo', 'system_category' => 'Videos', 'link_url' => 'https://example.com/video'];
+    foreach ([0, '4:05', MaterialV2Item::MAX_VIDEO_DURATION_SECONDS + 1] as $invalidDuration) {
+        $this->postJson($itemsUrl, $video + ['duration_seconds' => $invalidDuration])
+            ->assertUnprocessable()->assertJsonValidationErrors('duration_seconds');
+    }
+    $this->postJson($itemsUrl, array_replace($video, ['system_category' => 'Links', 'duration_seconds' => 65]))
+        ->assertUnprocessable()->assertJsonValidationErrors('duration_seconds');
+
+    $response = $this->postJson($itemsUrl, $video + ['duration_seconds' => 3605])
+        ->assertCreated()->assertJsonPath('data.duration_seconds', 3605);
+    $url = "$itemsUrl/".$response->json('data.id');
+    $this->getJson($url)->assertOk()->assertJsonPath('data.duration_seconds', 3605);
+    $this->putJson($url, ['title' => $video['title'], 'duration_seconds' => null])
+        ->assertOk()->assertJsonPath('data.duration_seconds', null);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.duration_seconds', null);
+});
+
+it('stores both material assignments and edits manual keywords independently of existing content', function () {
+    Queue::fake();
+    $this->actingAs($this->user, 'web');
+    $itemsUrl = '/api/admin/materials-v2/items';
+    $this->postJson('/api/admin/materials-v2/categories', ['name' => 'Unterricht'])->assertCreated();
+    $id = $this->postJson($itemsUrl, [
+        'title' => 'Optik',
+        'system_category' => 'Links',
+        'custom_category' => 'Unterricht',
+        'link_url' => 'https://example.com/optik',
+        'description' => 'Kurzes Unterrichtsmaterial',
+    ])->assertCreated()
+        ->assertJsonPath('data.system_category', 'Links')
+        ->assertJsonPath('data.custom_category', 'Unterricht')
+        ->json('data.id');
+    $attachment = MaterialV2Attachment::factory()->create(['material_v2_item_id' => $id]);
+    MaterialV2Item::findOrFail($id)->update(['generated_keywords' => ['Licht']]);
+
+    $this->putJson("$itemsUrl/$id", ['title' => 'Optik', 'system_category' => 'Videos', 'duration_seconds' => 245])
+        ->assertOk()->assertJsonPath('data.custom_category', 'Unterricht');
+    $this->getJson("$itemsUrl?system_category=Videos")->assertOk()->assertJsonPath('data.*.id', [$id]);
+    $this->getJson("$itemsUrl?custom_category=Unterricht")->assertOk()->assertJsonPath('data.*.id', [$id]);
+    $this->getJson("$itemsUrl?system_category=Links&custom_category=Unterricht")->assertOk()->assertJsonCount(0, 'data');
+    $this->getJson('/api/admin/materials-v2/config')->assertOk()
+        ->assertJsonPath('items_count', 1)
+        ->assertJsonPath('system_category_details.3.items_count', 1)
+        ->assertJsonPath('custom_category_details.0.items_count', 1);
+
+    $this->putJson("$itemsUrl/$id", ['title' => 'Optik', 'user_keywords' => ['Reflexionswinkel', 'Wellenlehre']])
+        ->assertOk()->assertJsonPath('data.user_keywords', ['Reflexionswinkel', 'Wellenlehre']);
+    $this->getJson("$itemsUrl/$id")->assertOk()
+        ->assertJsonPath('data.id', $id)
+        ->assertJsonPath('data.system_category', 'Videos')
+        ->assertJsonPath('data.custom_category', 'Unterricht')
+        ->assertJsonPath('data.link_url', 'https://example.com/optik')
+        ->assertJsonPath('data.description', 'Kurzes Unterrichtsmaterial')
+        ->assertJsonPath('data.duration_seconds', 245)
+        ->assertJsonPath('data.user_keywords', ['Reflexionswinkel', 'Wellenlehre'])
+        ->assertJsonPath('data.generated_keywords', ['Licht'])
+        ->assertJsonPath('data.attachments.0.id', $attachment->id);
+
+    foreach (['database', 'collection', 'null'] as $driver) {
+        config()->set('scout.driver', $driver);
+        $this->getJson("$itemsUrl?system_category=Videos&custom_category=Unterricht&search=Reflexionswinkel")
+            ->assertOk()->assertJsonPath('data.*.id', [$id]);
+    }
+
+    $this->putJson("$itemsUrl/$id", ['title' => 'Optik', 'custom_category' => null])
+        ->assertOk()->assertJsonPath('data.system_category', 'Videos')->assertJsonPath('data.custom_category', null);
+    Queue::assertNothingPushed();
+});
+
+it('keeps unclear legacy assignments unassigned and infers an unambiguous dated reminder', function () {
+    $attributes = ['school_id' => $this->school->id, 'user_id' => $this->user->id, 'category' => 'Unterricht'];
+    $ambiguous = MaterialV2Item::factory()->create($attributes + ['link_url' => 'https://example.com/material']);
+    $reminder = MaterialV2Item::factory()->create($attributes + ['reminder_date' => '2026-12-01']);
+    $this->actingAs($this->user, 'web');
+    $itemsUrl = '/api/admin/materials-v2/items';
+
+    $this->getJson("$itemsUrl/{$ambiguous->id}")->assertOk()
+        ->assertJsonPath('data.system_category', null)->assertJsonPath('data.custom_category', 'Unterricht');
+    $this->putJson("$itemsUrl/{$ambiguous->id}", ['title' => $ambiguous->title, 'user_keywords' => ['Optik']])
+        ->assertOk()->assertJsonPath('data.system_category', null)
+        ->assertJsonPath('data.link_url', 'https://example.com/material');
+    $this->getJson("$itemsUrl?system_category=Termine&custom_category=Unterricht")->assertOk()
+        ->assertJsonPath('data.*.id', [$reminder->id]);
+    $this->getJson("$itemsUrl/{$reminder->id}")->assertOk()
+        ->assertJsonPath('data.system_category', 'Termine')->assertJsonPath('data.custom_category', 'Unterricht');
 });
 
 it('creates and updates notes without tag processing', function () {
@@ -718,12 +1090,12 @@ it('creates and updates notes without tag processing', function () {
         'title' => 'Notiz für Montag',
         'category' => 'Notizen',
         'description' => 'Arbeitsblätter und Elternbriefe kopieren.',
-        'user_keywords' => ['Weiterhin nicht speichern'],
+        'user_keywords' => ['Montag'],
     ])
         ->assertSuccessful()
         ->assertJsonPath('data.title', 'Notiz für Montag')
         ->assertJsonPath('data.description', 'Arbeitsblätter und Elternbriefe kopieren.')
-        ->assertJsonPath('data.user_keywords', [])
+        ->assertJsonPath('data.user_keywords', ['Montag'])
         ->assertJsonPath('data.processing_status', MaterialV2Item::STATUS_READY);
 
     Queue::assertNothingPushed();
@@ -775,7 +1147,7 @@ it('returns only the current users existing categories', function () {
     $this->actingAs($this->user, 'sanctum')
         ->getJson('/api/admin/materials-v2/config')
         ->assertSuccessful()
-        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Dateien', 'Notizen', 'Biologie', 'Mathematik']);
+        ->assertJsonPath('categories', ['Termine', 'Screenshots', 'Links', 'Videos', 'Dateien', 'Notizen', 'Biologie', 'Mathematik']);
 });
 
 it('asks before creating a category similar to an existing category', function () {

@@ -48,6 +48,10 @@
                         @foreach ($testLinks ?? [] as $testLink)
                             <p style="margin:0"><a style="color:#006B78" href="{{ $testLink['url'] }}">Multiple-Choice-Test öffnen · {{ $testLink['title'] }}</a></p>
                         @endforeach
+                        @isset($resultUrl)
+                            <p style="margin:0 0 15px"><a style="color:#006B78;font-weight:600" href="{{ $resultUrl }}">Ergebnisse auf Schooltool ansehen</a></p>
+                            <p style="margin:0;font-style:italic">{{ $resultNote }}</p>
+                        @endisset
                     @else
                         <p style="margin:0;font-family:{{ $font }};font-size:16px;line-height:25px;color:#293544;text-align:left">{{ $paragraph }}</p>
                     @endisset

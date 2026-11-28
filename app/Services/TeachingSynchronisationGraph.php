@@ -13,12 +13,14 @@ use RuntimeException;
 
 class TeachingSynchronisationGraph
 {
-    /** Dropbox choices, published access links and the Dropbox publishing journal belong to their installation. */
+    /** Installation-bound access links, journals and mail state. */
     private const array LOCAL_TABLES = [
         'teaching_work_dropbox_folders',
         'teaching_work_module_links',
         'teaching_explanation_shares',
         'teaching_work_action_events',
+        TeachingWorkResultMail::DRAFTS,
+        TeachingWorkResultMail::DELIVERIES,
     ];
 
     public const string NOTIFICATION_READS = 'teaching_course_notification_reads';

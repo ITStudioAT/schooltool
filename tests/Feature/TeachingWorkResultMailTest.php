@@ -1,0 +1,239 @@
+<?php
+
+use App\Jobs\SendTeachingWorkResultMail;
+use App\Models\School;
+use App\Models\Schoolyear;
+use App\Models\TeachingCourse;
+use App\Models\TeachingCourseStudent;
+use App\Models\TeachingCourseStudentEntry;
+use App\Models\TeachingCourseWork;
+use App\Models\User;
+use App\Services\TeachingSimulationMailpit;
+use App\Services\TeachingWorkAssignmentMessage;
+use App\Services\TeachingWorkResultMail;
+use App\Services\TeachingWorkResultNotification;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Spatie\Permission\Models\Role;
+use Symfony\Component\Mime\Address;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function (): void {
+    $this->app['env'] = 'production';
+    Http::preventStrayRequests();
+    Queue::fake();
+    Storage::fake('local');
+    config(['services.postmark.token' => 'fake', 'services.postmark.work_test_sender' => 'school@example.test',
+        'services.postmark.work_test_sender_name' => 'Schooltool', 'mail.from.address' => 'other@example.test', 'mail.from.name' => 'Schooltool',
+        'mail.mailers.postmark.message_stream_id' => 'outbound']);
+
+    $school = School::factory()->create();
+    $year = Schoolyear::factory()->create(['school_id' => $school->id, 'name' => '2026/27', 'concerns' => '2026/27']);
+    enableSchoolToolModuleForTests($school, 'teaching');
+    grantSchoolToolLicenceForTests($school, 'Lehrertool');
+    Role::findOrCreate('teacher', 'web');
+    Role::findOrCreate('student', 'web');
+    $attributes = ['school_id' => $school->id, 'schoolyear_id' => $year->id, 'email_verified_at' => now()];
+    $this->teacher = User::factory()->create([...$attributes, 'email' => TeachingWorkAssignmentMessage::SCHOOL_REPLY_TO])->assignRole('teacher');
+    $course = TeachingCourse::factory()->create(['user_id' => $this->teacher->id, 'school_id' => $school->id, 'schoolyear_id' => $year->id, 'classes' => ['3A']]);
+    $this->students = collect(['Alpha', 'Beta', 'Gamma'])->map(function (string $name) use ($attributes, $course): User {
+        $student = User::factory()->create([...$attributes, 'first_name' => 'Ada', 'last_name' => $name,
+            'email' => strtolower($name).'@example.test', 'sex' => 'w', 'is_active' => true])->assignRole('student');
+        TeachingCourseStudent::query()->create(['teaching_course_id' => $course->id, 'user_id' => $student->id]);
+
+        return $student;
+    });
+    $this->work = TeachingCourseWork::factory()->create(['teaching_course_id' => $course->id, 'title' => 'Wordtest – Fiktiv',
+        'groups' => [
+            ['date' => '2026-11-20', 'student_ids' => $this->students->take(2)->pluck('id')->all()],
+            ['date' => '2026-11-21', 'student_ids' => [$this->students[2]->id]],
+        ], 'status' => []]);
+    $status = ['grade_visibility' => ['visible' => true, 'changed_at' => '2026-11-22T10:00:00Z']];
+    foreach ($this->students as $i => $student) {
+        $path = 'fake-result/'.$student->id.'.pdf';
+        $bytes = '%PDF-fiktiv-'.$student->id;
+        $hash = hash('sha256', $bytes);
+        Storage::disk('local')->put($path, $bytes);
+        TeachingCourseStudentEntry::query()->create(['teaching_course_id' => $course->id, 'teaching_course_work_id' => $this->work->id,
+            'user_id' => $student->id, 'date' => '2026-11-20', 'description' => $this->work->title, 'type' => 'test', 'grade' => 0]);
+        $checksum = hash('sha256', 'result-'.$i);
+        $participant = 'user:'.$student->id;
+        $status['assessment_json_imports'][] = ['student_id' => $student->id, 'exercise_id' => 'fake-wordtest',
+            'record_checksum' => $checksum, 'participant_id' => $participant,
+            'record' => ['evaluation_state' => $i === 1 ? 'partial' : 'complete', 'pdf' => ['sha256' => $hash],
+                'evaluation_completed_at' => '2026-11-22T09:30:00Z', 'score_minor' => 0,
+                'record_checksum' => $checksum, 'participant_id' => $participant]];
+        $status['evaluation_pdfs'][] = ['student_id' => $student->id, 'file_path' => $path, 'name' => 'Auswertung.pdf',
+            'origin' => 'evaluation_import', 'storage_disk' => 'local', 'sha256' => $hash];
+    }
+    $this->work->update(['status' => $status]);
+    $this->base = '/api/admin/teaching/course_works/'.$this->work->id;
+    $this->url = $this->base.'/result-notifications';
+    $this->date = '2026-11-20';
+    $this->actingAs($this->teacher, 'sanctum');
+});
+
+function resultMailPrepareInput($test, array $overrides = []): array
+{
+    return ['date' => $test->date, 'student_ids' => [$test->students[0]->id], 'subject' => 'Ergebnisse zum Wordtest',
+        'body' => 'Ihre Ergebnisse finden Sie in Schooltool.', ...$overrides];
+}
+
+function runQueuedResultMail(): void
+{
+    foreach (Queue::pushed(SendTeachingWorkResultMail::class) as $job) {
+        $job->handle(app(TeachingWorkResultMail::class));
+    }
+}
+
+test('opening is read-only and preparation stores a reproducible personal draft for the authorized slot', function (): void {
+    $empty = $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.draft_id', null)
+        ->assertJsonPath('data.ready', false)->assertJsonCount(2, 'data.rows')->json('data');
+    expect($empty['student_ids'])->toBe([$this->students[0]->id])->and($empty['messages'])->toHaveCount(1);
+    $this->assertDatabaseCount(TeachingWorkResultMail::DRAFTS, 0);
+    $this->postJson($this->url.'/send', ['draft_id' => (string) Str::uuid(), 'date' => $this->date])->assertConflict();
+    foreach ([1, 2] as $index) {
+        $this->postJson($this->url.'/prepare', resultMailPrepareInput($this, ['student_ids' => [$this->students[$index]->id]]))->assertConflict();
+    }
+    $draft = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->assertJsonPath('data.ready', true)->json('data');
+    expect($draft['reply_to'])->toBe(TeachingWorkAssignmentMessage::SCHOOL_REPLY_TO)->and($draft['sender'])->toBe('school@example.test');
+    expect($draft['messages'][0]['text'])->toContain('Sehr geehrte Frau Alpha,', 'Wordtest – Fiktiv', 'ist abgeschlossen',
+        TeachingWorkResultNotification::AI_NOTE, 'Ergebnisse auf Schooltool ansehen: https://schooltool.at/', 'Professor für Informatik')
+        ->toEndWith('Anhänge: keine')->not->toContain('Gamma', 'Beta', '0 Punkte');
+    expect($draft['messages'][0]['html'])->toContain('data-school-email-layout="v2"', 'data-email-palette="energie"', 'Dipl.-Ing. Günther Kron',
+        'Christian-Doppler-Gymnasium Salzburg', 'Abendgymnasium Salzburg', 'text-decoration:underline">Anhänge</span>: keine');
+    expect(DB::table(TeachingWorkResultMail::DRAFTS)->value('content'))->not->toContain('Alpha', 'Ihre Ergebnisse');
+    $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.draft_id', $draft['draft_id'])
+        ->assertJsonPath('data.messages', $draft['messages']);
+    $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertConflict();
+    $next = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this, ['previous_id' => $draft['draft_id'], 'body' => 'Ergänzung <b>als Klartext</b>']))
+        ->assertOk()->assertJsonPath('data.ready', true)->json('data');
+    expect($next['draft_id'])->not->toBe($draft['draft_id']);
+    expect($next['messages'][0]['html'])->toContain('&lt;b&gt;als Klartext&lt;/b&gt;');
+    $this->postJson($this->url.'/send', ['draft_id' => $draft['draft_id'], 'date' => $this->date])->assertConflict();
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
+});
+
+test('an explicit send uses the reviewed Postmark HTML, account and recipient once, across repeated requests and date scopes', function (): void {
+    $id = (string) Str::uuid();
+    $email = $this->students[0]->email;
+    Http::fake(['https://api.postmarkapp.com/email' => Http::response(['ErrorCode' => 0, 'MessageID' => $id, 'To' => $email,
+        'SubmittedAt' => '2026-11-22T10:15:00Z'])]);
+    $batch = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data');
+    $payload = ['draft_id' => $batch['draft_id'], 'date' => $this->date];
+    $this->postJson($this->url.'/send', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'queued');
+    $this->postJson($this->url.'/send', $payload)->assertOk();
+    Queue::assertPushed(SendTeachingWorkResultMail::class, 1);
+    Http::assertNothingSent();
+    runQueuedResultMail();
+    runQueuedResultMail();
+    $this->postJson($this->url.'/send', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'accepted')
+        ->assertJsonPath('work.result_mail_deliveries.0.origin', 'schooltool_postmark');
+    $this->postJson($this->url.'/prepare', resultMailPrepareInput($this, ['date' => null]))->assertConflict();
+    Http::assertSentCount(1);
+    $message = $batch['messages'][0];
+    Http::assertSent(fn (Request $request): bool => $request['To'] === $message['email'] && $request['Subject'] === $message['subject']
+        && $request['HtmlBody'] === $message['html'] && $request['TextBody'] === $message['text']
+        && $request['ReplyTo'] === TeachingWorkAssignmentMessage::SCHOOL_REPLY_TO
+        && $request['From'] === (new Address('school@example.test', 'Schooltool'))->toString()
+        && $request['MessageStream'] === 'outbound' && ! isset($request['Attachments']));
+    $this->assertDatabaseHas(TeachingWorkResultMail::DELIVERIES, ['provider_id' => $id, 'state' => 'accepted']);
+});
+
+test('retraction prevents a queued delivery and re-release requires a newly prepared draft', function (): void {
+    $draft = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data.draft_id');
+    $payload = ['draft_id' => $draft, 'date' => $this->date];
+    $this->postJson($this->url.'/send', $payload)->assertOk();
+    $this->patchJson($this->base.'/grade-visibility', ['visible' => false, 'expected_changed_at' => '2026-11-22T10:00:00Z'])->assertOk();
+    $this->postJson($this->url.'/send', $payload)->assertConflict();
+    $this->getJson($this->url.'/draft')->assertConflict();
+    runQueuedResultMail();
+    $this->assertDatabaseHas(TeachingWorkResultMail::DELIVERIES, ['state' => 'blocked']);
+    $this->patchJson($this->base.'/grade-visibility', ['visible' => true,
+        'expected_changed_at' => $this->work->fresh()->status['grade_visibility']['changed_at']])->assertOk();
+    $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.ready', false);
+    $this->postJson($this->url.'/prepare', resultMailPrepareInput($this, ['previous_id' => $draft]))->assertOk()->assertJsonPath('data.ready', true);
+    Http::assertNothingSent();
+});
+
+test('an address or account change invalidates preparation and a foreign user cannot access the draft', function (): void {
+    $draft = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data.draft_id');
+    $this->students[0]->update(['email' => 'new-address@example.test']);
+    $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.ready', false);
+    $this->postJson($this->url.'/send', ['draft_id' => $draft, 'date' => $this->date])->assertConflict();
+    $this->teacher->update(['email' => 'another-teacher@example.test', 'email_verified_at' => now()]);
+    $this->postJson($this->url.'/prepare', resultMailPrepareInput($this, ['previous_id' => $draft]))->assertOk()
+        ->assertJsonPath('data.reply_to', 'another-teacher@example.test')->assertJsonPath('data.sender', 'other@example.test');
+    $this->actingAs($this->students[0], 'sanctum')->getJson($this->url.'/draft?date='.$this->date)->assertForbidden();
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
+});
+
+test('unknown provider responses reserve the delivery until an exact receipt can be obtained', function (): void {
+    $messages = [];
+    $submitted = null;
+    Http::fake(['https://api.postmarkapp.com/*' => function (Request $request) use (&$messages, &$submitted) {
+        if ($request->method() === 'POST') {
+            $submitted = $request->data();
+
+            return Http::response([], 503);
+        }
+
+        return Http::response(['Messages' => $messages]);
+    }]);
+    $id = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data.draft_id');
+    $payload = ['draft_id' => $id, 'date' => $this->date];
+    $this->postJson($this->url.'/send', $payload)->assertOk();
+    runQueuedResultMail();
+    $this->postJson($this->url.'/send', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'uncertain');
+    $this->postJson($this->url.'/prepare', resultMailPrepareInput($this, ['previous_id' => $id]))->assertConflict();
+    $receipt = ['MessageID' => (string) Str::uuid(), 'Tag' => $submitted['Tag'], 'Subject' => $submitted['Subject'],
+        'To' => [['Email' => 'wrong@example.test']], 'ReceivedAt' => '2026-11-22T10:15:00Z'];
+    $messages = [$receipt];
+    $this->postJson($this->url.'/reconcile', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'uncertain');
+    $messages[0]['To'][0]['Email'] = $this->students[0]->email;
+    $this->postJson($this->url.'/reconcile', $payload)->assertOk()->assertJsonPath('data.deliveries.0.state', 'accepted');
+    Queue::assertPushed(SendTeachingWorkResultMail::class, 1);
+    Http::assertSentCount(3);
+    $this->assertDatabaseHas(TeachingWorkResultMail::DELIVERIES, ['provider_id' => $receipt['MessageID']]);
+});
+
+test('only a definite provider rejection permits preparing another attempt for the same result', function (): void {
+    Http::fake(['https://api.postmarkapp.com/email' => Http::sequence()->push(['ErrorCode' => 406], 422)
+        ->push(['ErrorCode' => 0, 'MessageID' => (string) Str::uuid(), 'To' => $this->students[0]->email, 'SubmittedAt' => now()->toISOString()])]);
+    $draft = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data.draft_id');
+    $this->postJson($this->url.'/send', ['draft_id' => $draft, 'date' => $this->date])->assertOk();
+    runQueuedResultMail();
+    $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.deliveries.0.state', 'rejected');
+    $next = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this, ['previous_id' => $draft]))->assertOk()->json('data.draft_id');
+    $this->postJson($this->url.'/send', ['draft_id' => $next, 'date' => $this->date])->assertOk();
+    runQueuedResultMail();
+    $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.deliveries.0.state', 'accepted');
+    Http::assertSentCount(2);
+});
+
+test('local preparation and explicit dispatch keep the same approved message in isolated Mailpit', function (): void {
+    $this->app['env'] = 'local';
+    $mailpit = Mockery::mock(TeachingSimulationMailpit::class);
+    $this->app->instance(TeachingSimulationMailpit::class, $mailpit);
+    $draft = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->assertJsonPath('data.transport', 'mailpit')->json('data');
+    $message = $draft['messages'][0];
+    $mailpit->shouldReceive('assertSafe')->once();
+    $mailpit->shouldReceive('send')->once()->with(Mockery::on(fn (array $payload): bool => $payload['HTML'] === $message['html']
+        && $payload['Text'] === $message['text'] && $payload['ReplyTo'] === [['Email' => TeachingWorkAssignmentMessage::SCHOOL_REPLY_TO]]
+        && $payload['To'] === [['Email' => $message['email']]]))->andReturn('SyntheticMailpitId');
+    $mailpit->shouldReceive('message')->once()->with('SyntheticMailpitId')->andReturn(['Subject' => $message['subject'],
+        'From' => ['Address' => $draft['sender']], 'To' => [['Address' => $message['email']]], 'HTML' => $message['html'], 'Text' => $message['text']]);
+    $this->postJson($this->url.'/send', ['draft_id' => $draft['draft_id'], 'date' => $this->date])->assertOk();
+    runQueuedResultMail();
+    $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.deliveries.0.state', 'accepted')
+        ->assertJsonPath('work.result_mail_deliveries.0.origin', 'schooltool_mailpit');
+    Http::assertNothingSent();
+});

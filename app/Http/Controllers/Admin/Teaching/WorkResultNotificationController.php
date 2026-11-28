@@ -5,43 +5,54 @@ namespace App\Http\Controllers\Admin\Teaching;
 use App\Http\Controllers\Controller;
 use App\Models\TeachingCourseWork;
 use App\Models\User;
-use App\Services\TeachingCourseWorkEntrySyncService;
-use App\Services\TeachingWorkResultNotification;
+use App\Services\TeachingWorkResultMail;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class WorkResultNotificationController extends Controller
 {
-    public function preview(Request $request, TeachingCourseWork $course_work, TeachingWorkResultNotification $notifications): JsonResponse
+    public function draft(Request $request, TeachingCourseWork $course_work, TeachingWorkResultMail $mail): JsonResponse
     {
         $actor = $this->actor($course_work);
+        $date = $request->validate(['date' => ['nullable', 'date_format:Y-m-d']])['date'] ?? null;
 
-        return response()->json(['data' => $notifications->preview($course_work, $actor, $this->input($request))])->header('Cache-Control', 'private, no-store');
+        return $this->draftResponse($course_work, $actor, $mail, $date);
     }
 
-    public function send(Request $request, TeachingCourseWork $course_work, TeachingWorkResultNotification $notifications): JsonResponse
+    public function prepare(Request $request, TeachingCourseWork $course_work, TeachingWorkResultMail $mail): JsonResponse
     {
         $actor = $this->actor($course_work);
-        $status = $notifications->sendSimulation($course_work, $actor, $this->input($request, true));
+        $input = $request->validate(['date' => ['nullable', 'date_format:Y-m-d'], 'previous_id' => ['nullable', 'uuid'],
+            'student_ids' => ['required', 'array', 'list', 'max:100'], 'student_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'subject' => ['required', 'string', 'max:200'], 'body' => ['present', 'nullable', 'string', 'max:3000']]);
+        $mail->prepare($course_work, $actor, $input);
 
-        return response()->json(['notification' => $status, 'data' => app(TeachingCourseWorkEntrySyncService::class)->serializeWork($course_work->fresh())]);
+        return $this->draftResponse($course_work, $actor, $mail, $input['date'] ?? null);
     }
 
-    public function officeOrder(Request $request, TeachingCourseWork $course_work, TeachingWorkResultNotification $notifications): JsonResponse
+    public function send(Request $request, TeachingCourseWork $course_work, TeachingWorkResultMail $mail): JsonResponse
     {
         $actor = $this->actor($course_work);
+        $input = $request->validate(['date' => ['nullable', 'date_format:Y-m-d'], 'draft_id' => ['required', 'uuid']]);
+        $mail->queue($course_work, $actor, $input['date'] ?? null, $input['draft_id']);
 
-        return response()->json(['text' => $notifications->officeOrder($course_work, $actor, $this->input($request, true))])->header('Cache-Control', 'private, no-store');
+        return $this->draftResponse($course_work, $actor, $mail, $input['date'] ?? null);
     }
 
-    private function input(Request $request, bool $confirmed = false): array
+    public function reconcile(Request $request, TeachingCourseWork $course_work, TeachingWorkResultMail $mail): JsonResponse
     {
-        return $request->validate(['student_ids' => [$confirmed ? 'present' : 'sometimes', 'array', 'max:100'],
-            'student_ids.*' => ['required', 'integer', 'min:1', 'distinct'], 'subject' => ['sometimes', 'nullable', 'string', 'max:200'],
-            'body' => ['sometimes', 'nullable', 'string', 'max:12000'], 'date' => ['nullable', 'date_format:Y-m-d'],
-            'teacher_preview' => ['sometimes', 'boolean'], 'preview_id' => ['nullable', 'uuid'],
-            'address_form' => ['sometimes', 'string', 'in:du,sie'],
-            'hash' => [$confirmed ? 'required' : 'sometimes', 'string', 'regex:/\A[a-f0-9]{64}\z/']]);
+        $actor = $this->actor($course_work);
+        $input = $request->validate(['date' => ['nullable', 'date_format:Y-m-d'], 'draft_id' => ['required', 'uuid']]);
+        $mail->reconcile($course_work, $actor, $input['date'] ?? null, $input['draft_id']);
+
+        return $this->draftResponse($course_work, $actor, $mail, $input['date'] ?? null);
+    }
+
+    private function draftResponse(TeachingCourseWork $work, User $actor, TeachingWorkResultMail $mail, ?string $date): JsonResponse
+    {
+        return response()->json(['data' => $mail->view($work->fresh(), $actor, $date),
+            'work' => ['result_mail_deliveries' => TeachingWorkResultMail::evidence([$work->id])[$work->id] ?? []]])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     private function actor(TeachingCourseWork $work): User

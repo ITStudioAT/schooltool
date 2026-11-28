@@ -308,7 +308,7 @@ describe('CourseTable manual work completion', () => {
             const activateCell = vi.spyOn(wrapper.vm as any, cellAction).mockImplementation(() => {})
             try {
                 pointer(cell, 'pointerdown')
-                pointer(cell, 'pointermove', { clientX: 147 })
+                pointer(cell, 'pointermove', { clientX: 149 })
                 expect(scroll.scrollLeft).toBe(0)
                 expect(capturePointer).not.toHaveBeenCalled()
                 pointer(cell, 'pointerup', { buttons: 0 })
@@ -316,6 +316,11 @@ describe('CourseTable manual work completion', () => {
                 expect(activateCell).toHaveBeenCalledExactlyOnceWith(student, date)
 
                 pointer(cell, 'pointerdown')
+                pointer(cell, 'pointermove', { clientX: 148, clientY: 82 })
+                expect(scroll.scrollLeft).toBe(0)
+                pointer(cell, 'pointermove', { clientX: 148, clientY: 81 })
+                expect(scroll.scrollLeft).toBe(2)
+                expect(capturePointer).toHaveBeenCalledExactlyOnceWith(1)
                 pointer(cell, 'pointermove', { clientX: 95, clientY: 84 })
                 expect(scroll.scrollLeft).toBe(55)
                 expect(capturePointer).toHaveBeenCalledExactlyOnceWith(1)

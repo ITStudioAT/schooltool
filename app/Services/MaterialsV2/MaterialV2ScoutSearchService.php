@@ -7,6 +7,8 @@ use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
+use Laravel\Scout\Engines\CollectionEngine;
+use Laravel\Scout\Engines\DatabaseEngine;
 
 class MaterialV2ScoutSearchService
 {
@@ -20,66 +22,69 @@ class MaterialV2ScoutSearchService
         string $reminderFrom = '',
         string $reminderTo = '',
         string $reminderOrder = '',
+        ?MaterialV2ReadScope $readScope = null,
+        string $systemCategory = '',
+        string $customCategory = '',
     ): LengthAwarePaginator {
+        $scope = $readScope ?? MaterialV2ReadScope::forAccount($user);
         $normalizedSearch = Str::squish($search);
         $normalizedCategory = Str::squish($category);
+        $categories = app(MaterialV2CategoryService::class);
+        $reminders = ($systemCategory ?: $categories->systemCategoryFromName($normalizedCategory))
+            === MaterialV2CategoryService::REMINDER_CATEGORY;
+        $filter = function (Builder $query) use (
+            $scope, $categories, $normalizedCategory, $systemCategory, $customCategory, $clusterId, $reminderFrom, $reminderTo,
+        ): void {
+            $scope->constrain($query);
+            $categories->filterItems($query, $normalizedCategory, $systemCategory, $customCategory);
+            $this->applyFilters($query, $clusterId, $reminderFrom, $reminderTo);
+        };
 
         if ($normalizedSearch === '') {
+            $query = MaterialV2Item::query();
+            $filter($query);
+
             return $this->browse(
-                user: $user,
+                query: $query,
                 page: $page,
                 perPage: $perPage,
-                category: $normalizedCategory,
-                clusterId: $clusterId,
-                reminderFrom: $reminderFrom,
-                reminderTo: $reminderTo,
+                reminders: $reminders,
                 reminderOrder: $reminderOrder,
             );
         }
 
-        return MaterialV2Item::search($normalizedSearch)
-            ->query(function (Builder $query) use (
-                $user,
-                $normalizedCategory,
-                $clusterId,
-                $reminderFrom,
-                $reminderTo,
-            ): void {
-                $query
-                    ->whereBelongsTo($user)
-                    ->where('school_id', $user->school_id);
+        $engine = (new MaterialV2Item)->searchableUsing();
+        // External indexes can calculate pagination totals before the SQL owner filter runs.
+        if (! $engine instanceof DatabaseEngine && ! $engine instanceof CollectionEngine) {
+            return app(MaterialV2SearchService::class)->search(
+                user: $user,
+                search: $search,
+                page: $page,
+                perPage: $perPage,
+                category: $category,
+                clusterId: $clusterId,
+                reminderFrom: $reminderFrom,
+                reminderTo: $reminderTo,
+                reminderOrder: $reminderOrder,
+                readScope: $scope,
+                systemCategory: $systemCategory,
+                customCategory: $customCategory,
+            );
+        }
 
-                $this->applyFilters(
-                    query: $query,
-                    category: $normalizedCategory,
-                    clusterId: $clusterId,
-                    reminderFrom: $reminderFrom,
-                    reminderTo: $reminderTo,
-                );
-            })
+        return MaterialV2Item::search($normalizedSearch, $engine instanceof CollectionEngine ? $filter : null)
+            ->query($filter)
             ->paginate($perPage, 'page', $page);
     }
 
     private function browse(
-        User $user,
+        Builder $query,
         int $page,
         int $perPage,
-        string $category,
-        int $clusterId,
-        string $reminderFrom,
-        string $reminderTo,
+        bool $reminders,
         string $reminderOrder,
     ): LengthAwarePaginator {
-        $query = MaterialV2Item::query()
-            ->whereBelongsTo($user)
-            ->where('school_id', $user->school_id);
-
-        $this->applyFilters($query, $category, $clusterId, $reminderFrom, $reminderTo);
-
-        if (
-            $category === MaterialV2CategoryService::REMINDER_CATEGORY
-            && in_array($reminderOrder, ['asc', 'desc'], true)
-        ) {
+        if ($reminders && in_array($reminderOrder, ['asc', 'desc'], true)) {
             return $query
                 ->orderBy('reminder_date', $reminderOrder)
                 ->orderBy('reminder_time', $reminderOrder)
@@ -87,7 +92,7 @@ class MaterialV2ScoutSearchService
                 ->paginate($perPage, page: $page);
         }
 
-        if ($category === MaterialV2CategoryService::REMINDER_CATEGORY) {
+        if ($reminders) {
             return $query
                 ->orderByRaw('CASE WHEN reminder_date >= ? THEN 0 ELSE 1 END', [now()->toDateString()])
                 ->orderByRaw(
@@ -110,17 +115,12 @@ class MaterialV2ScoutSearchService
 
     private function applyFilters(
         Builder $query,
-        string $category,
         int $clusterId,
         string $reminderFrom,
         string $reminderTo,
     ): void {
         $query
             ->with(['attachments', 'automaticTagSuggestions', 'cluster'])
-            ->when(
-                $category !== '',
-                fn (Builder $query): Builder => $query->where('category', $category),
-            )
             ->when(
                 $clusterId > 0,
                 fn (Builder $query): Builder => $query->where('material_v2_cluster_id', $clusterId),

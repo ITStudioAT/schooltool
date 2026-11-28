@@ -30,7 +30,9 @@ class TeachingWorkResultNotification
         return ['people' => array_values(array_filter($context['course_roster']['participants'], fn (array $person): bool => $person['active']
                 && in_array((int) $person['schooltool_person_id'], $ids, true))),
             'entry_ids' => (int) $activeYear === (int) $work->teachingCourse->schoolyear_id
-                ? $work->teachingCourseStudentEntries()->pluck('user_id')->map(fn ($id): int => (int) $id)->all() : [],
+                ? $work->teachingCourseStudentEntries()->where('teaching_course_id', $work->teaching_course_id)
+                    ->get(['user_id', 'grade'])->filter(fn ($entry): bool => $work->hasResultForEntry($entry))
+                    ->pluck('user_id')->map(fn ($id): int => (int) $id)->all() : [],
             'simulation' => app()->isLocal() ? $this->simulator->collectionStatus($work, $actor->id, $ids) : null,
             'collection' => app(TeachingWorkCollectionStatus::class)->cached($work),
             'teacher' => ['first_name' => $teacher->first_name, 'last_name' => $teacher->last_name, 'email' => $teacher->email,
@@ -42,31 +44,26 @@ class TeachingWorkResultNotification
         return $work->fresh();
     }
 
-    public function preview(TeachingCourseWork $work, User $actor, array $input = []): array
+    public function preview(TeachingCourseWork $work, User $actor, array $input = [], bool $direct = false): array
     {
         abort_unless($work->automationEnabled(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
         abort_unless($work->gradesVisibleToStudents(), 409, 'Bitte zuerst die Bewertungen für den Schülerbereich freigeben.');
         $source = $this->snapshot($work, $actor);
         $local = app()->isLocal();
-        $previewOnly = (bool) ($input['teacher_preview'] ?? false);
+        $emailCounts = $direct ? array_count_values(array_map(fn ($person): string => strtolower(trim((string) $person['email'])), $source['people'])) : [];
+        if ($direct && filled($input['date'] ?? null)) {
+            $groups = $this->entries->groupsForWork($work);
+            $groups = array_filter($groups, fn ($group) => ($group['date'] ?? $work->date_for_all_groups?->format('Y-m-d')) === $input['date']);
+            abort_if($groups === [], 422, 'Dieser Termin gehört nicht zur Arbeit.');
+            $dateIds = array_map('intval', array_merge([], ...array_column($groups, 'student_ids')));
+            $source['people'] = array_values(array_filter($source['people'], fn ($person) => in_array((int) $person['schooltool_person_id'], $dateIds, true)));
+        }
+        $previewOnly = ! $direct && (bool) ($input['teacher_preview'] ?? false);
         abort_if($previewOnly && ! $local, 403);
         $previewId = $previewOnly ? ($input['preview_id'] ?? (string) Str::uuid()) : null;
         abort_if($previewOnly && ! Str::isUuid($previewId), 422);
-        $teacher = $source['teacher'];
-        $addressForm = $input['address_form'] ?? 'sie';
+        $addressForm = $direct ? 'sie' : ($input['address_form'] ?? 'sie');
         abort_unless(in_array($addressForm, ['du', 'sie'], true), 422, 'Bitte Du-Form oder Sie-Form auswählen.');
-        $possessive = $addressForm === 'du' ? 'Deine' : 'Ihre';
-        $subject = $input['subject'] ?? 'Ergebnisse zur Leistungsfeststellung: '.$work->title;
-        $defaultBody = "{PersönlicheAnrede}\n\n"
-            .($local ? $possessive.' Testauswertung zur Leistungsfeststellung „'.$work->title.'“ ist verfügbar.'
-                : ($addressForm === 'du'
-                    ? 'die Korrektur deiner Ausarbeitung zur Leistungsfeststellung „'.$work->title.'“ ist abgeschlossen. Deine Ergebnisse kannst du auf Schooltool einsehen.'
-                    : 'die Korrektur Ihrer Ausarbeitung zur Leistungsfeststellung „'.$work->title.'“ ist abgeschlossen. Ihre Ergebnisse können Sie auf Schooltool einsehen.'))
-            ."\n\n[Ergebnisse auf Schooltool ansehen](".self::LINK.")\n\n".self::AI_NOTE."\n\nMit besten Grüßen\n".$this->signature($teacher);
-        $body = $input['body'] ?? $defaultBody;
-        abort_unless(! preg_match('/[\r\n]/', $subject) && substr_count($body, '{PersönlicheAnrede}') === 1
-            && substr_count($body, self::AI_NOTE) === 1 && str_contains($body, '[Ergebnisse auf Schooltool ansehen]('.self::LINK.')'), 422,
-            'Bitte persönliche Anrede, Schooltool-Link und KI-Hinweis in der Nachricht erhalten.');
         $history = $this->status($work, $actor->id);
         $rows = $bindings = [];
         foreach ($source['people'] as $person) {
@@ -79,8 +76,15 @@ class TeachingWorkResultNotification
             $reason = null;
             if (! filter_var($person['email'], FILTER_VALIDATE_EMAIL)) {
                 $reason = 'Gültige E-Mail-Adresse fehlt';
+            } elseif ($direct && $emailCounts[strtolower(trim($person['email']))] > 1) {
+                $reason = 'E-Mail-Adresse ist mehreren Personen zugeordnet';
             } elseif (($record['evaluation_state'] ?? null) !== 'complete' || ! $pdf || ! in_array($id, $source['entry_ids'], true)) {
                 $reason = 'Bewertung noch offen oder Ergebnis noch nicht übernommen';
+            } elseif ($direct && (! preg_match('/\A[a-f0-9]{64}\z/', $receipt['record_checksum'] ?? '')
+                || ($record['record_checksum'] ?? null) !== $receipt['record_checksum']
+                || ! filled($receipt['participant_id'] ?? null) || ($record['participant_id'] ?? null) !== $receipt['participant_id']
+                || strtotime($record['evaluation_completed_at'] ?? '') === false)) {
+                $reason = 'Abschluss der Bewertung ist nicht belegt';
             } elseif (! $local && str_starts_with($receipt['exercise_id'] ?? '', 'simulation:')) {
                 $reason = 'Testbewertung – kein echter Ergebnisversand';
             } elseif ($source['simulation'] && (($source['simulation']['evaluation']['run_complete'] ?? null) === false || ! $simulated || $simulated['state'] !== 'complete'
@@ -101,6 +105,9 @@ class TeachingWorkResultNotification
             if (! $reason) {
                 $bindings[$id] = ['record_checksum' => $receipt['record_checksum'], 'pdf_sha256' => $pdf['sha256']];
             }
+            if ($direct && ! $reason) {
+                $bindings[$id]['evaluation_completed_at'] = $record['evaluation_completed_at'] ?? null;
+            }
             $rows[] = ['student_id' => $id, 'first_name' => $person['first_name'], 'last_name' => $person['last_name'],
                 'email' => $person['email'], 'greeting' => $this->greeting($person, $addressForm), 'eligible' => ! $reason && ! $already,
                 'status' => $reason ?: ($already ? 'Bereits informiert' : 'Ergebnis verfügbar'), 'already_sent' => $already];
@@ -113,7 +120,9 @@ class TeachingWorkResultNotification
                 $workflowBlocked = 'Zuerst die Testabgaben vollständig einsammeln.';
             } elseif (($source['simulation']['evaluation']['run_complete'] ?? false) !== true) {
                 $workflowBlocked = 'Zuerst den aktuellen Abgabenbestand bewerten.';
-            } elseif (collect($source['simulation']['evaluation']['rows'])->contains(fn (array $row): bool => $row['state'] === 'complete' && ! isset($bindings[$row['student_id']]))) {
+            } elseif (collect($source['simulation']['evaluation']['rows'])->contains(fn (array $row): bool => $row['state'] === 'complete'
+                && (! $direct || in_array((int) $row['student_id'], array_column($rows, 'student_id'), true))
+                && ! isset($bindings[$row['student_id']]))) {
                 $workflowBlocked = 'Zuerst alle abgeschlossenen Ergebnisse des aktuellen Bewertungslaufs übernehmen.';
             }
         } elseif ($change = $source['collection']['last_changed_at'] ?? (($source['collection']['changes_detected'] ?? false) === true ? ($source['collection']['completed_at'] ?? null) : null)) {
@@ -138,6 +147,23 @@ class TeachingWorkResultNotification
         $selected = $previewOnly ? [] : array_values(array_unique(array_map('intval', $input['student_ids'] ?? $eligible)));
         sort($selected);
         abort_unless(array_diff($selected, $eligible) === [], 409, 'Die Auswahl enthält offene oder bereits informierte Personen. Bitte die Vorschau neu laden.');
+        if ($direct) {
+            return ['work_id' => $work->id, 'course_id' => $work->teaching_course_id, 'rows' => $rows, 'student_ids' => $selected,
+                'bindings' => $bindings, 'workflow_blocked' => $workflowBlocked];
+        }
+        $teacher = $source['teacher'];
+        $possessive = $addressForm === 'du' ? 'Deine' : 'Ihre';
+        $subject = $input['subject'] ?? 'Ergebnisse zur Leistungsfeststellung: '.$work->title;
+        $defaultBody = "{PersönlicheAnrede}\n\n"
+            .($local ? $possessive.' Testauswertung zur Leistungsfeststellung „'.$work->title.'“ ist verfügbar.'
+                : ($addressForm === 'du'
+                    ? 'die Korrektur deiner Ausarbeitung zur Leistungsfeststellung „'.$work->title.'“ ist abgeschlossen. Deine Ergebnisse kannst du auf Schooltool einsehen.'
+                    : 'die Korrektur Ihrer Ausarbeitung zur Leistungsfeststellung „'.$work->title.'“ ist abgeschlossen. Ihre Ergebnisse können Sie auf Schooltool einsehen.'))
+            ."\n\n[Ergebnisse auf Schooltool ansehen](".self::LINK.")\n\n".self::AI_NOTE."\n\nMit besten Grüßen\n".$this->signature($teacher);
+        $body = $input['body'] ?? $defaultBody;
+        abort_unless(! preg_match('/[\r\n]/', $subject) && substr_count($body, '{PersönlicheAnrede}') === 1
+            && substr_count($body, self::AI_NOTE) === 1 && str_contains($body, '[Ergebnisse auf Schooltool ansehen]('.self::LINK.')'), 422,
+            'Bitte persönliche Anrede, Schooltool-Link und KI-Hinweis in der Nachricht erhalten.');
         $messages = [];
         foreach ($rows as $row) {
             if (in_array($row['student_id'], $selected, true)) {
@@ -150,7 +176,7 @@ class TeachingWorkResultNotification
         }
 
         return ['work_id' => $work->id, 'course_id' => $work->teaching_course_id, 'simulation' => $local,
-            'run_id' => $source['simulation']['run_id'] ?? null, 'transport' => $local ? 'mailpit' : 'office_outlook',
+            'run_id' => $source['simulation']['run_id'] ?? null, 'transport' => $local ? 'mailpit' : null,
             'teacher_preview' => $previewOnly, 'preview_id' => $previewId,
             'workflow_blocked' => $workflowBlocked,
             'last_completed_at' => $history['completed_at'] ?? null,
@@ -350,21 +376,5 @@ class TeachingWorkResultNotification
 
             return $this->status($work, $actor->id);
         });
-    }
-
-    public function officeOrder(TeachingCourseWork $work, User $actor, array $input): string
-    {
-        abort_if(app()->isLocal(), 403, 'Lokale Ergebnisnachrichten werden ausschließlich über Mailpit getestet.');
-        $preview = $this->preview($work, $actor, $input);
-        abort_unless(hash_equals($preview['hash'], $input['hash']) && $preview['messages'] !== [], 409, 'Bitte die Vorschau neu laden.');
-        $dropbox = app(DropboxWorkImport::class);
-        $folder = $dropbox->resultsFolder($dropbox->connection($actor), $work, $input['date'] ?? null);
-        $context = ['purpose' => 'announce-exercise-results', 'work_id' => $work->id, 'course_id' => $work->teaching_course_id,
-            'exercise_folder' => $folder, 'selected_student_ids' => $preview['student_ids'], 'recipients' => $preview['messages'],
-            'email_layout' => 'school-standard-v1', 'preserve_prepared_html' => true,
-            'subject' => $preview['subject'], 'body' => $preview['body'], 'teacher_copy' => true,
-            'operation' => ['prepare' => true, 'send' => false, 'change_grades' => false]];
-
-        return "# Auftrag: Ergebnisbenachrichtigungen vorbereiten\n\nVerwenden Sie den Skill announce-exercise-results für genau diese bestehende Arbeit und die ausdrücklich gewählte Teilmenge. Keine Bewertungen ändern. Lesen Sie den bestätigten Arbeitsordner ausschließlich über die Dropbox-API, erhalten Sie angepasste Nachrichtentexte, gleichen Sie bereits bestätigte Ergebnisnachrichten gegen Doppelversand ab und prüfen Sie die tatsächliche Verfügbarkeit im Schülerzugang. Die personalisierten HTML-Nachrichten in recipients verwenden die aktuelle Schul-Standardgestaltung aus dem Aufgabenversand. Übernehmen Sie dieses vorbereitete HTML unverändert in die Office-Payloads; verwenden Sie keine ältere Gestaltung aus einer anderen Vorlage. Bei Textänderungen zuerst die Vorschau in Schooltool aktualisieren. Zeigen Sie die vollständige personalisierte Nachricht als bearbeitbaren E-Mail-Schreibblock. Dieser Vorbereitungsauftrag sendet nichts. Versand erst nach konkreter Freigabe des aktuellen Textes und Laufs über das vorhandene CDGym-Office-/Outlook-Konto; eine separate Lehrernachricht im selben Modus. Nach bestätigtem Versand den Ergebnisbeleg im bestehenden Ordner sichern, damit Schooltool ihn mit Erneut prüfen übernehmen kann.\n\n## Gespeicherte Daten\n\n".json_encode($context, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 }

@@ -1,12 +1,18 @@
 import { defineStore } from 'pinia'
 import axios from 'axios'
 import { materialsV2Api } from '@/domains/materialsV2/api'
+import { isDefaultCategory } from '@/domains/materialsV2/presentation'
 
 export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
     state: () => ({
         items: [],
         categoryDetails: [],
+        customCategoryDetails: [],
+        ownCategoryDetails: [],
         clusterDetails: [],
+        ownClusterDetails: [],
+        sourceSchools: [],
+        itemsCount: null,
         maxUploadSizeKb: 20480,
         loading: false,
         loadError: '',
@@ -25,7 +31,12 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
             this.configRequestGeneration += 1
             this.items = []
             this.categoryDetails = []
+            this.customCategoryDetails = []
+            this.ownCategoryDetails = []
             this.clusterDetails = []
+            this.ownClusterDetails = []
+            this.sourceSchools = []
+            this.itemsCount = null
             this.maxUploadSizeKb = 20480
             this.loading = false
             this.loadError = ''
@@ -39,7 +50,10 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
         async loadItems({
             search = '',
             category,
+            systemCategory,
+            customCategory,
             clusterId,
+            sourceSchoolId,
             page = 1,
             calendarRange = null,
             reminderCategory,
@@ -63,7 +77,10 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                     params: {
                         search: search.trim() || undefined,
                         category,
+                        ...(systemCategory ? { system_category: systemCategory } : {}),
+                        ...(customCategory ? { custom_category: customCategory } : {}),
                         ...(clusterId ? { cluster_id: clusterId } : {}),
+                        ...(sourceSchoolId ? { source_school_id: sourceSchoolId } : {}),
                         ...rangeParams,
                         page: requestPage,
                         per_page: perPage,
@@ -81,8 +98,9 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                         const additionalResponse = await axios.get(materialsV2Api.items(), {
                             params: {
                                 search: search.trim() || undefined,
-                                category: reminderCategory,
+                                ...(systemCategory ? { system_category: systemCategory } : { category: reminderCategory }),
                                 ...(clusterId ? { cluster_id: clusterId } : {}),
+                                ...(sourceSchoolId ? { source_school_id: sourceSchoolId } : {}),
                                 ...rangeParams,
                                 page: calendarPage,
                                 per_page: perPage,
@@ -132,23 +150,35 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
             }
         },
 
-        async loadConfig() {
+        async loadConfig(sourceSchoolId = 0) {
             const requestGeneration = ++this.configRequestGeneration
 
             try {
-                const response = await axios.get(materialsV2Api.config())
+                const response = sourceSchoolId
+                    ? await axios.get(materialsV2Api.config(), { params: { source_school_id: sourceSchoolId } })
+                    : await axios.get(materialsV2Api.config())
                 if (requestGeneration !== this.configRequestGeneration) {
                     return false
                 }
 
                 const categories = Array.isArray(response.data?.categories) ? response.data.categories : []
 
-                this.categoryDetails = Array.isArray(response.data?.category_details)
+                const details = Array.isArray(response.data?.category_details)
                     ? response.data.category_details
                     : categories.map((name) => ({ name, items_count: null }))
+                this.categoryDetails = response.data?.system_category_details
+                    ?? details.filter((category) => isDefaultCategory(category.name))
+                this.customCategoryDetails = response.data?.custom_category_details
+                    ?? details.filter((category) => !isDefaultCategory(category.name))
+                this.ownCategoryDetails = response.data?.own_custom_category_details ?? this.customCategoryDetails
+                this.sourceSchools = Array.isArray(response.data?.source_schools) ? response.data.source_schools : []
+                this.itemsCount = response.data?.items_count ?? null
                 this.clusterDetails = Array.isArray(response.data?.cluster_details)
                     ? response.data.cluster_details
                     : []
+                this.ownClusterDetails = Array.isArray(response.data?.own_cluster_details)
+                    ? response.data.own_cluster_details
+                    : this.clusterDetails
                 this.maxUploadSizeKb = Number(response.data?.max_file_upload_size_kb) > 0
                     ? Number(response.data.max_file_upload_size_kb)
                     : 20480
@@ -160,7 +190,12 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                 }
 
                 this.categoryDetails = []
+                this.customCategoryDetails = []
+                this.ownCategoryDetails = []
                 this.clusterDetails = []
+                this.ownClusterDetails = []
+                this.sourceSchools = []
+                this.itemsCount = null
                 this.maxUploadSizeKb = 20480
 
                 return false

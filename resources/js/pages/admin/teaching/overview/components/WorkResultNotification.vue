@@ -1,54 +1,58 @@
 <template>
-    <v-btn variant="tonal" min-height="44" prepend-icon="mdi-email-outline" :disabled="disabled" @click.stop="open">Benachrichtigung vorbereiten</v-btn>
-    <v-dialog v-model="opened" persistent scrollable max-width="900">
+    <v-dialog v-model="opened" scrollable max-width="900" :persistent="busy">
         <v-card>
             <v-card-title class="text-wrap">Schüler:innen informieren · {{ work.title }}</v-card-title>
             <v-card-text>
                 <v-progress-linear v-if="busy" indeterminate class="mb-3" />
-                <v-alert v-if="error" type="error" variant="tonal" class="mb-3">{{ error }}</v-alert>
-                <v-alert v-if="success" type="success" variant="tonal" class="mb-3">{{ success }}</v-alert>
+                <v-alert v-if="error" type="error" variant="tonal" class="mb-3" role="alert">{{ error }}</v-alert>
                 <template v-if="result">
-                    <v-alert :type="result.simulation ? 'warning' : 'info'" variant="tonal" class="mb-3">
-                        {{ result.simulation ? 'Simulation: Alle Nachrichten bleiben im lokalen Mailpit.' : 'Die echten Nachrichten werden über den vorhandenen Office-/Outlook-Ablauf vorbereitet.' }}
+                    <v-alert v-if="result.transport === 'mailpit'" type="info" variant="tonal" class="mb-3">
+                        Lokaler Versand über Mailpit
+                        <a href="http://127.0.0.1:8025" target="_blank" rel="noopener noreferrer" class="ml-2">Mailpit öffnen</a>
                     </v-alert>
-                    <v-btn v-if="result.simulation" variant="text" href="http://127.0.0.1:8025" target="_blank" rel="noopener noreferrer" prepend-icon="mdi-open-in-new" class="mb-3">Simulator-Mailpit öffnen</v-btn>
-                    <p v-if="result.last_completed_at" class="mb-3"><strong>Letzter Abschluss:</strong> {{ assessmentTimeText(result.last_completed_at) }}</p>
-                    <label v-if="result.simulation" class="d-flex align-center ga-2 mb-3"><input v-model="teacherPreview" type="checkbox" :disabled="busy" @change="dirty = true" />Nur eine Testvorschau an mich senden</label>
-                    <p v-if="teacherPreview" class="mb-2">Genau eine persönliche Gestaltungsvorschau an die Lehrperson. Bereits informierte Schüler:innen erhalten keine weitere Nachricht.</p>
-                    <p v-else class="mb-2">{{ selected.length }} Schüler:innen ausgewählt. Dazu kommt eine separate Nachricht an die Lehrperson. Jede Person erhält eine eigene E-Mail ohne Anhänge.</p>
+                    <v-alert v-if="statusText" :type="statusType" variant="tonal" class="mb-3" role="status">{{ statusText }}</v-alert>
+                    <p v-if="result.workflow_blocked" class="mb-3">{{ result.workflow_blocked }}</p>
+                    <p class="mb-2">{{ selected.length }} Schüler:innen ausgewählt. Jede Person erhält eine eigene E-Mail.</p>
                     <v-table density="compact" aria-label="Empfänger der Ergebnisbenachrichtigung">
                         <thead><tr><th>Auswahl</th><th>Nachname, Vorname</th><th>Status</th></tr></thead>
                         <tbody><tr v-for="row in sortedPeople(result.rows)" :key="row.student_id">
-                            <td><input v-model="selected" type="checkbox" :value="row.student_id" :disabled="busy || teacherPreview || !row.eligible"
+                            <td><input v-model="selected" type="checkbox" :value="row.student_id" :disabled="busy || processing || !row.eligible"
                                 :aria-label="`${row.last_name}, ${row.first_name} informieren`" @change="dirty = true" /></td>
                             <td>{{ row.last_name }}, {{ row.first_name }}<div class="text-caption">{{ row.email || 'E-Mail-Adresse fehlt' }}</div></td>
-                            <td>{{ row.status }}</td>
+                            <td>{{ deliveryLabels[deliveryFor(row.student_id)] || row.status }}</td>
                         </tr></tbody>
                     </v-table>
-                    <v-text-field v-model="subject" label="Betreff" :disabled="busy" class="mt-4" @update:model-value="dirty = true" />
-                    <fieldset class="mb-3"><legend>Anredeform</legend>
-                        <label class="mr-4"><input v-model="addressForm" type="radio" value="sie" :disabled="busy" @change="changeAddressForm" /> Sie-Form</label>
-                        <label><input v-model="addressForm" type="radio" value="du" :disabled="busy" @change="changeAddressForm" /> Du-Form</label>
-                    </fieldset>
-                    <v-textarea v-model="body" label="Nachrichtentext" auto-grow :disabled="busy" rows="8" @update:model-value="dirty = true" />
-                    <p class="text-caption">Die persönliche Anrede wird für jede Person eingesetzt. Offene Bewertungen, fehlende Übernahmen und bereits bestätigte Benachrichtigungen sind nicht auswählbar.</p>
-                    <v-btn v-if="dirty" variant="outlined" class="mt-2" :disabled="busy" @click="loadPreview(false)">Vorschau aktualisieren</v-btn>
-                    <template v-if="!dirty && result.messages.length">
-                        <v-select v-model="example" :items="examples" label="Persönliche Vorschau" class="mt-3" :disabled="busy" />
-                        <p><strong>{{ previewMessage?.subject }}</strong></p>
-                        <pre class="notification-preview" aria-label="Persönliche Nachricht">{{ previewMessage?.text }}</pre>
-                        <details class="mt-2"><summary>Gestaltung der E-Mail ansehen</summary>
-                            <iframe :srcdoc="previewMessage?.html" sandbox="" title="E-Mail-Vorschau" class="notification-html" />
-                        </details>
+                    <v-text-field v-model="subject" label="Betreff" maxlength="200" :disabled="busy || processing || !hasEligible" class="mt-4" @update:model-value="dirty = true" />
+                    <v-textarea v-model="body" label="Ergänzender Nachrichtentext" maxlength="3000" :disabled="busy || processing || !hasEligible"
+                        hint="Gemeinsamer Text für alle ausgewählten Personen. Bitte keine Noten oder Punkte eintragen."
+                        rows="2" auto-grow @update:model-value="dirty = true" />
+                    <template v-if="!dirty && previewMessage">
+                        <v-select v-if="examples.length > 1" v-model="example" :items="examples" label="Persönliche Vorschau" />
+                        <section aria-label="Persönliche Nachricht" class="mt-2">
+                            <dl class="notification-envelope">
+                                <dt>Von</dt><dd>{{ result.sender_name }} &lt;{{ result.sender }}&gt;</dd>
+                                <dt>Antwort an</dt><dd>{{ result.reply_to }}</dd>
+                                <dt>An</dt><dd>{{ previewMessage.name }} &lt;{{ previewMessage.email }}&gt;</dd>
+                                <dt>Betreff</dt><dd>{{ previewMessage.subject }}</dd>
+                            </dl>
+                            <iframe :srcdoc="previewMessage.html" sandbox="" title="E-Mail-Vorschau" class="notification-html" />
+                            <details class="mt-2"><summary>Klartext anzeigen</summary><pre class="notification-preview">{{ previewMessage.text }}</pre></details>
+                        </section>
                     </template>
-                    <details v-if="order" open class="mt-3"><summary>Office-Auftrag</summary><textarea ref="orderText" :value="order" readonly class="notification-order" aria-label="Office-Auftrag" /></details>
                 </template>
+                <slot name="history" />
             </v-card-text>
-            <v-card-actions class="d-flex flex-wrap ga-2">
+            <v-card-actions class="d-flex flex-wrap ga-2" aria-label="Dialogaktionen">
                 <slot name="additional-actions" />
                 <v-spacer />
-                <v-btn v-if="result?.simulation" color="primary" :disabled="busy || dirty || (!teacherPreview && !selected.length)" @click="send">{{ teacherPreview ? 'Testvorschau an mich senden' : 'Testbenachrichtigungen senden' }}</v-btn>
-                <v-btn v-else-if="result" color="primary" :disabled="busy || dirty || !selected.length" @click="copyOffice">Office-Auftrag kopieren</v-btn>
+                <v-btn v-if="hasEligible && !processing && !uncertain" variant="tonal" min-height="44" prepend-icon="mdi-email-edit-outline"
+                    :disabled="busy || !selected.length" @click="prepare">
+                    {{ result?.draft_id ? 'Erneut vorbereiten' : 'Benachrichtigung vorbereiten' }}
+                </v-btn>
+                <v-btn v-if="result?.draft_id && result.ready" color="primary" variant="tonal" min-height="44" prepend-icon="mdi-send-outline"
+                    :disabled="busy || dirty" @click="send">Benachrichtigung versenden</v-btn>
+                <v-btn v-if="result?.can_resume" color="primary" variant="tonal" min-height="44" :disabled="busy" @click="send">Versand fortsetzen</v-btn>
+                <v-btn v-if="uncertain" variant="tonal" min-height="44" :disabled="busy" @click="checkReceipt">Versandbeleg prüfen</v-btn>
                 <v-btn variant="text" min-height="44" :disabled="busy" @click="opened = false">Schließen</v-btn>
             </v-card-actions>
         </v-card>
@@ -57,106 +61,139 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { preview, send as sendNotification, officeOrder } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkResultNotificationController'
-import { comparePersonNames, sortedPeople } from '@/helpers/personNames'
-import { assessmentTimeText } from '@/helpers/workAssessmentTimes'
+import { draft, prepare as prepareNotification, reconcile, send as sendNotification } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkResultNotificationController'
+import { sortedPeople } from '@/helpers/personNames'
 
-const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' }, disabled: Boolean })
+const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' } })
+const opened = defineModel({ type: Boolean, required: true })
 const emit = defineEmits(['saved'])
-const opened = ref(false)
 const busy = ref(false)
 const result = ref(null)
 const error = ref('')
-const success = ref('')
 const selected = ref([])
-const teacherPreview = ref(false)
 const subject = ref('')
 const body = ref('')
-const addressForm = ref('sie')
 const dirty = ref(false)
-const example = ref(0)
-const order = ref('')
-const orderText = ref(null)
+const example = ref(null)
 let sequence = 0
-const previewMessage = computed(() => result.value?.messages[example.value] || result.value?.messages[0])
-const examples = computed(() => (result.value?.messages || []).map((message, index) => {
-    const row = result.value.rows.find(row => row.student_id === message.student_id) || result.value.teacher
-    return { first_name: row.first_name, last_name: row.last_name, title: `${row.last_name}, ${row.first_name}${message.student_id === null ? ' · Lehrperson' : ''}`, value: index }
-}).sort(comparePersonNames))
-const input = () => ({ student_ids: teacherPreview.value ? [] : selected.value, subject: subject.value, ...(body.value ? { body: body.value } : {}),
-    ...(addressForm.value === 'du' ? { address_form: 'du' } : {}),
-    ...(teacherPreview.value ? { teacher_preview: true, preview_id: result.value?.preview_id } : {}), ...(props.date ? { date: props.date } : {}) })
-const failureText = failure => Object.values(failure.response?.data?.errors || {}).flat().join(' ') || failure.response?.data?.message || failure.message || 'Die Benachrichtigung konnte nicht vorbereitet werden.'
+let pollTimer
 
-async function open() {
-    if (busy.value || props.disabled) return
-    opened.value = true; result.value = null; subject.value = ''; body.value = ''; success.value = ''; order.value = ''
-    teacherPreview.value = false
-    addressForm.value = 'sie'
-    await loadPreview(true)
+const deliveries = computed(() => result.value?.deliveries || [])
+const deliveryFor = id => deliveries.value.find(row => String(row.student_id) === String(id))?.state
+const processing = computed(() => deliveries.value.some(row => ['queued', 'sending'].includes(row.state)))
+const uncertain = computed(() => deliveries.value.some(row => row.state === 'uncertain'))
+const hasEligible = computed(() => result.value?.rows.some(row => row.eligible))
+const deliveryLabels = computed(() => ({
+    queued: 'Für den Versand vorgemerkt',
+    sending: 'Versand läuft',
+    accepted: result.value?.transport === 'mailpit' ? 'In Mailpit bestätigt' : 'Von Postmark angenommen',
+    uncertain: 'Versandstatus ungeklärt',
+    rejected: 'Vom Versanddienst abgelehnt',
+    blocked: 'Freigabe, Empfängerdaten oder Bewertung haben sich geändert',
+}))
+const statusText = computed(() => {
+    if (processing.value) return 'Versand läuft'
+    if (uncertain.value) return 'Versandstatus ungeklärt. Bitte den Versandbeleg prüfen.'
+    if (deliveries.value.length) {
+        const accepted = deliveries.value.filter(row => row.state === 'accepted').length
+        return `${accepted} von ${deliveries.value.length} Nachrichten ${deliveryLabels.value.accepted === 'In Mailpit bestätigt' ? 'in Mailpit bestätigt' : 'von Postmark angenommen'}.`
+    }
+    if (result.value?.ready && !dirty.value) return 'Nachricht vorbereitet'
+    if (result.value?.draft_id) return 'Bitte die Nachricht erneut vorbereiten.'
+    return ''
+})
+const statusType = computed(() => uncertain.value || deliveries.value.some(row => ['rejected', 'blocked'].includes(row.state)) ? 'warning'
+    : result.value?.ready && !dirty.value || deliveries.value.length && !processing.value ? 'success' : 'info')
+const previewMessage = computed(() => result.value?.messages.find(message => message.student_id === example.value) || result.value?.messages[0])
+const examples = computed(() => (result.value?.messages || []).map(message => ({ title: message.name, value: message.student_id })))
+const dateInput = () => props.date ? { date: props.date } : {}
+const loadDraft = () => axios.get(draft.url(props.work.id), { params: dateInput() })
+const draftInput = () => ({ draft_id: result.value.draft_id, ...dateInput() })
+const failureText = failure => Object.values(failure.response?.data?.errors || {}).flat().join(' ') || failure.response?.data?.message || failure.message || 'Die Benachrichtigung konnte nicht geladen werden.'
+
+function acceptResponse(response) {
+    const data = response.data.data
+    if (String(data?.work_id) !== String(props.work.id) || String(data?.course_id) !== String(props.work.teaching_course_id)) {
+        throw new Error('Die Nachricht gehört nicht zu dieser Arbeit.')
+    }
+    const eligibleIds = new Set(data.rows.filter(row => row.eligible).map(row => row.student_id))
+    result.value = data
+    selected.value = data.student_ids.filter(id => eligibleIds.has(id))
+    if (data.deliveries.length && !selected.value.length) selected.value = [...eligibleIds]
+    subject.value = data.subject
+    body.value = data.body
+    dirty.value = false
+    if (!data.messages.some(message => message.student_id === example.value)) {
+        example.value = data.messages[0]?.student_id ?? null
+    }
+    const evidence = response.data.work?.result_mail_deliveries
+    if (Array.isArray(evidence) && JSON.stringify(evidence) !== JSON.stringify(props.work.result_mail_deliveries || [])) {
+        emit('saved', { ...props.work, result_mail_deliveries: evidence })
+    }
 }
 
-async function loadPreview(reset) {
-    if (busy.value) return
-    busy.value = true; error.value = ''
+async function request(action, background = false) {
+    if (busy.value || !opened.value) return
+    clearTimeout(pollTimer)
+    if (!background) busy.value = true
+    error.value = ''
     const operation = ++sequence
     try {
-        const payload = reset ? { ...(subject.value ? { subject: subject.value, body: body.value } : {}), ...(teacherPreview.value ? { teacher_preview: true } : {}), ...(props.date ? { date: props.date } : {}) } : input()
-        const response = await axios.post(preview.url(props.work.id), payload)
-        if (operation !== sequence || !opened.value) return
-        const data = response.data.data
-        if (String(data.work_id) !== String(props.work.id) || String(data.course_id) !== String(props.work.teaching_course_id)) throw new Error('Die Vorschau gehört nicht zu dieser Arbeit.')
-        result.value = data; selected.value = data.student_ids; teacherPreview.value = Boolean(data.teacher_preview); subject.value = data.subject; body.value = data.body; addressForm.value = data.address_form || addressForm.value; dirty.value = false; example.value = 0
-    } catch (failure) { if (operation === sequence) error.value = failureText(failure) }
-    finally { if (operation === sequence) busy.value = false }
-}
-
-function changeAddressForm() {
-    if (body.value === result.value?.default_body) body.value = ''
-    dirty.value = true
-}
-
-async function send() {
-    if (busy.value || dirty.value || !result.value?.simulation || (!teacherPreview.value && !selected.value.length)) return
-    busy.value = true; error.value = ''; success.value = ''
-    const operation = ++sequence
-    try {
-        const response = await axios.post(sendNotification.url(props.work.id), { ...input(), hash: result.value.hash })
-        if (operation !== sequence) return
-        emit('saved', response.data.data)
-        success.value = teacherPreview.value ? 'Die Gestaltungsvorschau an die Lehrperson ist in Mailpit bestätigt. Schülernachrichten wurden nicht wiederholt.'
-            : 'Die Testbenachrichtigungen sind in Mailpit bestätigt und gespeichert. Es wurden keine echten E-Mails versandt.'
-    } catch (failure) { if (operation === sequence) error.value = failureText(failure) }
-    finally {
+        const response = await action()
+        if (operation === sequence && opened.value) acceptResponse(response)
+    } catch (failure) {
+        if (operation === sequence && opened.value) error.value = failureText(failure)
+    } finally {
         if (operation === sequence) {
             busy.value = false
-            const sendError = error.value
-            await loadPreview(true)
-            if (sendError) error.value = sendError + ' Bereits bestätigte Nachrichten werden nicht erneut gesendet.'
+            if (processing.value && !error.value) pollTimer = setTimeout(() => request(loadDraft, true), 3000)
         }
     }
 }
 
-async function copyOffice() {
-    if (busy.value || dirty.value || !selected.value.length) return
-    busy.value = true; error.value = ''
-    const operation = ++sequence
-    try {
-        const response = await axios.post(officeOrder.url(props.work.id), { ...input(), hash: result.value.hash })
-        if (operation !== sequence || !opened.value) return
-        order.value = response.data.text
-        try { await navigator.clipboard.writeText(order.value); success.value = 'Office-Auftrag kopiert. An die KI übergeben; der Auftrag selbst versendet noch keine Nachrichten.' }
-        catch { success.value = 'Bitte den angezeigten Office-Auftrag kopieren und an die KI übergeben.' }
-    } catch (failure) { if (operation === sequence) error.value = failureText(failure) }
-    finally { if (operation === sequence) busy.value = false }
+function prepare() {
+    if (!selected.value.length || processing.value || uncertain.value) return
+    request(() => axios.post(prepareNotification.url(props.work.id), { ...dateInput(), previous_id: result.value.draft_id,
+        student_ids: selected.value, subject: subject.value, body: body.value }))
 }
 
-watch(() => [props.work.id, props.work.teaching_course_id, props.date], () => { sequence++; opened.value = false; busy.value = false; result.value = null })
-onBeforeUnmount(() => { sequence++ })
+function send() {
+    if (!result.value?.can_resume && (!result.value?.ready || dirty.value)) return
+    request(() => axios.post(sendNotification.url(props.work.id), draftInput()))
+}
+
+function checkReceipt() {
+    request(() => axios.post(reconcile.url(props.work.id), draftInput()))
+}
+
+function reset() {
+    sequence++
+    clearTimeout(pollTimer)
+    busy.value = false
+    result.value = null
+    example.value = null
+}
+
+watch(() => [opened.value, props.work.id, props.work.teaching_course_id, props.date], () => {
+    reset()
+    if (opened.value) request(loadDraft)
+}, { immediate: true })
+onBeforeUnmount(reset)
 </script>
 
 <style scoped>
-.notification-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.6; padding: 16px; background: rgba(var(--v-theme-on-surface), .04); }
-.notification-html { width: 100%; height: 430px; border: 1px solid #ddd; margin-top: 8px; background: white; }
-.notification-order { width: 100%; min-height: 200px; font: 12px/1.5 monospace; }
+.notification-envelope {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 14px;
+    font-size: .875rem;
+}
+.notification-envelope dt { font-weight: 600; }
+.notification-envelope dd { overflow-wrap: anywhere; }
+.notification-preview { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.6; padding: 16px; }
+.notification-html { display: block; width: 100%; height: 725px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); margin-top: 10px; }
+
+@media (max-width: 480px) {
+    .notification-html { height: 1000px; }
+}
 </style>
