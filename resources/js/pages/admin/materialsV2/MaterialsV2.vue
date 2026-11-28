@@ -784,6 +784,7 @@
                                 autofocus
                                 :error-messages="materialErrorMessages('title')"
                                 :disabled="materialDialog.saving"
+                                @update:model-value="hasEditedMaterialTitle = Boolean($event?.trim())"
                                 @blur="validateMaterialField('title')" />
                         </v-col>
                         <v-col cols="12" md="5">
@@ -1684,6 +1685,7 @@ const calendarDisplayMode = ref(calendarDisplayModeFromQuery(route.query.calenda
 const calendarFocusDate = ref(calendarDateFromQuery(route.query.date))
 const page = ref(1)
 const isAutomaticTagEditing = ref(false)
+const hasEditedMaterialTitle = ref(false)
 const screenshotPreviewUrl = ref('')
 const adjacentReminderLoading = ref('')
 const materialDialog = reactive({
@@ -2128,21 +2130,17 @@ watch(selectedSchoolId, async (schoolId) => {
 })
 
 watch(
-    () => materialForm.linkUrl,
+    [() => materialForm.linkUrl, isLinkForm],
     () => {
-        if (!materialDialog.open || !isLinkForm.value || isVideoForm.value || hasUnchangedLink()) {
+        if (!materialDialog.open || !isLinkForm.value || hasUnchangedLink()) {
+            resetLinkPreview()
+
             return
         }
 
         scheduleLinkInspection()
     },
 )
-
-watch(isVideoForm, (isVideo) => {
-    if (isVideo) {
-        resetLinkPreview()
-    }
-})
 
 watch(selectedCategory, (category) => {
     if (category === clustersViewValue) {
@@ -2874,8 +2872,8 @@ function scheduleLinkInspection() {
 async function inspectLinkUrl({ force = false } = {}) {
     window.clearTimeout(linkPreviewTimer)
 
-    if (isVideoForm.value) {
-        return isHttpUrl(materialForm.linkUrl)
+    if (!materialDialog.open || !isLinkForm.value) {
+        return false
     }
 
     if (hasUnchangedLink()) {
@@ -2957,10 +2955,12 @@ function applySuggestedLinkTitle(title) {
     }
 
     const currentTitle = materialForm.title.trim()
-    if (!currentTitle || (materialDialog.mode === 'create' && currentTitle === 'Link') || currentTitle === linkPreview.suggestedTitle) {
-        materialForm.title = suggestedTitle
+    const isDefaultTitle = materialDialog.mode === 'create' && ['Link', 'Video'].includes(currentTitle)
+    if (currentTitle && (hasEditedMaterialTitle.value || (!isDefaultTitle && currentTitle !== linkPreview.suggestedTitle))) {
+        return
     }
 
+    materialForm.title = suggestedTitle
     linkPreview.suggestedTitle = suggestedTitle
 }
 
@@ -3152,7 +3152,7 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
 
     try {
         const initialLinkUrl = normalizedHttpUrl(materialForm.linkUrl)
-        if (isSavingLink && !isSavingVideo && initialLinkUrl && !hasUnchangedLink() && linkPreview.checkedUrl !== initialLinkUrl) {
+        if (isSavingLink && initialLinkUrl && !hasUnchangedLink() && linkPreview.checkedUrl !== initialLinkUrl) {
             await inspectLinkUrl({ force: true })
         }
 
@@ -3537,6 +3537,7 @@ function closePreviewDialog() {
 function resetForm() {
     revokeScreenshotPreview()
     resetLinkPreview()
+    hasEditedMaterialTitle.value = false
     materialForm.title = ''
     materialForm.category = ''
     materialForm.personalCategory = ''

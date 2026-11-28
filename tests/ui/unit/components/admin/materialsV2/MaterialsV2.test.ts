@@ -2291,24 +2291,104 @@ describe('MaterialsV2', () => {
         wrapper.unmount()
     })
 
-    it('creates a video with a manual duration without requesting a remote preview', async () => {
+    it.each(['Video', ''])('uses the pasted video page title in place of "%s" and saves the manual duration', async (initialTitle) => {
         const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
         await flushPromises()
         const component = wrapper.vm as any
         await wrapper.get('[aria-label="Video hinzufügen"]').trigger('click')
-        component.materialForm.title = 'Manuell erfasstes Video'
-        component.materialForm.linkUrl = 'https://example.com/video'
+        if (!initialTitle) {
+            wrapper.getComponent('v-text-field-stub[label="Titel"]').vm.$emit('update:modelValue', '')
+        }
+        const videoUrl = 'https://example.invalid/video'
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { data: {
+            status: 'success', url: videoUrl, title: 'Der Seitentitel des Videos',
+        } } })
+        await component.handleLinkPaste({
+            preventDefault: vi.fn(),
+            clipboardData: { getData: () => videoUrl },
+        })
+        expect(axios.post).toHaveBeenCalledWith('/api/admin/materials-v2/link-preview', { url: videoUrl })
+        expect(component.materialForm.title).toBe('Der Seitentitel des Videos')
+
         component.materialForm.duration = '1:02:03'
         vi.mocked(axios.post).mockResolvedValueOnce({ data: { data: { id: 4 } } })
 
         await component.saveMaterial()
 
-        expect(axios.post).toHaveBeenCalledTimes(1)
-        const [url, payload] = vi.mocked(axios.post).mock.calls[0] as [string, FormData]
+        expect(axios.post).toHaveBeenCalledTimes(2)
+        const [url, payload] = vi.mocked(axios.post).mock.calls[1] as [string, FormData]
         expect(url).toBe('/api/admin/materials-v2/items')
-        expect(payload.get('link_url')).toBe('https://example.com/video')
+        expect(payload.get('title')).toBe('Der Seitentitel des Videos')
+        expect(payload.get('link_url')).toBe(videoUrl)
         expect(payload.get('duration_seconds')).toBe('3723')
         expect(component.selectedCategory).toBe('Videos')
+        wrapper.unmount()
+    })
+
+    it('keeps a manually entered video title even if it matches the default', async () => {
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const component = wrapper.vm as any
+        await wrapper.get('[aria-label="Video hinzufügen"]').trigger('click')
+        const title = wrapper.getComponent('v-text-field-stub[label="Titel"]')
+        title.vm.$emit('update:modelValue', 'Meine Auswahl')
+        title.vm.$emit('update:modelValue', 'Video')
+        const videoUrl = 'https://example.invalid/clip'
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { data: {
+            status: 'success', url: videoUrl, title: 'Vorschlag der Webseite',
+        } } })
+
+        await component.setLinkUrl(videoUrl)
+
+        expect(component.materialForm.title).toBe('Video')
+        expect(component.linkPreview.checkedUrl).toBe(videoUrl)
+        wrapper.unmount()
+    })
+
+    it('keeps the new URL fallback for a video with no title when the old response arrives late', async () => {
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const component = wrapper.vm as any
+        await wrapper.get('[aria-label="Video hinzufügen"]').trigger('click')
+        const oldPreview = deferredResponse()
+        const oldUrl = 'https://example.invalid/old'
+        const currentUrl = 'https://example.invalid/current'
+        vi.mocked(axios.post)
+            .mockImplementationOnce(() => oldPreview.promise)
+            .mockResolvedValueOnce({ data: { data: { status: 'success', url: currentUrl, title: null } } })
+        const oldInspection = component.setLinkUrl(oldUrl)
+        await flushPromises()
+        expect(axios.post).toHaveBeenCalledWith('/api/admin/materials-v2/link-preview', { url: oldUrl })
+
+        await component.setLinkUrl(currentUrl)
+        oldPreview.resolve({ data: { data: { status: 'success', url: oldUrl, title: 'Veralteter Titel' } } })
+        await oldInspection
+
+        expect(component.materialForm.title).toBe('example.invalid/current')
+        expect(component.materialForm.linkUrl).toBe(currentUrl)
+        expect(component.linkPreview.checkedUrl).toBe(currentUrl)
+        wrapper.unmount()
+    })
+
+    it('keeps the saved title when editing the address of an existing video', async () => {
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const component = wrapper.vm as any
+        await component.openEditDialog({
+            id: 9, title: 'Mein gespeicherter Titel', system_category: 'Videos',
+            link_url: 'https://example.invalid/original', can_edit: true, attachments: [],
+        })
+        await flushPromises()
+        expect(axios.post).not.toHaveBeenCalled()
+        const changedUrl = 'https://example.invalid/changed'
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { data: {
+            status: 'success', url: changedUrl, title: 'Neuer Seitentitel',
+        } } })
+
+        await component.setLinkUrl(changedUrl)
+
+        expect(component.materialForm.title).toBe('Mein gespeicherter Titel')
+        expect(component.linkPreview.checkedUrl).toBe(changedUrl)
         wrapper.unmount()
     })
 
