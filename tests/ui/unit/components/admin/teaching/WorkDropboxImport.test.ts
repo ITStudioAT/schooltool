@@ -39,11 +39,11 @@ describe('Dropbox Quick-Import', () => {
     const linkedModule = { ...connected, folder: null, module_link: { folder: { id: 'id:word-module' } } }
     const confirmedAssessment = { status: 'found', folder: assessmentFolder, scheduled_date: '2026-11-30', preparation: { status: 'ready' } }
 
-    it('previews the confirmed assessment for the selected grading date and keeps manual import available', async () => {
+    it('shows the confirmed assessment for the selected grading date in the compact results preview', async () => {
         const get = vi.fn()
             .mockResolvedValueOnce({ data: { ...linkedModule, exercise: confirmedAssessment } })
             .mockResolvedValue({ data: connected })
-        const post = vi.fn().mockResolvedValue({ data: { preview } })
+        const post = vi.fn().mockResolvedValue({ data: { preview: { ...preview, final_download: { scope: 'work' } } } })
         vi.stubGlobal('axios', { get, post })
         const wrapper = mountImportFlow()
         try {
@@ -56,11 +56,29 @@ describe('Dropbox Quick-Import', () => {
             })
             expect(wrapper.text()).toContain(assessmentFolder.name)
             expect(wrapper.get('[aria-label="Schülerergebnisse"]').exists()).toBe(true)
+            expect(wrapper.text()).toContain('Vorschau ·')
+            expect(wrapper.text()).toContain('Abschlussdownload: Bestätigte Nichtabgaben werden mit 0 Punkten bewertet.')
+            expect(wrapper.text()).not.toContain('Einzelheiten und Prüfnachweise')
             expect(wrapper.emitted('imported')).toBeUndefined()
+            const buttons = wrapper.findAll('button')
+            expect(buttons.map(button => button.text())).toEqual(['Ergebnisse übernehmen', 'Schließen'])
+            await buttons[1].trigger('click')
+            expect((wrapper.vm as any).import_open).toBe(false)
+            expect(post).toHaveBeenCalledTimes(1)
+        } finally { wrapper.unmount() }
+    })
+
+    it('keeps source selection available if the automatic preview fails', async () => {
+        const get = vi.fn().mockResolvedValueOnce({ data: { ...linkedModule, exercise: confirmedAssessment } })
+            .mockResolvedValue({ data: connected })
+        const post = vi.fn().mockRejectedValue({ response: { data: { message: 'Vorschau fehlt.' } } })
+        vi.stubGlobal('axios', { get, post })
+        const wrapper = mountImportFlow()
+        try {
+            await (wrapper.vm as any).openImport(work, false, { date: '2026-11-30', automatic: true })
+            expect(wrapper.text()).toContain('Vorschau fehlt.')
             await wrapper.findAll('button').find(button => button.text() === 'Andere Quelle wählen')!.trigger('click')
-            await flushPromises()
             expect(wrapper.findComponent(WorkDropboxSource).exists()).toBe(true)
-            expect(wrapper.find('[aria-label="Schülerergebnisse"]').exists()).toBe(false)
             expect(post).toHaveBeenCalledTimes(1)
         } finally { wrapper.unmount() }
     })

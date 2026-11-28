@@ -1,7 +1,7 @@
 import { workSimulationCollection, workSimulationEvaluation, workSimulationNotifications } from '@/helpers/workSimulation'
 export { workSimulationCollection, workSimulationEvaluation } from '@/helpers/workSimulation'
 import { personalWorkAssessment, workCollectionEvidence, workSubmissionStatus } from '@/helpers/workSubmission'
-import { workEvaluationStatus, workCellPendingStatuses, workMarkedComplete } from '@/helpers/workCellStatus'
+import { workEvaluationStatus, workCellPendingStatuses, workMarkedComplete, workParticipantIds } from '@/helpers/workCellStatus'
 import { workDispatchNotifications, workProvisionRecords, workTaskDispatchCompleted, workStudentDistribution } from '@/helpers/workDispatch'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { workDeadlineExpired } from '@/helpers/date'
@@ -43,25 +43,27 @@ export function workLastCollectionAt(work) {
 
 
 
-export function workProgressStages(work, now = Date.now()) {
+export function workProgressStages(work, now = Date.now(), assessmentStudentIds) {
     const ids = [...new Set((work?.groups || []).flatMap(group => group.student_ids || []).map(String))]
-    const total = ids.length
+    const assessmentIds = assessmentStudentIds ?? ids
+    const total = assessmentIds.length
     const collection = workCollectionEvidence(work, ids)
     const simulation = workSimulationCollection(work)
     const simulatedEvaluation = workSimulationEvaluation(work)
     const simulatedNotifications = workSimulationNotifications(work)
     const received = ids.filter(id => workSubmissionStatus(work, id, now).state === 'received').length
     const missing = ids.filter(id => workSubmissionStatus(work, id, now).state === 'not_received').length
-    const evaluated = ids.filter(id => workEvaluationStatus(work, id, now).state === 'complete').length
+    const evaluatedIds = assessmentIds.filter(id => workEvaluationStatus(work, id, now).state === 'complete')
+    const evaluated = evaluatedIds.length
     const run = work.collection_run
     const verifiedRun = Boolean(workLastCollectionRunAt(work))
     const collectionTime = Date.parse(simulation?.last_collected_at || (verifiedRun
         ? run.last_changed_at || (run.changes_detected === true ? run.completed_at : null) : null))
     const latestPackage = (work.status?.assessment_json_packages || []).findLast(item => /^[a-f0-9]{64}$/.test(item.package_checksum || '')
-        && ids.every(id => (work.status?.assessment_json_imports || []).some(receipt => String(receipt.student_id) === id
+        && assessmentIds.every(id => (work.status?.assessment_json_imports || []).some(receipt => String(receipt.student_id) === id
             && receipt.exercise_id === item.exercise_id && personalWorkAssessment(work, id) === receipt.record)))
     const packageTime = Date.parse(latestPackage?.imported_at)
-    const legacyCompletion = Math.max(...ids.map(id => Date.parse(personalWorkAssessment(work, id)?.evaluation_completed_at)).filter(Number.isFinite))
+    const legacyCompletion = Math.max(...assessmentIds.map(id => Date.parse(personalWorkAssessment(work, id)?.evaluation_completed_at)).filter(Number.isFinite))
     const gradingTime = simulatedEvaluation ? Date.parse(simulatedEvaluation.run_completed_at) : Number.isFinite(packageTime) ? packageTime : legacyCompletion
     const currentCycle = !Number.isFinite(collectionTime) || (Number.isFinite(gradingTime) && gradingTime >= collectionTime)
     const gradingRunComplete = simulatedEvaluation ? simulatedEvaluation.run_complete === true && currentCycle
@@ -69,8 +71,8 @@ export function workProgressStages(work, now = Date.now()) {
     const evaluationComplete = total > 0 && currentCycle && (simulatedEvaluation && typeof simulatedEvaluation.run_complete === 'boolean'
         ? gradingRunComplete : gradingRunComplete || (simulatedEvaluation ? simulatedEvaluation.completed_count : evaluated) === total)
     const readyIds = simulatedEvaluation ? simulatedEvaluation.rows.filter(row => row.state === 'complete').map(row => String(row.student_id))
-        : ids.filter(id => workEvaluationStatus(work, id, now).state === 'complete')
-    const publicationIds = gradingRunComplete ? readyIds : ids
+        : evaluatedIds
+    const publicationIds = gradingRunComplete ? readyIds : assessmentIds
     const published = publicationIds.filter(id => !workCellPendingStatuses(work, id, now).length
         && (work.status?.evaluation_pdfs || []).some(pdf => pdf.origin === 'evaluation_import'
         && String(pdf.student_id) === id && /^[a-f0-9]{64}$/.test(pdf.sha256 || '') && pdf.file_path
@@ -78,7 +80,7 @@ export function workProgressStages(work, now = Date.now()) {
     const notifications = workDispatchNotifications(work, 'results')
     const informed = publicationIds.filter(id => (simulatedNotifications?.rows || notifications).some(row => String(row.student_id) === id)).length
     const publicationComplete = evaluationComplete && (gradingRunComplete ? published === readyIds.length : total > 0 && published === total)
-    const earlier = ids.filter(id => {
+    const earlier = assessmentIds.filter(id => {
         const latest = notifications.find(row => String(row.student_id) === id)
         return latest && Date.parse(latest.sent_at) < Date.parse(personalWorkAssessment(work, id)?.evaluation_completed_at)
     }).length
@@ -91,10 +93,10 @@ export function workProgressStages(work, now = Date.now()) {
     return [
         { key: 'collection', title: 'Abgaben einsammeln', icon: 'mdi-inbox-arrow-down-outline', count: simulation ? simulation.processed_count : received + missing,
             simulation: Boolean(simulation), lastCollectedAt: simulation?.last_collected_at || null,
-            complete: simulation ? simulation.complete : total > 0 && (received + missing === total || Boolean(collection)),
+            complete: simulation ? simulation.complete : ids.length > 0 && (received + missing === ids.length || Boolean(collection)),
             detail: simulation ? `Simulation aus Mailpit: ${simulation.collected_count} gesicherte Rückgaben, ${simulation.non_submission_count} vorgesehene Nichtabgaben.`
                 : collection ? 'Abholung durchgeführt; fehlende Abgaben sind im bestätigten Bestand berücksichtigt.'
-                : received + missing === total && total > 0 ? `Abgabenbestand belegt: ${received} eingegangene Abgaben, ${missing} bestätigte ${missing === 1 ? 'Nichtabgabe' : 'Nichtabgaben'}.`
+                : received + missing === ids.length && ids.length > 0 ? `Abgabenbestand belegt: ${received} eingegangene Abgaben, ${missing} bestätigte ${missing === 1 ? 'Nichtabgabe' : 'Nichtabgaben'}.`
                     : 'Vorhandene Abgaben und bestätigte Nichtabgaben werden getrennt berücksichtigt. Fehlende Zeitangaben in älteren Protokollen werden nicht erfunden.' },
         { key: 'evaluation', title: 'Bewerten', icon: 'mdi-file-check-outline', count: simulatedEvaluation ? simulatedEvaluation.completed_count : evaluated,
             simulation: Boolean(simulatedEvaluation),
@@ -120,7 +122,8 @@ export function workProgressStages(work, now = Date.now()) {
         const blocked = all.slice(0, index).find(previous => !previous.complete
             && !(stage.key === 'evaluation' && previous.key === 'collection' && verifiedRun))
         return { ...stage, blocked: Boolean(blocked), blockedBy: blocked?.title || '',
-        total: stage.targetCount ?? total, state: stage.complete ? 'complete' : stage.count > 0 ? 'partial' : 'open',
+        total: stage.key === 'collection' ? ids.length : stage.targetCount ?? total,
+        state: stage.complete ? 'complete' : stage.count > 0 ? 'partial' : 'open',
         color: stage.review ? 'warning' : stage.complete ? 'success' : stage.count > 0 ? 'warning' : 'error',
         label: `${stage.title}: ${stage.manuallyCompleted ? 'manuell erledigt' : stage.complete ? 'abgeschlossen' : stage.count > 0 ? 'teilweise erledigt' : 'noch offen'}${stage.simulation ? ' · Simulation' : ''}` }
     })
@@ -178,7 +181,9 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
     const scoped = workForProgressDate(work, date)
     const groups = scoped.groups || []
     const ids = [...new Set(groups.flatMap(group => group.student_ids || []).map(String))]
-    const stages = workProgressStages(scoped, now)
+    const manual = !workAutomationEnabled(work)
+    const assessmentIds = !manual && students.length && !workSimulationCollection(scoped) ? workParticipantIds(scoped, students) : ids
+    const stages = workProgressStages(scoped, now, assessmentIds)
     const [collection, evaluation, publication, notification] = stages
     const status = scoped.status || {}
     const release = status.student_distribution || {}
@@ -186,10 +191,10 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
     const portalFiles = workHasPortalFiles(work, date)
     const portal = channel === 'portal' || (!channel && (work.status?.portal_submissions || []).length > 0)
     const scopedDate = date || work.date_for_all_groups || null
-    const manual = !workAutomationEnabled(work)
     const assessed = manual ? ids.filter(id => groups.some(group =>
         (group.student_ids || []).some(studentId => String(studentId) === id) && hasSavedGrade(group, id))).length : evaluation.count
     const assessmentComplete = evaluation.complete || (manual && ids.length > 0 && assessed === ids.length)
+    const gradingComplete = assessmentComplete && assessmentIds.length > 0 && assessed === assessmentIds.length
     const verifiedCollection = Boolean(workLastCollectionRunAt(scoped) && scoped.collection_run?.checkpoint_state === 'complete')
     const covered = new Set([
         ...(release.published_at && (!release.withdrawn_at || release.ended_at) ? release.student_ids || [] : []),
@@ -266,7 +271,7 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
             const informedIds = new Set((status.grade_visibility?.student_notice?.student_ids || []).map(String))
             if (!manual && !publication.complete) next = { phase: 'assessment', label: publication.title, action: 'publish' }
             else if (status.grade_visibility?.visible === false) next = { phase: 'assessment', label: 'Ergebnisse freigeben', action: 'visibility' }
-            else if (notification.complete || (ids.length > 0 && ids.every(id => informedIds.has(id)))) next = { phase: null, label: workCompletedLabel }
+            else if (notification.complete || (assessmentIds.length > 0 && assessmentIds.every(id => informedIds.has(id)))) next = { phase: null, label: workCompletedLabel }
             else next = { phase: 'assessment', label: notification.title, action: 'notice' }
         }
     } else if (!reopenedCount && !release.ended_at && (release.withdrawn_at || (release.prepared_at && !release.published_at))) {
@@ -299,8 +304,8 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
     } else if (next?.label === workCompletedLabel) {
         next = { phase: null, label: 'Offen' }
     }
-    return { stages, scoped, assessed, total: ids.length, provisionComplete, reopenedCount, portalCutoff, portalSubmissionClosed,
+    return { stages, scoped, assessed, total: assessmentIds.length, provisionComplete, reopenedCount, portalCutoff, portalSubmissionClosed,
         portalCopyPending: portalCopyPending && !completed, portalCopyTargetConfirmed: Boolean(target), portalCopyHasBinding, portalCopyDate: copyDate,
         preparationProven: provisionStarted || Boolean(collection.count) || assessmentComplete,
-        submissionComplete, assessmentComplete, completed, next }
+        submissionComplete, assessmentComplete, gradingComplete, completed, next }
 }

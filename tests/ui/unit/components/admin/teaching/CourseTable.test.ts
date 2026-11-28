@@ -755,6 +755,93 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount() }
     })
 
+    it('updates an open grading card from partial to complete as imports are saved', async () => {
+        const { wrapper, works, courses, date, first } = mountCompletionTable(true, true)
+        const roster = [12, 13].map(id => ({ id: id + 900, user_id: id, first_name: 'Test', last_name: String(id) }))
+        const work = { ...first, groups: [{ student_ids: [12, 13, 14] }], status: {
+            submission_method: { channel: 'portal' },
+            student_distribution: { published_at: `${date.date}T08:00:00Z`, ended_at: `${date.date}T10:00:00Z`, student_ids: [12, 13, 14] },
+        } }
+        const result = (studentId: number) => {
+            const participant = `user:${studentId}`
+            const checksum = 'a'.repeat(64)
+            return { student_id: studentId, exercise_id: 'test-exercise', participant_id: participant, record_checksum: checksum,
+                record: { participant_id: participant, record_checksum: checksum, submission_state: 'received',
+                    evaluation_state: 'complete', evaluation_completed_at: `${date.date}T11:00:00Z` } }
+        }
+        const imported = (studentIds: number[]) => ({ ...work,
+            groups: [{ ...work.groups[0], points: studentIds.map(student_id => ({ student_id, points: student_id === 12 ? 4.5 : 0 })) }],
+            status: { ...work.status, assessment_json_imports: studentIds.map(result),
+                assessment_json_packages: [{ exercise_id: 'test-exercise', package_checksum: 'b'.repeat(64), imported_at: `${date.date}T12:00:00Z` }] },
+        })
+        const card = () => wrapper.get('[aria-label="Bewertung"]').element.closest('.work-phase')!
+        const copy = () => Array.from(card().querySelectorAll('button')).find(button => button.textContent === 'Bewertungskontext kopieren')!
+        const progress = () => wrapper.get('[data-testid="work-detail-progress"]').text()
+        const summary = () => wrapper.get('.course-table-work-summary')
+        const folder = { id: 'id:exercise', name: 'Fiktive Prüfung' }
+        vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: true, module_link: { folder: { id: 'id:module' } },
+            exercise: { status: 'found', folder, assignment_status: 'ready', preparation: { status: 'ready' } },
+        } }) })
+        try {
+            useAdminStore().config = { user: { id: 7 } } as never
+            courses.selected_course.students_info = roster as never
+            works.courseWorks = [work] as never
+            await flushPromises()
+            await wrapper.get('.course-table-work-summary').trigger('click')
+            await flushPromises()
+            expect(progress()).toBe('0 von 2 beurteilt')
+            expect(copy().closest('[data-primary="true"]')).toBeTruthy()
+            expect(summary().get('[aria-label="Nächste Aktion: Bewerten"]').exists()).toBe(true)
+
+            const importer = wrapper.getComponent({ name: 'WorkEvaluationImport' })
+            importer.vm.$emit('imported', imported([12]))
+            await flushPromises()
+            expect(progress()).toBe('1 von 2 beurteilt')
+            expect(card().textContent).toContain('Nächster Schritt')
+            expect(card().textContent).not.toContain('Erledigt')
+            expect(copy().closest('[data-primary="true"]')).toBeTruthy()
+            expect(summary().find('[aria-label="Status: Bewertet"]').exists()).toBe(false)
+
+            const incomplete = imported([12])
+            const openResult = result(13)
+            incomplete.status.assessment_json_imports.push({ ...openResult,
+                record: { ...openResult.record, evaluation_state: 'open' } })
+            importer.vm.$emit('imported', incomplete)
+            await flushPromises()
+            expect(progress()).toBe('1 von 2 beurteilt')
+            expect(card().textContent).not.toContain('Erledigt')
+            expect(summary().find('[aria-label="Status: Bewertet"]').exists()).toBe(false)
+
+            const complete = imported([12, 13])
+            const courseRefresh = Promise.withResolvers()
+            vi.mocked(courses.loadCourseDetails).mockReturnValueOnce(courseRefresh.promise as never)
+            importer.vm.$emit('imported', complete)
+            await wrapper.vm.$nextTick()
+            expect(progress()).toBe('2 von 2 beurteilt')
+            expect(card().classList.contains('work-phase--complete')).toBe(true)
+            expect(card().textContent).toContain('Erledigt')
+            expect(card().textContent).not.toContain('Nächster Schritt')
+            expect(copy().disabled).toBe(false)
+            expect(copy().closest('[data-primary="true"]')).toBeNull()
+            expect(card().querySelector('summary')?.textContent).toBe('Ergebnisse freigeben und mitteilen')
+            expect(summary().get('[aria-label="Status: Bewertet"]').text()).toBe('Bewertet')
+            expect(summary().find('[aria-label="Nächste Aktion: Bewerten"]').exists()).toBe(false)
+
+            courseRefresh.resolve(courses.selected_course)
+            await flushPromises()
+            ;(wrapper.vm as any).closeWorkDialog()
+            await wrapper.get('.course-table-work-summary').trigger('click')
+            await flushPromises()
+            expect(card().classList.contains('work-phase--complete')).toBe(true)
+            expect(copy().closest('[data-primary="true"]')).toBeNull()
+            expect(summary().get('[aria-label="Status: Bewertet"]').text()).toBe('Bewertet')
+        } finally {
+            wrapper.unmount()
+            clearWorkDropboxStates()
+            vi.unstubAllGlobals()
+        }
+    })
+
     it('shows an ended portal release and a later personal reopening on the same card', async () => {
         const { wrapper, works, date, first } = mountCompletionTable()
         const endedAt = '2026-10-12T10:00:00Z'

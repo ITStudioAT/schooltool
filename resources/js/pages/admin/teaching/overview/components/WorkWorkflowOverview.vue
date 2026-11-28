@@ -605,6 +605,7 @@ function provisionOverview(dispatch) {
 function phasesFor(stages, dispatch) {
     const next = nextAction.value
     const progress = workflowProgress.value
+    const assessmentComplete = progress.gradingComplete || progress.stages[1].manuallyCompleted
     const primary = next?.phase === 'assessment' && next.label === 'Bewerten'
         ? (automation.value && canCopyGradingContext(stages) ? 'grade' : 'manual') : next?.action
     const submissionSummary = submissionChannel.value === 'portal' ? 'Portalabgabe'
@@ -632,14 +633,15 @@ function phasesFor(stages, dispatch) {
         { key: 'submission', icon: 'mdi-inbox-arrow-down-outline',
             status: submissionStatus, closed: progress.portalSubmissionClosed,
             complete: !progress.portalCopyPending && (progress.submissionComplete || progress.portalSubmissionClosed) },
-        { key: 'assessment', icon: 'mdi-clipboard-check-outline', complete: progress.assessmentComplete,
+        { key: 'assessment', icon: 'mdi-clipboard-check-outline', complete: assessmentComplete,
             status: assessmentProgress.value ?? stepStatus(stages[1]) },
     ].map(phase => {
         const lockReason = phaseLockReason(phase.key)
-        const current = phase.key === next?.phase
+        const hasNextAction = phase.key === next?.phase
+        const current = hasNextAction && (phase.key !== 'assessment' || !phase.complete)
         const displayIcon = lockReason ? 'mdi-lock-outline' : phase.closed ? 'mdi-lock' : phase.complete ? 'mdi-check-bold' : phase.icon
         return { ...phase, title: phaseLabels[phase.key], lockReason, locked: Boolean(lockReason), displayIcon, current,
-            next: current && Boolean(primary || next.label), primary: current ? primary : null,
+            next: current && Boolean(primary || next.label), primary: hasNextAction ? primary : null,
             portalNext: phase.key === 'submission' && current && progress.portalCopyPending, nextLabel: current ? next.label : null }
     })
 }

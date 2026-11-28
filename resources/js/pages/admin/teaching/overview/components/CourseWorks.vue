@@ -46,7 +46,7 @@
             <v-divider />
             <v-card-text class="pa-0">
                 <v-list density="compact" class="work-list-grid">
-                    <v-list-item v-for="{ work, workflowLabel, completed, positive } in workListRows" :key="work.id" class="work-list-item cursor-pointer" @click="editWork(work)">
+                    <v-list-item v-for="{ work, workflowLabel, completed, assessed, positive } in workListRows" :key="work.id" class="work-list-item cursor-pointer" @click="editWork(work)">
                         <div class="work-row w-100" :class="workEntryBackgroundClass(work)">
                             <template v-if="workIsInitial(work)">
                                 <div class="d-flex flex-wrap align-center ga-2">
@@ -67,8 +67,9 @@
                                     {{ formatDateShort(work.finish_until_date) }}<template v-if="work.finish_until_time"> · {{ work.finish_until_time }}</template>
                                 </div>
                                 <div v-if="!completed && assessmentActivity(work)" class="text-caption text-info">{{ assessmentLabel(work) }}</div>
-                                <div v-if="workflowLabel" class="text-caption font-weight-bold" :class="positive ? 'text-success' : 'text-orange-darken-2'">
-                                    {{ workflowLabel }}
+                                <div v-if="assessed || workflowLabel" class="text-caption font-weight-bold d-flex flex-wrap ga-2">
+                                    <span v-if="assessed" class="text-success">Bewertet</span>
+                                    <span v-if="workflowLabel" :class="positive ? 'text-success' : 'text-orange-darken-2'">{{ workflowLabel }}</span>
                                 </div>
                                 <div class="d-flex justify-end mt-auto">
                                     <v-btn size="x-small" variant="text" :disabled="Boolean(assessmentActivity(work))" @click.stop="openDeleteWorkDialog(work)">Löschen</v-btn>
@@ -110,8 +111,9 @@
                                     {{ work.description }}
                                 </div>
                                 <div v-if="!completed && assessmentActivity(work)" class="text-caption text-info">{{ assessmentLabel(work) }}</div>
-                                <div v-if="workflowLabel" class="text-caption font-weight-bold" :class="positive ? 'text-success' : 'text-orange-darken-2'">
-                                    {{ workflowLabel }}
+                                <div v-if="assessed || workflowLabel" class="text-caption font-weight-bold d-flex flex-wrap ga-2">
+                                    <span v-if="assessed" class="text-success">Bewertet</span>
+                                    <span v-if="workflowLabel" :class="positive ? 'text-success' : 'text-orange-darken-2'">{{ workflowLabel }}</span>
                                 </div>
                             </div>
                             <div class="work-bottom-row">
@@ -1014,9 +1016,10 @@ export default {
     computed: {
         workListRows() {
             return this.filteredCourseWorks.map(work => {
-                const workflowLabel = this.workWorkflowLabel(work)
+                const { workflowLabel, gradingComplete } = this.workListWorkflow(work)
                 const completed = workflowLabel === workCompletedLabel
-                return { work, workflowLabel, completed, positive: completed || workflowLabel === 'Versandbereit' }
+                return { work, workflowLabel, completed, assessed: gradingComplete && !completed,
+                    positive: completed || workflowLabel === 'Versandbereit' }
             })
         },
         backgroundAssessmentWorks() {
@@ -1427,6 +1430,7 @@ export default {
         },
         async evaluationImported(work) {
             if (String(work.teaching_course_id) !== String(this.selected_course?.id)) return
+            this.workflowWorkSaved(work)
             await this.courseStore.loadCourseDetails(work.teaching_course_id, { force: true })
             if (String(work.teaching_course_id) !== String(this.selected_course?.id)) return
             await this.refreshWorks()
@@ -2747,14 +2751,14 @@ export default {
             Object.values(workManualCompletionFields).forEach(field => { delete status[field] })
             return workHasProgress({ ...work, status }) && !workNeedsPreparation(work, this.workFolderState(work))
         },
-        workWorkflowLabel(work) {
+        workListWorkflow(work) {
             const date = this.workListDate(work) || ''
             const checked = workExerciseCheck(workDropboxKey(this.config?.user?.id, work), work, date)
-            const next = workWorkflowProgress(work, date, this.deadlineNow, checked?.data?.exercise?.email_dispatch,
-                this.selected_course?.students_info || [], checked?.data?.exercise).next
-            if (next) return next.compactLabel || next.label
-            if (!workAutomationEnabled(work) || !workNeedsPreparation(work, this.workFolderState(work))) return ''
-            return checked?.status === 'found' ? workPreparationLabel(checked) : ''
+            const { next, gradingComplete } = workWorkflowProgress(work, date, this.deadlineNow, checked?.data?.exercise?.email_dispatch,
+                this.selected_course?.students_info || [], checked?.data?.exercise)
+            if (next) return { workflowLabel: next.compactLabel || next.label, gradingComplete }
+            const prepared = checked?.status === 'found' && workNeedsPreparation(work, this.workFolderState(work))
+            return { workflowLabel: workAutomationEnabled(work) && prepared ? workPreparationLabel(checked) : '', gradingComplete }
         },
         workDeadlineColor,
         workIsInitial(work) {

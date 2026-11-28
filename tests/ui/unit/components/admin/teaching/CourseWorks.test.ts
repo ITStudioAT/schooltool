@@ -45,6 +45,37 @@ describe('New work overview and assessment mode', () => {
         } finally { wrapper.unmount() }
     })
 
+    it('updates the work list to Bewertet as soon as the saved import returns', async () => {
+        const date = '2026-11-20'
+        const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Fiktive Arbeit', date_for_all_groups: date,
+            groups: [{ student_ids: [12, 13] }], status: { submission_collection_completed: true } }
+        const checksum = 'a'.repeat(64)
+        const saved = { ...work, groups: [{ ...work.groups[0], points: [{ student_id: 12, points: 4.5 }] }], status: { ...work.status,
+            assessment_json_imports: [{ student_id: 12, exercise_id: 'test-exercise', participant_id: 'user:12', record_checksum: checksum,
+                record: { participant_id: 'user:12', record_checksum: checksum, evaluation_state: 'complete', submission_state: 'received',
+                    evaluation_completed_at: `${date}T10:00:00Z` } }],
+        } }
+        vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: false } }) })
+        const wrapper = mountOverview(work, null, true)
+        try {
+            await flushPromises()
+            const row = () => wrapper.get('.work-row')
+            expect(row().get('.text-orange-darken-2').text()).toBe('Bewerten')
+            await row().trigger('click')
+            const courseRefresh = Promise.withResolvers()
+            vi.mocked(wrapper.vm.courseStore.loadCourseDetails).mockReturnValueOnce(courseRefresh.promise)
+            const importing = wrapper.vm.evaluationImported(saved)
+            await wrapper.vm.$nextTick()
+            expect(wrapper.vm.workListRows[0]).toMatchObject({ assessed: true, workflowLabel: 'Ergebnisse übernehmen' })
+            courseRefresh.resolve({ id: 2 })
+            await importing
+            wrapper.vm.abortEdit()
+            await wrapper.vm.$nextTick()
+            expect(row().findAll('.text-success').map(item => item.text())).toContain('Bewertet')
+            expect(row().get('.text-orange-darken-2').text()).toBe('Ergebnisse übernehmen')
+        } finally { wrapper.unmount() }
+    })
+
     it.each(['manual', 'unbound', 'linked'])('shows the closed portal next step in the work row and detail: %s', async mode => {
         const date = '2026-11-20'
         const linked = mode === 'linked'
@@ -1029,9 +1060,12 @@ describe('CourseWorks automatic folder import', () => {
             await ctx.selectFolder(event)
             expect(ctx.import_summary.missing).toEqual(['Auswertungen', 'Ergebnisbenachrichtigung'])
             expect(ctx.$emit).toHaveBeenCalledWith('imported', work)
-            const parent: any = { refreshWorks: vi.fn(), editWork: vi.fn(), selected_course: { id: 2 },
+            const parent: any = { workflowWorkSaved: vi.fn(), refreshWorks: vi.fn(), editWork: vi.fn(), selected_course: { id: 2 },
                 courseStore: { loadCourseDetails: vi.fn().mockResolvedValue({ id: 2 }) } }
-            await (CourseWorks as any).methods.evaluationImported.call(parent, work)
+            const importing = (CourseWorks as any).methods.evaluationImported.call(parent, work)
+            expect(parent.workflowWorkSaved).toHaveBeenCalledWith(work)
+            expect(parent.refreshWorks).not.toHaveBeenCalled()
+            await importing
             expect(parent.refreshWorks).toHaveBeenCalled()
             expect(parent.courseStore.loadCourseDetails).toHaveBeenCalledWith('2', { force: true })
             expect(parent.editWork).toHaveBeenCalledWith(work)

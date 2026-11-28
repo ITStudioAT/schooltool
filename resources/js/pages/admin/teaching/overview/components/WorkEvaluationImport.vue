@@ -61,14 +61,19 @@
                     <v-alert v-if="preview_issues.length" :type="json_preview.can_import ? 'warning' : 'error'" variant="tonal" density="compact" class="mt-2">
                         <p v-for="issue in preview_issues" :key="issue">{{ issue }}</p>
                     </v-alert>
-                    <v-alert v-else-if="!json_preview.can_import" type="error" variant="tonal" density="compact" class="mt-2">Übernehmen gesperrt. Frist und Zuordnungen in den Details prüfen.</v-alert>
+                    <v-alert v-else-if="!json_preview.can_import" type="error" variant="tonal" density="compact" class="mt-2">
+                        {{ results_options?.automatic ? 'Übernehmen gesperrt. Frist und Zuordnungen prüfen.' : 'Übernehmen gesperrt. Frist und Zuordnungen in den Details prüfen.' }}
+                    </v-alert>
                     <v-alert v-if="json_preview.deadline_update" type="info" variant="tonal" density="compact" class="mt-2 mb-2">
                         Prüfungsschluss wird aus dem Arbeitsordner übernommen: {{ json_preview.deadline_update.at ? assessmentTimeText(json_preview.deadline_update.at) : json_preview.deadline_update.date?.split('-').reverse().join('.') }} (Europe/Vienna).
                     </v-alert>
-                    <v-alert v-if="json_preview.final_download" type="warning" variant="tonal" density="compact" class="mt-2">
+                    <v-alert v-if="json_preview.final_download"
+                        :type="results_options?.automatic ? 'info' : 'warning'"
+                        :color="results_options?.automatic ? 'primary' : undefined"
+                        variant="tonal" density="compact" class="mt-2">
                         Abschlussdownload: Bestätigte Nichtabgaben werden mit 0 Punkten bewertet.
                     </v-alert>
-                    <details :key="json_preview.hash" class="work-import-details mt-2">
+                    <details v-if="!results_options?.automatic" :key="json_preview.hash" class="work-import-details mt-2">
                         <summary>Einzelheiten und Prüfnachweise</summary>
                         <div class="pt-2">
                         <p><strong>Ziel:</strong> {{ json_preview.target_work.course_title }} · {{ json_preview.target_work.title }}</p>
@@ -142,7 +147,8 @@
                 </div>
             </v-card-text>
             <v-card-actions class="work-import-actions">
-                <v-btn v-if="results_options?.automatic" :disabled="import_busy" @click="openImport(import_work)">Andere Quelle wählen</v-btn>
+                <v-btn v-if="results_options?.automatic && import_error && !json_preview" :disabled="import_busy"
+                    @click="openImport(import_work)">Andere Quelle wählen</v-btn>
                 <v-spacer />
                 <v-btn v-if="json_preview" color="primary" :disabled="import_busy || !json_preview.can_import" @click="applyJson">{{ results_options ? (results_simulation ? 'Testbewertungen übernehmen' : 'Ergebnisse übernehmen') : 'Angezeigte Änderungen übernehmen' }}</v-btn>
                 <v-btn variant="text" min-height="44" :disabled="import_busy" @click="import_open = false">Schließen</v-btn>

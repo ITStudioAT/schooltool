@@ -281,6 +281,7 @@
                                                 {{ work.work.title || work.label }}
                                             </span>
                                             </template>
+                                            <span v-if="work.assessed" class="course-table-work-summary-assessed text-success" aria-label="Status: Bewertet">Bewertet</span>
                                             <span v-if="work.assessmentStatus" class="course-table-work-summary-next-action text-info"
                                                 :aria-label="work.assessmentLabel">
                                                 <span>{{ work.assessmentStatus }}</span>
@@ -3538,7 +3539,7 @@ export default {
                 const { completed: graded, open } = assignment.completion
                 const participantCount = graded + open
                 const allGraded = graded > 0 && open === 0
-                return { ...assignment, completed, nextAction, participantCount,
+                return { ...assignment, completed, assessed: progress.gradingComplete && !completed, nextAction, participantCount,
                     assessmentLabel: assessmentActivityLabel(assessment),
                     assessmentStatus: {
                         starting: 'LF startet',
@@ -3562,6 +3563,7 @@ export default {
                 summary.countLabel,
                 workAutomationEnabled(work) ? 'Automatische Beurteilung' : 'Manuelle Beurteilung',
                 this.workCompletionLabel(work, completed),
+                summary.assessed ? 'Bewertet' : '',
                 summary.assessmentLabel,
                 summary.nextAction && !summary.nextActionIsStatus ? `Nächste Aktion: ${summary.nextAction}` : '',
             ]
@@ -7970,6 +7972,7 @@ export default {
     text-transform: uppercase;
 }
 
+.course-table-work-summary-assessed,
 .course-table-work-summary-next-action {
     align-items: center;
     display: flex;
