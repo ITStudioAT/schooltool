@@ -1466,6 +1466,7 @@ describe('MaterialsV2', () => {
         expect(linkTarget.attributes('href')).toBe('https://schooltool.at/admin/materials-v2')
         expect(linkTarget.attributes('target')).toBe('_blank')
         expect(linkTarget.attributes('rel')).toBe('noopener noreferrer')
+        expect(linkTarget.get('.materials-v2-link-icon v-icon-stub').attributes('icon')).toBe('mdi-web')
 
         component.openLinkDialog()
         await wrapper.vm.$nextTick()
@@ -2368,7 +2369,8 @@ describe('MaterialsV2', () => {
         const item = {
             id: 29,
             title: 'Verknüpfter Lehrfilm',
-            category: 'Videos',
+            system_category: 'Videos',
+            custom_category: 'Unterricht',
             can_edit: false,
             school_id: 2,
             link_url: 'https://example.com/video',
@@ -2387,7 +2389,10 @@ describe('MaterialsV2', () => {
             { id: 2, name: 'Zweite Testschule' },
         ])
         expect(wrapper.get('.materials-v2-source-school').text()).toContain('Zweite Testschule')
-        expect(wrapper.get('.materials-v2-link-target').attributes('href')).toBe(item.link_url)
+        const videoTarget = wrapper.get('.materials-v2-link-target')
+        expect(videoTarget.attributes('href')).toBe(item.link_url)
+        expect(videoTarget.text()).toContain('Video-Link')
+        expect(videoTarget.get('.materials-v2-link-icon v-icon-stub').attributes('icon')).toBe('mdi-play-circle-outline')
         expect(wrapper.get('[aria-label="Details zu Verknüpfter Lehrfilm öffnen"]').find('v-menu-stub').exists()).toBe(false)
 
         vi.mocked(axios.get).mockResolvedValueOnce({ data: { data: item } })

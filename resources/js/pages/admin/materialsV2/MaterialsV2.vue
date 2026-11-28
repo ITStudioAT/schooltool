@@ -503,7 +503,9 @@
                                 rel="noopener noreferrer"
                                 :title="item.link_url">
                                 <span class="materials-v2-link-icon" aria-hidden="true">
-                                    <v-icon size="22">mdi-web</v-icon>
+                                    <v-icon
+                                        :icon="isVideoCategory(itemSystemCategory(item)) ? 'mdi-play-circle-outline' : 'mdi-web'"
+                                        size="22" />
                                 </span>
                                 <span class="materials-v2-link-copy">
                                     <small>{{ isVideoCategory(itemSystemCategory(item)) ? 'Video-Link' : 'Web-Link' }}</small>
