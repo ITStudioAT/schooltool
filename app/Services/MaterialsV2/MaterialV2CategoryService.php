@@ -174,7 +174,7 @@ class MaterialV2CategoryService
         $systemCategory = $this->systemCategoryExpression();
         $itemCounts = $items
             ->selectRaw("category, {$systemCategory} AS assigned_category, COUNT(*) as items_count")
-            ->groupBy('category', DB::raw($systemCategory))
+            ->groupBy('category', 'assigned_category')
             ->get()
             ->reduce(function (array $counts, MaterialV2Item $item): array {
                 $categories = ['system' => $item->getAttribute('assigned_category'), 'custom' => $this->customCategory($item)];

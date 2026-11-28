@@ -14,6 +14,7 @@ use App\Services\MaterialsV2\MaterialV2DocumentTextExtractor;
 use App\Services\MaterialsV2\MaterialV2KeywordService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -66,6 +67,59 @@ it('requires authentication', function () {
         'name' => 'Naturkunde',
     ])->assertUnauthorized();
     $this->deleteJson('/api/admin/materials-v2/categories', ['name' => 'Biologie'])->assertUnauthorized();
+});
+
+it('projects legacy categories and empty linked schools with strict SQL grouping', function () {
+    $linkedSchool = School::factory()->create();
+    $linkedSchool->licences()->attach(Licence::query()->sole()->id, [
+        'valid_until' => now()->addYear()->toDateString(),
+    ]);
+    $linked = User::factory()->create(['school_id' => $linkedSchool->id]);
+    $linked->assignRole('materials_admin');
+    $this->user->forceFill(['hopper_account_ids' => [$linked->id]])->save();
+
+    foreach (['Links' => 5, 'Notizen' => 4, 'Termine' => 1, 'Unterricht' => 5] as $category => $count) {
+        MaterialV2Item::factory()->count($count)->create([
+            'school_id' => $this->school->id,
+            'user_id' => $this->user->id,
+            'category' => $category,
+            'system_category' => null,
+        ]);
+    }
+    MaterialV2Item::factory()->create([
+        'school_id' => $this->school->id,
+        'user_id' => $this->otherUser->id,
+        'category' => 'Unterricht',
+    ]);
+
+    $connection = DB::connection();
+    $originalMode = $connection->getDriverName() === 'mysql' ? $connection->scalar('SELECT @@SESSION.sql_mode') : null;
+    if ($originalMode !== null && ! str_contains($originalMode, 'ONLY_FULL_GROUP_BY')) {
+        $connection->statement('SET SESSION sql_mode = ?', [ltrim($originalMode.',ONLY_FULL_GROUP_BY', ',')]);
+    }
+
+    try {
+        $this->actingAs($this->user, 'web');
+        $this->getJson('/api/admin/materials-v2/config')->assertOk()
+            ->assertJsonPath('items_count', 15)
+            ->assertJsonPath('source_schools.*.id', [$this->school->id, $linkedSchool->id])
+            ->assertJsonFragment(['name' => 'Links', 'items_count' => 5])
+            ->assertJsonFragment(['name' => 'Notizen', 'items_count' => 4])
+            ->assertJsonFragment(['name' => 'Termine', 'items_count' => 1])
+            ->assertJsonPath('custom_category_details', [['name' => 'Unterricht', 'items_count' => 5]]);
+        $this->getJson('/api/admin/materials-v2/items')->assertOk()->assertJsonPath('meta.total', 15);
+        $this->getJson('/api/admin/materials-v2/items?custom_category=Unterricht')->assertOk()
+            ->assertJsonPath('meta.total', 5)
+            ->assertJsonPath('data.0.system_category', null)
+            ->assertJsonPath('data.0.custom_category', 'Unterricht');
+        $this->getJson("/api/admin/materials-v2/config?source_school_id={$linkedSchool->id}")->assertOk()
+            ->assertJsonPath('items_count', 0)
+            ->assertJsonPath('source_schools.*.id', [$this->school->id, $linkedSchool->id]);
+    } finally {
+        if ($originalMode !== null && ! str_contains($originalMode, 'ONLY_FULL_GROUP_BY')) {
+            $connection->statement('SET SESSION sql_mode = ?', [$originalMode]);
+        }
+    }
 });
 
 it('shows directly linked personal materials in both accounts and revokes the read scope on unlink', function () {
