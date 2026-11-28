@@ -1132,7 +1132,11 @@ class CourseWorkController extends Controller
         abort_unless($actor && $course_work->teachingCourse, 403);
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
 
-        return app(TeachingWorkMarkdownImport::class)->streamPdf($course_work, $sha256, inline: $request->boolean('inline'));
+        $scope = $request->validate(['student_id' => ['sometimes', 'integer', 'min:1', 'prohibits:overall'], 'overall' => ['sometimes', 'boolean']]);
+
+        return app(TeachingWorkMarkdownImport::class)->streamPdf($course_work, $sha256,
+            studentId: isset($scope['student_id']) ? (int) $scope['student_id'] : null,
+            inline: $request->boolean('inline'), overallOnly: $request->boolean('overall'));
     }
 
     public function index(Request $request, TeachingCourseWorkEntrySyncService $entrySyncService)
@@ -1247,6 +1251,11 @@ class CourseWorkController extends Controller
         }
 
         $this->authorizeTeachingCourseAccess($course, $auth_user);
+
+        if (request()->boolean('evaluation_pdf_availability')) {
+            return response()->json(['data' => app(TeachingWorkMarkdownImport::class)->availableEvaluationPdfs($course_work)])
+                ->header('Cache-Control', 'private, no-store');
+        }
 
         $progress = null;
         $progressKey = null;

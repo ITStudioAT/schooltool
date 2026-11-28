@@ -73,6 +73,18 @@ describe('New work overview and assessment mode', () => {
             await wrapper.vm.$nextTick()
             expect(row().findAll('.text-success').map(item => item.text())).toContain('Bewertet')
             expect(row().get('.text-orange-darken-2').text()).toBe('Ergebnisse übernehmen')
+
+            const releaseDue = { ...saved, status: { ...saved.status,
+                publication_completed: true, grade_visibility: { visible: false } } }
+            wrapper.vm.courseWorkStore.courseWorks = [releaseDue]
+            await wrapper.vm.$nextTick()
+            expect(row().get('.text-orange-darken-2').text()).toBe('Ergebnisse freigeben')
+            expect(row().text()).not.toContain('Bewertet')
+
+            wrapper.vm.courseWorkStore.courseWorks = [{ ...releaseDue, status: { ...releaseDue.status, grade_visibility: { visible: true } } }]
+            await wrapper.vm.$nextTick()
+            expect(row().text()).not.toContain('Ergebnisse freigeben')
+            expect(row().findAll('.text-success').map(item => item.text())).toContain('Bewertet')
         } finally { wrapper.unmount() }
     })
 
@@ -430,7 +442,7 @@ describe('New work overview and assessment mode', () => {
         const wrapper = mountOverview(work, null, true)
         try {
             await flushPromises()
-            expect(wrapper.get('.work-row').text()).toContain('Aufgaben bereitstellen')
+            expect(wrapper.get('.work-row .text-orange-darken-2').text()).toBe('Bereitstellungsweg')
             await wrapper.get('.work-row').trigger('click')
             await flushPromises()
             const delivery = wrapper.getComponent({ name: 'WorkDeliveryStatus' })

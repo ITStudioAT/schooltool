@@ -586,26 +586,51 @@ class TeachingWorkMarkdownImport
         return ($attachment['origin'] ?? null) === 'evaluation_import' && Storage::disk('local')->fileExists($attachment['file_path']);
     }
 
+    /** @return list<array{student_id: ?int, sha256: string}> */
+    public function availableEvaluationPdfs(TeachingCourseWork $work): array
+    {
+        $available = [];
+        foreach ($work->status['evaluation_pdfs'] ?? [] as $pdf) {
+            if (! is_array($pdf) || ($pdf['origin'] ?? null) !== 'evaluation_import' || ! array_key_exists('student_id', $pdf)
+                || preg_match('/\A[a-f0-9]{64}\z/', (string) ($pdf['sha256'] ?? '')) !== 1
+                || ! $this->hasAllowedPdfPath($work, $pdf) || ! Storage::disk('local')->fileExists($pdf['file_path'])) {
+                continue;
+            }
+            $available[] = ['student_id' => $pdf['student_id'] === null ? null : (int) $pdf['student_id'], 'sha256' => $pdf['sha256']];
+        }
+
+        return $available;
+    }
+
     /** @return array<string, mixed>|null */
-    private function evaluationPdfAttachment(TeachingCourseWork $work, string $sha256, ?int $studentId): ?array
+    private function evaluationPdfAttachment(TeachingCourseWork $work, string $sha256, ?int $studentId, bool $overallOnly = false): ?array
     {
         if (preg_match('/\A[a-f0-9]{64}\z/', $sha256) !== 1) {
             return null;
         }
         $attachment = collect($work->status['evaluation_pdfs'] ?? [])->first(fn ($pdf): bool => is_array($pdf)
-            && ($pdf['sha256'] ?? null) === $sha256 && ($studentId === null || (int) ($pdf['student_id'] ?? 0) === $studentId));
+            && ($pdf['sha256'] ?? null) === $sha256
+            && (! $overallOnly || (array_key_exists('student_id', $pdf) && $pdf['student_id'] === null))
+            && ($studentId === null || (int) ($pdf['student_id'] ?? 0) === $studentId));
+
+        return $attachment && $this->hasAllowedPdfPath($work, $attachment) ? $attachment : null;
+    }
+
+    /** @param array<string, mixed> $attachment */
+    private function hasAllowedPdfPath(TeachingCourseWork $work, array $attachment): bool
+    {
         $path = $attachment['file_path'] ?? null;
         $schoolId = $work->teachingCourse->school_id;
 
         return is_string($path) && ($attachment['storage_disk'] ?? null) === 'local' && ! str_contains($path, '..') && ! str_contains($path, '\\')
             && (str_starts_with($path, "teaching/work_evaluations/{$schoolId}/") || str_starts_with($path, "teaching/synchronisation/{$schoolId}/")
-                || str_starts_with($path, 'teaching/personal_restores/')) ? $attachment : null;
+                || str_starts_with($path, 'teaching/personal_restores/'));
     }
 
     /** Call only after authorizing the owning course; studentId additionally restricts the personal report. */
-    public function streamPdf(TeachingCourseWork $work, string $sha256, ?int $studentId = null, bool $inline = false): StreamedResponse
+    public function streamPdf(TeachingCourseWork $work, string $sha256, ?int $studentId = null, bool $inline = false, bool $overallOnly = false): StreamedResponse
     {
-        $attachment = $this->evaluationPdfAttachment($work, $sha256, $studentId);
+        $attachment = $this->evaluationPdfAttachment($work, $sha256, $studentId, $overallOnly);
         abort_unless($attachment, 404);
         $stream = Storage::disk('local')->readStream($attachment['file_path']);
         abort_unless(is_resource($stream), 404);

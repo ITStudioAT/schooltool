@@ -1,13 +1,13 @@
 <template>
     <div v-if="work.id" class="result-actions">
-        <section v-if="mode !== 'notice'" aria-label="Sichtbarkeit der Bewertungen">
-            <p class="result-status"><v-icon :icon="visible ? 'mdi-eye-outline' : 'mdi-eye-off-outline'" size="18" />
-                {{ visible ? 'Bewertungen im Schülerbereich sichtbar' : 'Bewertungen nur für die Lehrkraft sichtbar' }}
+        <section v-if="mode !== 'notice'" class="grade-visibility">
+            <p class="result-status" aria-live="polite"><v-icon :icon="visible ? 'mdi-eye-outline' : 'mdi-eye-off-outline'" size="18" aria-hidden="true" />
+                <span>{{ visible ? 'Bewertungen sind im Schülerbereich sichtbar' : 'Bewertungen sind nur für die Lehrkraft sichtbar' }}</span>
             </p>
             <v-btn variant="tonal" :color="visible ? undefined : 'primary'" :disabled="disabled || busy"
                 :prepend-icon="visible ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
                 @click.stop="choose(visible ? 'hide' : 'release')">
-                {{ visible ? 'Bewertungen verbergen' : 'Bewertungen freigeben' }}
+                {{ visible ? 'Freigabe zurückziehen' : 'Bewertungen freigeben' }}
             </v-btn>
         </section>
         <section v-if="mode !== 'visibility'" aria-label="Verständigung im Schülerbereich">
@@ -24,7 +24,7 @@
             </div>
             <p v-if="!visible" class="text-caption mt-1">Zuerst die Bewertungen freigeben.</p>
         </section>
-        <p v-if="feedback" role="status" class="text-caption text-success">{{ feedback }}</p>
+        <p v-if="feedback && mode !== 'visibility'" role="status" class="text-caption text-success">{{ feedback }}</p>
         <v-dialog :model-value="!!selected" max-width="440" :persistent="busy" @update:model-value="value => { if (!value && !busy) selected = '' }">
             <v-card v-if="selected">
                 <v-card-title class="text-wrap">{{ confirmText[selected].title }}</v-card-title>
@@ -65,7 +65,7 @@ let workRevision = 0
 
 const confirmText = {
     release: { title: 'Bewertungen freigeben?', detail: 'Zugeordnete Schüler:innen sehen ihre gespeicherte Bewertung und ihre persönliche Auswertung unter „Leistungen“.', action: 'Jetzt freigeben', success: 'Die Bewertungen sind im Schülerbereich sichtbar.' },
-    hide: { title: 'Bewertungen verbergen?', detail: 'Die Bewertungen, ihre PDF-Links und eine zugehörige Kursmitteilung werden im Schülerbereich ausgeblendet. Bereits versandte E-Mails lassen sich nicht zurückholen.', action: 'Jetzt verbergen', success: 'Die Bewertungen sind im Schülerbereich verborgen.' },
+    hide: { title: 'Freigabe zurückziehen?', detail: 'Die Bewertungen, ihre PDF-Links und eine zugehörige Kursmitteilung werden im Schülerbereich ausgeblendet. Bereits versandte E-Mails lassen sich nicht zurückholen.', action: 'Jetzt zurückziehen', success: 'Die Bewertungen sind im Schülerbereich verborgen.' },
     announce: { title: 'Im Kurs verständigen?', detail: 'Alle aktuell zugeordneten Schüler:innen mit einer gespeicherten Bewertung sehen in ihrer Kursübersicht einen Hinweis auf ihr Ergebnis. Bereits verständigte Personen sehen weiterhin nur eine Mitteilung.', action: 'Mitteilung anzeigen', success: 'Die Kursmitteilung ist für die bewerteten Schüler:innen sichtbar.' },
     retract: { title: 'Mitteilung zurückziehen?', detail: 'Die Mitteilung verschwindet aus der Kursübersicht. Die Bewertung bleibt unter „Leistungen“ sichtbar.', action: 'Jetzt zurückziehen', success: 'Die Kursmitteilung wurde zurückgezogen.' },
 }
@@ -116,8 +116,12 @@ watch(() => props.work.id, () => {
 </script>
 
 <style scoped>
-.result-actions { display: grid; gap: 12px; }
+.result-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.grade-visibility { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
 .result-status, .notice-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .result-status { margin: 0 0 5px; font-size: .875rem; }
+.grade-visibility .result-status { margin: 0; min-inline-size: 0; flex-wrap: nowrap; }
+.grade-visibility .result-status > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.grade-visibility > :deep(.v-btn) { margin-inline-start: auto; }
 .result-actions :deep(.v-btn) { min-height: 44px; white-space: normal; }
 </style>

@@ -55,14 +55,43 @@ it('keeps existing visible work visible, allows cancellation, and displays an ou
     const panel = mountPanel({ id: 9, teaching_course_id: 16, status: {} }, 'visibility')
     try {
         expect(panel.text()).not.toContain('Im Kurs verständigen')
-        await button(panel, 'Bewertungen verbergen').trigger('click')
+        await button(panel, 'Freigabe zurückziehen').trigger('click')
         await button(panel, 'Abbrechen').trigger('click')
         expect(patch).not.toHaveBeenCalled()
-        await button(panel, 'Bewertungen verbergen').trigger('click')
-        await button(panel, 'Jetzt verbergen').trigger('click')
+        await button(panel, 'Freigabe zurückziehen').trigger('click')
+        await button(panel, 'Jetzt zurückziehen').trigger('click')
         await flushPromises()
         expect(panel.get('[role=alert]').text()).toContain('geändert')
         expect(panel.emitted('saved')).toBeUndefined()
+    } finally { panel.unmount() }
+})
+
+it('changes only grade visibility in either direction after confirmation', async () => {
+    const withdrawn = { ...work, status: { grade_visibility: { visible: false, changed_at: '2026-11-20T11:00:00Z' } } }
+    const patch = vi.fn().mockResolvedValueOnce({ data: { data: released } }).mockResolvedValueOnce({ data: { data: withdrawn } })
+    const put = vi.fn()
+    vi.stubGlobal('axios', { patch, put })
+    const panel = mountPanel(work, 'visibility')
+    try {
+        expect(panel.text()).toContain('Bewertungen sind nur für die Lehrkraft sichtbar')
+        await button(panel, 'Bewertungen freigeben').trigger('click')
+        expect(patch).not.toHaveBeenCalled()
+        await button(panel, 'Jetzt freigeben').trigger('click')
+        await flushPromises()
+        await panel.setProps({ work: released })
+        expect(panel.text()).toContain('Bewertungen sind im Schülerbereich sichtbar')
+        await button(panel, 'Freigabe zurückziehen').trigger('click')
+        expect(patch).toHaveBeenCalledTimes(1)
+        await button(panel, 'Jetzt zurückziehen').trigger('click')
+        await flushPromises()
+        expect(patch.mock.calls.map(([, data]) => data)).toEqual([
+            { visible: true, expected_changed_at: null },
+            { visible: false, expected_changed_at: released.status.grade_visibility.changed_at },
+        ])
+        await panel.setProps({ work: withdrawn })
+        expect(panel.text()).toContain('Bewertungen sind nur für die Lehrkraft sichtbar')
+        expect(panel.findAll('button').map(node => node.text())).toEqual(['Bewertungen freigeben'])
+        expect(put).not.toHaveBeenCalled()
     } finally { panel.unmount() }
 })
 

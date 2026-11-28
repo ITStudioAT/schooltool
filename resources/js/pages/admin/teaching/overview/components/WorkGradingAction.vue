@@ -1,13 +1,7 @@
 <template>
-    <v-btn v-if="work?.id && workAutomationEnabled(work)" min-height="44" size="small"
-        :icon="iconOnly" :width="iconOnly ? 44 : undefined" :variant="iconOnly ? 'text' : 'tonal'"
-        :prepend-icon="iconOnly ? undefined : actionIcon" :aria-label="iconOnly ? actionLabel : undefined"
-        :disabled="disabled || loading" @click.stop="openAction">
-        <template v-if="iconOnly">
-            <v-icon :icon="actionIcon" size="20" aria-hidden="true" />
-            <v-tooltip activator="parent" location="top" open-on-focus :text="actionLabel" />
-        </template>
-        <template v-else>{{ actionLabel }}</template>
+    <v-btn v-if="work?.id && workAutomationEnabled(work)" :min-height="recommended ? 48 : 44" size="small"
+        variant="tonal" :prepend-icon="actionIcon" :disabled="disabled || loading" @click.stop="openAction">
+        {{ actionLabel }}
     </v-btn>
     <v-dialog v-if="opened" v-model="opened" max-width="720" scrollable :persistent="loading">
         <v-card>
@@ -38,7 +32,7 @@ import { aiExport } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseWo
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 
 const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' },
-    repeat: Boolean, disabled: Boolean, copyOnOpen: Boolean, iconOnly: Boolean })
+    repeat: Boolean, disabled: Boolean, copyOnOpen: Boolean, recommended: Boolean })
 const actionIcon = computed(() => props.copyOnOpen ? 'mdi-content-copy' : 'mdi-file-check-outline')
 const actionLabel = computed(() => props.copyOnOpen ? 'Bewertungskontext kopieren' : props.repeat ? 'Erneut bewerten' : 'Bewerten')
 const opened = ref(false)

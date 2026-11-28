@@ -933,7 +933,7 @@ import WorkSimulationBadge from './WorkSimulationBadge.vue'
 import { workCompletedLabel, workHasProgress, workManualCompletionFields, workWorkflowProgress } from '@/helpers/workProgress'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
-import { isInitialWork, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
+import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 
 export default {
     components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkHandshakeDraft, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
@@ -1016,9 +1016,9 @@ export default {
     computed: {
         workListRows() {
             return this.filteredCourseWorks.map(work => {
-                const { workflowLabel, gradingComplete } = this.workListWorkflow(work)
+                const { workflowLabel, assessed } = this.workListWorkflow(work)
                 const completed = workflowLabel === workCompletedLabel
-                return { work, workflowLabel, completed, assessed: gradingComplete && !completed,
+                return { work, workflowLabel, completed, assessed,
                     positive: completed || workflowLabel === 'Versandbereit' }
             })
         },
@@ -2754,11 +2754,13 @@ export default {
         workListWorkflow(work) {
             const date = this.workListDate(work) || ''
             const checked = workExerciseCheck(workDropboxKey(this.config?.user?.id, work), work, date)
-            const { next, gradingComplete } = workWorkflowProgress(work, date, this.deadlineNow, checked?.data?.exercise?.email_dispatch,
+            const progress = workWorkflowProgress(work, date, this.deadlineNow, checked?.data?.exercise?.email_dispatch,
                 this.selected_course?.students_info || [], checked?.data?.exercise)
-            if (next) return { workflowLabel: next.compactLabel || next.label, gradingComplete }
+            const { next } = progress
+            const assessed = showWorkAssessedStatus(progress)
+            if (next) return { workflowLabel: next.compactLabel || next.label, assessed }
             const prepared = checked?.status === 'found' && workNeedsPreparation(work, this.workFolderState(work))
-            return { workflowLabel: workAutomationEnabled(work) && prepared ? workPreparationLabel(checked) : '', gradingComplete }
+            return { workflowLabel: workAutomationEnabled(work) && prepared ? workPreparationLabel(checked) : '', assessed }
         },
         workDeadlineColor,
         workIsInitial(work) {

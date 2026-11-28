@@ -2849,6 +2849,41 @@ test('work evaluation uses the linked current student import identity and class 
     expect($this->postJson($url, $payload)->assertOk()->json('preview.rows.0.status'))->toBe('Nicht im Kurs – übersprungen');
 })->with(['legacy' => false, 'surname first' => true]);
 
+test('assessment reports require an available file in the exact overall or student slot', function () {
+    $work = prepareWorkEvaluationImport($this);
+    $disk = Storage::fake('local');
+    $directory = "teaching/work_evaluations/{$this->school->id}/{$work->id}";
+    $attachments = collect([null, $this->student->id, $this->openStudent->id])
+        ->map(function (?int $studentId) use ($directory): array {
+            $name = ($studentId ?? 'gesamt').'.pdf';
+
+            return ['student_id' => $studentId, 'name' => $name, 'sha256' => hash('sha256', $name),
+                'file_path' => "{$directory}/{$name}", 'storage_disk' => 'local', 'origin' => 'evaluation_import'];
+        })->all();
+    $work->update(['status' => ['evaluation_pdfs' => $attachments]]);
+    [$overall, $personal, $missing] = $attachments;
+    $disk->put($overall['file_path'], 'Gesamtbeurteilung');
+    $disk->put($personal['file_path'], 'Individuelle Beurteilung');
+    $url = "/api/admin/teaching/course_works/{$work->id}";
+    $availability = $url.'?evaluation_pdf_availability=1';
+    $this->getJson($availability)->assertOk()->assertExactJson(['data' => [
+        ['student_id' => null, 'sha256' => $overall['sha256']],
+        ['student_id' => $this->student->id, 'sha256' => $personal['sha256']],
+    ]]);
+    $this->get($url."/evaluations/{$overall['sha256']}?overall=1&inline=1")->assertOk()->assertStreamedContent('Gesamtbeurteilung');
+    $result = $this->get($url."/evaluations/{$personal['sha256']}?student_id={$this->student->id}")
+        ->assertOk()->assertStreamedContent('Individuelle Beurteilung');
+    expect($result->headers->get('Content-Disposition'))->toStartWith('attachment;');
+    $this->get($url."/evaluations/{$overall['sha256']}?student_id={$this->student->id}")->assertNotFound();
+    $this->get($url."/evaluations/{$personal['sha256']}?student_id={$this->openStudent->id}")->assertNotFound();
+    $this->get($url."/evaluations/{$personal['sha256']}?overall=1")->assertNotFound();
+    $this->get($url."/evaluations/{$missing['sha256']}?student_id={$this->openStudent->id}")->assertNotFound();
+    $this->student->assignRole('student');
+    $this->actingAs($this->student, 'sanctum')->actingAs($this->student, 'web');
+    $this->getJson($availability)->assertForbidden();
+    $this->get($url."/evaluations/{$personal['sha256']}?student_id={$this->student->id}")->assertForbidden();
+});
+
 test('work evaluation imports enforce school ownership maximum points and unchanged preview', function () {
     $work = prepareWorkEvaluationImport($this);
     $payload = ['reports' => TeachingWorkEvaluationFixture::payload()];

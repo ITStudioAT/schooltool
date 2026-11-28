@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { config, flushPromises, mount } from '@vue/test-utils'
 import { createTestingPinia } from '@pinia/testing'
+import { h } from 'vue'
 import { createVuetify } from 'vuetify'
 import { VBtn } from 'vuetify/components'
 import WorkDeliveryStatus from '@/pages/admin/teaching/overview/components/WorkDeliveryStatus.vue'
@@ -817,6 +818,74 @@ it('shows each student’s saved criteria separately from the MC test and leaves
         expect(averages).toContain('E-MailKeine Werte / 1,75 · 0 Bewertungen')
         expect(averages).toContain('MC-Test · MC (Teststand)1,4 / 2 · 1 Bewertung')
         expect(averages).toContain('GesamtbewertungKeine Werte / 5 · 0 Bewertungen')
+    } finally { wrapper.unmount() }
+})
+
+it('opens the card assessment with only saved totals and confirmed, individually scoped reports', async () => {
+    const report = (student_id: number | null, char: string) => ({ origin: 'evaluation_import', student_id, sha256: char.repeat(64) })
+    const [overall, current, previous, legacy, missing] = [report(null, 'a'), report(12, 'b'), report(13, 'c'), report(14, 'd'), report(15, 'e')]
+    const receipt = (student_id: number, evaluation_state: string, total_minor: number, sha256: string) => ({
+        student_id, exercise_id: 'exam', participant_id: `user:${student_id}`, record_checksum: 'f'.repeat(64),
+        record: { participant_id: `user:${student_id}`, record_checksum: 'f'.repeat(64), evaluation_state, total_minor,
+            submission_state: 'received', pdf: { sha256 }, criteria: [{ criterion: 'Einzelkriterium', earned_minor: 100 }],
+        },
+    })
+    const work = { id: 64, teaching_course_id: 16, title: 'Beispiel', type: 'A5',
+        groups: [{ student_ids: [12, 13, 14, 15, 16],
+            points: [{ student_id: 12, points: 0 }, { student_id: 13, points: 3 }, { student_id: 14, points: '3.25' }],
+            grades: [{ student_id: 15, grade: '2,5' }],
+        }, { student_ids: [17] }],
+        status: { evaluation_pdfs: [overall, current, previous, legacy, missing, report(17, 'f')],
+            assessment_json_imports: [receipt(12, 'complete', 100, current.sha256), receipt(13, 'partial', 200, previous.sha256),
+                receipt(16, 'complete', 125, report(16, '9').sha256)],
+        },
+    }
+    const get = vi.fn().mockResolvedValue({ data: { data: [overall, current, previous, legacy, report(99, 'e')] } })
+    vi.stubGlobal('axios', { get })
+    const pinia = createTestingPinia({ createSpy: vi.fn })
+    useCourseStore(pinia).selected_course = { id: 16,
+        students_info: [12, 13, 14, 15, 16, 17].map(id => ({ id: id + 900, user_id: id, last_name: `Test ${id}` })),
+        teaching_entry_area: { entry_definitions: [{ category: 'Benotung', short_name: 'A5', properties_mode: 'points' }] },
+    } as never
+    const wrapper = mount(WorkDeliveryStatus, { props: { work, workflowProgress: {
+        scoped: { ...work, groups: [work.groups[0]] },
+        stages: [{ key: 'evaluation', title: 'Bewerten', complete: false, count: 4 }],
+    } }, slots: { workflow: ({ openStage, stages }) => h('button', { onClick: () => openStage(stages[0]) }, 'Bewertung verwalten') },
+    global: { plugins: [pinia],
+        stubs: { 'v-btn': { props: ['href'], template: '<a v-if="href" :href="href"><slot /></a><button v-else><slot /></button>' },
+            'v-dialog': { props: ['modelValue'], template: '<section v-if="modelValue" role="dialog"><slot /></section>' },
+        },
+    } })
+    try {
+        await wrapper.get('button').trigger('click')
+        await flushPromises()
+        const dialog = wrapper.get('[role="dialog"]')
+        expect(get).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works/64?evaluation_pdf_availability=1', expect.any(Object))
+        const summary = dialog.get('[aria-labelledby="work-assessment-overall"]')
+        const reports = summary.findAll('[href]').map(link => link.attributes('href'))
+        expect(reports).toEqual([
+            `/api/admin/teaching/course_works/64/evaluations/${overall.sha256}?overall=1&inline=1`,
+            `/api/admin/teaching/course_works/64/evaluations/${overall.sha256}?overall=1`,
+        ])
+        const rows = dialog.findAll('tbody tr')
+        expect(rows.map(row => [row.get('th').text(), row.get('td').text()])).toEqual([
+            ['Test 12', '0'], ['Test 13', 'Offen'], ['Test 14', '3,25'], ['Test 15', '2,5'], ['Test 16', '1,25'],
+        ])
+        expect(rows[0].get('[href]').attributes('href')).toContain(`${current.sha256}?student_id=12`)
+        expect(rows[2].get('[href]').attributes('href')).toContain(`${legacy.sha256}?student_id=14`)
+        for (const index of [1, 3, 4]) {
+            expect(rows[index].find('[href]').exists()).toBe(false)
+            expect(rows[index].text()).toContain('Kein PDF verfügbar')
+        }
+        expect(dialog.text()).not.toContain('Einzelkriterium')
+        expect(dialog.text()).not.toContain('Mittelwerte')
+
+        get.mockResolvedValueOnce({ data: { data: [] } })
+        const refreshed = { ...work, groups: [work.groups[0]], status: { ...work.status, evaluation_pdfs: [...work.status.evaluation_pdfs] } }
+        await wrapper.setProps({ workflowProgress: { ...wrapper.props('workflowProgress'), scoped: refreshed } })
+        await flushPromises()
+        expect(summary.find('[href]').exists()).toBe(false)
+        expect(summary.text()).toContain('Kein PDF verfügbar')
     } finally { wrapper.unmount() }
 })
 

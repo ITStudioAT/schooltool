@@ -595,22 +595,22 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             expect(loading()).toBeUndefined()
             expect(primary().isVisible()).toBe(true)
-            expect(primary().attributes('aria-label')).toBe('Bewertungskontext kopieren')
-            expect(workflow().get('summary').text()).toBe('Ergebnisse freigeben und mitteilen')
-            expect(workflow().findAll('button').find(button => button.text() === 'Importieren')?.isVisible()).toBe(true)
+            expect(primary().text()).toBe('Bewertungskontext kopieren')
+            expect(workflow().get('.work-phase__details--results summary').text()).toBe('Sichtbarkeit der Bewertungen')
+            expect(workflow().findAll('button').find(button => button.text() === 'Beurteilungen importieren')?.isVisible()).toBe(true)
 
             await startManualGrading(wrapper)
             await wrapper.findAll('button').find(button => button.text() === 'Abbrechen')!.trigger('click')
             await flushPromises()
             expect(checks).toHaveLength(2)
             expect(loading()).toBeUndefined()
-            expect(primary().attributes('aria-label')).toBe('Bewertungskontext kopieren')
+            expect(primary().text()).toBe('Bewertungskontext kopieren')
 
             ;(wrapper.vm as any).closeWorkDialog()
             await flushPromises()
             await wrapper.get('.course-table-work-summary').trigger('click')
             expect(loading()).toBeUndefined()
-            expect(primary().attributes('aria-label')).toBe('Bewertungskontext kopieren')
+            expect(primary().text()).toBe('Bewertungskontext kopieren')
             checks[1]({ data: proof })
             await flushPromises()
         } finally { wrapper.unmount(); clearWorkDropboxStates(); vi.unstubAllGlobals() }
@@ -776,7 +776,7 @@ describe('CourseTable manual work completion', () => {
                 assessment_json_packages: [{ exercise_id: 'test-exercise', package_checksum: 'b'.repeat(64), imported_at: `${date.date}T12:00:00Z` }] },
         })
         const card = () => wrapper.get('[aria-label="Bewertung"]').element.closest('.work-phase')!
-        const copy = () => card().querySelector<HTMLButtonElement>('button[aria-label="Bewertungskontext kopieren"]')!
+        const copy = () => [...card().querySelectorAll('button')].find(button => button.textContent?.trim() === 'Bewertungskontext kopieren')!
         const progress = () => wrapper.get('[data-testid="work-detail-progress"]').text()
         const resultActions = () => card().querySelector('.work-phase__details--results')!
         const summary = () => wrapper.get('.course-table-work-summary')
@@ -807,9 +807,9 @@ describe('CourseTable manual work completion', () => {
             expect(summary().find('[aria-label="Status: Bewertet"]').exists()).toBe(false)
             expect(resultActions().tagName).toBe('SECTION')
             expect(resultActions().querySelector('summary')).toBeNull()
-            expect(resultActions().querySelector('h5')?.textContent?.trim()).toBe('Ergebnisse freigeben und mitteilen')
-            expect(resultActions().querySelector('[aria-label="Sichtbarkeit"]')).toBeTruthy()
-            expect(resultActions().querySelector('[aria-label="Verständigung"]')).toBeTruthy()
+            expect(resultActions().querySelector('h5')).toBeNull()
+            expect(resultActions().getAttribute('aria-label')).toBe('Sichtbarkeit der Bewertungen')
+            expect(card().querySelector('[aria-label="Verständigung"]')).toBeNull()
 
             const incomplete = imported([12])
             const openResult = result(13)
@@ -832,8 +832,9 @@ describe('CourseTable manual work completion', () => {
             expect(card().textContent).not.toContain('2 von 2 beurteilt')
             expect(card().textContent).not.toContain('Nächster Schritt')
             const viewedAssessment = gradingGear(wrapper.get('[aria-label="Ablauf der Arbeit"]'))
-            expect(viewedAssessment.attributes('aria-label')).toBe('Bewertung ansehen · Zuletzt bewertet: 12.10.2026 um 13:00 Uhr')
-            expect(viewedAssessment.get('[data-testid="work-dialog-last-evaluation"]').text()).toBe('12.10.2026 um 13:00 Uhr')
+            expect(viewedAssessment.attributes('aria-label')).toBe('Bewertung ansehen')
+            const heading = viewedAssessment.element.closest('.work-phase__heading-row')
+            expect(heading?.querySelector('.work-phase__title')?.nextElementSibling?.textContent?.trim()).toBe('12.10.2026 um 13:00 Uhr')
             expect(copy().disabled).toBe(false)
             expect(copy().closest('[data-primary="true"]')).toBeNull()
             expect(resultActions().tagName).toBe('SECTION')
@@ -848,6 +849,18 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             expect(card().classList.contains('work-phase--complete')).toBe(true)
             expect(copy().closest('[data-primary="true"]')).toBeNull()
+            expect(summary().get('[aria-label="Status: Bewertet"]').text()).toBe('Bewertet')
+            const releaseDue = { ...complete, status: { ...complete.status,
+                publication_completed: true, grade_visibility: { visible: false } } }
+            works.courseWorks = [releaseDue] as never
+            await flushPromises()
+            expect(summary().get('[aria-label="Nächste Aktion: Ergebnisse freigeben"]').text()).toBe('Ergebnisse freigeben')
+            expect(summary().find('[aria-label="Status: Bewertet"]').exists()).toBe(false)
+            expect(card().textContent).not.toContain('Übernahme ansehen')
+
+            works.courseWorks = [{ ...releaseDue, status: { ...releaseDue.status, grade_visibility: { visible: true } } }] as never
+            await flushPromises()
+            expect(summary().find('[aria-label="Nächste Aktion: Ergebnisse freigeben"]').exists()).toBe(false)
             expect(summary().get('[aria-label="Status: Bewertet"]').text()).toBe('Bewertet')
         } finally {
             wrapper.unmount()
@@ -998,7 +1011,7 @@ describe('CourseTable manual work completion', () => {
             expect(fact('Gesamtpunkte').text()).toContain('40 Punkte')
             expect(fact('Schooltool').text()).toContain('35 Punkte')
             expect(facts.element.lastElementChild?.textContent?.trim()).toBe(`Prüfungsordner${folder.path}`)
-            expect(wrapper.get('[aria-label="Nächste Aktion: Aufgaben bereitstellen"]').exists()).toBe(true)
+            expect(wrapper.get('[aria-label="Nächste Aktion: Bereitstellungsweg"]').classes()).toContain('text-orange-darken-2')
             expect(delivery.props('disabled')).toBe(false)
             expect(delivery.props('exerciseReady')).toBe(true)
 
@@ -2107,7 +2120,10 @@ describe('CourseTable evaluation PDF links', () => {
             expect(workflow.props('disabled')).toBe(false)
             const workflowRow = (name: string) => actions.get(`[aria-label="${name}"]`)
             expect(workflowRow('Bereitstellung').get('[href]').attributes('href')).toContain(`/dispatch/${taskLog.sha256}`)
-            const evaluationPdf = workflowRow('Bewertung').get('[aria-label="Gesamtauswertung (PDF)"]')
+            const assessmentHeading = actions.get('[data-testid="work-dialog-last-evaluation"]').element.closest('.work-phase__heading-row')
+            const evaluationPdf = actions.get('[aria-label="Gesamtauswertung (PDF)"]')
+            expect(evaluationPdf.element.nextElementSibling?.querySelector('[aria-haspopup="dialog"]')?.getAttribute('aria-label')).toBe('Bewertung verwalten')
+            expect(evaluationPdf.element.closest('.work-phase__heading-row')).toBe(assessmentHeading)
             expect(evaluationPdf.text()).toBe('')
             expect(evaluationPdf.attributes('href')).toBe(`/api/admin/teaching/course_works/65/evaluations/${overall.sha256}?inline=1`)
             expect(workflowRow('Verständigung').get('[href]').attributes('href')).toContain(`/dispatch/${dispatchLog.sha256}`)

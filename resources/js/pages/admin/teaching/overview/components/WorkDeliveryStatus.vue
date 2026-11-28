@@ -24,10 +24,12 @@
     <v-dialog v-if="!studentDistributionOpen" v-model="dialog" max-width="640" scrollable :persistent="savingCompletion">
         <v-card>
             <v-card-title class="text-wrap">{{ opened === 'preparation' ? 'Aufgaben bereitstellen' : opened === 'send' ? 'E-Mail-Versand' : selectedStage?.title }} · {{ work.title }}</v-card-title>
-            <v-card-text>
+            <v-card-text :class="{ 'work-assessment-dialog-body': compactAssessment }">
                 <v-alert v-if="completionError" type="error" variant="tonal" class="mb-3" role="alert">{{ completionError }}</v-alert>
-                <v-alert :type="opened === 'send' ? (sent || manuallyCompleted ? 'success' : 'warning') : (selectedStage?.complete ? 'success' : 'info')" variant="tonal">{{ opened === 'send' ? sendLabel : selectedStage?.label }}</v-alert>
-                <template v-if="opened === 'send'">
+                <v-alert v-if="!compactAssessment" :type="opened === 'send' ? (sent || manuallyCompleted ? 'success' : 'warning') : (selectedStage?.complete ? 'success' : 'info')" variant="tonal">{{ opened === 'send' ? sendLabel : selectedStage?.label }}</v-alert>
+                <WorkAssessmentResults v-if="compactAssessment" :work="progressWork" :roster="courseRoster"
+                    :points-scale="evaluationDefinition?.properties_mode === 'points'" />
+                <template v-else-if="opened === 'send'">
                     <p v-if="manuallyCompleted" class="mt-3">Der Versand ist manuell als erledigt markiert. Diese Markierung bestätigt keinen E-Mail-Versand.</p>
                     <p v-if="sent" class="mt-3">{{ dispatch.confirmed_count }} von {{ dispatch.expected_count }} Nachrichten bestätigt.</p>
                     <p v-if="dispatch.sent_at" class="mt-2">Versandt: {{ assessmentTimeText(dispatch.sent_at) }}</p>
@@ -152,6 +154,7 @@ import { assessmentTimeText } from '@/helpers/workAssessmentTimes'
 import { workDispatchNotifications, workTaskDispatchCompleted, workStudentDistribution } from '@/helpers/workDispatch'
 import { personalWorkAssessment, workCollectionStudentStatus } from '@/helpers/workSubmission'
 import { workCompletedLabel, workHasProgress, workProgressStages, workProgressNextAction, workLastCollectionAt, workLastCollectionRunAt, workSimulationEvaluation, workManualCompletionFields } from '@/helpers/workProgress'
+import WorkAssessmentResults from './WorkAssessmentResults.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import WorkGradingAction from './WorkGradingAction.vue'
 import WorkSubmissionCollection from './WorkSubmissionCollection.vue'
@@ -196,6 +199,8 @@ const linkedTests = computed(() => {
 })
 const courseRoster = computed(() => String(courseStore.selected_course?.id) === String(props.work.teaching_course_id)
     ? courseStore.selected_course?.students_info || [] : [])
+const evaluationDefinition = computed(() => String(courseStore.selected_course?.id) === String(props.work.teaching_course_id)
+    ? courseStore.selected_course?.teaching_entry_area?.entry_definitions?.find(item => item.category === 'Benotung' && item.short_name === props.work.type) : null)
 const collectionStudents = computed(() => {
     const date = props.date || props.work.date_for_all_groups || ''
     const groups = (props.work.groups || []).filter(group => !date || !group.date || group.date === date)
@@ -212,8 +217,7 @@ const evaluationStudents = computed(() => collectionStudents.value.map(student =
     const record = personalWorkAssessment(props.work, student.id)
     const receipt = (props.work.status?.assessment_json_imports || []).findLast(item => String(item.student_id) === String(student.id))
     const pkg = record && (props.work.status?.assessment_json_packages || []).findLast(item => item.exercise_id === receipt?.exercise_id)
-    const definition = String(courseStore.selected_course?.id) === String(props.work.teaching_course_id)
-        ? courseStore.selected_course?.teaching_entry_area?.entry_definitions?.find(item => item.category === 'Benotung' && item.short_name === props.work.type) : null
+    const definition = evaluationDefinition.value
     const maximum = Number.isFinite(pkg?.maximum_minor) ? minorPoints(pkg.maximum_minor)
         : definition?.maximum_points != null && Number.isFinite(Number(definition.maximum_points)) ? Number(definition.maximum_points).toLocaleString('de-AT') : null
     const total = record?.evaluation_state === 'complete' ? minorPoints(record.total_minor) : 'Offen'
@@ -307,6 +311,7 @@ const nextActionText = computed(() => [workCompletedLabel, 'Abgeschlossen'].incl
         : `Nächster Schritt: ${nextAction.value}.`)
 const opened = ref(null)
 const readOnlyAssessment = computed(() => opened.value === 'evaluation' && Boolean(slots.workflow))
+const compactAssessment = computed(() => readOnlyAssessment.value && !simulationEvaluation.value)
 const savingCompletion = ref(false)
 const completionError = ref('')
 const dialog = computed({ get: () => Boolean(opened.value), set: value => { if (!value) opened.value = null } })
@@ -352,11 +357,11 @@ function openLegacyMail() {
 
 watch(opened, value => {
     completionError.value = ''
-    if (value === 'collection' || value === 'evaluation') loadStudentStatuses()
+    if (value === 'collection' || (value === 'evaluation' && !compactAssessment.value)) loadStudentStatuses()
     else clearStudentStatuses()
 })
 watch(() => [props.work.id, props.work.teaching_course_id, props.date, linkedTests.value.join(',')], () => {
-    if (opened.value === 'collection' || opened.value === 'evaluation') loadStudentStatuses()
+    if (opened.value === 'collection' || (opened.value === 'evaluation' && !compactAssessment.value)) loadStudentStatuses()
     else clearStudentStatuses()
 })
 watch(() => props.disabled, disabled => { if (disabled) opened.value = null })
@@ -397,6 +402,7 @@ async function saveCompletion(field, completed) {
 .evaluation-row__total { color: #26364e; font-weight: 600; }
 .evaluation-averages { padding: 14px 16px; border-top: 1px solid #dfe5ef; background: #f5f7fb; }
 @media (max-width: 480px) {
+    .v-card > .v-card-text.work-assessment-dialog-body { padding-inline: .75rem; }
     .student-status__header { align-items: flex-start; flex-wrap: wrap; }
     .student-status__row { flex-wrap: wrap; }
 }

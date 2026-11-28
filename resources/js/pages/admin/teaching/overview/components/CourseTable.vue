@@ -2632,7 +2632,7 @@ import { workCellPendingStatuses, workMarkedComplete } from '@/helpers/workCellS
 import { attendanceChecked, attendancePercentage, attendanceState } from '@/helpers/courseAttendance'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
-import { isInitialWork, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
+import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 import { dispatchNotificationText, workDispatchRecord } from '@/helpers/workDispatch'
 
 const tableMarkingColors = new Set(['blue', 'green', 'orange', 'purple', 'red'])
@@ -3530,7 +3530,7 @@ export default {
                 const { completed: graded, open } = assignment.completion
                 const participantCount = graded + open
                 const allGraded = graded > 0 && open === 0
-                return { ...assignment, completed, assessed: progress.gradingComplete && !completed, nextAction, participantCount,
+                return { ...assignment, completed, assessed: showWorkAssessedStatus(progress), nextAction, participantCount,
                     assessmentLabel: assessmentActivityLabel(assessment),
                     assessmentStatus: {
                         starting: 'LF startet',
