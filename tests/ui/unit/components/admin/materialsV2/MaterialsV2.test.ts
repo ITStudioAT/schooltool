@@ -2400,6 +2400,35 @@ describe('MaterialsV2', () => {
         wrapper.unmount()
     })
 
+    it('shows the active school in both creation dialogs with another source school selected', async () => {
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: {
+                source_schools: [
+                    { id: 2, name: 'Zweite Testschule' },
+                    { id: 1, name: adminConfig.selected_school.long_name },
+                ],
+            },
+        })
+        const sourceFilter = wrapper.getComponent('.materials-v2-school-filter')
+        sourceFilter.vm.$emit('update:modelValue', 2)
+        await flushPromises()
+        expect(sourceFilter.attributes('modelvalue')).toBe('2')
+
+        await wrapper.get('[aria-label="Video hinzufügen"]').trigger('click')
+        const materialDialog = wrapper.get('v-dialog-stub[modelvalue="true"]')
+        expect(materialDialog.get('dt').text()).toBe('Zielschule')
+        expect(materialDialog.get('dd').text()).toBe(adminConfig.selected_school.long_name)
+        await materialDialog.findAll('v-btn-stub').find((button) => button.text() === 'Abbrechen')!.trigger('click')
+
+        await wrapper.get('[aria-label="Kategorie hinzufügen"]').trigger('click')
+        const categoryDialog = wrapper.get('v-dialog-stub[modelvalue="true"]')
+        expect(categoryDialog.get('dt').text()).toBe('Zielschule')
+        expect(categoryDialog.get('dd').text()).toBe(adminConfig.selected_school.long_name)
+        wrapper.unmount()
+    })
+
     it('loads school-specific tab counts and combines school, category and search', async () => {
         routeQuery.category = 'Videos'
         const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })

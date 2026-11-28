@@ -347,9 +347,14 @@
                         role="button"
                         tabindex="0"
                         :aria-label="`Details zu ${item.title} öffnen`"
+                        :aria-describedby="`materials-v2-source-school-${item.id}`"
                         @click="openMaterialCard(item, $event)"
                         @keydown.enter="openMaterialCard(item, $event)"
                         @keydown.space.prevent="openMaterialCard(item, $event)">
+                        <div :id="`materials-v2-source-school-${item.id}`" class="materials-v2-source-school">
+                            <v-icon icon="mdi-school-outline" size="16" aria-hidden="true" />
+                            <span>{{ sourceSchoolName(item.school_id) }}</span>
+                        </div>
                         <v-card-text :class="materialCardPaddingClass">
                             <div class="d-flex align-start justify-space-between ga-3">
                                 <div class="min-width-0">
@@ -404,13 +409,6 @@
                                             variant="tonal"
                                             prepend-icon="mdi-folder-outline">
                                             {{ item.cluster.name }}
-                                        </v-chip>
-                                        <v-chip
-                                            class="materials-v2-source-school"
-                                            size="x-small"
-                                            variant="outlined"
-                                            prepend-icon="mdi-school-outline">
-                                            {{ sourceSchoolName(item.school_id) }}
                                         </v-chip>
                                     </div>
                                 </div>
@@ -769,6 +767,10 @@
                     </div>
                 </v-card-text>
                 <v-card-text v-else class="pa-6 pt-3">
+                    <dl v-if="materialDialog.mode === 'create'" class="materials-v2-target-school">
+                        <dt>Zielschule</dt>
+                        <dd>{{ schoolName }}</dd>
+                    </dl>
                     <v-row dense>
                         <v-col cols="12" md="7">
                             <v-text-field
@@ -1218,6 +1220,10 @@
                     {{ categoryDialog.mode === 'create' ? 'Kategorie erstellen' : 'Kategorie bearbeiten' }}
                 </v-card-title>
                 <v-card-text class="px-6 pb-2">
+                    <dl v-if="categoryDialog.mode === 'create'" class="materials-v2-target-school">
+                        <dt>Zielschule</dt>
+                        <dd>{{ schoolName }}</dd>
+                    </dl>
                     <v-text-field
                         v-model="categoryDialog.name"
                         label="Name"
@@ -3925,6 +3931,21 @@ function notify(message, type = 'success') {
     box-shadow: 0 18px 50px rgba(23, 45, 59, 0.12);
 }
 
+.materials-v2-source-school {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.4rem;
+    padding: 0.45rem 0.75rem;
+    border-bottom: 1px solid #ead79b;
+    background-color: #fff2c6;
+    color: #4f3b11;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .materials-v2-card--standard {
     box-shadow: 0 9px 28px rgba(23, 45, 59, 0.065);
 }
@@ -4619,6 +4640,26 @@ function notify(message, type = 'success') {
     align-items: center;
     padding: 1.4rem 1.5rem 1rem;
     font-weight: 760;
+}
+
+.materials-v2-target-school {
+    margin: 0 0 1rem;
+    padding: 0.6rem 0.8rem;
+    border-radius: 10px;
+    background: rgba(var(--v-theme-on-surface), 0.06);
+    color: rgb(var(--v-theme-on-surface));
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-target-school dt {
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.materials-v2-target-school dd {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
 }
 
 .materials-v2-preview-card {
