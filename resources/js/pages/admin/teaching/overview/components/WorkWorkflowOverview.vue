@@ -45,7 +45,6 @@
                                 <span class="work-phase__caption">
                                     <span class="work-phase__title" :class="{ 'text-success': phase.complete }">{{ phase.title }}</span>
                                     <span v-if="phase.key === 'provision' && !phase.locked" class="work-phase__status">{{ phase.status }}</span>
-                                    <span v-else-if="phase.complete && phase.key === 'assessment'" class="work-phase__status text-success font-weight-bold">Erledigt</span>
                                     <span v-if="phase.next" class="work-phase__status text-orange-darken-2 font-weight-bold">
                                         Nächster Schritt<span v-if="phase.nextLabel && phase.nextLabel !== phase.title && phase.primary !== 'copy-portal'"> · {{ phase.nextLabel }}</span>
                                     </span>
@@ -90,15 +89,6 @@
                                     :disabled="mutationDisabled" @saved="emit('saved', $event)" />
                                 <WorkSubmissionMethod :work="work" :date="date" :portal-closure-notice="portalClosureNotice"
                                     :disabled="mutationDisabled" @saved="emit('saved', $event)" />
-                            </div>
-                            <div v-else-if="phase.key === 'assessment' && !phase.locked && stages[1]"
-                                class="work-phase__heading-action work-phase__heading-action--assessment"
-                                :data-primary="phase.primary === 'manual'">
-                                <v-btn icon width="40" height="40" variant="text" :aria-label="stages[1].complete ? 'Bewertung ansehen' : 'Bewertung verwalten'"
-                                    aria-haspopup="dialog" :disabled="mutationDisabled" @click.stop="openStage(stages[1])">
-                                    <v-icon icon="mdi-cog-outline" size="20" aria-hidden="true" />
-                                    <v-tooltip activator="parent" location="top" open-on-focus :text="stages[1].complete ? 'Bewertung ansehen' : 'Bewertung verwalten'" />
-                                </v-btn>
                             </div>
                         </div>
                         <div v-if="phase.key !== 'provision' || phase.provisionDetails.length || hasTaskLogs || (!phase.locked && !releaseEnded)"
@@ -181,25 +171,42 @@
                             </template>
                             <template v-else>
                                 <div class="work-phase__item" role="group" aria-label="Bewertung">
-                                    <div class="work-phase__item-label">
+                                    <div v-if="!phase.complete" class="work-phase__item-label">
                                         <strong>Bewertung</strong>
                                         <span data-testid="work-detail-progress">{{ assessmentProgress ?? stepStatus(stages[1]) }}</span>
-                                        <span v-if="lastEvaluation" data-testid="work-dialog-last-evaluation">Zuletzt bewertet: {{ lastEvaluation }}</span>
                                     </div>
                                     <div class="work-phase__actions">
                                         <div v-if="!phase.locked && automation" class="workflow-command" :data-primary="phase.primary === 'grade' && canCopyGradingContext(stages)">
                                             <WorkGradingAction :work="work" :date="date" :repeat="stages[1]?.complete && !stages[1]?.manuallyCompleted"
-                                                :disabled="mutationDisabled || !canCopyGradingContext(stages)" copy-on-open />
+                                                :disabled="mutationDisabled || !canCopyGradingContext(stages)" copy-on-open icon-only />
                                         </div>
                                         <div v-if="!phase.locked && automation" class="workflow-command">
                                             <v-btn :disabled="mutationDisabled" variant="text" prepend-icon="mdi-file-import-outline"
                                                 @click.stop="forwardImport(work, false, { date, automatic: true })">Importieren</v-btn>
                                         </div>
-                                        <div class="workflow-command"><WorkEvaluationPdf :work="work" /></div>
+                                        <div class="workflow-command work-phase__assessment-record-actions">
+                                            <WorkEvaluationPdf :work="work" icon-only />
+                                            <div v-if="stages[1] && (!phase.locked || lastEvaluation)"
+                                                class="workflow-command" :data-primary="phase.primary === 'manual'">
+                                                <v-btn :icon="!lastEvaluation" :width="lastEvaluation ? undefined : 44" min-height="44" variant="text"
+                                                    :aria-label="lastEvaluation ? `${assessmentActionLabel(stages[1])} · Zuletzt bewertet: ${lastEvaluation}` : assessmentActionLabel(stages[1])"
+                                                    aria-haspopup="dialog" :disabled="mutationDisabled || phase.locked" @click.stop="openStage(stages[1])">
+                                                    <v-icon :icon="lastEvaluation || stages[1].complete ? 'mdi-clock-outline' : 'mdi-cog-outline'" size="20" aria-hidden="true" />
+                                                    <span v-if="lastEvaluation" class="ms-2 work-phase__assessment-date" data-testid="work-dialog-last-evaluation">{{ lastEvaluation }}</span>
+                                                    <v-tooltip activator="parent" location="top" open-on-focus :text="assessmentActionLabel(stages[1])" />
+                                                </v-btn>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
-                                <details v-if="!phase.locked || hasResultLogs || savedResultDispatch" class="work-phase__details work-phase__details--results" :open="['visibility', 'publish', 'notice'].includes(phase.primary)">
-                                    <summary>{{ phase.locked ? 'Versandbelege der Ergebnisse' : 'Ergebnisse freigeben und mitteilen' }}</summary>
+                                <component :is="hasAssessedResults ? 'section' : 'details'"
+                                    v-if="hasAssessedResults || !phase.locked || hasResultLogs || savedResultDispatch"
+                                    class="work-phase__details work-phase__details--results"
+                                    :open="hasAssessedResults ? undefined : ['visibility', 'publish', 'notice'].includes(phase.primary)">
+                                    <component :is="hasAssessedResults ? 'h5' : 'summary'"
+                                        :class="{ 'work-phase__results-heading': hasAssessedResults }">
+                                        {{ phase.locked && !hasAssessedResults ? 'Versandbelege der Ergebnisse' : 'Ergebnisse freigeben und mitteilen' }}
+                                    </component>
                                 <div v-if="!phase.locked" class="work-phase__item" role="group" aria-label="Sichtbarkeit">
                                     <div class="work-phase__item-label">
                                         <strong>Sichtbarkeit</strong>
@@ -231,7 +238,7 @@
                                         <div class="workflow-command"><WorkDispatchLog :work="work" :purposes="['results']" /></div>
                                     </div>
                                 </div>
-                                </details>
+                                </component>
                             </template>
                         </div>
                     </article>
@@ -254,12 +261,14 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { folders, show } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkDropboxController'
+import { formatViennaDateTime } from '@/helpers/date'
 import { assessmentActivityLabel, workAssessmentActivity } from '@/helpers/workAssessmentRun'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { workDispatchRecord, workProvisionEvidence, workStudentDistribution } from '@/helpers/workDispatch'
 import { workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
 import { confirmedExerciseFolder, workFolderNeedsRetry } from '@/helpers/workOverview'
 import { workWorkflowProgress } from '@/helpers/workProgress'
+import { personalWorkAssessment } from '@/helpers/workSubmission'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import WorkAssignmentMail from './WorkAssignmentMail.vue'
 import WorkAssessmentSummary from './WorkAssessmentSummary.vue'
@@ -285,7 +294,7 @@ import { createWorkCheckStream, useWorkCheckProgress } from './workCheckProgress
 const props = defineProps({ work: { type: Object, required: true }, course: Object, date: { type: String, default: '' },
     now: Number, active: { type: Boolean, default: true }, disabled: Boolean, linkError: Boolean,
     assessment: Object, exerciseReady: Boolean, checkProgress: Boolean, assessmentCount: String, compactAssessment: Boolean,
-    lastCollection: String, lastEvaluation: String, lastCheck: String })
+    lastCollection: String, lastCheck: String })
 const emit = defineEmits(['link', 'import', 'saved', 'exercise-status', 'progress-checked', 'deadline-saved', 'check-busy', 'busy'])
 const admin = useAdminStore()
 const queueProgress = ref(null)
@@ -434,6 +443,7 @@ const submissionChannel = computed(() => props.work.status?.submission_method?.c
 const workflowProgress = computed(() => workWorkflowProgress(props.work, props.date, props.now,
     props.assessment?.emailDispatch || checked.value?.data?.exercise?.email_dispatch || {}, props.course?.students_info || [],
     props.assessment || checked.value?.data?.exercise))
+const hasAssessedResults = computed(() => workflowProgress.value.assessed > 0)
 const directExerciseFolder = computed(() => {
     const state = binding.value
     const folder = state?.folder
@@ -510,6 +520,15 @@ onBeforeUnmount(resetPreparationPath)
 const assessmentProgress = computed(() => {
     const progress = workflowProgress.value
     return progress.scoped === props.work ? props.assessmentCount : `${progress.assessed} von ${progress.total} beurteilt`
+})
+const lastEvaluation = computed(() => {
+    const work = workflowProgress.value.scoped
+    const ids = [...new Set((work.groups || []).flatMap(group => group.student_ids || []).map(String))]
+    const now = Date.now()
+    const times = ids.map(id => personalWorkAssessment(work, id)).filter(record => record?.evaluation_state === 'complete')
+        .map(record => record.evaluation_completed_at).filter(time => Number.isFinite(Date.parse(time)) && Date.parse(time) <= now)
+        .sort((first, second) => Date.parse(second) - Date.parse(first))
+    return times.length ? formatViennaDateTime(times[0]) : ''
 })
 const reopenedCount = computed(() => workflowProgress.value.reopenedCount)
 const portalClosureNotice = computed(() => {
@@ -634,7 +653,7 @@ function phasesFor(stages, dispatch) {
             status: submissionStatus, closed: progress.portalSubmissionClosed,
             complete: !progress.portalCopyPending && (progress.submissionComplete || progress.portalSubmissionClosed) },
         { key: 'assessment', icon: 'mdi-clipboard-check-outline', complete: assessmentComplete,
-            status: assessmentProgress.value ?? stepStatus(stages[1]) },
+            status: assessmentComplete ? '' : assessmentProgress.value ?? stepStatus(stages[1]) },
     ].map(phase => {
         const lockReason = phaseLockReason(phase.key)
         const hasNextAction = phase.key === next?.phase
@@ -662,6 +681,10 @@ function stepStatus(stage) {
     if (stage.manuallyCompleted) return 'Manuell erledigt'
     if (stage.total) return `${stage.count} von ${stage.total} mit Nachweis${stage.simulation ? ' · Simulation' : ''}`
     return stage.complete ? 'Abgeschlossen' : 'Noch offen'
+}
+
+function assessmentActionLabel(stage) {
+    return stage.complete ? 'Bewertung ansehen' : 'Bewertung verwalten'
 }
 </script>
 
@@ -712,10 +735,6 @@ function stepStatus(stage) {
 .work-phase__heading-action:empty { display: none; }
 .work-phase__heading-action--preparation { align-self: center; }
 .work-phase__heading-action > :deep(.v-btn) { color: var(--flow-accent); }
-.work-phase__heading-action--assessment[data-primary="true"] > :deep(.v-btn) {
-    background: var(--flow-current-accent, var(--flow-accent));
-    color: var(--flow-current-on-accent, rgb(var(--v-theme-on-primary)));
-}
 .work-phase__header {
     display: grid;
     grid-template-columns: 2.125rem minmax(0, 1fr);
@@ -773,6 +792,12 @@ function stepStatus(stage) {
 }
 .work-phase__actions { margin-block-start: .1875rem; }
 .workflow-command { display: inline-flex; min-inline-size: 0; max-inline-size: 100%; }
+.work-phase__assessment-record-actions.workflow-command {
+    align-items: center;
+    flex-wrap: nowrap;
+    margin-inline-start: auto;
+}
+.work-phase__assessment-date { min-inline-size: 0; white-space: normal; }
 .workflow-command:empty { display: none; }
 .workflow-command[data-primary="true"] { margin-inline-end: .125rem; }
 .workflow-command--check > :deep(div) { max-inline-size: 100%; }
@@ -818,6 +843,7 @@ function stepStatus(stage) {
 .work-phase__details { color: var(--flow-muted); font-size: .8125rem; }
 .work-phase__details summary { display: list-item; align-content: center; min-block-size: 44px; cursor: pointer; }
 .work-phase__details--results { border-block-start: 1px solid var(--flow-divider); margin-block-start: .25rem; }
+.work-phase__results-heading { align-content: center; min-block-size: 44px; margin: 0; font: inherit; font-weight: 650; }
 .work-phase__details--results .work-phase__item { padding-inline-start: .5rem; }
 .work-phase__folder-name:focus-visible, .work-phase__details summary:focus-visible,
 .work-phase__heading-action :deep(.v-btn:focus-visible), .workflow-command :deep(.v-btn:focus-visible) {

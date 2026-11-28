@@ -273,19 +273,17 @@ describe('Work card status placement', () => {
         } finally { wrapper.unmount() }
     })
 
-    it.each([['works', CourseWorks], ['table', CourseTable]])('hides obsolete optional deadlines in existing manual %s cards', async (_, component) => {
+    it('shows only the applicable deadline in existing manual overview cards', async () => {
         const work = fixture()
         work.automation_enabled = false
         work.communicated_deadline = null
-        const { wrapper, pinia } = mountCards(component, work)
-        const selector = component === CourseTable ? '.course-table-work-summary' : '.work-card-header'
+        const { wrapper, pinia } = mountCards(CourseWorks, work)
         const refresh = async () => {
             useCourseWorkStore(pinia).courseWorks = [{ ...work }] as never
             await flushPromises()
-            return wrapper.get(selector)
+            return wrapper.get('.work-card-header')
         }
         try {
-            await flushPromises()
             let header = await refresh()
             expect(header.findAll('[data-work-deadline]').map(row => row.attributes('data-work-deadline'))).toEqual(['second'])
             expect(header.findAll('[data-work-deadline] [role="img"]').map(label => [label.attributes('aria-label'), label.attributes('title')]))
@@ -304,6 +302,20 @@ describe('Work card status placement', () => {
             work.finish_until_time = null
             header = await refresh()
             expect(header.findAll('[data-work-deadline]').map(row => row.text())).toEqual(['—'])
+        } finally { wrapper.unmount() }
+    })
+
+    it('keeps the manual work card in the course table compact without deadline rows', async () => {
+        const work = { ...fixture(), automation_enabled: false }
+        const { wrapper } = mountCards(CourseTable, work)
+
+        try {
+            await flushPromises()
+            const card = wrapper.get('.course-table-work-summary')
+
+            expect(card.text()).toContain(work.title)
+            expect(card.find('[data-work-deadline]').exists()).toBe(false)
+            expect(card.text()).not.toContain('12:00')
         } finally { wrapper.unmount() }
     })
 

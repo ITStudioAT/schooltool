@@ -13,8 +13,13 @@ use RuntimeException;
 
 class TeachingSynchronisationGraph
 {
-    /** OAuth choices and published access links belong to their installation, never to the transferred school graph. */
-    private const array LOCAL_TABLES = ['teaching_work_dropbox_folders', 'teaching_work_module_links', 'teaching_explanation_shares'];
+    /** Dropbox choices, published access links and the Dropbox publishing journal belong to their installation. */
+    private const array LOCAL_TABLES = [
+        'teaching_work_dropbox_folders',
+        'teaching_work_module_links',
+        'teaching_explanation_shares',
+        'teaching_work_action_events',
+    ];
 
     public const string NOTIFICATION_READS = 'teaching_course_notification_reads';
 

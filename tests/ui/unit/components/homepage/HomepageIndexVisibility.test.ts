@@ -62,45 +62,62 @@ describe('homepage index visibility', () => {
     })
 
     it('hides module cards when the user visibility flag is disabled', () => {
-        const componentPath = resolve(process.cwd(), 'resources/js/pages/homepage/index/Index.vue')
-        const source = readFileSync(componentPath, 'utf8')
+        const component = HomepageIndex as any
 
-        expect(source).toContain("return this.isModuleVisible(this.registerModuleStatus)")
-        expect(source).toContain("return this.isModuleVisible(this.teachingModuleStatus)")
-        expect(source).toContain("return this.isModuleVisible(this.restaurantModuleStatus)")
-        expect(source).toContain('v-if="canShowRegister"')
-        expect(source).not.toContain('v-if="canShowTutoring"')
-        expect(source).toContain('v-if="canShowTeaching"')
-        expect(source).toContain('v-if="canShowRestaurant"')
-        expect(source).toContain("label: 'Demnächst verfügbar'")
-        expect(source).toContain("`${toolLabel}: Demnächst verfügbar.`")
+        function visibleCardKeys(status: string) {
+            const context = {
+                ...component.methods,
+                schoolLicenceNames: ['Anmeldetool', 'Lehrertool', 'Nachhilfetool', 'Restaurant'],
+                registerModuleStatus: status,
+                teachingModuleStatus: status,
+                restaurantModuleStatus: status,
+            }
+            return component.computed.schoolToolCards.call({
+                canShowRegister: component.computed.canShowRegister.call(context),
+                canShowTeaching: component.computed.canShowTeaching.call(context),
+                canShowRestaurant: component.computed.canShowRestaurant.call(context),
+            }).map((card: { key: string }) => card.key)
+        }
+
+        expect(visibleCardKeys('inactive')).toEqual([])
+        expect(visibleCardKeys('active')).toEqual(['Anmeldetool', 'Lehrertool', 'Restaurant'])
     })
 
     it('adds a contrast background for logos with bright details on transparent artwork', () => {
-        const componentPath = resolve(process.cwd(), 'resources/js/pages/homepage/index/Index.vue')
-        const source = readFileSync(componentPath, 'utf8')
+        const methods = (HomepageIndex as any).methods
+        const darkPixels = new Uint8ClampedArray(40 * 4)
+        for (let pixel = 0; pixel < 20; pixel++) {
+            darkPixels[pixel * 4 + 3] = 255
+        }
+        const brightDetailPixels = darkPixels.slice()
+        brightDetailPixels.set([255, 255, 255, 255], 0)
+        let pixels = brightDetailPixels
+        const context = { ...methods, homepageDesignEnabled: true, schoolLogos: {} }
+        const event = { target: { naturalWidth: 8, naturalHeight: 5 } }
+        const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+            drawImage: vi.fn(),
+            getImageData: () => ({ data: pixels }),
+        } as unknown as CanvasRenderingContext2D)
 
-        expect(source).toContain('let veryBrightPixels = 0')
-        expect(source).toContain('let transparentPixels = 0')
-        expect(source).toContain('const veryBrightRatio = veryBrightPixels / opaquePixels')
-        expect(source).toContain('const transparentRatio = transparentPixels / (transparentPixels + opaquePixels)')
-        expect(source).toContain('includeTransparentBrightDetails && transparentRatio > 0.2 && veryBrightRatio > 0.04')
-        expect(source).toContain('this.logoNeedsDarkBg = this.isLogoBright(event.target)')
-        expect(source).toContain('this.schoolLogoDarkFlags[schoolId] = this.isLogoBright(event.target, true)')
-        expect(source).toContain('school-logo-box--dark')
-        expect(source).toContain('school-select-icon--dark-logo')
+        try {
+            methods.analyzeSchoolLogo.call(context, event, 1)
+            pixels = darkPixels
+            methods.analyzeSchoolLogo.call(context, event, 2)
+
+            expect(context.schoolLogos).toEqual({ 1: { wide: true, dark: true }, 2: { wide: true, dark: false } })
+        } finally {
+            getContext.mockRestore()
+        }
     })
 
     it('resolves school logos from the shared logos directory', () => {
-        const componentPath = resolve(process.cwd(), 'resources/js/pages/homepage/index/Index.vue')
-        const source = readFileSync(componentPath, 'utf8')
+        const schoolLogoSrc = (HomepageIndex as any).methods.schoolLogoSrc
+        const school = { short_name: 'CDGym', logo: 'logo_1.png' }
 
-        expect(source).toContain("import { resolveSelectedSchoolLogoSrc } from '@/helpers/adminSchoolLogo'")
-        expect(source).toContain(':src="schoolLogoSrc(school.logo)"')
-        expect(source).toContain(':src="schoolLogoSrc(selected_login_school.logo)"')
-        expect(source).toContain('return resolveSelectedSchoolLogoSrc(logo)')
-        expect(source).not.toContain("'/storage/images/' + school.logo")
-        expect(source).not.toContain("'/storage/images/' + selected_login_school.logo")
+        expect(schoolLogoSrc.call({ homepageDesignEnabled: false }, school)).toBe('/storage/images/logos/logo_1.png')
+        expect(schoolLogoSrc.call({ homepageDesignEnabled: true }, school)).toBe('/images/school-logo-cdgym-positive.png')
+        expect(schoolLogoSrc.call({ homepageDesignEnabled: true }, { ...school, logo: 'school-logo.png' }))
+            .toBe('/storage/images/logos/school-logo.png')
     })
 
     it('routes public apps to their app login pages so code login remains available', () => {

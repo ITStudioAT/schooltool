@@ -362,7 +362,10 @@ describe('Students timetable timetable page', () => {
                 },
                 renderStubDefaultSlot: true,
                 stubs: {
-                    ...(renderDiagnostics ? { 'v-table': false, VTable: false, 'v-btn': false, VBtn: false } : {}),
+                    ...(renderDiagnostics ? {
+                        'v-table': false, VTable: false, 'v-btn': false, VBtn: false,
+                        'v-radio': false, 'v-radio-group': false,
+                    } : {}),
                     FileUpload: true,
                     TimetableImportDiagnostics: false,
                     Overview: true,

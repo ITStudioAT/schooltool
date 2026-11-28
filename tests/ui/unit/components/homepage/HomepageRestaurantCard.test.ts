@@ -1,20 +1,49 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { createTestingPinia } from '@pinia/testing'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import HomepageIndex from '@/pages/homepage/index/Index.vue'
+import { useHomepageStore } from '@/stores/homepage/HomepageStore'
 
 describe('homepage restaurant entry', () => {
-    it('keeps the restaurant card inside the app', () => {
-        const componentPath = resolve(process.cwd(), 'resources/js/pages/homepage/index/Index.vue')
-        const source = readFileSync(componentPath, 'utf8')
+    it('keeps the restaurant card inside the app', async () => {
+        const school = { id: 1, short_name: 'TEST', long_name: 'Testschule' }
+        const pinia = createTestingPinia({
+            createSpy: vi.fn,
+            initialState: {
+                HomepageStore: {
+                    config: {
+                        schoolLicences: [{ name: 'Restaurant' }],
+                        tool_module_statuses: { restaurant: 'active' },
+                    },
+                },
+            },
+        })
+        vi.mocked(useHomepageStore(pinia).loadLoginSchools).mockResolvedValue({ schools: [school] })
+        const push = vi.fn()
+        const wrapper = shallowMount(HomepageIndex, {
+            global: {
+                plugins: [pinia],
+                mocks: {
+                    $route: { path: '/', query: { school: school.short_name } },
+                    $router: { push },
+                },
+                stubs: { 'v-checkbox': true, 'v-otp-input': true },
+            },
+        })
 
-        expect(source).toContain('class="tool-card card-lunch"')
-        expect(source).toContain('@click="openToolForSchool(\'Restaurant\')"')
-        expect(source).toContain('<h3 class="card-title">Restaurant</h3>')
-        expect(source).toContain('<span class="action-text">Zum Restaurant</span>')
-        expect(source).toContain('canShowRestaurant() {')
-        expect(source).toContain('return true')
-        expect(source).toContain('return this.moduleAllowsAccess(this.restaurantModuleStatus)')
-        expect(source).not.toContain('https://cdgym.info/lunch')
+        try {
+            await flushPromises()
+            const card = wrapper.get('.tools-grid button')
+            expect(card.text()).toContain('Zum Restaurant')
+
+            await card.trigger('click')
+
+            expect(push).toHaveBeenCalledExactlyOnceWith({ path: '/homepage/restaurant', query: { school: school.short_name } })
+        } finally {
+            wrapper.unmount()
+        }
     })
 
     it('registers the restaurant page in the homepage router', () => {

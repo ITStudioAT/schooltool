@@ -130,7 +130,15 @@ function teachingSyncOtherToolsFixture(): array
 
 test('teaching tools preview and apply include complete results and games and recover the replaced local state', function (): void {
     $tools = teachingSyncToolsFixture($this->actor, $this->course);
+    $localActionId = '00000000-0000-4000-8000-000000000001';
+    DB::table('teaching_work_action_events')->insert([
+        'id' => $localActionId,
+        'work_id' => 9001,
+        'course_id' => $this->course->id,
+        'event' => json_encode(['id' => $localActionId, 'action' => 'deleted'], JSON_THROW_ON_ERROR),
+    ]);
     $this->snapshot = array_replace($this->snapshot, app(TeachingSynchronisationGraph::class)->capture(DB::connection(), $this->school->id));
+    expect($this->snapshot['tables'])->not->toHaveKey('teaching_work_action_events');
     $remoteEncrypter = new Encrypter(str_repeat('r', 32), 'AES-256-CBC');
     $this->snapshot['tables']['mc_attempts'][0]['access_token'] = $remoteEncrypter->encryptString($tools['token']);
     $this->snapshot['mc_access_tokens'] = app(TeachingSynchronisationGraph::class)->accessTokens($this->snapshot, $remoteEncrypter);
@@ -162,6 +170,7 @@ test('teaching tools preview and apply include complete results and games and re
     expect($localOnly['session']->fresh())->toBeNull();
     expect($other['attempt']->fresh()->getAttributes())->toBe($otherAttempt);
     expect($other['run']->fresh()->team_code)->toBe($other['run']->team_code);
+    $this->assertDatabaseHas('teaching_work_action_events', ['id' => $localActionId, 'work_id' => 9001]);
     $backup = app(TeachingSynchronisationBackup::class)->read("teaching/synchronisation-backups/{$this->school->id}/{$result->json('backup')}.enc");
     expect($backup['state']['tables']['mc_tests'])->toHaveCount(2);
     expect($backup['state']['tables']['mc_attempts'][0]['access_token'])->toBe($originalTokenCiphertext);

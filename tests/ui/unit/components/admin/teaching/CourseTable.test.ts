@@ -213,7 +213,7 @@ describe('CourseTable manual work completion', () => {
     }
 
     function gradingGear(workflow: DOMWrapper<Element>) {
-        return workflow.get<HTMLButtonElement>('button[aria-label="Bewertung verwalten"], button[aria-label="Bewertung ansehen"]')
+        return workflow.get<HTMLButtonElement>('button[aria-label^="Bewertung verwalten"], button[aria-label^="Bewertung ansehen"]')
     }
 
     it('keeps work details out of the compact card and opens its own tooltip on hover and keyboard focus', async () => {
@@ -595,7 +595,7 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             expect(loading()).toBeUndefined()
             expect(primary().isVisible()).toBe(true)
-            expect(primary().text()).toBe('Bewertungskontext kopieren')
+            expect(primary().attributes('aria-label')).toBe('Bewertungskontext kopieren')
             expect(workflow().get('summary').text()).toBe('Ergebnisse freigeben und mitteilen')
             expect(workflow().findAll('button').find(button => button.text() === 'Importieren')?.isVisible()).toBe(true)
 
@@ -604,13 +604,13 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             expect(checks).toHaveLength(2)
             expect(loading()).toBeUndefined()
-            expect(primary().text()).toBe('Bewertungskontext kopieren')
+            expect(primary().attributes('aria-label')).toBe('Bewertungskontext kopieren')
 
             ;(wrapper.vm as any).closeWorkDialog()
             await flushPromises()
             await wrapper.get('.course-table-work-summary').trigger('click')
             expect(loading()).toBeUndefined()
-            expect(primary().text()).toBe('Bewertungskontext kopieren')
+            expect(primary().attributes('aria-label')).toBe('Bewertungskontext kopieren')
             checks[1]({ data: proof })
             await flushPromises()
         } finally { wrapper.unmount(); clearWorkDropboxStates(); vi.unstubAllGlobals() }
@@ -746,7 +746,8 @@ describe('CourseTable manual work completion', () => {
                 id: work.id, teaching_course_id: work.teaching_course_id, groups: [expect.objectContaining(savedGroup)],
             }))
             expect(workflow().get('[aria-label="Bewertung"]').isVisible()).toBe(true)
-            expect(workflow().get('[data-testid="work-detail-progress"]').text()).toBe('1 von 1 beurteilt')
+            expect(workflow().find('[data-testid="work-detail-progress"]').exists()).toBe(false)
+            expect(workflow().get('[aria-label="Bewertung"]').element.closest('.work-phase--complete')).toBeTruthy()
             expect(vm.workDialog.courseDate.id).toBe(date.id)
             expect(vm.savedWorkDialogWork.id).toBe(work.id)
             expect(works.courseWorks.find(item => item.id === second.id)).toEqual(second)
@@ -755,7 +756,7 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount() }
     })
 
-    it('updates an open grading card from partial to complete as imports are saved', async () => {
+    it('shows result actions directly from the first saved assessment through complete grading', async () => {
         const { wrapper, works, courses, date, first } = mountCompletionTable(true, true)
         const roster = [12, 13].map(id => ({ id: id + 900, user_id: id, first_name: 'Test', last_name: String(id) }))
         const work = { ...first, groups: [{ student_ids: [12, 13, 14] }], status: {
@@ -775,8 +776,9 @@ describe('CourseTable manual work completion', () => {
                 assessment_json_packages: [{ exercise_id: 'test-exercise', package_checksum: 'b'.repeat(64), imported_at: `${date.date}T12:00:00Z` }] },
         })
         const card = () => wrapper.get('[aria-label="Bewertung"]').element.closest('.work-phase')!
-        const copy = () => Array.from(card().querySelectorAll('button')).find(button => button.textContent === 'Bewertungskontext kopieren')!
+        const copy = () => card().querySelector<HTMLButtonElement>('button[aria-label="Bewertungskontext kopieren"]')!
         const progress = () => wrapper.get('[data-testid="work-detail-progress"]').text()
+        const resultActions = () => card().querySelector('.work-phase__details--results')!
         const summary = () => wrapper.get('.course-table-work-summary')
         const folder = { id: 'id:exercise', name: 'Fiktive Prüfung' }
         vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: true, module_link: { folder: { id: 'id:module' } },
@@ -791,6 +793,8 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             expect(progress()).toBe('0 von 2 beurteilt')
             expect(copy().closest('[data-primary="true"]')).toBeTruthy()
+            expect(resultActions().tagName).toBe('DETAILS')
+            expect(resultActions().hasAttribute('open')).toBe(false)
             expect(summary().get('[aria-label="Nächste Aktion: Bewerten"]').exists()).toBe(true)
 
             const importer = wrapper.getComponent({ name: 'WorkEvaluationImport' })
@@ -801,6 +805,11 @@ describe('CourseTable manual work completion', () => {
             expect(card().textContent).not.toContain('Erledigt')
             expect(copy().closest('[data-primary="true"]')).toBeTruthy()
             expect(summary().find('[aria-label="Status: Bewertet"]').exists()).toBe(false)
+            expect(resultActions().tagName).toBe('SECTION')
+            expect(resultActions().querySelector('summary')).toBeNull()
+            expect(resultActions().querySelector('h5')?.textContent?.trim()).toBe('Ergebnisse freigeben und mitteilen')
+            expect(resultActions().querySelector('[aria-label="Sichtbarkeit"]')).toBeTruthy()
+            expect(resultActions().querySelector('[aria-label="Verständigung"]')).toBeTruthy()
 
             const incomplete = imported([12])
             const openResult = result(13)
@@ -817,13 +826,18 @@ describe('CourseTable manual work completion', () => {
             vi.mocked(courses.loadCourseDetails).mockReturnValueOnce(courseRefresh.promise as never)
             importer.vm.$emit('imported', complete)
             await wrapper.vm.$nextTick()
-            expect(progress()).toBe('2 von 2 beurteilt')
+            expect(wrapper.find('[data-testid="work-detail-progress"]').exists()).toBe(false)
             expect(card().classList.contains('work-phase--complete')).toBe(true)
-            expect(card().textContent).toContain('Erledigt')
+            expect(card().textContent).not.toContain('Erledigt')
+            expect(card().textContent).not.toContain('2 von 2 beurteilt')
             expect(card().textContent).not.toContain('Nächster Schritt')
+            const viewedAssessment = gradingGear(wrapper.get('[aria-label="Ablauf der Arbeit"]'))
+            expect(viewedAssessment.attributes('aria-label')).toBe('Bewertung ansehen · Zuletzt bewertet: 12.10.2026 um 13:00 Uhr')
+            expect(viewedAssessment.get('[data-testid="work-dialog-last-evaluation"]').text()).toBe('12.10.2026 um 13:00 Uhr')
             expect(copy().disabled).toBe(false)
             expect(copy().closest('[data-primary="true"]')).toBeNull()
-            expect(card().querySelector('summary')?.textContent).toBe('Ergebnisse freigeben und mitteilen')
+            expect(resultActions().tagName).toBe('SECTION')
+            expect(resultActions().querySelector('summary')).toBeNull()
             expect(summary().get('[aria-label="Status: Bewertet"]').text()).toBe('Bewertet')
             expect(summary().find('[aria-label="Nächste Aktion: Bewerten"]').exists()).toBe(false)
 
@@ -2070,7 +2084,7 @@ describe('CourseTable evaluation PDF links', () => {
                     record: { participant_id: 'user:12', record_checksum: 'a'.repeat(64), evaluation_state: 'complete', evaluation_completed_at: '2026-10-25T12:30:00Z' } }] } }] as never
             await flushPromises()
             expect(form.get('[data-testid="work-dialog-last-collection"]').text()).toBe('Zuletzt eingesammelt: 24.10.2026 um 15:46 Uhr')
-            expect(form.get('[data-testid="work-dialog-last-evaluation"]').text()).toBe('Zuletzt bewertet: 25.10.2026 um 13:30 Uhr')
+            expect(form.get('[data-testid="work-dialog-last-evaluation"]').text()).toBe('25.10.2026 um 13:30 Uhr')
             const exportComponent = form.getComponent(WorkExerciseExport)
             exportComponent.vm.$emit('progress-checked', { checkKey: '7:18:65', checkedAt: '2027-01-02T13:15:00Z', completed: true })
             await flushPromises()
@@ -2083,7 +2097,7 @@ describe('CourseTable evaluation PDF links', () => {
             expect(form.get('[data-testid="work-dialog-last-check"]').text()).not.toContain('2028')
             expect(form.findAll('v-btn').filter(button => button.text() === 'Verknüpfen')).toHaveLength(0)
             const actions = form.get('[aria-label="Ablauf der Arbeit"]')
-            expect(actions.findAll('v-btn').map(button => button.text())).toEqual(expect.arrayContaining(['Ordner verknüpfen', 'Kontext kopieren', 'Gesamtstatus prüfen', 'Gesamtauswertung (PDF)']))
+            expect(actions.findAll('v-btn').map(button => button.text())).toEqual(expect.arrayContaining(['Ordner verknüpfen', 'Kontext kopieren', 'Gesamtstatus prüfen']))
             const workflow = form.getComponent({ name: 'WorkWorkflowOverview' })
             vm.workSaving = true
             await flushPromises()
@@ -2093,7 +2107,9 @@ describe('CourseTable evaluation PDF links', () => {
             expect(workflow.props('disabled')).toBe(false)
             const workflowRow = (name: string) => actions.get(`[aria-label="${name}"]`)
             expect(workflowRow('Bereitstellung').get('[href]').attributes('href')).toContain(`/dispatch/${taskLog.sha256}`)
-            expect(workflowRow('Bewertung').get('[href]').attributes('href')).toContain(`/evaluations/${overall.sha256}`)
+            const evaluationPdf = workflowRow('Bewertung').get('[aria-label="Gesamtauswertung (PDF)"]')
+            expect(evaluationPdf.text()).toBe('')
+            expect(evaluationPdf.attributes('href')).toBe(`/api/admin/teaching/course_works/65/evaluations/${overall.sha256}?inline=1`)
             expect(workflowRow('Verständigung').get('[href]').attributes('href')).toContain(`/dispatch/${dispatchLog.sha256}`)
             expect(form.findAll('[href]').some(link => link.attributes('href').includes(foreign.sha256))).toBe(false)
 

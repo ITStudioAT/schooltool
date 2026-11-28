@@ -1279,7 +1279,7 @@
                                         :assessment="workDialogAssessment" :exercise-ready="workDialogExerciseReady" :check-progress="workHasProgress(savedWorkDialogWork)"
                                         compact-assessment
                                         :assessment-count="`${savedWorkDialogCompletion.completed} von ${savedWorkDialogCompletion.completed + savedWorkDialogCompletion.open} beurteilt`"
-                                        :last-collection="workDialogLastCollection" :last-evaluation="workDialogLastEvaluation" :last-check="workDialogLastCheck"
+                                        :last-collection="workDialogLastCollection" :last-check="workDialogLastCheck"
                                         @link="openLink" @import="openImport" @saved="applySavedCourseWork({ data: $event })"
                                         @exercise-status="workDialogExerciseStatus = $event" @progress-checked="rememberWorkDialogCheck"
                                         @deadline-saved="applyExerciseDeadline" @check-busy="workSaving = $event" @busy="workExerciseBusy = $event">
@@ -2622,7 +2622,6 @@ import WorkCompletionToggle from './WorkCompletionToggle.vue'
 import WorkCreationProgress from './WorkCreationProgress.vue'
 import WorkSimulationBadge from './WorkSimulationBadge.vue'
 import { workCompletedLabel, workForProgressDate, workHasProgress, workLastCollectionRunAt, workManualCompletionFields, workWorkflowProgress } from '@/helpers/workProgress'
-import { personalWorkAssessment } from '@/helpers/workSubmission'
 import WorkContextCopy from './WorkContextCopy.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import WorkDispatchLog from './WorkDispatchLog.vue'
@@ -3249,14 +3248,6 @@ export default {
         workDialogLastCollection() {
             const time = workLastCollectionRunAt(workForProgressDate(this.savedWorkDialogWork, this.workDialog.courseDate?.date))
             return time ? formatViennaDateTime(time) : ''
-        },
-        workDialogLastEvaluation() {
-            const work = workForProgressDate(this.savedWorkDialogWork, this.workDialog.courseDate?.date)
-            const ids = [...new Set((work?.groups || []).flatMap(group => group.student_ids || []).map(String))]
-            const times = ids.map(id => personalWorkAssessment(work, id)).filter(record => record?.evaluation_state === 'complete')
-                .map(record => record.evaluation_completed_at).filter(time => Number.isFinite(Date.parse(time)) && Date.parse(time) <= Date.now())
-                .sort((a, b) => Date.parse(b) - Date.parse(a))
-            return times.length ? formatViennaDateTime(times[0]) : ''
         },
         workDialogLastCheck() {
             const work = this.savedWorkDialogWork

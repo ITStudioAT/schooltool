@@ -1,7 +1,14 @@
 <template>
-    <v-btn v-if="work?.id && workAutomationEnabled(work)" min-height="44" size="small" variant="tonal"
-        :prepend-icon="copyOnOpen ? 'mdi-content-copy' : 'mdi-file-check-outline'"
-        :disabled="disabled || loading" @click.stop="openAction">{{ copyOnOpen ? 'Bewertungskontext kopieren' : repeat ? 'Erneut bewerten' : 'Bewerten' }}</v-btn>
+    <v-btn v-if="work?.id && workAutomationEnabled(work)" min-height="44" size="small"
+        :icon="iconOnly" :width="iconOnly ? 44 : undefined" :variant="iconOnly ? 'text' : 'tonal'"
+        :prepend-icon="iconOnly ? undefined : actionIcon" :aria-label="iconOnly ? actionLabel : undefined"
+        :disabled="disabled || loading" @click.stop="openAction">
+        <template v-if="iconOnly">
+            <v-icon :icon="actionIcon" size="20" aria-hidden="true" />
+            <v-tooltip activator="parent" location="top" open-on-focus :text="actionLabel" />
+        </template>
+        <template v-else>{{ actionLabel }}</template>
+    </v-btn>
     <v-dialog v-if="opened" v-model="opened" max-width="720" scrollable :persistent="loading">
         <v-card>
             <v-card-title class="text-wrap">{{ repeat ? 'Arbeit erneut bewerten' : 'Arbeit bewerten' }} · {{ work.title }}</v-card-title>
@@ -26,11 +33,14 @@
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { aiExport } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseWorkController'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 
-const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' }, repeat: Boolean, disabled: Boolean, copyOnOpen: Boolean })
+const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' },
+    repeat: Boolean, disabled: Boolean, copyOnOpen: Boolean, iconOnly: Boolean })
+const actionIcon = computed(() => props.copyOnOpen ? 'mdi-content-copy' : 'mdi-file-check-outline')
+const actionLabel = computed(() => props.copyOnOpen ? 'Bewertungskontext kopieren' : props.repeat ? 'Erneut bewerten' : 'Bewerten')
 const opened = ref(false)
 const loading = ref(false)
 const copying = ref(false)

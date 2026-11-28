@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { computed, reactive } from 'vue'
 import HomepageApp from '@/pages/homepage/App.vue'
 import OverviewV2 from '@/pages/homepage/studentsTimetables/overviewV2/OverviewV2.vue'
+import homepageRouter from '../../../../../../resources/routes/homepage.js'
 
 const overviewV2Path = resolve(
     process.cwd(),
@@ -364,8 +365,11 @@ describe('Student timetables overview V2 preparation', () => {
         expect(source).toContain("{ path: '/students-timetables/create', component: StudentTimetablesOverviewV2 }")
         expect(source).toContain("{ path: '/students-timetables/create/results', component: StudentTimetablesOverviewV2 }")
         expect(source).toContain("{ path: '/students-timetables/create/adoption', component: StudentTimetablesOverviewV2 }")
-        expect(source).toContain("if (to.path.startsWith('/students-timetables/'))")
-        expect(source).toContain('return { left: 0, top: 0 }')
+        const from = homepageRouter.resolve('/homepage/students-timetables')
+        const to = homepageRouter.resolve('/students-timetables/overview')
+        const savedPosition = { left: 0, top: 120 }
+        expect(homepageRouter.options.scrollBehavior?.(to, from, null)).toEqual({ left: 0, top: 0 })
+        expect(homepageRouter.options.scrollBehavior?.(to, from, savedPosition)).toEqual(savedPosition)
     })
 
     it('redirects timetable-only impersonations away from the general student area', () => {
