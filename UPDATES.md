@@ -5,7 +5,7 @@
 ### Arbeiten
 
 - Verbessern des Workflows
-- Dropbox-Zugriffe stzabilisieren
+- Dropbox-Zugriffe stabilisieren
 
 ### UI-Design 2027
 
