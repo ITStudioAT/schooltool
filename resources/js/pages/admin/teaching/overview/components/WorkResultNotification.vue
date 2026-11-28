@@ -1,5 +1,5 @@
 <template>
-    <v-btn variant="tonal" prepend-icon="mdi-email-outline" @click.stop="open">Benachrichtigung vorbereiten</v-btn>
+    <v-btn variant="tonal" min-height="44" prepend-icon="mdi-email-outline" :disabled="disabled" @click.stop="open">Benachrichtigung vorbereiten</v-btn>
     <v-dialog v-model="opened" persistent scrollable max-width="900">
         <v-card>
             <v-card-title class="text-wrap">Schüler:innen informieren · {{ work.title }}</v-card-title>
@@ -45,6 +45,7 @@
                 </template>
             </v-card-text>
             <v-card-actions class="d-flex flex-wrap ga-2">
+                <slot name="additional-actions" />
                 <v-spacer />
                 <v-btn v-if="result?.simulation" color="primary" :disabled="busy || dirty || (!teacherPreview && !selected.length)" @click="send">{{ teacherPreview ? 'Testvorschau an mich senden' : 'Testbenachrichtigungen senden' }}</v-btn>
                 <v-btn v-else-if="result" color="primary" :disabled="busy || dirty || !selected.length" @click="copyOffice">Office-Auftrag kopieren</v-btn>
@@ -60,7 +61,7 @@ import { preview, send as sendNotification, officeOrder } from '@/actions/App/Ht
 import { comparePersonNames, sortedPeople } from '@/helpers/personNames'
 import { assessmentTimeText } from '@/helpers/workAssessmentTimes'
 
-const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' } })
+const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' }, disabled: Boolean })
 const emit = defineEmits(['saved'])
 const opened = ref(false)
 const busy = ref(false)
@@ -88,7 +89,7 @@ const input = () => ({ student_ids: teacherPreview.value ? [] : selected.value, 
 const failureText = failure => Object.values(failure.response?.data?.errors || {}).flat().join(' ') || failure.response?.data?.message || failure.message || 'Die Benachrichtigung konnte nicht vorbereitet werden.'
 
 async function open() {
-    if (busy.value) return
+    if (busy.value || props.disabled) return
     opened.value = true; result.value = null; subject.value = ''; body.value = ''; success.value = ''; order.value = ''
     teacherPreview.value = false
     addressForm.value = 'sie'

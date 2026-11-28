@@ -26,7 +26,7 @@
             <v-card-title class="text-wrap">{{ opened === 'preparation' ? 'Aufgaben bereitstellen' : opened === 'send' ? 'E-Mail-Versand' : selectedStage?.title }} · {{ work.title }}</v-card-title>
             <v-card-text :class="{ 'work-assessment-dialog-body': compactAssessment }">
                 <v-alert v-if="completionError" type="error" variant="tonal" class="mb-3" role="alert">{{ completionError }}</v-alert>
-                <v-alert v-if="!compactAssessment" :type="opened === 'send' ? (sent || manuallyCompleted ? 'success' : 'warning') : (selectedStage?.complete ? 'success' : 'info')" variant="tonal">{{ opened === 'send' ? sendLabel : selectedStage?.label }}</v-alert>
+                <v-alert v-if="!compactAssessment && opened !== 'notification'" :type="opened === 'send' ? (sent || manuallyCompleted ? 'success' : 'warning') : (selectedStage?.complete ? 'success' : 'info')" variant="tonal">{{ opened === 'send' ? sendLabel : selectedStage?.label }}</v-alert>
                 <WorkAssessmentResults v-if="compactAssessment" :work="progressWork" :roster="courseRoster"
                     :points-scale="evaluationDefinition?.properties_mode === 'points'" />
                 <template v-else-if="opened === 'send'">
@@ -37,13 +37,21 @@
                     <p v-if="dispatch.last_protocol?.run" class="text-caption mt-2">Versandlauf: {{ dispatch.last_protocol.run }}</p>
                     <p class="mt-3">{{ sent || workHasProgress(work) || work.status?.completion_override === true ? nextActionText : 'E-Mails versenden oder diesen Schritt als erledigt markieren, wenn kein Versand erforderlich ist.' }}</p>
                 </template>
+                <template v-else-if="opened === 'notification'">
+                    <p role="status">{{ resultNotificationLabel }}</p>
+                    <p v-if="selectedStage?.manuallyCompleted" class="mt-3">Dieser Schritt ist manuell als erledigt markiert. Die Markierung bestätigt keinen Versand.</p>
+                    <v-alert v-if="selectedStage?.review" type="warning" variant="tonal" class="mt-3">Versandzeitpunkt und Bewertungsstand weichen ab. Vor einer weiteren Nachricht den bestätigten Stand abgleichen.</v-alert>
+                    <p v-if="workAutomationEnabled(work) && selectedStage?.blocked" class="text-caption mt-3">Die E-Mail-Benachrichtigung kann nach Übernahme der Ergebnisse vorbereitet werden.</p>
+                    <WorkGradeVisibility v-if="slots.workflow && gradesVisible" mode="notice" :work="work" :disabled="disabled || savingCompletion"
+                        class="mt-4" @saved="emit('saved', $event)" />
+                    <div class="mt-3"><WorkDispatchLog :work="work" :purposes="['results']" /></div>
+                    <v-btn v-if="selectedStage?.simulation" class="mt-2" variant="text" href="http://127.0.0.1:8025" target="_blank" rel="noopener noreferrer">Simulator-Mailpit öffnen</v-btn>
+                </template>
                 <template v-else>
                     <p v-if="opened !== 'preparation' && opened !== 'collection'" class="mt-3">{{ selectedStage?.count }} von {{ selectedStage?.total }} Personen mit gespeichertem Nachweis.</p>
                     <p v-if="selectedStage?.detail && opened !== 'collection'" class="mt-2">{{ selectedStage.detail }}</p>
                     <p v-if="selectedStage?.manuallyCompleted && opened !== 'collection'" class="mt-3">Dieser Schritt ist manuell als erledigt markiert. Die Markierung bestätigt keine erstellten E-Mails, Bewertungen, bereitgestellten PDFs oder versandten Nachrichten. Vorhandene Nachweise, Zeitstempel und Punkte bleiben unverändert.</p>
                     <p v-if="opened === 'preparation' && !modernPrepared && !portalPending && !portalRelease && !selectedStage?.manuallyCompleted" class="mt-3">Die E-Mail-Vorbereitung kann als erledigt markiert und die Markierung wieder aufgehoben werden. Damit werden keine E-Mails erstellt oder versandt.</p>
-                    <p v-if="opened === 'notification' && selectedStage?.completedAt" class="mt-3"><strong>Abgeschlossen am:</strong> {{ assessmentTimeText(selectedStage.completedAt) }}</p>
-                    <v-btn v-if="opened === 'notification' && selectedStage?.simulation" class="mt-2" variant="text" href="http://127.0.0.1:8025" target="_blank" rel="noopener noreferrer">Simulator-Mailpit öffnen</v-btn>
                     <table v-if="opened === 'evaluation' && simulationEvaluation" class="simulation-evaluation mt-3" aria-label="Testbewertungen">
                         <thead><tr><th>Person</th><th>Testbewertung</th></tr></thead>
                         <tbody><tr v-for="row in sortedSimulationRows" :key="row.student_id"><td>{{ row.last_name ? `${row.last_name}, ${row.first_name}` : row.person }}</td><td>{{ row.result }}</td></tr></tbody>
@@ -131,7 +139,11 @@
                 <v-btn v-if="opened === 'publication'" variant="tonal" prepend-icon="mdi-account-check-outline" :disabled="selectedStage?.blocked || savingCompletion" @click="emit('import', work, false, { date }); opened = null">
                     {{ selectedStage?.complete ? 'Ergebnisse erneut übernehmen' : 'Ergebnisse übernehmen' }}
                 </v-btn>
-                <WorkResultNotification v-if="opened === 'notification' && !selectedStage?.blocked && !savingCompletion" :work="work" :date="date" @saved="emit('saved', $event)" />
+                <WorkResultNotification v-if="opened === 'notification' && gradesVisible && workAutomationEnabled(work)" :work="work" :date="date"
+                    :disabled="disabled || selectedStage?.blocked || savingCompletion" @saved="emit('saved', $event)">
+                    <template #additional-actions><slot name="notification-actions" /></template>
+                </WorkResultNotification>
+                <slot v-if="opened === 'notification'" name="notification-actions" />
                 <v-spacer />
                 <v-btn variant="text" min-height="44" :disabled="savingCompletion" @click="opened = null">Schließen</v-btn>
             </v-card-actions>
@@ -149,13 +161,16 @@ import { sortedPeople } from '@/helpers/personNames'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
+import { workGradesVisible } from '@/helpers/workOverview'
 import { workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
 import { assessmentTimeText } from '@/helpers/workAssessmentTimes'
 import { workDispatchNotifications, workTaskDispatchCompleted, workStudentDistribution } from '@/helpers/workDispatch'
 import { personalWorkAssessment, workCollectionStudentStatus } from '@/helpers/workSubmission'
-import { workCompletedLabel, workHasProgress, workProgressStages, workProgressNextAction, workLastCollectionAt, workLastCollectionRunAt, workSimulationEvaluation, workManualCompletionFields } from '@/helpers/workProgress'
+import { workCompletedLabel, workHasProgress, workProgressStages, workProgressNextAction, workLastCollectionAt, workLastCollectionRunAt, workSimulationEvaluation, workManualCompletionFields, workResultNotificationLabel } from '@/helpers/workProgress'
 import WorkAssessmentResults from './WorkAssessmentResults.vue'
+import WorkDispatchLog from './WorkDispatchLog.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
+import WorkGradeVisibility from './WorkGradeVisibility.vue'
 import WorkGradingAction from './WorkGradingAction.vue'
 import WorkSubmissionCollection from './WorkSubmissionCollection.vue'
 import WorkPortalSubmissionCopy from './WorkPortalSubmissionCopy.vue'
@@ -270,10 +285,13 @@ const stages = computed(() => (props.workflowProgress?.stages || workProgressSta
 const stageLabel = stage => stage.blocked ? `${stage.label} · zuerst „${stage.blockedBy}“ abschließen`
     : stage.completedAt ? `${stage.label} · ${assessmentTimeText(stage.completedAt)}` : stage.label
 const assessmentStages = ['evaluation', 'publication', 'notification']
+const gradesVisible = computed(() => workGradesVisible(props.work))
 const canOpenStage = stage => !(props.workflowAssessmentLocked && assessmentStages.includes(stage.key))
-    && (!stage.blocked || (stage.key === 'evaluation' && Boolean(slots.workflow)))
+    && (stage.key === 'notification' ? gradesVisible.value && (Boolean(slots.workflow) || !stage.blocked)
+        : !stage.blocked || (stage.key === 'evaluation' && Boolean(slots.workflow)))
 const openStage = stage => { if (!props.disabled && canOpenStage(stage)) opened.value = stage.key }
 const progressWork = computed(() => props.workflowProgress?.scoped || props.work)
+const resultNotificationLabel = computed(() => workResultNotificationLabel(progressWork.value))
 const lastCollectionAt = computed(() => workLastCollectionAt(progressWork.value))
 const lastCollectionRunAt = computed(() => workLastCollectionRunAt(progressWork.value))
 const hasPortalSubmissions = computed(() => {
@@ -339,7 +357,7 @@ const assignmentMailSent = computed(() => {
     return ['partial', 'sent'].includes(batch?.state) && batch.transport === 'postmark'
 })
 const hasSentTasks = computed(() => portalEnded.value || Boolean(portalRelease.value) || (!modernPrepared.value && (manuallyCompleted.value || (['sent', 'partial'].includes(dispatch.value.status) && Number(dispatch.value.confirmed_count) > 0))))
-watch([stages, () => props.workflowAssessmentLocked], ([value]) => {
+watch([stages, () => props.workflowAssessmentLocked, gradesVisible], ([value]) => {
     const current = value.find(stage => stage.key === opened.value)
     if (current && !canOpenStage(current)) opened.value = null
 })

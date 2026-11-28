@@ -2,7 +2,7 @@ import { workSimulationCollection, workSimulationEvaluation, workSimulationNotif
 export { workSimulationCollection, workSimulationEvaluation } from '@/helpers/workSimulation'
 import { personalWorkAssessment, workCollectionEvidence, workSubmissionStatus } from '@/helpers/workSubmission'
 import { workEvaluationStatus, workCellPendingStatuses, workMarkedComplete, workParticipantIds } from '@/helpers/workCellStatus'
-import { workDispatchNotifications, workProvisionRecords, workTaskDispatchCompleted, workStudentDistribution } from '@/helpers/workDispatch'
+import { workDispatchNotifications, workDispatchPlanningRecords, workProvisionRecords, workTaskDispatchCompleted, workStudentDistribution } from '@/helpers/workDispatch'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { workDeadlineExpired } from '@/helpers/date'
 
@@ -11,6 +11,28 @@ export const workCompletedLabel = 'ABGESCHLOSSEN'
 export const workManualCompletionFields = {
     preparation: 'email_preparation_completed', send: 'task_dispatch_completed', collection: 'submission_collection_completed',
     evaluation: 'evaluation_completed', publication: 'publication_completed', notification: 'notification_completed',
+}
+
+export function workResultNotificationLabel(work) {
+    const studentIds = new Set((work?.groups || []).flatMap(group => group.student_ids || []).map(String))
+    const portalIds = new Set((work?.status?.grade_visibility?.student_notice?.student_ids || []).map(String).filter(id => studentIds.has(id)))
+    const isForCurrentResult = (record, date) => {
+        const id = String(record.student_id)
+        if (!studentIds.has(id)) return false
+        const completedAt = Date.parse(personalWorkAssessment(work, id)?.evaluation_completed_at)
+        return !Number.isFinite(completedAt) || Date.parse(date) >= completedAt
+    }
+    const sent = new Set(workDispatchNotifications(work, 'results')
+        .filter(record => isForCurrentResult(record, record.sent_at)).map(record => String(record.student_id)))
+    const prepared = workDispatchPlanningRecords(work, 'results')
+        .some(record => isForCurrentResult(record, record.prepared_at || record.planned_at))
+
+    if (portalIds.size || sent.size) {
+        const people = count => `${count} ${count === 1 ? 'Person' : 'Personen'}`
+        return [portalIds.size ? `Mitteilung im Schülerbereich für ${people(portalIds.size)} veröffentlicht` : '',
+            sent.size ? `E-Mail-Versand für ${people(sent.size)} bestätigt` : ''].filter(Boolean).join(' · ')
+    }
+    return prepared ? 'E-Mail-Benachrichtigung vorbereitet' : 'Schüler:innen sind noch nicht verständigt'
 }
 
 export function workHasProgress(work) {

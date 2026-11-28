@@ -25,6 +25,7 @@
         <WorkDeliveryStatus :work="work" :date="date" :state="assessment" :exercise-ready="exerciseReady" :workflow-progress="workflowProgress"
             :disabled="provisionDisabled" :workflow-assessment-locked="Boolean(phaseLockReason('assessment'))"
             @import="forwardImport" @saved="emit('saved', $event)" @portal-target="openPortalTarget">
+            <template v-if="$slots['secondary-actions']" #notification-actions><slot name="secondary-actions" /></template>
             <template #workflow="{ stages, openStage, release, releasePrepared, releasePaused, releaseAvailable, openRelease, dispatch, legacyMail, openLegacyMail }">
                 <div v-if="openingStatusPending" class="work-workflow__phases work-workflow__loading text-body-2" role="status">
                     Arbeitsstatus wird geladen …
@@ -213,27 +214,22 @@
                                     :open="!hasAssessedResults && phase.primary === 'visibility' ? true : undefined">
                                     <summary v-if="!hasAssessedResults">Sichtbarkeit der Bewertungen</summary>
                                     <WorkGradeVisibility mode="visibility" :work="work" :disabled="mutationDisabled || phase.locked"
-                                        @saved="emit('saved', $event)" />
+                                        @saved="emit('saved', $event)">
+                                        <template #visible-actions>
+                                            <div v-if="stages[3]" class="work-assessment-notice" role="group" aria-label="Verständigung">
+                                                <p aria-live="polite"><v-icon icon="mdi-bell-outline" size="18" aria-hidden="true" />
+                                                    <span>{{ resultNotificationLabel }}</span>
+                                                </p>
+                                                <v-btn variant="tonal" min-height="44" prepend-icon="mdi-bell-outline" aria-haspopup="dialog"
+                                                    :disabled="mutationDisabled || phase.locked" @click.stop="openStage(stages[3])">Schüler:innen informieren</v-btn>
+                                            </div>
+                                        </template>
+                                    </WorkGradeVisibility>
                                 </component>
                             </template>
                         </div>
                     </article>
                 </div>
-                <details v-if="!openingStatusPending && (!phaseLockReason('assessment') || hasResultLogs || savedResultDispatch)"
-                    class="work-phase__details" aria-label="Verständigung">
-                    <summary>Verständigung und Versandbelege</summary>
-                    <WorkDispatchStatus v-if="savedResultDispatch" :work="work" aggregate hide-portal :purposes="['results']" />
-                    <div class="work-phase__actions">
-                        <div v-if="!phaseLockReason('assessment')" class="workflow-command">
-                            <WorkGradeVisibility mode="notice" :work="work" :disabled="mutationDisabled" @saved="emit('saved', $event)" />
-                        </div>
-                        <div v-if="!phaseLockReason('assessment') && stages[3] && !stages[3].blocked" class="workflow-command">
-                            <v-btn :disabled="mutationDisabled" variant="text" :prepend-icon="stages[3].icon"
-                                @click.stop="openStage(stages[3])">{{ stages[3].complete ? 'Verständigung ansehen' : stages[3].title }}</v-btn>
-                        </div>
-                        <div class="workflow-command"><WorkDispatchLog :work="work" :purposes="['results']" /></div>
-                    </div>
-                </details>
                 <WorkAssignmentMail v-if="!releaseEnded && !phaseLockReason('provision')" ref="assignmentMail" :work="work" :date="date" :disabled="mutationDisabled" hide-activator
                     @saved="emit('saved', $event)">
                     <template v-if="legacyMail" #secondary-actions="{ close }">
@@ -255,10 +251,10 @@ import { folders, show } from '@/actions/App/Http/Controllers/Admin/Teaching/Wor
 import { formatViennaDateTime } from '@/helpers/date'
 import { assessmentActivityLabel, workAssessmentActivity } from '@/helpers/workAssessmentRun'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
-import { workDispatchRecord, workProvisionEvidence, workStudentDistribution } from '@/helpers/workDispatch'
+import { workProvisionEvidence, workStudentDistribution } from '@/helpers/workDispatch'
 import { workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
 import { confirmedExerciseFolder, workFolderNeedsRetry } from '@/helpers/workOverview'
-import { workWorkflowProgress } from '@/helpers/workProgress'
+import { workResultNotificationLabel, workWorkflowProgress } from '@/helpers/workProgress'
 import { personalWorkAssessment } from '@/helpers/workSubmission'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import WorkAssignmentMail from './WorkAssignmentMail.vue'
@@ -425,9 +421,6 @@ const assessmentStatus = computed(() => {
 })
 const hasTaskLogs = computed(() => (props.work.status?.dispatch_logs ?? []).some(log => log.sha256
     && ['dispatch_import', 'provision_import'].includes(log.origin) && ['tasks', 'provision'].includes(log.purpose)))
-const hasResultLogs = computed(() => (props.work.status?.dispatch_logs ?? []).some(log => log.sha256
-    && ['dispatch_import', 'provision_import'].includes(log.origin) && (log.purpose || 'results') === 'results'))
-const savedResultDispatch = computed(() => Boolean(workDispatchRecord(props.work, null, 'results', true)))
 const releaseEnded = computed(() => Boolean(props.work.status?.student_distribution?.ended_at))
 const provisionChannel = computed(() => props.work.status?.provision_method?.channel)
 const submissionChannel = computed(() => props.work.status?.submission_method?.channel)
@@ -435,6 +428,7 @@ const workflowProgress = computed(() => workWorkflowProgress(props.work, props.d
     props.assessment?.emailDispatch || checked.value?.data?.exercise?.email_dispatch || {}, props.course?.students_info || [],
     props.assessment || checked.value?.data?.exercise))
 const hasAssessedResults = computed(() => workflowProgress.value.assessed > 0)
+const resultNotificationLabel = computed(() => workResultNotificationLabel(workflowProgress.value.scoped))
 const directExerciseFolder = computed(() => {
     const state = binding.value
     const folder = state?.folder
@@ -832,6 +826,11 @@ function assessmentActionLabel(stage) {
 .work-phase__details { color: var(--flow-muted); font-size: .8125rem; }
 .work-phase__details summary { display: list-item; align-content: center; min-block-size: 44px; cursor: pointer; }
 .work-phase__details--results { border-block-start: 1px solid var(--flow-divider); margin-block-start: .25rem; padding-block-start: .625rem; }
+.work-assessment-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.work-assessment-notice p { display: flex; align-items: center; gap: 6px; min-inline-size: 0; font-size: .875rem; }
+.work-assessment-notice p > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.work-assessment-notice :deep(.v-btn) { margin-inline-start: auto; min-inline-size: 0; max-inline-size: 100%; height: auto; }
+.work-assessment-notice :deep(.v-btn__content) { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
 .work-phase__folder-name:focus-visible, .work-phase__details summary:focus-visible,
 .work-phase__heading-action :deep(.v-btn:focus-visible), .workflow-command :deep(.v-btn:focus-visible) {
     outline: 2px solid var(--flow-accent);

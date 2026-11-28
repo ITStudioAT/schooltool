@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createTestingPinia } from '@pinia/testing'
+import { h } from 'vue'
 import WorkWorkflowOverview from '@/pages/admin/teaching/overview/components/WorkWorkflowOverview.vue'
 import { forgetAssessmentRun, observeAssessmentRun } from '@/helpers/workAssessmentRun'
 import { clearWorkDropboxStates, workDropboxStates } from '@/helpers/workDropbox'
@@ -10,10 +11,10 @@ const work = { id: 65, teaching_course_id: 2, title: 'Fiktive Arbeit', groups: [
 const course = { id: 2 }
 const connection = { connected: true, folder: null, module_link: { folder: { id: 'id:module', path: '/Module/Fiktiv' } }, link_version: 'a'.repeat(64) }
 
-function render(currentWork = work, active = true, onSaved = (_work: typeof work) => {}) {
+function render(currentWork = work, active = true, onSaved = (_work: typeof work) => {}, slots = {}) {
     const openRelease = vi.fn()
     const openMail = vi.fn()
-    const wrapper = mount(WorkWorkflowOverview, { props: { work: currentWork, course, date, active, onSaved }, global: {
+    const wrapper = mount(WorkWorkflowOverview, { props: { work: currentWork, course, date, active, onSaved }, slots, global: {
         plugins: [createTestingPinia({ createSpy: vi.fn, initialState: { AdminAdminStore: { config: { user: { id: 7 } } } } })],
         stubs: {
             'v-btn': { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
@@ -24,7 +25,7 @@ function render(currentWork = work, active = true, onSaved = (_work: typeof work
             WorkAssignmentMail: { name: 'WorkAssignmentMail', props: { work: Object, hideActivator: Boolean }, setup(props, { expose }) {
                 expose({ open: () => openMail(props.work?.status?.provision_method) })
             }, template: '<span />' },
-            'v-radio-group': true, 'v-radio': true,
+            'v-radio-group': true, 'v-radio': true, 'v-textarea': true,
         },
     } })
     const action = (label: string) => wrapper.findAll('button').find(button => button.attributes('aria-label') === label || button.text() === label)
@@ -340,14 +341,10 @@ it('keeps an older paused release reachable and identifies a local mail receipt'
         const collected = { ...old, status: { ...old.status, submission_collection_completed: true } }
         await wrapper.setProps({ work: collected })
         const visibleRow = wrapper.get('[aria-label="Sichtbarkeit der Bewertungen"]')
-        const resultsRow = wrapper.get('[aria-label="Verständigung"]')
         expect(visibleRow.text()).toContain('Bewertungen sind nur für die Lehrkraft sichtbar')
         expect(visibleRow.text()).toContain('Bewertungen freigeben')
         expect(visibleRow.text()).not.toContain('Im Kurs verständigen')
-        expect(resultsRow.attributes('open')).toBeUndefined()
-        expect(resultsRow.text()).toContain('Keine Mitteilung im Kurs')
-        expect(resultsRow.text()).not.toContain('Mailpit')
-        expect(resultsRow.findComponent({ name: 'WorkAssignmentMail' }).exists()).toBe(false)
+        expect(wrapper.find('[aria-label="Verständigung"]').exists()).toBe(false)
         expect(action('Bewertung eintragen')).toBeUndefined()
         await action('Bewertung verwalten')!.trigger('click')
         const assessmentDialog = wrapper.get('[role="dialog"]')
@@ -356,9 +353,66 @@ it('keeps an older paused release reachable and identifies a local mail receipt'
         await action('Beurteilungen importieren')!.trigger('click')
         expect(wrapper.emitted('import')).toEqual([[collected, false, { date, automatic: true }]])
         await wrapper.setProps({ work: { ...collected, status: { ...collected.status, grade_visibility: { visible: true, student_notice: { student_ids: [12] } } } } })
-        expect(resultsRow.text()).toContain('Mitteilung im Kurs für 1 Person')
+        expect(wrapper.get('[aria-label="Verständigung"]').text()).toContain('Mitteilung im Schülerbereich für 1 Person veröffentlicht')
         await wrapper.setProps({ active: false })
         expect(wrapper.findComponent({ name: 'WorkQueueProgress' }).exists()).toBe(false)
+    } finally { wrapper.unmount() }
+})
+
+it('opens notification preparation without sending and reflects only saved notice evidence while grades are visible', async () => {
+    const post = vi.fn()
+    const put = vi.fn()
+    vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: connection }), post, put })
+    const privateWork = { ...work, status: {
+        grade_visibility: { visible: false }, submission_collection_completed: true, evaluation_completed: true,
+        publication_completed: true, notification_completed: true,
+        assessment_json_imports: [{ student_id: 12, exercise_id: 'exercise', participant_id: 'user:12', record_checksum: 'b'.repeat(64),
+            record: { participant_id: 'user:12', record_checksum: 'b'.repeat(64), submission_state: 'received',
+                evaluation_state: 'complete', evaluation_completed_at: `${date}T10:00:00Z` },
+        }],
+    } }
+    const { wrapper } = render(privateWork, false, undefined, { 'secondary-actions': () => h('button', 'Kontext kopieren') })
+    const notice = () => wrapper.find('[role="group"][aria-label="Verständigung"]')
+    const visible = { ...privateWork, status: { ...privateWork.status, grade_visibility: { visible: true } } }
+    try {
+        expect(notice().exists()).toBe(false)
+        await wrapper.setProps({ work: visible })
+        expect(notice().text()).toContain('Schüler:innen sind noch nicht verständigt')
+        expect(notice().findAll('button').map(button => button.text())).toEqual(['Schüler:innen informieren'])
+        expect(wrapper.text()).not.toContain('Verständigung und Versandbelege')
+        await notice().get('button').trigger('click')
+        const dialog = wrapper.get('[role="dialog"]')
+        expect(dialog.text()).toContain('Schüler:innen informieren')
+        expect(dialog.text()).not.toMatch(/Alles erledigt|ABGESCHLOSSEN/i)
+        const footer = dialog.get('[aria-label="Dialogaktionen"]')
+        expect(footer.text()).toContain('Kontext kopieren')
+        expect(footer.text()).toContain('Benachrichtigung vorbereiten')
+        expect(post).not.toHaveBeenCalled()
+        expect(put).not.toHaveBeenCalled()
+
+        const log = { origin: 'dispatch_import', purpose: 'results', mode: 'prepared', sha256: 'c'.repeat(64), name: 'Fiktiv.txt' }
+        const attempt = { origin: 'dispatch_import', purpose: 'results', student_id: 12, mode: 'prepared',
+            prepared_at: `${date}T11:00:00Z`, log_sha256: log.sha256 }
+        const prepared = { ...visible.status, dispatch_logs: [log], dispatch_attempts: [attempt] }
+        await wrapper.setProps({ work: { ...visible, status: prepared } })
+        expect(notice().text()).toContain('E-Mail-Benachrichtigung vorbereitet')
+        expect(dialog.get('[href]').attributes('href')).toContain(`/dispatch/${log.sha256}`)
+
+        const portal = { ...visible.status, grade_visibility: { visible: true, student_notice: { student_ids: [12] } } }
+        await wrapper.setProps({ work: { ...visible, status: portal } })
+        expect(notice().text()).toContain('Mitteilung im Schülerbereich für 1 Person veröffentlicht')
+        expect(notice().text()).not.toContain('E-Mail-Versand')
+
+        const sent = { ...visible.status, dispatch_logs: [{ ...log, mode: 'live' }],
+            dispatch_notifications: [{ ...attempt, mode: 'live', sent_at: `${date}T11:00:00Z` }] }
+        await wrapper.setProps({ work: { ...visible, status: sent } })
+        expect(notice().text()).toContain('E-Mail-Versand für 1 Person bestätigt')
+        expect(notice().text()).not.toContain('Mitteilung im Schülerbereich')
+        await wrapper.setProps({ work: privateWork })
+        expect(notice().exists()).toBe(false)
+        expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+        expect(post).not.toHaveBeenCalled()
+        expect(put).not.toHaveBeenCalled()
     } finally { wrapper.unmount() }
 })
 

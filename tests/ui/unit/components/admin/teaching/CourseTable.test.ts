@@ -2148,7 +2148,7 @@ describe('CourseTable evaluation PDF links', () => {
             expect(evaluationPdf.element.closest('.work-phase__heading-row')).toBe(assessmentHeading)
             expect(evaluationPdf.text()).toBe('')
             expect(evaluationPdf.attributes('href')).toBe(`/api/admin/teaching/course_works/65/evaluations/${overall.sha256}?inline=1`)
-            expect(workflowRow('Verständigung').get('[href]').attributes('href')).toContain(`/dispatch/${dispatchLog.sha256}`)
+            expect(actions.text()).not.toContain('Verständigung und Versandbelege')
             expect(form.findAll('[href]').some(link => link.attributes('href').includes(foreign.sha256))).toBe(false)
 
             vm.closeWorkDialog()

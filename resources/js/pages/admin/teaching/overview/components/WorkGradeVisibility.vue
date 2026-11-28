@@ -25,6 +25,7 @@
             </div>
             <p v-if="!visible" class="text-caption mt-1">Zuerst die Bewertungen freigeben.</p>
         </section>
+        <slot v-if="visible" name="visible-actions" />
         <p v-if="feedback && mode !== 'visibility'" role="status" class="text-caption text-success">{{ feedback }}</p>
         <v-dialog :model-value="!!selected" max-width="440" :persistent="busy" @update:model-value="value => { if (!value && !busy) selected = '' }">
             <v-card v-if="selected">
@@ -46,6 +47,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { notice, update } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkGradeVisibilityController'
+import { workGradesVisible } from '@/helpers/workOverview'
 
 const props = defineProps({
     work: { type: Object, required: true },
@@ -54,7 +56,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['saved'])
 const state = computed(() => props.work.status?.grade_visibility)
-const visible = computed(() => !Object.hasOwn(props.work.status ?? {}, 'grade_visibility') || state.value?.visible === true)
+const visible = computed(() => workGradesVisible(props.work))
 const noticeSize = computed(() => state.value?.student_notice?.student_ids?.length || 0)
 const selected = ref('')
 const busy = ref(false)
