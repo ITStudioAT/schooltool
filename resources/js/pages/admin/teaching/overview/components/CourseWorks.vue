@@ -67,7 +67,7 @@
                                     {{ formatDateShort(work.finish_until_date) }}<template v-if="work.finish_until_time"> · {{ work.finish_until_time }}</template>
                                 </div>
                                 <div v-if="!completed && assessmentActivity(work)" class="text-caption text-info">{{ assessmentLabel(work) }}</div>
-                                <div v-if="assessed || workflowLabel" class="text-caption font-weight-bold d-flex flex-wrap ga-2">
+                                <div v-else-if="assessed || workflowLabel" class="text-caption font-weight-bold d-flex flex-wrap ga-2">
                                     <span v-if="assessed" class="text-success">Bewertet</span>
                                     <span v-if="workflowLabel" :class="positive ? 'text-success' : 'text-orange-darken-2'">{{ workflowLabel }}</span>
                                 </div>
@@ -111,7 +111,7 @@
                                     {{ work.description }}
                                 </div>
                                 <div v-if="!completed && assessmentActivity(work)" class="text-caption text-info">{{ assessmentLabel(work) }}</div>
-                                <div v-if="assessed || workflowLabel" class="text-caption font-weight-bold d-flex flex-wrap ga-2">
+                                <div v-else-if="assessed || workflowLabel" class="text-caption font-weight-bold d-flex flex-wrap ga-2">
                                     <span v-if="assessed" class="text-success">Bewertet</span>
                                     <span v-if="workflowLabel" :class="positive ? 'text-success' : 'text-orange-darken-2'">{{ workflowLabel }}</span>
                                 </div>

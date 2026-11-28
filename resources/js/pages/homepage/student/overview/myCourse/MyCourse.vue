@@ -232,7 +232,7 @@
                                                 :style="{ backgroundImage: part.gradient, clipPath: `inset(0 ${100 - part.fill}% 0 0)` }" />
                                             <span v-for="boundary in part.boundaries" :key="boundary" class="student-points-grade-boundary"
                                                 :style="{ left: `${boundary}%` }" aria-hidden="true" />
-                                            <strong class="student-points-progress-percent" aria-hidden="true">{{ formatEntryValue(part.percent) }} %</strong>
+                                            <strong class="student-points-progress-percent" aria-hidden="true">{{ part.percentLabel }} %</strong>
                                         </div>
                                         <div v-if="part.adjustmentRange" class="student-points-adjustment-track" aria-hidden="true">
                                             <span class="student-points-adjustment" :class="`student-points-adjustment--${part.adjustmentRange.direction}`"
@@ -522,6 +522,8 @@ import StudentCourseTasks from './StudentCourseTasks.vue'
 import StudentCourseNotifications from './StudentCourseNotifications.vue'
 import '../../../../../../css/student.css'
 
+const pointsProgressPercentFormat = new Intl.NumberFormat('de-AT', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+
 export default {
     components: {
         StudentCourseTasks,
@@ -600,7 +602,8 @@ export default {
                     && part.grade_boundaries.length === 4
                     && part.grade_boundaries.every((value, index, values) => Number.isFinite(value) && value >= 0 && value <= 100
                         && (index === 0 || value > values[index - 1])) ? part.grade_boundaries : []
-                return { ...part, percent, fill: percent === null ? 0 : Math.max(0, Math.min(100, percent)),
+                return { ...part, percent, percentLabel: percent === null ? null : pointsProgressPercentFormat.format(percent),
+                    fill: percent === null ? 0 : Math.max(0, Math.min(100, percent)),
                     gradient: percentageProgressGradient, boundaries, adjustmentRange }
             })
         },
@@ -1039,7 +1042,7 @@ export default {
 
     methods: {
         progressValueText(part) {
-            const value = `${this.formatEntryValue(part.sum)} von ${this.formatEntryValue(part.maximum)} Punkten, ${this.formatEntryValue(part.percent)} Prozent`
+            const value = `${this.formatEntryValue(part.sum)} von ${this.formatEntryValue(part.maximum)} Punkten, ${part.percentLabel} Prozent`
             if (!part.adjustmentRange) return value
             const adjustment = part.adjustment
             return `${value}; vorher ${this.formatEntryValue(adjustment.original)} Punkte, ${adjustment.source}: ${adjustment.change > 0 ? '+' : ''}${this.formatEntryValue(adjustment.change)} Punkte`

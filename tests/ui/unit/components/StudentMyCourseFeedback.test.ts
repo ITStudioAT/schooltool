@@ -201,7 +201,7 @@ describe('student combined performance and behaviour page', () => {
         expect(wrapper.text().includes('Besonderer Einsatz')).toBe(visible !== false)
         expect(wrapper.find('.student-points-progress').exists()).toBe(false)
         await openFeedback(wrapper)
-        expect(wrapper.get('.student-points-progress').text()).toContain('50 %')
+        expect(wrapper.get('.student-points-progress').text()).toContain('50,0 %')
     })
 
     it.each([1, 2])('uses the assigned area semester count %s despite an older two-semester schema', async (count) => {
@@ -246,7 +246,7 @@ describe('student combined performance and behaviour page', () => {
                 adjustment: { source: 'Mitarbeit', original: 19, change: 1, requested_change: 5 } }] } })
         expect(wrapper.get('.student-points-progress').text()).toContain('Erreicht: 20 Punkte')
         expect(wrapper.get('.student-points-progress').text()).toContain('Vorher: 19 Punkte · Mitarbeit: +1 Punkte (berechnet +5, begrenzt)')
-        expect(wrapper.get('.student-points-progress-percent').text()).toBe('100 %')
+        expect(wrapper.get('.student-points-progress-percent').text()).toBe('100,0 %')
     })
 
     it.each([
@@ -294,7 +294,7 @@ describe('student combined performance and behaviour page', () => {
     it('uses the admin gradient with points and percentage without direct grade assignments', async () => {
         const wrapper = await mountFeedback({ url: '/student/course/18?panel=entries', courseOverrides: { show_points_progress: true },
             pointsProgress: { course_id: 18, parts: [{ id: 7, name: 'Basis', semester: 1, status: 'complete', sum: 20, maximum: 40 }] } })
-        expect(wrapper.get('.student-points-progress-percent').text()).toBe('50 %')
+        expect(wrapper.get('.student-points-progress-percent').text()).toBe('50,0 %')
         expect(wrapper.get('.student-points-progress-fill').attributes('style')).toContain(percentageProgressGradient)
         expect(wrapper.get('.student-points-progress-values').text()).toContain('Erreicht: 20 Punkte · Maximal möglich: 40 Punkte')
         expect(wrapper.find('.student-points-grade-scale').exists()).toBe(false)
@@ -302,6 +302,20 @@ describe('student combined performance and behaviour page', () => {
         expect(wrapper.get('.student-points-progress').text()).not.toMatch(/Sehr gut|Nicht genügend|Befriedigend|Notengrenzen/)
         expect(wrapper.find('.student-points-progress [title]').exists()).toBe(false)
         expect(wrapper.find('.calculated-grades-section').exists()).toBe(false)
+    })
+
+    it('displays one decimal for every percentage while keeping the original fill and points', async () => {
+        const wrapper = await mountFeedback({ url: '/student/course/18?panel=entries', courseOverrides: { show_points_progress: true },
+            pointsProgress: { course_id: 18, parts: [
+                { id: 7, name: 'Grundlagen', semester: 1, status: 'complete', sum: 29.55, maximum: 45 },
+                { id: 8, name: 'Praxis', semester: 1, status: 'complete', sum: 0, maximum: 25 },
+                { id: 9, name: 'Vertiefung', semester: 1, status: 'complete', sum: 25, maximum: 50 },
+            ] } })
+        expect(wrapper.findAll('.student-points-progress-percent').map(value => value.text())).toEqual(['65,7 %', '0,0 %', '50,0 %'])
+        const bar = wrapper.get('.student-points-progress v-progress-linear')
+        expect(Number(bar.attributes('model-value'))).toBeCloseTo(29.55 / 45 * 100, 10)
+        expect(bar.attributes('aria-valuetext')).toBe('29,55 von 45 Punkten, 65,7 Prozent')
+        expect(wrapper.get('.student-points-progress-values').text()).toBe('Erreicht: 29,55 Punkte · Maximal möglich: 45 Punkte')
     })
 
     it('shows independent points bases with their own sums and maxima instead of combining them', async () => {
@@ -327,7 +341,7 @@ describe('student combined performance and behaviour page', () => {
         const ticks = wrapper.findAll('.student-points-grade-boundary')
         expect(ticks.map((tick) => tick.attributes('style'))).toEqual(['left: 20%;', 'left: 45%;', 'left: 75%;', 'left: 95%;'])
         expect(ticks.every((tick) => tick.text() === '' && !tick.attributes('title'))).toBe(true)
-        expect(wrapper.get('.student-points-progress-percent').text()).toBe('50 %')
+        expect(wrapper.get('.student-points-progress-percent').text()).toBe('50,0 %')
         expect(wrapper.find('.student-points-grade-scale').exists()).toBe(false)
         expect(wrapper.get('.student-points-progress').text()).not.toMatch(/Sehr gut|Nicht genügend|Befriedigend|Notengrenzen/)
     })

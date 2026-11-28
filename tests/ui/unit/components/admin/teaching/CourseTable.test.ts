@@ -132,6 +132,26 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount(); clearWorkDropboxStates(); vi.unstubAllGlobals() }
     })
 
+    it('shows the single pending provision action in the dated summary for a stored mail draft', async () => {
+        clearWorkDropboxStates()
+        const get = vi.fn().mockResolvedValue({ data: { connected: true, module_link: { folder: { id: 'id:module' } },
+            exercise: { status: 'unknown' } } })
+        vi.stubGlobal('axios', { get })
+        const { wrapper, works, first, date } = mountCompletionTable()
+        try {
+            useAdminStore().config = { user: { id: 7 } } as never
+            works.courseWorks = [{ ...first, status: { provision_method: { channel: 'email' },
+                assignment_mail: { batches: { [date.date]: { state: 'draft', transport: 'postmark' } } },
+            } }] as never
+            await flushPromises()
+            const summary = wrapper.get('.course-table-work-summary')
+            const indicators = summary.findAll('.course-table-work-summary-next-action')
+            expect(indicators.map(status => status.text())).toEqual(['Bereitstellungsweg'])
+            expect(indicators[0].classes()).toContain('text-orange-darken-2')
+            expect(get.mock.calls.some(([, options]) => options?.params?.include_exercise)).toBe(false)
+        } finally { wrapper.unmount(); clearWorkDropboxStates(); vi.unstubAllGlobals() }
+    })
+
     it('places the games row between works and curriculum in the course table', async () => {
         const { wrapper, courses, date } = mountCompletionTable()
         try {
@@ -839,7 +859,8 @@ describe('CourseTable manual work completion', () => {
             expect(copy().closest('[data-primary="true"]')).toBeNull()
             expect(resultActions().tagName).toBe('SECTION')
             expect(resultActions().querySelector('summary')).toBeNull()
-            expect(summary().get('[aria-label="Status: Bewertet"]').text()).toBe('Bewertet')
+            expect(summary().get('[aria-label="Nächste Aktion: Ergebnisse übernehmen"]').text()).toBe('Ergebnisse übernehmen')
+            expect(summary().find('[aria-label="Status: Bewertet"]').exists()).toBe(false)
             expect(summary().find('[aria-label="Nächste Aktion: Bewerten"]').exists()).toBe(false)
 
             courseRefresh.resolve(courses.selected_course)
@@ -849,7 +870,7 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             expect(card().classList.contains('work-phase--complete')).toBe(true)
             expect(copy().closest('[data-primary="true"]')).toBeNull()
-            expect(summary().get('[aria-label="Status: Bewertet"]').text()).toBe('Bewertet')
+            expect(summary().get('[aria-label="Nächste Aktion: Ergebnisse übernehmen"]').text()).toBe('Ergebnisse übernehmen')
             const releaseDue = { ...complete, status: { ...complete.status,
                 publication_completed: true, grade_visibility: { visible: false } } }
             works.courseWorks = [releaseDue] as never
@@ -861,7 +882,8 @@ describe('CourseTable manual work completion', () => {
             works.courseWorks = [{ ...releaseDue, status: { ...releaseDue.status, grade_visibility: { visible: true } } }] as never
             await flushPromises()
             expect(summary().find('[aria-label="Nächste Aktion: Ergebnisse freigeben"]').exists()).toBe(false)
-            expect(summary().get('[aria-label="Status: Bewertet"]').text()).toBe('Bewertet')
+            expect(summary().get('[aria-label="Nächste Aktion: Schüler:innen informieren"]').text()).toBe('Schüler:innen informieren')
+            expect(summary().find('[aria-label="Status: Bewertet"]').exists()).toBe(false)
         } finally {
             wrapper.unmount()
             clearWorkDropboxStates()

@@ -1,7 +1,8 @@
 <template>
     <div v-if="work.id" class="result-actions">
         <section v-if="mode !== 'notice'" class="grade-visibility">
-            <p class="result-status" aria-live="polite"><v-icon :icon="visible ? 'mdi-eye-outline' : 'mdi-eye-off-outline'" size="18" aria-hidden="true" />
+            <p class="result-status" :class="{ 'text-success font-weight-bold': visible }" aria-live="polite">
+                <v-icon :icon="visible ? 'mdi-eye-outline' : 'mdi-eye-off-outline'" size="18" aria-hidden="true" />
                 <span>{{ visible ? 'Bewertungen sind im Schülerbereich sichtbar' : 'Bewertungen sind nur für die Lehrkraft sichtbar' }}</span>
             </p>
             <v-btn variant="tonal" :color="visible ? undefined : 'primary'" :disabled="disabled || busy"

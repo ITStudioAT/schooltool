@@ -535,7 +535,6 @@ const portalSubmissionCount = computed(() => {
         && (!scoped.groups?.length && !props.work.groups?.length || ids.has(String(file.student_id))))
         .map(file => file.student_id).filter(Boolean)).size
 })
-const mailBatch = computed(() => props.work.status?.assignment_mail?.batches?.[props.date || 'all'])
 const submissionStatus = computed(() => {
     const method = props.work.status?.submission_method
     if (method?.channel === 'portal') return 'Abgabe im Schülerbereich'
@@ -561,7 +560,7 @@ const nextAction = computed(() => {
     const releasePaused = distribution?.published_at && distribution.withdrawn_at
     const prepared = props.exerciseReady || props.work.local_task_copy
     if (!releaseEnded.value && !releasePrepared && !releasePaused && !workStudentDistribution(props.work)
-        && !mailBatch.value && !prepared) {
+        && !prepared) {
         if (!binding.value) return { phase: 'preparation' }
         if (!linked.value) return { phase: 'preparation', action: 'link' }
         if (props.assessment?.status === 'missing') {

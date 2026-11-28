@@ -281,6 +281,8 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
             : { phase: 'submission', label: 'Abgeben', action: !channel ? 'submission' : null }
     } else if (status.email_preparation_completed === true) {
         next = { phase: 'provision', label: 'E-Mails versenden', action: 'provision' }
+    } else if (!manual && status.assignment_mail?.batches?.[scopedDate || 'all']?.state) {
+        next = { phase: 'provision', label: 'Bereitstellen', compactLabel: 'Bereitstellungsweg', action: 'provision' }
     }
     if (reopenedCount) {
         stages[0] = { ...collection, complete: false, color: 'warning', state: 'partial', label: 'Abgabestatus: Upload wieder geöffnet' }

@@ -73,5 +73,5 @@ export function workPreparationLabel(checked) {
 }
 
 export function showWorkAssessedStatus({ gradingComplete, completed, next }) {
-    return gradingComplete && !completed && next?.action !== 'visibility'
+    return gradingComplete && !completed && !next
 }

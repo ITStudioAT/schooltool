@@ -281,7 +281,7 @@
                                                 {{ work.work.title || work.label }}
                                             </span>
                                             </template>
-                                            <span v-if="work.assessed" class="course-table-work-summary-assessed text-success" aria-label="Status: Bewertet">Bewertet</span>
+                                            <span v-if="work.assessed && !work.assessmentStatus" class="course-table-work-summary-assessed text-success" aria-label="Status: Bewertet">Bewertet</span>
                                             <span v-if="work.assessmentStatus" class="course-table-work-summary-next-action text-info"
                                                 :aria-label="work.assessmentLabel">
                                                 <span>{{ work.assessmentStatus }}</span>

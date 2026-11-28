@@ -27,6 +27,32 @@ vi.mock('@/pages/admin/teaching/overview/components/WorkAssignmentMail.vue', () 
 describe('New work overview and assessment mode', () => {
     afterEach(() => { clearWorkDropboxStates(); vi.unstubAllGlobals() })
 
+    it('shows the pending provision step before opening an existing mail preparation with an unknown folder status', async () => {
+        const date = '2026-12-04'
+        const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Fiktive Arbeit', date_for_all_groups: date,
+            groups: [{ date, student_ids: [12] }], status: { provision_method: { channel: 'email' },
+                submission_method: { channel: 'email' },
+                assignment_mail: { batches: { [date]: { state: 'draft', transport: 'postmark' } } },
+            },
+        }
+        const get = vi.fn().mockResolvedValue({ data: { connected: true, module_link: { folder: { id: 'id:module' } },
+            exercise: { status: 'unknown' } } })
+        vi.stubGlobal('axios', { get })
+        const wrapper = mountOverview(work, null, true)
+        try {
+            await flushPromises()
+            const row = wrapper.get('.work-row')
+            const statusBeforeOpening = row.findAll('.text-orange-darken-2').map(status => status.text())
+            await row.trigger('click')
+            await flushPromises()
+            const provision = wrapper.get('[aria-label="Bereitstellung"]')
+            const button = provision.findAll('button').find(item => item.text() === 'Bereitstellungsweg vorbereiten')
+            expect(button?.element.disabled).toBe(false)
+            expect(button?.element.closest('[data-primary="true"]')).toBeTruthy()
+            expect(statusBeforeOpening).toEqual(['Bereitstellungsweg'])
+        } finally { wrapper.unmount() }
+    })
+
     it('shows email preparation after creation and refreshes the card to dispatch ready', async () => {
         const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Neue Arbeit', groups: [], status: {} }
         const status = { connected: true, module_link: { folder: { id: 'id:module' } },
@@ -45,7 +71,7 @@ describe('New work overview and assessment mode', () => {
         } finally { wrapper.unmount() }
     })
 
-    it('updates the work list to Bewertet as soon as the saved import returns', async () => {
+    it('updates the work list to the single next action as soon as the saved import returns', async () => {
         const date = '2026-11-20'
         const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Fiktive Arbeit', date_for_all_groups: date,
             groups: [{ student_ids: [12, 13] }], status: { submission_collection_completed: true } }
@@ -66,12 +92,12 @@ describe('New work overview and assessment mode', () => {
             vi.mocked(wrapper.vm.courseStore.loadCourseDetails).mockReturnValueOnce(courseRefresh.promise)
             const importing = wrapper.vm.evaluationImported(saved)
             await wrapper.vm.$nextTick()
-            expect(wrapper.vm.workListRows[0]).toMatchObject({ assessed: true, workflowLabel: 'Ergebnisse übernehmen' })
+            expect(wrapper.vm.workListRows[0]).toMatchObject({ assessed: false, workflowLabel: 'Ergebnisse übernehmen' })
             courseRefresh.resolve({ id: 2 })
             await importing
             wrapper.vm.abortEdit()
             await wrapper.vm.$nextTick()
-            expect(row().findAll('.text-success').map(item => item.text())).toContain('Bewertet')
+            expect(row().text()).not.toContain('Bewertet')
             expect(row().get('.text-orange-darken-2').text()).toBe('Ergebnisse übernehmen')
 
             const releaseDue = { ...saved, status: { ...saved.status,
@@ -84,7 +110,8 @@ describe('New work overview and assessment mode', () => {
             wrapper.vm.courseWorkStore.courseWorks = [{ ...releaseDue, status: { ...releaseDue.status, grade_visibility: { visible: true } } }]
             await wrapper.vm.$nextTick()
             expect(row().text()).not.toContain('Ergebnisse freigeben')
-            expect(row().findAll('.text-success').map(item => item.text())).toContain('Bewertet')
+            expect(row().findAll('.text-orange-darken-2').map(item => item.text())).toEqual(['Schüler:innen informieren'])
+            expect(row().text()).not.toContain('Bewertet')
         } finally { wrapper.unmount() }
     })
 
