@@ -1057,6 +1057,42 @@ describe('index', function () {
             ->and($studentPayload['login_at'])->toBe('24.03.2026  08:15');
     });
 
+    test('refreshes only last login dates for the authorized course using actual account links', function (): void {
+        $course = TeachingCourse::factory()->create([
+            'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->teacher->id, 'classes' => ['1A'], 'teaching_show_student_last_login' => true,
+        ]);
+        $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id];
+        $account = User::factory()->create([...$attributes, 'login_at' => '2026-07-06 10:15:00']);
+        $direct = $course->teachingCourseStudents()->create(['user_id' => $account->id]);
+        $linked = User::factory()->create([...$attributes, 'login_at' => '2026-07-06 10:25:00']);
+        $import = Import116::factory()->importedBy($this->teacher)->create([...$attributes, 'user_id' => $linked->id]);
+        $importOnly = $course->teachingCourseStudents()->create(['import116_id' => $import->id]);
+        $foreign = User::factory()->create(['school_id' => School::factory()->create()->id, 'login_at' => '2026-07-06 10:35:00']);
+        $invalid = $course->teachingCourseStudents()->create(['user_id' => $foreign->id]);
+        $url = "/api/admin/teaching/courses/{$course->id}";
+
+        $this->actingAs($this->teacher, 'sanctum');
+        $initial = $this->getJson($url)->assertOk()->json('data.students');
+        expect(collect($initial)->firstWhere('course_student_id', $direct->id)['login_at'])->toBe('06.07.2026  10:15')
+            ->and(collect($initial)->firstWhere('course_student_id', $importOnly->id)['login_at'])->toBe('06.07.2026  10:25')
+            ->and(collect($initial)->firstWhere('course_student_id', $invalid->id)['login_at'])->toBeNull();
+
+        $account->forceFill(['login_at' => '2026-07-07 00:05:00'])->save();
+        $response = $this->getJson($url.'/student-login-dates')->assertOk()
+            ->assertJsonPath('data.course_id', $course->id)->assertJsonCount(3, 'data.logins');
+        expect($response->headers->get('Cache-Control'))->toContain('no-store', 'private');
+        $logins = collect($response->json('data.logins'))->keyBy('course_student_id');
+        expect($logins[$direct->id])->toBe(['course_student_id' => $direct->id, 'login_at' => '07.07.2026  00:05'])
+            ->and($logins[$importOnly->id]['login_at'])->toBe('06.07.2026  10:25')
+            ->and($logins[$invalid->id]['login_at'])->toBeNull();
+        $course->update(['teaching_show_student_last_login' => false]);
+        $this->getJson($url.'/student-login-dates')->assertOk()->assertJsonCount(0, 'data.logins');
+
+        $anotherTeacher = User::factory()->create($attributes)->assignRole('teacher');
+        $this->actingAs($anotherTeacher, 'sanctum')->getJson($url.'/student-login-dates')->assertForbidden();
+    });
+
     test('includes birth date and age from the linked import record when enabled for the course', function () {
         $this->actingAs($this->admin, 'sanctum');
 

@@ -264,6 +264,7 @@ test('student import does not reactivate an inactive account with the student ro
 ]);
 
 test('matching import grants the student role and activates an existing account before identity verification', function (bool $isActive, string $loginType): void {
+    $this->travelTo(Carbon::parse('2026-03-29 22:05:00', 'UTC')->setTimezone('Europe/Vienna'));
     Notification::fake();
     $this->student->removeRole('student');
     if ($isActive) {
@@ -330,6 +331,8 @@ test('matching import grants the student role and activates an existing account 
     $this->postJson($endpoint, $validCredentials)
         ->assertOk()->assertJsonPath('status', 'login_ok');
     $this->assertAuthenticatedAs($student, 'web');
+    expect($student->refresh()->login_at)->toBe('2026-03-30 00:05:00')
+        ->and(StudentResource::formatLoginAt($student->login_at))->toBe('30.03.2026  00:05');
 })->with([
     'inactive account and password' => [false, 'login_with_password'],
     'inactive account and code' => [false, 'login_without_password'],
@@ -505,6 +508,7 @@ test('remembered student sign-in records the login once in Vienna time', functio
 })->with([
     'winter time' => ['2026-11-06 08:15:00', '2026-11-06 09:15:00', '06.11.2026  09:15', '203.0.113.42'],
     'summer time' => ['2026-07-06 08:15:00', '2026-07-06 10:15:00', '06.07.2026  10:15', '2001:db8::42'],
+    'Vienna midnight' => ['2026-11-06 23:15:00', '2026-11-07 00:15:00', '07.11.2026  00:15', '203.0.113.43'],
 ]);
 
 test('an invalid remember cookie does not change the student login timestamp', function (): void {

@@ -27,8 +27,13 @@ class StudentResource extends JsonResource
             'schoolclass' => $this->schoolclass,
             'email' => $isPlaceholder ? null : $this->email,
             'email_is_placeholder' => $isPlaceholder,
-            'login_at' => $this->login_at ? Carbon::parse($this->login_at)->format('d.m.Y  H:i') : null,
+            'login_at' => self::formatLoginAt($this->login_at),
             'phone' => $this->phone,
         ];
+    }
+
+    public static function formatLoginAt(?string $loginAt): ?string
+    {
+        return $loginAt ? Carbon::parse($loginAt)->format('d.m.Y  H:i') : null;
     }
 }

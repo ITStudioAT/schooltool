@@ -341,6 +341,7 @@
 import { comparePersonNames } from '@/helpers/personNames'
 import axios from 'axios'
 import { show as showCourseEvaluation } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseEvaluationController'
+import { studentLoginDates } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { parseLocalDate } from '@/helpers/date'
 import { isInTeachingSemester, teachingSemesterCount, teachingCourseMatchesSchoolyear, teachingPerformanceDateScope, teachingStarDateScope } from '@/helpers/teachingSemester'
@@ -408,10 +409,19 @@ export default {
         }
     },
 
-    unmounted() {},
+    mounted() {
+        window.addEventListener('focus', this.refreshStudentLogins)
+    },
+
+    unmounted() {
+        window.removeEventListener('focus', this.refreshStudentLogins)
+        this.studentLoginRequestId++
+    },
 
     data() {
         return {
+            studentLogins: {},
+            studentLoginRequestId: 0,
             adminStore: null,
             import116Store: null,
             courseStore: null,
@@ -449,6 +459,9 @@ export default {
     },
 
     computed: {
+        studentLoginCourseId() {
+            return this.selected_course?.teaching_show_student_last_login ? this.selected_course.id : null
+        },
         calculationsEnabled() {
             return this.settings?.teaching_calculations_enabled !== false
         },
@@ -845,6 +858,13 @@ export default {
     },
 
     watch: {
+        studentLoginCourseId: {
+            immediate: true,
+            handler() {
+                this.studentLogins = {}
+                this.refreshStudentLogins()
+            },
+        },
         'config.selected_schoolyear.id'(value, previous) {
             if (value === previous) return
             this.performanceRequestId++
@@ -1193,9 +1213,21 @@ export default {
             return typeof student?.email === 'string' && student.email.trim() !== '' ? student.email.trim() : ''
         },
         studentLastLoginText(student) {
-            return typeof student?.login_at === 'string' && student.login_at.trim() !== ''
-                ? student.login_at.trim()
-                : ''
+            return this.studentLogins?.[student?.course_student_id] || ''
+        },
+        async refreshStudentLogins() {
+            const requestId = ++this.studentLoginRequestId
+            const courseId = this.studentLoginCourseId
+            if (!courseId) return
+
+            try {
+                const { data: { data } } = await axios.get(studentLoginDates.url(courseId))
+                if (requestId !== this.studentLoginRequestId || courseId !== this.studentLoginCourseId
+                    || String(data?.course_id) !== String(courseId) || !Array.isArray(data.logins)) return
+                this.studentLogins = Object.fromEntries(data.logins.map(row => [row.course_student_id, row.login_at]))
+            } catch {
+                if (requestId === this.studentLoginRequestId) this.studentLogins = {}
+            }
         },
         studentBirthDetails(student) {
             const birthDate = this.formatDate(student?.birth_date)

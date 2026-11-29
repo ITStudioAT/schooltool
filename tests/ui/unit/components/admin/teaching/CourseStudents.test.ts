@@ -612,8 +612,31 @@ describe('CourseStudents sorting', () => {
 
         expect(methods.studentEmailText.call({}, { email: 'student@example.test' })).toBe('student@example.test')
         expect(methods.studentEmailText.call({}, { email: '   ' })).toBe('')
-        expect(methods.studentLastLoginText.call({}, { login_at: '24.03.2026  08:15' })).toBe('24.03.2026  08:15')
-        expect(methods.studentLastLoginText.call({}, { login_at: null })).toBe('')
+        expect(methods.studentLastLoginText.call({ studentLogins: { 29: '24.03.2026  08:15' } }, { id: 42, course_student_id: 29 })).toBe('24.03.2026  08:15')
+        expect(methods.studentLastLoginText.call({}, { id: 42, course_student_id: 29, login_at: '23.03.2026  08:15' })).toBe('')
+    })
+
+    it('fetches fresh login dates when the student list reopens and drops responses from another course', async () => {
+        const component = CourseStudents as any
+        const get = vi.mocked(axios.get)
+        const data = (course_id: number, login_at: string) => ({ data: { data: { course_id, logins: [{ course_student_id: 29, login_at }] } } })
+        let finishOld: (value: ReturnType<typeof data>) => void = () => {}
+        get.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+            .mockResolvedValueOnce(data(18, '07.11.2026  00:15'))
+        const state = {
+            studentLoginCourseId: 17, studentLoginRequestId: 0, studentLogins: { 29: '06.11.2026  13:10' },
+            refreshStudentLogins: component.methods.refreshStudentLogins,
+        }
+        expect(component.watch.studentLoginCourseId.immediate).toBe(true)
+        component.watch.studentLoginCourseId.handler.call(state)
+        expect(state.studentLogins).toEqual({})
+        state.studentLoginCourseId = 18
+        await state.refreshStudentLogins()
+        finishOld(data(17, '06.11.2026  13:45'))
+        await Promise.resolve()
+        expect(get).toHaveBeenLastCalledWith(expect.stringContaining('/courses/18/student-login-dates'))
+        expect(component.methods.studentLastLoginText.call(state, { course_student_id: 29 })).toBe('07.11.2026  00:15')
+        expect(component.computed.studentLoginCourseId.call({ selected_course: { id: 18, teaching_show_student_last_login: false } })).toBeNull()
     })
 
     it('formats birth details and uses the table gender symbols beside the name', () => {

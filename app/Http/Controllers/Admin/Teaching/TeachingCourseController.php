@@ -597,6 +597,26 @@ class TeachingCourseController extends Controller
         return response()->json(new CourseResource($course), 201);
     }
 
+    public function studentLoginDates(TeachingCourse $course, TeachingCourseStudentActivity $activity): JsonResponse
+    {
+        abort_unless($this->userHasRole(['admin', 'teaching_admin', 'teacher']), 403, 'Sie haben keine Berechtigung');
+        Gate::authorize('view', $course);
+
+        $logins = $course->teaching_show_student_last_login
+            ? $course->teachingCourseStudentsWithTrashed()
+                ->with(['user:id,school_id,import116_id,login_at', 'import116:id,school_id,schoolyear_id,user_id',
+                    'import116.user:id,school_id,import116_id,login_at'])
+                ->get(['id', 'user_id', 'import116_id'])
+                ->map(fn (TeachingCourseStudent $student): array => [
+                    'course_student_id' => $student->id,
+                    'login_at' => StudentResource::formatLoginAt($activity->resolve($student, $course)?->login_at),
+                ])->all()
+            : [];
+
+        return response()->json(['data' => ['course_id' => $course->id, 'logins' => $logins]])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     /**
      * Display the specified resource.
      */
@@ -1150,7 +1170,9 @@ class TeachingCourseController extends Controller
             $payload['age'] = $import?->birth_date?->age;
         }
 
-        if (! $showStudentLastLogin) {
+        if ($showStudentLastLogin) {
+            $payload['login_at'] = StudentResource::formatLoginAt($activityUser?->login_at);
+        } else {
             unset($payload['login_at']);
         }
 

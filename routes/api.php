@@ -751,6 +751,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/teaching/courses/{course}/grades_pdf', [TeachingCourseController::class, 'courseGradesPdf']);
         Route::get('/admin/teaching/courses/{course}/overview_pdf', [TeachingCourseController::class, 'courseOverviewPdf']);
         Route::get('/admin/teaching/courses/{course}/students/{course_student}/performances_pdf', [TeachingCourseController::class, 'studentPerformancesPdf']);
+        Route::get('/admin/teaching/courses/{course}/student-login-dates', [TeachingCourseController::class, 'studentLoginDates']);
         Route::delete('/admin/teaching/courses/{course}/curriculum', [TeachingCourseCurriculumController::class, 'destroy'])
             ->middleware(EnsureTeachingCurriculaEnabled::class);
         Route::apiResource('/admin/teaching/courses', TeachingCourseController::class);
