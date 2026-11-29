@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\FinalizeMultipleChoiceTest;
 use App\Jobs\SendTeachingWorkAssignments;
 use App\Models\McCatalog;
 use App\Models\McTest;
@@ -18,6 +19,7 @@ use App\Services\TeachingWorkStudentDistribution;
 use App\Services\TeachingWorkSubmissions;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Queue\Events\JobQueued;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -65,6 +67,97 @@ beforeEach(function () {
     $this->url = '/api/admin/teaching/course_works/'.$this->work->id.'/assignment-mail';
     $this->actingAs($this->teacher, 'sanctum');
 });
+
+function assignmentMailTest(TeachingCourseWork $work, User $teacher, array $students, array $timing): McTest
+{
+    $course = $work->teachingCourse;
+    $catalog = McCatalog::query()->create(['school_id' => $course->school_id, 'owner_id' => $teacher->id,
+        'title' => 'Fiktiver Fragenkatalog', 'questions' => [['id' => 'q1', 'prompt' => 'Frage?', 'type' => 'single', 'options' => [
+            ['id' => 'a', 'text' => 'Antwort A'], ['id' => 'b', 'text' => 'Antwort B']], 'correct_option_ids' => ['a'], 'active' => true, 'reviewed' => true]]]);
+    $test = McTest::query()->create(['school_id' => $course->school_id, 'schoolyear_id' => $course->schoolyear_id,
+        'owner_id' => $teacher->id, 'catalog_id' => $catalog->id, 'title' => 'Fiktiver E-Mail-Test',
+        'question_count' => 1, 'total_points' => 2, 'duration_seconds' => 60, 'lead_seconds' => 10, ...$timing]);
+    $test = app(McTestService::class)->prepare($test, $students, false);
+    $status = $work->status;
+    $status['multiple_choice_tests'] = ['2026-11-20' => ['work_id' => $work->id, 'test_id' => $test->id]];
+    $work->update(['status' => $status]);
+
+    return $test;
+}
+
+test('sends reviewed drafts with explicit MC release or with an already published scheduled test', function (bool $pending): void {
+    $this->travelTo(Carbon::parse('2026-11-19 10:00', 'Europe/Vienna'));
+    $timing = $pending
+        ? ['start_mode' => 'individual', 'closes_at' => $this->work->finalDeadlineInstant()]
+        : ['start_mode' => 'common', 'starts_at' => now()->addDay(), 'ends_at' => now()->addDay()->addMinute()];
+    $test = assignmentMailTest($this->work, $this->teacher, $this->students->pluck('id')->all(), $timing);
+    if (! $pending) {
+        $test = app(McTestService::class)->publish($test, []);
+    }
+    $clock = $test->only(['start_mode', 'starts_at', 'ends_at', 'closes_at']);
+    $attempts = $test->attempts()->orderBy('id')->get()->map->getRawOriginal()->all();
+    $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
+    $this->getJson($this->url)->assertOk()->assertJsonPath('preview.mc_release',
+        $pending ? [['id' => $test->id, 'title' => $test->title]] : [])->assertJsonPath('preview.send_block', null);
+    expect($test->fresh()->status)->toBe($pending ? 'draft' : 'published');
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
+
+    $send = ['batch_id' => $draft['batch']['id'], 'action' => 'send', 'confirmed' => true];
+    if ($pending) {
+        $this->postJson($this->url.'/action', $send)->assertConflict();
+        $this->postJson($this->url.'/action', $send + ['release_mc_test_ids' => [$test->id + 1]])->assertConflict();
+        expect($test->fresh()->status)->toBe('draft');
+        Queue::assertNothingPushed();
+        $send['release_mc_test_ids'] = [$test->id];
+    }
+    $this->postJson($this->url.'/action', $send)->assertOk()
+        ->assertJsonPath('preview.batch.id', $draft['batch']['id'])->assertJsonPath('preview.mc_release', []);
+    $this->postJson($this->url.'/action', $send)->assertOk();
+    expect($test->fresh()->status)->toBe('published')
+        ->and($test->fresh()->only(array_keys($clock)))->toEqual($clock)
+        ->and($test->attempts()->orderBy('id')->get()->map->getRawOriginal()->all())->toBe($attempts);
+    Queue::assertPushed(SendTeachingWorkAssignments::class, 2);
+    Queue::assertPushed(FinalizeMultipleChoiceTest::class, $pending ? 1 : 0);
+    Http::assertNothingSent();
+
+    Http::fake(['*/email' => function ($request) use ($draft, $test) {
+        expect($test->fresh()->status)->toBe('published')
+            ->and($request['TextBody'])->toBe(collect($draft['messages'])->firstWhere('to', $request['To'])['text']);
+
+        return Http::response(['ErrorCode' => 0, 'MessageID' => (string) Str::uuid(),
+            'To' => $request['To'], 'SubmittedAt' => now()->toIso8601String()]);
+    }]);
+    foreach (Queue::pushed(SendTeachingWorkAssignments::class) as $job) {
+        $job->handle(app(TeachingWorkAssignmentMail::class));
+        $job->handle(app(TeachingWorkAssignmentMail::class));
+    }
+    Http::assertSentCount(2);
+    $this->getJson($this->url)->assertOk()->assertJsonPath('preview.batch.state', 'sent');
+})->with(['matching draft' => true, 'published with a future common start' => false]);
+
+test('leaves MC release and mail untouched when assignment, access, authorization or draft scope is invalid', function (string $problem): void {
+    $this->travelTo(Carbon::parse('2026-11-19 10:00', 'Europe/Vienna'));
+    $test = assignmentMailTest($this->work, $this->teacher, $this->students->pluck('id')->all(), [
+        'start_mode' => 'individual', 'closes_at' => $this->work->finalDeadlineInstant(),
+    ]);
+    $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview.batch');
+    $send = ['batch_id' => $draft['id'], 'action' => 'send', 'confirmed' => true, 'release_mc_test_ids' => [$test->id]];
+    $status = $this->work->status;
+    match ($problem) {
+        'disabled links' => McTest::query()->whereKey($test->id)->update(['access_links_disabled_at' => now()]),
+        'missing account link' => $test->attempts()->where('student_id', $this->students[0]->id)->delete(),
+        'wrong test' => $this->work->update(['status' => array_replace($status, ['multiple_choice_tests' => ['2026-11-20' => ['work_id' => $this->work->id, 'test_id' => $test->id + 1]]])]),
+        'expired deadline' => $this->travelTo(Carbon::parse('2026-11-27 10:00', 'Europe/Vienna')),
+        'stale draft' => $this->work->update(['status' => array_replace($status, ['submission_method' => ['channel' => 'portal']])]),
+        'no permission' => $this->actingAs($this->students[0], 'sanctum'),
+    };
+    $before = $this->work->fresh()->status;
+    $this->postJson($this->url.'/action', $send)->assertStatus($problem === 'no permission' ? 403 : 409);
+    expect($test->fresh()->status)->toBe('draft')->and($this->work->fresh()->status)->toBe($before);
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
+})->with(['disabled links', 'missing account link', 'wrong test', 'expired deadline', 'stale draft', 'no permission']);
 
 test('an ended release rejects mail preparation, sending and restoration while keeping its draft readable', function (): void {
     $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview.batch');
@@ -145,6 +238,10 @@ test('requires a separate send, preserves the reviewed messages, checks each rec
 });
 
 test('the database rolls back both recipients and jobs on an interrupted second enqueue', function () {
+    $this->travelTo(Carbon::parse('2026-11-19 10:00', 'Europe/Vienna'));
+    $test = assignmentMailTest($this->work, $this->teacher, $this->students->pluck('id')->all(), [
+        'start_mode' => 'individual', 'closes_at' => $this->work->finalDeadlineInstant(),
+    ]);
     Queue::swap($this->realQueue);
     $mail = app(TeachingWorkAssignmentMail::class);
     $preview = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview.batch');
@@ -154,12 +251,14 @@ test('the database rolls back both recipients and jobs on an interrupted second 
             throw new RuntimeException('synthetic queue interruption');
         }
     });
-    expect(fn () => $mail->queue($this->work->fresh(), $this->teacher, '2026-11-20', $preview['id']))->toThrow(RuntimeException::class, 'synthetic queue interruption');
+    $send = fn () => $mail->queue($this->work->fresh(), $this->teacher, '2026-11-20', $preview['id'], releaseMcTestIds: [$test->id]);
+    expect($send)->toThrow(RuntimeException::class, 'synthetic queue interruption');
     expect(DB::table('jobs')->count())->toBe(0)
-        ->and($mail->preview($this->work->fresh(), '2026-11-20')['batch']['state'])->toBe('draft');
-    $mail->queue($this->work->fresh(), $this->teacher, '2026-11-20', $preview['id']);
-    $mail->queue($this->work->fresh(), $this->teacher, '2026-11-20', $preview['id']);
-    expect(DB::table('jobs')->where('queue', 'teaching-assessments')->count())->toBe(2);
+        ->and($test->fresh()->status)->toBe('draft')
+        ->and($mail->preview($this->work->fresh(), '2026-11-20', $this->teacher)['batch']['state'])->toBe('draft');
+    $send();
+    $send();
+    expect(DB::table('jobs')->where('queue', 'teaching-assessments')->count())->toBe(3);
     Http::assertNothingSent();
 });
 

@@ -3,9 +3,13 @@
 namespace App\Services;
 
 use App\Jobs\CreateTeachingAssessment;
+use App\Jobs\FinalizeMultipleChoiceTest;
 use App\Jobs\SendTeachingWorkAssignments;
+use App\Models\McTest;
 use App\Models\TeachingCourseWork;
 use App\Models\User;
+use App\Services\MultipleChoice\McTestService;
+use App\Services\Teaching\TeachingToolsSchoolScope;
 use App\Support\SchooltoolAssessmentJson;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -14,6 +18,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\Mime\Address;
 use Throwable;
@@ -29,7 +34,7 @@ class TeachingWorkAssignmentMail
         return $date ?: ($work->date_for_all_groups?->format('Y-m-d') ?? ($dates->count() === 1 ? $dates->first() : 'all'));
     }
 
-    public function preview(TeachingCourseWork $work, string $slot): ?array
+    public function preview(TeachingCourseWork $work, string $slot, User $actor): ?array
     {
         $batch = $work->status['assignment_mail']['batches'][$slot] ?? null;
         if (! $batch) {
@@ -42,8 +47,40 @@ class TeachingWorkAssignmentMail
                 'unavailable' => 'Die gespeicherten Nachrichten lassen sich auf diesem System nicht öffnen. Versandbelege bleiben sichtbar. Bitte eine neue Fassung vorbereiten.'];
         }
 
+        $tests = [];
+        $block = null;
+        try {
+            $tests = $this->pendingMcRelease($work, $batch, $slot, $actor);
+        } catch (ValidationException|HttpExceptionInterface $exception) {
+            $block = $exception->getMessage();
+        }
+
         return ['batch' => $batch, 'from' => $draft['from'], 'reply_to' => $draft['reply_to'],
-            'messages' => $draft['messages'], 'attachments' => array_column($draft['files'], 'name')];
+            'messages' => $draft['messages'], 'attachments' => array_column($draft['files'], 'name'), 'send_block' => $block,
+            'mc_release' => array_map(fn (McTest $test): array => ['id' => $test->id, 'title' => $test->title], $tests)];
+    }
+
+    /** @return list<McTest> */
+    private function pendingMcRelease(TeachingCourseWork $work, array $batch, string $slot, User $actor, bool $lock = false): array
+    {
+        $work->assertStudentReleaseOpen();
+        $pending = [];
+        $tests = $this->messages->linkedMcTests($work, $actor, $slot === 'all' ? null : $slot, $lock);
+        $preparedTestIds = array_map('intval', $batch['test_ids'] ?? []);
+        sort($preparedTestIds, SORT_NUMERIC);
+        abort_unless($tests->modelKeys() === $preparedTestIds, 409, 'Die MC-Zuordnung wurde geändert. Bitte eine neue E-Mail-Vorbereitung erstellen.');
+        foreach ($tests as $test) {
+            abort_if($test->access_links_disabled_at !== null, 409, "Die persönlichen Zugangslinks für „{$test->title}“ sind deaktiviert.");
+            abort_unless(in_array($test->status, ['draft', 'published'], true), 409, "Die Freigabe für „{$test->title}“ wurde zurückgenommen.");
+            if ($test->status === 'draft') {
+                app(TeachingToolsSchoolScope::class)->owner($actor, (int) $test->school_id, (int) $test->owner_id);
+                $recipientIds = array_map('intval', array_column($batch['recipients'], 'student_id'));
+                app(TeachingWorkStudentDistribution::class)->assertAssignmentMailMcRelease($work, $test, $recipientIds, $lock);
+                $pending[] = $test;
+            }
+        }
+
+        return $pending;
     }
 
     public function prepare(TeachingCourseWork $work, User $actor, string $slot, string $transport, ?string $previous): void
@@ -77,7 +114,7 @@ class TeachingWorkAssignmentMail
             $encoded = Crypt::encryptString(json_encode($draft, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
             abort_unless($disk->put($directory.'/draft.json', $encoded), 500, 'Die E-Mail-Vorschau konnte nicht gespeichert werden.');
             $artifacts['draft'] = ['file_path' => $directory.'/draft.json', 'storage_disk' => 'local'];
-            $state = ['id' => $id, 'state' => 'draft', 'source_hash' => SchooltoolAssessmentJson::digest($source),
+            $state = ['id' => $id, 'state' => 'draft', 'source_hash' => $this->draftSourceHash($source),
                 'artifacts' => $artifacts,
                 'test_ids' => collect($source['mc'])->flatten(1)->pluck('test_id')->unique()->values()->all(),
                 'draft_hash' => hash('sha256', $encoded), 'transport' => $transport, 'actor_id' => (int) $actor->id,
@@ -129,11 +166,14 @@ class TeachingWorkAssignmentMail
         return $bytes;
     }
 
-    public function queue(TeachingCourseWork $work, User $actor, string $slot, string $id, bool $includePreviouslySent = false): void
+    /** @param list<int> $releaseMcTestIds */
+    public function queue(TeachingCourseWork $work, User $actor, string $slot, string $id, bool $includePreviouslySent = false, array $releaseMcTestIds = []): void
     {
         $batch = $this->batch($work, $slot, $id);
-        $this->assertSource($work, $batch, $slot, $actor);
-        $this->readDraft($work, $batch);
+        $draft = $this->readDraft($work, $batch);
+        foreach ($draft['files'] as $index => $file) {
+            $this->pdfBytes($work, $batch, $index, $file['sha256']);
+        }
         if ($batch['transport'] === 'postmark') {
             abort_unless(filled(config('services.postmark.token')), 422, 'Der Postmark-Versandzugang ist nicht konfiguriert.');
         } else {
@@ -143,28 +183,47 @@ class TeachingWorkAssignmentMail
         abort_unless(config('queue.connections.database.driver') === 'database'
             && (config('queue.connections.database.connection') ?: DB::getDefaultConnection()) === $work->getConnection()->getName(),
             503, 'Die Versandwarteschlange muss dieselbe Datenbank wie die Arbeit verwenden.');
-        $this->change($work->id, $slot, $id, function (array &$batch, TeachingCourseWork $locked) use ($work, $slot, $id, $includePreviouslySent): void {
+        $this->change($work->id, $slot, $id, function (array &$batch, TeachingCourseWork $locked) use ($actor, $slot, $id, $includePreviouslySent, $releaseMcTestIds): void {
             $locked->assertStudentReleaseOpen();
             abort_if($batch['withdrawn_at'], 409, 'Der Versand ist gestoppt.');
+            $tests = $this->pendingMcRelease($locked, $batch, $slot, $actor, lock: true);
+            $pendingIds = array_map(fn (McTest $test): int => (int) $test->id, $tests);
+            abort_if(array_diff($releaseMcTestIds, $batch['test_ids'] ?? []) !== [] || array_diff($pendingIds, $releaseMcTestIds) !== [],
+                409, 'Bitte die Vorschau aktualisieren und die angezeigte Freigabe zusammen mit dem Versand bestätigen.');
+            $this->assertSource($locked, $batch, $slot, $actor, requireReleased: false);
+            if ($tests !== []) {
+                abort_unless(collect($batch['recipients'])->contains(fn (array $row): bool => $this->eligibleToSend($row, $batch['transport'], $includePreviouslySent)),
+                    409, 'Für diese Vorbereitung ist derzeit kein Versand ausgewählt.');
+                foreach ($tests as $test) {
+                    $published = app(McTestService::class)->publish($test, []);
+                    if ($published->start_mode === 'individual' && ($deadline = $published->capDeadline($published->individualClosingDeadline())) !== null) {
+                        FinalizeMultipleChoiceTest::dispatch((int) $published->id)->onConnection('database')
+                            ->onQueue(CreateTeachingAssessment::QUEUE)->delay($deadline)->beforeCommit();
+                    }
+                }
+            }
             foreach ($batch['recipients'] as &$row) {
                 if ($row['state'] === 'already_sent') {
                     $row['state'] = 'accepted';
 
                     continue;
                 }
-                if (! in_array($row['state'], ['draft', 'rejected'], true)) {
-                    continue;
-                }
-                if ($batch['transport'] === 'postmark' && ! empty($row['previously_sent_at']) && ! $includePreviouslySent) {
+                if (! $this->eligibleToSend($row, $batch['transport'], $includePreviouslySent)) {
                     continue;
                 }
                 $row['state'] = 'queued';
                 unset($row['error']);
-                SendTeachingWorkAssignments::dispatch($work->id, $slot, $id, $row['key'])
+                SendTeachingWorkAssignments::dispatch($locked->id, $slot, $id, $row['key'])
                     ->onConnection('database')->onQueue(CreateTeachingAssessment::QUEUE)->beforeCommit();
             }
             unset($row);
         });
+    }
+
+    private function eligibleToSend(array $row, string $transport, bool $includePreviouslySent): bool
+    {
+        return in_array($row['state'], ['draft', 'rejected'], true)
+            && ($transport !== 'postmark' || empty($row['previously_sent_at']) || $includePreviouslySent);
     }
 
     public function sendOne(int $workId, string $slot, string $id, string $key): void
@@ -300,14 +359,28 @@ class TeachingWorkAssignmentMail
         }
     }
 
-    private function assertSource(TeachingCourseWork $work, array $batch, string $slot, User $actor): void
+    private function assertSource(TeachingCourseWork $work, array $batch, string $slot, User $actor, bool $requireReleased = true): void
     {
         $work->assertStudentReleaseOpen();
         $source = $this->messages->source($work, $actor, $slot === 'all' ? null : $slot, $batch['transport']);
-        abort_if(collect($source['mc'])->flatten(1)->contains(fn ($test) => ! $test['available']), 409,
+        abort_if($requireReleased && collect($source['mc'])->flatten(1)->contains(fn ($test) => ! $test['available']), 409,
             'Bitte den zugeordneten Multiple-Choice-Test und seine Zugänge vor dem E-Mail-Versand freigeben.');
-        abort_unless((int) $batch['actor_id'] === (int) $actor->id && hash_equals($batch['source_hash'], SchooltoolAssessmentJson::digest($source)),
+        abort_unless((int) $batch['actor_id'] === (int) $actor->id && (hash_equals($batch['source_hash'], $this->draftSourceHash($source))
+            || hash_equals($batch['source_hash'], SchooltoolAssessmentJson::digest($source))),
             409, 'Empfänger, Angaben oder Abgabeweg wurden geändert. Bitte eine neue E-Mail-Vorbereitung erstellen.');
+    }
+
+    private function draftSourceHash(array $source): string
+    {
+        // Availability guards delivery separately and never changes the reviewed mail.
+        // The false value also matches legacy drafts captured before all test releases.
+        foreach ($source['mc'] as $key => $tests) {
+            foreach ($tests as $index => $test) {
+                $source['mc'][$key][$index]['available'] = false;
+            }
+        }
+
+        return SchooltoolAssessmentJson::digest($source);
     }
 
     private function mark(int $workId, string $slot, string $id, string $key, array $allowed, array $next, ?\Closure $confirm = null): bool

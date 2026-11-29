@@ -526,6 +526,22 @@ class TeachingWorkStudentDistribution
         }
     }
 
+    /** @param list<int> $recipientIds */
+    public function assertAssignmentMailMcRelease(TeachingCourseWork $work, McTest $test, array $recipientIds, bool $lock): void
+    {
+        $this->assertMcNotShared($work, $test);
+        $test->assertConsistentWorkDeadline();
+        $attempts = $test->attempts()->orderBy('id')->when($lock, fn ($query) => $query->lockForUpdate())->get();
+        $this->assertMcReady($test, $attempts);
+        $assigned = $attempts->pluck('student_id')->map(fn ($id): int => (int) $id)->sort()->values()->all();
+        sort($recipientIds, SORT_NUMERIC);
+        abort_unless($assigned === $recipientIds, 409, 'Die persönlichen MC-Zugänge passen nicht genau zu den Empfängern dieser Vorbereitung.');
+        $close = $test->capDeadline($test->start_mode === 'individual' ? $test->individualClosingDeadline() : $test->ends_at);
+        abort_if(($test->start_mode === 'individual' && $close === null)
+            || ($close !== null && (! $close->isFuture() || $test->starts_at?->greaterThanOrEqualTo($close))),
+            409, 'Die Startzeit oder Schlussfrist des MC-Tests muss vor dem Versand geprüft werden.');
+    }
+
     /** @param Collection<int, McAttempt> $attempts */
     private function mcStarted(McTest $test, $attempts): bool
     {

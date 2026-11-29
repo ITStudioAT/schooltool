@@ -6,6 +6,7 @@ use App\Models\DropboxConnection;
 use App\Models\McTest;
 use App\Models\TeachingCourseWork;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Storage;
 
 class TeachingWorkAssignmentMessage
@@ -63,27 +64,18 @@ class TeachingWorkAssignmentMessage
         $prior = collect($work->status['dispatch_notifications'] ?? [])->where('origin', 'dispatch_import')->where('purpose', 'tasks')
             ->whereInStrict('log_sha256', $logs)->filter(fn ($notice) => filled($notice['sent_at'] ?? null) && filled($notice['provider_id'] ?? null))
             ->sortBy('sent_at')->pluck('sent_at', 'student_id')->all();
-        $bindings = $work->status['multiple_choice_tests'] ?? [];
-        $testIds = collect($bindings)->filter(fn ($binding, $slot) => is_array($binding) && ! empty($binding['test_id'])
-            && (int) ($binding['work_id'] ?? $work->id) === (int) $work->id
-            && ($slot === 'all' || ! $date || $slot === $date || str_starts_with((string) $slot, $date.'|') || ($binding['date'] ?? null) === $date))
-            ->pluck('test_id')->unique()->values();
         $baseUrl = rtrim((string) config('app.url'), '/');
         $mc = [];
-        if ($testIds->isNotEmpty()) {
-            $tests = McTest::query()->whereIn('id', $testIds)->where('school_id', $work->teachingCourse->school_id)
-                ->where('schoolyear_id', $work->teachingCourse->schoolyear_id)->where('owner_id', $actor->id)->orderBy('id')
-                ->with(['attempts' => fn ($query) => $query->select('id', 'test_id', 'student_id', 'email')])->get();
-            abort_unless($tests->count() === $testIds->count(), 409, 'Die gespeicherte Testzuordnung passt nicht mehr zu dieser Arbeit.');
-            foreach ($tests as $test) {
-                $attempts = $test->attempts->keyBy('student_id');
-                foreach ($people as $person) {
-                    $attempt = $attempts->get((int) $person['schooltool_person_id']);
-                    abort_unless($attempt && strcasecmp($attempt->email, $person['email']) === 0, 409,
-                        'Für mindestens eine Person fehlt der persönliche MC-Zugang. Bitte die Testzuordnung prüfen.');
-                    $mc[$person['participant_id']][] = ['test_id' => $test->id, 'attempt_id' => $attempt->id, 'title' => $test->title,
-                        'available' => $test->status === 'published' && $test->access_links_disabled_at === null];
-                }
+        $tests = $this->linkedMcTests($work, $actor, $date);
+        $tests->load(['attempts' => fn ($query) => $query->select('id', 'test_id', 'student_id', 'email')]);
+        foreach ($tests as $test) {
+            $attempts = $test->attempts->keyBy('student_id');
+            foreach ($people as $person) {
+                $attempt = $attempts->get((int) $person['schooltool_person_id']);
+                abort_unless($attempt && strcasecmp($attempt->email, $person['email']) === 0, 409,
+                    'Für mindestens eine Person fehlt der persönliche MC-Zugang. Bitte die Testzuordnung prüfen.');
+                $mc[$person['participant_id']][] = ['test_id' => $test->id, 'attempt_id' => $attempt->id, 'title' => $test->title,
+                    'available' => $test->status === 'published' && $test->access_links_disabled_at === null];
             }
         }
         $source = ['work_id' => $work->id, 'course_id' => $work->teaching_course_id, 'title' => $work->title,
@@ -95,6 +87,24 @@ class TeachingWorkAssignmentMessage
             'transport' => $transport, ...$identity];
 
         return $source;
+    }
+
+    /** @return Collection<int, McTest> */
+    public function linkedMcTests(TeachingCourseWork $work, User $actor, ?string $date, bool $lock = false): Collection
+    {
+        $testIds = collect($work->status['multiple_choice_tests'] ?? [])->filter(fn ($binding, $slot) => is_array($binding) && ! empty($binding['test_id'])
+            && (int) ($binding['work_id'] ?? $work->id) === (int) $work->id
+            && ($slot === 'all' || ! $date || $slot === $date || str_starts_with((string) $slot, $date.'|') || ($binding['date'] ?? null) === $date))
+            ->pluck('test_id')->unique()->values();
+        if ($testIds->isEmpty()) {
+            return new Collection;
+        }
+        $tests = McTest::query()->whereIn('id', $testIds)->where('school_id', $work->teachingCourse->school_id)
+            ->where('schoolyear_id', $work->teachingCourse->schoolyear_id)->where('owner_id', $actor->id)->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+        abort_unless($tests->count() === $testIds->count(), 409, 'Die gespeicherte Testzuordnung passt nicht mehr zu dieser Arbeit.');
+
+        return $tests;
     }
 
     public static function deliveryIdentity(User $actor, string $schoolName): array

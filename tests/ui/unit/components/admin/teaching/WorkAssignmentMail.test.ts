@@ -77,6 +77,43 @@ it('requires a separate selection before sending to a previously notified recipi
     } finally { wrapper.unmount() }
 })
 
+it('names the linked draft and confirms release and sending with one action', async () => {
+    const pending = { ...draft, mc_release: [{ id: 71, title: 'Fiktiver MC-Test' }], send_block: null }
+    const post = vi.fn().mockResolvedValue(response({ ...draft, batch: { ...draft.batch, state: 'sending' } }))
+    vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue(response(pending)), post })
+    const wrapper = mount(WorkAssignmentMail, { props: { work, hideActivator: true }, global: { stubs } })
+    try {
+        wrapper.vm.open()
+        await flushPromises()
+        expect(wrapper.text()).toContain('„Fiktiver MC-Test“')
+        expect(wrapper.get('iframe').attributes('srcdoc')).toBe(m.a.html)
+        expect(post).not.toHaveBeenCalled()
+        expect(button(wrapper, 'An Schüler:innen senden')).toBeUndefined()
+        await button(wrapper, 'Test freigeben und senden').trigger('click')
+        await flushPromises()
+        expect(post).toHaveBeenCalledTimes(1)
+        expect(post.mock.calls[0][1]).toEqual({
+            date: '2026-11-20', batch_id: 'draft', action: 'send', confirmed: true, release_mc_test_ids: [71],
+        })
+    } finally { wrapper.unmount() }
+})
+
+it('keeps drafts visible and hides sending while an actual release requirement is unresolved', async () => {
+    const blocked = { ...draft, mc_release: [], send_block: 'Die persönlichen Zugangslinks sind deaktiviert.' }
+    const post = vi.fn()
+    vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue(response(blocked)), post })
+    const wrapper = mount(WorkAssignmentMail, { props: { work, hideActivator: true }, global: { stubs } })
+    try {
+        wrapper.vm.open()
+        await flushPromises()
+        expect(wrapper.text()).toContain(blocked.send_block)
+        expect(wrapper.find('iframe').exists()).toBe(true)
+        expect(button(wrapper, 'An Schüler:innen senden')).toBeUndefined()
+        expect(button(wrapper, 'Test freigeben und senden')).toBeUndefined()
+        expect(post).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+})
+
 it('keeps confirmed historical sends, can withdraw access without sending, and hides a repeat-send action', async () => {
     const completed = { ...draft, batch: { ...draft.batch, state: 'sent', recipients: draft.batch.recipients.map(r => ({ ...r, state: 'accepted' })) } }
     const get = vi.fn().mockResolvedValue(response(completed))

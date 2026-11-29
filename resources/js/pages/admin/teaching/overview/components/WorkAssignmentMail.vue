@@ -38,9 +38,19 @@
                     </template>
                     <v-checkbox v-if="previousCount && !batch.withdrawn_at" v-model="includePreviouslySent" density="compact" hide-details
                         :disabled="busy" :label="`Früheren Aufgabenversand an ${previousCount} Person(en) ausdrücklich wiederholen`" />
+                    <v-alert v-if="!error && preview.send_block && canSend && !batch.withdrawn_at" type="warning" variant="tonal" class="mt-4">
+                        {{ preview.send_block }}
+                    </v-alert>
+                    <p v-else-if="!error && mcRelease.length && canSend && !batch.withdrawn_at" class="text-body-2 mt-4">
+                        Beim Senden {{ mcRelease.length === 1 ? 'wird auch der Multiple-Choice-Test' : 'werden auch die Multiple-Choice-Tests' }}
+                        {{ mcRelease.map(test => '„' + test.title + '“').join(', ') }} freigegeben.
+                    </p>
                     <div class="d-flex ga-2 flex-wrap mt-5">
-                        <v-btn v-if="!preview.unavailable && !batch.withdrawn_at && canSend" color="primary" :disabled="busy" @click="act('send')">
-                            {{ alreadySent ? 'Bestätigten Versand übernehmen' : batch.transport === 'mailpit' ? 'An lokales Testpostfach senden' : 'An Schüler:innen senden' }}
+                        <v-btn v-if="!preview.unavailable && !preview.send_block && !batch.withdrawn_at && canSend" color="primary" min-height="44" :disabled="busy || disabled" @click="act('send')">
+                            {{ sendLabel }}
+                        </v-btn>
+                        <v-btn v-if="(preview.send_block || error) && canSend && !batch.withdrawn_at" min-height="44" variant="tonal" :disabled="busy"
+                            @click="load()">Versandstatus aktualisieren
                         </v-btn>
                         <v-btn v-if="batch.state === 'uncertain'" variant="tonal" :disabled="busy" @click="act('reconcile')">Versandbelege prüfen</v-btn>
                         <v-btn v-if="canDiscard && !batch.withdrawn_at" variant="text" :disabled="busy" @click="act('discard')">Entwürfe verwerfen</v-btn>
@@ -84,8 +94,14 @@ const date = computed(() => props.date || '')
 const slot = computed(() => date.value || selectedDate.value || props.work.date_for_all_groups || dates.value[0] || '')
 const stored = computed(() => props.work.status?.assignment_mail?.batches?.[slot.value || 'all'])
 const batch = computed(() => preview.value?.batch)
+const mcRelease = computed(() => preview.value?.mc_release || [])
 const acceptedCount = computed(() => batch.value?.recipients.filter(row => row.state === 'accepted').length || 0)
 const alreadySent = computed(() => batch.value?.recipients.every(row => row.state === 'already_sent' || row.state === 'accepted'))
+const sendLabel = computed(() => {
+    if (alreadySent.value) return 'Bestätigten Versand übernehmen'
+    if (mcRelease.value.length) return mcRelease.value.length === 1 ? 'Test freigeben und senden' : 'Tests freigeben und senden'
+    return batch.value?.transport === 'mailpit' ? 'An lokales Testpostfach senden' : 'An Schüler:innen senden'
+})
 const previousCount = computed(() => batch.value?.transport === 'postmark'
     ? batch.value.recipients.filter(row => row.previously_sent_at && ['draft', 'rejected'].includes(row.state)).length : 0)
 const recipients = computed(() => (batch.value?.recipients || []).map(row => ({
@@ -165,10 +181,11 @@ function prepare() {
         transport: batch.value?.transport || transport.value, previous: batch.value?.id || null }, { signal, timeout: 120000 }), true)
 }
 function act(action) {
-    if (busy.value || !batch.value) return
+    if (busy.value || !batch.value || (action === 'send' && (preview.value.send_block || props.disabled))) return
     return request(signal => axios.post(mail.act.url(props.work.id), {
         date: slot.value || null, batch_id: batch.value.id, action, confirmed: true,
         ...(action === 'send' && includePreviouslySent.value ? { include_previously_sent: true } : {}),
+        ...(action === 'send' && mcRelease.value.length ? { release_mc_test_ids: mcRelease.value.map(test => test.id) } : {}),
     }, { signal }), true)
 }
 watch(opened, value => { if (!value) stop() })
