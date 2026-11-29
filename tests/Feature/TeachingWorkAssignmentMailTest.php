@@ -12,6 +12,7 @@ use App\Models\TeachingCourseWork;
 use App\Models\User;
 use App\Services\MultipleChoice\McTestService;
 use App\Services\PersonalTeachingBackupService;
+use App\Services\TeachingAssessmentQueue;
 use App\Services\TeachingSimulationMailpit;
 use App\Services\TeachingWorkAiExport;
 use App\Services\TeachingWorkAssignmentMail;
@@ -260,6 +261,48 @@ test('the database rolls back both recipients and jobs on an interrupted second 
     $send();
     expect(DB::table('jobs')->where('queue', 'teaching-assessments')->count())->toBe(3);
     Http::assertNothingSent();
+});
+
+test('relays only new durable assignment mail jobs to Redis and preserves them through an outage', function (): void {
+    config(['queue.default' => 'redis']);
+    Queue::swap($this->realQueue);
+    $database = Queue::connection('database');
+    $queue = 'teaching-assessments';
+    $outbox = 'teaching-assignment-mail';
+    $database->push((new SendTeachingWorkAssignments(99, 'all', 'old-batch', 'other'))->beforeCommit(), queue: $queue);
+    $redis = Mockery::mock(Illuminate\Contracts\Queue\Queue::class);
+    Queue::partialMock()->shouldReceive('connection')->with('database')->andReturn($database);
+    Queue::shouldReceive('connection')->with('redis')->andReturn($redis);
+    $redis->shouldReceive('push')->twice()->withAnyArgs()->andThrow(new RuntimeException('Synthetic Redis outage'));
+
+    $preview = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
+    $params = ['batch_id' => $preview['batch']['id'], 'action' => 'send', 'confirmed' => true];
+    $this->postJson($this->url.'/action', $params)->assertOk();
+    expect($database->size($outbox))->toBe(2)->and($database->size($queue))->toBe(1);
+    Http::assertNothingSent();
+
+    $relayed = [];
+    $redis->shouldReceive('push')->twice()->andReturnUsing(function (SendTeachingWorkAssignments $job, string $data, string $target) use (&$relayed, $queue, $params): string {
+        expect($target)->toBe($queue)->and($job->workId)->toBe($this->work->id)->and($job->batchId)->toBe($params['batch_id']);
+        $relayed[] = $job;
+
+        return (string) Str::uuid();
+    });
+    $relay = app(TeachingAssessmentQueue::class);
+    $relay->publishPending();
+    $relay->publishPending();
+    expect($database->size($outbox))->toBe(0)->and($database->size($queue))->toBe(1)->and($relayed)->toHaveCount(2);
+    $this->postJson($this->url.'/action', $params)->assertOk();
+    Http::fake(['*/email' => fn ($request) => str_starts_with($request['To'], 'links')
+        ? Http::response(['ErrorCode' => 0, 'MessageID' => (string) Str::uuid(), 'To' => $request['To'], 'SubmittedAt' => now()->toIso8601String()])
+        : Http::response(['ErrorCode' => 300], 422)]);
+    foreach ($relayed as $job) {
+        $job->handle(app(TeachingWorkAssignmentMail::class));
+        $job->handle(app(TeachingWorkAssignmentMail::class));
+    }
+    Http::assertSentCount(2);
+    $states = $this->getJson($this->url)->assertOk()->json('preview.batch.recipients');
+    expect(array_count_values(array_column($states, 'state')))->toMatchArray(['accepted' => 1, 'rejected' => 1]);
 });
 
 test('protects recipient-specific MC account links and activates only the accepted recipient of a prepared assessment', function () {

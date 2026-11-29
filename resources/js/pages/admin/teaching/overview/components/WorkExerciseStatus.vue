@@ -108,6 +108,7 @@ import WorkExercisePdf from './WorkExercisePdf.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import WorkCheckProgress from './WorkCheckProgress.vue'
 import WorkPointScale from './WorkPointScale.vue'
+import { workAssessmentPoints } from '@/helpers/workAssessmentPoints'
 import { createWorkCheckStream, useWorkCheckProgress } from './workCheckProgress'
 
 const props = defineProps({ work: Object, course: Object, date: { type: String, default: '' }, state: Object,
@@ -218,7 +219,8 @@ const details = computed(() => {
     const definition = course.value?.teaching_entry_area?.entry_definitions
         ?.find(entry => entry.category === 'Benotung' && entry.short_name === work.type)
     const maximumPoints = definition?.maximum_points
-    const totalPoints = prepared.value ? props.state.preparation.total_points : null
+    const points = prepared.value ? workAssessmentPoints(work, props.date, props.state) : null
+    const totalPoints = points?.total ?? null
     const showPointScale = totalPoints != null && Number.isFinite(Number(totalPoints)) && Number.isFinite(Number(maximumPoints)) && Number(maximumPoints) > 0
     const classes = Array.isArray(course.value?.classes) ? course.value.classes.join(', ') : course.value?.classes
     return [
@@ -231,9 +233,9 @@ const details = computed(() => {
         ...(work.is_group_work && groups.value.length ? [{ label: 'Prüfungsgruppe', value: groups.value
             .map(group => group.name || `Gruppe ${group.index + 1}`).join(', ') }] : []),
         { label: 'Teilnehmer:innen aktuell', value: participants.value === null ? 'Nicht bestätigt' : String(participants.value) },
-        ...(prepared.value ? [
-            { label: 'Prüfungspunkte Aufgabenblatt', value: String(props.state.preparation.components.aufgabenblatt.points) },
-            { label: 'Prüfungspunkte MC', value: props.state.preparation.components.multiple_choice.included ? String(props.state.preparation.components.multiple_choice.points) : 'Nicht einbezogen' },
+        ...(points ? [
+            { label: 'Prüfungspunkte Aufgabenblatt', value: points.noAssignment ? 'Nicht einbezogen' : points.assignmentPoints == null ? 'Nicht bestätigt' : formatPoints(points.assignmentPoints) },
+            { label: 'Prüfungspunkte MC', value: !points.hasMc ? 'Nicht einbezogen' : points.mcPoints == null ? 'Nicht bestätigt' : formatPoints(points.mcPoints) },
             { label: 'Prüfungspunkte gesamt', value: totalPoints == null ? 'Nicht bestätigt' : `${formatPoints(totalPoints)} Punkte`,
                 workPoints: showPointScale ? `${formatPoints(maximumPoints)} Punkte` : null },
         ] : []),

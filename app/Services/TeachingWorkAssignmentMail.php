@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Jobs\CreateTeachingAssessment;
 use App\Jobs\FinalizeMultipleChoiceTest;
 use App\Jobs\SendTeachingWorkAssignments;
 use App\Models\McTest;
@@ -25,7 +24,7 @@ use Throwable;
 
 class TeachingWorkAssignmentMail
 {
-    public function __construct(private TeachingWorkAssignmentMessage $messages, private TeachingSimulationMailpit $mailpit) {}
+    public function __construct(private TeachingWorkAssignmentMessage $messages, private TeachingSimulationMailpit $mailpit, private TeachingAssessmentQueue $jobs) {}
 
     public function slot(TeachingCourseWork $work, ?string $date): string
     {
@@ -197,8 +196,7 @@ class TeachingWorkAssignmentMail
                 foreach ($tests as $test) {
                     $published = app(McTestService::class)->publish($test, []);
                     if ($published->start_mode === 'individual' && ($deadline = $published->capDeadline($published->individualClosingDeadline())) !== null) {
-                        FinalizeMultipleChoiceTest::dispatch((int) $published->id)->onConnection('database')
-                            ->onQueue(CreateTeachingAssessment::QUEUE)->delay($deadline)->beforeCommit();
+                        $this->jobs->enqueueAssignment(new FinalizeMultipleChoiceTest((int) $published->id), $deadline);
                     }
                 }
             }
@@ -213,8 +211,7 @@ class TeachingWorkAssignmentMail
                 }
                 $row['state'] = 'queued';
                 unset($row['error']);
-                SendTeachingWorkAssignments::dispatch($locked->id, $slot, $id, $row['key'])
-                    ->onConnection('database')->onQueue(CreateTeachingAssessment::QUEUE)->beforeCommit();
+                $this->jobs->enqueueAssignment(new SendTeachingWorkAssignments($locked->id, $slot, $id, $row['key']));
             }
             unset($row);
         });

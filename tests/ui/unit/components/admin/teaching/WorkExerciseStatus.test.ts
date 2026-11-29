@@ -237,6 +237,26 @@ it('shows both point scales when known and leaves only the assessment total when
     } finally { wrapper.unmount() }
 })
 
+it.each([
+    ['current test', { [state.date]: { work_id: 65, test_id: 42 } }, '2', '7 Punkte'],
+    ['different date', { '2026-10-21': { work_id: 65, test_id: 42 } }, 'Nicht einbezogen', '5 Punkte'],
+    ['other work', { [state.date]: { work_id: 66, test_id: 42 } }, 'Nicht einbezogen', '5 Punkte'],
+])('uses the applicable current MC binding with older Dropbox points (%s)', async (_case, bindings, mc, total) => {
+    const preparation = { status: 'ready', components: { aufgabenblatt: { included: true, points: 5 },
+        multiple_choice: { included: false, points: null } }, total_points: 5 }
+    const course = { id: 2, teaching_entry_area: { entry_definitions: [{ category: 'Benotung', short_name: 'A5', maximum_points: 5 }] } }
+    const wrapper = render('found', { work: { ...work, type: 'A5', status: { multiple_choice_tests: bindings },
+        multiple_choice_test_details: { 42: { title: 'Fiktiver MC-Test', points: 2 } } }, course,
+        state: { ...state, status: 'found', preparation } })
+    try {
+        await wrapper.get('[role="button"]').trigger('click')
+        expect(info(wrapper)['Prüfungspunkte Aufgabenblatt']).toBe('5')
+        expect(info(wrapper)['Prüfungspunkte MC']).toBe(mc)
+        expect(wrapper.get('[role="dialog"]').get('[role="img"]').findAll('span').map(item => item.text())).toEqual([total, '↓', '5 Punkte'])
+        expect(preparation.total_points).toBe(5)
+    } finally { wrapper.unmount() }
+})
+
 it('does not open a confirmed exercise when its recheck becomes unknown', async () => {
     let wrapper: ReturnType<typeof render>
     const recheck = vi.fn(async () => wrapper.setProps({ state: { ...state, status: 'unknown' } }))
