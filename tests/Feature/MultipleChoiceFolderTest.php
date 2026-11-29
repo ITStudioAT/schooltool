@@ -399,7 +399,7 @@ test('automatic Postmark probes replace stale success and recover from provider 
     Http::assertNotSent(fn ($request): bool => $request->method() !== 'GET');
 })->with(['token', 'malformed', 'timeout']);
 
-test('automatic Dropbox probes clear stale read confirmation on rejected or malformed responses', function (string $failure): void {
+test('automatic Dropbox probes clear stale read confirmation when verification fails', function (string $failure): void {
     $context = mcFolderContext();
     Role::findOrCreate('super_admin', 'web');
     $context['teacher']->assignRole('super_admin');
@@ -418,13 +418,11 @@ test('automatic Dropbox probes clear stale read confirmation on rejected or malf
     expect($success->json('dropbox.read_checked_at'))->not->toBeNull();
 
     $failed = $this->getJson('/api/admin/connections?probe=dropbox')->assertOk()
-        ->assertJsonPath('dropbox.read_checked_at', null)->assertJsonPath('dropbox.write_checked_at', null);
+        ->assertJsonPath('dropbox.read_checked_at', null)->assertJsonPath('dropbox.write_checked_at', null)
+        ->assertJsonPath('dropbox.connected', $failure !== 'revoked');
     expect($failed->json('dropbox.error'))->not->toBeNull();
     expect($listing->isEmpty())->toBeTrue();
     Sleep::assertSleptTimes($failure === 'timeout' ? 2 : 0);
-    if ($failure === 'revoked') {
-        $failed->assertJsonPath('dropbox.connected', false);
-    }
     Http::assertNotSent(fn ($request): bool => ! in_array($request->url(), [
         'https://api.dropboxapi.com/oauth2/token', 'https://api.dropboxapi.com/2/files/list_folder',
     ], true));
