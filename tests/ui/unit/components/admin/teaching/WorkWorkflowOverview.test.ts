@@ -423,6 +423,50 @@ it('opens notification preparation without sending and reflects only saved notic
     } finally { wrapper.unmount() }
 })
 
+it('turns the notification green only after all Postmark messages are confirmed and reopens it on a bounce', async () => {
+    vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: connection }) })
+    const checksum = 'a'.repeat(64)
+    const studentIds = [12, 13]
+    const observed = `${date}T12:00:00Z`
+    const currentWork = { ...work, groups: [{ date, student_ids: studentIds }], status: {
+        grade_visibility: { visible: true }, submission_collection_completed: true, evaluation_completed: true, publication_completed: true,
+        assessment_json_imports: studentIds.map(student_id => ({ student_id, exercise_id: 'ex', participant_id: `user:${student_id}`,
+            record_checksum: checksum, record: { participant_id: `user:${student_id}`, record_checksum: checksum,
+                submission_state: 'received', evaluation_state: 'complete', evaluation_completed_at: `${date}T10:00:00Z` } })),
+        evaluation_pdfs: studentIds.map(student_id => ({ student_id, origin: 'evaluation_import', sha256: 'b'.repeat(64), file_path: `test/${student_id}.pdf` })),
+    } }
+    const { wrapper, action } = render(currentWork, false)
+    const notice = () => wrapper.get('[aria-label="Verständigung"]')
+    async function update(...statuses: string[]) {
+        await wrapper.setProps({ work: { ...currentWork, result_mail_deliveries: studentIds.map((student_id, index) => ({
+            student_id, record_checksum: checksum, origin: 'schooltool_postmark', state: 'accepted', accepted_at: observed,
+            postmark_status: statuses[index], sent_at: ['sent', 'delivered'].includes(statuses[index]) ? observed : null,
+        })) } })
+    }
+    try {
+        await update('queued', 'queued')
+        expect(notice().text()).toContain('E-Mail für 2 Personen von Postmark angenommen')
+        expect(notice().get('p').classes()).not.toContain('text-success')
+        expect(action('Schüler:innen informieren')).toBeDefined()
+        await update('sent', 'queued')
+        expect(notice().text()).toContain('E-Mail für 1 Person von Postmark versandt')
+        expect(notice().text()).toContain('E-Mail für 1 Person von Postmark angenommen')
+        expect(action('Schüler:innen informieren')).toBeDefined()
+        await update('sent', 'delivered')
+        expect(notice().text()).toContain('E-Mail für 2 Personen von Postmark versandt')
+        expect(notice().get('p').classes()).toEqual(expect.arrayContaining(['text-success', 'font-weight-bold']))
+        expect(action('Schüler:innen informieren')).toBeUndefined()
+        expect(action('Versandstatus prüfen')).toBeDefined()
+        await update('deferred', 'delivered')
+        expect(notice().text()).toMatch(/verzögert/i)
+        expect(notice().get('p').classes()).not.toContain('text-success')
+        await update('bounced', 'delivered')
+        expect(notice().text()).toMatch(/unzustellbar/i)
+        expect(notice().get('p').classes()).toContain('text-error')
+        expect(action('Schüler:innen informieren')).toBeDefined()
+    } finally { wrapper.unmount() }
+})
+
 it('keeps all phases open and highlights one real action as the saved work progresses', async () => {
     vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { ...connection, exercise: { status: 'unknown' } } }) })
     workDropboxStates.set('7:2:65', connection)

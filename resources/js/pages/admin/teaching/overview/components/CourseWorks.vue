@@ -956,7 +956,10 @@ export default {
         this.courseWorkStore.clearWorks()
     },
     mounted() {
-        this.deadlineClockInterval = setInterval(() => { this.deadlineNow = Date.now() }, 15000)
+        this.deadlineClockInterval = setInterval(() => {
+            this.deadlineNow = Date.now()
+            this.courseWorkStore.refreshResultMailEvidence(this.selected_course?.id, this.deadlineNow)
+        }, 15000)
     },
 
     data() {

@@ -120,6 +120,33 @@ it('restores the saved draft and distinguishes an unresolved response from accep
     } finally { wrapper.unmount() }
 })
 
+it('reads current Postmark results across drafts and refreshes the selected date without resending', async () => {
+    const accepted = [{ student_id: 1, state: 'accepted', postmark_status: 'queued' },
+        { student_id: 3, state: 'accepted', postmark_status: 'sent' }]
+    const pending = { ...data, preview_hash: null, student_ids: [], messages: [], rows: rows.map(row => ({ ...row, eligible: false })),
+        postmark_deliveries: accepted }
+    const completed = { ...pending, postmark_deliveries: [{ ...accepted[0], postmark_status: 'delivered' }, accepted[1]] }
+    const bounced = { ...pending, postmark_deliveries: [{ ...accepted[0], postmark_status: 'bounced' }, accepted[1]] }
+    const get = vi.fn().mockResolvedValueOnce(response(pending)).mockResolvedValueOnce(response(completed)).mockResolvedValueOnce(response(bounced))
+    const post = vi.fn().mockResolvedValue({ data: {} })
+    vi.stubGlobal('axios', { get, post })
+    const wrapper = mountDialog()
+    try {
+        await flushPromises()
+        expect(wrapper.get('[role="status"]').text()).toContain('1 von 2 Nachrichten von Postmark angenommen')
+        expect(wrapper.get('[role="status"]').text()).toContain('1 von 2 Nachrichten von Postmark versandt')
+        expect(post).not.toHaveBeenCalled()
+        await button(wrapper, 'Versandstatus prüfen')!.trigger('click'); await flushPromises()
+        expect(post).toHaveBeenCalledWith(expect.stringContaining('/result-notifications/delivery-status'), { date: '2026-11-20' })
+        expect(wrapper.get('[role="status"]').text()).toBe('2 von 2 Nachrichten von Postmark versandt.')
+        expect(wrapper.text()).toContain('Vom Empfängerserver angenommen')
+        await button(wrapper, 'Versandstatus prüfen')!.trigger('click'); await flushPromises()
+        expect(wrapper.get('[role="status"]').text()).toContain('1 von 2 Nachrichten unzustellbar.')
+        expect(button(wrapper, 'Benachrichtigung versenden')).toBeUndefined()
+        expect(post.mock.calls.every(([url]) => url.endsWith('/delivery-status'))).toBe(true)
+    } finally { wrapper.unmount() }
+})
+
 it('refreshes permission state after a refused confirmation', async () => {
     const blocked = { ...data, preview_hash: null, student_ids: [], messages: [], rows: rows.map(row => ({ ...row, eligible: false })) }
     const get = vi.fn().mockResolvedValueOnce(response(data)).mockResolvedValueOnce(response(blocked))

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\TeachingCourseWork;
 use App\Models\User;
 use App\Services\TeachingWorkResultMail;
+use App\Services\TeachingWorkResultPostmark;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -62,6 +63,28 @@ class WorkResultNotificationController extends Controller
         $mail->reconcile($course_work, $actor, $input['date'] ?? null, $input['draft_id']);
 
         return $this->draftResponse($course_work, $actor, $mail, $input['date'] ?? null, $request->boolean('review') ? [] : null);
+    }
+
+    public function deliveryStatus(TeachingCourseWork $course_work, TeachingWorkResultMail $mail): JsonResponse
+    {
+        $rows = $mail->deliveryEvidence($course_work, $this->actor($course_work));
+
+        return $this->deliveryStatusResponse($course_work, $rows);
+    }
+
+    public function refreshPostmark(Request $request, TeachingCourseWork $course_work, TeachingWorkResultMail $mail, TeachingWorkResultPostmark $status): JsonResponse
+    {
+        $date = $request->validate(['date' => ['nullable', 'date_format:Y-m-d']])['date'] ?? null;
+        $rows = $mail->deliveryEvidence($course_work, $this->actor($course_work));
+        $status->queueForWork($course_work, $date);
+
+        return $this->deliveryStatusResponse($course_work, $rows);
+    }
+
+    private function deliveryStatusResponse(TeachingCourseWork $work, array $rows): JsonResponse
+    {
+        return response()->json(['data' => ['work_id' => $work->id, 'course_id' => $work->teaching_course_id, 'result_mail_deliveries' => $rows]])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     private function messageRules(string $selection = 'required'): array

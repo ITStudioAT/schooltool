@@ -217,12 +217,16 @@
                                         @saved="emit('saved', $event)">
                                         <template #visible-actions>
                                             <div v-if="stages[3]" class="work-assessment-notice" role="group" aria-label="Verständigung">
-                                                <p aria-live="polite"><v-icon icon="mdi-bell-outline" size="18" aria-hidden="true" />
+                                                <p aria-live="polite" :class="stages[3].confirmed ? 'text-success font-weight-bold' : stages[3].postmarkFailed ? 'text-error' : stages[3].postmarkPending ? 'text-warning' : ''"><v-icon icon="mdi-bell-outline" size="18" aria-hidden="true" />
                                                     <span>{{ resultNotificationLabel }}</span>
                                                 </p>
-                                                <v-btn variant="tonal" min-height="44" prepend-icon="mdi-bell-outline" aria-haspopup="dialog"
+                                                <v-btn v-if="!stages[3].confirmed" variant="tonal" min-height="44" prepend-icon="mdi-bell-outline" aria-haspopup="dialog"
                                                     :disabled="mutationDisabled || phase.locked" @click.stop="openStage(stages[3])">Schüler:innen informieren</v-btn>
+                                                <v-btn v-if="stages[3].confirmed && hasPostmarkEvidence" icon="mdi-refresh" variant="text" size="small"
+                                                    aria-label="Versandstatus prüfen" title="Versandstatus prüfen" :loading="checkingPostmark" :disabled="checkingPostmark"
+                                                    @click.stop="refreshPostmarkEvidence" />
                                             </div>
+                                            <p v-if="postmarkCheckError" class="text-error text-caption" role="alert">{{ postmarkCheckError }}</p>
                                         </template>
                                     </WorkGradeVisibility>
                                 </component>
@@ -248,13 +252,14 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { folders, show } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkDropboxController'
+import { deliveryStatus, refreshPostmark } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkResultNotificationController'
 import { formatViennaDateTime } from '@/helpers/date'
 import { assessmentActivityLabel, workAssessmentActivity } from '@/helpers/workAssessmentRun'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { workProvisionEvidence, workStudentDistribution } from '@/helpers/workDispatch'
 import { workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
 import { confirmedExerciseFolder, workFolderNeedsRetry } from '@/helpers/workOverview'
-import { workResultNotificationLabel, workWorkflowProgress } from '@/helpers/workProgress'
+import { currentResultMailDeliveries, workResultNotificationLabel, workWorkflowProgress } from '@/helpers/workProgress'
 import { personalWorkAssessment } from '@/helpers/workSubmission'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import WorkAssignmentMail from './WorkAssignmentMail.vue'
@@ -429,6 +434,50 @@ const workflowProgress = computed(() => workWorkflowProgress(props.work, props.d
     props.assessment || checked.value?.data?.exercise))
 const hasAssessedResults = computed(() => workflowProgress.value.assessed > 0)
 const resultNotificationLabel = computed(() => workResultNotificationLabel(workflowProgress.value.scoped))
+const hasPostmarkEvidence = computed(() => currentResultMailDeliveries(workflowProgress.value.scoped).some(row => row.origin === 'schooltool_postmark'))
+const checkingPostmark = ref(false)
+const postmarkCheckError = ref('')
+let postmarkCheckVersion = 0
+
+async function refreshPostmarkEvidence() {
+    if (checkingPostmark.value) return
+    const workId = props.work.id
+    const courseId = props.work.teaching_course_id
+    const version = ++postmarkCheckVersion
+    const before = JSON.stringify(props.work.result_mail_deliveries)
+    postmarkCheckError.value = ''
+    checkingPostmark.value = true
+    try {
+        let response = await axios.post(refreshPostmark.url(workId), props.date ? { date: props.date } : {})
+        for (const delay of [0, 1500, 3000, 5000]) {
+            if (delay) {
+                await new Promise(resolve => setTimeout(resolve, delay))
+                if (version !== postmarkCheckVersion) return
+                response = await axios.get(deliveryStatus.url(workId))
+            }
+            if (version !== postmarkCheckVersion) return
+            const data = response.data?.data
+            if (String(data?.work_id) !== String(workId) || String(data?.course_id) !== String(courseId) || !Array.isArray(data.result_mail_deliveries)) {
+                throw new Error('Versandstatus gehört nicht zu dieser Arbeit.')
+            }
+            if (JSON.stringify(data.result_mail_deliveries) !== before) {
+                emit('saved', { ...props.work, result_mail_deliveries: data.result_mail_deliveries })
+                return
+            }
+        }
+    } catch {
+        if (version === postmarkCheckVersion) postmarkCheckError.value = 'Der Versandstatus konnte nicht geprüft werden.'
+    } finally {
+        if (version === postmarkCheckVersion) checkingPostmark.value = false
+    }
+}
+
+watch([() => props.work.id, () => props.date, () => props.active], () => {
+    postmarkCheckVersion++
+    checkingPostmark.value = false
+    postmarkCheckError.value = ''
+})
+onBeforeUnmount(() => { postmarkCheckVersion++ })
 const directExerciseFolder = computed(() => {
     const state = binding.value
     const folder = state?.folder

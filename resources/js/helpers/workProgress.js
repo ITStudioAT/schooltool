@@ -13,10 +13,22 @@ export const workManualCompletionFields = {
     evaluation: 'evaluation_completed', publication: 'publication_completed', notification: 'notification_completed',
 }
 
-function currentResultMailDeliveries(work) {
-    return (work?.result_mail_deliveries || []).filter(row => ['schooltool_postmark', 'schooltool_mailpit'].includes(row.origin)
+export function currentResultMailDeliveries(work) {
+    const assigned = new Set((work?.groups || []).flatMap(group => group.student_ids || []).map(String))
+    return (work?.result_mail_deliveries || []).filter(row => assigned.has(String(row.student_id))
+        && ['schooltool_postmark', 'schooltool_mailpit'].includes(row.origin)
         && row.record_checksum && row.record_checksum === personalWorkAssessment(work, row.student_id)?.record_checksum
-        && Number.isFinite(Date.parse(row.sent_at)))
+        && (row.origin === 'schooltool_postmark' || Number.isFinite(Date.parse(row.sent_at))))
+}
+
+export function resultMailSent(row) {
+    return Number.isFinite(Date.parse(row.sent_at)) && (row.origin === 'schooltool_mailpit' || ['sent', 'delivered'].includes(row.postmark_status))
+}
+
+export function resultMailShouldPoll(work, now = Date.now()) {
+    return work?.status?.grade_visibility?.visible !== false && currentResultMailDeliveries(work).some(row =>
+        row.origin === 'schooltool_postmark' && row.postmark_status !== 'bounced' && !['blocked', 'rejected', 'uncertain'].includes(row.state)
+        && now - Date.parse(row.accepted_at || row.updated_at) < 15 * 60 * 1000)
 }
 
 export function workResultNotificationLabel(work) {
@@ -28,19 +40,34 @@ export function workResultNotificationLabel(work) {
         const completedAt = Date.parse(personalWorkAssessment(work, id)?.evaluation_completed_at)
         return !Number.isFinite(completedAt) || Date.parse(date) >= completedAt
     }
+    const direct = currentResultMailDeliveries(work)
+    const postmark = direct.filter(row => row.origin === 'schooltool_postmark')
     const sent = new Set(workDispatchNotifications(work, 'results')
-        .filter(record => isForCurrentResult(record, record.sent_at)).map(record => String(record.student_id)))
+        .filter(record => isForCurrentResult(record, record.sent_at) && !postmark.some(row => String(row.student_id) === String(record.student_id)))
+        .map(record => String(record.student_id)))
     const prepared = workDispatchPlanningRecords(work, 'results')
         .some(record => isForCurrentResult(record, record.prepared_at || record.planned_at))
-    const direct = currentResultMailDeliveries(work).filter(row => studentIds.has(String(row.student_id)))
-    const accepted = direct.filter(row => row.origin === 'schooltool_postmark')
+    const transmitted = postmark.filter(resultMailSent).length
+    const deferred = postmark.filter(row => row.postmark_status === 'deferred').length
+    const bounced = postmark.filter(row => row.postmark_status === 'bounced').length
+    const accepted = postmark.filter(row => (row.state === 'accepted' || !row.state)
+        && !resultMailSent(row) && !['deferred', 'bounced'].includes(row.postmark_status)).length
+    const running = postmark.filter(row => ['queued', 'sending'].includes(row.state)).length
+    const unresolved = postmark.filter(row => row.state === 'uncertain').length
+    const failed = postmark.filter(row => ['rejected', 'blocked'].includes(row.state)).length
     const mailpit = direct.filter(row => row.origin === 'schooltool_mailpit')
 
     if (portalIds.size || sent.size || direct.length) {
         const people = count => `${count} ${count === 1 ? 'Person' : 'Personen'}`
         return [portalIds.size ? `Mitteilung im Schülerbereich für ${people(portalIds.size)} veröffentlicht` : '',
             sent.size ? `E-Mail-Versand für ${people(sent.size)} bestätigt` : '',
-            accepted.length ? `E-Mail für ${people(accepted.length)} von Postmark angenommen` : '',
+            transmitted ? `E-Mail für ${people(transmitted)} von Postmark versandt` : '',
+            accepted ? `E-Mail für ${people(accepted)} von Postmark angenommen` : '',
+            deferred ? `Zustellung für ${people(deferred)} verzögert` : '',
+            bounced ? `E-Mail für ${people(bounced)} unzustellbar` : '',
+            running ? `Versand für ${people(running)} läuft` : '',
+            unresolved ? `Versandstatus für ${people(unresolved)} ungeklärt` : '',
+            failed ? `Versand für ${people(failed)} fehlgeschlagen` : '',
             mailpit.length ? `Lokale E-Mail für ${people(mailpit.length)} in Mailpit bestätigt` : ''].filter(Boolean).join(' · ')
     }
     return prepared ? 'E-Mail-Benachrichtigung vorbereitet' : 'Schüler:innen sind noch nicht verständigt'
@@ -111,21 +138,25 @@ export function workProgressStages(work, now = Date.now(), assessmentStudentIds)
         && String(pdf.student_id) === id && /^[a-f0-9]{64}$/.test(pdf.sha256 || '') && pdf.file_path
         && (!personalWorkAssessment(work, id)?.pdf?.sha256 || personalWorkAssessment(work, id).pdf.sha256 === pdf.sha256))).length
     const notifications = workDispatchNotifications(work, 'results')
-    const direct = currentResultMailDeliveries(work)
-    const notificationRows = [...(simulatedNotifications?.rows || notifications), ...direct]
+    const direct = currentResultMailDeliveries(work).filter(row => publicationIds.includes(String(row.student_id)))
+    const confirmedDirect = direct.filter(resultMailSent)
+    const postmarkPending = direct.some(row => row.origin === 'schooltool_postmark' && !resultMailSent(row))
+    const postmarkFailed = direct.some(row => row.origin === 'schooltool_postmark' && (row.postmark_status === 'bounced' || ['rejected', 'blocked'].includes(row.state)))
+    const postmarkIds = new Set(direct.filter(row => row.origin === 'schooltool_postmark').map(row => String(row.student_id)))
+    const notificationRows = [...(simulatedNotifications?.rows || notifications).filter(row => !postmarkIds.has(String(row.student_id))), ...confirmedDirect]
     const informed = publicationIds.filter(id => notificationRows.some(row => String(row.student_id) === id)).length
     const publicationComplete = evaluationComplete && (gradingRunComplete ? published === readyIds.length : total > 0 && published === total)
     const earlier = assessmentIds.filter(id => {
         const latest = notifications.find(row => String(row.student_id) === id)
-        return latest && !direct.some(row => String(row.student_id) === id)
+        return latest && !confirmedDirect.some(row => String(row.student_id) === id)
             && Date.parse(latest.sent_at) < Date.parse(personalWorkAssessment(work, id)?.evaluation_completed_at)
     }).length
-    const notificationComplete = publicationComplete && (gradingRunComplete ? informed === readyIds.length : total > 0 && informed === total)
-        && earlier === 0 && (!simulatedNotifications || publicationIds.every(id => direct.some(row => String(row.student_id) === id))
+    const notificationComplete = publicationComplete && !postmarkPending && (gradingRunComplete ? informed === readyIds.length : total > 0 && informed === total)
+        && earlier === 0 && (!simulatedNotifications || publicationIds.every(id => confirmedDirect.some(row => String(row.student_id) === id))
             || (simulatedNotifications.teacher_count > 0
             && (simulatedNotifications.completed_at === undefined || Number.isFinite(Date.parse(simulatedNotifications.completed_at)))))
     const notificationCompletedAt = notificationComplete
-        ? [simulatedNotifications?.completed_at, ...[...notifications, ...direct].filter(row => publicationIds.includes(String(row.student_id))).map(row => row.sent_at)]
+        ? [simulatedNotifications?.completed_at, ...[...notifications, ...confirmedDirect].filter(row => publicationIds.includes(String(row.student_id))).map(row => row.sent_at)]
             .filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null
         : null
     return [
@@ -149,21 +180,21 @@ export function workProgressStages(work, now = Date.now(), assessmentStudentIds)
         { key: 'notification', title: 'Schüler:innen informieren', icon: 'mdi-bell-outline', count: informed,
             simulation: Boolean(simulatedNotifications || simulation),
             targetCount: gradingRunComplete ? readyIds.length : total,
-            complete: notificationComplete, completedAt: notificationCompletedAt, review: earlier > 0,
+            complete: notificationComplete, confirmed: notificationComplete, postmarkPending, postmarkFailed, completedAt: notificationCompletedAt, review: earlier > 0,
             detail: simulatedNotifications ? `Simulation: ${informed} persönliche Ergebnisbenachrichtigungen in Mailpit bestätigt. ${simulatedNotifications.teacher_count} separate Lehrernachricht(en). Offene oder nicht übernommene Bewertungen bleiben ausständig.`
                 : `Bestätigte persönliche Ergebnisnachrichten mit zugehörigem Versandprotokoll. Tests und Entwürfe zählen nicht als Verständigung.${earlier ? ` Bei ${earlier} Personen liegt die Nachricht vor dem gespeicherten Bewertungsabschluss. Der damalige Versand ist belegt; eine Verständigung über einen später geänderten Bewertungsstand ist damit nicht bestätigt.` : ''}` },
     ].map(stage => {
         const completionField = workManualCompletionFields[stage.key]
         const manuallyCompleted = work?.status?.[completionField] === true
-        return { ...stage, completionField, manuallyCompleted, complete: stage.complete || manuallyCompleted }
+        return { ...stage, completionField, manuallyCompleted, complete: stage.complete || (manuallyCompleted && !stage.postmarkPending) }
     }).map((stage, index, all) => {
         const blocked = all.slice(0, index).find(previous => !previous.complete
             && !(stage.key === 'evaluation' && previous.key === 'collection' && verifiedRun))
         return { ...stage, blocked: Boolean(blocked), blockedBy: blocked?.title || '',
         total: stage.key === 'collection' ? ids.length : stage.targetCount ?? total,
         state: stage.complete ? 'complete' : stage.count > 0 ? 'partial' : 'open',
-        color: stage.review ? 'warning' : stage.complete ? 'success' : stage.count > 0 ? 'warning' : 'error',
-        label: `${stage.title}: ${stage.manuallyCompleted ? 'manuell erledigt' : stage.complete ? 'abgeschlossen' : stage.count > 0 ? 'teilweise erledigt' : 'noch offen'}${stage.simulation ? ' · Simulation' : ''}` }
+        color: stage.postmarkFailed ? 'error' : stage.review || stage.postmarkPending ? 'warning' : stage.complete ? 'success' : stage.count > 0 ? 'warning' : 'error',
+        label: `${stage.title}: ${stage.manuallyCompleted && !stage.postmarkPending ? 'manuell erledigt' : stage.complete ? 'abgeschlossen' : stage.count > 0 ? 'teilweise erledigt' : 'noch offen'}${stage.simulation ? ' · Simulation' : ''}` }
     })
 }
 
@@ -309,7 +340,7 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
             const informedIds = new Set((status.grade_visibility?.student_notice?.student_ids || []).map(String))
             if (!manual && !publication.complete) next = { phase: 'assessment', label: publication.title, action: 'publish' }
             else if (status.grade_visibility?.visible === false) next = { phase: 'assessment', label: 'Ergebnisse freigeben', action: 'visibility' }
-            else if (notification.complete || (assessmentIds.length > 0 && assessmentIds.every(id => informedIds.has(id)))) next = { phase: null, label: workCompletedLabel }
+            else if (notification.complete || (!notification.postmarkPending && assessmentIds.length > 0 && assessmentIds.every(id => informedIds.has(id)))) next = { phase: null, label: workCompletedLabel }
             else next = { phase: 'assessment', label: notification.title, action: 'notice' }
         }
     } else if (!reopenedCount && !release.ended_at && (release.withdrawn_at || (release.prepared_at && !release.published_at))) {
@@ -337,8 +368,8 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
         }
     }
     const override = status.completion_override
-    const completed = typeof override === 'boolean' ? override : !reopenedCount && (next?.label === workCompletedLabel
-        || (manual && workMarkedComplete(work, students, now)))
+    const completed = !notification.postmarkPending && (typeof override === 'boolean' ? override : !reopenedCount && (next?.label === workCompletedLabel
+        || (manual && workMarkedComplete(work, students, now))))
     if (completed) {
         next = { phase: null, label: workCompletedLabel }
     } else if (next?.label === workCompletedLabel) {

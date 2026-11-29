@@ -45,11 +45,7 @@ class TeachingWorkResultMail
             }
         }
         $current ??= $this->compose($work, $actor, $source, []);
-        $states = $deliveries->map(fn (object $delivery): array => [
-            'student_id' => $delivery->student_id,
-            'state' => $this->stalled($delivery) ? 'uncertain' : $delivery->state,
-            'accepted_at' => $delivery->accepted_at ? $this->date($delivery->accepted_at)->toIso8601String() : null,
-        ]);
+        $states = $deliveries->map($this->deliveryState(...));
 
         return [
             'work_id' => $work->id, 'course_id' => $work->teaching_course_id, 'transport' => $transport,
@@ -58,6 +54,7 @@ class TeachingWorkResultMail
             'student_ids' => $current['student_ids'], 'subject' => $current['subject'], 'body' => $current['body'],
             'sender' => $current['sender'], 'sender_name' => $current['sender_name'], 'reply_to' => $current['reply_to'],
             'messages' => $current['messages'], 'deliveries' => $states, 'preview_hash' => $previewHash,
+            'postmark_deliveries' => $source['postmark_deliveries'],
             'ready' => $review === null && $draft && $deliveries->isEmpty() && $this->matches($work, $actor, $source, $current),
             'can_resume' => $deliveries->contains(fn (object $row): bool => $row->state === 'queued' && $this->date($row->updated_at)->lt(now()->subMinutes(2))),
         ];
@@ -256,14 +253,35 @@ class TeachingWorkResultMail
             return [];
         }
 
-        return DB::table(self::DELIVERIES)->whereIn('work_id', $workIds)
-            ->where('transport', app()->isLocal() ? 'mailpit' : 'postmark')->where('state', 'accepted')
-            ->whereNotNull('provider_id')->whereNotNull('accepted_at')->orderByDesc('accepted_at')->get()
-            ->groupBy('work_id')->map(fn ($rows) => $rows->map(fn (object $row): array => [
-                'student_id' => $row->student_id, 'record_checksum' => $row->revision,
-                'sent_at' => CarbonImmutable::parse($row->accepted_at)->toIso8601String(),
-                'origin' => $row->transport === 'postmark' ? 'schooltool_postmark' : 'schooltool_mailpit',
-            ])->all())->all();
+        $local = app()->isLocal();
+
+        return DB::table(self::DELIVERIES)->whereIn('work_id', $workIds)->where('transport', $local ? 'mailpit' : 'postmark')
+            ->where(function (Builder $query) use ($local): void {
+                $query->where(fn (Builder $accepted) => $accepted->where('state', 'accepted')->whereNotNull('provider_id')->whereNotNull('accepted_at'));
+                if (! $local) {
+                    $query->orWhereIn('state', ['queued', 'sending', 'uncertain', 'blocked', 'rejected']);
+                }
+            })->orderBy('student_id')->orderBy('revision')->get()->groupBy('work_id')
+            ->map(fn ($rows) => $rows->map(function (object $row) use ($local): array {
+                $time = $local ? $row->accepted_at : (in_array($row->postmark_status, ['sent', 'delivered'], true) ? $row->postmark_event_at : null);
+                $updated = CarbonImmutable::parse($row->updated_at);
+                $state = $row->state === 'sending' && $updated->lt(now()->subMinutes(2)) ? 'uncertain' : $row->state;
+
+                return ['student_id' => $row->student_id, 'record_checksum' => $row->revision,
+                    'state' => $state, 'postmark_status' => $row->postmark_status,
+                    'accepted_at' => $row->accepted_at ? CarbonImmutable::parse($row->accepted_at)->toIso8601String() : null,
+                    'updated_at' => $updated->toIso8601String(),
+                    'sent_at' => $time ? CarbonImmutable::parse($time)->toIso8601String() : null,
+                    'origin' => $local ? 'schooltool_mailpit' : 'schooltool_postmark'];
+            })->all())->all();
+    }
+
+    public function deliveryEvidence(TeachingCourseWork $work, User $actor): array
+    {
+        $this->transport($work, $actor);
+        $this->assertVisible($work);
+
+        return self::evidence([$work->id])[$work->id] ?? [];
     }
 
     public static function forgetWork(int $workId): void
@@ -297,15 +315,25 @@ class TeachingWorkResultMail
         $this->assertVisible($work);
         $preview = $this->notifications->preview($work, $actor, ['date' => $date], direct: true);
         $existing = DB::table(self::DELIVERIES)->where('work_id', $work->id)->where('transport', $transport)
-            ->whereIn('state', ['queued', 'sending', 'uncertain', 'accepted'])->get()->groupBy('student_id');
+            ->whereIn('state', ['queued', 'sending', 'uncertain', 'accepted', 'blocked', 'rejected'])->get()->groupBy('student_id');
+        $preview['postmark_deliveries'] = [];
         foreach ($preview['rows'] as &$row) {
             $revision = $preview['bindings'][$row['student_id']]['record_checksum'] ?? null;
             $delivery = ($existing[$row['student_id']] ?? collect())
                 ->first(fn (object $delivery): bool => $delivery->revision === $revision && $delivery->id !== $ownDelivery);
-            if ($delivery && $row['eligible']) {
+            if ($delivery && $transport === 'postmark') {
+                $preview['postmark_deliveries'][] = $this->deliveryState($delivery);
+            }
+            if ($delivery && $row['eligible'] && ! in_array($delivery->state, ['blocked', 'rejected'], true)) {
                 $row['eligible'] = false;
                 $row['status'] = match ($delivery->state) {
-                    'accepted' => $transport === 'mailpit' ? 'In Mailpit bestätigt' : 'Von Postmark angenommen',
+                    'accepted' => $transport === 'mailpit' ? 'In Mailpit bestätigt' : match ($delivery->postmark_status) {
+                        'sent' => 'Von Postmark versandt',
+                        'delivered' => 'Vom Empfängerserver angenommen',
+                        'deferred' => 'Zustellung verzögert',
+                        'bounced' => 'Unzustellbar',
+                        default => 'Von Postmark angenommen',
+                    },
                     'uncertain' => 'Versandstatus ungeklärt',
                     default => 'Versand läuft',
                 };
@@ -315,6 +343,16 @@ class TeachingWorkResultMail
         $preview['student_ids'] = array_column(array_values(array_filter($preview['rows'], fn ($row): bool => $row['eligible'])), 'student_id');
 
         return $preview;
+    }
+
+    private function deliveryState(object $delivery): array
+    {
+        return [
+            'student_id' => $delivery->student_id,
+            'state' => $this->stalled($delivery) ? 'uncertain' : $delivery->state,
+            'accepted_at' => $delivery->accepted_at ? $this->date($delivery->accepted_at)->toIso8601String() : null,
+            'postmark_status' => $delivery->postmark_status,
+        ];
     }
 
     private function compose(TeachingCourseWork $work, User $actor, array $source, array $input): array
@@ -379,7 +417,8 @@ class TeachingWorkResultMail
         $data = $response->json();
         if ($response->successful() && ($data['ErrorCode'] ?? null) === 0 && Str::isUuid($data['MessageID'] ?? '')
             && strcasecmp((string) ($data['To'] ?? ''), $message['email']) === 0 && filled($data['SubmittedAt'] ?? null)) {
-            return $this->accepted($data['MessageID'], $data['SubmittedAt']);
+            return [...$this->accepted($data['MessageID'], $data['SubmittedAt']),
+                'postmark_recipient_binding' => TeachingWorkResultPostmark::binding($message['email'], $draft['stream'])];
         }
 
         return ['state' => in_array($response->status(), [401, 422], true) && is_int($data['ErrorCode'] ?? null)
@@ -402,7 +441,8 @@ class TeachingWorkResultMail
         if (Str::isUuid($match['MessageID'] ?? '') && ($match['Tag'] ?? null) === $tag
             && count($match['To'] ?? []) === 1 && strcasecmp($match['To'][0]['Email'] ?? '', $message['email']) === 0
             && ($match['Subject'] ?? null) === $message['subject'] && filled($match['ReceivedAt'] ?? null)) {
-            return $this->accepted($match['MessageID'], $match['ReceivedAt']);
+            return [...$this->accepted($match['MessageID'], $match['ReceivedAt']),
+                'postmark_recipient_binding' => TeachingWorkResultPostmark::binding($message['email'], $draft['stream'])];
         }
 
         return null;
@@ -429,7 +469,7 @@ class TeachingWorkResultMail
 
     private function tag(object $delivery): string
     {
-        return 'result.'.hash('sha256', $delivery->id);
+        return TeachingWorkResultPostmark::tag($delivery->id);
     }
 
     private function accepted(string $id, string $time): array

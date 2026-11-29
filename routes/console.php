@@ -5,6 +5,7 @@ use App\Models\QueueTest;
 use App\Models\StudentTimetableV3Timetable;
 use App\Services\TeachingAssessmentQueue;
 use App\Services\TeachingWorkActionLog;
+use App\Services\TeachingWorkResultPostmark;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -71,6 +72,13 @@ Schedule::command('teaching:send-reminders')
     ->everyMinute()
     ->onOneServer()
     ->withoutOverlapping();
+
+Schedule::call(fn () => app(TeachingWorkResultPostmark::class)->queueDue())
+    ->name('teaching:refresh-postmark-results')
+    ->everyMinute()
+    ->when(fn (): bool => app()->isProduction())
+    ->onOneServer()
+    ->withoutOverlapping(2);
 
 Schedule::command('multiple-choice:finalize-expired')
     ->everyMinute()

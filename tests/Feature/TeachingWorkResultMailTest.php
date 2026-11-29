@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\RefreshTeachingWorkResultPostmark;
 use App\Jobs\SendTeachingWorkResultMail;
 use App\Models\School;
 use App\Models\Schoolyear;
@@ -12,6 +13,7 @@ use App\Services\TeachingSimulationMailpit;
 use App\Services\TeachingWorkAssignmentMessage;
 use App\Services\TeachingWorkResultMail;
 use App\Services\TeachingWorkResultNotification;
+use App\Services\TeachingWorkResultPostmark;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -98,6 +100,104 @@ function resultMailConfirmation(array $preview, ?string $date): array
     return ['date' => $date, 'student_ids' => $preview['student_ids'], 'subject' => $preview['subject'], 'body' => $preview['body'],
         'previous_id' => $preview['draft_id'], 'preview_hash' => $preview['preview_hash']];
 }
+
+test('Postmark status polling binds each receipt and preserves the send reservation through delays and bounces', function (): void {
+    $providerIds = $this->students->mapWithKeys(fn (User $student) => [$student->email => (string) Str::uuid()]);
+    $details = [];
+    Http::fake([
+        'https://api.postmarkapp.com/email' => fn (Request $request) => Http::response([
+            'ErrorCode' => 0, 'MessageID' => $providerIds[$request['To']], 'To' => $request['To'], 'SubmittedAt' => now()->toIso8601String(),
+        ]),
+        'https://api.postmarkapp.com/messages/outbound/*/details' => function (Request $request) use (&$details) {
+            $detail = $details[basename(dirname($request->url()))] ?? null;
+
+            return Http::response($detail ?? [], $detail === null ? 503 : 200);
+        },
+    ]);
+
+    $preview = $this->getJson($this->url.'/draft?review=1')->assertOk()->json('data');
+    expect($preview['student_ids'])->toBe([$this->students[0]->id, $this->students[2]->id]);
+    $confirmation = resultMailConfirmation($preview, null);
+    $this->postJson($this->url.'/confirm', $confirmation)->assertOk();
+    runQueuedResultMail();
+    Http::assertSentCount(2);
+
+    [$alpha, $gamma] = DB::table(TeachingWorkResultMail::DELIVERIES)->orderBy('student_id')->get()->all();
+    $path = $this->url.'/delivery-status';
+    $this->getJson($path)->assertOk()->assertJsonPath('data.result_mail_deliveries.0.state', 'accepted')
+        ->assertJsonPath('data.result_mail_deliveries.0.sent_at', null);
+    Http::assertSentCount(2);
+    $this->postJson($path, ['date' => $this->date])->assertOk();
+    Queue::assertPushed(RefreshTeachingWorkResultPostmark::class, 1);
+    Queue::assertPushed(RefreshTeachingWorkResultPostmark::class, fn ($job) => $job->deliveryId === $alpha->id);
+    app(TeachingWorkResultPostmark::class)->queueDue();
+    Queue::assertPushed(RefreshTeachingWorkResultPostmark::class, fn ($job) => $job->deliveryId === $gamma->id);
+
+    $base = fn ($row, User $student) => ['MessageID' => $row->provider_id, 'Tag' => TeachingWorkResultPostmark::tag($row->id),
+        'To' => [['Email' => $student->email]], 'Sandboxed' => false, 'MessageStream' => 'outbound', 'Status' => 'Queued',
+        'ReceivedAt' => now()->toIso8601String(), 'MessageEvents' => []];
+    $details[$alpha->provider_id] = $base($alpha, $this->students[0]);
+    $details[$gamma->provider_id] = $base($gamma, $this->students[2]);
+    $checker = app(TeachingWorkResultPostmark::class);
+    $checker->refresh($alpha->id);
+    $checker->refresh($alpha->id);
+    Http::assertSentCount(3);
+    $this->getJson($path)->assertJsonPath('data.result_mail_deliveries.0.postmark_status', 'queued')
+        ->assertJsonPath('data.result_mail_deliveries.0.sent_at', null);
+
+    $alphaDetail = &$details[$alpha->provider_id];
+    $alphaDetail['Status'] = 'Processed';
+    foreach (['Tag' => 'wrong', 'MessageID' => $gamma->provider_id, 'MessageStream' => 'another-stream',
+        'To' => $details[$gamma->provider_id]['To'], 'Sandboxed' => true, 'ReceivedAt' => '2026-02-30T10:00:00Z'] as $key => $incorrect) {
+        $original = $alphaDetail[$key];
+        $alphaDetail[$key] = $incorrect;
+        $this->travel(35)->seconds();
+        $checker->refresh($alpha->id);
+        $this->getJson($path)->assertJsonPath('data.result_mail_deliveries.0.postmark_status', 'queued');
+        $alphaDetail[$key] = $original;
+    }
+    $this->travel(35)->seconds();
+    $checker->refresh($alpha->id);
+    $this->getJson($path)->assertJsonPath('data.result_mail_deliveries.0.postmark_status', 'sent')
+        ->assertJsonPath('data.result_mail_deliveries.1.sent_at', null);
+
+    DB::table(TeachingWorkResultMail::DELIVERIES)->where('id', $gamma->id)->update(['postmark_recipient_binding' => null]);
+    $details[$gamma->provider_id]['Status'] = 'Sent';
+    $checker->refresh($gamma->id);
+    $this->getJson($path)->assertJsonPath('data.result_mail_deliveries.1.postmark_status', 'sent');
+    $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonCount(1, 'data.postmark_deliveries')
+        ->assertJsonPath('data.postmark_deliveries.0.student_id', $this->students[0]->id)
+        ->assertJsonPath('data.postmark_deliveries.0.postmark_status', 'sent');
+    expect(DB::table(TeachingWorkResultMail::DELIVERIES)->where('id', $gamma->id)->value('postmark_recipient_binding'))->not->toBeNull();
+
+    $event = fn (string $type, ?string $address = null) => ['Type' => $type, 'Recipient' => $address ?? $this->students[0]->email,
+        'ReceivedAt' => now()->toIso8601String(), 'Details' => ['Content' => 'Private provider content']];
+    foreach (['Transient' => 'deferred', 'Delivered' => 'delivered', 'Bounced' => 'bounced'] as $type => $status) {
+        $this->travel(35)->seconds();
+        $alphaDetail['MessageEvents'][] = $event($type);
+        $alphaDetail['MessageEvents'][] = $event('Bounced', $this->students[2]->email);
+        $checker->refresh($alpha->id);
+        $state = $this->getJson($path)->assertJsonPath('data.result_mail_deliveries.0.postmark_status', $status);
+        expect($state->json('data.result_mail_deliveries.0.sent_at') === null)->toBe($status !== 'delivered');
+        $state->assertDontSee('Private provider content');
+    }
+    unset($details[$alpha->provider_id]);
+    $this->travel(35)->seconds();
+    $checker->refresh($alpha->id);
+    $this->getJson($path)->assertJsonPath('data.result_mail_deliveries.0.postmark_status', 'bounced');
+    $this->postJson($this->url.'/confirm', $confirmation)->assertOk();
+    Queue::assertPushed(SendTeachingWorkResultMail::class, 2);
+    $this->assertDatabaseHas(TeachingWorkResultMail::DELIVERIES, ['id' => $alpha->id, 'state' => 'accepted', 'postmark_status' => 'bounced']);
+    expect(Http::recorded(fn (Request $request) => $request->url() === 'https://api.postmarkapp.com/email'))->toHaveCount(2);
+
+    $status = $this->work->fresh()->status;
+    $status['grade_visibility']['visible'] = false;
+    $this->work->update(['status' => $status]);
+    $this->postJson($path, ['date' => $this->date])->assertConflict();
+    $this->actingAs($this->students[0], 'sanctum');
+    $this->getJson($path)->assertForbidden();
+    $this->postJson($path)->assertForbidden();
+});
 
 test('opening is read-only and preparation stores a reproducible personal draft for the authorized slot', function (): void {
     $empty = $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.draft_id', null)
@@ -315,5 +415,8 @@ test('local preparation and explicit dispatch keep the same approved message in 
     runQueuedResultMail();
     $this->getJson($this->url.'/draft?date='.$this->date)->assertOk()->assertJsonPath('data.deliveries.0.state', 'accepted')
         ->assertJsonPath('work.result_mail_deliveries.0.origin', 'schooltool_mailpit');
+    $this->postJson($this->url.'/delivery-status', ['date' => $this->date])->assertOk()
+        ->assertJsonPath('data.result_mail_deliveries.0.origin', 'schooltool_mailpit');
+    Queue::assertNotPushed(RefreshTeachingWorkResultPostmark::class);
     Http::assertNothingSent();
 });

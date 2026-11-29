@@ -4,6 +4,8 @@ import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { update as updateCourseWork } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseWorkController'
+import { deliveryStatus } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkResultNotificationController'
+import { resultMailShouldPoll } from '@/helpers/workProgress'
 import { createWorkCheckStream } from '@/pages/admin/teaching/overview/components/workCheckProgress'
 
 export const useCourseWorkStore = defineStore('AdminCourseWorkStore', {
@@ -13,10 +15,31 @@ export const useCourseWorkStore = defineStore('AdminCourseWorkStore', {
             loadedCourseId: null,
             selected_courseWork: null,
             completionSavingId: null,
+            resultMailRefreshing: false,
         }
     },
 
     actions: {
+        async refreshResultMailEvidence(courseId, now = Date.now()) {
+            const courses = useCourseStore()
+            if (this.resultMailRefreshing || !courseId || String(courseId) !== String(courses.selected_course?.id)) return
+            const works = this.courseWorks.filter(work => String(work.teaching_course_id) === String(courseId) && resultMailShouldPoll(work, now))
+            if (!works.length) return
+            this.resultMailRefreshing = true
+            try {
+                await Promise.allSettled(works.slice(0, 8).map(async work => {
+                    const { data: { data } } = await axios.get(deliveryStatus.url(work.id))
+                    if (String(courses.selected_course?.id) !== String(courseId) || String(data?.work_id) !== String(work.id)
+                        || String(data?.course_id) !== String(courseId) || !Array.isArray(data.result_mail_deliveries)) return
+                    const current = this.courseWorks.find(item => String(item.id) === String(work.id))
+                    if (current) current.result_mail_deliveries = data.result_mail_deliveries
+                    if (String(this.selected_courseWork?.id) === String(work.id)) this.selected_courseWork.result_mail_deliveries = data.result_mail_deliveries
+                }))
+            } finally {
+                this.resultMailRefreshing = false
+            }
+        },
+
         async setCompletion(work, completed) {
             const courses = useCourseStore()
             const courseId = String(work.teaching_course_id)

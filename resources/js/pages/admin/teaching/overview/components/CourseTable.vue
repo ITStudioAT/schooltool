@@ -4294,6 +4294,7 @@ export default {
         },
         refreshDeadlineClock() {
             this.deadlineNow = Date.now()
+            this.courseWorkStore?.refreshResultMailEvidence(this.selected_course?.id, this.deadlineNow)
         },
         workCompletionLabel(work, completed) {
             if (typeof work?.status?.completion_override === 'boolean') {

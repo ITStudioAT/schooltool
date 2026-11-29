@@ -42,6 +42,34 @@ it('counts confirmed Mailpit result notifications separately and invalidates cha
     expect(workProgressStages(work).find(stage => stage.key === 'notification')!.count).toBe(0)
 })
 
+it('keeps each date open until its current Postmark evidence is complete, even with legacy or manual completion', () => {
+    const work = historicalWork()
+    work.groups = [{ date: '2026-10-07', student_ids: [12] }, { date: '2026-10-08', student_ids: [13] }]
+    Object.assign(work.status, { submission_collection_completed: true, evaluation_completed: true, publication_completed: true,
+        grade_visibility: { visible: true }, notification_completed: true, completion_override: true })
+    work.result_mail_deliveries = [12, 13].map((student_id, index) => ({
+        student_id, record_checksum: 'a'.repeat(64), origin: 'schooltool_postmark',
+        state: 'accepted', postmark_status: index === 0 ? 'sent' : 'queued', sent_at: '2026-10-09T10:00:00Z',
+    }))
+    const progress = (date?: string) => workWorkflowProgress(work, date)
+    const notification = () => progress().stages.find(stage => stage.key === 'notification')!
+    expect(notification().count).toBe(1)
+    expect(notification().complete).toBe(false)
+    expect(progress().completed).toBe(false)
+    expect(progress('2026-10-07').completed).toBe(true)
+    expect(progress('2026-10-08').completed).toBe(false)
+    work.result_mail_deliveries[1].postmark_status = 'delivered'
+    expect(progress().completed).toBe(true)
+    work.result_mail_deliveries[0].postmark_status = 'bounced'
+    expect(notification().count).toBe(1)
+    expect(notification().color).toBe('error')
+    expect(progress().completed).toBe(false)
+    expect(progress('2026-10-08').completed).toBe(true)
+    work.status.assessment_json_imports[0].record_checksum = 'd'.repeat(64)
+    work.status.assessment_json_imports[0].record.record_checksum = 'd'.repeat(64)
+    expect(notification().postmarkFailed).toBe(false)
+})
+
 it('unlocks grading after manual collection without adding evidence or completing later steps', () => {
     const work = { id: 64, groups: [{ student_ids: [12, 13] }], status: { submission_collection_completed: true } }
     const original = JSON.stringify(work)

@@ -19,7 +19,7 @@
                             <td><input v-model="selected" type="checkbox" :value="row.student_id" :disabled="busy || processing || uncertain || !row.eligible"
                                 :aria-label="`${row.last_name}, ${row.first_name} informieren`" @change="updatePreview" /></td>
                             <td>{{ row.last_name }}, {{ row.first_name }}<div class="text-caption">{{ row.email || 'E-Mail-Adresse fehlt' }}</div></td>
-                            <td>{{ deliveryLabels[deliveryFor(row.student_id)] || row.status }}</td>
+                            <td>{{ deliveryLabel(row) }}</td>
                         </tr></tbody>
                     </v-table>
                     <v-text-field v-model="subject" label="Betreff" maxlength="200" :disabled="busy || processing || uncertain || !hasEligible" class="mt-4" @update:model-value="updatePreview" />
@@ -47,6 +47,7 @@
                     :disabled="!canConfirm" @click="openConfirmation">Benachrichtigung versenden</v-btn>
                 <v-btn v-if="result?.can_resume" color="primary" variant="tonal" min-height="44" :disabled="busy" @click="resume">Versand fortsetzen</v-btn>
                 <v-btn v-if="uncertain" variant="tonal" min-height="44" :disabled="busy" @click="checkReceipt">Versandbeleg prüfen</v-btn>
+                <v-btn v-if="hasPostmarkEvidence" variant="text" min-height="44" prepend-icon="mdi-refresh" :disabled="busy || dirty" @click="checkPostmark">Versandstatus prüfen</v-btn>
                 <v-btn variant="text" min-height="44" :disabled="busy" @click="opened = false">Schließen</v-btn>
             </v-card-actions>
         </v-card>
@@ -74,7 +75,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { draft, preview, confirm, reconcile, send as sendNotification } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkResultNotificationController'
+import { draft, preview, confirm, reconcile, refreshPostmark, send as sendNotification } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkResultNotificationController'
 import { sortedPeople } from '@/helpers/personNames'
 
 const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' } })
@@ -93,12 +94,16 @@ const example = ref(null)
 let sequence = 0
 let pollTimer
 let previewTimer
+let providerPolls = 0
+let manualPolls = 0
 
 const deliveries = computed(() => result.value?.deliveries || [])
-const deliveryFor = id => deliveries.value.find(row => String(row.student_id) === String(id))?.state
+const scopeDeliveries = computed(() => result.value?.transport === 'postmark' ? result.value.postmark_deliveries ?? deliveries.value : deliveries.value)
 const processing = computed(() => deliveries.value.some(row => ['queued', 'sending'].includes(row.state)))
 const uncertain = computed(() => deliveries.value.some(row => row.state === 'uncertain'))
 const hasEligible = computed(() => result.value?.rows.some(row => row.eligible))
+const providerSent = row => ['sent', 'delivered'].includes(row.postmark_status)
+const hasPostmarkEvidence = computed(() => result.value?.transport === 'postmark' && scopeDeliveries.value.some(row => row.state === 'accepted'))
 const canConfirm = computed(() => opened.value && !busy.value && !dirty.value && !processing.value && !uncertain.value
     && Boolean(result.value?.preview_hash) && selected.value.length > 0)
 const deliveryLabels = computed(() => ({
@@ -109,17 +114,42 @@ const deliveryLabels = computed(() => ({
     rejected: 'Vom Versanddienst abgelehnt',
     blocked: 'Freigabe, Empfängerdaten oder Bewertung haben sich geändert',
 }))
+const providerLabels = {
+    sent: 'Von Postmark versandt', delivered: 'Vom Empfängerserver angenommen',
+    deferred: 'Zustellung verzögert', bounced: 'Unzustellbar',
+}
+function deliveryLabel(row) {
+    const delivery = scopeDeliveries.value.find(delivery => String(delivery.student_id) === String(row.student_id))
+    return providerLabels[delivery?.postmark_status] || deliveryLabels.value[delivery?.state] || row.status
+}
+
 const statusText = computed(() => {
-    if (processing.value) return 'Versand läuft'
-    if (uncertain.value) return 'Versandstatus ungeklärt. Bitte den Versandbeleg prüfen.'
-    if (deliveries.value.length) {
-        const accepted = deliveries.value.filter(row => row.state === 'accepted').length
-        return `${accepted} von ${deliveries.value.length} Nachrichten ${deliveryLabels.value.accepted === 'In Mailpit bestätigt' ? 'in Mailpit bestätigt' : 'von Postmark angenommen'}.`
+    if (scopeDeliveries.value.length) {
+        const accepted = scopeDeliveries.value.filter(row => row.state === 'accepted').length
+        const total = scopeDeliveries.value.length
+        if (result.value?.transport === 'mailpit') {
+            if (processing.value) return 'Versand läuft'
+            if (uncertain.value) return 'Versandstatus ungeklärt. Bitte den Versandbeleg prüfen.'
+            return `${accepted} von ${total} Nachrichten in Mailpit bestätigt.`
+        }
+        const sent = scopeDeliveries.value.filter(providerSent).length
+        const deferred = scopeDeliveries.value.filter(row => row.postmark_status === 'deferred').length
+        const bounced = scopeDeliveries.value.filter(row => row.postmark_status === 'bounced').length
+        const pending = accepted - sent - deferred - bounced
+        const failed = scopeDeliveries.value.filter(row => ['rejected', 'blocked'].includes(row.state)).length
+        return [sent ? `${sent} von ${total} Nachrichten von Postmark versandt.` : '',
+            pending ? `${pending} von ${total} Nachrichten von Postmark angenommen.` : '',
+            deferred ? `Zustellung bei ${deferred} von ${total} Nachrichten verzögert.` : '',
+            bounced ? `${bounced} von ${total} Nachrichten unzustellbar.` : '',
+            failed ? `Versand bei ${failed} von ${total} Nachrichten fehlgeschlagen.` : '',
+            scopeDeliveries.value.some(row => ['queued', 'sending'].includes(row.state)) ? 'Versand läuft' : '',
+            scopeDeliveries.value.some(row => row.state === 'uncertain') ? 'Versandstatus ungeklärt. Bitte den Versandbeleg prüfen.' : ''].filter(Boolean).join(' ')
     }
     return ''
 })
-const statusType = computed(() => uncertain.value || deliveries.value.some(row => ['rejected', 'blocked'].includes(row.state)) ? 'warning'
-    : deliveries.value.length && !processing.value ? 'success' : 'info')
+const statusType = computed(() => scopeDeliveries.value.some(row => row.postmark_status === 'bounced' || ['rejected', 'blocked'].includes(row.state)) ? 'error'
+    : scopeDeliveries.value.some(row => row.state === 'uncertain' || row.postmark_status === 'deferred') ? 'warning'
+        : !hasEligible.value && scopeDeliveries.value.length && scopeDeliveries.value.every(row => result.value?.transport === 'mailpit' ? row.state === 'accepted' : providerSent(row)) ? 'success' : 'info')
 const previewMessage = computed(() => result.value?.messages.find(message => message.student_id === example.value) || result.value?.messages[0])
 const examples = computed(() => (result.value?.messages || []).map(message => ({ title: message.name, value: message.student_id })))
 const dateInput = () => props.date ? { date: props.date } : {}
@@ -172,10 +202,26 @@ async function request(action, background = false, refreshOnConflict = false) {
             if (conflict) {
                 await request(loadDraft)
                 if (opened.value && !error.value) error.value = conflict
-            } else if (processing.value && !error.value) {
-                pollTimer = setTimeout(() => request(loadDraft, true), 3000)
-            }
+            } else schedulePolling()
         }
+    }
+}
+
+function schedulePolling() {
+    if (error.value || !opened.value) return
+    if (processing.value) {
+        pollTimer = setTimeout(() => request(loadDraft, true), 3000)
+    } else if (manualPolls > 0 || (hasPostmarkEvidence.value && providerPolls < 20 && scopeDeliveries.value.some(row =>
+        row.state === 'accepted' && row.postmark_status !== 'bounced' && Date.now() - Date.parse(row.accepted_at) < 15 * 60 * 1000))) {
+        pollTimer = setTimeout(() => {
+            if (dirty.value || confirmation.value) {
+                schedulePolling()
+                return
+            }
+            providerPolls++
+            if (manualPolls > 0) manualPolls--
+            request(loadDraft, true)
+        }, manualPolls > 0 ? 2500 : 12000)
     }
 }
 
@@ -223,6 +269,14 @@ function checkReceipt() {
     request(() => axios.post(reconcile.url(props.work.id), draftInput()))
 }
 
+function checkPostmark() {
+    manualPolls = 5
+    request(async () => {
+        await axios.post(refreshPostmark.url(props.work.id), dateInput())
+        return loadDraft()
+    })
+}
+
 function reset() {
     sequence++
     clearTimeout(pollTimer)
@@ -230,6 +284,8 @@ function reset() {
     busy.value = false
     previewPending.value = false
     confirmation.value = null
+    providerPolls = 0
+    manualPolls = 0
     result.value = null
     example.value = null
 }
