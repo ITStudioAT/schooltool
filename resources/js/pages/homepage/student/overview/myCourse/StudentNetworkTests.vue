@@ -8,14 +8,15 @@
         <article v-for="test in tests" :key="test.id">
             <div>
                 <h3 class="text-subtitle-1 font-weight-bold">{{ test.title }}</h3>
-                <p>{{ test.has_completed_attempt ? 'Abgeschlossen' : statusLabels[test.status] }}
+                <p v-if="test.work_title" class="text-medium-emphasis">Arbeit: {{ test.work_title }}</p>
+                <p><template v-if="test.reopened">Persönliches Zeitfenster · </template>{{ test.has_completed_attempt ? 'Abgeschlossen' : statusLabels[test.status] }}
                     <template v-if="test.status === 'scheduled'"> · {{ dateLabel(test.starts_at) }}</template>
                     <template v-if="test.status === 'running' && !test.has_completed_attempt"> · bis {{ dateLabel(test.ends_at) }}</template>
                 </p>
             </div>
             <v-btn v-if="test.status === 'running' || test.has_attempt" height="44" variant="tonal" color="primary"
                 class="text-none" :to="{ name: 'student-network-test', params: { courseId, networkTest: test.id } }">
-                {{ test.has_completed_attempt || test.status === 'ended' ? 'Gespeicherten Stand ansehen'
+                {{ test.has_completed_attempt || ['ended', 'paused', 'waiting', 'scheduled'].includes(test.status) ? 'Gespeicherten Stand ansehen'
                     : test.has_attempt ? 'Weiterbearbeiten' : 'Test öffnen' }}
             </v-btn>
         </article>
@@ -33,7 +34,7 @@ const now = ref(null)
 const tests = computed(() => received.value.map(test => ({ ...test, status: networkTestStatusAt(test, now.value) })))
 const loading = ref(false)
 const error = ref('')
-const statusLabels = { waiting: 'Wartet auf den Start', scheduled: 'Geplant', running: 'Läuft', ended: 'Beendet' }
+const statusLabels = { waiting: 'Wartet auf den Start', scheduled: 'Geplant', running: 'Läuft', paused: 'Pausiert', ended: 'Beendet' }
 const formatDate = new Intl.DateTimeFormat('de-AT', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Vienna' })
 let refreshTimer
 let clockTimer

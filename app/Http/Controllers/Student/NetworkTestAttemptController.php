@@ -22,15 +22,25 @@ class NetworkTestAttemptController extends Controller
         $student = $this->student();
         $course = $this->course($courseId, $student);
         $now = now();
-        $attemptForStudent = fn (Builder $query): Builder => $query->where('student_id', $student->id);
+        $attemptColumns = ['id', 'network_test_id', 'completed_at', 'completion_reason', 'reopening', 'reopened_starts_at', 'reopened_ends_at'];
         $tests = NetworkTest::query()->whereBelongsTo($course)
-            ->select(['id', 'title', 'room_plan', 'question_counts', 'points', 'start_mode', 'duration_minutes', 'starts_at', 'ends_at'])
-            ->withExists(['attempts as has_attempt' => $attemptForStudent])
-            ->withExists(['attempts as has_completed_attempt' => fn (Builder $query): Builder => $attemptForStudent($query)->whereNotNull('completed_at')])
+            ->where(fn (Builder $query) => $query->whereNull('work_student_ids')->orWhereJsonContains('work_student_ids', (int) $student->id))
+            ->select(['id', 'title', 'room_plan', 'room_plan_mode', 'teaching_course_work_id', 'question_counts', 'points',
+                'start_mode', 'duration_minutes', 'starts_at', 'ends_at', 'paused_at', 'stopped_at', 'clock_version'])
+            ->with('teachingCourseWork:id,title')
+            ->with([
+                'attempts' => fn ($attempts) => $attempts->where('student_id', $student->id)->select($attemptColumns),
+                'accessWindows' => fn ($windows) => $windows->where('student_id', $student->id),
+            ])
             ->latest('id')->get()
-            ->map(fn (NetworkTest $test): array => $this->tests->summary($test, $now->timestamp) + [
-                'has_attempt' => (bool) $test->has_attempt, 'has_completed_attempt' => (bool) $test->has_completed_attempt,
-            ]);
+            ->map(function (NetworkTest $test): array {
+                $attempt = $test->attempts->first();
+
+                return $this->tests->studentState($test, $attempt, $test->accessWindows->first()) + [
+                    'has_attempt' => $attempt !== null, 'has_completed_attempt' => $attempt?->completed_at !== null,
+                    'work_title' => $test->teachingCourseWork?->title,
+                ];
+            });
 
         return $this->json(['tests' => $tests, 'server_time' => $now->toISOString()]);
     }
@@ -40,7 +50,19 @@ class NetworkTestAttemptController extends Controller
         $student = $this->student();
         $this->authorizeTest($courseId, $networkTest, $student);
 
-        return $this->json($this->tests->open($networkTest, $student));
+        return $this->json($this->withPracticalResultVisibility($networkTest, $this->tests->open($networkTest, $student)));
+    }
+
+    public function state(int $courseId, NetworkTest $networkTest): JsonResponse
+    {
+        $student = $this->student();
+        $this->authorizeTest($courseId, $networkTest, $student);
+        $attempt = $networkTest->attempts()->where('student_id', $student->id)
+            ->first(['completed_at', 'completion_reason', 'reopening', 'reopened_starts_at', 'reopened_ends_at']);
+
+        $access = $attempt === null ? $networkTest->accessWindows()->where('student_id', $student->id)->first() : null;
+
+        return $this->json($this->withPracticalResultVisibility($networkTest, $this->tests->studentState($networkTest, $attempt, $access)));
     }
 
     public function update(SaveNetworkTestAttemptRequest $request, int $courseId, NetworkTest $networkTest): JsonResponse
@@ -58,7 +80,19 @@ class NetworkTestAttemptController extends Controller
         $student = $this->student();
         $this->authorizeTest($courseId, $test, $student);
 
-        return $this->json($this->tests->save($test, $student, $request->validated(), $submit));
+        $state = $this->tests->save($test, $student, $request->validated(), $submit);
+
+        return $this->json($this->withPracticalResultVisibility($test, $state));
+    }
+
+    private function withPracticalResultVisibility(NetworkTest $test, array $state): array
+    {
+        return $state + [
+            'practical_result_visible' => ($state['completed_at'] ?? null) !== null && (
+                $test->teaching_course_work_id === null
+                || $test->teachingCourseWork()->first(['id', 'status'])?->gradesVisibleToStudents() === true
+            ),
+        ];
     }
 
     private function student(): User
@@ -73,6 +107,7 @@ class NetworkTestAttemptController extends Controller
     {
         $course = $this->course($courseId, $student);
         abort_unless((int) $test->teaching_course_id === (int) $course->id, 404);
+        abort_if($test->work_student_ids !== null && ! in_array((int) $student->id, $test->work_student_ids, true), 403);
     }
 
     private function course(int $courseId, User $student): TeachingCourse

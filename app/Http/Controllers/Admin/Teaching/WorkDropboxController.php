@@ -736,12 +736,14 @@ class WorkDropboxController extends Controller
     public function import(Request $request, TeachingCourseWork $course_work, DropboxWorkImport $dropbox): JsonResponse
     {
         $actor = $this->actor($course_work);
-        abort_unless($course_work->automationEnabled(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
+        $networkTest = $course_work->networkTest;
+        abort_unless($course_work->automationEnabled() || $networkTest, 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
         $data = $request->validate(['apply' => ['sometimes', 'boolean'], 'hash' => ['required_if:apply,1', 'nullable', 'string', 'size:64'],
             'results_only' => ['sometimes', 'boolean'], 'simulation' => ['sometimes', 'boolean'], 'date' => ['nullable', 'date_format:Y-m-d']]);
         $resultsOnly = (bool) ($data['results_only'] ?? false);
         $simulation = (bool) ($data['simulation'] ?? false);
         abort_if($simulation && ! $resultsOnly, 422);
+        abort_if($networkTest && (! $resultsOnly || $simulation), 422, 'Für Netzwerktests ist nur der Ergebnisimport verfügbar.');
 
         $consume = function (array $parameters, array $uploads) use ($request, $course_work, $data): JsonResponse {
             $importRequest = Request::createFrom($request);

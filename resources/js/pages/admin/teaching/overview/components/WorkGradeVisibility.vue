@@ -3,12 +3,12 @@
         <section v-if="mode !== 'notice'" class="grade-visibility">
             <p class="result-status" :class="{ 'text-success font-weight-bold': visible }" aria-live="polite">
                 <v-icon :icon="visible ? 'mdi-eye-outline' : 'mdi-eye-off-outline'" size="18" aria-hidden="true" />
-                <span>{{ visible ? 'Bewertungen sind im Schülerbereich sichtbar' : 'Bewertungen sind nur für die Lehrkraft sichtbar' }}</span>
+                <span>{{ resultNoun }} sind {{ visible ? 'im Schülerbereich sichtbar' : 'nur für die Lehrkraft sichtbar' }}</span>
             </p>
             <v-btn variant="tonal" :color="visible ? undefined : 'primary'" :disabled="disabled || busy"
                 :prepend-icon="visible ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
                 @click.stop="choose(visible ? 'hide' : 'release')">
-                {{ visible ? 'Freigabe zurückziehen' : 'Bewertungen freigeben' }}
+                {{ visible ? 'Freigabe zurückziehen' : resultNoun + ' freigeben' }}
             </v-btn>
         </section>
         <section v-if="mode !== 'visibility'" aria-label="Verständigung im Schülerbereich">
@@ -29,15 +29,15 @@
         <p v-if="feedback && mode !== 'visibility'" role="status" class="text-caption text-success">{{ feedback }}</p>
         <v-dialog :model-value="!!selected" max-width="440" :persistent="busy" @update:model-value="value => { if (!value && !busy) selected = '' }">
             <v-card v-if="selected">
-                <v-card-title class="text-wrap">{{ confirmText[selected].title }}</v-card-title>
+                <v-card-title class="text-wrap">{{ confirmation.title }}</v-card-title>
                 <v-card-text>
-                    <p>{{ confirmText[selected].detail }}</p>
+                    <p>{{ confirmation.detail }}</p>
                     <v-alert v-if="error" class="mt-3" type="error" variant="tonal" role="alert">{{ error }}</v-alert>
                 </v-card-text>
                 <v-card-actions class="flex-wrap">
                     <v-spacer />
                     <v-btn :disabled="busy" @click.stop="selected = ''">Abbrechen</v-btn>
-                    <v-btn variant="flat" color="primary" :loading="busy" :disabled="busy" @click.stop="save">{{ confirmText[selected].action }}</v-btn>
+                    <v-btn variant="flat" color="primary" :loading="busy" :disabled="busy" @click.stop="save">{{ confirmation.action }}</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -57,6 +57,7 @@ const props = defineProps({
 const emit = defineEmits(['saved'])
 const state = computed(() => props.work.status?.grade_visibility)
 const visible = computed(() => workGradesVisible(props.work))
+const resultNoun = computed(() => props.work.network_test ? 'Bewertungen und Praxisergebnisse' : 'Bewertungen')
 const noticeSize = computed(() => state.value?.student_notice?.student_ids?.length || 0)
 const selected = ref('')
 const busy = ref(false)
@@ -72,6 +73,21 @@ const confirmText = {
     announce: { title: 'Im Kurs verständigen?', detail: 'Alle aktuell zugeordneten Schüler:innen mit einer gespeicherten Bewertung sehen in ihrer Kursübersicht einen Hinweis auf ihr Ergebnis. Bereits verständigte Personen sehen weiterhin nur eine Mitteilung.', action: 'Mitteilung anzeigen', success: 'Die Kursmitteilung ist für die bewerteten Schüler:innen sichtbar.' },
     retract: { title: 'Mitteilung zurückziehen?', detail: 'Die Mitteilung verschwindet aus der Kursübersicht. Die Bewertung bleibt unter „Leistungen“ sichtbar.', action: 'Jetzt zurückziehen', success: 'Die Kursmitteilung wurde zurückgezogen.' },
 }
+const networkConfirmText = {
+    release: {
+        title: 'Bewertungen und Praxisergebnisse freigeben?',
+        detail: 'Schüler:innen sehen ihre Praxisauswertung in der eigenen Netzwerktest-Abgabe und vorhandene Bewertungen unter „Leistungen“.',
+        action: 'Jetzt freigeben',
+        success: 'Praxisergebnisse und vorhandene Bewertungen sind im Schülerbereich sichtbar.',
+    },
+    hide: {
+        ...confirmText.hide,
+        detail: 'Die Praxisauswertung, Bewertungen, PDF-Links und zugehörige Kursmitteilungen werden im Schülerbereich ausgeblendet.',
+        success: 'Praxisergebnisse und Bewertungen sind im Schülerbereich verborgen.',
+    },
+}
+const confirmation = computed(() =>
+    (props.work.network_test && networkConfirmText[selected.value]) || confirmText[selected.value])
 
 function choose(action) {
     if (props.disabled || busy.value) return
@@ -87,6 +103,7 @@ async function save() {
     const id = props.work.id
     const revision = workRevision
     const action = selected.value
+    const success = confirmation.value.success
     busy.value = true
     error.value = ''
     try {
@@ -100,7 +117,7 @@ async function save() {
             throw new Error('Die Antwort passt nicht zu dieser Arbeit. Bitte die Arbeit erneut laden.')
         }
         emit('saved', saved)
-        feedback.value = confirmText[action].success
+        feedback.value = success
         selected.value = ''
     } catch (failure) {
         if (revision === workRevision) error.value = failure.response?.data?.message || failure.message || 'Die Änderung konnte nicht gespeichert werden.'

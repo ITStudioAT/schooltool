@@ -9,7 +9,7 @@
                     <p v-else class="text-body-2 mb-2">Für diese Verknüpfung ist kein Lernmodulpfad gespeichert.</p>
                     <p v-if="exerciseFolderName" class="folder-browser-path text-body-1 text-primary">{{ exerciseFolderName }}</p>
                     <p v-else class="text-body-2">LF-Ordner nicht bestätigt.</p>
-                    <p v-if="hasModuleLink && !unlinkBlocked && !activity" class="text-body-2 mt-2">
+                    <p v-if="canEditConnection && hasModuleLink && !unlinkBlocked && !activity" class="text-body-2 mt-2">
                         Beim Trennen löscht Schooltool auch den zugehörigen unvorbereiteten Prüfungsordner in Dropbox, falls vorhanden.
                     </p>
                     <v-progress-linear v-if="loading" indeterminate aria-label="Verknüpfung wird geladen" />
@@ -37,9 +37,9 @@
                 <v-alert v-if="!section && !directExerciseId && unlinkHint?.message" :type="unlinkHint.status === 'blocked' ? 'warning' : 'info'" variant="tonal" class="mt-3">{{ unlinkHint.message }}</v-alert>
             </v-card-text>
             <v-card-actions class="flex-wrap">
-                <v-btn v-if="!section && !directExerciseId && !activity" color="error" variant="text" prepend-icon="mdi-link-variant-off" :loading="unlinking"
+                <v-btn v-if="canEditConnection && !section && !directExerciseId && !activity" color="error" variant="text" prepend-icon="mdi-link-variant-off" :loading="unlinking"
                     :disabled="disabled || loading || unlinking || checkingUnlink || !linkVersion || unlinkBlocked" @click="unlink">Verbindung trennen</v-btn>
-                <v-btn v-if="!section && !directExerciseId && !activity && linkVersion && unlinkBlocked" variant="text" :loading="checkingUnlink"
+                <v-btn v-if="canEditConnection && !section && !directExerciseId && !activity && linkVersion && unlinkBlocked" variant="text" :loading="checkingUnlink"
                     :disabled="disabled || loading || unlinking || checkingUnlink" @click="checkUnlink">LF-Stand prüfen</v-btn>
                 <v-spacer />
                 <v-btn variant="text" min-height="44" :disabled="unlinking" @click="close">Schließen</v-btn>
@@ -61,6 +61,7 @@ const props = defineProps({ work: Object, disabled: Boolean, module: Boolean, ex
     section: { type: String, default: '' }, directExerciseId: { type: String, default: '' } })
 const unlinkTimeout = 120000
 const admin = useAdminStore()
+const canEditConnection = computed(() => workAutomationEnabled(props.work))
 const activity = computed(() => workAssessmentActivity(admin.config?.user?.id, props.work))
 const key = computed(() => workDropboxKey(admin.config?.user?.id, props.work))
 const hasModuleLink = computed(() => Boolean(workDropboxStates.get(key.value)?.module_link?.folder?.id))
@@ -129,7 +130,7 @@ function failureMessage(failure, fallback = 'Der Ordnerinhalt konnte nicht gelad
 }
 
 async function open() {
-    if (props.disabled || !key.value || !workAutomationEnabled(props.work) || unlinking.value) return
+    if (props.disabled || !key.value || (!canEditConnection.value && !props.work?.network_test) || unlinking.value) return
     reset()
     opened.value = true
     entries.value = []

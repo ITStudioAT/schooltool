@@ -12,15 +12,19 @@ class NetworkTest extends Model
     protected $fillable = [
         'teaching_course_id', 'owner_id', 'title', 'room_plan', 'question_pools', 'question_counts',
         'points', 'start_mode', 'duration_minutes', 'starts_at', 'ends_at',
+        'teaching_course_work_id', 'work_student_ids', 'room_plan_mode',
     ];
 
-    protected $hidden = ['question_pools'];
+    protected $hidden = ['question_pools', 'work_student_ids', 'dropbox_setup'];
+
+    protected $attributes = ['room_plan_mode' => 'fixed', 'clock_version' => 0];
 
     protected function casts(): array
     {
         return [
             'room_plan' => 'integer', 'question_pools' => 'array', 'question_counts' => 'array', 'points' => 'array',
-            'duration_minutes' => 'integer', 'starts_at' => 'integer', 'ends_at' => 'integer',
+            'duration_minutes' => 'integer', 'starts_at' => 'integer', 'ends_at' => 'integer', 'work_student_ids' => 'array',
+            'paused_at' => 'integer', 'stopped_at' => 'integer', 'clock_version' => 'integer', 'dropbox_setup' => 'array',
         ];
     }
 
@@ -29,18 +33,45 @@ class NetworkTest extends Model
         return $this->belongsTo(TeachingCourse::class);
     }
 
+    public function teachingCourseWork(): BelongsTo
+    {
+        return $this->belongsTo(TeachingCourseWork::class);
+    }
+
     public function attempts(): HasMany
     {
         return $this->hasMany(NetworkTestAttempt::class);
     }
 
+    public function accessWindows(): HasMany
+    {
+        return $this->hasMany(NetworkTestAccessWindow::class);
+    }
+
     public function statusAt(int $now): string
     {
         return match (true) {
+            $this->stopped_at !== null => 'ended',
             $this->starts_at === null => 'waiting',
             $now < $this->starts_at => 'scheduled',
+            $this->paused_at !== null => 'paused',
             $now >= $this->ends_at => 'ended',
             default => 'running',
+        };
+    }
+
+    public function effectiveEnd(): ?int
+    {
+        return $this->stopped_at ?? ($this->paused_at === null ? $this->ends_at : null);
+    }
+
+    public function remainingAt(int $timestamp): ?int
+    {
+        return match ($this->statusAt($timestamp)) {
+            'paused' => $this->ends_at - $this->paused_at,
+            'running' => $this->ends_at - $timestamp,
+            'ended' => 0,
+            default => null,
         };
     }
 

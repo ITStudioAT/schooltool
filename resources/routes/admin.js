@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import {
     networkAdditionalQuestionsPath, networkBuildPath, networkDeviceQuestionsPath, networkRoomPlanNumbers, networkRoomPlanPath,
+    networkTasksPath, networkTestsPath,
 } from '@/pages/admin/teachingTools/networkRoomPlans'
 
 const Index = () => import('@/pages/admin/index/Index.vue')
@@ -56,9 +57,15 @@ export const routes = [
     { path: '/admin/teaching-tools/multiple-choice', component: TeachingTools, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/tests', component: TeachingTools, props: { section: 'tests' }, meta: { capability: 'teaching' } },
     {
-        path: '/admin/teaching-tools/tests/networks',
+        path: networkTestsPath,
         component: TeachingTools,
         props: { section: 'tests', testPage: 'networks' },
+        meta: { capability: 'teaching' },
+    },
+    {
+        path: networkTasksPath,
+        component: TeachingTools,
+        props: { section: 'tests', testPage: 'network-tasks' },
         meta: { capability: 'teaching' },
     },
     {

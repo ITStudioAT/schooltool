@@ -59,6 +59,22 @@ describe('CourseWorkStore', () => {
         expect(store.selected_courseWork).toEqual(success ? null : { id: 10 })
     })
 
+    it('updates the linked test on the matching work after a confirmed start', () => {
+        const store = useCourseWorkStore()
+        const test = { id: 81, work_id: 10, course_id: 2, status: 'running' }
+        const work = { id: 10, teaching_course_id: 2, network_test: { id: 81, status: 'waiting' }, groups: [{ grade: '2' }] }
+        store.courseWorks = [structuredClone(work)] as never
+        store.selected_courseWork = structuredClone(work) as never
+
+        store.updateNetworkTestSummary({ ...test, course_id: 9 })
+        store.updateNetworkTestSummary({ ...test, id: 82 })
+        expect(store.courseWorks[0]).toEqual(work)
+
+        store.updateNetworkTestSummary(test)
+        expect(store.courseWorks[0]).toEqual({ ...work, network_test: test })
+        expect(store.selected_courseWork).toEqual(store.courseWorks[0])
+    })
+
     it('index loads works by course id', async () => {
         axiosMock.get.mockResolvedValue({
             data: {

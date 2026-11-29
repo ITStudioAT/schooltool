@@ -8,26 +8,32 @@
         <h1 v-if="!isGroundFloorPlan" id="teaching-tests-title" class="text-h5 font-weight-bold mb-4">
             {{ currentPage.title }}
         </h1>
+        <nav v-if="page === 'networks' || page === 'network-tasks'" aria-label="Netzwerke"
+            class="teaching-tests__network-nav mb-4">
+            <v-btn :to="networkTestsPath" exact :active="page === 'networks'" :ripple="false" :variant="page === 'networks' ? 'tonal' : 'text'"
+                color="primary" height="44" class="text-none">Testübersicht</v-btn>
+            <v-btn :to="networkTasksPath" exact :active="page === 'network-tasks'" :ripple="false"
+                :variant="page === 'network-tasks' ? 'tonal' : 'text'"
+                color="primary" height="44" class="text-none">Aufgabenbereiche</v-btn>
+        </nav>
 
         <ul v-if="page === 'overview'" class="teaching-tool-card-grid">
             <li>
-                <TeachingToolCard title="Netzwerke" heading-tag="h2" :to="networksPath" />
+                <TeachingToolCard title="Netzwerke" heading-tag="h2" :to="networkTestsPath" />
             </li>
         </ul>
-        <template v-else-if="page === 'networks'">
-            <NetworkTests :key="schoolId" />
-            <ul class="teaching-tool-card-grid teaching-tests__sections">
-                <li>
-                    <TeachingToolCard title="Netzwerk bauen" heading-tag="h2" :to="networkBuildPath" />
-                </li>
-                <li>
-                    <TeachingToolCard title="Fragen zu Geräten" heading-tag="h2" :to="networkDeviceQuestionsPath" />
-                </li>
-                <li>
-                    <TeachingToolCard title="Weitere Fragen" heading-tag="h2" :to="networkAdditionalQuestionsPath" />
-                </li>
-            </ul>
-        </template>
+        <NetworkTests v-else-if="page === 'networks'" :key="schoolId" />
+        <ul v-else-if="page === 'network-tasks'" class="teaching-tool-card-grid teaching-tests__sections">
+            <li>
+                <TeachingToolCard title="Netzwerk bauen" heading-tag="h2" :to="networkBuildPath" />
+            </li>
+            <li>
+                <TeachingToolCard title="Fragen zu Geräten" heading-tag="h2" :to="networkDeviceQuestionsPath" />
+            </li>
+            <li>
+                <TeachingToolCard title="Weitere Fragen" heading-tag="h2" :to="networkAdditionalQuestionsPath" />
+            </li>
+        </ul>
         <ul v-else-if="page === 'build-network'" class="teaching-tool-card-grid">
             <li v-for="planNumber in networkRoomPlanNumbers" :key="planNumber">
                 <TeachingToolCard :title="`Raumplan ${planNumber}`" heading-tag="h2" :to="networkRoomPlanPath(planNumber)" />
@@ -48,6 +54,7 @@ import TeachingToolCard from './TeachingToolCard.vue'
 import { networkRoomPlanEditor } from './networkRoomPlanEditors'
 import {
     networkAdditionalQuestionsPath, networkBuildPath, networkDeviceQuestionsPath, networkRoomPlanNumbers, networkRoomPlanPath,
+    networkTasksPath, networkTestsPath,
 } from './networkRoomPlans'
 import './teachingToolCards.css'
 
@@ -66,13 +73,15 @@ const roomPlanDraftKey = computed(() => {
 })
 
 const testsPath = '/admin/teaching-tools/tests'
-const networksPath = `${testsPath}/networks`
+const backToTests = { to: testsPath, label: 'Zu den Tests' }
+const backToTasks = { to: networkTasksPath, label: 'Zu den Aufgabenbereichen' }
 const pages = {
     overview: { title: 'Tests' },
-    networks: { title: 'Netzwerke', back: { to: testsPath, label: 'Zur Testübersicht' } },
-    'build-network': { title: 'Netzwerk bauen', back: { to: networksPath, label: 'Zurück zu Netzwerke' } },
-    'device-questions': { title: 'Fragen zu Geräten', back: { to: networksPath, label: 'Zurück zu Netzwerke' } },
-    'additional-questions': { title: 'Weitere Fragen', back: { to: networksPath, label: 'Zurück zu Netzwerke' } },
+    networks: { title: 'Netzwerke', back: backToTests },
+    'network-tasks': { title: 'Aufgabenbereiche', back: backToTests },
+    'build-network': { title: 'Netzwerk bauen', back: backToTasks },
+    'device-questions': { title: 'Fragen zu Geräten', back: backToTasks },
+    'additional-questions': { title: 'Weitere Fragen', back: backToTasks },
 }
 const currentPage = computed(() => props.page === 'room-plan'
     ? { title: `Raumplan ${props.roomPlanNumber}`, back: { to: networkBuildPath, label: 'Zu den Raumplänen' } }
@@ -85,7 +94,13 @@ const currentPage = computed(() => props.page === 'room-plan'
 }
 
 .teaching-tests__sections {
-    grid-template-columns: minmax(0, 1fr);
-    max-width: 960px;
+    max-width: 1080px;
+}
+
+.teaching-tests__network-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-inline: 6px;
 }
 </style>

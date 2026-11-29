@@ -1,10 +1,12 @@
 <template>
-    <section class="network-floor" :inert="readOnly || undefined" @pointermove="movePointer"
+    <section ref="editor" class="network-floor" :inert="readOnly || undefined" @pointermove="movePointer"
         @pointerup="finishPointer" @pointercancel="cancelPointer" @lostpointercapture="cancelPointer"
         @keydown.esc="cancelWiring"
         @click.self="clearPlacementSelection">
         <header ref="planHeader" class="network-floor__controls network-floor__header mb-3">
-            <component :is="headingTag" id="ground-floor-title" class="text-h5 font-weight-bold">Raumplan 1: Erdgeschoss</component>
+            <component :is="headingTag" id="ground-floor-title" class="text-h5 font-weight-bold">
+                {{ roomLayout ? 'Zufälliger Raumplan: Erdgeschoss' : 'Raumplan 1: Erdgeschoss' }}
+            </component>
             <div v-if="!readOnly" class="network-floor__controls" role="group" aria-label="Grundriss-Zoom">
                 <v-btn type="button" variant="outlined" height="44" min-width="44" class="network-floor__zoom-step"
                     aria-label="Grundriss verkleinern" :disabled="zoom <= minZoom" @pointerdown="startActionTap"
@@ -90,35 +92,39 @@
                     aria-live="polite" aria-atomic="true">
                     <v-card-text class="pa-3">
                         <div class="d-flex align-start justify-space-between ga-2 mb-1">
-                            <h3 class="text-subtitle-1 font-weight-bold">{{ taskSteps[selectedTaskStep].title }}</h3>
-                            <span v-if="completedTaskSteps[taskSteps[selectedTaskStep].id]" class="text-success">
+                            <h3 class="text-subtitle-1 font-weight-bold">{{ selectedTask.title }}</h3>
+                            <span v-if="completedTaskSteps[selectedTask.id]" class="text-success">
                                 <v-icon icon="mdi-check" size="24" aria-hidden="true" />
                                 <span class="d-sr-only">Arbeitsschritt erfüllt</span>
                             </span>
                         </div>
-                        <p class="network-floor__task-text text-body-2">{{ taskSteps[selectedTaskStep].text }}</p>
+                        <p class="text-caption text-medium-emphasis mb-2">
+                            Gewichtung {{ selectedTask.weight }} %
+                            <template v-if="taskPoints !== null"> · {{ formatPoints(taskPoints) }}</template>
+                        </p>
+                        <p class="network-floor__task-text text-body-2">{{ selectedTask.text }}</p>
                     </v-card-text>
                 </v-card>
             </details>
             <div ref="viewport" class="network-floor__viewport" tabindex="0" role="region" aria-label="Scrollbarer Grundriss"
                 @click.self="clearPlacementSelection">
                 <div class="network-floor__extent" @click.self="clearPlacementSelection">
-                    <div class="network-floor__plan" role="group" aria-label="Grundriss" @click.self="clearPlacementSelection">
+                    <div class="network-floor__plan" :style="layoutStyle" role="group" aria-label="Grundriss" @click.self="clearPlacementSelection">
                         <div class="network-floor__room">
                             {{ roomLabels['office-1'] }}
-                            <span class="network-floor__door" aria-hidden="true" />
+                            <span class="network-floor__door" :style="doorStyle(roomLayout?.doors[0])" aria-hidden="true" />
                         </div>
                         <div class="network-floor__room">
                             {{ roomLabels['office-2'] }}
-                            <span class="network-floor__door" aria-hidden="true" />
+                            <span class="network-floor__door" :style="doorStyle(roomLayout?.doors[1])" aria-hidden="true" />
                         </div>
                         <div class="network-floor__room">
                             {{ roomLabels.server }}
-                            <span class="network-floor__door" aria-hidden="true" />
+                            <span class="network-floor__door" :style="doorStyle(roomLayout?.doors[2])" aria-hidden="true" />
                         </div>
                         <div class="network-floor__room network-floor__foyer">
                             {{ roomLabels.foyer }}
-                            <span class="network-floor__door network-floor__entrance" aria-hidden="true" />
+                            <span class="network-floor__door network-floor__entrance" :style="doorStyle(roomLayout?.entrance)" aria-hidden="true" />
                         </div>
                         <div ref="layer" class="network-floor__placements"
                             :class="{ 'is-selecting': canPlaceBySelection, 'is-wiring': wiringActive,
@@ -400,7 +406,8 @@ import { channelCenterShift, channelCorners, channelStroke, channelTopology, fur
 import {
     readNetworkRoomPlanDraft, restoreNetworkRoomPlanDraft, saveNetworkRoomPlanDraft, serializeNetworkRoomPlanDraft,
 } from './networkRoomPlanDraft'
-import { roomPlanTaskCompletion } from './networkRoomPlanTasks'
+import { roomPlanTaskCompletion, roomPlanTaskSteps as taskSteps } from './networkRoomPlanTasks'
+import { formatPoints, percentageOfPoints } from './networkTestDisplay'
 import { floorPatchAssignments, networkStatus, patchDeviceLabel, rackCableAssignments } from './networkRackConnectivity'
 import { rackHasPatchPanel, rackModuleLabels } from './networkRackModules'
 import { useNetworkBundleWiring } from './useNetworkBundleWiring'
@@ -415,60 +422,32 @@ const zoomStep = 5
 const props = defineProps({
     draftKey: { type: String, default: null },
     serverDraft: { type: Object, default: undefined },
+    roomLayout: { type: Object, default: null },
     readOnly: Boolean,
+    reportTasks: Boolean,
+    buildPoints: { type: Number, default: null },
     headingTag: { type: String, default: 'h1' },
 })
-const emit = defineEmits(['draft-change'])
-const taskSteps = [
-    {
-        id: 'furniture',
-        title: 'Büros und Foyer einrichten',
-        text: 'Verteile fünf Arbeitsplätze auf Büro 1 und Büro 2.\n'
-            + 'Du entscheidest, welches Büro drei Plätze bekommt und welches zwei.\n'
-            + 'Stelle im Foyer vier Stehtische für Besucher:innen mit Laptops auf.',
-    },
-    {
-        id: 'rack',
-        title: 'Serverschrank bestücken',
-        text: 'Stelle einen Serverschrank in den Serverraum.\n'
-            + 'Baue über „Serverschrank konfigurieren“ ein Patchpanel, einen Switch, einen Router und einen Datenserver ein.\n'
-            + 'Speichere die Bestückung.',
-    },
-    {
-        id: 'ducts',
-        title: 'Kabelwege zum Serverraum verlegen',
-        text: 'Verlege Kabelkanäle so, dass von jedem Büro ein durchgehender Kabelweg bis zum Serverraum entsteht.\n'
-            + 'Verwende in beiden Büros ausreichend Netzwerkdosen, damit jeder Arbeitsplatz eine eigene Buchse hat.',
-    },
-    {
-        id: 'accessPoint',
-        title: 'WLAN im Foyer vorbereiten',
-        text: 'Platziere im Foyer ein passendes Gerät, damit sich die Laptops per WLAN verbinden können.\n'
-            + 'Falls nötig, verlege auch im Foyer Kabelkanäle, damit der Kabelweg bis zum Serverraum durchgehend ist.\n'
-            + 'Stelle für das Gerät eine freie Netzwerkbuchse bereit.',
-    },
-    {
-        id: 'deviceCables',
-        title: 'Geräte an die Netzwerkdosen anschließen',
-        text: 'Schließe alle Geräte per Patchkabel an eine freie Buchse einer Netzwerkdose an.',
-    },
-    {
-        id: 'bundle',
-        title: 'Kabelstrang anschließen',
-        text: 'Setze im Serverraum einen Kabelstrang-Ausgang an den Kabelkanal.\n'
-            + 'Verbinde den Ausgang mit dem Werkzeug „Kabelstrang“ mit dem Serverschrank.',
-    },
-    {
-        id: 'rackCables',
-        title: 'Serverschrank verkabeln',
-        text: 'Konfiguriere den Serverschrank (mittels Patchkabel) so, dass das LAN, WLAN, Internet '
-            + 'und der Zugriff auf den Datenserver funktionieren.\n'
-            + 'Die Symbole werden grün.\n'
-            + 'Prüfe, ob alle fünf Arbeitsplätze per LAN und alle vier Laptops an den Stehtischen per WLAN '
-            + 'mit dem Internet verbunden sind.',
-    },
-]
+const emit = defineEmits(['draft-change', 'tasks-checked'])
+const layoutStyle = computed(() => {
+    const layout = props.roomLayout
+    if (!layout) return undefined
+    return {
+        '--office-columns': `${layout.office_width}fr`,
+        '--foyer-columns': `${100 - layout.office_width}fr`,
+        '--office-one-row': `${layout.room_rows[0]}fr`,
+        '--office-two-row': `${layout.room_rows[1]}fr`,
+        '--server-row': `${layout.room_rows[2]}fr`,
+    }
+})
+
+function doorStyle(position) {
+    return position === undefined ? undefined : { '--door-position': `${position}%` }
+}
 const selectedTaskStep = ref(0)
+const selectedTask = computed(() => taskSteps[selectedTaskStep.value])
+const taskPoints = computed(() => percentageOfPoints(props.buildPoints, selectedTask.value.weight))
+const editor = ref(null)
 const viewport = ref(null)
 const planHeader = ref(null)
 const resetDialogOpen = ref(false)
@@ -520,8 +499,8 @@ const zoom = ref(!props.readOnly && Number.isInteger(draft.zoom) && draft.zoom >
     ? draft.zoom : startZoom)
 const { layer, placements, selection, selectedPlacement, selectedWorkstation, canPlaceBySelection, drag, placementPreview,
     previewPlacement, clearPlacementPreview, remaining, startDrag, moveDrag, finishDrag, cancelDrag, selectDevice, clickPlan,
-    startPlanTap, finishPlanTap, placeAtCenter, rotateWorkstation, removeSelectedPlacement } =
-    useNetworkDevicePlacement(resolvePlacement, draft.placements)
+    startPlanTap, finishPlanTap, placeAtCenter, rotateWorkstation, removeSelectedPlacement, refreshDragPosition, cancelActiveDrag } =
+    useNetworkDevicePlacement(resolvePlacement, draft.placements, { editor, viewport })
 const patch = useNetworkPatchCables({ layer, wallsById, placements, markerElements, move: drag, initialConnections: draft.connections,
     clearSelection: () => { selection.value = null } })
 const bundle = useNetworkBundleWiring({ layer, placements, endPoint: patch.endPoint })
@@ -561,6 +540,11 @@ const completedTaskSteps = computed(() => roomPlanTaskCompletion({
     assignmentsByRack: assignmentsByRack.value,
     network: rackPreview.value ? networkStatus(placements.value, assignmentsByRack.value) : network.value,
 }))
+if (props.reportTasks) {
+    watch(completedTaskSteps, status => {
+        if (roomsById.value.size) emit('tasks-checked', status)
+    }, { flush: 'post' })
+}
 const onlineClients = computed(() => network.value.clients)
 const onlineAccessPoints = computed(() => network.value.accessPoints)
 const movingRack = computed(() => placedRacks.value.find(rack => rack.id === drag.value?.placementId))
@@ -595,12 +579,14 @@ watch(() => [markerActionTarget.value, actionPlacement.value?.x, actionPlacement
     actionPlacement.value?.channelId, actionPlacement.value?.channelPosition, selectedWorkstation.value?.rotation,
     zoom.value], syncMarkerActions, { flush: 'post' })
 watch(zoom, syncPlanGeometry, { flush: 'post' })
+watch(() => props.readOnly, readOnly => { if (readOnly) cancelActiveDrag() })
 onMounted(() => {
     syncPlanGeometry()
     geometryObserver = new ResizeObserver(syncPlanGeometry)
     geometryObserver.observe(layer.value)
     window.addEventListener('resize', syncPlanGeometry)
     window.addEventListener('scroll', handlePlanScroll, { capture: true, passive: true })
+    window.addEventListener('blur', cancelActiveDrag)
     document.addEventListener('click', clickOutsidePlan)
     document.addEventListener('pointerdown', outsideTap.startActionTap)
     document.addEventListener('pointerup', finishOutsideTap)
@@ -610,6 +596,7 @@ onUnmounted(() => {
     geometryObserver?.disconnect()
     window.removeEventListener('resize', syncPlanGeometry)
     window.removeEventListener('scroll', handlePlanScroll, true)
+    window.removeEventListener('blur', cancelActiveDrag)
     document.removeEventListener('click', clickOutsidePlan)
     document.removeEventListener('pointerdown', outsideTap.startActionTap)
     document.removeEventListener('pointerup', finishOutsideTap)
@@ -671,6 +658,7 @@ function syncPlanGeometry() {
 
 function handlePlanScroll() {
     clearPlacementPreview()
+    refreshDragPosition()
     syncMarkerActions()
 }
 
@@ -824,6 +812,7 @@ function beginBundle(outlet = null) {
 }
 
 function cancelWiring() {
+    cancelActiveDrag()
     patch.cancel()
     bundle.cancel()
 }
@@ -861,6 +850,7 @@ function consumePlanTap(event) {
 }
 
 function escapeMarker() {
+    if (cancelActiveDrag()) return
     if (wiringActive.value) cancelWiring()
     else closeMarkerActions()
 }
@@ -1200,8 +1190,8 @@ function attachedOutletsFit(channelId, wall, bounds) {
     box-sizing: border-box;
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-    grid-template-rows: repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(0, var(--office-columns, 2fr)) minmax(0, var(--foyer-columns, 1fr));
+    grid-template-rows: minmax(0, var(--office-one-row, 1fr)) minmax(0, var(--office-two-row, 1fr)) minmax(0, var(--server-row, 1fr));
     aspect-ratio: 4 / 3;
     gap: var(--inner-wall);
     border: var(--outer-wall) solid var(--wall);
@@ -1256,7 +1246,7 @@ function attachedOutletsFit(channelId, wall, bounds) {
 .network-floor__door {
     position: absolute;
     z-index: 1;
-    inset-block-start: 50%;
+    inset-block-start: var(--door-position, 50%);
     inset-inline-end: 0;
     inline-size: var(--door-size);
     block-size: var(--door-size);
@@ -1277,7 +1267,7 @@ function attachedOutletsFit(channelId, wall, bounds) {
 
 .network-floor__entrance {
     inset-block: auto 0;
-    inset-inline: 50% auto;
+    inset-inline: var(--door-position, 50%) auto;
     transform: translateX(-50%);
     border-inline-end: 1px solid var(--wall);
     border-block-end: 0;

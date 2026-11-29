@@ -1,0 +1,44 @@
+[
+    {
+        "id": "furniture",
+        "weight": 10,
+        "title": "Büros und Foyer einrichten",
+        "text": "Verteile fünf Arbeitsplätze auf Büro 1 und Büro 2.\nDu entscheidest, welches Büro drei Plätze bekommt und welches zwei.\nStelle im Foyer vier Stehtische für Besucher:innen mit Laptops auf."
+    },
+    {
+        "id": "rack",
+        "weight": 10,
+        "title": "Serverschrank bestücken",
+        "text": "Stelle einen Serverschrank in den Serverraum.\nBaue über „Serverschrank konfigurieren“ ein Patchpanel, einen Switch, einen Router und einen Datenserver ein.\nSpeichere die Bestückung."
+    },
+    {
+        "id": "ducts",
+        "weight": 22,
+        "title": "Kabelwege zum Serverraum verlegen",
+        "text": "Verlege Kabelkanäle so, dass von jedem Büro ein durchgehender Kabelweg bis zum Serverraum entsteht.\nVerwende in beiden Büros ausreichend Netzwerkdosen, damit jeder Arbeitsplatz eine eigene Buchse hat."
+    },
+    {
+        "id": "accessPoint",
+        "weight": 16,
+        "title": "WLAN im Foyer vorbereiten",
+        "text": "Platziere im Foyer ein passendes Gerät, damit sich die Laptops per WLAN verbinden können.\nFalls nötig, verlege auch im Foyer Kabelkanäle, damit der Kabelweg bis zum Serverraum durchgehend ist.\nStelle für das Gerät eine freie Netzwerkbuchse bereit."
+    },
+    {
+        "id": "deviceCables",
+        "weight": 10,
+        "title": "Geräte an die Netzwerkdosen anschließen",
+        "text": "Schließe alle Geräte per Patchkabel an eine freie Buchse einer Netzwerkdose an."
+    },
+    {
+        "id": "bundle",
+        "weight": 10,
+        "title": "Kabelstrang anschließen",
+        "text": "Setze im Serverraum einen Kabelstrang-Ausgang an den Kabelkanal.\nVerbinde den Ausgang mit dem Werkzeug „Kabelstrang“ mit dem Serverschrank."
+    },
+    {
+        "id": "rackCables",
+        "weight": 22,
+        "title": "Serverschrank verkabeln",
+        "text": "Konfiguriere den Serverschrank (mittels Patchkabel) so, dass das LAN, WLAN, Internet und der Zugriff auf den Datenserver funktionieren.\nDie Symbole werden grün.\nPrüfe, ob alle fünf Arbeitsplätze per LAN und alle vier Laptops an den Stehtischen per WLAN mit dem Internet verbunden sind."
+    }
+]

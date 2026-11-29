@@ -31,8 +31,10 @@ class WorkGradeVisibilityController extends Controller
             $status = $work->status ?? [];
             abort_unless(($status['grade_visibility']['changed_at'] ?? null) === $data['expected_changed_at'],
                 409, 'Die Ergebnisfreigabe hat sich geändert. Bitte die Arbeit erneut laden.');
-            if ($visible) {
-                abort_if($this->studentsWithResults($work) === [], 409, 'Bitte zuerst mindestens eine persönliche Bewertung speichern.');
+            if ($visible && $this->studentsWithResults($work) === [] && ! $this->hasCompletedNetworkPlan($work)) {
+                abort(409, $work->networkTest
+                    ? 'Für die Freigabe ist eine abgeschlossene Praxisabgabe mit Raumplan oder eine persönliche Bewertung erforderlich.'
+                    : 'Bitte zuerst mindestens eine persönliche Bewertung speichern.');
             }
             $changedAt = now()->toISOString();
             $visibility = $status['grade_visibility'] ?? [];
@@ -86,6 +88,15 @@ class WorkGradeVisibilityController extends Controller
 
         return response()->json(['data' => $entries->serializeWork($work)])
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function hasCompletedNetworkPlan(TeachingCourseWork $work): bool
+    {
+        $test = $work->networkTest;
+
+        return $test !== null && $test->attempts()->whereNotNull('completed_at')->whereNotNull('room_plan_state')
+            ->when($test->room_plan_mode === 'random', fn ($attempts) => $attempts->whereNotNull('room_layout'))
+            ->exists();
     }
 
     /** @return list<int> */

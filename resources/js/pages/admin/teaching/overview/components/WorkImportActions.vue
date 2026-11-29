@@ -29,7 +29,7 @@ const key = computed(() => workDropboxKey(admin.config?.user?.id, props.work))
 const state = computed(() => workDropboxStates.get(key.value))
 const needsPreparation = computed(() => workNeedsPreparation(props.work, state.value))
 const hasLink = computed(() => Boolean(state.value?.module_link?.folder?.id || state.value?.folder?.id))
-const canRetryPreparation = computed(() => Boolean(state.value?.module_link?.folder?.id) && needsPreparation.value
+const canRetryPreparation = computed(() => !props.work?.network_test && Boolean(state.value?.module_link?.folder?.id) && needsPreparation.value
     && workFolderNeedsRetry(state.value, workExerciseCheck(key.value, props.work, props.date)))
 const canQuickImport = computed(() => !statusLoading.value && confirmedKey.value === key.value
     && workDropboxStates.get(key.value)?.can_quick_import === true)

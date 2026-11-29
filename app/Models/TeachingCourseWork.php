@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class TeachingCourseWork extends Model
 {
@@ -59,6 +60,11 @@ class TeachingCourseWork extends Model
         return $this->belongsTo(TeachingCourse::class);
     }
 
+    public function networkTest(): HasOne
+    {
+        return $this->hasOne(NetworkTest::class);
+    }
+
     public function studentReleaseEnded(): bool
     {
         return ! empty($this->status['student_distribution']['ended_at']);
@@ -72,6 +78,12 @@ class TeachingCourseWork extends Model
     public function automationEnabled(): bool
     {
         return ($this->status['automation_enabled'] ?? true) !== false;
+    }
+
+    public function assertDropboxAssessmentAvailable(): void
+    {
+        abort_if($this->networkTest()->exists(), 422,
+            'Diese Arbeit hat einen Netzwerktest. Start, Abgaben und Beurteilungen sind in Schooltool verfügbar.');
     }
 
     public function gradesVisibleToStudents(): bool

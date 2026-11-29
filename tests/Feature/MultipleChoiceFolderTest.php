@@ -13,6 +13,7 @@ use App\Services\MultipleChoice\McTestExchange;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Sleep;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 
@@ -404,18 +405,23 @@ test('automatic Dropbox probes clear stale read confirmation on rejected or malf
     $context['teacher']->assignRole('super_admin');
     DropboxConnection::factory()->create(['user_id' => $context['teacher']->id]);
     $this->actingAs($context['teacher']);
+    Sleep::fake();
+    $listing = Http::sequence()->push(['entries' => [], 'has_more' => false]);
+    match ($failure) {
+        'revoked' => $listing->push([], 401),
+        'malformed' => $listing->push([]),
+        'timeout' => $listing->pushFailedConnection()->pushFailedConnection()->pushFailedConnection(),
+    };
     Http::fake(['https://api.dropboxapi.com/oauth2/token' => Http::response(['access_token' => 'automatic-access']),
-        'https://api.dropboxapi.com/2/files/list_folder' => Http::sequence()->push(['entries' => [], 'has_more' => false])->pushResponse(match ($failure) {
-            'revoked' => Http::response([], 401),
-            'malformed' => Http::response([]),
-            'timeout' => Http::failedConnection(),
-        })]);
+        'https://api.dropboxapi.com/2/files/list_folder' => $listing]);
     $success = $this->getJson('/api/admin/connections?probe=dropbox')->assertOk();
     expect($success->json('dropbox.read_checked_at'))->not->toBeNull();
 
     $failed = $this->getJson('/api/admin/connections?probe=dropbox')->assertOk()
         ->assertJsonPath('dropbox.read_checked_at', null)->assertJsonPath('dropbox.write_checked_at', null);
     expect($failed->json('dropbox.error'))->not->toBeNull();
+    expect($listing->isEmpty())->toBeTrue();
+    Sleep::assertSleptTimes($failure === 'timeout' ? 2 : 0);
     if ($failure === 'revoked') {
         $failed->assertJsonPath('dropbox.connected', false);
     }

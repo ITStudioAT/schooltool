@@ -1,4 +1,16 @@
 import { patchPanelModule, rackHasPatchPanel } from './networkRackModules'
+import { percentageOfPoints } from './networkTestDisplay'
+import roomPlanTaskSteps from './networkRoomPlanTaskSteps.json'
+
+export { roomPlanTaskSteps }
+
+export function roomPlanPracticalScore(maximum, completion) {
+    const criteria = roomPlanTaskSteps.map(({ id, title, weight }) => ({
+        id, title, weight, fulfilled: completion[id] === true, points: percentageOfPoints(maximum, weight),
+    }))
+    const earnedWeight = criteria.reduce((total, criterion) => total + (criterion.fulfilled ? criterion.weight : 0), 0)
+    return { criteria, earned: percentageOfPoints(maximum, earnedWeight) }
+}
 
 export function roomPlanTaskCompletion({ placements, rooms, walls, neighborsByChannel, floorAssignments, assignmentsByRack, network }) {
     function roomOf(placement) {

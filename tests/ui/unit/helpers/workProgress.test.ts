@@ -24,6 +24,14 @@ it('advances manual task dispatch completion to collection while leaving all lat
     expect(workNeedsPreparation(work, null)).toBe(true)
 })
 
+it('counts grades saved directly for a network test even with a legacy Dropbox automation setting', () => {
+    const work = { id: 64, automation_enabled: true, network_test: { id: 81 },
+        groups: [{ student_ids: [12], grade: '2' }], status: {} }
+
+    expect(workWorkflowProgress(work)).toMatchObject({ assessed: 1, gradingComplete: true, completed: false })
+    expect(workWorkflowProgress({ ...work, status: { completion_override: true } })).toMatchObject({ completed: true })
+})
+
 it('counts confirmed Mailpit result notifications separately and invalidates changed assessments', () => {
     const work = historicalWork()
     work.teaching_course_id = 16

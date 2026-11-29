@@ -643,6 +643,36 @@ describe('New work overview and assessment mode', () => {
         } finally { wrapper.unmount() }
     })
 
+    it.each([true, false])('uses the four work phases for a saved network test with automation %s', async automation => {
+        const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Netzwerke', groups: [], automation_enabled: automation,
+            status: {}, network_test: { id: 81, title: 'Netzwerkprüfung', status: 'waiting', start_mode: 'manual', duration_minutes: 25,
+                points: { build: 30, device: 5, additional: 0 } } }
+        const folder = { id: 'id:module', path: '/Fiktiv/Modul' }
+        const wrapper = mountOverview(work, { folder, module_link: { folder } }, true)
+        try {
+            await wrapper.get('.work-row v-icon').trigger('click')
+            const workflow = wrapper.get('[aria-label="Ablauf der Arbeit"]')
+            const stages = workflow.findAll('article')
+            expect(stages.map(stage => stage.get('.work-phase__title').text())).toEqual(['Vorbereiten', 'Bereitstellen', 'Abgeben', 'Bewerten'])
+            expect(stages[0].get('h4').text()).toContain('Netzwerkprüfung').toContain('35 Punkte')
+            expect(stages[0].text()).not.toContain('Lernmodul').not.toContain('Netzwerktests öffnen')
+            expect(stages[0].getComponent({ name: 'NetworkTestOverview' }).props()).toMatchObject({
+                test: { id: 81 }, workId: 65, courseId: 2,
+            })
+            expect(stages[1].get('h4').text()).toContain('Schülerbereich · 25 Minuten · Manueller Start')
+            expect(stages[1].getComponent({ name: 'NetworkTestTimingSettings' }).props()).toMatchObject({
+                test: { id: 81 }, workId: 65, courseId: 2,
+            })
+            expect(stages[1].text()).toContain('Test starten')
+            expect(stages[2].get('button[aria-label="Abgaben anzeigen"]').text()).not.toContain('Abgaben anzeigen')
+            expect(workflow.text()).not.toContain('Leistungsfeststellung erstellen').not.toContain('Gesamtstatus prüfen')
+            expect(wrapper.findAll('button').filter(button => button.text() === 'Test starten')).toHaveLength(1)
+            expect(stages[3].text()).toContain('Bewertungskontext kopieren').not.toContain('Netzwerk bauen').not.toContain('Textaufgaben')
+            expect(stages[3].get('h4').text()).not.toContain('Nächster Schritt')
+            expect(stages[3].text()).not.toContain('Praxis auswerten').not.toContain('Beurteilungen erfassen')
+        } finally { wrapper.unmount() }
+    })
+
     it('shows the existing participant total and a short deadline without redundant mode or folder text', async () => {
         const wrapper = mountOverview({ id: 65, teaching_course_id: 2, type: 'A5', title: 'Neue Arbeit',
             finish_until_date: '2026-10-21', finish_until_time: '14:45', groups: [], status: {} })

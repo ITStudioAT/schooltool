@@ -59,6 +59,22 @@ class TeachingCourseWorkEntrySyncService
         }
     }
 
+    /** @param list<int> $studentIds */
+    public function syncImportedResults(TeachingCourseWork $work, array $studentIds): void
+    {
+        $rows = $this->buildRowsFromGroups($work, $work->groups ?? []);
+        foreach ($rows as $row) {
+            if (! in_array($row['user_id'], $studentIds, true)) {
+                continue;
+            }
+            $identity = array_intersect_key($row, array_flip(['teaching_course_work_id', 'user_id', 'source']));
+            TeachingCourseStudentEntry::query()->updateOrCreate($identity, array_diff_key($row, $identity, [
+                'created_at' => true, 'updated_at' => true,
+            ]));
+        }
+        $this->syncGroupStudentIndex($work);
+    }
+
     public function syncGroupStudentIndex(TeachingCourseWork $work): int
     {
         if (! $this->supportsGroupStudentIndex() || ! $work->id) {
@@ -82,7 +98,9 @@ class TeachingCourseWorkEntrySyncService
 
     public function serializeWork(TeachingCourseWork $work, ?array $testDetails = null, ?array $assessmentRuns = null, ?array $resultMail = null): array
     {
+        $work->loadMissing('networkTest');
         $payload = $work->toArray();
+        $payload['network_test'] = $work->networkTest ? app(NetworkTestService::class)->teacherSummary($work->networkTest, now()->timestamp) : null;
         $assessmentRuns ??= app(TeachingAssessmentRuns::class)->summaries([$work->id]);
         $payload['assessment_run'] = $assessmentRuns[$work->id] ?? null;
         $resultMail ??= TeachingWorkResultMail::evidence([$work->id]);

@@ -2,7 +2,7 @@ import { canConnectPatchDevices } from './useNetworkPatchCables'
 import { normalizeRackModules, normalizeRackPatchConnections, rackHasPatchPanel } from './networkRackModules'
 import { firstFreeRackPort, isNumberedDevice, nextDeviceNumber } from './networkRackConnectivity'
 
-const floorLayoutVersion = 2
+export const floorLayoutVersion = 2
 
 function emptyDraft() {
     return { placements: [], connections: [] }

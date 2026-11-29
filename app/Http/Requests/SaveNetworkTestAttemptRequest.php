@@ -17,6 +17,7 @@ class SaveNetworkTestAttemptRequest extends FormRequest
     {
         $rules = [
             'revision' => ['required', 'integer', 'min:0', 'max:4294967294'],
+            'clock_version' => ['sometimes', 'required', 'integer', 'min:0', 'max:4294967295'],
             'answers' => ['present', 'array', 'list'],
             'answers.*' => ['required', 'array:question_id,answer'],
             'answers.*.question_id' => ['required', 'integer', 'min:1', 'distinct'],

@@ -50,9 +50,9 @@
                         <div class="work-row w-100" :class="workEntryBackgroundClass(work)">
                             <template v-if="workIsInitial(work)">
                                 <div class="d-flex flex-wrap align-center ga-2">
-                                    <v-icon :icon="workAutomationEnabled(work) ? 'mdi-brain' : 'mdi-account-check-outline'" color="#1e3a8a" size="18"
-                                        :title="workAutomationEnabled(work) ? 'Automatische Beurteilung' : 'Manuelle Beurteilung'"
-                                        :aria-label="workAutomationEnabled(work) ? 'Automatische Beurteilung' : 'Manuelle Beurteilung'"
+                                    <v-icon :icon="workUsesDropboxAssessment(work) ? 'mdi-brain' : 'mdi-account-check-outline'" color="#1e3a8a" size="18"
+                                        :title="workUsesDropboxAssessment(work) ? 'Automatische Beurteilung' : 'Manuelle Beurteilung'"
+                                        :aria-label="workUsesDropboxAssessment(work) ? 'Automatische Beurteilung' : 'Manuelle Beurteilung'"
                                         role="img" :aria-hidden="false" />
                                     <span class="work-initial-type text-primary">{{ workTypeModeLabel(work) }}</span>
                                     <WorkSimulationBadge :work="work" />
@@ -131,7 +131,7 @@
                                 <div v-else class="work-grade-distribution-placeholder"></div>
                                 <div class="work-actions work-import-actions d-flex align-center flex-wrap ga-2">
                                     <WorkImportActions :work="work" :disabled="Boolean(assessmentActivity(work))" @open="openImport" @link="openLink" />
-                                    <WorkExerciseExport :work="work" :course="selected_course" :date="work.date_for_all_groups || ''" :active="false" hide-activator />
+                                    <WorkExerciseExport v-if="!work.network_test" :work="work" :course="selected_course" :date="work.date_for_all_groups || ''" :active="false" hide-activator />
                                     <WorkEvaluationPdf :work="work" />
                                     <v-btn icon="mdi-delete" size="x-small" color="warning" variant="tonal" :disabled="Boolean(assessmentActivity(work))" @click.stop="openDeleteWorkDialog(work)" />
                                 </div>
@@ -158,17 +158,20 @@
                 <div v-if="savedWorkForTitle && !creatingWork && !handshakeAwaitingLink" ref="workWorkflow" tabindex="-1" class="mt-3 px-4">
                     <WorkCompletionToggle :work="savedWorkForTitle" :date="workflowDate" :now="deadlineNow" class="mb-3"
                         :disabled="assessmentLocked || workChecking || workExerciseBusy || is_saving || is_deleting_work" />
-                    <v-select v-if="workEditorShowsWorkflow && workflowDates.length > 1" :model-value="workflowDate" @update:model-value="workflowSelectedDate = $event"
+                    <v-select v-if="workEditorShowsWorkflow && !savedWorkForTitle.network_test && workflowDates.length > 1"
+                        :model-value="workflowDate" @update:model-value="workflowSelectedDate = $event"
                         :items="workflowDates" label="Durchführungstermin für den Ablauf"
                         density="compact" variant="outlined" hide-details class="mb-2" :disabled="workChecking || workExerciseBusy" />
                     <WorkWorkflowOverview v-if="workEditorShowsWorkflow"
                         :work="savedWorkForTitle" :course="selected_course" :date="workflowDate" :now="deadlineNow"
                         :assessment="workflowAssessment" :exercise-ready="workStudentDistributionAvailable(savedWorkForTitle)"
-                        :disabled="workChecking || is_saving || is_deleting_work || isEditingExistingDetails"
+                        :disabled="workChecking || is_saving || is_deleting_work || isEditingExistingDetails
+                            || Boolean(savedWorkForTitle.network_test && assessmentLocked)"
                         :link-error="work_folder_errors[workDropboxKey(config?.user?.id, savedWorkForTitle)]" :check-progress="workHasProgress(savedWorkForTitle)"
                         :assessment-count="`${workAssessedCount(savedWorkForTitle)} von ${totalCourseStudentsCount} beurteilt`"
                         :last-check="workflowLastCheck"
                         @link="openLink" @import="openImport" @saved="workflowWorkSaved"
+                        @test-updated="courseWorkStore.updateNetworkTestSummary"
                         @exercise-status="workExerciseStatus = $event" @progress-checked="rememberWorkflowCheck"
                         @check-busy="workChecking = $event" @busy="workExerciseBusy = $event" @deadline-saved="refreshWorks">
                         <template #secondary-actions>
@@ -280,15 +283,20 @@
                         </div>
                         <template v-if="action === 'new_course_work' || details_editable">
                             <v-text-field v-if="!work_form.id" v-model="work_form.title" label="Titel" />
-                            <div class="text-caption text-medium-emphasis mb-2" id="work-assessment-mode-label">Beurteilung</div>
-                            <v-btn-toggle v-model="work_form.automation_enabled" mandatory color="primary" variant="outlined"
-                                :disabled="is_saving || workChecking || workExerciseBusy || assessmentLocked" aria-labelledby="work-assessment-mode-label" class="work-assessment-mode">
-                                <v-btn :value="false" prepend-icon="mdi-account-check-outline">Manuelle Beurteilung</v-btn>
-                                <v-btn :value="true" prepend-icon="mdi-brain">Automatische Beurteilung</v-btn>
-                            </v-btn-toggle>
-                            <div class="text-caption text-medium-emphasis mt-2 mb-3">
-                                {{ work_form.automation_enabled ? 'Beurteilungen importieren; Ordner, Abgaben und Versand verfolgen.' : 'Beurteilungen direkt in Schooltool eintragen.' }}
-                            </div>
+                            <WorkTestSelection v-if="!work_form.id && selected_course?.id" v-model="work_form.test_selection"
+                                :course-id="selected_course.id" :work-title="work_form.title"
+                                :disabled="is_saving || Boolean(handshakePendingCreation)" />
+                            <template v-if="!savedWorkForTitle?.network_test">
+                                <div class="text-caption text-medium-emphasis mb-2" id="work-assessment-mode-label">Beurteilung</div>
+                                <v-btn-toggle v-model="work_form.automation_enabled" mandatory color="primary" variant="outlined"
+                                    :disabled="is_saving || workChecking || workExerciseBusy || assessmentLocked" aria-labelledby="work-assessment-mode-label" class="work-assessment-mode">
+                                    <v-btn :value="false" prepend-icon="mdi-account-check-outline">Manuelle Beurteilung</v-btn>
+                                    <v-btn :value="true" prepend-icon="mdi-brain">Automatische Beurteilung</v-btn>
+                                </v-btn-toggle>
+                                <div class="text-caption text-medium-emphasis mt-2 mb-3">
+                                    {{ work_form.automation_enabled ? 'Beurteilungen importieren; Ordner, Abgaben und Versand verfolgen.' : 'Beurteilungen direkt in Schooltool eintragen.' }}
+                                </div>
+                            </template>
                             <WorkHandshakeDraft v-if="!work_form.id && (work_form.automation_enabled || handshakeDraft || handshakeState.error)" v-model="handshakeDraft"
                                 :disabled="is_saving || Boolean(handshakePendingCreation)" @state="handshakeState = $event" />
                             <v-date-input v-model="work_form.date_for_all_groups" label="Datum (für alle Gruppen)" />
@@ -927,6 +935,7 @@ import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import WorkEvaluationImport from './WorkEvaluationImport.vue'
 import WorkImportActions from './WorkImportActions.vue'
 import WorkExerciseExport from './WorkExerciseExport.vue'
+import WorkTestSelection from './WorkTestSelection.vue'
 import WorkCheckProgress from './WorkCheckProgress.vue'
 import WorkDropboxLink from './WorkDropboxLink.vue'
 import WorkTitleEditor from './WorkTitleEditor.vue'
@@ -949,12 +958,13 @@ import WorkCreationProgress from './WorkCreationProgress.vue'
 import WorkSimulationBadge from './WorkSimulationBadge.vue'
 import { manualWorkStatusLabel, workCompletedLabel, workHasProgress, workManualCompletionFields, workWorkflowProgress } from '@/helpers/workProgress'
 import { workMarkedComplete } from '@/helpers/workCellStatus'
-import { workAutomationEnabled } from '@/helpers/workAutomation'
+import { workAutomationEnabled, workUsesDropboxAssessment } from '@/helpers/workAutomation'
+import { networkTestStatusLabel } from '@/pages/admin/teachingTools/networkTestDisplay'
 import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
 import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 
 export default {
-    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkHandshakeDraft, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
+    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkHandshakeDraft, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -1044,11 +1054,12 @@ export default {
         },
         workEditorShowsWorkflow() {
             return Boolean(this.savedWorkForTitle) && !this.creatingWork && !this.handshakeAwaitingLink
-                && workAutomationEnabled(this.work_form) && workAutomationEnabled(this.savedWorkForTitle)
+                && (Boolean(this.savedWorkForTitle.network_test)
+                    || (workAutomationEnabled(this.work_form) && workUsesDropboxAssessment(this.savedWorkForTitle)))
         },
         backgroundAssessmentWorks() {
             const workflowActive = ['edit_course_work', 'new_course_work'].includes(this.action) && this.workEditorShowsWorkflow
-            const foregroundWorkId = workflowActive ? this.savedWorkForTitle.id : null
+            const foregroundWorkId = workflowActive && !this.savedWorkForTitle.network_test ? this.savedWorkForTitle.id : null
             return (this.courseWorks ?? []).filter(work => work.id !== foregroundWorkId && this.assessmentActivity(work))
         },
         assessmentLocked() {
@@ -1332,7 +1343,7 @@ export default {
             handler(requests) {
                 for (const { key, work } of requests) {
                     if (!key) continue
-                    const date = workNeedsPreparation(work, workDropboxStates.get(key)) ? work.date_for_all_groups || '' : null
+                    const date = !work.network_test && workNeedsPreparation(work, workDropboxStates.get(key)) ? work.date_for_all_groups || '' : null
                     loadWorkFolderOverview(key, work, date).then(() => {
                         delete this.work_folder_errors[key]
                     }).catch(() => {
@@ -1440,6 +1451,7 @@ export default {
         canEditWorkTitle,
         workHasProgress,
         workAutomationEnabled,
+        workUsesDropboxAssessment,
         formatImportDate: formatViennaDateTime,
         openLink(work, options = {}) {
             const savedWork = this.courseWorks.find(item => String(item.id) === String(work?.id))
@@ -1448,7 +1460,7 @@ export default {
             else this.$refs.moduleLink.openLink(savedWork)
         },
         openImport(work, quick = false, results = null) {
-            if (!workAutomationEnabled(work) || this.assessmentActivity(work)) return
+            if ((!work.network_test && !workAutomationEnabled(work)) || this.assessmentActivity(work)) return
             if (results) this.$refs.evaluationImport.openImport(work, false, results)
             else if (quick) this.$refs.evaluationImport.openImport(work, true)
             else this.$refs.evaluationImport.openImport(work)
@@ -2124,6 +2136,8 @@ export default {
                     teaching_course_id: this.selected_course?.id || this.work_form.teaching_course_id,
                 }
                 if (this.work_form.id) delete payload.title
+                if (this.work_form.id || !payload.test_selection) delete payload.test_selection
+                if (payload.test_selection) payload.resume_module_link = Boolean(this.handshakeDraft)
 
                 let ok = false
                 if (requiresMaximum) payload.maximum_plus = Number(this.work_form.maximum_plus)
@@ -2136,12 +2150,12 @@ export default {
                 } else {
                     // Create new work
                     let result
-                    if (!this.handshakeDraft && !this.handshakePendingCreation && this.config?.user?.id && payload.teaching_course_id
+                    if (!payload.test_selection && !this.handshakeDraft && !this.handshakePendingCreation && this.config?.user?.id && payload.teaching_course_id
                         && pendingWorkCreation(this.config.user.id, payload.teaching_course_id)) {
-                        this.handshakeNotice = 'Ein früherer Anlageversuch ist noch ungeklärt. Bitte die Arbeit in der Übersicht prüfen oder denselben Versuch mit der Handshake-Datei wiederholen.'
+                        this.handshakeNotice = 'Ein früherer Anlageversuch ist noch ungeklärt. Prüfe die Arbeit in der Übersicht oder wiederhole dieselbe Auswahl.'
                         return
                     }
-                    if (this.handshakeDraft || this.handshakePendingCreation) {
+                    if (payload.test_selection || this.handshakeDraft || this.handshakePendingCreation) {
                         try {
                             this.handshakePendingCreation ||= JSON.parse(JSON.stringify({ ...payload, creation_request_id: workCreationRequest(this.config?.user?.id, payload.teaching_course_id) }))
                             const response = await axios.post('/api/admin/teaching/course_works', this.handshakePendingCreation)
@@ -2150,18 +2164,22 @@ export default {
                             clearWorkCreation(this.config?.user?.id, payload.teaching_course_id)
                             this.handshakePendingCreation = null
                         } catch (exception) {
-                            if (exception.response?.status === 422) {
+                            if (this.handshakePendingCreation?.test_selection && exception.response?.status === 422) {
+                                clearWorkCreation(this.config?.user?.id, payload.teaching_course_id)
+                                this.handshakePendingCreation = null
+                            } else if (exception.response?.status === 422) {
                                 this.handshakePendingCreation = null
                             }
                             this.handshakeNotice = exception.response?.status === 409
                                 ? 'Ein früherer Anlageversuch mit anderen Angaben besteht bereits. Bitte die Arbeitenübersicht prüfen.'
-                                : exception.response?.status === 422 ? exception.response.data?.message || 'Bitte die Angaben prüfen.'
+                                : [401, 403, 404, 422].includes(exception.response?.status) ? exception.response.data?.message || 'Bitte die Angaben prüfen.'
                                     : 'Die Anlage konnte nicht bestätigt werden. Erneut speichern prüft die ursprünglichen Angaben desselben Anlageversuchs.'
                             return
                         }
                     } else result = await this.courseWorkStore.store(payload)
                     ok = !!result
                     if (ok && result?.data?.id) {
+                        stayOnPage ||= Boolean(payload.test_selection)
                         createdWork = result.data
                         // Capture the new ID from the response
                         savedWorkId = result.data.id
@@ -2191,7 +2209,7 @@ export default {
                         }
                     } else if (stayOnPage) {
                         // Find the saved work and reload it for editing
-                        const savedWork = this.courseWorks.find((w) => w.id === savedWorkId)
+                        const savedWork = this.courseWorks.find((w) => w.id === savedWorkId) || createdWork
                         if (savedWork) {
                             this.editWork(savedWork)
                         }
@@ -2233,8 +2251,8 @@ export default {
             clearWorkCreation(userId, courseId)
             this.handshakePendingCreation = null
             this.editWork(work)
-            this.handshakeAwaitingLink = true
-            this.handshakeNotice = 'Die Arbeit wurde gefunden. Bitte die Lernmodul-Verknüpfung abschließen.'
+            this.handshakeAwaitingLink = work.status.creation_receipt.awaits_module_link ?? true
+            this.handshakeNotice = this.handshakeAwaitingLink ? 'Die Arbeit wurde gefunden. Bitte die Lernmodul-Verknüpfung abschließen.' : ''
         },
         handshakeLinkSaved(work) {
             if (String(work?.id) === String(this.work_form.id)) this.handshakeNotice = 'Das Lernmodul ist verknüpft. Der Prüfungsordner ist noch nicht bestätigt.'
@@ -2777,6 +2795,11 @@ export default {
             return workHasProgress({ ...work, status }) && !workNeedsPreparation(work, this.workFolderState(work))
         },
         workListWorkflow(work) {
+            if (work.network_test) {
+                const completed = workMarkedComplete(work)
+                const workflowLabel = completed ? manualWorkStatusLabel(work) : networkTestStatusLabel(work.network_test, this.deadlineNow)
+                return { workflowLabel, completed, assessed: false }
+            }
             if (!workAutomationEnabled(work)) {
                 return { workflowLabel: manualWorkStatusLabel(work), completed: workMarkedComplete(work), assessed: false }
             }

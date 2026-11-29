@@ -1,29 +1,67 @@
 <template>
-    <section class="network-tests mb-4" aria-label="Netzwerktests">
-        <div class="d-flex flex-wrap align-center ga-2 mb-3">
-            <v-btn color="primary" prepend-icon="mdi-plus" height="44" class="text-none" :loading="loading"
-                :disabled="!settings || loading || busy" @click="newTest">Neuer Test</v-btn>
-            <v-btn v-if="settings?.tests.length || (error && !settings)" variant="text" height="44" class="text-none"
-                :disabled="loading || busy" prepend-icon="mdi-refresh" @click="load">Aktualisieren</v-btn>
-        </div>
+    <section class="network-tests mb-4" aria-labelledby="network-tests-heading">
+        <header class="network-tests__header">
+            <h2 id="network-tests-heading" class="d-sr-only">Netzwerktests</h2>
+            <div class="network-tests__actions">
+                <v-btn v-if="settings || error" variant="text" height="44" class="text-none"
+                    :disabled="loading || busy || controlTestId !== null" prepend-icon="mdi-refresh" @click="load()">Aktualisieren</v-btn>
+                <v-btn color="primary" prepend-icon="mdi-plus" height="44" class="text-none"
+                    :disabled="!settings || loading || busy || controlTestId !== null" @click="newTest">Neuer Test</v-btn>
+            </div>
+        </header>
         <v-alert v-if="error" type="error" variant="tonal" class="mb-3">{{ error }}</v-alert>
-        <article v-for="test in tests" :key="test.id" class="network-tests__entry">
-            <div>
-                <h2 class="text-subtitle-1 font-weight-bold">{{ test.title }}</h2>
-                <p>{{ courseLabel(settings.courses.find(course => course.id === test.course_id)) }} · {{ test.duration_minutes }} Min.</p>
-                <p>{{ statusLabels[test.status] }}<template v-if="test.starts_at"> · {{ dateLabel(test.starts_at) }} bis {{ dateLabel(test.ends_at) }}</template></p>
-                <p class="text-medium-emphasis">
-                    {{ test.points.build }} P. Netzwerkbau · {{ test.question_counts.device }} Gerätefragen ({{ test.points.device }} P.)
-                    · {{ test.question_counts.additional }} weitere Fragen ({{ test.points.additional }} P.)
-                </p>
-            </div>
-            <div class="d-flex flex-wrap ga-2">
-                <v-btn v-if="test.status === 'waiting'" color="primary" variant="tonal" height="44" class="text-none"
-                    :disabled="busy" @click="startTarget = test">Test starten</v-btn>
-                <v-btn v-if="['running', 'ended'].includes(test.status)" variant="outlined" height="44" class="text-none"
-                    :disabled="busy" @click="loadAttempts(test)">Abgaben anzeigen</v-btn>
-            </div>
-        </article>
+        <v-progress-linear v-if="loading && !settings" indeterminate aria-label="Netzwerktests werden geladen" />
+        <div v-else-if="settings && !tests.length && !error" class="network-tests__empty">
+            <h3 class="text-subtitle-1 font-weight-bold">Noch keine Netzwerktests</h3>
+            <p v-if="schoolScope.showNames" class="text-medium-emphasis">Für die ausgewählten Schulen sind keine Tests angelegt.</p>
+        </div>
+        <ul v-if="tests.length" class="network-tests__list" role="list">
+            <li v-for="test in tests" :key="test.id">
+                <article class="network-tests__entry" :aria-labelledby="`network-test-${test.id}`">
+                    <div class="network-tests__main">
+                        <div class="network-tests__identity">
+                            <h3 :id="`network-test-${test.id}`" class="text-subtitle-1 font-weight-bold">{{ test.title }}</h3>
+                            <p>{{ courseTitle(test.course) || 'Kurs nicht verfügbar' }}</p>
+                            <p v-if="test.school" class="text-body-2 text-medium-emphasis">{{ test.school }}</p>
+                        </div>
+                        <v-chip :color="statuses[test.status].color" size="small" :variant="statuses[test.status].variant ?? 'tonal'">
+                            {{ statuses[test.status].label }}
+                        </v-chip>
+                        <div class="text-body-2">
+                            <p>{{ test.starts_at ? dateRange(test) : 'Manueller Start' }}</p>
+                            <p v-if="test.status === 'paused'">Restzeit {{ networkRemainingTime(test.remaining_seconds) }}</p>
+                            <p class="text-medium-emphasis">Dauer {{ test.duration_minutes }} Min.</p>
+                        </div>
+                        <div v-if="test.status !== 'scheduled'" class="network-tests__row-actions">
+                            <NetworkTestControls v-if="test.status !== 'ended'" :test="test"
+                                :disabled="busy || (controlTestId !== null && controlTestId !== test.id)"
+                                @busy="setControlBusy(test.id, $event)" @updated="updateTest" @error="error = $event" />
+                            <v-btn v-if="test.status !== 'waiting'" variant="outlined" height="44" class="text-none"
+                                :disabled="busy || controlTestId !== null" @click="reviewTest = test">Abgaben anzeigen</v-btn>
+                        </div>
+                    </div>
+                    <NetworkTestDropboxStatus v-if="test.dropbox_folder" :test="test" show-name class="mt-2"
+                        :disabled="busy || controlTestId !== null" @updated="updateTest" />
+                    <details class="network-tests__details">
+                        <summary>Aufgaben und Punkte</summary>
+                        <dl>
+                            <div>
+                                <dt>Netzwerk bauen</dt>
+                                <dd>{{ test.points.build }} P. · {{ test.roomLabel }}</dd>
+                            </div>
+                            <div>
+                                <dt>Fragen zu Geräten</dt>
+                                <dd>{{ test.question_counts.device }} {{ test.question_counts.device === 1 ? 'Frage' : 'Fragen' }} · {{ test.points.device }} P.</dd>
+                            </div>
+                            <div>
+                                <dt>Weitere Fragen</dt>
+                                <dd>{{ test.question_counts.additional }} {{ test.question_counts.additional === 1 ? 'Frage' : 'Fragen' }} · {{ test.points.additional }} P.</dd>
+                            </div>
+                        </dl>
+                    </details>
+                </article>
+            </li>
+        </ul>
         <v-dialog v-model="editorOpen" max-width="700" scrollable :persistent="busy" aria-labelledby="new-network-test-title">
             <v-card v-if="form">
                 <v-card-title id="new-network-test-title">Neuer Test</v-card-title>
@@ -32,93 +70,33 @@
                         Dir ist in diesem Schuljahr kein Kurs zur Testanlage zugeordnet.
                     </v-alert>
                     <v-alert v-if="formError" class="mb-3" type="error" variant="tonal">{{ formError }}</v-alert>
-                    <form id="new-network-test" class="network-tests__form" @submit.prevent="createTest">
-                        <v-text-field v-model="form.title" label="Testtitel" maxlength="120" required
-                            :error-messages="validation.title" />
-                        <v-select v-model="form.course_id" :items="settings.courses" :item-title="courseLabel" item-value="id"
-                            label="Kurs" :error-messages="validation.course_id" />
-                        <fieldset>
-                            <legend>Netzwerk bauen</legend>
-                            <div class="network-tests__columns">
-                                <v-select v-model="form.room_plan" :items="settings.room_plans" item-title="title" item-value="id"
-                                    label="Raumplan" :error-messages="validation.room_plan" />
-                                <v-text-field v-model.number="form.points.build" type="number" min="0" max="10000" step="any"
-                                    label="Maximalpunkte Netzwerkbau" required :error-messages="validation['points.build']" />
-                            </div>
-                        </fieldset>
-                        <fieldset v-for="section in sections" :key="section.id">
-                            <legend>{{ section.label }}</legend>
-                            <div class="network-tests__columns">
-                                <v-text-field v-model.number="form.question_counts[section.id]" type="number" min="0"
-                                    :max="poolSizes?.[section.id]" label="Anzahl der Fragen" required
-                                    :disabled="!poolSizes" :hint="poolSizes ? `${poolSizes[section.id]} verfügbar` : ''" persistent-hint
-                                    :error-messages="validation[`question_counts.${section.id}`]" />
-                                <v-text-field v-model.number="form.points[section.id]" type="number" min="0" max="10000" step="any"
-                                    :label="`Maximalpunkte ${section.pointsLabel}`" required
-                                    :error-messages="validation[`points.${section.id}`]" />
-                            </div>
-                        </fieldset>
-                        <fieldset>
-                            <legend>Start und Dauer</legend>
-                            <div class="network-tests__columns">
-                                <v-select v-model="form.start_mode" :items="startModes" label="Startart" />
-                                <v-text-field v-model.number="form.duration_minutes" type="number" label="Dauer in Minuten"
-                                    min="1" max="1440" required :error-messages="validation.duration_minutes" />
-                            </div>
-                            <v-text-field v-if="form.start_mode === 'scheduled'" v-model="form.scheduled_start"
-                                type="datetime-local" label="Starttermin" active required :hint="settings.timezone" persistent-hint
-                                :error-messages="validation.scheduled_start" />
-                        </fieldset>
+                    <form id="new-network-test" @submit.prevent="createTest">
+                        <NetworkTestFields v-model="form" :plans="settings.room_plans" :pool-sizes="poolSizes"
+                            :timezone="settings.timezone" :errors="validation">
+                            <v-select v-model="form.course_id" :items="settings.courses" :item-title="courseLabel" item-value="id"
+                                label="Kurs" :error-messages="validation.course_id" />
+                        </NetworkTestFields>
                     </form>
                 </v-card-text>
                 <v-card-actions class="justify-end flex-wrap ga-2">
                     <v-btn variant="text" height="44" class="text-none" :disabled="busy" @click="editorOpen = false">Abbrechen</v-btn>
                     <v-btn type="submit" form="new-network-test" color="primary" variant="flat" height="44" class="text-none"
-                        :loading="busy" :disabled="!form.course_id || !form.room_plan || !poolSizes">Test anlegen</v-btn>
+                        :loading="busy" :disabled="!form.course_id || (form.room_plan_mode === 'fixed' && !form.room_plan) || !poolSizes">Test anlegen</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
-        <v-dialog :model-value="Boolean(startTarget)" max-width="460" :persistent="busy"
-            aria-labelledby="start-network-test-title" @update:model-value="!$event && (startTarget = null)">
-            <v-card v-if="startTarget">
-                <v-card-title id="start-network-test-title">Test starten?</v-card-title>
-                <v-card-text>
-                    Mit dem Start von „{{ startTarget.title }}“ beginnt die Bearbeitungszeit von {{ startTarget.duration_minutes }} Minuten für den ganzen Kurs.
-                </v-card-text>
-                <v-card-actions class="justify-end flex-wrap ga-2">
-                    <v-btn height="44" class="text-none" :disabled="busy" @click="startTarget = null">Abbrechen</v-btn>
-                    <v-btn variant="flat" color="primary" height="44" class="text-none" :loading="busy" @click="startTest">Jetzt starten</v-btn>
-                </v-card-actions>
-            </v-card>
-        </v-dialog>
-        <v-dialog v-model="attemptsOpen" max-width="1100" scrollable aria-labelledby="network-test-submissions">
-            <v-card v-if="review">
-                <v-card-title id="network-test-submissions" class="text-wrap">Abgaben zu „{{ review.test.title }}“</v-card-title>
-                <v-card-text>
-                    <v-alert v-if="review.error" type="error" variant="tonal">{{ review.error }}</v-alert>
-                    <p v-else-if="review.loading" role="status">Wird geladen …</p>
-                    <p v-else-if="!review.attempts.length">Es liegen noch keine abgeschlossenen Versuche vor.</p>
-                    <template v-else>
-                        <v-select :model-value="review.selected" :items="review.attempts" item-title="student_name"
-                            item-value="id" label="Abgabe auswählen" @update:model-value="loadAttempt" />
-                        <p v-if="review.detailLoading" role="status">Abgabe wird geladen …</p>
-                        <NetworkTestWork v-if="review.detail" :key="review.selected" :test="review.detail"
-                            :answers="answerMap(review.detail.answers)" :plan="review.detail.room_plan_state" read-only />
-                    </template>
-                </v-card-text>
-                <v-card-actions class="justify-end">
-                    <v-btn height="44" class="text-none" @click="attemptsOpen = false">Schließen</v-btn>
-                </v-card-actions>
-            </v-card>
-        </v-dialog>
+        <NetworkTestSubmissions v-model="reviewTest" />
     </section>
 </template>
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import * as routes from '@/routes/admin/teaching-tools/network-tests'
-import NetworkTestWork from './NetworkTestWork.vue'
-import { answerMap, networkQuestionSections as sections, networkTestStatusAt } from './networkTestDisplay'
+import NetworkTestControls from './NetworkTestControls.vue'
+import NetworkTestDropboxStatus from './NetworkTestDropboxStatus.vue'
+import NetworkTestFields from './NetworkTestFields.vue'
+import NetworkTestSubmissions from './NetworkTestSubmissions.vue'
+import { defaultNetworkTestSettings, networkRemainingTime, networkTestStatusAt } from './networkTestDisplay'
 import { useTeachingToolsSchools } from './teachingToolsSchools'
 
 const { scope: schoolScope, schoolName, lockSchoolFilter } = useTeachingToolsSchools()
@@ -133,32 +111,60 @@ const form = ref(null)
 const formError = ref('')
 const validation = ref({})
 const busy = ref(false)
-const startTarget = ref(null)
-const attemptsOpen = ref(false)
-const review = ref(null)
+const controlTestId = ref(null)
+const reviewTest = ref(null)
 const now = ref(null)
-const tests = computed(() => (settings.value?.tests ?? []).map(test => ({ ...test, status: networkTestStatusAt(test, now.value) })))
-const startModes = [{ title: 'Manuell', value: 'manual' }, { title: 'Termin festlegen', value: 'scheduled' }]
-const statusLabels = { waiting: 'Wartet auf den manuellen Start', scheduled: 'Geplant', running: 'Läuft', ended: 'Beendet' }
+const tests = computed(() => {
+    if (!settings.value) return []
+    const { courses, room_plans: roomPlans } = settings.value
+    return settings.value.tests.map(test => {
+        const course = courses.find(item => item.id === test.course_id)
+        return {
+            ...test, course, status: networkTestStatusAt(test, now.value),
+            school: schoolName(course?.school_id ?? schoolScope.value.currentSchoolId),
+            roomLabel: test.room_plan_mode === 'random' ? 'Zufälliger Raumplan'
+                : roomPlans.find(plan => plan.id === test.room_plan)?.title || 'Fixer Raumplan',
+        }
+    })
+})
+const statuses = {
+    waiting: { label: 'Startbereit', color: 'primary' },
+    scheduled: { label: 'Geplant', color: 'primary', variant: 'outlined' },
+    running: { label: 'Läuft', color: 'success' },
+    paused: { label: 'Pausiert', color: 'warning' },
+    ended: { label: 'Beendet' },
+}
+const dateFormatter = computed(() => new Intl.DateTimeFormat('de-AT', {
+    dateStyle: 'short', timeStyle: 'short', timeZone: settings.value?.timezone,
+}))
 let clockOffset
 let timer
+let refreshTimer
 let listGeneration = 0
 let poolGeneration = 0
 
 onMounted(() => {
     load()
     timer = window.setInterval(updateClock, 500)
+    refreshTimer = window.setInterval(() => {
+        if (!document.hidden && !loading.value && !busy.value && !editorOpen.value && !reviewTest.value
+            && controlTestId.value === null && settings.value?.tests.some(test =>
+                test.status !== 'ended' || test.dropbox_folder?.status === 'pending')) {
+            void load(true)
+        }
+    }, 5000)
 })
 watch(() => JSON.stringify(schoolScope.value.query), () => {
     settings.value = null
     void load()
 })
 watch([editorOpen, () => form.value?.course_id], loadCoursePoolSizes)
-watch(() => Boolean(busy.value || editorOpen.value || startTarget.value || attemptsOpen.value), lockSchoolFilter)
+watch(() => Boolean(busy.value || editorOpen.value || controlTestId.value !== null || reviewTest.value), lockSchoolFilter)
 onUnmounted(() => {
     listGeneration++
     poolGeneration++
     window.clearInterval(timer)
+    window.clearInterval(refreshTimer)
     lockSchoolFilter(false)
 })
 
@@ -166,31 +172,37 @@ function updateClock() {
     now.value = Number.isFinite(clockOffset) ? performance.now() + clockOffset : null
 }
 
+function courseTitle(course) {
+    if (!course) return ''
+    return course.classes?.length ? `${course.title} (${course.classes.join(', ')})` : course.title
+}
+
 function courseLabel(course) {
     if (!course) return ''
-    const courseTitle = course.classes?.length ? `${course.title} (${course.classes.join(', ')})` : course.title
     const school = schoolName(course.school_id)
-    return school ? `${courseTitle} · ${school}` : courseTitle
+    return school ? `${courseTitle(course)} · ${school}` : courseTitle(course)
 }
 
-function dateLabel(date) {
-    return new Intl.DateTimeFormat('de-AT', {
-        dateStyle: 'short', timeStyle: 'short', timeZone: settings.value.timezone,
-    }).format(new Date(date))
+function dateRange(test) {
+    const start = new Date(test.starts_at)
+    return test.ends_at ? dateFormatter.value.formatRange(start, new Date(test.ends_at)) : dateFormatter.value.format(start)
 }
 
-async function load() {
+async function load(quiet = false) {
     const generation = ++listGeneration
-    loading.value = true
-    error.value = ''
+    if (!quiet) {
+        loading.value = true
+        error.value = ''
+    }
     try {
         const { data } = await window.axios.get(routes.index.url(scoped.value ? { query: schoolScope.value.query } : undefined))
         if (generation !== listGeneration) return
+        if (quiet && controlTestId.value !== null) return
         clockOffset = Date.parse(data.server_time) - performance.now()
         updateClock()
         settings.value = data
     } catch {
-        if (generation === listGeneration) error.value = 'Die Netzwerktests konnten nicht geladen werden.'
+        if (!quiet && generation === listGeneration) error.value = 'Die Netzwerktests konnten nicht geladen werden.'
     } finally {
         if (generation === listGeneration) loading.value = false
     }
@@ -214,9 +226,7 @@ async function loadCoursePoolSizes() {
 function newTest() {
     const { courses, room_plans: roomPlans } = settings.value
     form.value = {
-        title: 'Netzwerktest', course_id: courses.length === 1 ? courses[0].id : null, room_plan: roomPlans[0]?.id,
-        question_counts: { device: 0, additional: 0 }, points: { build: 0, device: 0, additional: 0 },
-        start_mode: 'manual', scheduled_start: '', duration_minutes: 45,
+        ...defaultNetworkTestSettings(roomPlans), course_id: courses.length === 1 ? courses[0].id : null,
     }
     formError.value = ''
     validation.value = {}
@@ -244,83 +254,121 @@ async function createTest() {
     }
 }
 
-async function startTest() {
-    const target = startTarget.value
-    if (busy.value || !target) return
-    busy.value = true
-    error.value = ''
-    try {
-        const { data } = await window.axios.post(routes.start.url(target.id))
-        clockOffset = Date.parse(data.server_time) - performance.now()
-        updateClock()
-        settings.value.tests = settings.value.tests.map(test => test.id === data.id ? data : test)
-    } catch {
-        error.value = 'Der Start konnte nicht bestätigt werden. Aktualisiere die Liste, um den Status zu prüfen.'
-    } finally {
-        busy.value = false
-        startTarget.value = null
-    }
+function updateTest(data) {
+    listGeneration++
+    loading.value = false
+    clockOffset = Date.parse(data.server_time) - performance.now()
+    updateClock()
+    settings.value.tests = settings.value.tests.map(test => test.id === data.id ? data : test)
 }
 
-async function loadAttempts(test) {
-    review.value = { test, loading: true, error: '', attempts: [], selected: null, detail: null, detailLoading: false }
-    const current = review.value
-    attemptsOpen.value = true
-    try {
-        const { data } = await window.axios.get(routes.attempts.url(test.id))
-        current.attempts = data
-    } catch {
-        current.error = 'Die Abgaben konnten nicht geladen werden.'
-    } finally {
-        current.loading = false
-    }
+function setControlBusy(id, controlling) {
+    if (controlling) controlTestId.value = id
+    else if (controlTestId.value === id) controlTestId.value = null
 }
 
-async function loadAttempt(id) {
-    const current = review.value
-    current.selected = id
-    current.detail = null
-    current.detailLoading = true
-    try {
-        const { data } = await window.axios.get(routes.attempt.url({ networkTest: current.test.id, attempt: id }))
-        if (current.selected === id) current.detail = data
-    } catch {
-        if (current.selected === id) current.error = 'Die Abgabe konnte nicht geladen werden.'
-    } finally {
-        if (current.selected === id) current.detailLoading = false
-    }
-}
 </script>
 
 <style scoped>
 .network-tests {
-    max-width: 960px;
+    max-width: 1080px;
     padding-inline: 6px;
+    container-type: inline-size;
 }
 
-.network-tests__entry {
+.network-tests__header,
+.network-tests__actions {
     display: flex;
     flex-wrap: wrap;
-    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.network-tests__header {
+    justify-content: flex-end;
+    margin-bottom: 12px;
+}
+
+.network-tests__list {
+    display: grid;
     gap: 12px;
-    padding: 12px 0;
+    list-style: none;
+    padding: 0;
+}
+
+.network-tests__entry,
+.network-tests__empty {
+    border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+    border-radius: 8px;
+    background: rgb(var(--v-theme-surface));
+    overflow-wrap: anywhere;
+}
+
+.network-tests__empty {
+    padding: 24px 16px;
+}
+
+.network-tests__main {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    justify-items: start;
+    gap: 10px 12px;
+    padding: 14px 16px;
+}
+
+.network-tests__identity,
+.network-tests__row-actions {
+    grid-column: 1 / -1;
+}
+
+.network-tests__row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.network-tests__details {
     border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
-.network-tests__form fieldset {
-    border: 0;
-    margin: 0 0 14px;
-    min-inline-size: 0;
+.network-tests__details summary {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 11px 16px;
+    cursor: pointer;
+    font-size: .875rem;
+    color: rgb(var(--v-theme-primary));
 }
 
-.network-tests__form legend {
-    font-weight: 700;
-    margin-bottom: 8px;
-}
-
-.network-tests__columns {
+.network-tests__details dl {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
-    gap: 0 16px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 12px 16px;
+    padding: 0 16px 14px;
+    font-size: .875rem;
+}
+
+.network-tests__details dt {
+    font-weight: 600;
+}
+
+@container (min-width: 760px) {
+    .network-tests__main {
+        grid-template-columns: minmax(0, 1.5fr) minmax(6rem, .45fr) minmax(10rem, .85fr) 11rem;
+        align-items: center;
+        gap: 16px;
+    }
+
+    .network-tests__identity,
+    .network-tests__row-actions {
+        grid-column: auto;
+    }
+
+    .network-tests__row-actions {
+        justify-self: end;
+        justify-content: flex-end;
+    }
 }
 </style>

@@ -18,6 +18,7 @@ use App\Services\MultipleChoice\McModuleTemplateSource;
 use App\Services\MultipleChoice\McTestExchange;
 use App\Services\MultipleChoice\McTestFolder;
 use App\Services\MultipleChoice\McTestService;
+use App\Services\NetworkTestService;
 use App\Services\TeachingAssessmentRuns;
 use App\Services\TeachingCourseStudentActivity;
 use App\Services\TeachingCourseStudentEntryService;
@@ -634,6 +635,7 @@ class CourseWorkController extends Controller
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         abort_unless($actor && $course_work->teachingCourse, 403);
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
+        $course_work->assertDropboxAssessmentAvailable();
         if ($request->has('mc_selection')) {
             $data = $request->validate(['mc_selection' => ['required', Rule::in(['yes', 'no'])],
                 'date' => ['nullable', 'date_format:Y-m-d'], 'test_id' => ['present', 'nullable', 'integer', 'min:1'],
@@ -803,6 +805,9 @@ class CourseWorkController extends Controller
             $this->authorizeTeachingCourseAccess($work->teachingCourse, $actor);
 
             $exercise = ($data['purpose'] ?? null) === 'exercise';
+            if ($exercise) {
+                $work->assertDropboxAssessmentAvailable();
+            }
             if (($data['purpose'] ?? null) === 'submission_collection') {
                 TeachingWorkSubmissions::assertCollectionOpen($work);
                 $method = TeachingWorkSubmissions::method($work);
@@ -873,7 +878,7 @@ class CourseWorkController extends Controller
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         abort_unless($actor && $course_work->teachingCourse, 403);
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
-        abort_unless($course_work->automationEnabled(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
+        abort_unless($course_work->automationEnabled() || $course_work->networkTest()->exists(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
         abort_if((int) $request->server('CONTENT_LENGTH', 0) > 6 * 1024 * 1024, 422, 'Upload einschließlich Transportverpackung überschreitet 6 MiB.');
         $data = $request->validate([
             'package' => ['required_without:documents', 'file', 'extensions:json', 'max:256'],
@@ -909,7 +914,10 @@ class CourseWorkController extends Controller
                 $work = TeachingCourseWork::query()->lockForUpdate()->findOrFail($course_work->id);
                 $work->setRelation('teachingCourse', TeachingCourse::query()->lockForUpdate()->findOrFail($work->teaching_course_id));
                 $this->authorizeTeachingCourseAccess($work->teachingCourse, $actor);
-                abort_unless($work->automationEnabled(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
+                $networkTest = $work->networkTest()->lockForUpdate()->exists();
+                abort_unless($work->automationEnabled() || $networkTest, 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
+                abort_if($networkTest && ($bundle === null || $dispatchBundle !== null), 422,
+                    'Für einen Netzwerktest ist ein eigenes Bewertungspaket mit seinen referenzierten PDFs erforderlich.');
                 $enrollments = $work->teachingCourse->teachingCourseStudents()->lockForUpdate()->get();
                 $users = User::query()->whereIn('id', $enrollments->pluck('user_id'))->lockForUpdate()->get();
                 Import116::query()->whereIn('id', $enrollments->pluck('import116_id')->merge($users->pluck('import116_id'))->filter())->lockForUpdate()->get();
@@ -971,6 +979,7 @@ class CourseWorkController extends Controller
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         abort_unless($actor && $course_work->teachingCourse, 403);
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
+        $course_work->assertDropboxAssessmentAvailable();
         abort_unless($course_work->automationEnabled(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
         $data = $request->validate([
             'folder' => ['required', 'string', 'max:255'],
@@ -1075,6 +1084,7 @@ class CourseWorkController extends Controller
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         abort_unless($actor && $course_work->teachingCourse, 403);
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
+        $course_work->assertDropboxAssessmentAvailable();
         abort_unless($course_work->automationEnabled(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
         $data = $request->validate([
             'reports' => ['required', 'string', 'max:1048576'],
@@ -1155,11 +1165,45 @@ class CourseWorkController extends Controller
         $this->authorizeTeachingCourseAccess($course, $auth_user);
 
         $works = $course->teachingCourseWorks()
-            ->with('teachingCourseWorkGroupStudents')
+            ->with(['teachingCourseWorkGroupStudents', 'networkTest'])
             ->orderBy('date_for_all_groups', 'desc')
             ->get();
 
         return response()->json(['data' => $entrySyncService->serializeWorks($works, $course)]);
+    }
+
+    public function testOptions(Request $request, NetworkTestService $network): JsonResponse
+    {
+        $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
+        abort_unless($actor, 403);
+        $data = $request->validate(['course_id' => ['required', 'integer', 'min:1']]);
+        $course = TeachingCourse::query()->with('user')->findOrFail($data['course_id']);
+        $this->authorizeTeachingCourseAccess($course, $actor);
+        $owner = $network->courseOwner($course);
+
+        $courseAccounts = $course->teachingCourseStudents()->whereNull('canceled_at')->with('import116:id,user_id')
+            ->get(['user_id', 'import116_id'])->map(fn ($student) => $student->user_id ?? $student->import116?->user_id)
+            ->filter()->unique()->values();
+        $boundMcTests = TeachingCourseWork::query()->whereHas('teachingCourse', fn ($query) => $query
+            ->where('school_id', $course->school_id)->where('schoolyear_id', $course->schoolyear_id)->where('user_id', $course->user_id))
+            ->whereNotNull('status->multiple_choice_tests')->pluck('status')
+            ->flatMap(fn (?array $status): array => array_column((array) ($status['multiple_choice_tests'] ?? []), 'test_id'))
+            ->filter(fn (mixed $id): bool => is_numeric($id))->unique()->values();
+        $mcTests = McTest::query()->where('school_id', $course->school_id)->where('schoolyear_id', $course->schoolyear_id)
+            ->where('owner_id', $course->user_id)->whereIn('status', ['draft', 'published', 'withdrawn'])
+            ->whereNull('starts_at')->whereNull('access_links_disabled_at')->whereNotNull('snapshot')
+            ->whereNotIn('id', $boundMcTests)
+            ->whereHas('attempts')->whereDoesntHave('attempts', fn ($query) => $query->whereNotIn('student_id', $courseAccounts))
+            ->orderBy('title')->get(['id', 'title']);
+        $mcCatalogs = McCatalog::query()->where('school_id', $course->school_id)->where('owner_id', $course->user_id)
+            ->orderBy('title')->get(['id', 'title']);
+
+        return response()->json([
+            'network_tests' => $owner ? $network->unlinkedForCourse($course)->orderBy('title')->get(['id', 'title']) : [],
+            'mc_tests' => $mcTests, 'mc_catalogs' => $mcCatalogs, 'mc_defaults' => $this->mcSelectionDefaults(),
+            'room_plans' => $network->roomPlans(), 'timezone' => config('app.timezone'),
+            'pool_sizes' => $owner ? array_map('count', $network->pools($owner)) : null,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function store(
@@ -1175,13 +1219,60 @@ class CourseWorkController extends Controller
         $course = TeachingCourse::findOrFail($request->input('teaching_course_id'));
         $this->authorizeTeachingCourseAccess($course, $auth_user);
 
-        $request->validate(['creation_request_id' => ['sometimes', 'uuid']]);
+        $testSelection = $request->validate([
+            'creation_request_id' => ['required_with:test_selection', 'uuid'],
+            'resume_module_link' => ['sometimes', 'boolean'],
+            'test_selection' => ['sometimes', 'required', 'array:kind,id,network,question_count,total_points,duration_minutes'],
+            'test_selection.kind' => ['required_with:test_selection', Rule::in(['network_existing', 'network_new', 'mc_existing', 'mc_new'])],
+            'test_selection.id' => ['required_if:test_selection.kind,network_existing,mc_existing,mc_new', 'integer', 'min:1'],
+            'test_selection.network' => ['required_if:test_selection.kind,network_new', 'array'],
+            'test_selection.question_count' => ['sometimes', 'integer', 'min:1'],
+            'test_selection.total_points' => ['sometimes', 'numeric', 'min:0.5'],
+            'test_selection.duration_minutes' => ['sometimes', 'integer', 'min:1'],
+        ])['test_selection'] ?? null;
         $creationRequestId = $request->input('creation_request_id');
         $creationRequestHash = $creationRequestId === null ? null : hash('sha256', json_encode([
             'user_id' => $auth_user->id,
             'payload' => $request->except('creation_request_id'),
         ], JSON_THROW_ON_ERROR));
 
+        $work = DB::transaction(function () use ($request, $course, $auth_user, $workService, $entryService, $entrySyncService,
+            $creationRequestId, $creationRequestHash, $testSelection): TeachingCourseWork {
+            if ($creationRequestId !== null) {
+                TeachingCourse::query()->whereKey($course->id)->lockForUpdate()->firstOrFail();
+                $existing = TeachingCourseWork::query()->where('teaching_course_id', $course->id)
+                    ->where('status->creation_receipt->id', $creationRequestId)->first();
+                if ($existing) {
+                    abort_unless(($existing->status['creation_receipt']['user_id'] ?? null) === $auth_user->id
+                        && hash_equals($existing->status['creation_receipt']['hash'] ?? '', $creationRequestHash),
+                        409, 'Dieser Anlageversuch gehört zu anderen Angaben. Bitte einen neuen Vorgang beginnen.');
+
+                    return $existing;
+                }
+            }
+
+            $validated = $this->newWorkAttributes($request, $course, $auth_user, $workService, $entryService);
+            if ($creationRequestId !== null) {
+                $validated['status']['creation_receipt'] = ['id' => $creationRequestId, 'user_id' => $auth_user->id, 'hash' => $creationRequestHash];
+                if ($testSelection !== null) {
+                    $validated['status']['creation_receipt']['awaits_module_link'] = $request->boolean('resume_module_link');
+                }
+            }
+            $work = TeachingCourseWork::create($validated);
+            $entrySyncService->syncWork($work);
+            if ($testSelection !== null) {
+                $this->attachTestOnCreation($work->setRelation('teachingCourse', $course), $auth_user, $testSelection);
+            }
+
+            return $work;
+        }, 3);
+
+        return response()->json(['data' => $entrySyncService->serializeWork($work->fresh(['teachingCourseWorkGroupStudents', 'networkTest']))], 201);
+    }
+
+    private function newWorkAttributes(Request $request, TeachingCourse $course, User $auth_user, TeachingCourseWorkService $workService,
+        TeachingCourseStudentEntryService $entryService): array
+    {
         $allowedTypes = $entryService->allowedGradingTypesForCourse(
             $this->teachingCourseActor($auth_user, $course),
             $course
@@ -1216,27 +1307,27 @@ class CourseWorkController extends Controller
         $validated = $workService->prepareWorkData($validated, $course, (int) $auth_user->school_id);
         app(TeachingWorkDeadlineSync::class)->validate(new TeachingCourseWork($validated));
 
-        $work = DB::transaction(function () use ($course, $auth_user, $validated, $entrySyncService, $creationRequestId, $creationRequestHash): TeachingCourseWork {
-            if ($creationRequestId !== null) {
-                TeachingCourse::query()->whereKey($course->id)->lockForUpdate()->firstOrFail();
-                $existing = TeachingCourseWork::query()->where('teaching_course_id', $course->id)
-                    ->where('status->creation_receipt->id', $creationRequestId)->first();
-                if ($existing) {
-                    abort_unless(($existing->status['creation_receipt']['user_id'] ?? null) === $auth_user->id
-                        && hash_equals($existing->status['creation_receipt']['hash'] ?? '', $creationRequestHash),
-                        409, 'Dieser Anlageversuch gehört zu anderen Angaben. Bitte einen neuen Vorgang beginnen.');
+        return $validated;
+    }
 
-                    return $existing;
-                }
-                $validated['status']['creation_receipt'] = ['id' => $creationRequestId, 'user_id' => $auth_user->id, 'hash' => $creationRequestHash];
-            }
-            $work = TeachingCourseWork::create($validated);
-            $entrySyncService->syncWork($work);
+    private function attachTestOnCreation(TeachingCourseWork $work, User $actor, array $selection): void
+    {
+        if (in_array($selection['kind'], ['network_existing', 'network_new'], true)) {
+            app(NetworkTestService::class)->attachToWork($work, $selection);
 
-            return $work;
-        });
+            return;
+        }
 
-        return response()->json(['data' => $entrySyncService->serializeWork($work->fresh('teachingCourseWorkGroupStudents'))], 201);
+        $fromCatalog = $selection['kind'] === 'mc_new';
+        $data = [
+            'mc_selection' => 'yes', 'test_id' => $fromCatalog ? null : $selection['id'], 'expected_test_id' => null,
+            'mc_add_only' => true,
+        ];
+        if ($fromCatalog) {
+            $data['catalog_id'] = $selection['id'];
+            $data += array_intersect_key($selection, $this->mcSelectionDefaults()) + $this->mcSelectionDefaults();
+        }
+        $this->updateMcSelection($work, $actor, $data);
     }
 
     public function show(TeachingCourseWork $course_work, TeachingCourseWorkEntrySyncService $entrySyncService)

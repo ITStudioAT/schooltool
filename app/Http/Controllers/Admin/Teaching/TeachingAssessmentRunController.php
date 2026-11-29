@@ -52,6 +52,7 @@ class TeachingAssessmentRunController extends Controller
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         abort_unless($actor && $course_work->teachingCourse, 403);
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
+        $course_work->assertDropboxAssessmentAvailable();
         $data = $request->validate([
             'request_id' => ['required', 'uuid'],
             'approved' => ['required', 'accepted'],

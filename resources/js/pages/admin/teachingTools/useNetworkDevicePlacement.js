@@ -1,9 +1,10 @@
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { isNumberedDevice, nextDeviceNumber } from './networkRackConnectivity'
 
 const dragThreshold = 6
+const scrollSpeed = 900
 
-export function useNetworkDevicePlacement(resolvePlacement, initialPlacements) {
+export function useNetworkDevicePlacement(resolvePlacement, initialPlacements, { editor, viewport }) {
     const layer = ref(null)
     const placements = ref(initialPlacements)
     const selection = ref(null)
@@ -13,6 +14,8 @@ export function useNetworkDevicePlacement(resolvePlacement, initialPlacements) {
     let handledButton = null
     let planTap = null
     let handledPlanTap = false
+    let scrollFrame = null
+    let scrollTime = null
     const selectedPlacement = computed(() => placements.value.find(item => item.id === selection.value?.placementId))
     const selectedWorkstation = computed(() => selectedPlacement.value?.device.id === 'workstation'
         ? selectedPlacement.value
@@ -31,6 +34,7 @@ export function useNetworkDevicePlacement(resolvePlacement, initialPlacements) {
         return position && { ...position, device, rotation: 0 }
     })
     watch(selection, clearPlacementPreview)
+    onUnmounted(stopDragScroll)
 
     function previewPlacement(event) {
         if (canPlaceBySelection.value && !drag.value && event.pointerType !== 'touch' && event.target === layer.value) {
@@ -87,10 +91,45 @@ export function useNetworkDevicePlacement(resolvePlacement, initialPlacements) {
         active.x = event.clientX
         active.y = event.clientY
         active.moved ||= Math.hypot(active.x - active.startX, active.y - active.startY) >= dragThreshold
-        if (active.moved) {
-            const point = pointInPlan(event, active.device)
-            active.position = point && resolvePlacement(active.device, point, active.rotation, false, active.placementId)
+        refreshDragPosition()
+        if (active.moved) requestDragScroll()
+    }
+
+    function refreshDragPosition() {
+        const active = drag.value
+        if (!active?.moved) return
+        const point = pointInPlan({ clientX: active.x, clientY: active.y }, active.device)
+        active.position = point && resolvePlacement(active.device, point, active.rotation, false, active.placementId)
+    }
+
+    function requestDragScroll() {
+        if (scrollFrame === null) scrollFrame = requestAnimationFrame(scrollWhileDragging)
+    }
+
+    function stopDragScroll() {
+        if (scrollFrame !== null) cancelAnimationFrame(scrollFrame)
+        scrollFrame = scrollTime = null
+    }
+
+    function scrollWhileDragging(time) {
+        scrollFrame = null
+        const active = drag.value
+        const target = active?.moved && dragScrollTarget(editor.value, viewport.value, active)
+        if (!target) {
+            scrollTime = null
+            return
         }
+        const elapsed = scrollTime === null ? 16 : Math.min(time - scrollTime, 40)
+        scrollTime = time
+        const distance = Math.max(1, Math.round(elapsed * scrollSpeed / 1000 * Math.abs(target.speed)))
+        const before = target.element.scrollTop
+        target.element.scrollBy({ top: Math.sign(target.speed) * distance, behavior: 'instant' })
+        if (target.element.scrollTop === before) {
+            scrollTime = null
+            return
+        }
+        refreshDragPosition()
+        requestDragScroll()
     }
 
     function finishDrag(event) {
@@ -102,6 +141,7 @@ export function useNetworkDevicePlacement(resolvePlacement, initialPlacements) {
         moveDrag(event)
         const point = active.moved ? pointInPlan(event, active.device) : null
         drag.value = null
+        stopDragScroll()
         if (active.moved) {
             handledButton = active.button
             if (point) {
@@ -120,11 +160,20 @@ export function useNetworkDevicePlacement(resolvePlacement, initialPlacements) {
 
     function cancelDrag(event) {
         if (drag.value?.pointerId === event.pointerId) {
-            drag.value = null
+            cancelActiveDrag()
         }
         if (planTap?.pointerId === event.pointerId) {
             planTap = null
         }
+    }
+
+    function cancelActiveDrag() {
+        const active = drag.value
+        if (!active) return false
+        drag.value = null
+        stopDragScroll()
+        if (active.button.hasPointerCapture(active.pointerId)) active.button.releasePointerCapture(active.pointerId)
+        return true
     }
 
     function selectDevice(event, device, placementId = null) {
@@ -259,5 +308,38 @@ export function useNetworkDevicePlacement(resolvePlacement, initialPlacements) {
 
     return { layer, placements, selection, selectedPlacement, selectedWorkstation, canPlaceBySelection, drag, placementPreview,
         previewPlacement, clearPlacementPreview, remaining, startDrag, moveDrag, finishDrag, cancelDrag, selectDevice, clickPlan,
-        startPlanTap, finishPlanTap, placeAtCenter, rotateWorkstation, removeSelectedPlacement }
+        startPlanTap, finishPlanTap, placeAtCenter, rotateWorkstation, removeSelectedPlacement, refreshDragPosition, cancelActiveDrag }
+}
+
+function dragScrollTarget(editor, viewport, { x, y }) {
+    if (!editor || !viewport) return null
+    const documentScroller = document.scrollingElement
+    const editorBounds = editor.getBoundingClientRect()
+    if (x < editorBounds.left || x >= editorBounds.right || y < editorBounds.top || y >= editorBounds.bottom) return null
+
+    const containers = [viewport]
+    for (let parent = editor.parentElement; parent && parent !== documentScroller; parent = parent.parentElement) {
+        if (/^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)) containers.push(parent)
+    }
+    if (documentScroller) containers.push(documentScroller)
+
+    let bounds = { top: 0, bottom: document.documentElement.clientHeight, left: 0, right: document.documentElement.clientWidth }
+    let target = null
+    // A nested scrollable area can reach an edge of its own or be clipped by an ancestor.
+    for (const element of containers.reverse()) {
+        const frame = element === documentScroller ? bounds : element.getBoundingClientRect()
+        bounds = {
+            top: Math.max(bounds.top, frame.top), bottom: Math.min(bounds.bottom, frame.bottom),
+            left: Math.max(bounds.left, frame.left), right: Math.min(bounds.right, frame.right),
+        }
+        if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) continue
+        const zone = Math.min(64, (bounds.bottom - bounds.top) / 4)
+        const above = bounds.top + zone - y
+        const below = y - (bounds.bottom - zone)
+        if (above > 0 && element.scrollTop > 0) target = { element, speed: -above / zone }
+        if (below > 0 && element.scrollTop < element.scrollHeight - element.clientHeight - 1) {
+            target = { element, speed: below / zone }
+        }
+    }
+    return target
 }

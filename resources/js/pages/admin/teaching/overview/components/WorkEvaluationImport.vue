@@ -9,7 +9,7 @@
                 <template v-if="!results_options">
                 <p class="text-caption mb-2">Ordner prüfen, Vorschau ansehen, Änderungen übernehmen.</p>
                 <p class="text-caption mb-2">Importiert wird die gespeicherte Arbeit. Ungespeicherte Änderungen werden verworfen.</p>
-                <WorkDropboxSource v-if="!assessment_lookup_pending" :work="import_work" :active="import_open" :busy="import_busy" @preview="previewDropbox(false)" @changed="json_preview = null; import_summary = null" />
+                <WorkDropboxSource v-if="!assessment_lookup_pending && !import_work?.network_test" :work="import_work" :active="import_open" :busy="import_busy" @preview="previewDropbox(false)" @changed="json_preview = null; import_summary = null" />
                 <v-file-input
                     v-if="!directory_access_supported"
                     v-model="import_files"
@@ -42,11 +42,13 @@
                     <div v-if="import_summary.missing?.length" class="text-caption mt-2">Nicht vorhanden (optional): {{ import_summary.missing.join(', ') }}.</div>
                 </v-alert>
                 <div v-if="json_preview" class="mt-3 json-preview">
-                    <v-table v-if="results_options" density="compact" aria-label="Schülerergebnisse">
-                        <thead><tr><th>Schüler/in</th><th>Punkte bisher</th><th>Ergebnis</th><th>Übernahme</th></tr></thead>
+                    <v-table v-if="results_options || import_work?.network_test" density="compact" aria-label="Schülerergebnisse">
+                        <thead><tr><th>Schüler/in</th><th>Punkte bisher</th><th v-if="import_work?.network_test">Praxis</th><th v-if="import_work?.network_test">Fragen</th><th>Ergebnis</th><th>Übernahme</th></tr></thead>
                         <tbody><tr v-for="row in sortedPeople(json_preview.rows)" :key="row.participant_id">
                             <td>{{ row.identity.last_name }}, {{ row.identity.first_name }}</td>
                             <td>{{ row.previous.points ?? row.previous.grades ?? '—' }}</td>
+                            <td v-if="import_work?.network_test">{{ networkPracticePoints(row) }}</td>
+                            <td v-if="import_work?.network_test">{{ networkQuestionPoints(row) }}</td>
                             <td>{{ resultPoints(row) }}</td>
                             <td>{{ row.will_replace ? 'Punkte, Kommentar und PDF' : 'Bestehende Bewertung bleibt' }}</td>
                         </tr></tbody>
@@ -350,7 +352,7 @@ export default {
         assessmentTimeText,
         assessmentCompletionText,
         isSelectedCourseWork(work) {
-            return Boolean(workAutomationEnabled(work) && work?.id && this.selected_course?.id
+            return Boolean((work?.network_test || workAutomationEnabled(work)) && work?.id && this.selected_course?.id
                 && String(work.teaching_course_id) === String(this.selected_course.id))
         },
         openImport(work, quick = false, results = null) {
@@ -370,6 +372,14 @@ export default {
             this.pending_directory = null
             this.import_source = 'upload'
             this.import_open = true
+            if (work.network_test) {
+                const folder = work.network_test.dropbox_folder?.name ? work.network_test.dropbox_folder : { name: work.network_test.title }
+                if (quick && work.network_test.assessment_dropbox) {
+                    this.results_options = { automatic: true, date: work.date_for_all_groups, folder }
+                    return this.previewResults(false)
+                }
+                return
+            }
             if (results?.automatic) return this.previewLinkedAssessment(results.date || work.date_for_all_groups || null)
             if (results) return this.previewResults(false)
             if (quick) return this.previewDropbox(false)
@@ -401,6 +411,16 @@ export default {
             if (row.evaluation_state !== 'partial') return 'Noch offen'
             const criteria = row.criteria.filter(criterion => Number.isInteger(criterion.earned_minor))
             return criteria.length ? `${this.minorPoints(criteria.reduce((sum, criterion) => sum + criterion.earned_minor, 0))} / ${this.minorPoints(this.json_preview.maximum_minor)} (vorläufig)` : 'Teilbewertung'
+        },
+        networkPracticePoints(row) {
+            const points = row.criteria.find(criterion => criterion.criterion === 'Praxis')?.earned_minor
+            return points == null ? '—' : this.minorPoints(points)
+        },
+        networkQuestionPoints(row) {
+            const questions = row.criteria.filter(criterion => criterion.criterion !== 'Praxis')
+            return questions.length && questions.every(criterion => criterion.earned_minor != null)
+                ? this.minorPoints(questions.reduce((sum, criterion) => sum + criterion.earned_minor, 0))
+                : '—'
         },
         async previewResults(apply = false) {
             const work = this.import_work
@@ -581,7 +601,7 @@ export default {
                     }
                     return matches[0]
                 })
-                const protocols = selected.filter(file => /^[^/]+\/Versand\/(?:Aufgaben|Ergebnisse)\/Versand_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\/Versandprotokoll\.txt$/i.test(relativePath(file))
+                const protocols = work.network_test ? [] : selected.filter(file => /^[^/]+\/Versand\/(?:Aufgaben|Ergebnisse)\/Versand_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\/Versandprotokoll\.txt$/i.test(relativePath(file))
                     || /^[^/]+\/Schooltool-(?:Vorbereitung|Versandvorbereitung|Bereitstellung)\.json$/i.test(relativePath(file))
                     || /^[^/]+\/Anlage_und_Quellen\.json$/i.test(relativePath(file)))
                 if (!packageFile && !protocols.length) throw new Error('Der Ordner enthält weder Bewertungen noch Bereitstellungsbelege, eine Vorbereitung oder Versandprotokolle.')
@@ -594,7 +614,7 @@ export default {
                 this.import_selection = folder + ' · ' + (packages.length + pdfs.length + protocols.length + identityExports.length) + ' Importdateien'
                 this.import_busy = false
                 if (packageFile) {
-                    await this.selectJson({ target: { files: [packageFile, ...pdfs, ...identityExports] } }, { folder, documents })
+                    await this.selectJson({ target: { files: [packageFile, ...pdfs, ...(work.network_test ? [] : identityExports)] } }, { folder, documents })
                 } else {
                     this.json_uploads = { pdfs: [], folder, documents }
                     await this.sendJson(false)

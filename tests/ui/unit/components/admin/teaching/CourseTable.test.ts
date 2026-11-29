@@ -199,7 +199,7 @@ describe('CourseTable manual work completion', () => {
     })
 
     function mountCompletionTable(attachToBody = false, renderActionButtons = false, renderTooltips = false) {
-        const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: action => action !== 'setCompletion' })
+        const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: action => !['setCompletion', 'updateNetworkTestSummary'].includes(action) })
         const date = { id: 1, date: '2026-10-12' }
         const courses = useCourseStore(pinia)
         courses.selected_course = { id: 18, students_info: [], course_dates: [date],
@@ -226,7 +226,7 @@ describe('CourseTable manual work completion', () => {
                 'v-tabs': { name: 'DateWorkTabs', emits: ['update:modelValue'], template: '<div />' },
                 'v-date-input': renderActionButtons ? { name: 'DeadlineDateInput', template: '<div />' } : true,
                 'v-list-subheader': true, 'v-divider': true, 'v-checkbox': true, 'v-switch': true,
-                'v-dialog': { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
+                'v-dialog': { props: ['modelValue'], template: '<div><slot name="activator" :props="{}" /><slot v-if="modelValue" /></div>' },
             },
         } })
         return { wrapper, works, courses, date, first, second }
@@ -780,6 +780,147 @@ describe('CourseTable manual work completion', () => {
             await startManualGrading(wrapper)
             expect(gradeInput().element.value).toBe('4.5')
         } finally { wrapper.unmount() }
+    })
+
+    it('controls a linked network test and opens separate submission and practical reviews from the matching work phases', async () => {
+        const { wrapper, works, work, second } = mountManualGradingWork()
+        const test = { id: 81, title: 'Netzwerkprüfung', status: 'waiting', start_mode: 'manual', duration_minutes: 25,
+            points: { build: 30, device: 5, additional: 0 } }
+        const current = { ...work, automation_enabled: true, network_test: test }
+        const running = {
+            ...test, status: 'running', work_id: work.id, course_id: work.teaching_course_id,
+            starts_at: new Date(Date.now() - 1_000).toISOString(), ends_at: new Date(Date.now() + 25 * 60_000).toISOString(),
+            server_time: new Date().toISOString(), clock_version: 0,
+        }
+        const paused = { ...running, status: 'paused', ends_at: null, remaining_seconds: 1200, clock_version: 1 }
+        const resumed = { ...running, clock_version: 2 }
+        const ended = { ...resumed, status: 'ended', stopped_at: running.server_time, ends_at: running.server_time, clock_version: 3 }
+        const post = vi.spyOn(axios, 'post')
+            .mockResolvedValueOnce({ data: running }).mockResolvedValueOnce({ data: paused })
+            .mockResolvedValueOnce({ data: resumed }).mockResolvedValueOnce({ data: ended })
+        const get = vi.spyOn(axios, 'get').mockImplementation(async url => {
+            if (url.endsWith('/participants')) return { data: [
+                { id: 12, student_name: 'Auer Ada', status: 'submitted', attempt_id: 44 },
+                { id: 13, student_name: 'Muster Cem', status: 'missing', attempt_id: null },
+            ] }
+            if (url.endsWith('/text-prompt')) return { data: {
+                exercise_id: 'network-test:81:65:18', exercise: { title: 'Netzwerkprüfung' },
+                maximum_minor: 3500, rubric: [{ criterion: 'Praxis', maximum_minor: 3000 }, { criterion: 'Fragen zu Geräten', maximum_minor: 500 }],
+                people: [
+                    { person: 'Person 1', participant_id: 'person-a', source_key: 'a'.repeat(64), practical: null },
+                    { person: 'Person 2', participant_id: 'person-b', source_key: 'b'.repeat(64), practical: null },
+                ],
+            } }
+            if (url.endsWith('/practical')) return { data: { room_plan: 1, room_plan_state: null } }
+            return { data: url.endsWith('/attempts') ? [] : { connected: false } }
+        })
+        const previousAxios = window.axios
+        window.axios = axios
+        works.courseWorks = [current, second] as never
+        const openWork = () => wrapper.get(`.course-table-work-summary[aria-label="${work.title}: Arbeit öffnen"]`).trigger('click')
+        const workflow = () => wrapper.get('[aria-label="Ablauf der Arbeit"]')
+        const stage = (index: number) => workflow().findAll('article')[index]
+        const button = (label: string, region = workflow()) => region.findAll('button').find(item => item.text() === label)
+        try {
+            await flushPromises()
+            const card = wrapper.get(`.course-table-work-summary[aria-label="${work.title}: Arbeit öffnen"]`)
+            const modeIcon = card.get('.course-table-work-summary-meta v-icon')
+            expect(modeIcon.attributes('icon')).toBe('mdi-monitor')
+            expect(modeIcon.attributes('aria-label')).toBe('Online-Test aus Unterricht Tools')
+            expect(workCardTooltip(card)).toContain('Online-Test aus Unterricht Tools')
+            await openWork()
+            expect(workflow().findAll('.work-phase__title').map(heading => heading.text()))
+                .toEqual(['Vorbereiten', 'Bereitstellen', 'Abgeben', 'Bewerten'])
+            expect(stage(0).text()).toContain('35 Punkte').not.toContain('Lernmodul').not.toContain('Netzwerktests öffnen')
+            expect(workflow().text()).not.toContain('Leistungsfeststellung erstellen').not.toContain('Gesamtstatus prüfen')
+            expect(stage(1).get('.work-phase__status').text()).toBe('Schülerbereich · 25 Minuten · Manueller Start')
+            expect(stage(1).text()).toContain('Wartet auf manuellen Start')
+            expect(stage(1).find('[icon="mdi-check-bold"]').exists()).toBe(false)
+            await button('Test starten', stage(1))!.trigger('click')
+            expect(post).not.toHaveBeenCalled()
+            await button('Jetzt starten')!.trigger('click')
+            await flushPromises()
+            const testUrl = '/api/admin/teaching-tools/tests/networks/exams/81'
+            expect(post).toHaveBeenCalledExactlyOnceWith(testUrl + '/start')
+            expect(works.courseWorks[0].network_test.status).toBe('running')
+            ;(wrapper.vm as any).cancelDateWorkForm(true)
+            await openWork()
+            expect(button('Test starten')).toBeUndefined()
+            expect(stage(1).text()).toContain('Läuft')
+            await button('Test pausieren', stage(1))!.trigger('click')
+            await flushPromises()
+            expect(post).toHaveBeenLastCalledWith(testUrl + '/pause', { clock_version: 0 })
+            expect(stage(1).text()).toContain('Restzeit 20:00')
+            await button('Test fortsetzen', stage(1))!.trigger('click')
+            await flushPromises()
+            expect(post).toHaveBeenLastCalledWith(testUrl + '/resume', { clock_version: 1 })
+            await button('Test beenden', stage(1))!.trigger('click')
+            expect(post).toHaveBeenCalledTimes(3)
+            await button('Endgültig beenden')!.trigger('click')
+            await flushPromises()
+            expect(post).toHaveBeenLastCalledWith(testUrl + '/stop')
+            expect(stage(1).text()).not.toContain('Beendet')
+            expect(stage(1).text().match(/Manueller Start/g)).toHaveLength(1)
+            expect(stage(1).find('[icon="mdi-check-bold"]').exists()).toBe(true)
+            const submissionsGear = stage(2).get('button[aria-label="Abgaben anzeigen"]')
+            expect(submissionsGear.text()).not.toContain('Abgaben anzeigen')
+            await submissionsGear.trigger('click')
+            await flushPromises()
+            expect(get).toHaveBeenCalledWith(testUrl + '/participants')
+            expect(workflow().text()).toContain('Abgaben zu „Netzwerkprüfung“').toContain('Auer Ada')
+            await workflow().get('.network-submissions__roster li:nth-child(2) button').trigger('click')
+            await flushPromises()
+            expect(workflow().text()).toContain('Für diese Person liegt keine Abgabe vor.')
+            await button('Zurück zur Liste')!.trigger('click')
+            expect(workflow().text()).toContain('Auer Ada').toContain('Muster Cem')
+            await button('Schließen')!.trigger('click')
+            expect(stage(2).find('.work-phase__icon--closed').exists()).toBe(true)
+            expect(stage(2).find('[aria-label="Portalabgabe wieder öffnen"]').exists()).toBe(true)
+            expect(stage(1).find('[aria-label="Portalabgabe wieder öffnen"]').exists()).toBe(false)
+            expect(stage(3).get('h4').text()).toContain('Nächster Schritt')
+            expect(stage(3).classes()).toContain('work-phase--next-assessment')
+            expect(stage(3).text()).toContain('Bewertungskontext kopieren')
+                .not.toContain('Netzwerk bauen').not.toContain('Textaufgaben').not.toContain('Beurteilungen erfassen')
+            expect(button('Beurteilungen importieren', stage(3))?.attributes('disabled')).toBeUndefined()
+            get.mockClear()
+            await stage(3).get('button[aria-label="Praxis auswerten"]').trigger('click')
+            await flushPromises()
+            expect(get).toHaveBeenCalledWith(testUrl + '/participants')
+            expect(workflow().text()).toContain('Praktische Auswertung zu „Netzwerkprüfung“')
+                .toContain('Punkte je Schüler:in').toContain('Maximal 30 Punkte')
+            const scoringRows = workflow().findAll('.network-practical-roster li')
+            expect(scoringRows).toHaveLength(2)
+            expect(scoringRows[0].text()).toContain('Auer Ada').toContain('Punkte offen')
+                .toContain('Fragenpunkte').toContain('max. 5 Punkte').toContain('Noch nicht ausgewertet')
+            expect(scoringRows[1].text()).toContain('Muster Cem').toContain('max. 5 Punkte').toContain('Noch nicht ausgewertet')
+            await button('Schließen')!.trigger('click')
+            const savedClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+            const writeText = vi.fn().mockResolvedValue(undefined)
+            const savedCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+            Object.defineProperty(globalThis, 'crypto', { configurable: true, value: webcrypto })
+            Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+            try {
+                await button('Bewertungskontext kopieren', stage(3))!.trigger('click')
+                await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+                await flushPromises()
+                expect(get).toHaveBeenLastCalledWith(testUrl + '/text-prompt', expect.objectContaining({ params: { assessment: 1 }, signal: expect.any(AbortSignal) }))
+                expect(writeText.mock.calls[0][0]).toContain('Schooltool-Bewertungen.json').toContain('Person 1').toContain('Person 2')
+                    .not.toContain('Auer Ada').not.toContain('Muster Cem').not.toContain('source_key')
+                expect(stage(3).text()).toContain('Bewertungskontext kopiert.')
+                expect(workflow().find('textarea[aria-label="KI-Prompt zum Kopieren"]').exists()).toBe(false)
+                expect(workflow().text()).not.toContain('KI-Prompt für Textaufgaben zu „Netzwerkprüfung“')
+            } finally {
+                if (savedClipboard) Object.defineProperty(navigator, 'clipboard', savedClipboard)
+                else Reflect.deleteProperty(navigator, 'clipboard')
+                if (savedCrypto) Object.defineProperty(globalThis, 'crypto', savedCrypto)
+                else Reflect.deleteProperty(globalThis, 'crypto')
+            }
+        } finally {
+            window.axios = previousAxios
+            post.mockRestore()
+            get.mockRestore()
+            wrapper.unmount()
+        }
     })
 
     it('shows result actions directly from the first saved assessment through complete grading', async () => {

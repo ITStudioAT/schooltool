@@ -1467,6 +1467,9 @@ class DropboxWorkImport
     /** @param Closure(array<string, mixed>, array<string, mixed>): mixed $consume */
     public function resultsFolder(DropboxConnection $connection, TeachingCourseWork $work, ?string $date): array
     {
+        if ($test = $work->networkTest) {
+            return app(NetworkTestDropboxFolders::class)->linkedAssessmentFolder($test, $work, $connection);
+        }
         $modules = app(DropboxModuleLinks::class);
         if ($link = $modules->current($work)) {
             $exercise = $modules->exercise($connection, $work, $link, $date, refresh: true);
@@ -1494,9 +1497,11 @@ class DropboxWorkImport
             $this->fail('Für diese Arbeit ist noch kein Dropbox-Ordner zugeordnet.');
         }
         $root = $resultsOnly ? $this->resultsFolder($connection, $work, $date) : $this->metadata($connection, $mapping->folder_id);
-        $plausibility = $this->folderPlausibility($work, $root['name']);
-        if ($plausibility['status'] === 'mismatch') {
-            $this->fail($plausibility['message']);
+        if (! $work->networkTest) {
+            $plausibility = $this->folderPlausibility($work, $root['name']);
+            if ($plausibility['status'] === 'mismatch') {
+                $this->fail($plausibility['message']);
+            }
         }
         $entries = [];
         $cursor = null;
@@ -1572,7 +1577,7 @@ class DropboxWorkImport
             }
             $directory = $packagePath !== null && str_starts_with($packagePath, 'beurteilungen/') ? 'beurteilungen/' : '';
             $downloads = [];
-            if ($package !== null && isset($files['schooltool_arbeitsdaten.json'])) {
+            if (! $work->networkTest && $package !== null && isset($files['schooltool_arbeitsdaten.json'])) {
                 $downloads['identity_export'] = ['entry' => $files['schooltool_arbeitsdaten.json'], 'name' => 'Schooltool_Arbeitsdaten.json', 'limit' => 1048576];
             }
             $pdfNames = [];

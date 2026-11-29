@@ -3,7 +3,7 @@ export { workSimulationCollection, workSimulationEvaluation } from '@/helpers/wo
 import { personalWorkAssessment, workCollectionEvidence, workSubmissionStatus } from '@/helpers/workSubmission'
 import { workEvaluationStatus, workCellPendingStatuses, workMarkedComplete, workParticipantIds } from '@/helpers/workCellStatus'
 import { workDispatchNotifications, workDispatchPlanningRecords, workProvisionRecords, workTaskDispatchCompleted, workStudentDistribution } from '@/helpers/workDispatch'
-import { workAutomationEnabled } from '@/helpers/workAutomation'
+import { workAutomationEnabled, workUsesDropboxAssessment } from '@/helpers/workAutomation'
 import { workDeadlineExpired } from '@/helpers/date'
 
 export const workCompletedLabel = 'ABGESCHLOSSEN'
@@ -254,7 +254,7 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
     const scoped = workForProgressDate(work, date)
     const groups = scoped.groups || []
     const ids = [...new Set(groups.flatMap(group => group.student_ids || []).map(String))]
-    const manual = !workAutomationEnabled(work)
+    const manual = !workUsesDropboxAssessment(work)
     const assessmentIds = !manual && students.length && !workSimulationCollection(scoped) ? workParticipantIds(scoped, students) : ids
     const stages = workProgressStages(scoped, now, assessmentIds)
     const [collection, evaluation, publication, notification] = stages

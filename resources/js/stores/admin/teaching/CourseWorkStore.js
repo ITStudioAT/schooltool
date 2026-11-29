@@ -20,6 +20,16 @@ export const useCourseWorkStore = defineStore('AdminCourseWorkStore', {
     },
 
     actions: {
+        updateNetworkTestSummary(test) {
+            if (!test?.work_id || !test.course_id || !test.id) return
+            const matches = work => String(work?.id) === String(test.work_id)
+                && String(work?.teaching_course_id) === String(test.course_id)
+                && String(work?.network_test?.id) === String(test.id)
+            const work = this.courseWorks.find(matches)
+            if (work) work.network_test = test
+            if (matches(this.selected_courseWork)) this.selected_courseWork.network_test = test
+        },
+
         async refreshResultMailEvidence(courseId, now = Date.now()) {
             const courses = useCourseStore()
             if (this.resultMailRefreshing || !courseId || String(courseId) !== String(courses.selected_course?.id)) return

@@ -3,9 +3,13 @@
         <section class="network-test-work__part">
             <div class="network-test-work__heading">
                 <h2>Netzwerk bauen</h2>
-                <span>{{ test.points.build }} P.</span>
+                <span>{{ formatPoints(test.points.build) }}</span>
             </div>
-            <component :is="editor" v-if="editor" :server-draft="plan" :read-only="readOnly"
+            <p v-if="showMissingPlan && !plan">Es wurde kein Netzwerkstand gespeichert.</p>
+            <NetworkTestPracticalAssessment v-else-if="showPracticalResult" :result="{ ...test, room_plan_state: plan }"
+                :maximum-points="test.points.build" />
+            <component :is="editor" v-else-if="editor" :server-draft="plan" :read-only="readOnly" :room-layout="test.room_layout"
+                :build-points="test.points.build"
                 heading-tag="h3" @draft-change="$emit('plan-change', $event)" />
             <v-alert v-else type="error" variant="tonal">Der Raumplan konnte nicht geladen werden.</v-alert>
         </section>
@@ -14,8 +18,8 @@
                 <h2>{{ section.label }}</h2>
                 <span>{{ test.points[section.id] }} P.</span>
             </div>
-            <div v-for="question in test.questions[section.id]" :key="question.id" class="network-test-work__question">
-                <label :for="questionId(question.id)">{{ question.question }}</label>
+            <div v-for="(question, index) in test.questions[section.id]" :key="question.id" class="network-test-work__question">
+                <label :for="questionId(question.id)">{{ index + 1 }}. {{ question.question }}</label>
                 <textarea :id="questionId(question.id)" rows="3" maxlength="4000"
                     :value="answers[question.id] ?? ''" :readonly="readOnly" @input="$emit('answer', question.id, $event.target.value)" />
             </div>
@@ -25,14 +29,17 @@
 
 <script setup>
 import { computed, useId } from 'vue'
+import NetworkTestPracticalAssessment from './NetworkTestPracticalAssessment.vue'
 import { networkRoomPlanEditor } from './networkRoomPlanEditors'
-import { networkQuestionSections } from './networkTestDisplay'
+import { formatPoints, networkQuestionSections } from './networkTestDisplay'
 
 const props = defineProps({
     test: { type: Object, required: true },
     plan: { type: Object, default: null },
     answers: { type: Object, required: true },
     readOnly: Boolean,
+    showPracticalResult: Boolean,
+    showMissingPlan: Boolean,
 })
 defineEmits(['answer', 'plan-change'])
 const instanceId = useId()

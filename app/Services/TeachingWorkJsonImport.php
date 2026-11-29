@@ -20,7 +20,7 @@ class TeachingWorkJsonImport
 
     private const SUBMISSION_BINDING = 'submission_sha256';
 
-    public function __construct(private SchooltoolAssessmentJson $parser, private TeachingCourseStudentEntryService $entries, private TeachingCourseWorkEntrySyncService $sync, private TeachingWorkMarkdownImport $markdown, private TeachingWorkAiExport $identityExport) {}
+    public function __construct(private SchooltoolAssessmentJson $parser, private TeachingCourseStudentEntryService $entries, private TeachingCourseWorkEntrySyncService $sync, private TeachingWorkMarkdownImport $markdown, private TeachingWorkAiExport $identityExport, private NetworkTestAssessmentResults $networkResults) {}
 
     /** @param list<UploadedFile> $uploads */
     public function parse(string $text, array $uploads, ?string $identityExportText = null): array
@@ -62,17 +62,19 @@ class TeachingWorkJsonImport
     }
 
     /** @return list<array{student_id: int, first_name: string, last_name: string, class_name: string}> */
-    public function participants(TeachingCourse $course): array
+    public function participants(TeachingCourse $course, bool $allowRegisteredImportUser = false): array
     {
         $participants = [];
-        foreach ($course->teachingCourseStudents()->whereNull('canceled_at')->with(['user', 'import116'])->get() as $student) {
-            $user = $student->user;
+        $relations = ['user', $allowRegisteredImportUser ? 'import116.user' : 'import116'];
+        foreach ($course->teachingCourseStudents()->whereNull('canceled_at')->with($relations)->get() as $student) {
+            $import = $student->import116;
+            $currentImport = $import && (int) $import->school_id === (int) $course->school_id
+                && (int) $import->schoolyear_id === (int) $course->schoolyear_id;
+            $user = $student->user ?? ($allowRegisteredImportUser && $currentImport ? $import->user : null);
             if (! $user || (int) $user->school_id !== (int) $course->school_id) {
                 continue;
             }
-            $import = $student->import116;
-            $current = $import && (int) $import->school_id === (int) $course->school_id
-                && (int) $import->schoolyear_id === (int) $course->schoolyear_id
+            $current = $currentImport
                 && ((int) $import->user_id === (int) $user->id || (int) $user->import116_id === (int) $import->id);
             $participants[] = ['student_id' => (int) $user->id, 'first_name' => (string) ($current ? $import->first_name : $user->first_name),
                 'last_name' => (string) ($current ? $import->last_name : $user->last_name), 'class_name' => (string) ($current ? $import->class : $user->schoolclass)];
@@ -86,6 +88,12 @@ class TeachingWorkJsonImport
     {
         $package = $bundle['package'];
         $course = $work->teachingCourse;
+        $networkTest = $work->networkTest()->lockForUpdate()->first();
+        $this->parser->check($networkTest !== null || ! str_starts_with($package['exercise_id'], 'network-test:'),
+            'Netzwerktest-Bewertungspaket benötigt die zugehörige Netzwerktest-Arbeit.');
+        $this->parser->check($networkTest === null || ! isset($bundle['identity_export']),
+            'Ein Netzwerktest-Paket verwendet die gebundenen anonymen Teilnehmerkennungen.');
+        $network = $networkTest ? $this->networkResults->validatePackage($networkTest, $work, $package) : null;
         $identityBinding = isset($bundle['identity_export']) ? $this->identityBinding($work, $actor, $bundle) : null;
         $deadlineContext = $this->deadlineContext($work, $package);
         $deadlineNeedsReview = $deadlineContext['requires_review'] ?? false;
@@ -120,7 +128,7 @@ class TeachingWorkJsonImport
             }
         }
         $this->parser->check($definition?->has_properties && $definition->properties_mode === 'points' && $definition->category === 'Benotung' && $maximumMatches, 'Zielarbeit benötigt Punkte-Bewertung mit identischem Maximum.');
-        $participants = $this->participants($course);
+        $participants = $this->participants($course, allowRegisteredImportUser: $network !== null);
         $groups = $this->sync->groupsForWork($work);
         $receipts = $work->status['assessment_json_imports'] ?? [];
         $rows = [];
@@ -128,7 +136,10 @@ class TeachingWorkJsonImport
         $blocked = false;
         foreach ($package['records'] as $record) {
             $identity = $record['identity'];
-            $matches = array_values(array_filter($participants, function (array $person) use ($identity): bool {
+            $matches = array_values(array_filter($participants, function (array $person) use ($identity, $network, $record): bool {
+                if ($network !== null) {
+                    return $person['student_id'] === $network['people'][$record['participant_id']]['student_id'];
+                }
                 foreach (['first_name', 'last_name', 'class_name'] as $field) {
                     if (SchooltoolAssessmentJson::normalize($person[$field]) !== SchooltoolAssessmentJson::normalize($identity[$field])) {
                         return false;
@@ -143,6 +154,9 @@ class TeachingWorkJsonImport
             $index = count($groupIndexes) === 1 ? $groupIndexes[0] : null;
             $group = $groups[$index] ?? [];
             $groupName = $work->is_group_work ? (string) ($group['name'] ?? '') : (string) $course->title;
+            if ($network !== null && $studentId !== null) {
+                $identity = array_diff_key($matches[0], ['student_id' => true]) + ['group_name' => $groupName, 'schooltool_person_id' => null];
+            }
             $receipt = collect($receipts)->first(fn (array $item): bool => $item['exercise_id'] === $package['exercise_id'] && $item['participant_id'] === $record['participant_id']);
             $error = null;
             if ($studentId === null || count($groupIndexes) !== 1 || SchooltoolAssessmentJson::normalize($groupName) !== SchooltoolAssessmentJson::normalize($identity['group_name'])
@@ -237,8 +251,10 @@ class TeachingWorkJsonImport
             'exercise' => $package['exercise'], 'exercise_id' => $package['exercise_id'], 'maximum_minor' => $package['maximum_minor'],
             'package_checksum' => $package['package_checksum'], 'overview_pdf' => $package['overview_pdf'], 'rows' => $rows, 'can_import' => ! $blocked && ! $deadlineNeedsReview,
             'previous_overview_pdf' => collect($work->status['evaluation_pdfs'] ?? [])->firstWhere('student_id', null),
-            'overview_will_replace' => ! $deadlineNeedsReview && $package['overview_pdf'] !== null && ! collect($work->status['assessment_json_packages'] ?? [])->contains('package_checksum', $package['package_checksum']),
-            'hash' => hash('sha256', json_encode([$work->getAttributes(), $course->getAttributes(), $participants, $groups, $definition->toArray(), $bundle, $identityBinding], JSON_THROW_ON_ERROR))];
+            'overview_will_replace' => ! $deadlineNeedsReview && $package['overview_pdf'] !== null
+                && ($network === null || in_array(true, array_column($rows, 'will_replace'), true))
+                && ! collect($work->status['assessment_json_packages'] ?? [])->contains('package_checksum', $package['package_checksum']),
+            'hash' => hash('sha256', json_encode([$work->getAttributes(), $course->getAttributes(), $participants, $groups, $definition->toArray(), $bundle, $identityBinding, $network['hash'] ?? null], JSON_THROW_ON_ERROR))];
     }
 
     /** @param list<UploadedFile> $uploads
@@ -255,12 +271,12 @@ class TeachingWorkJsonImport
         }
         unset($group);
         $pdfRows = [];
-        $changed = false;
+        $changed = [];
         foreach ($preview['rows'] as $row) {
             if (! $row['will_replace']) {
                 continue;
             }
-            $changed = true;
+            $changed[] = $row['student_id'];
             $group = &$groups[$row['group_index']];
             $points = self::points($row['total_minor']);
             foreach (['points' => [$points, 'points'], 'grades' => [$points, 'grade'], 'comments' => [$row['comment'], 'comment']] as $field => [$value, $key]) {
@@ -270,13 +286,16 @@ class TeachingWorkJsonImport
             unset($group);
             $pdfRows[] = ['student_id' => $row['student_id'], 'pdf' => $row['pdf'] ? $bundle['pdfs'][$row['pdf']['filename']] : null];
         }
-        if ($changed) {
+        if ($changed !== []) {
             $work->groups = $groups;
             $work->save();
-            $this->sync->syncWork($work, useStoredGroups: true);
+            if (str_starts_with($package['exercise_id'], 'network-test:')) {
+                $this->sync->syncImportedResults($work, $changed);
+            } else {
+                $this->sync->syncWork($work, useStoredGroups: true);
+            }
         }
-        $repeatedPackage = collect($work->status['assessment_json_packages'] ?? [])->contains('package_checksum', $package['package_checksum']);
-        $pdfPreview = ['pdf' => ! $repeatedPackage && $package['overview_pdf'] ? $bundle['pdfs'][$package['overview_pdf']['filename']] : null, 'rows' => $pdfRows];
+        $pdfPreview = ['pdf' => $preview['overview_will_replace'] ? $bundle['pdfs'][$package['overview_pdf']['filename']] : null, 'rows' => $pdfRows];
         $pdfList = array_map(fn (UploadedFile $upload): array => $bundle['pdfs'][$upload->getClientOriginalName()], $uploads);
         $this->markdown->storePdfs($work, $pdfPreview, $uploads, $pdfList, $createdPaths);
         $status = $work->status ?? [];

@@ -4,6 +4,8 @@ import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { createTestingPinia } from '@pinia/testing'
 import { createMemoryHistory, createRouter, RouterLink, RouterView } from 'vue-router'
 import { routes } from '../../../../../../resources/routes/admin.js'
+import { roomPlanPracticalScore, roomPlanTaskSteps } from '@/pages/admin/teachingTools/networkRoomPlanTasks'
+import { formatPoints } from '@/pages/admin/teachingTools/networkTestDisplay'
 
 vi.mock('@/pages/admin/teachingTools/MultipleChoiceWorkspace.vue', () => ({
     default: { template: '<div data-test="mc-workspace">Vorhandener MC-Workflow</div>' },
@@ -21,6 +23,19 @@ beforeEach(() => {
         get: vi.fn(async (url: string) => ({ data: url === examsEndpoint ? networkExamSettings : sharingState })),
         post: vi.fn(), delete: vi.fn(),
     })
+})
+
+it('uses the seven fixed practical weights and preserves exact points for fractional maxima', () => {
+    const completion = Object.fromEntries(roomPlanTaskSteps.map(({ id }) => [id, true]))
+    const complete = roomPlanPracticalScore(30, completion)
+    expect(complete.criteria.map(({ weight }) => weight)).toEqual([10, 10, 22, 16, 10, 10, 22])
+    expect(complete.criteria.map(({ points }) => points)).toEqual(['3', '3', '6.6', '4.8', '3', '3', '6.6'])
+    expect(complete.earned).toBe('30')
+    const partial = roomPlanPracticalScore(12.345, { ...completion, ducts: false, furniture: false })
+    expect(partial.earned).toBe('8.3946')
+    expect(partial.criteria[2]).toMatchObject({ fulfilled: false, points: '2.7159' })
+    expect(formatPoints(partial.criteria[2].points)).toBe('2,7159 Punkte')
+    expect(roomPlanPracticalScore(0, completion).earned).toBe('0')
 })
 const navigationButton = defineComponent({
     props: ['to'],
@@ -782,8 +797,8 @@ describe('Teaching tools navigation', () => {
         { section: 'device-questions', title: 'Fragen zu Geräten', device: true },
         { section: 'additional-questions', title: 'Weitere Fragen', device: false },
     ])('creates, reloads, edits and deletes a single question in $title', async ({ section, title, device }) => {
-        const overview = '/admin/teaching-tools/tests/networks'
-        const page = `${overview}/${section}`
+        const overview = '/admin/teaching-tools/tests/networks/tasks'
+        const page = `/admin/teaching-tools/tests/networks/${section}`
         const endpoint = `/api${page}`
         const existing = { id: 10, question: 'Was macht ein Router?', answer: 'Verbindet IP-Netzwerke.', revision: 0 }
         const original = device ? [existing] : []
@@ -914,6 +929,7 @@ describe('Teaching tools navigation', () => {
     it('shows the network test areas and opens the only room plan', async () => {
         const testsPath = '/admin/teaching-tools/tests'
         const networksPath = `${testsPath}/networks`
+        const tasksPath = `${networksPath}/tasks`
         const buildPath = `${networksPath}/build-network`
         const { wrapper, router } = await renderTools(testsPath)
 
@@ -923,6 +939,12 @@ describe('Teaching tools navigation', () => {
         expect(router.currentRoute.value.path).toBe(networksPath)
         expect(wrapper.get('h1').text()).toBe('Netzwerke')
         expect(wrapper.findAll('button').some(button => button.text() === 'Neuer Test')).toBe(true)
+        expect(wrapper.text()).toContain('Noch keine Netzwerktests')
+        expect(wrapper.find(`a[href="${buildPath}"]`).exists()).toBe(false)
+        await wrapper.get(`nav a[href="${tasksPath}"]`).trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe(tasksPath)
+        expect(wrapper.get('h1').text()).toBe('Aufgabenbereiche')
         const sections = wrapper.findAll('li')
         expect(sections.map(section => section.get('h2').text())).toEqual([
             'Netzwerk bauen', 'Fragen zu Geräten', 'Weitere Fragen',
@@ -948,11 +970,13 @@ describe('Teaching tools navigation', () => {
         expect(stepButtons.map(button => button.text())).toEqual(['1', '2', '3', '4', '5', '6', '7'])
         expect(stepButtons[0].attributes('aria-pressed')).toBe('true')
         expect(taskCard.text()).toContain('fünf Arbeitsplätze')
+        expect(taskCard.text()).toContain('Gewichtung 10 %')
         expect(taskCard.text()).toContain('Foyer vier Stehtische')
         await stepButtons[6].trigger('click')
         expect(stepButtons[6].attributes('aria-pressed')).toBe('true')
         expect(stepButtons[0].attributes('aria-pressed')).toBe('false')
         expect(taskCard.text()).toContain('der Zugriff auf den Datenserver funktionieren')
+        expect(taskCard.text()).toContain('Gewichtung 22 %')
         expect(taskCard.text()).toContain('alle fünf Arbeitsplätze per LAN und alle vier Laptops an den Stehtischen per WLAN')
         expect(taskCard.text()).not.toContain('Foyer vier Stehtische')
         expect(instructions.element.open).toBe(true)
@@ -989,7 +1013,10 @@ describe('Teaching tools navigation', () => {
         await wrapper.get(`section a[href="${buildPath}"]`).trigger('click')
         await flushPromises()
         expect(wrapper.get('h1').text()).toBe('Netzwerk bauen')
-        await wrapper.get(`section a[href="${networksPath}"]`).trigger('click')
+        await wrapper.get(`section a[href="${tasksPath}"]`).trigger('click')
+        await flushPromises()
+        expect(wrapper.get('h1').text()).toBe('Aufgabenbereiche')
+        await wrapper.get(`nav a[href="${networksPath}"]`).trigger('click')
         await flushPromises()
         expect(wrapper.get('h1').text()).toBe('Netzwerke')
         await wrapper.get(`section a[href="${testsPath}"]`).trigger('click')
@@ -999,7 +1026,8 @@ describe('Teaching tools navigation', () => {
     })
 
     it.each([
-        ['/admin/teaching-tools/tests/networks', 'Netzwerke', 3],
+        ['/admin/teaching-tools/tests/networks', 'Netzwerke', 0],
+        ['/admin/teaching-tools/tests/networks/tasks', 'Aufgabenbereiche', 3],
         ['/admin/teaching-tools/tests/networks/build-network', 'Netzwerk bauen', 1],
     ])('renders %s directly', async (path, title, cardCount) => {
         const { wrapper } = await renderTools(path)
@@ -1007,6 +1035,42 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.findAll('li')).toHaveLength(cardCount)
         expect(wrapper.find('[aria-label="Grundriss"]').exists()).toBe(false)
         expect(vi.mocked(axios.get).mock.calls).toEqual(path.endsWith('/networks') ? [[examsEndpoint]] : [])
+    })
+
+    it('shows the current school and actions for each test without opening the task areas', async () => {
+        const exam = {
+            room_plan: 1, points: { build: 12, device: 6, additional: 4 }, question_counts: { device: 3, additional: 2 },
+            duration_minutes: 45, course_id: 71,
+        }
+        const request = {
+            get: vi.fn(async (url: string) => url.includes('school_options=1')
+                ? { data: { schools: [{ id: 21, name: 'Beispielgymnasium' }] } }
+                : { data: {
+                    ...networkExamSettings,
+                    courses: [{ id: 71, title: 'Informatik', classes: ['3A'] }],
+                    room_plans: [{ id: 1, title: 'Raumplan 1: Erdgeschoss' }],
+                    server_time: '2026-11-29T13:00:00Z',
+                    tests: [
+                        { ...exam, id: 1, title: 'Test im Erdgeschoss', status: 'waiting', room_plan_mode: 'fixed' },
+                        { ...exam, id: 2, title: 'Verkabelung', status: 'ended', room_plan_mode: 'random',
+                            starts_at: '2026-11-29T11:00:00Z', ends_at: '2026-11-29T11:45:00Z' },
+                    ],
+                } }),
+            post: vi.fn(),
+        }
+        vi.stubGlobal('axios', request)
+        const { wrapper } = await renderTools('/admin/teaching-tools/tests/networks', 'mailpit', 17)
+        const [waiting, ended] = wrapper.findAll('article[aria-labelledby^="network-test-"]')
+        expect(waiting.text()).toContain('Informatik (3A)')
+        expect(waiting.text()).toContain('Beispielgymnasium')
+        expect(waiting.text()).toContain('Startbereit')
+        expect(waiting.text()).toContain('Dauer 45 Min.')
+        expect(waiting.get('button').text()).toBe('Test starten')
+        expect(ended.text()).toContain('Beendet')
+        expect(ended.text()).toContain('Zufälliger Raumplan')
+        expect(ended.get('button').text()).toBe('Abgaben anzeigen')
+        expect(wrapper.find('a[href$="/build-network"]').exists()).toBe(false)
+        expect(request.post).not.toHaveBeenCalled()
     })
 
     it('offers Zahlensysteme and opens the playable adventure workspace', async () => {

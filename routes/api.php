@@ -204,6 +204,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->where(['courseId' => '[0-9]+', 'networkTest' => '[0-9]+'])
             ->name('student.network-tests.')->group(function (): void {
                 Route::get('/', [NetworkTestAttemptController::class, 'index'])->name('index');
+                Route::get('/{networkTest}/state', [NetworkTestAttemptController::class, 'state'])->name('state');
                 Route::post('/{networkTest}/open', [NetworkTestAttemptController::class, 'open'])->name('open');
                 Route::put('/{networkTest}/draft', [NetworkTestAttemptController::class, 'update'])->name('update');
                 Route::post('/{networkTest}/submit', [NetworkTestAttemptController::class, 'submit'])->name('submit');
@@ -278,8 +279,26 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/', [NetworkTestController::class, 'index'])->name('index');
         Route::post('/', [NetworkTestController::class, 'store'])->name('store');
         Route::post('/{networkTest}/start', [NetworkTestController::class, 'start'])->name('start');
+        Route::get('/{networkTest}/state', [NetworkTestController::class, 'state'])->name('state');
+        Route::patch('/{networkTest}/timing', [NetworkTestController::class, 'updateTiming'])->name('updateTiming');
+        Route::get('/{networkTest}/dropbox-roots', [NetworkTestController::class, 'dropboxRoots'])->name('dropboxRoots');
+        Route::post('/{networkTest}/dropbox-folder/retry', [NetworkTestController::class, 'retryDropboxFolder'])->name('retryDropboxFolder');
+        Route::get('/{networkTest}/overview', [NetworkTestController::class, 'overview'])->name('overview');
+        Route::get('/{networkTest}/documents/{document}', [NetworkTestController::class, 'document'])->name('document');
+        Route::post('/{networkTest}/pause', [NetworkTestController::class, 'pause'])->name('pause');
+        Route::post('/{networkTest}/resume', [NetworkTestController::class, 'resume'])->name('resume');
+        Route::post('/{networkTest}/stop', [NetworkTestController::class, 'stop'])->name('stop');
+        Route::get('/{networkTest}/participants', [NetworkTestController::class, 'participants'])->name('participants');
+        Route::get('/{networkTest}/text-prompt', [NetworkTestController::class, 'courseTextPrompt'])->name('courseTextPrompt');
+        Route::get('/{networkTest}/reopening-options', [NetworkTestController::class, 'reopeningOptions'])->name('reopeningOptions');
+        Route::post('/{networkTest}/reopen', [NetworkTestController::class, 'reopenParticipants'])->name('reopenParticipants');
+        Route::post('/{networkTest}/reopen/start', [NetworkTestController::class, 'startParticipantReopenings'])->name('startParticipantReopenings');
+        Route::post('/{networkTest}/attempts/{attempt}/reopen', [NetworkTestController::class, 'reopenAttempt'])->name('reopenAttempt');
+        Route::post('/{networkTest}/attempts/{attempt}/reopen/start', [NetworkTestController::class, 'startReopening'])->name('startReopening');
         Route::get('/{networkTest}/attempts', [NetworkTestController::class, 'attempts'])->name('attempts');
         Route::get('/{networkTest}/attempts/{attempt}', [NetworkTestController::class, 'attempt'])->name('attempt');
+        Route::get('/{networkTest}/attempts/{attempt}/practical', [NetworkTestController::class, 'practicalAttempt'])->name('practicalAttempt');
+        Route::get('/{networkTest}/attempts/{attempt}/text-prompt', [NetworkTestController::class, 'textPrompt'])->name('textPrompt');
     });
 
     Route::prefix('/admin/teaching-tools/tests/networks/device-questions')->middleware([
@@ -862,6 +881,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware([StartSession::class, 'throttle:10,1'])->name('teaching.course-works.postmark-test.preview');
         Route::post('/admin/teaching/course_works/{course_work}/postmark-test/send', [ConnectionStatusController::class, 'sendWorkPostmarkTest'])
             ->middleware([StartSession::class, 'throttle:5,1'])->name('teaching.course-works.postmark-test.send');
+        Route::get('/admin/teaching/course_works/test-options', [CourseWorkController::class, 'testOptions'])->name('teaching.course-works.test-options');
         Route::get('/admin/teaching/course_works/{course_work}/exercise-options', [CourseWorkController::class, 'exerciseOptions'])->name('teaching.course-works.exercise-options');
         Route::post('/admin/teaching/course_works/{course_work}/prepare-exercise', [CourseWorkController::class, 'prepareExercise'])->middleware('throttle:10,1')->name('teaching.course-works.prepare-exercise');
         Route::post('/admin/teaching/course_works/{course_work}/store-exercise', [CourseWorkController::class, 'storeExercise'])->name('teaching.course-works.store-exercise');
