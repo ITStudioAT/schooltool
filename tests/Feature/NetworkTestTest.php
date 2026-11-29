@@ -18,6 +18,7 @@ use App\Models\TeachingCourseWork;
 use App\Models\TeachingEntryArea;
 use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingWorkDropboxFolder;
+use App\Models\TeachingWorkModuleLink;
 use App\Models\User;
 use App\Services\MultipleChoice\McTestService;
 use App\Services\NetworkTestAssessmentPdf;
@@ -34,6 +35,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Smalot\PdfParser\Parser;
 use Spatie\Permission\Models\Role;
 use Tests\Support\TeachingWorkJsonFixture;
 
@@ -427,7 +429,9 @@ function fakeNetworkDropbox(User $teacher): array
                 $fake->files[$path] = ['rev' => 'foreign', 'body' => $fake->foreignPdf];
             }
             if (isset($fake->files[$path])) {
-                return Http::response(['.tag' => 'file', 'rev' => $fake->files[$path]['rev'], 'size' => strlen($fake->files[$path]['body'])]);
+                $file = $fake->files[$path];
+
+                return Http::response(['.tag' => 'file', 'rev' => $file['rev'], 'size' => strlen($file['body'])] + ($file['metadata'] ?? []));
             }
             if (isset($fake->folders[$path])) {
                 return Http::response($fake->folders[$path]);
@@ -1399,21 +1403,95 @@ test('the network assessment imports a bound practice and question package and p
     $this->postJson($url, $payload($package))->assertUnprocessable()->assertJsonValidationErrors('package');
 });
 
+test('the network assessment export confirms an older work folder independently of its artifact folders', function (): void {
+    [$fake, $connection] = fakeNetworkDropbox($this->teacher);
+    $this->course->update(['classes' => ['4A', '4B']]);
+    $this->actingAs($this->teacher, 'web');
+    $id = $this->postJson($this->createUrl, $this->testInput)->assertCreated()->json('id');
+    $work = TeachingCourseWork::factory()->for($this->course)->create([
+        'title' => 'Fiktive Altprüfung', 'date_for_all_groups' => '2026-12-01',
+    ]);
+    $test = NetworkTest::findOrFail($id);
+    $test->update(['teaching_course_work_id' => $work->id,
+        'starts_at' => now()->subHour()->timestamp, 'ends_at' => now()->subMinute()->timestamp]);
+    $before = $test->refresh()->getRawOriginal();
+    $module = '/schule2020_2027/Materialien/Lerninhalte/Fiktives Netzwerke-Modul';
+    $root = $module.'/Leistungsfeststellungen';
+    $group = 'Kurs-'.$this->course->id;
+    $folder = $root.'/2026-12-01 – '.$group.' – '.$work->title;
+    $folderMetadata = fn (string $id, string $path): array => [
+        '.tag' => 'folder', 'id' => $id, 'name' => basename($path), 'path_lower' => mb_strtolower($path), 'path_display' => $path,
+    ];
+    foreach (['id:module' => $module, 'id:root' => $root, 'id:legacy-exam' => $folder] as $folderId => $path) {
+        $fake->folders[$folderId] = $folderMetadata($folderId, $path);
+    }
+    $fake->files['id:handshake'] = ['rev' => 'handshake-rev', 'body' => '{}', 'metadata' => [
+        'id' => 'id:handshake', 'name' => 'handshake.json', 'path_lower' => mb_strtolower($module).'/handshake.json',
+    ]];
+    TeachingWorkModuleLink::query()->create([
+        'teaching_course_work_id' => $work->id, 'dropbox_connection_id' => $connection->id, 'account_id' => $connection->account_id,
+        'folder_id' => 'id:module', 'folder_name' => basename($module), 'folder_path' => $module, 'module_id' => (string) Str::uuid(),
+        'schema_version' => 1, 'handshake_file_id' => 'id:handshake', 'handshake_revision' => 'handshake-rev',
+    ]);
+    $url = route('admin.teaching-tools.network-tests.courseTextPrompt', ['networkTest' => $id, 'assessment' => 1]);
+    $this->getJson($url)->assertOk()->assertJsonPath('target', null)->assertJsonPath('artifact_folders_ready', false);
+
+    $status = [
+        'schema_version' => 1, 'kind' => 'leistungsfeststellung.status',
+        'schooltool' => ['work_id' => $work->id, 'course_id' => $this->course->id],
+        'folder_group' => $group, 'scheduled_date' => '2026-12-01', 'prepared' => false,
+        'components' => ['aufgabenblatt' => ['included' => false, 'points' => null], 'multiple_choice' => ['included' => false, 'points' => null]],
+        'total_points' => null,
+    ];
+    $statusPath = 'id:legacy-exam/status.json';
+    $wrongStatus = array_replace($status, ['schooltool' => ['work_id' => $work->id + 1, 'course_id' => $this->course->id]]);
+    $fake->files[$statusPath] = ['rev' => 'wrong-status', 'body' => json_encode($wrongStatus, JSON_THROW_ON_ERROR)];
+    $this->getJson($url)->assertOk()->assertJsonPath('target', null)->assertJsonPath('artifact_folders_ready', false);
+
+    $fake->files[$statusPath] = ['rev' => 'correct-status', 'body' => json_encode($status, JSON_THROW_ON_ERROR)];
+    $target = ['id' => 'id:legacy-exam', 'path' => $folder];
+    $this->getJson($url)->assertOk()->assertJsonPath('target', $target)->assertJsonPath('artifact_folders_ready', false);
+    $fake->folders['id:candidates'] = $folderMetadata('id:candidates', $folder.'/Kandidaten');
+    $fake->folders['id:reports'] = $folderMetadata('id:reports', $folder.'/Beurteilungen');
+    $this->getJson($url)->assertOk()->assertJsonPath('target', $target)->assertJsonPath('artifact_folders_ready', true);
+
+    TeachingWorkDropboxFolder::query()->create(['teaching_course_work_id' => $work->id,
+        'dropbox_connection_id' => $connection->id, 'folder_id' => 'id:other-exam', 'folder_name' => 'Andere Prüfung']);
+    $this->getJson($url)->assertOk()->assertJsonPath('target', null)->assertJsonPath('artifact_folders_ready', false);
+    expect($test->fresh()->getRawOriginal())->toBe($before)
+        ->and($fake->creates)->toBe([])->and($fake->uploads)->toBe([])->and($fake->moves)->toBe([]);
+});
+
 test('the teacher can download the stored network test definition, solutions and rubric before any attempt', function (): void {
     $this->actingAs($this->teacher, 'web');
     $id = $this->postJson($this->createUrl, $this->testInput)->assertCreated()->json('id');
+    $work = TeachingCourseWork::factory()->for($this->course)->create();
+    NetworkTest::findOrFail($id)->update(['teaching_course_work_id' => $work->id]);
     $this->getJson(route('admin.teaching-tools.network-tests.overview', $id))
         ->assertOk()->assertJsonPath('status', 'waiting')
-        ->assertJsonPath('documents.0.id', 'angaben')
-        ->assertJsonPath('documents.1.id', 'musterloesungen')
-        ->assertJsonPath('documents.2.id', 'beurteilungsgrundlage');
+        ->assertJsonPath('course_id', $this->course->id)
+        ->assertJsonPath('documents.0', ['id' => 'angaben', 'label' => 'Angaben (Testdefinition)', 'format' => 'PDF'])
+        ->assertJsonPath('documents.1', ['id' => 'musterloesungen', 'label' => 'Musterlösungen (Fragenpool)', 'format' => 'PDF'])
+        ->assertJsonPath('documents.2', ['id' => 'beurteilungsgrundlage', 'label' => 'Beurteilungsgrundlage', 'format' => 'PDF']);
     $url = fn (string $name): string => route('admin.teaching-tools.network-tests.document', ['networkTest' => $id, 'document' => $name]);
-    $definition = $this->get($url('angaben'))->assertOk()->assertHeader('Content-Type', 'text/markdown; charset=UTF-8')->getContent();
-    expect($definition)->toContain('Netzwerk bauen', 'Pro Versuch 2', 'Was ist LAN?')->not->toContain('Interne Musterlösung');
-    $solutions = $this->get($url('musterloesungen'))->assertOk()->getContent();
-    expect($solutions)->toContain('Interne Musterlösung', 'gespeicherten Fragenpool')->not->toContain('Fremde Musterlösung');
-    expect($this->get($url('beurteilungsgrundlage'))->assertOk()->assertHeader('Content-Type', 'application/pdf')->getContent())
-        ->toStartWith('%PDF-');
+    $pdfText = function (string $name, string $disposition) use ($url): string {
+        $bytes = $this->get($url($name))->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', $disposition)
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->getContent();
+        expect($bytes)->toStartWith('%PDF-');
+
+        return Str::squish((new Parser)->parseContent($bytes)->getText());
+    };
+    expect($pdfText('angaben', 'attachment; filename="Angaben-Netzwerktest-'.$id.'.pdf"'))
+        ->toContain('Angaben aus der gespeicherten Testdefinition', 'Netzwerk bauen', 'Pro Versuch 2', 'Was ist LAN?', 'KI-Hinweis')
+        ->not->toContain('Interne Musterlösung');
+    expect($pdfText('musterloesungen', 'attachment; filename="Musterloesungen-Netzwerktest-'.$id.'.pdf"'))
+        ->toContain('Musterlösungen aus dem gespeicherten Fragenpool', 'Interne Musterlösung', 'Was ist LAN?', 'CC BY-NC 4.0')
+        ->not->toContain('Fremde Musterlösung');
+    expect($pdfText('beurteilungsgrundlage', 'inline; filename="Beurteilung.pdf"'))
+        ->toContain('Beurteilung', 'Mögliche Punkte');
     $this->get($url('datei-die-es-nicht-gibt'))->assertNotFound();
     Auth::forgetGuards();
     $this->actingAs($this->student, 'web')->getJson($url('musterloesungen'))->assertForbidden();

@@ -13,6 +13,8 @@ class NetworkTestAssessmentPdf
 {
     public const FILENAME = 'Beurteilung.pdf';
 
+    private const AssessmentNotice = ' Die Vorlage wurde mit KI erstellt und geprüft. Ausgabe ohne Einzelprüfung.';
+
     public function render(NetworkTest $test): string
     {
         $steps = json_decode(file_get_contents(
@@ -42,14 +44,30 @@ class NetworkTestAssessmentPdf
             'textAreas' => $textAreas,
         ])->render();
 
-        $date = 'D:'.$created->utc()->format('YmdHis').'Z';
+        return $this->renderHtml($test, $html, self::AssessmentNotice);
+    }
+
+    public function renderDocument(NetworkTest $test, array $document): string
+    {
+        $html = view('pdfs.networkTestDocument', $document + [
+            'testTitle' => $test->title,
+            'duration' => $test->duration_minutes,
+        ])->render();
+
+        return $this->renderHtml($test, $html,
+            ' Die PDF-Vorlage wurde mit KI erstellt und geprüft. Ausgabe ohne Einzelprüfung.');
+    }
+
+    private function renderHtml(NetworkTest $test, string $html, string $aiNotice): string
+    {
+        $date = 'D:'.$test->created_at->toImmutable()->utc()->format('YmdHis').'Z';
         $pdf = Pdf::loadHTML($html)->setPaper('a4')->setOption('isRemoteEnabled', false);
         $pdf->render();
         $canvas = $pdf->getDomPDF()->getCanvas();
         if (! $canvas instanceof CPDF) {
-            throw new RuntimeException('Die Beurteilungs-PDF konnte nicht mit dem Schooltool-PDF-Renderer erzeugt werden.');
+            throw new RuntimeException('Das PDF konnte nicht mit dem Schooltool-PDF-Renderer erzeugt werden.');
         }
-        $this->addFooter($canvas);
+        $this->addFooter($canvas, $aiNotice);
 
         // Keep retries byte-stable even if the first PDF upload reached Dropbox without a response.
         $canvas->get_cpdf()->fileIdentifier = substr(hash('sha256', $html), 0, 32);
@@ -58,9 +76,9 @@ class NetworkTestAssessmentPdf
         return $pdf->output();
     }
 
-    private function addFooter(CPDF $canvas): void
+    private function addFooter(CPDF $canvas, string $aiNotice): void
     {
-        $canvas->page_script(function (int $page, int $total, CPDF $canvas, FontMetrics $fonts): void {
+        $canvas->page_script(function (int $page, int $total, CPDF $canvas, FontMetrics $fonts) use ($aiNotice): void {
             $left = 30 * 72 / 25.4;
             $right = $canvas->get_width() - 38;
             $bottom = $canvas->get_height();
@@ -72,8 +90,7 @@ class NetworkTestAssessmentPdf
             if ($page === $total) {
                 $aiLabel = 'KI-Hinweis:';
                 $canvas->text($left, $bottom - 92, $aiLabel, $bold, 8.76, $ink);
-                $aiText = ' Die Vorlage wurde mit KI erstellt und geprüft. Ausgabe ohne Einzelprüfung.';
-                $canvas->text($left + $fonts->getTextWidth($aiLabel, $bold, 8.76), $bottom - 92, $aiText, $normal, 8.76, $ink);
+                $canvas->text($left + $fonts->getTextWidth($aiLabel, $bold, 8.76), $bottom - 92, $aiNotice, $normal, 8.76, $ink);
 
                 $licenseLabel = 'Lizenz:';
                 $canvas->text($left, $bottom - 76, $licenseLabel, $bold, 9, $ink);

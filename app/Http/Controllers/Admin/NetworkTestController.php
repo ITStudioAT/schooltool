@@ -126,11 +126,12 @@ class NetworkTestController extends Controller
     public function document(NetworkTest $networkTest, string $document, NetworkTestDocuments $documents): Response
     {
         $this->authorizeTest($networkTest);
-        [$bytes, $filename, $mime] = $documents->build($networkTest, $document);
+        [$bytes, $filename] = $documents->build($networkTest, $document);
+        $disposition = $document === 'beurteilungsgrundlage' ? 'inline' : 'attachment';
 
         return response($bytes, 200, [
-            'Content-Type' => $mime,
-            'Content-Disposition' => ($mime === 'application/pdf' ? 'inline' : 'attachment').'; filename="'.$filename.'"',
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => $disposition.'; filename="'.$filename.'"',
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);

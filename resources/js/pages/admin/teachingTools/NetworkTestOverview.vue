@@ -32,8 +32,8 @@
                     <v-list density="compact" class="mb-3" aria-label="Unterlagen des Netzwerktests">
                         <v-list-item v-for="item in details.documents" :key="item.id" :title="item.label" :subtitle="item.format"
                             :href="document.url({ networkTest: test.id, document: item.id })"
-                            :target="item.format === 'PDF' ? '_blank' : undefined" rel="noopener"
-                            :prepend-icon="item.format === 'PDF' ? 'mdi-file-pdf-box' : 'mdi-file-download-outline'" />
+                            :target="item.id === 'beurteilungsgrundlage' ? '_blank' : undefined" rel="noopener"
+                            prepend-icon="mdi-file-pdf-box" />
                         <v-list-item v-for="item in evaluationPdfs" :key="item.student_id ?? 'overall'"
                             :title="item.student_id == null ? 'Gesamtauswertung' : item.name" subtitle="Ergebnis-PDF"
                             :href="downloadEvaluation.url({ course_work: workId, sha256: item.sha256 }, {

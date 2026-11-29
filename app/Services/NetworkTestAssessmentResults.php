@@ -30,9 +30,11 @@ class NetworkTestAssessmentResults
         abort_unless($work, 422, 'Der Test ist mit keiner Schooltool-Arbeit verbunden.');
         $snapshot = $this->snapshot($test, $work);
         $target = $snapshot['target'];
+        $artifactFoldersReady = $target !== null;
         if ($target === null && NetworkTestDropboxFolders::hasAssessmentBinding($test)) {
             try {
-                $folder = $this->networkFolders->linkedAssessmentFolder($test, $work, $this->dropbox->connection($owner));
+                ['folder' => $folder, 'artifact_folders_ready' => $artifactFoldersReady] =
+                    $this->networkFolders->legacyExportTarget($test, $work, $this->dropbox->connection($owner));
                 $target = ['id' => $folder['id'], 'path' => $folder['path_display'] ?? $folder['path_lower']];
             } catch (ValidationException|HttpExceptionInterface) {
                 // Export may still be used with a local file package when the Dropbox target cannot be verified.
@@ -60,7 +62,8 @@ class NetworkTestAssessmentResults
 
         return [
             'work_id' => $work->id, 'test_id' => $test->id, 'course_id' => $work->teaching_course_id,
-            'target' => $target, 'exercise_id' => $snapshot['exercise_id'], 'exercise' => $snapshot['exercise'],
+            'target' => $target, 'artifact_folders_ready' => $artifactFoldersReady,
+            'exercise_id' => $snapshot['exercise_id'], 'exercise' => $snapshot['exercise'],
             'rubric' => $snapshot['rubric'], 'maximum_minor' => array_sum(array_column($snapshot['rubric'], 'maximum_minor')),
             'practical_maximum' => $test->points['build'], 'people' => $people,
         ];

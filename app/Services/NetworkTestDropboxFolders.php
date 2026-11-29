@@ -92,6 +92,42 @@ class NetworkTestDropboxFolders
         return $folder;
     }
 
+    /** @return array{folder: array, artifact_folders_ready: bool} */
+    public function legacyExportTarget(NetworkTest $test, TeachingCourseWork $work, DropboxConnection $connection): array
+    {
+        $links = app(DropboxModuleLinks::class);
+        $link = $links->current($work);
+        if ($link === null) {
+            return ['folder' => $this->linkedAssessmentFolder($test, $work, $connection), 'artifact_folders_ready' => true];
+        }
+
+        $date = $work->date_for_all_groups?->format('Y-m-d');
+        if ($date === null) {
+            $dates = app(TeachingAssessmentTargetGuard::class)->dates($work);
+            $date = count($dates) === 1 ? $dates[0] : null;
+        }
+        abort_unless($date !== null && $link->dropbox_connection_id === $connection->id && $link->account_id === $connection->account_id,
+            409, 'Dropbox-Verbindung oder Durchführungstermin sind nicht eindeutig zugeordnet.');
+        $module = $this->dropbox->findFolderById($connection, $link->folder_id);
+        abort_unless($module && $this->isPrivateFolder($module) && $module['path_lower'] === mb_strtolower($link->folder_path),
+            409, 'Der verknüpfte Modulordner wurde verschoben, geteilt oder gelöscht.');
+
+        ['folder' => $folder] = $links->verifiedExerciseStatus($connection, $work, $link, $date);
+        $hasConflict = TeachingWorkDropboxFolder::query()->where('dropbox_connection_id', $connection->id)
+            ->where(fn ($query) => $query
+                ->where(fn ($query) => $query->where('teaching_course_work_id', $work->id)->where('folder_id', '!=', $folder['id']))
+                ->orWhere(fn ($query) => $query->where('teaching_course_work_id', '!=', $work->id)->where('folder_id', $folder['id'])))
+            ->exists();
+        abort_unless($this->isPrivateFolder($folder) && ! $hasConflict,
+            409, 'Der bestätigte Prüfungsordner widerspricht einer gespeicherten Dropbox-Zuordnung.');
+
+        return [
+            'folder' => $folder,
+            'artifact_folders_ready' => $this->dropbox->findExerciseChildFolder($connection, $folder, 'Kandidaten') !== null
+                && $this->dropbox->findExerciseChildFolder($connection, $folder, 'Beurteilungen') !== null,
+        ];
+    }
+
     public static function hasAssessmentBinding(NetworkTest $test): bool
     {
         return self::assessmentTarget($test) !== null || ($test->teaching_course_work_id

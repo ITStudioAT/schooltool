@@ -20,8 +20,7 @@
                 <article v-for="phase in networkPhases" :key="phase.key" class="work-phase"
                     :class="{ 'work-phase--complete': phase.complete, 'work-phase--current': phase.next,
                         'work-phase--next': phase.next, 'work-phase--next-assessment': phase.next }">
-                    <div class="work-phase__heading-row"
-                        :class="{ 'work-phase__heading-row--network-assessment': phase.key === 'assessment' }">
+                    <div class="work-phase__heading-row">
                         <h4 class="work-phase__heading work-phase__header">
                             <span class="work-phase__icon" :class="{ 'work-phase__icon--closed': phase.closed, 'text-success': phase.complete }">
                                 <v-icon :icon="phase.closed ? 'mdi-lock' : phase.complete ? 'mdi-check-bold' : phaseIcons[phase.key]"
@@ -65,14 +64,7 @@
                                 <v-tooltip activator="parent" location="top" open-on-focus text="Abgaben anzeigen" />
                             </v-btn>
                         </div>
-                        <div v-else-if="phase.key === 'assessment'"
-                            class="work-phase__heading-action work-phase__heading-action--network-assessment align-self-center">
-                            <v-btn type="button" variant="tonal" size="small" min-height="44" prepend-icon="mdi-file-import-outline"
-                                class="work-phase__network-import text-none"
-                                :disabled="!active || mutationDisabled || work.network_test.status !== 'ended'"
-                                @click="emit('import', work, Boolean(work.network_test.assessment_dropbox))">Beurteilungen importieren</v-btn>
-                            <NetworkTestTextPrompt :key="work.network_test.id" :test-id="work.network_test.id"
-                                class="workflow-command workflow-command--tonal" :data-primary="phase.next" :recommended="phase.next" />
+                        <div v-else-if="phase.key === 'assessment'" class="work-phase__heading-action align-self-center">
                             <v-btn type="button" icon width="40" :height="phase.next ? 48 : 44" variant="text"
                                 aria-label="Praxis auswerten" aria-haspopup="dialog" @click="networkPracticalReview = work.network_test">
                                 <v-icon icon="mdi-cog-outline" size="20" aria-hidden="true" />
@@ -88,6 +80,14 @@
                         <NetworkTestDropboxStatus v-if="phase.key === 'preparation'" :test="work.network_test"
                             :disabled="!active || mutationDisabled" @updated="emit('test-updated', $event)" />
                         <template v-else>
+                            <div class="work-phase__actions work-phase__actions--network-assessment">
+                                <v-btn type="button" variant="tonal" size="small" :min-height="phase.next ? 48 : 44"
+                                    prepend-icon="mdi-file-import-outline" class="work-phase__network-import text-none"
+                                    :disabled="!active || mutationDisabled || work.network_test.status !== 'ended'"
+                                    @click="emit('import', work, Boolean(work.network_test.assessment_dropbox))">Beurteilungen importieren</v-btn>
+                                <NetworkTestTextPrompt :key="work.network_test.id" :test-id="work.network_test.id"
+                                    class="workflow-command workflow-command--tonal" :data-primary="phase.next" :recommended="phase.next" />
+                            </div>
                             <div class="work-phase__item work-phase__item--assessment">
                                 <span v-if="networkImportedCount" class="text-body-2 text-success" role="status">
                                     {{ networkImportedCount }} {{ networkImportedCount === 1 ? 'Beurteilung übernommen' : 'Beurteilungen übernommen' }}
@@ -924,20 +924,6 @@ function assessmentActionLabel(stage) {
 .work-phase__heading-action { display: flex; }
 .work-phase__heading-action:empty { display: none; }
 .work-phase__heading-action--preparation { align-self: center; }
-.work-phase__heading-row--network-assessment { grid-template-columns: minmax(6.5rem, 1fr) minmax(0, auto); }
-.work-phase__heading-action--network-assessment {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, auto)) 40px;
-    align-items: start;
-    gap: .375rem;
-}
-.work-phase__heading-action--network-assessment .workflow-command :deep(.v-btn__content) { white-space: normal; }
-.work-phase__heading-action--network-assessment .work-phase__network-import { align-self: start; min-inline-size: 0; }
-.work-phase__network-import :deep(.v-btn__content) { white-space: normal; }
-@media (max-width: 600px) {
-    .work-phase__heading-action--network-assessment { grid-template-columns: minmax(0, auto) 40px; }
-    .work-phase__network-import { grid-area: 2 / 1 / 3 / 3; justify-self: end; }
-}
 .work-phase__heading-action > :deep(.v-btn) { color: var(--flow-accent); }
 .work-phase__header {
     display: grid;
@@ -999,6 +985,8 @@ function assessmentActionLabel(stage) {
 }
 .work-phase__actions { margin-block-start: .1875rem; }
 .work-phase__actions--assessment { justify-content: flex-end; margin-inline-start: auto; }
+.work-phase__actions--network-assessment { align-items: flex-start; justify-content: flex-end; gap: .375rem; margin-block-start: .375rem; }
+.work-phase__network-import { min-inline-size: 0; max-inline-size: 100%; }
 .work-phase__item--assessment .work-phase__actions { row-gap: .375rem; }
 .workflow-command { display: inline-flex; min-inline-size: 0; max-inline-size: 100%; }
 .workflow-command:empty { display: none; }
@@ -1023,6 +1011,7 @@ function assessmentActionLabel(stage) {
 .workflow-command[data-primary="true"] :deep(.v-btn__underlay) { opacity: 0; }
 .workflow-command--tonal > :deep(.v-btn) { padding-inline: .75rem; }
 .workflow-command :deep(.v-btn__content) { white-space: nowrap; }
+.work-phase__actions--network-assessment :deep(.v-btn__content) { min-inline-size: 0; white-space: normal; overflow-wrap: anywhere; }
 .workflow-command[data-primary="true"] > :deep(.v-btn),
 .workflow-command[data-primary="true"] > :deep(.work-import-action > .v-btn),
 .workflow-command[data-primary="true"] > :deep(.exercise-action .exercise-check-button),
