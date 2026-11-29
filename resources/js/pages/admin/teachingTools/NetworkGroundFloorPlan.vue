@@ -1,11 +1,11 @@
 <template>
-    <section class="network-floor" @pointermove="movePointer"
+    <section class="network-floor" :inert="readOnly || undefined" @pointermove="movePointer"
         @pointerup="finishPointer" @pointercancel="cancelPointer" @lostpointercapture="cancelPointer"
         @keydown.esc="cancelWiring"
         @click.self="clearPlacementSelection">
         <header ref="planHeader" class="network-floor__controls network-floor__header mb-3">
-            <h1 id="ground-floor-title" class="text-h5 font-weight-bold">Raumplan 1: Erdgeschoss</h1>
-            <div class="network-floor__controls" role="group" aria-label="Grundriss-Zoom">
+            <component :is="headingTag" id="ground-floor-title" class="text-h5 font-weight-bold">Raumplan 1: Erdgeschoss</component>
+            <div v-if="!readOnly" class="network-floor__controls" role="group" aria-label="Grundriss-Zoom">
                 <v-btn type="button" variant="outlined" height="44" min-width="44" class="network-floor__zoom-step"
                     aria-label="Grundriss verkleinern" :disabled="zoom <= minZoom" @pointerdown="startActionTap"
                     @pointerup="finishActionTap($event, () => adjustZoom(-zoomStep))" @pointercancel="cancelActionTap"
@@ -16,7 +16,7 @@
                     @pointerup="finishActionTap($event, () => adjustZoom(zoomStep))" @pointercancel="cancelActionTap"
                     @click="clickAction($event, () => adjustZoom(zoomStep))">+</v-btn>
             </div>
-            <v-dialog v-model="resetDialogOpen" persistent max-width="480" aria-labelledby="ground-floor-reset-title"
+            <v-dialog v-if="!readOnly" v-model="resetDialogOpen" persistent max-width="480" aria-labelledby="ground-floor-reset-title"
                 aria-describedby="ground-floor-reset-description">
                 <template #activator="{ props: activatorProps }">
                     <v-btn v-bind="activatorProps" type="button" variant="outlined" color="error" height="44"
@@ -71,8 +71,9 @@
                     @click="clickAction($event, bundle.cancel)">Abbrechen</v-btn>
             </div>
         </header>
-        <div class="network-floor__workspace" :style="{ '--floor-zoom': zoom / 100 }">
-            <details class="network-floor__task" aria-labelledby="ground-floor-task-title" open>
+        <div class="network-floor__workspace" :class="{ 'network-floor__workspace--review': readOnly }"
+            :style="{ '--floor-zoom': zoom / 100 }">
+            <details v-if="!readOnly" class="network-floor__task" aria-labelledby="ground-floor-task-title" open>
                 <summary id="ground-floor-task-title" class="network-floor__task-title font-weight-bold">
                     Aufgabenbeschreibung
                 </summary>
@@ -321,7 +322,7 @@
             :incoming-connections="incomingRackConnections" :active-slots="network.racks.get(rackBeingConfigured.id)?.activeSlots"
             @preview-change="rackPreview = $event"
             @save="saveRackConfiguration" @close="closeRackConfiguration" />
-        <div class="network-floor__draft mt-6">
+        <div v-if="!readOnly" class="network-floor__draft mt-6">
             <aside class="network-floor__hints" aria-labelledby="ground-floor-hints-title">
                 <h2 id="ground-floor-hints-title" class="d-flex align-center ga-2 text-subtitle-1 font-weight-bold mb-3">
                     <v-icon icon="mdi-information-outline" size="20" aria-hidden="true" />
@@ -396,7 +397,9 @@ import NetworkDevicePhotoPreview from './NetworkDevicePhotoPreview.vue'
 import NetworkServerRackDialog from './NetworkServerRackDialog.vue'
 import { channelCenterShift, channelCorners, channelStroke, channelTopology, furnitureFits, measureNetworkFloor, outletMountPoint,
     outletMountRange, pointAlongWall, snapToChannel, snapToNetworkWall } from './networkFloorWalls'
-import { readNetworkRoomPlanDraft, saveNetworkRoomPlanDraft } from './networkRoomPlanDraft'
+import {
+    readNetworkRoomPlanDraft, restoreNetworkRoomPlanDraft, saveNetworkRoomPlanDraft, serializeNetworkRoomPlanDraft,
+} from './networkRoomPlanDraft'
 import { roomPlanTaskCompletion } from './networkRoomPlanTasks'
 import { floorPatchAssignments, networkStatus, patchDeviceLabel, rackCableAssignments } from './networkRackConnectivity'
 import { rackHasPatchPanel, rackModuleLabels } from './networkRackModules'
@@ -409,7 +412,13 @@ const startZoom = 100
 const minZoom = 50
 const maxZoom = 200
 const zoomStep = 5
-const props = defineProps({ draftKey: { type: String, default: null } })
+const props = defineProps({
+    draftKey: { type: String, default: null },
+    serverDraft: { type: Object, default: undefined },
+    readOnly: Boolean,
+    headingTag: { type: String, default: 'h1' },
+})
+const emit = defineEmits(['draft-change'])
 const taskSteps = [
     {
         id: 'furniture',
@@ -503,8 +512,12 @@ const deviceGroups = [
         { id: 'patch-cable', label: 'Patchkabel', icon: 'mdi-ethernet-cable', wiringTool: 'patch' },
     ] },
 ]
-const draft = readNetworkRoomPlanDraft(props.draftKey, deviceGroups.flatMap(group => group.devices))
-const zoom = ref(Number.isInteger(draft.zoom) && draft.zoom >= minZoom && draft.zoom <= maxZoom ? draft.zoom : startZoom)
+const devices = deviceGroups.flatMap(group => group.devices)
+const draft = props.serverDraft === undefined
+    ? readNetworkRoomPlanDraft(props.draftKey, devices)
+    : restoreNetworkRoomPlanDraft(props.serverDraft, devices)
+const zoom = ref(!props.readOnly && Number.isInteger(draft.zoom) && draft.zoom >= minZoom && draft.zoom <= maxZoom
+    ? draft.zoom : startZoom)
 const { layer, placements, selection, selectedPlacement, selectedWorkstation, canPlaceBySelection, drag, placementPreview,
     previewPlacement, clearPlacementPreview, remaining, startDrag, moveDrag, finishDrag, cancelDrag, selectDevice, clickPlan,
     startPlanTap, finishPlanTap, placeAtCenter, rotateWorkstation, removeSelectedPlacement } =
@@ -517,6 +530,13 @@ const placementsWithRackPreview = computed(() => rackPreview.value ? placements.
 if (props.draftKey) {
     watch([placementsWithRackPreview, patch.connections, zoom], ([items, connections, planZoom]) => {
         draftSaveFailed.value = !saveNetworkRoomPlanDraft(props.draftKey, items, connections, planZoom)
+    }, { deep: true })
+}
+if (props.serverDraft !== undefined) {
+    watch([placements, patch.connections, zoom], ([items, connections, planZoom]) => {
+        if (!props.readOnly) {
+            emit('draft-change', serializeNetworkRoomPlanDraft(items, connections, planZoom))
+        }
     }, { deep: true })
 }
 const { active: patchActive, status: patchStatus, firstEnd: patchFirstEnd, hover: patchHover,
@@ -1148,6 +1168,12 @@ function attachedOutletsFit(channelId, wall, bounds) {
     grid-area: plan;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
+}
+
+.network-floor__workspace--review {
+    --available-plan-width: 100cqi;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "plan";
 }
 
 .network-floor__viewport:focus-visible {

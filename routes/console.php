@@ -3,6 +3,7 @@
 use App\Jobs\HealthJob;
 use App\Models\QueueTest;
 use App\Models\StudentTimetableV3Timetable;
+use App\Services\NetworkTestService;
 use App\Services\TeachingAssessmentQueue;
 use App\Services\TeachingWorkActionLog;
 use App\Services\TeachingWorkResultPostmark;
@@ -84,6 +85,12 @@ Schedule::command('multiple-choice:finalize-expired')
     ->everyMinute()
     ->onOneServer()
     ->withoutOverlapping();
+
+Schedule::call(fn () => app(NetworkTestService::class)->finalizeExpired())
+    ->name('network-tests:finalize-expired')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(2);
 
 Schedule::command('teaching:end-expired-portal-releases')
     ->everyMinute()

@@ -711,15 +711,17 @@ describe('CourseTable manual work completion', () => {
 
     it.each(['students', 'groups'])('returns from %s grading without saving and keeps other work edits', async (gradingTab) => {
         const { wrapper, works, date, work } = mountManualGradingWork(gradingTab === 'groups')
-        const workflow = () => wrapper.get('[aria-label="Ablauf der Arbeit"]')
-        const editGrades = () => gradingGear(workflow())
+        const editGrades = () => wrapper.findAll('button').find(button => button.text() === 'Beurteilungen erfassen')!
         const gradeInput = () => wrapper.get<HTMLInputElement>('input[inputmode="decimal"]')
         try {
             await flushPromises()
             await wrapper.get(`.course-table-work-summary[aria-label="${work.title}: Arbeit öffnen"]`).trigger('click')
             const vm = wrapper.vm as any
             vm.applyWorkDialogFinalDeadline({ date: date.date, time: '15:30' })
-            await startManualGrading(wrapper, gradingTab)
+            expect(wrapper.find('[aria-label="Ablauf der Arbeit"]').exists()).toBe(false)
+            expect(wrapper.text()).not.toContain('Gesamtstatus prüfen')
+            expect(wrapper.findAll('summary').some(summary => summary.text() === 'Sichtbarkeit der Bewertungen')).toBe(true)
+            await editGrades().trigger('click')
 
             expect(wrapper.get(`[data-testid="course-table-work-${gradingTab}-panel"]`).isVisible()).toBe(true)
             if (gradingTab === 'groups') await wrapper.get('[data-testid="course-table-work-group-card-0"]').trigger('click')
@@ -746,7 +748,7 @@ describe('CourseTable manual work completion', () => {
         const savedGroup = { ...work.groups[0], grades: [{ student_id: 12, grade: '4.5' }] }
         const savedWork = { ...work, groups: [savedGroup] }
         vi.mocked(works.update).mockResolvedValueOnce(false).mockResolvedValueOnce({ data: savedWork })
-        const workflow = () => wrapper.get('[aria-label="Ablauf der Arbeit"]')
+        const editGrades = () => wrapper.findAll('button').find(button => button.text() === 'Beurteilungen erfassen')!
         const gradeInput = () => wrapper.get<HTMLInputElement>('input[inputmode="decimal"]')
         const save = () => wrapper.findAll('button').find(button => button.text() === 'Speichern')!
         try {
@@ -770,9 +772,8 @@ describe('CourseTable manual work completion', () => {
             expect(works.update).toHaveBeenLastCalledWith(expect.objectContaining({
                 id: work.id, teaching_course_id: work.teaching_course_id, groups: [expect.objectContaining(savedGroup)],
             }))
-            expect(workflow().get('[aria-label="Bewertung"]').isVisible()).toBe(true)
-            expect(workflow().find('[data-testid="work-detail-progress"]').exists()).toBe(false)
-            expect(workflow().get('[aria-label="Bewertung"]').element.closest('.work-phase--complete')).toBeTruthy()
+            expect(editGrades().isVisible()).toBe(true)
+            expect(wrapper.find('[aria-label="Ablauf der Arbeit"]').exists()).toBe(false)
             expect(vm.workDialog.courseDate.id).toBe(date.id)
             expect(vm.savedWorkDialogWork.id).toBe(work.id)
             expect(works.courseWorks.find(item => item.id === second.id)).toEqual(second)
@@ -1392,7 +1393,7 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount(); clearWorkDropboxStates() }
     })
 
-    it.each([true, false])('honors the saved completion override and shows workflow details only on the open card: %s', async completed => {
+    it.each([true, false])('shows the saved manual status in place of an automatic next action: %s', async completed => {
         const { wrapper, works, courses, first } = mountCompletionTable()
         try {
             courses.selected_course.students_info = [{ id: 901, user_id: 12 }] as never
@@ -1402,15 +1403,16 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             const card = wrapper.get('.course-table-work-summary')
             const status = card.get('.course-table-work-summary-next-action')
-            expect(status.text()).toBe(completed ? 'ABGESCHLOSSEN' : 'Schüler:innen informieren')
+            expect(status.text()).toBe(completed ? 'Manuell erledigt' : 'Manuell offen')
+            expect(status.attributes('aria-label')).toBe(`Status: ${status.text()}`)
             expect(card.get('.course-table-work-summary-meta v-icon').attributes('title'))
-                .toBe(completed ? 'Manuell als abgeschlossen markiert.' : 'Manuell als offen markiert.')
+                .toBe(status.text())
             expect(workCardTooltip(card).includes('Schülerbereich: vorbereitet')).toBe(!completed)
-            expect(card.find('[aria-label="Nächste Aktion: Schüler:innen informieren"]').exists()).toBe(!completed)
+            expect(card.find('[aria-label^="Nächste Aktion:"]').exists()).toBe(false)
         } finally { wrapper.unmount() }
     })
 
-    it('keeps the manual icon and shows the open or completed state while saved points update completion', async () => {
+    it('keeps manual work open even when all points are saved', async () => {
         const { wrapper, works, courses, first, date } = mountCompletionTable()
         try {
             courses.selected_course.students_info = [{ id: 901, user_id: 12 }, { id: 902, user_id: 13 }] as never
@@ -1420,21 +1422,16 @@ describe('CourseTable manual work completion', () => {
             const completionIcon = () => wrapper.get('.course-table-work-summary-meta v-icon')
             expect(completionIcon().attributes('icon')).toBe('mdi-account-check-outline')
             expect(completionIcon().attributes('color')).not.toBe('success')
-            expect(completionIcon().attributes('title')).toBe('Manuelle Beurteilung noch nicht vollständig.')
-            expect(wrapper.get('[aria-label="Manuelle Beurteilung: offen"]').text()).toBe('OFFEN')
+            expect(completionIcon().attributes('title')).toBe('Manuell offen')
+            expect(wrapper.get('[aria-label="Status: Manuell offen"]').text()).toBe('Manuell offen')
             ;(works.courseWorks[0] as any).groups[0].points[1].points = 0
             await flushPromises()
             expect(completionIcon().attributes('icon')).toBe('mdi-account-check-outline')
-            expect(completionIcon().attributes('color')).toBe('success')
-            expect(completionIcon().attributes('title')).toContain('alle manuellen Beurteilungen eingetragen')
-            const card = wrapper.get('.course-table-work-summary')
-            expect(card.text().match(/ABGESCHLOSSEN/g)).toHaveLength(1)
-            expect(card.text()).not.toContain('Schüler:innen informieren')
-            expect(card.find('[aria-label="Manuelle Beurteilung: offen"]').exists()).toBe(false)
-            ;(works.courseWorks[0] as any).groups[0].points[1].points = ''
-            await flushPromises()
             expect(completionIcon().attributes('color')).not.toBe('success')
-            expect(wrapper.get('[aria-label="Manuelle Beurteilung: offen"]').text()).toBe('OFFEN')
+            expect(completionIcon().attributes('title')).toBe('Manuell offen')
+            const card = wrapper.get('.course-table-work-summary')
+            expect(card.text()).toContain('Manuell offen')
+            expect(card.text()).not.toContain('Schüler:innen informieren')
             const vm = wrapper.vm as any
             const completionToggle = () => wrapper.findAllComponents(VBtn).find(button => button.attributes('data-testid') === 'work-completion-toggle-65')!
             vm.openWorkDialog(date)
@@ -1447,33 +1444,37 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             expect(completionIcon().attributes('icon')).toBe('mdi-brain')
             expect(completionToggle().text()).toContain('Als erledigt markieren')
-            expect(wrapper.find('.course-table-work-summary [aria-label^="Manuelle Beurteilung:"]').exists()).toBe(false)
+            expect(card.find('[aria-label="Status: Manuell offen"]').exists()).toBe(false)
         } finally { wrapper.unmount() }
     })
 
     it('toggles only the chosen work from the list and the editor and updates the overview', async () => {
         const { wrapper, works, date, first, second } = mountCompletionTable()
+        const manual = { ...second, status: { ...second.status, automation_enabled: false } }
+        works.courseWorks = [first, manual] as never
+        const card = () => wrapper.get('.course-table-work-summary[aria-label="Zweite Arbeit: Arbeit öffnen"]')
         let resolveSave: (value: unknown) => void = () => {}
         const put = vi.fn().mockImplementationOnce(() => new Promise(resolve => { resolveSave = resolve }))
-            .mockResolvedValueOnce({ data: { data: { ...second, status: { ...second.status, completion_override: false } } } })
+            .mockResolvedValueOnce({ data: { data: { ...manual, status: { ...manual.status, completion_override: false } } } })
         vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: false } }), put })
         try {
             await flushPromises()
+            expect(card().text()).toContain('Manuell offen')
             const vm = wrapper.vm as any
             vm.openWorkDialog(date)
             await flushPromises()
             await wrapper.get('[data-testid="work-completion-toggle-66"]').trigger('click')
             const receivedLog = [{ sha256: 'b'.repeat(64) }]
             ;(works.courseWorks as any[]).find(work => work.id === 66).status.dispatch_logs = receivedLog
-            resolveSave({ data: { data: { ...second, status: { custom: 'zweite', completion_override: true } } } })
+            resolveSave({ data: { data: { ...manual, status: { ...manual.status, completion_override: true } } } })
             await flushPromises()
             expect(put).toHaveBeenNthCalledWith(1, '/api/admin/teaching/course_works/66', { completion_override: true })
             expect(vm.workDialogFormOpen).toBe(false)
             expect((works.courseWorks as any[]).find(work => work.id === 65)).toEqual(first)
             const saved = (works.courseWorks as any[]).find(work => work.id === 66)
-            expect(saved.status).toEqual({ custom: 'zweite', dispatch_logs: receivedLog, completion_override: true })
+            expect(saved.status).toEqual({ ...manual.status, dispatch_logs: receivedLog, completion_override: true })
             expect(wrapper.get('[data-testid="work-completion-toggle-66"]').attributes('aria-pressed')).toBe('true')
-            expect(wrapper.findAll('.course-table-work-summary').find(card => card.text().includes('Zweite Arbeit'))!.get('.course-table-work-summary-meta').get('v-icon').attributes('title')).toBe('Manuell als abgeschlossen markiert.')
+            expect(card().text()).toContain('Manuell erledigt')
             vm.startEditingDateWork(saved)
             await flushPromises()
             const button = wrapper.get('[data-testid="work-completion-toggle-66"]')
@@ -1483,7 +1484,7 @@ describe('CourseTable manual work completion', () => {
             expect(put).toHaveBeenNthCalledWith(2, '/api/admin/teaching/course_works/66', { completion_override: false })
             expect((works.courseWorks as any[]).find(work => work.id === 66).status.completion_override).toBe(false)
             expect(button.text()).toBe('Als erledigt markieren')
-            expect(wrapper.findAll('.course-table-work-summary').find(card => card.text().includes('Zweite Arbeit'))!.get('.course-table-work-summary-meta').get('v-icon').attributes('title')).toBe('Manuell als offen markiert.')
+            expect(card().text()).toContain('Manuell offen')
         } finally { wrapper.unmount(); vi.unstubAllGlobals() }
     })
 
@@ -2028,7 +2029,8 @@ describe('CourseTable evaluation PDF links', () => {
             expect(wrapper.findAll('.course-table-entry-cell-performance [data-work-status="tasks"]')).toHaveLength(0)
             useCourseWorkStore(pinia).courseWorks = works.map(work => ({ ...work, automation_enabled: false })) as never
             await flushPromises()
-            expect(wrapper.findAll('.course-table-work-summary').every(card => !card.text().includes('offen'))).toBe(true)
+            expect(wrapper.findAll('.course-table-work-summary').map(card => card.get('[aria-label^="Status: Manuell"]').text()))
+                .toEqual(Array(6).fill('Manuell offen'))
             expect(wrapper.findAll('.course-table-work-summary-meta').every(header => !header.findComponent({ name: 'WorkFolderStatus' }).exists())).toBe(true)
             expect(wrapper.findAll('.course-table-entry-cell-performance [data-work-status]')).toHaveLength(0)
             expect(wrapper.findAll('.course-table-entry-cell-performance')).toHaveLength(6)

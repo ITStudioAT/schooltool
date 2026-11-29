@@ -4183,6 +4183,11 @@ function notify(message, type = 'success') {
     text-overflow: ellipsis;
 }
 
+.materials-v2-card:not(.materials-v2-card--reminder) .materials-v2-card-title {
+    font-weight: 500;
+    text-wrap: pretty;
+}
+
 .materials-v2-card--standard .materials-v2-card-title {
     font-size: 1.05rem;
 }

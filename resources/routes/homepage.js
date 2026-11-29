@@ -10,6 +10,7 @@ const StudentOverview = () => import('@/pages/homepage/student/overview/Overview
 const StudentPassword = () => import('@/pages/homepage/student/password/Password.vue')
 const StudentProfile = () => import('@/pages/homepage/student/profile/Profile.vue')
 const StudentCourse = () => import('@/pages/homepage/student/overview/myCourse/MyCourse.vue')
+const StudentNetworkTest = () => import('@/pages/homepage/student/overview/myCourse/StudentNetworkTest.vue')
 const MultipleChoice = () => import('@/pages/homepage/multipleChoice/MultipleChoice.vue')
 const NumberSystems = () => import('@/pages/homepage/student/numberSystems/NumberSystems.vue')
 const SharedTeachingExplanation = () => import('@/pages/components/SharedTeachingExplanation.vue')
@@ -44,6 +45,12 @@ const routes = [
     { path: '/student/password', component: StudentPassword },
     { path: '/student/profile', component: StudentProfile },
     { path: '/student/course/:id', component: StudentCourse },
+    {
+        path: '/student/course/:courseId/network-tests/:networkTest',
+        name: 'student-network-test',
+        component: StudentNetworkTest,
+        props: true,
+    },
     { path: '/student/multiple-choice/:attempt?', component: MultipleChoice },
     { path: '/student/games/number-systems/:run?', component: NumberSystems },
     { path: '/multiple-choice', component: MultipleChoice },

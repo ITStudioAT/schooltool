@@ -291,11 +291,6 @@
                                                 <v-icon v-if="!work.nextActionIsStatus" icon="mdi-arrow-right-circle-outline" size="13" aria-hidden="true" />
                                                 <span>{{ work.nextAction }}</span>
                                             </span>
-                                            <span v-else-if="!work.completed && !workAutomationEnabled(work.work)"
-                                                class="course-table-work-summary-next-action text-orange-darken-2"
-                                                aria-label="Manuelle Beurteilung: offen">
-                                                <span>OFFEN</span>
-                                            </span>
                                             <v-tooltip
                                                 activator="parent"
                                                 content-class="course-table-work-tooltip"
@@ -1113,7 +1108,7 @@
                                     <div class="d-flex align-center ga-1 mt-2 text-caption" data-testid="work-detail-progress">
                                         <v-icon size="14">mdi-check</v-icon>
                                         <template v-if="workAutomationEnabled(assignment.work)">{{ assignment.completion.completed }} erledigt · {{ assignment.completion.open }} offen</template>
-                                        <template v-else>{{ assignment.completion.completed }} beurteilt</template>
+                                        <template v-else>{{ manualWorkStatusLabel(assignment.work) }} · {{ assignment.completion.completed }} beurteilt</template>
                                     </div>
                                     <div class="work-import-actions d-flex flex-wrap align-start ga-2 mt-2">
                                         <WorkImportActions :work="assignment.work" :disabled="Boolean(assessmentActivity(assignment.work))" @open="openImport" @link="openLink" />
@@ -1253,7 +1248,7 @@
                                     <div class="course-table-work-assessment-mode">
                                         <div class="text-caption text-medium-emphasis mb-2" id="date-work-assessment-mode-label">Beurteilung</div>
                                         <v-btn-toggle v-model="workDialogForm.automation_enabled" mandatory color="primary" variant="outlined"
-                                            :disabled="workSaving || assessmentLocked" aria-labelledby="date-work-assessment-mode-label" class="work-assessment-mode">
+                                            :disabled="workSaving || workExerciseBusy || assessmentLocked" aria-labelledby="date-work-assessment-mode-label" class="work-assessment-mode">
                                             <v-btn :value="false" prepend-icon="mdi-account-check-outline">Manuelle Beurteilung</v-btn>
                                             <v-btn :value="true" prepend-icon="mdi-brain">Automatische Beurteilung</v-btn>
                                         </v-btn-toggle>
@@ -1270,7 +1265,7 @@
                                         label="Titel"
                                         maxlength="255"
                                         :disabled="workSaving" />
-                                    <WorkWorkflowOverview v-if="savedWorkDialogWork && !dateWorkCreating && !dateHandshakeAwaitingLink"
+                                    <WorkWorkflowOverview v-if="workDialogShowsWorkflow"
                                         class="mb-4" :work="savedWorkDialogWork" :course="selected_course"
                                         :date="workDialog.courseDate?.date || ''" :now="deadlineNow" :active="workDialog.open && workDialogTab === 'work'"
                                         :disabled="workSaving || workDeleting || workDialogTypeEditing || workDialogModeEditing"
@@ -1286,6 +1281,22 @@
                                         <WorkContextCopy :work="savedWorkDialogWork" :course="selected_course" :date="workDialog.courseDate?.date || ''" />
                                     </template>
                                     </WorkWorkflowOverview>
+                                    <div v-else-if="savedWorkDialogWork && !dateWorkCreating && !dateHandshakeAwaitingLink
+                                            && !workAutomationEnabled(workDialogForm)" class="d-flex flex-column align-start ga-2 mb-4">
+                                        <div class="d-flex flex-wrap align-center ga-2">
+                                            <v-btn variant="tonal" size="small" min-height="44" prepend-icon="mdi-pencil-outline"
+                                                :disabled="assessmentLocked || workSaving || workDeleting || workDialogTypeEditing || workDialogModeEditing"
+                                                @click="openDateWorkGrading">Beurteilungen erfassen</v-btn>
+                                            <WorkContextCopy :work="savedWorkDialogWork" :course="selected_course" :date="workDialog.courseDate?.date || ''" />
+                                            <WorkEvaluationPdf :work="savedWorkDialogWork" />
+                                        </div>
+                                        <details>
+                                            <summary>Sichtbarkeit der Bewertungen</summary>
+                                            <WorkGradeVisibility class="mt-2" :work="savedWorkDialogWork"
+                                                :disabled="assessmentLocked || workSaving || workDeleting || workDialogTypeEditing || workDialogModeEditing"
+                                                @saved="applySavedCourseWork({ data: $event })" />
+                                        </details>
+                                    </div>
                                     <WorkCreationProgress v-if="dateWorkCreating && !dateHandshakeAwaitingLink"
                                         class="mb-3" :with-dropbox="Boolean(dateHandshakeDraft)" />
                                     <WorkCreationProgress v-else-if="dateHandshakeAwaitingLink && !dateHandshakeInlineStarted"
@@ -2617,17 +2628,18 @@ import { clearWorkCreation, pendingWorkCreation, workCreationRequest } from '@/h
 import { assessmentActivityLabel, forgetAssessmentRun, workAssessmentActivity } from '@/helpers/workAssessmentRun'
 import WorkQueueProgress from './WorkQueueProgress.vue'
 import WorkWorkflowOverview from './WorkWorkflowOverview.vue'
+import WorkGradeVisibility from './WorkGradeVisibility.vue'
 import WorkCompletionToggle from './WorkCompletionToggle.vue'
 import WorkCreationProgress from './WorkCreationProgress.vue'
 import WorkSimulationBadge from './WorkSimulationBadge.vue'
-import { workCompletedLabel, workForProgressDate, workHasProgress, workLastCollectionRunAt, workManualCompletionFields, workWorkflowProgress } from '@/helpers/workProgress'
+import { manualWorkStatusLabel, workCompletedLabel, workForProgressDate, workHasProgress, workLastCollectionRunAt, workManualCompletionFields, workWorkflowProgress } from '@/helpers/workProgress'
 import WorkContextCopy from './WorkContextCopy.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import WorkDispatchLog from './WorkDispatchLog.vue'
 import WorkDispatchStatus from './WorkDispatchStatus.vue'
 import WorkCellStatus from './WorkCellStatus.vue'
 import WorkFinalDeadline from './WorkFinalDeadline.vue'
-import { workCellPendingStatuses, workMarkedComplete } from '@/helpers/workCellStatus'
+import { workCellPendingStatuses } from '@/helpers/workCellStatus'
 import { attendanceChecked, attendancePercentage, attendanceState } from '@/helpers/courseAttendance'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
@@ -2647,7 +2659,7 @@ const courseContentBlockedTags = new Set([
 ])
 
 export default {
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkHandshakeDraft, WorkWorkflowOverview, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline },
+    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkHandshakeDraft, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline },
 
     emits: ['update:activeSemester', 'manage-curriculum'],
 
@@ -2923,8 +2935,13 @@ export default {
     },
 
     computed: {
+        workDialogShowsWorkflow() {
+            return Boolean(this.savedWorkDialogWork) && !this.dateWorkCreating && !this.dateHandshakeAwaitingLink
+                && workAutomationEnabled(this.workDialogForm) && workAutomationEnabled(this.savedWorkDialogWork)
+        },
         backgroundAssessmentWorks() {
-            const foregroundWorkId = (this.workDialog.open && this.workDialogTab === 'work' && this.workDialogFormOpen) ? this.savedWorkDialogWork?.id : null
+            const workflowActive = this.workDialog.open && this.workDialogFormOpen && this.workDialogTab === 'work' && this.workDialogShowsWorkflow
+            const foregroundWorkId = workflowActive ? this.savedWorkDialogWork.id : null
             return (this.courseWorks ?? []).filter(work => work.id !== foregroundWorkId && this.assessmentActivity(work))
         },
         assessmentLocked() {
@@ -3499,13 +3516,13 @@ export default {
         canEditWorkTitle,
         workHasProgress,
         workAutomationEnabled,
+        manualWorkStatusLabel,
         workDeadlineColor,
         workFolderState(work) {
             return workDropboxStates.get(workDropboxKey(useAdminStore().config?.user?.id, work))
         },
         workNextAction(work, next, checked, key) {
-            if (next) return next.label === 'Offen' && !workAutomationEnabled(work) ? '' : next.compactLabel || next.label
-            if (!workAutomationEnabled(work)) return ''
+            if (next) return next.compactLabel || next.label
             const state = this.workFolderState(work)
             if (!workNeedsPreparation(work, state)) return ''
             if (checked?.status === 'unknown') return state?.module_link?.folder?.id
@@ -3522,14 +3539,15 @@ export default {
                 const checked = workExerciseCheck(key, work, courseDate.date || work.date_for_all_groups || '')
                 const progress = workWorkflowProgress(work, courseDate.date, this.deadlineNow,
                     checked?.data?.exercise?.email_dispatch, this.selected_course?.students_info || [], checked?.data?.exercise)
-                const nextAction = this.workNextAction(work, progress.next, checked, key)
+                const automatic = workAutomationEnabled(work)
+                const nextAction = automatic ? this.workNextAction(work, progress.next, checked, key) : manualWorkStatusLabel(work)
                 const portalStatus = this.workStudentDistributionStatus(work, progress)
-                const completed = nextAction === workCompletedLabel
-                const assessment = completed ? null : this.assessmentActivity(work)
+                const completed = automatic ? nextAction === workCompletedLabel : progress.completed
+                const assessment = automatic && !completed ? this.assessmentActivity(work) : null
                 const { completed: graded, open } = assignment.completion
                 const participantCount = graded + open
                 const allGraded = graded > 0 && open === 0
-                return { ...assignment, completed, assessed: showWorkAssessedStatus(progress), nextAction, participantCount,
+                return { ...assignment, completed, assessed: automatic && showWorkAssessedStatus(progress), nextAction, participantCount,
                     assessmentLabel: assessmentActivityLabel(assessment),
                     assessmentStatus: {
                         starting: 'LF startet',
@@ -3541,7 +3559,7 @@ export default {
                     countText: completed || allGraded ? participantCount : `${graded}/${participantCount}`,
                     countColor: completed ? '' : allGraded ? 'text-success' : 'text-error',
                     countLabel: completed ? `${participantCount} Schüler:innen` : `${graded} von ${participantCount} Leistungen erledigt; ${open} offen.`,
-                    nextActionIsStatus: completed || nextAction === 'Offen',
+                    nextActionIsStatus: !automatic || completed || nextAction === 'Offen',
                     nextActionPositive: completed || ['Versandbereit', 'Ordner verbunden'].includes(nextAction) }
             })
         },
@@ -4297,14 +4315,9 @@ export default {
             this.courseWorkStore?.refreshResultMailEvidence(this.selected_course?.id, this.deadlineNow)
         },
         workCompletionLabel(work, completed) {
+            if (!workAutomationEnabled(work)) return manualWorkStatusLabel(work)
             if (typeof work?.status?.completion_override === 'boolean') {
                 return work.status.completion_override ? 'Manuell als abgeschlossen markiert.' : 'Manuell als offen markiert.'
-            }
-            if (!workAutomationEnabled(work)) {
-                if (!completed) return 'Manuelle Beurteilung noch nicht vollständig.'
-                if (workMarkedComplete(work, this.selected_course?.students_info || [], this.deadlineNow)) {
-                    return 'Arbeit abgeschlossen: alle manuellen Beurteilungen eingetragen.'
-                }
             }
             return completed ? 'Arbeit abgeschlossen.' : 'Arbeit noch nicht vollständig abgeschlossen.'
         },
@@ -4635,6 +4648,11 @@ export default {
             this.workDialogTypeDraft = ''
             this.workDialogTypeEditing = false
             this.workDialogFormOpen = true
+        },
+        openDateWorkGrading() {
+            const tab = this.workDialogForm.is_group_work ? 'groups' : 'students'
+            this.startDateWorkGrading(tab)
+            this.workDialogTab = tab
         },
         startDateWorkGrading(tab) {
             if (!this.workDialogForm.id || this.workDialogGradingSnapshot || !['students', 'groups'].includes(tab)) return

@@ -1,0 +1,244 @@
+<?php
+
+use App\Models\McCatalog;
+use App\Models\McTest;
+use App\Models\NetworkTest;
+use App\Models\NetworkTestQuestion;
+use App\Models\NumberSystemGameSession;
+use App\Models\School;
+use App\Models\SchoolTool;
+use App\Models\Schoolyear;
+use App\Models\TeachingCourse;
+use App\Models\TeachingExplanationShare;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
+
+require_once dirname(__DIR__).'/Support/MultipleChoiceTestDatabase.php';
+requireMultipleChoiceTestDatabase();
+
+uses(RefreshDatabase::class);
+
+beforeEach(function (): void {
+    config(['app.key' => 'base64:'.base64_encode(str_repeat('s', 32))]);
+    Role::findOrCreate('teacher', 'web');
+    Role::findOrCreate('materials_admin', 'web');
+});
+
+function teachingToolsSchoolAccount(string $name, bool $licensed = true, string $role = 'teacher'): User
+{
+    $school = School::factory()->create(['long_name' => $name]);
+    $year = Schoolyear::factory()->create(['school_id' => $school->id, 'name' => "$name Schuljahr"]);
+    SchoolTool::factory()->create(['school_id' => $school->id, 'teaching_visible_admin' => true]);
+    if ($licensed) {
+        grantSchoolToolLicenceForTests($school, 'Lehrertool');
+    }
+
+    return User::factory()->create([
+        'school_id' => $school->id,
+        'schoolyear_id' => $year->id,
+        'is_active' => true,
+    ])->assignRole($role);
+}
+
+function linkTeachingToolsSchools(User $active, User ...$linked): void
+{
+    $active->forceFill(['hopper_account_ids' => array_map(fn (User $user): int => $user->id, $linked)])->save();
+}
+
+function teachingToolsCatalog(User $owner, string $title): McCatalog
+{
+    return McCatalog::query()->create([
+        'school_id' => $owner->school_id, 'owner_id' => $owner->id, 'title' => $title, 'questions' => [],
+    ]);
+}
+
+test('lists only authorized school accounts and filters owned catalogs in single, selected and all-school views', function (): void {
+    $active = teachingToolsSchoolAccount('A Schule Nord');
+    $linked = teachingToolsSchoolAccount('B Schule Süd');
+    $third = teachingToolsSchoolAccount('C Schule West');
+    $unlinked = teachingToolsSchoolAccount('D Schule Ost');
+    $unlicensed = teachingToolsSchoolAccount('Ohne Lizenz', licensed: false);
+    $wrongRole = teachingToolsSchoolAccount('Fachfremdes Konto', role: 'materials_admin');
+    $twoFactor = teachingToolsSchoolAccount('Mit Zwei-Faktor-Schutz');
+    $twoFactor->forceFill(['is_2fa' => true])->save();
+    $inactive = teachingToolsSchoolAccount('Inaktives Konto');
+    $inactive->forceFill(['is_active' => false])->save();
+    linkTeachingToolsSchools($active, $linked, $third, $unlicensed, $wrongRole, $twoFactor, $inactive);
+
+    $ownCatalogs = collect([$active, $linked, $third])->map(fn (User $owner): McCatalog => teachingToolsCatalog($owner, $owner->selectedSchool->long_name));
+    $foreignOwner = User::factory()->create(['school_id' => $linked->school_id])->assignRole('teacher');
+    $foreignCatalog = teachingToolsCatalog($foreignOwner, 'Fremder Katalog derselben Schule');
+    teachingToolsCatalog($unlinked, 'Fremde Schule');
+    teachingToolsCatalog($unlicensed, 'Unlizenzierte Schule');
+
+    $this->getJson('/api/admin/multiple-choice?school_options=1')->assertUnauthorized();
+    $this->actingAs($active)->getJson('/api/admin/multiple-choice?school_options=1')->assertOk()
+        ->assertJsonPath('schools.*.name', ['A Schule Nord', 'B Schule Süd', 'C Schule West'])
+        ->assertJsonPath('schools.*.id', [$active->school_id, $linked->school_id, $third->school_id]);
+    $this->getJson('/api/admin/multiple-choice')->assertOk()->assertJsonPath('catalogs.*.id', [$ownCatalogs[0]->id]);
+    $one = http_build_query(['school_scope' => 'selected', 'school_ids' => [$linked->school_id]]);
+    $this->getJson("/api/admin/multiple-choice?$one")->assertOk()->assertJsonPath('catalogs.*.id', [$ownCatalogs[1]->id])
+        ->assertJsonPath('catalogs.0.schoolyear.id', $linked->schoolyear_id);
+    $two = http_build_query(['school_scope' => 'selected', 'school_ids' => [$active->school_id, $third->school_id]]);
+    $this->getJson("/api/admin/multiple-choice?$two")->assertOk()->assertJsonPath('catalogs.*.id', [$ownCatalogs[0]->id, $ownCatalogs[2]->id]);
+    $this->getJson('/api/admin/multiple-choice?school_scope=all')->assertOk()->assertJsonPath('catalogs.*.id', $ownCatalogs->pluck('id')->all());
+    $invalid = http_build_query(['school_scope' => 'selected', 'school_ids' => [$linked->school_id, $unlinked->school_id]]);
+    $this->getJson("/api/admin/multiple-choice?$invalid")->assertUnprocessable()->assertJsonValidationErrors('school_ids');
+    $this->getJson('/api/admin/multiple-choice?school_scope=selected')->assertUnprocessable()->assertJsonValidationErrors('school_ids');
+    $this->getJson('/api/admin/multiple-choice?focus_catalog_id='.$ownCatalogs[1]->id)->assertOk()
+        ->assertJsonPath('catalogs.*.id', [$ownCatalogs[1]->id]);
+    $this->getJson('/api/admin/multiple-choice?focus_catalog_id='.$foreignCatalog->id)->assertNotFound();
+    $this->patchJson('/api/admin/multiple-choice/catalogs/'.$foreignCatalog->id, ['title' => 'Fremd', 'questions' => []])->assertNotFound();
+});
+
+test('creates and edits catalogs using the eligible target account and rejects school changes and foreign destinations', function (): void {
+    $active = teachingToolsSchoolAccount('Stammschule');
+    $linked = teachingToolsSchoolAccount('Zielschule');
+    $foreign = teachingToolsSchoolAccount('Fremde Schule');
+    linkTeachingToolsSchools($active, $linked);
+    $payload = ['title' => 'Fragenkatalog', 'questions' => [], 'owner_id' => $foreign->id];
+
+    $base = '/api/admin/multiple-choice/catalogs';
+    $this->actingAs($active)->postJson($base, $payload)->assertCreated()
+        ->assertJsonPath('catalog.owner_id', $active->id)->assertJsonPath('catalog.school_id', $active->school_id);
+    $id = $this->postJson($base, $payload + ['target_school_id' => $linked->school_id])->assertCreated()
+        ->assertJsonPath('catalog.owner_id', $linked->id)->assertJsonPath('catalog.school_id', $linked->school_id)
+        ->assertJsonPath('catalog.schoolyear.id', $linked->schoolyear_id)->json('catalog.id');
+    $this->patchJson("$base/$id", ['title' => 'Überarbeitet', 'questions' => [], 'target_school_id' => $linked->school_id])
+        ->assertOk()->assertJsonPath('catalog.school_id', $linked->school_id);
+    $this->patchJson("$base/$id", $payload + ['target_school_id' => $active->school_id])
+        ->assertUnprocessable()->assertJsonValidationErrors('target_school_id');
+    $this->postJson($base, $payload + ['target_school_id' => $foreign->school_id])
+        ->assertUnprocessable()->assertJsonValidationErrors('target_school_id');
+    $this->assertDatabaseHas('mc_catalogs', ['id' => $id, 'school_id' => $linked->school_id,
+        'owner_id' => $linked->id, 'title' => 'Überarbeitet']);
+    $this->assertDatabaseCount('mc_catalogs', 2);
+
+    $linked->forceFill(['is_active' => false])->save();
+    $this->patchJson("$base/$id", $payload)->assertNotFound();
+});
+
+test('uses the linked catalogs school and schoolyear for multiple-choice rosters and tests', function (): void {
+    $active = teachingToolsSchoolAccount('Schule Nord');
+    $linked = teachingToolsSchoolAccount('Schule Süd');
+    linkTeachingToolsSchools($active, $linked);
+    $catalog = teachingToolsCatalog($linked, 'Katalog Süd');
+    $catalog->update(['questions' => collect(range(1, 10))->map(fn (int $number): array => [
+        'id' => (string) $number, 'prompt' => "Frage $number", 'type' => 'single',
+        'options' => [['id' => 'a', 'text' => 'Richtig'], ['id' => 'b', 'text' => 'Falsch']],
+        'correct_option_ids' => ['a'], 'active' => true, 'reviewed' => true,
+    ])->all()]);
+    Role::findOrCreate('student', 'web');
+    $student = User::factory()->create(['school_id' => $linked->school_id, 'schoolyear_id' => $linked->schoolyear_id,
+        'is_active' => true])->assignRole('student');
+    $csv = "Vorname;Nachname;Geschlecht;E-Mail;Kurs;Klasse\n{$student->first_name};{$student->last_name};x;{$student->email};INF;\n";
+    $base = '/api/admin/multiple-choice';
+
+    $this->actingAs($active)->postJson("$base/roster-preview", ['csv' => $csv])->assertOk()->assertJsonPath('valid', false);
+    $this->postJson("$base/roster-preview", ['csv' => $csv, 'catalog_id' => $catalog->id])->assertOk()
+        ->assertJsonPath('valid', true)->assertJsonPath('rows.0.user_id', $student->id);
+    $this->postJson("$base/tests", [
+        'title' => 'Test Süd', 'catalog_id' => $catalog->id, 'question_count' => 10, 'total_points' => 10,
+        'duration_seconds' => 600, 'lead_seconds' => 0, 'balance_types' => false, 'shuffle_questions' => false,
+        'shuffle_options' => false, 'roster_csv' => $csv,
+    ])->assertCreated();
+    $test = McTest::query()->sole();
+    expect($test->school_id)->toBe($linked->school_id)
+        ->and($test->schoolyear_id)->toBe($linked->schoolyear_id)
+        ->and($test->owner_id)->toBe($linked->id)
+        ->and($test->attempts()->sole()->student_id)->toBe($student->id);
+    $this->getJson("$base?school_scope=all")->assertOk()->assertJsonPath('tests.0.id', $test->id);
+    $this->postJson("$base/tests/{$test->id}/folder/connect")->assertForbidden();
+});
+
+test('filters network questions and keeps personal and school-owned pools isolated on writes', function (): void {
+    $active = teachingToolsSchoolAccount('Schule Nord');
+    $linked = teachingToolsSchoolAccount('Schule Süd');
+    $foreign = teachingToolsSchoolAccount('Fremde Schule');
+    $unrelated = User::factory()->create(['school_id' => $linked->school_id])->assignRole('teacher');
+    linkTeachingToolsSchools($active, $linked);
+    $base = '/api/admin/teaching-tools/tests/networks/additional-questions';
+    $data = ['question' => 'Wie arbeitet ein Router?', 'answer' => 'Er verbindet Netze.'];
+    $otherQuestion = NetworkTestQuestion::query()->create($data + ['school_id' => $linked->school_id, 'user_id' => $unrelated->id]);
+    $this->actingAs($active)->getJson($base)->assertOk()->assertExactJson([]);
+    $id = $this->postJson($base, $data + ['target_school_id' => $linked->school_id])->assertCreated()
+        ->assertJsonPath('school_id', $linked->school_id)->json('id');
+    $this->getJson($base.'?school_scope=all')->assertOk()->assertJsonCount(1)
+        ->assertJsonPath('0.id', $id)->assertJsonPath('0.school_id', $linked->school_id);
+    $this->postJson($base, $data + ['target_school_id' => $foreign->school_id])->assertUnprocessable();
+    $this->putJson("$base/{$otherQuestion->id}", $data + ['target_school_id' => $linked->school_id])->assertNotFound();
+    $this->assertDatabaseHas('network_test_questions', ['id' => $id, 'school_id' => $linked->school_id, 'user_id' => $linked->id]);
+    $this->deleteJson("$base/$id", ['target_school_id' => $linked->school_id])->assertNoContent();
+
+    $devices = '/api/admin/teaching-tools/tests/networks/device-questions';
+    $this->getJson($devices.'?school_scope=all')->assertOk()->assertJsonPath('questions', [])
+        ->assertJsonPath('uninitialized_school_ids', [$active->school_id, $linked->school_id]);
+    $this->postJson($devices, $data + ['school_id' => $active->school_id, 'target_school_id' => $linked->school_id])->assertConflict();
+    $this->postJson($devices, $data + ['school_id' => $linked->school_id, 'target_school_id' => $linked->school_id])
+        ->assertCreated()->assertJsonPath('school_id', $linked->school_id);
+    $this->assertDatabaseHas('network_test_questions', ['school_id' => $linked->school_id, 'user_id' => null, 'question' => $data['question']]);
+});
+
+test('lists games and explanation releases by school and writes only in the authorized target school', function (): void {
+    $active = teachingToolsSchoolAccount('Schule Nord');
+    $linked = teachingToolsSchoolAccount('Schule Süd');
+    $foreign = teachingToolsSchoolAccount('Fremde Schule');
+    linkTeachingToolsSchools($active, $linked);
+    $game = ['audience' => 'external', 'title' => 'Runde Süd', 'planned_minutes' => 30, 'difficulty' => 1, 'mode' => 'solo'];
+    $this->actingAs($active)->postJson('/api/admin/number-systems/sessions', $game + ['school_id' => $linked->school_id])
+        ->assertCreated()->assertJsonPath('session.school_id', $linked->school_id);
+    $session = NumberSystemGameSession::query()->sole();
+    expect($session->teacher_id)->toBe($linked->id);
+    $this->getJson('/api/admin/number-systems')->assertOk()->assertJsonPath('sessions', []);
+    $this->getJson('/api/admin/number-systems?school_scope=all')->assertOk()->assertJsonPath('sessions.0.id', $session->id);
+    $this->postJson('/api/admin/number-systems/sessions', $game + ['school_id' => $foreign->school_id])->assertUnprocessable();
+
+    $explanation = '/api/admin/teaching-explanations/decimal-to-binary';
+    $this->postJson("$explanation/publication", ['access_mode' => 'authenticated', 'school_id' => $linked->school_id])
+        ->assertOk()->assertJsonPath('published', true);
+    $this->getJson($explanation)->assertOk()->assertJsonPath('published', false);
+    $this->getJson("$explanation?school_scope=all")->assertOk()->assertJsonPath('school_shares', [
+        ['school_id' => $active->school_id, 'published' => false],
+        ['school_id' => $linked->school_id, 'published' => true],
+    ])->assertJsonMissingPath('invitation');
+    $this->deleteJson("$explanation/publication?school_id={$foreign->school_id}")->assertUnprocessable();
+    $this->deleteJson("$explanation/publication?school_id={$linked->school_id}")->assertOk()->assertJsonPath('published', false);
+    $share = TeachingExplanationShare::query()->sole();
+    expect($share->user_id)->toBe($linked->id)->and($share->school_id)->toBe($linked->school_id);
+});
+
+test('network tests use the linked course owner and school year with separate question pools', function (): void {
+    $active = teachingToolsSchoolAccount('Schule Nord');
+    $linked = teachingToolsSchoolAccount('Schule Süd');
+    linkTeachingToolsSchools($active, $linked);
+    $unrelated = User::factory()->create(['school_id' => $linked->school_id])->assignRole('teacher');
+    $courseOf = fn (User $teacher, string $title): TeachingCourse => TeachingCourse::factory()->create([
+        'school_id' => $teacher->school_id, 'schoolyear_id' => $linked->schoolyear_id, 'user_id' => $teacher->id, 'title' => $title,
+    ]);
+    $linkedCourse = $courseOf($linked, 'Informatik Süd');
+    $foreignCourse = $courseOf($unrelated, 'Fremder Kurs in Süd');
+    $courseOf($active, 'Falsch zugeordnetes Schuljahr');
+    NetworkTestQuestion::query()->create([
+        'school_id' => $linked->school_id, 'user_id' => $linked->id, 'question' => 'Was ist ein LAN?', 'answer' => 'Ein lokales Netz.',
+    ]);
+    $base = route('admin.teaching-tools.network-tests.index');
+    $this->actingAs($active)->getJson("$base?school_scope=all")->assertOk()
+        ->assertJsonPath('courses.*.id', [$linkedCourse->id])->assertJsonPath('courses.0.school_id', $linked->school_id)
+        ->assertJsonPath('pool_sizes', null);
+    $this->getJson("$base?pool_course_id={$linkedCourse->id}&school_id={$linked->school_id}")
+        ->assertOk()->assertJsonPath('pool_sizes', ['device' => 5, 'additional' => 1]);
+    $this->getJson("$base?pool_course_id={$foreignCourse->id}&school_id={$linked->school_id}")->assertNotFound();
+
+    $data = [
+        'course_id' => $linkedCourse->id, 'title' => 'Netzwerktest Süd', 'room_plan' => 1,
+        'question_counts' => ['device' => 1, 'additional' => 1], 'points' => ['build' => 4, 'device' => 2, 'additional' => 2],
+        'start_mode' => 'manual', 'duration_minutes' => 25,
+    ];
+    $this->postJson($base, $data)->assertNotFound();
+    $id = $this->postJson($base, $data + ['school_id' => $linked->school_id])->assertCreated()->json('id');
+    $this->getJson($base)->assertOk()->assertJsonPath('tests', []);
+    $this->getJson("$base?school_scope=all")->assertOk()->assertJsonPath('tests.0.id', $id);
+    $this->postJson(route('admin.teaching-tools.network-tests.start', $id))->assertOk()->assertJsonPath('status', 'running');
+    expect(NetworkTest::query()->sole()->owner_id)->toBe($linked->id);
+});

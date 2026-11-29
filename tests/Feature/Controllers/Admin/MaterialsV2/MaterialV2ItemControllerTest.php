@@ -802,6 +802,28 @@ it('validates the reminder calendar date range', function () {
         ->assertJsonValidationErrors('reminder_to');
 });
 
+it('keeps the standard reminders list chronological even when titles sort differently', function () {
+    $this->travelTo(now()->setDate(2026, 9, 15)->startOfDay());
+    $this->actingAs($this->user, 'sanctum');
+
+    [$next, $later, $recent, $older] = collect([
+        ['Zuerst', '2026-09-16'],
+        ['Danach', '2026-09-20'],
+        ['Kürzlich', '2026-09-14'],
+        ['Älter', '2026-09-10'],
+    ])->map(fn (array $reminder) => MaterialV2Item::factory()->create([
+        'school_id' => $this->school->id,
+        'user_id' => $this->user->id,
+        'title' => $reminder[0],
+        'system_category' => 'Termine',
+        'reminder_date' => $reminder[1],
+    ]))->all();
+
+    $this->getJson('/api/admin/materials-v2/items?system_category=Termine')
+        ->assertSuccessful()
+        ->assertJsonPath('data.*.id', [$next->id, $later->id, $recent->id, $older->id]);
+});
+
 it('returns the nearest reminder before or after a calendar date', function () {
     $this->actingAs($this->user, 'sanctum');
 
@@ -1344,6 +1366,73 @@ it('returns Scout database results through the materials API', function () {
         ->assertSuccessful()
         ->assertJsonPath('data.0.id', $bestMatch->id)
         ->assertJsonPath('meta.total', 1);
+});
+
+it('sorts material titles before pagination in a group and in filtered search results', function () {
+    $this->actingAs($this->user, 'sanctum');
+    $cluster = MaterialV2Cluster::factory()->create([
+        'school_id' => $this->school->id,
+        'user_id' => $this->user->id,
+        'name' => 'BigTech',
+    ]);
+    $createVideo = fn (string $title, array $attributes = []) => MaterialV2Item::factory()->create(array_replace([
+        'school_id' => $this->school->id,
+        'user_id' => $this->user->id,
+        'title' => $title,
+        'system_category' => 'Videos',
+        'category' => 'BigTech',
+        'material_v2_cluster_id' => $cluster->id,
+    ], $attributes));
+
+    $partTwo = $createVideo('Die gefährlichsten Firmen der Welt - Big Tech: Milliarden, Manipulation, Macht - Teil 2');
+    $olderDuplicate = $createVideo('Ordnung');
+    $last = $createVideo('Zugriff');
+    $partOne = $createVideo('Die gefährlichsten Firmen der Welt - Big Tech: Der Aufstieg der Datenkraken - Teil 1');
+    $first = $createVideo('Äther');
+    $second = $createVideo('Betrieb');
+    $fifth = $createVideo('Netze');
+    $newerDuplicate = $createVideo('Ordnung');
+    $createVideo('Ausgelassen', ['category' => 'Anderes Thema', 'material_v2_cluster_id' => null]);
+
+    $assertPages = function (string $filters) use ($first, $second, $partOne, $partTwo, $fifth, $newerDuplicate, $olderDuplicate, $last): void {
+        $itemsUrl = "/api/admin/materials-v2/items?per_page=6&{$filters}";
+
+        $this->getJson($itemsUrl)->assertSuccessful()
+            ->assertJsonPath('meta.total', 8)
+            ->assertJsonPath('data.*.id', [$first->id, $second->id, $partOne->id, $partTwo->id, $fifth->id, $newerDuplicate->id]);
+        $this->getJson("{$itemsUrl}&page=2")->assertSuccessful()
+            ->assertJsonPath('meta.total', 8)
+            ->assertJsonPath('data.*.id', [$olderDuplicate->id, $last->id]);
+    };
+
+    $assertPages("cluster_id={$cluster->id}");
+    foreach (['database', 'collection', 'null'] as $driver) {
+        config()->set('scout.driver', $driver);
+
+        $assertPages("search=BigTech&system_category=Videos&custom_category=BigTech&source_school_id={$this->school->id}");
+    }
+});
+
+it('finds matches beyond the recent candidates in the alphabetical fallback search', function () {
+    config()->set('scout.driver', 'null');
+    $this->actingAs($this->user, 'sanctum');
+
+    $ownedItems = MaterialV2Item::factory()->state([
+        'school_id' => $this->school->id,
+        'user_id' => $this->user->id,
+        'category' => null,
+        'description' => null,
+        'user_keywords' => [],
+        'search_text' => null,
+    ]);
+    $olderMatch = $ownedItems->create(['title' => 'Älterer Quantenversuch', 'created_at' => now()->subDay()]);
+    $ownedItems->count(500)->create(['title' => 'Datei']);
+    $newerMatch = $ownedItems->create(['title' => 'Zweiter Quantenversuch']);
+
+    $this->getJson('/api/admin/materials-v2/items?search=Quantenversuch')
+        ->assertSuccessful()
+        ->assertJsonPath('meta.total', 2)
+        ->assertJsonPath('data.*.id', [$olderMatch->id, $newerMatch->id]);
 });
 
 it('never exposes another users materials', function () {

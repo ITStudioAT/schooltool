@@ -817,6 +817,7 @@ test('show reports only the viewing students recorded attendance', function (arr
     $this->actingAs($this->studentA)
         ->getJson("/api/homepage/student/courses/{$course->id}")
         ->assertOk()
+        ->assertJsonPath('course.can_take_network_tests', true)
         ->assertJsonPath('course.course_dates.0.attendance_status', $expected)
         ->assertJsonPath('course.course_dates.0.status', ['pruefung'])
         ->assertJsonMissingPath('course.course_dates.0.attendance')
@@ -922,6 +923,7 @@ test('parent course view reports attendance for the selected child', function ()
         'student_import_id' => $childImport->id,
     ]])->getJson("/api/homepage/student/courses/{$course->id}")
         ->assertOk()
+        ->assertJsonPath('course.can_take_network_tests', false)
         ->assertJsonPath('course.course_dates.0.attendance_status', 'absent')
         ->assertJsonMissingPath('course.course_dates.0.attendance');
 });

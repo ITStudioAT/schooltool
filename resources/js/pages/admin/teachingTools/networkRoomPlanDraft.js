@@ -27,6 +27,10 @@ export function readNetworkRoomPlanDraft(key, devices) {
     } catch {
         return emptyDraft()
     }
+    return restoreNetworkRoomPlanDraft(draft, devices)
+}
+
+export function restoreNetworkRoomPlanDraft(draft, devices) {
     if (!Array.isArray(draft?.placements) || !Array.isArray(draft.connections)) return emptyDraft()
 
     const placementsById = new Map()
@@ -108,11 +112,14 @@ export function readNetworkRoomPlanDraft(key, devices) {
 
 export function saveNetworkRoomPlanDraft(key, placements, connections, zoom) {
     try {
-        const items = placements.map(({ device, ...position }) => ({ deviceId: device.id, ...position }))
-        window.localStorage.setItem(key, JSON.stringify({ floorLayoutVersion, placements: items, connections, zoom }))
+        window.localStorage.setItem(key, JSON.stringify(serializeNetworkRoomPlanDraft(placements, connections, zoom)))
         return true
     } catch {
         return false
     }
 }
 
+export function serializeNetworkRoomPlanDraft(placements, connections, zoom) {
+    const items = placements.map(({ device, ...position }) => ({ deviceId: device.id, ...position }))
+    return { floorLayoutVersion, placements: items, connections, zoom }
+}

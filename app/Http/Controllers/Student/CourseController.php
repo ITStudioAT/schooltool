@@ -325,6 +325,7 @@ class CourseController extends Controller
             $teachingSchema = $teachingService->schemaById($course->user, (string) $course->teaching_schema_id, $course->schoolyear_id);
         }
 
+        $isAuthenticatedStudent = $parentAccess->authenticatedStudent()?->is($auth_user) === true;
         $courseData = [
             'id' => $course->id,
             'title' => $course->title,
@@ -351,7 +352,8 @@ class CourseController extends Controller
             'behaviour_2_grade' => $showBehaviourGrade ? $studentData->behaviour_2_grade : null,
             'behaviour_grade' => $showBehaviourGrade ? $studentData->behaviour_grade : null,
             'notifications' => $this->courseNotificationsWithReadState($course, $auth_user),
-            'can_mark_notifications_read' => $parentAccess->authenticatedStudent()?->is($auth_user) === true,
+            'can_mark_notifications_read' => $isAuthenticatedStudent,
+            'can_take_network_tests' => $isAuthenticatedStudent,
             'behaviour_entries' => $behaviourEntries,
             'show_behaviour' => $showBehaviour,
             'course_dates' => $courseDates,

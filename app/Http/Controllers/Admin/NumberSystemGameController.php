@@ -14,40 +14,51 @@ use App\Services\NumberSystems\NumberSystemGameService;
 use App\Services\NumberSystems\NumberSystemInvitation;
 use App\Services\NumberSystems\NumberSystemLocalProbe;
 use App\Services\NumberSystems\NumberSystemPresence;
+use App\Services\Teaching\TeachingToolsSchoolScope;
 use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Spatie\LaravelPdf\Enums\Format;
 use Spatie\LaravelPdf\Facades\Pdf;
 
 class NumberSystemGameController extends Controller
 {
-    public function __construct(private NumberSystemGameService $games, private NumberSystemEngine $engine) {}
+    public function __construct(
+        private NumberSystemGameService $games,
+        private NumberSystemEngine $engine,
+        private TeachingToolsSchoolScope $schoolScope,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
         $teacher = $this->teacher();
+        $courseId = $request->validate(['course_id' => ['sometimes', 'integer', 'prohibits:school_scope']])['course_id'] ?? null;
+        $accounts = $this->schoolScope->selected($request, $teacher);
         if (! Schema::hasTable('number_system_game_sessions')) {
             return response()->json(['available' => false, 'courses' => [], 'sessions' => [], 'message' => 'Die Spieltabellen sind noch nicht aktiviert.']);
         }
-        $courseId = $request->validate(['course_id' => ['sometimes', 'integer']])['course_id'] ?? null;
         if ($courseId !== null) {
             TeachingCourse::query()->where('school_id', $teacher->school_id)->where('user_id', $teacher->id)->findOrFail($courseId);
         }
-        $courses = TeachingCourse::query()->where('school_id', $teacher->school_id)->where('user_id', $teacher->id)
-            ->when($teacher->schoolyear_id, fn ($query) => $query->where('schoolyear_id', $teacher->schoolyear_id))
-            ->orderBy('title')->get(['id', 'title']);
-        $sessions = NumberSystemGameSession::query()->where('school_id', $teacher->school_id)->where('teacher_id', $teacher->id)
+        $courses = TeachingCourse::query()->where(function ($owners) use ($accounts): void {
+            foreach ($accounts as $account) {
+                $owners->orWhere(fn ($query) => $query->where('school_id', $account->school_id)->where('user_id', $account->id)
+                    ->when($account->schoolyear_id, fn ($query) => $query->where('schoolyear_id', $account->schoolyear_id)));
+            }
+        })->orderBy('title')->get($request->has('school_scope') ? ['id', 'title', 'school_id'] : ['id', 'title']);
+        $sessions = NumberSystemGameSession::query()
             ->when($courseId !== null, fn ($query) => $query->where('teaching_course_id', $courseId))
-            ->with('course:id,title')->withCount('runs')->latest('id')->get();
+            ->with('course:id,title')->withCount('runs')->latest('id');
+        $this->schoolScope->constrain($sessions, $accounts, 'teacher_id');
 
         $probes = app(NumberSystemLocalProbe::class);
         $local = $probes->available($request);
 
-        return response()->json(['available' => true, 'external_available' => Schema::hasTable('number_system_game_guests'), 'timing_available' => Schema::hasColumn('number_system_game_sessions', 'timer_mode'), 'courses' => $courses, 'sessions' => $sessions,
+        return response()->json(['available' => true, 'external_available' => Schema::hasTable('number_system_game_guests'), 'timing_available' => Schema::hasColumn('number_system_game_sessions', 'timer_mode'), 'courses' => $courses, 'sessions' => $sessions->get(),
             'local_probe_available' => $local, 'local_probes' => $local ? $probes->listing((int) $teacher->id) : []])->header('Cache-Control', 'private, no-store');
     }
 
@@ -57,6 +68,7 @@ class NumberSystemGameController extends Controller
         abort_unless(Schema::hasTable('number_system_game_sessions'), 503, 'Das Spiel ist noch nicht aktiviert.');
         abort_unless(Schema::hasColumn('number_system_game_sessions', 'timer_mode'), 503, 'Die Erweiterung für Zeitmessung und Reihung muss noch lokal aktiviert werden. Bestehende Runden bleiben erhalten.');
         $data = $request->validate(['title' => ['required', 'string', 'max:120'], 'course_id' => ['exclude_if:audience,external', 'required_unless:audience,external', 'integer'],
+            'school_id' => ['sometimes', 'required', 'integer', 'min:1'],
             'audience' => ['sometimes', Rule::in(['course', 'mixed', 'external'])],
             'course_date_id' => ['nullable', 'integer', 'prohibited_if:audience,external'],
             'planned_minutes' => ['required', 'integer', Rule::in([30, 40, 60, 75])], 'difficulty' => ['required', 'integer', 'between:1,3'],
@@ -66,6 +78,14 @@ class NumberSystemGameController extends Controller
             unset($data['audience']);
         }
         $course = ($data['audience'] ?? 'course') === 'external' ? null : TeachingCourse::query()->findOrFail($data['course_id']);
+        if ($course === null) {
+            $teacher = $this->schoolScope->target($request, $teacher);
+        } elseif (isset($data['school_id'])) {
+            if ((int) $data['school_id'] !== (int) $course->school_id) {
+                throw ValidationException::withMessages(['school_id' => 'Der Kurs gehört nicht zur gewählten Zielschule.']);
+            }
+            $teacher = $this->schoolScope->owner($teacher, (int) $course->school_id, (int) $course->user_id);
+        }
         if (isset($data['course_date_id'])) {
             abort_unless(Schema::hasColumn('number_system_game_sessions', 'teaching_course_date_id'), 503, 'Die Erweiterung für Spiele am Kurstermin muss noch aktiviert werden.');
         }
@@ -171,7 +191,6 @@ class NumberSystemGameController extends Controller
 
     private function authorizeSession(NumberSystemGameSession $session): void
     {
-        $teacher = $this->teacher();
-        abort_unless((int) $session->school_id === (int) $teacher->school_id && (int) $session->teacher_id === (int) $teacher->id, 404);
+        $this->schoolScope->owner($this->teacher(), (int) $session->school_id, (int) $session->teacher_id);
     }
 }

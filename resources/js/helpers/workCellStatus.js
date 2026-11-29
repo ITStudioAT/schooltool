@@ -189,16 +189,5 @@ export function workFullyComplete(work, students, now = Date.now()) {
 export function workMarkedComplete(work, students, now = Date.now()) {
     const override = work?.status?.completion_override
     if (typeof override === 'boolean') return override
-    if (workAutomationEnabled(work)) return workFullyComplete(work, students, now)
-
-    const ids = work?.is_group_work ? workParticipantIds(work, students) : activeStudentIds(students)
-    const hasValue = value => value !== null && value !== undefined && String(value).trim() !== ''
-    const individualValue = (values, id, key) => Array.isArray(values)
-        ? values.find(item => String(item.student_id) === id)?.[key]
-        : values?.[id]?.[key] ?? values?.[id]
-    return ids.length > 0 && ids.every(id => (work?.groups || []).some(group =>
-        (group.student_ids || []).some(studentId => String(studentId) === id)
-        && (hasValue(individualValue(group.points, id, 'points'))
-            || hasValue(individualValue(group.grades, id, 'grade'))
-            || (!group.use_individual_grades && hasValue(group.grade)))))
+    return workFullyComplete(work, students, now)
 }

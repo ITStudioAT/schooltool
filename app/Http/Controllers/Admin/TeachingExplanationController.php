@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Models\UserGroup;
 use App\Services\NumberSystems\NumberSystemInvitation;
 use App\Services\Teaching\TeachingExplanationCatalog;
+use App\Services\Teaching\TeachingToolsSchoolScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,9 +20,35 @@ use Illuminate\Validation\Rule;
 
 class TeachingExplanationController extends Controller
 {
-    public function show(string $explanation): JsonResponse
+    public function __construct(private TeachingToolsSchoolScope $schoolScope) {}
+
+    public function show(Request $request, string $explanation): JsonResponse
     {
         $teacher = $this->teacher($explanation);
+        if ($request->has('school_scope') || $request->has('school_ids')) {
+            $accounts = $this->schoolScope->selected($request, $teacher);
+            $available = Schema::hasTable('teaching_explanation_shares');
+            $publishedSchools = collect();
+            if ($available) {
+                $query = TeachingExplanationShare::query()->where('explanation', $explanation)->where('is_active', true);
+                $this->schoolScope->constrain($query, $accounts, 'user_id');
+                $publishedSchools = $query->distinct()->pluck('school_id');
+            }
+
+            return response()->json([
+                'available' => $available,
+                'school_shares' => $accounts->pluck('school_id')->unique()->values()->map(fn (int $schoolId): array => [
+                    'school_id' => $schoolId,
+                    'published' => $publishedSchools->contains($schoolId),
+                ]),
+            ])->header('Cache-Control', 'private, no-store');
+        }
+
+        return $this->sharing($this->schoolScope->target($request, $teacher), $explanation);
+    }
+
+    private function sharing(User $teacher, string $explanation): JsonResponse
+    {
         $available = Schema::hasTable('teaching_explanation_shares');
         $share = $available ? $this->shares($teacher, $explanation)->first() : null;
 
@@ -37,7 +64,7 @@ class TeachingExplanationController extends Controller
 
     public function publish(Request $request, string $explanation): JsonResponse
     {
-        $teacher = $this->teacher($explanation);
+        $teacher = $this->schoolScope->target($request, $this->teacher($explanation));
         abort_unless(Schema::hasTable('teaching_explanation_shares'), 503);
         $data = $request->validate(['access_mode' => ['required', Rule::in(['public', 'authenticated'])]]);
         DB::transaction(function () use ($teacher, $explanation, $data): void {
@@ -49,21 +76,21 @@ class TeachingExplanationController extends Controller
             $share->fill(['access_mode' => $data['access_mode'], 'is_active' => true, 'published_at' => now()])->save();
         });
 
-        return $this->show($explanation);
+        return $this->sharing($teacher, $explanation);
     }
 
-    public function revoke(string $explanation): JsonResponse
+    public function revoke(Request $request, string $explanation): JsonResponse
     {
-        $teacher = $this->teacher($explanation);
+        $teacher = $this->schoolScope->target($request, $this->teacher($explanation));
         abort_unless(Schema::hasTable('teaching_explanation_shares'), 503);
         $this->shares($teacher, $explanation)->update(['is_active' => false]);
 
-        return $this->show($explanation);
+        return $this->sharing($teacher, $explanation);
     }
 
     public function emailPreview(Request $request, string $explanation): JsonResponse
     {
-        $teacher = $this->teacher($explanation);
+        $teacher = $this->schoolScope->target($request, $this->teacher($explanation));
         abort_unless(Schema::hasTable('teaching_explanation_shares'), 503);
         $share = $this->shares($teacher, $explanation)->where('is_active', true)->firstOrFail();
         $data = $request->validate(['audience_type' => ['required', Rule::in(['course', 'group'])], 'audience_id' => ['required', 'integer', 'min:1']]);

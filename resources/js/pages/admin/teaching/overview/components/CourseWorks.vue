@@ -66,7 +66,7 @@
                                     <v-icon icon="mdi-calendar-clock-outline" size="12" title="Abgabefrist" aria-label="Abgabefrist" role="img" :aria-hidden="false" />
                                     {{ formatDateShort(work.finish_until_date) }}<template v-if="work.finish_until_time"> · {{ work.finish_until_time }}</template>
                                 </div>
-                                <div v-if="!completed && assessmentActivity(work)" class="text-caption text-info">{{ assessmentLabel(work) }}</div>
+                                <div v-if="workAutomationEnabled(work) && !completed && assessmentActivity(work)" class="text-caption text-info">{{ assessmentLabel(work) }}</div>
                                 <div v-else-if="assessed || workflowLabel" class="text-caption font-weight-bold d-flex flex-wrap ga-2">
                                     <span v-if="assessed" class="text-success">Bewertet</span>
                                     <span v-if="workflowLabel" :class="positive ? 'text-success' : 'text-orange-darken-2'">{{ workflowLabel }}</span>
@@ -110,7 +110,7 @@
                                 <div v-if="work.description" class="text-caption work-description-line">
                                     {{ work.description }}
                                 </div>
-                                <div v-if="!completed && assessmentActivity(work)" class="text-caption text-info">{{ assessmentLabel(work) }}</div>
+                                <div v-if="workAutomationEnabled(work) && !completed && assessmentActivity(work)" class="text-caption text-info">{{ assessmentLabel(work) }}</div>
                                 <div v-else-if="assessed || workflowLabel" class="text-caption font-weight-bold d-flex flex-wrap ga-2">
                                     <span v-if="assessed" class="text-success">Bewertet</span>
                                     <span v-if="workflowLabel" :class="positive ? 'text-success' : 'text-orange-darken-2'">{{ workflowLabel }}</span>
@@ -158,10 +158,11 @@
                 <div v-if="savedWorkForTitle && !creatingWork && !handshakeAwaitingLink" ref="workWorkflow" tabindex="-1" class="mt-3 px-4">
                     <WorkCompletionToggle :work="savedWorkForTitle" :date="workflowDate" :now="deadlineNow" class="mb-3"
                         :disabled="assessmentLocked || workChecking || workExerciseBusy || is_saving || is_deleting_work" />
-                    <v-select v-if="workflowDates.length > 1" :model-value="workflowDate" @update:model-value="workflowSelectedDate = $event"
+                    <v-select v-if="workEditorShowsWorkflow && workflowDates.length > 1" :model-value="workflowDate" @update:model-value="workflowSelectedDate = $event"
                         :items="workflowDates" label="Durchführungstermin für den Ablauf"
                         density="compact" variant="outlined" hide-details class="mb-2" :disabled="workChecking || workExerciseBusy" />
-                    <WorkWorkflowOverview :work="savedWorkForTitle" :course="selected_course" :date="workflowDate" :now="deadlineNow"
+                    <WorkWorkflowOverview v-if="workEditorShowsWorkflow"
+                        :work="savedWorkForTitle" :course="selected_course" :date="workflowDate" :now="deadlineNow"
                         :assessment="workflowAssessment" :exercise-ready="workStudentDistributionAvailable(savedWorkForTitle)"
                         :disabled="workChecking || is_saving || is_deleting_work || isEditingExistingDetails"
                         :link-error="work_folder_errors[workDropboxKey(config?.user?.id, savedWorkForTitle)]" :check-progress="workHasProgress(savedWorkForTitle)"
@@ -174,6 +175,21 @@
                             <WorkContextCopy :work="savedWorkForTitle" :course="selected_course" :date="workflowDate" />
                         </template>
                     </WorkWorkflowOverview>
+                    <div v-else-if="!workAutomationEnabled(work_form)" class="d-flex flex-column align-start ga-2">
+                        <div class="d-flex flex-wrap align-center ga-2">
+                            <v-btn variant="tonal" size="small" min-height="44" prepend-icon="mdi-pencil-outline"
+                                :disabled="assessmentLocked || is_saving || is_deleting_work || isEditingExistingDetails"
+                                @click="focusWorkSection('workGrading')">Beurteilungen erfassen</v-btn>
+                            <WorkContextCopy :work="savedWorkForTitle" :course="selected_course" :date="workflowDate" />
+                            <WorkEvaluationPdf :work="savedWorkForTitle" />
+                        </div>
+                        <details>
+                            <summary>Sichtbarkeit der Bewertungen</summary>
+                            <WorkGradeVisibility class="mt-2" :work="savedWorkForTitle"
+                                :disabled="assessmentLocked || is_saving || is_deleting_work || isEditingExistingDetails"
+                                @saved="workflowWorkSaved" />
+                        </details>
+                    </div>
                 </div>
                 <div v-if="creatingWork || handshakeAwaitingLink" class="mt-3 px-4">
                     <WorkCreationProgress v-if="!handshakeAwaitingLink" :with-dropbox="Boolean(handshakeDraft)" />
@@ -266,7 +282,7 @@
                             <v-text-field v-if="!work_form.id" v-model="work_form.title" label="Titel" />
                             <div class="text-caption text-medium-emphasis mb-2" id="work-assessment-mode-label">Beurteilung</div>
                             <v-btn-toggle v-model="work_form.automation_enabled" mandatory color="primary" variant="outlined"
-                                :disabled="is_saving" aria-labelledby="work-assessment-mode-label" class="work-assessment-mode">
+                                :disabled="is_saving || workChecking || workExerciseBusy || assessmentLocked" aria-labelledby="work-assessment-mode-label" class="work-assessment-mode">
                                 <v-btn :value="false" prepend-icon="mdi-account-check-outline">Manuelle Beurteilung</v-btn>
                                 <v-btn :value="true" prepend-icon="mdi-brain">Automatische Beurteilung</v-btn>
                             </v-btn-toggle>
@@ -308,7 +324,7 @@
                     </v-card>
 
                     <div ref="workGrading" tabindex="-1" :style="isEditingExistingDetails ? 'pointer-events:none; opacity:0.45' : ''">
-                    <v-btn v-if="savedWorkForTitle && !creatingWork && !handshakeAwaitingLink" size="small" min-height="44"
+                    <v-btn v-if="workEditorShowsWorkflow" size="small" min-height="44"
                         variant="text" prepend-icon="mdi-arrow-up" @click="focusWorkSection('workWorkflow')">Zum Ablauf</v-btn>
 
                     <div v-if="pending_group_work !== null" class="d-flex align-center ga-2 mt-2">
@@ -927,16 +943,18 @@ import WorkContextCopy from './WorkContextCopy.vue'
 import { assessmentActivityLabel, forgetAssessmentRun, workAssessmentActivity } from '@/helpers/workAssessmentRun'
 import WorkQueueProgress from './WorkQueueProgress.vue'
 import WorkWorkflowOverview from './WorkWorkflowOverview.vue'
+import WorkGradeVisibility from './WorkGradeVisibility.vue'
 import WorkCompletionToggle from './WorkCompletionToggle.vue'
 import WorkCreationProgress from './WorkCreationProgress.vue'
 import WorkSimulationBadge from './WorkSimulationBadge.vue'
-import { workCompletedLabel, workHasProgress, workManualCompletionFields, workWorkflowProgress } from '@/helpers/workProgress'
+import { manualWorkStatusLabel, workCompletedLabel, workHasProgress, workManualCompletionFields, workWorkflowProgress } from '@/helpers/workProgress'
+import { workMarkedComplete } from '@/helpers/workCellStatus'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
 import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 
 export default {
-    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkHandshakeDraft, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
+    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkHandshakeDraft, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -1019,14 +1037,18 @@ export default {
     computed: {
         workListRows() {
             return this.filteredCourseWorks.map(work => {
-                const { workflowLabel, assessed } = this.workListWorkflow(work)
-                const completed = workflowLabel === workCompletedLabel
+                const { workflowLabel, assessed, completed } = this.workListWorkflow(work)
                 return { work, workflowLabel, completed, assessed,
                     positive: completed || workflowLabel === 'Versandbereit' }
             })
         },
+        workEditorShowsWorkflow() {
+            return Boolean(this.savedWorkForTitle) && !this.creatingWork && !this.handshakeAwaitingLink
+                && workAutomationEnabled(this.work_form) && workAutomationEnabled(this.savedWorkForTitle)
+        },
         backgroundAssessmentWorks() {
-            const foregroundWorkId = (['edit_course_work', 'new_course_work'].includes(this.action) && !this.handshakeAwaitingLink && !this.creatingWork) ? this.savedWorkForTitle?.id : null
+            const workflowActive = ['edit_course_work', 'new_course_work'].includes(this.action) && this.workEditorShowsWorkflow
+            const foregroundWorkId = workflowActive ? this.savedWorkForTitle.id : null
             return (this.courseWorks ?? []).filter(work => work.id !== foregroundWorkId && this.assessmentActivity(work))
         },
         assessmentLocked() {
@@ -2755,15 +2777,21 @@ export default {
             return workHasProgress({ ...work, status }) && !workNeedsPreparation(work, this.workFolderState(work))
         },
         workListWorkflow(work) {
+            if (!workAutomationEnabled(work)) {
+                return { workflowLabel: manualWorkStatusLabel(work), completed: workMarkedComplete(work), assessed: false }
+            }
             const date = this.workListDate(work) || ''
             const checked = workExerciseCheck(workDropboxKey(this.config?.user?.id, work), work, date)
             const progress = workWorkflowProgress(work, date, this.deadlineNow, checked?.data?.exercise?.email_dispatch,
                 this.selected_course?.students_info || [], checked?.data?.exercise)
             const { next } = progress
             const assessed = showWorkAssessedStatus(progress)
-            if (next) return { workflowLabel: next.compactLabel || next.label, assessed }
+            if (next) {
+                const workflowLabel = next.compactLabel || next.label
+                return { workflowLabel, completed: workflowLabel === workCompletedLabel, assessed }
+            }
             const prepared = checked?.status === 'found' && workNeedsPreparation(work, this.workFolderState(work))
-            return { workflowLabel: workAutomationEnabled(work) && prepared ? workPreparationLabel(checked) : '', assessed }
+            return { workflowLabel: prepared ? workPreparationLabel(checked) : '', completed: false, assessed }
         },
         workDeadlineColor,
         workIsInitial(work) {

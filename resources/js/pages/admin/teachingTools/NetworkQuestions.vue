@@ -10,13 +10,22 @@
             Erneut laden
         </v-btn>
         <template v-else>
+            <p v-if="uninitializedSchools.length" class="text-body-2 text-medium-emphasis mb-3">
+                Die Grundfragen für {{ uninitializedSchools.join(', ') }} werden beim Öffnen der jeweiligen Einzelschulansicht bereitgestellt.
+            </p>
             <v-btn v-if="!draft" ref="addQuestionButton" color="primary" prepend-icon="mdi-plus" height="44" class="text-none mb-4"
-                :disabled="busy || pendingDelete !== null" @click="edit()">
+                :disabled="busy || pendingDelete !== null || (scoped && !schoolScope.targetSchools.length)" @click="edit()">
                 Frage hinzufügen
             </v-btn>
 
             <v-card v-else class="mb-4 pa-4" variant="outlined">
                 <form @submit.prevent="save">
+                    <v-select v-if="draft.id === null && schoolScope.targetSchools.length > 1"
+                        v-model="draft.school_id" :items="schoolScope.targetSchools" item-title="name" item-value="id"
+                        label="Zielschule" density="compact" variant="outlined" :disabled="busy" />
+                    <p v-else-if="schoolScope.showNames && schoolName(draft.school_id)" class="text-body-2 mb-3">
+                        {{ schoolName(draft.school_id) }}
+                    </p>
                     <label for="network-question" class="d-block font-weight-bold mb-1">Frage</label>
                     <input id="network-question" ref="questionInput" v-model="draft.question" class="network-questions__field mb-3"
                         type="text" maxlength="500" :disabled="busy" required />
@@ -39,12 +48,17 @@
                     <div class="d-flex ga-1">
                         <v-btn type="button" icon="mdi-pencil-outline" size="36" variant="text" title="Frage bearbeiten"
                             :aria-label="`Frage „${entry.question}“ bearbeiten`"
-                            :disabled="busy || draft !== null || pendingDelete !== null" @click="edit(entry)" />
+                            :disabled="busy || draft !== null || pendingDelete !== null || !canEdit(entry)"
+                            @click="edit(entry)" />
                         <v-btn type="button" icon="mdi-delete-outline" size="36" variant="text" color="error"
                             title="Frage löschen" :aria-label="`Frage „${entry.question}“ löschen`" aria-haspopup="dialog"
-                            :disabled="busy || draft !== null || pendingDelete !== null" @click="openDelete(entry, $event)" />
+                            :disabled="busy || draft !== null || pendingDelete !== null || !canEdit(entry)"
+                            @click="openDelete(entry, $event)" />
                     </div>
                 </header>
+                <p v-if="schoolScope.showNames && schoolName(entry.school_id)" class="text-caption text-medium-emphasis">
+                    {{ schoolName(entry.school_id) }}
+                </p>
                 <p class="network-questions__answer mt-1">{{ entry.answer }}</p>
             </v-card>
         </template>
@@ -72,18 +86,23 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as deviceQuestionRoutes from '@/routes/admin/teaching-tools/network-device-questions'
 import * as additionalQuestionRoutes from '@/routes/admin/teaching-tools/network-test-questions'
+import { useTeachingToolsSchools } from './teachingToolsSchools'
 
 const props = defineProps({ device: Boolean })
 const routes = props.device ? deviceQuestionRoutes : additionalQuestionRoutes
+const { scope: schoolScope, schoolName, lockSchoolFilter } = useTeachingToolsSchools()
+const scoped = computed(() => schoolScope.value.query !== null)
 const questions = ref([])
 const draft = ref(null)
 const questionInput = ref(null)
 const addQuestionButton = ref(null)
 const deleteCancelButton = ref(null)
 const schoolId = ref(null)
+const uninitializedSchoolIds = ref([])
+const uninitializedSchools = computed(() => uninitializedSchoolIds.value.map(schoolName).filter(Boolean))
 const pendingDelete = ref(null)
 const loading = ref(true)
 const loaded = ref(false)
@@ -91,32 +110,53 @@ const busy = ref(false)
 const error = ref('')
 const status = ref('')
 const stale = ref(false)
-const canSave = computed(() => Boolean(draft.value?.question.trim() && draft.value?.answer.trim()))
+const canSave = computed(() => Boolean(draft.value?.question.trim() && draft.value?.answer.trim()
+    && (!scoped.value || draft.value.school_id)))
 let deleteTrigger = null
+let loadGeneration = 0
 
 onMounted(load)
+watch(() => JSON.stringify(schoolScope.value.query), load)
+watch(() => Boolean(busy.value || draft.value || pendingDelete.value), lockSchoolFilter)
+onBeforeUnmount(() => {
+    loadGeneration++
+    lockSchoolFilter(false)
+})
 
 async function load() {
+    const generation = ++loadGeneration
     loading.value = true
     error.value = ''
     try {
-        const { data } = await window.axios.get(routes.index.url())
+        const { data } = await window.axios.get(routes.index.url(scoped.value ? { query: schoolScope.value.query } : undefined))
+        if (generation !== loadGeneration) return
         questions.value = props.device ? data.questions : data
         schoolId.value = props.device ? data.school_id : null
+        uninitializedSchoolIds.value = props.device ? data.uninitialized_school_ids ?? [] : []
         cancel()
         status.value = ''
         loaded.value = true
     } catch {
+        if (generation !== loadGeneration) return
+        loaded.value = false
         error.value = 'Die Fragen konnten nicht geladen werden.'
     } finally {
-        loading.value = false
+        if (generation === loadGeneration) loading.value = false
     }
+}
+
+function canEdit(entry) {
+    return !scoped.value || schoolScope.value.targetSchools.some(school => school.id === entry.school_id)
 }
 
 async function edit(entry = null) {
     error.value = ''
     status.value = ''
-    draft.value = entry ? { ...entry } : { id: null, question: '', answer: '' }
+    const targetSchools = schoolScope.value.targetSchools
+    draft.value = entry ? { ...entry } : {
+        id: null, question: '', answer: '',
+        school_id: targetSchools.length === 1 ? targetSchools[0].id : null,
+    }
     await nextTick()
     questionInput.value?.focus()
 }
@@ -131,9 +171,10 @@ function cancel() {
 async function save() {
     if (busy.value || stale.value || !canSave.value) return
 
-    const { id, question, answer, revision } = draft.value
+    const { id, question, answer, revision, school_id: targetSchoolId } = draft.value
     const payload = { question: question.trim(), answer: answer.trim() }
-    if (id === null && props.device) payload.school_id = schoolId.value
+    if (scoped.value) payload.target_school_id = targetSchoolId
+    if (id === null && props.device) payload.school_id = targetSchoolId ?? schoolId.value
     busy.value = true
     error.value = ''
     status.value = ''
@@ -173,12 +214,14 @@ function restoreDeleteFocus() {
 async function remove() {
     if (busy.value || loading.value || stale.value || !pendingDelete.value) return
 
-    const { id, revision } = pendingDelete.value
+    const { id, revision, school_id: targetSchoolId } = pendingDelete.value
     busy.value = true
     error.value = ''
     status.value = ''
     try {
-        await window.axios.delete(routes.destroy.url({ question: id }), { data: { revision } })
+        await window.axios.delete(routes.destroy.url({ question: id }), {
+            data: { revision, ...(scoped.value ? { target_school_id: targetSchoolId } : {}) },
+        })
         questions.value = questions.value.filter(entry => entry.id !== id)
         pendingDelete.value = null
         status.value = 'Frage gelöscht.'

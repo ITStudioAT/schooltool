@@ -21,6 +21,7 @@ use App\Services\MultipleChoice\McTestExchange;
 use App\Services\MultipleChoice\McTestFolder;
 use App\Services\MultipleChoice\McTestFolderImport;
 use App\Services\MultipleChoice\McTestService;
+use App\Services\Teaching\TeachingToolsSchoolScope;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -37,26 +38,28 @@ class MultipleChoiceController extends Controller
 {
     public function folderStatus(McTest $test, McTestFolder $folders): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
 
-        return response()->json($folders->status($test, $this->teacher(), true))->header('Cache-Control', 'private, no-store');
+        return response()->json($folders->status($test, $owner, true) + ['can_connect' => $owner->is($this->teacher())])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function folderStore(Request $request, McTest $test, McTestFolder $folders): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
         $data = $request->validate(['provider' => ['required', 'in:dropbox,local'],
             'folder_id' => ['required_if:provider,dropbox', 'nullable', 'string', 'max:255', 'regex:/\Aid:[A-Za-z0-9_-]+\z/'],
             'name' => ['required_if:provider,local', 'nullable', 'string', 'max:255', 'not_regex:/[\x00-\x1f]/']]);
 
-        return response()->json($folders->bind($test, $this->teacher(), $data));
+        return response()->json($folders->bind($test, $owner, $data));
     }
 
     public function folderConnect(Request $request, McTest $test, DropboxWorkImport $dropbox): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
+        abort_unless($owner->is($this->teacher()), 403, 'Wechsle zum Schulkonto dieses Tests, um Dropbox zu verbinden.');
         $state = bin2hex(random_bytes(32));
-        $request->session()->put('teaching_dropbox_oauth', ['state' => $state, 'user_id' => $this->teacher()->id,
+        $request->session()->put('teaching_dropbox_oauth', ['state' => $state, 'user_id' => $owner->id,
             'mc_test_id' => $test->id, 'expires_at' => now()->addMinutes(10)->timestamp]);
 
         return response()->json(['url' => $dropbox->authorizationUrl($state, true)]);
@@ -65,11 +68,12 @@ class MultipleChoiceController extends Controller
     public function completeFolderConnection(Request $request, DropboxWorkImport $dropbox, array $pending): RedirectResponse
     {
         $test = McTest::findOrFail($pending['mc_test_id']);
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
+        abort_unless($owner->is($this->teacher()) && (int) $pending['user_id'] === (int) $owner->id, 403);
         $status = 'cancelled';
         if (! $request->query('error')) {
             $data = $request->validate(['code' => ['required', 'string', 'max:2048']]);
-            $dropbox->connect($this->teacher(), $data['code'], true);
+            $dropbox->connect($owner, $data['code'], true);
             $status = 'connected';
         }
 
@@ -79,41 +83,41 @@ class MultipleChoiceController extends Controller
 
     public function folderList(Request $request, McTest $test, DropboxWorkImport $dropbox, McTestFolder $folders): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
         $data = $request->validate(['folder_id' => ['nullable', 'string', 'max:255', 'regex:/\Aid:[A-Za-z0-9_-]+\z/'],
             'cursor' => ['nullable', 'string', 'max:4096'], 'suggest' => ['sometimes', 'boolean']]);
         if ($request->boolean('suggest')) {
-            return response()->json($folders->suggestions($test, $this->teacher()));
+            return response()->json($folders->suggestions($test, $owner));
         }
 
-        return response()->json($dropbox->folders($dropbox->connection($this->teacher()), $data['folder_id'] ?? '', $data['cursor'] ?? null));
+        return response()->json($dropbox->folders($dropbox->connection($owner), $data['folder_id'] ?? '', $data['cursor'] ?? null));
     }
 
     public function folderExport(Request $request, McTest $test, McTestFolder $folders): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
         $data = $request->validate(['previous' => ['nullable', 'array'], 'dropbox' => ['sometimes', 'boolean']]);
         $links = $test->status === 'published' && $test->access_links_disabled_at === null
             ? $this->exportExercise($request, $test)->getData(true) : [];
 
-        return response()->json($folders->export($test, $this->teacher(), $links, $data['previous'] ?? null, $request->boolean('dropbox')));
+        return response()->json($folders->export($test, $owner, $links, $data['previous'] ?? null, $request->boolean('dropbox')));
     }
 
     public function folderImport(Request $request, McTest $test, McTestFolder $folders, McTestExchange $exchange): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
         $data = $request->validate(['package' => ['nullable', 'array'], 'apply' => ['sometimes', 'boolean'],
             'hash' => ['required_if:apply,1', 'nullable', 'string', 'size:64']]);
-        $package = $data['package'] ?? $folders->read($test, $this->teacher());
+        $package = $data['package'] ?? $folders->read($test, $owner);
         if (strlen(json_encode($package, JSON_THROW_ON_ERROR)) > 6 * 1024 * 1024) {
             throw ValidationException::withMessages(['package' => 'Die Testdatei ist größer als 6 MiB.']);
         }
         if (! $request->boolean('apply')) {
             return response()->json($exchange->preview($test, $package));
         }
-        $result = DB::transaction(function () use ($exchange, $test, $package, $data, $folders): array {
-            $result = $exchange->apply($test, $this->teacher(), $package, $data['hash']);
-            $folders->acknowledge($test, $this->teacher(), $package);
+        $result = DB::transaction(function () use ($exchange, $test, $package, $data, $folders, $owner): array {
+            $result = $exchange->apply($test, $owner, $package, $data['hash']);
+            $folders->acknowledge($test, $owner, $package);
 
             return $result;
         });
@@ -123,29 +127,36 @@ class MultipleChoiceController extends Controller
 
     public function folderAcknowledge(Request $request, McTest $test, McTestFolder $folders): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
         $data = $request->validate(['package' => ['required', 'array']]);
-        $folders->acknowledge($test, $this->teacher(), $data['package']);
+        $folders->acknowledge($test, $owner, $data['package']);
 
         return response()->json(['remembered' => true]);
     }
 
     public function folderCheckWrite(McTest $test, McTestFolder $folders): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
 
-        return response()->json($folders->verifyWrite($test, $this->teacher()));
+        return response()->json($folders->verifyWrite($test, $owner));
     }
 
     public function __construct(
         private McImportService $imports,
         private McQuestionValidator $questions,
         private McTestService $tests,
+        private TeachingToolsSchoolScope $schoolScope,
     ) {}
 
     public function index(Request $request): JsonResponse
     {
         $user = $this->teacher();
+        if ($request->boolean('school_options')) {
+            return response()->json(['schools' => $this->schoolScope->schools($user)])
+                ->header('Cache-Control', 'private, no-store');
+        }
+        $accounts = $this->schoolScope->selected($request, $user);
+        $focusId = $request->validate(['focus_catalog_id' => ['sometimes', 'required', 'integer', 'min:1']])['focus_catalog_id'] ?? null;
         if (! Schema::hasTable('mc_catalogs') || ! Schema::hasTable('mc_tests') || ! Schema::hasTable('mc_attempts')) {
             return response()->json([
                 'available' => false,
@@ -155,28 +166,61 @@ class MultipleChoiceController extends Controller
             ]);
         }
 
+        if ($focusId !== null) {
+            $focused = McCatalog::query()->findOrFail($focusId, ['id', 'school_id', 'owner_id']);
+            $accounts = collect([$this->authorizeOwned($focused)]);
+        }
+        $catalogs = McCatalog::query()->with('tests:id,catalog_id,school_id,owner_id')->orderBy('title');
+        $catalogs->when($focusId !== null, fn ($query) => $query->whereKey($focusId));
+        $this->schoolScope->constrain($catalogs, $accounts, 'owner_id');
+        $unassigned = McTest::query()->whereNull('schoolyear_id')->withCount('attempts')->latest('id');
+        $unassigned->when($focusId !== null, fn ($query) => $query->where('catalog_id', $focusId));
+        $this->schoolScope->constrain($unassigned, $accounts, 'owner_id');
+        $tests = McTest::query()->whereNotNull('schoolyear_id')->withCount('attempts')->latest('id');
+        $tests->when($focusId !== null, fn ($query) => $query->where('catalog_id', $focusId));
+        $tests->where(function ($owners) use ($accounts): void {
+            foreach ($accounts as $account) {
+                $owners->orWhere(fn ($query) => $query->where([
+                    'school_id' => $account->school_id,
+                    'owner_id' => $account->id,
+                    'schoolyear_id' => $account->schoolyear_id,
+                ]));
+            }
+        });
+        $years = Schoolyear::query()->whereIn('id', $accounts->pluck('schoolyear_id')->push($user->schoolyear_id))
+            ->get(['id', 'school_id', 'name', 'from', 'until'])->keyBy('id');
+        $yearFor = fn (User $account) => $years->get($account->schoolyear_id)?->school_id === $account->school_id
+            ? $years->get($account->schoolyear_id)->makeHidden('school_id') : null;
+        $sync = app(McCatalogTemplateSync::class);
+        $accountYears = $accounts->mapWithKeys(fn (User $account): array => [$account->id => $yearFor($account)]);
+
         return response()->json([
             'available' => true,
-            'catalogs' => McCatalog::query()->where('school_id', $user->school_id)->where('owner_id', $user->id)->with('tests:id,catalog_id')->orderBy('title')->get()->map(fn (McCatalog $catalog): array => [...app(McCatalogTemplateSync::class)->payload($catalog), 'test_ids' => $catalog->tests->modelKeys()]),
-            'tests' => McTest::query()->where('school_id', $user->school_id)->where('owner_id', $user->id)->whereNotNull('schoolyear_id')->where('schoolyear_id', $user->schoolyear_id)->withCount('attempts')->latest('id')->get(),
-            'unassigned_tests' => McTest::query()->where('school_id', $user->school_id)->where('owner_id', $user->id)->whereNull('schoolyear_id')->withCount('attempts')->latest('id')->get(),
-            'schoolyear' => Schoolyear::query()->where('school_id', $user->school_id)->find($user->schoolyear_id, ['id', 'name', 'from', 'until']),
+            'catalogs' => $catalogs->get()->map(fn (McCatalog $catalog): array => [
+                ...$sync->payload($catalog),
+                'test_ids' => $catalog->tests->where('school_id', $catalog->school_id)->where('owner_id', $catalog->owner_id)->modelKeys(),
+                'schoolyear' => $accountYears->get($catalog->owner_id),
+            ]),
+            'tests' => $tests->get(),
+            'unassigned_tests' => $unassigned->get(),
+            'schoolyear' => $yearFor($user),
             'server_now' => now()->toIso8601String(),
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function createCatalog(Request $request): JsonResponse
     {
-        $user = $this->teacher();
+        $user = $this->schoolScope->target($request, $this->teacher(), 'target_school_id');
 
-        return $this->saveCatalog($request, new McCatalog(['school_id' => $user->school_id, 'owner_id' => $user->id]));
+        return $this->saveCatalog($request, new McCatalog(['school_id' => $user->school_id, 'owner_id' => $user->id]), $user);
     }
 
     public function updateCatalog(Request $request, McCatalog $catalog): JsonResponse
     {
-        $this->authorizeOwned($catalog);
+        $owner = $this->authorizeOwned($catalog);
+        $request->validate(['target_school_id' => ['sometimes', 'required', 'integer', Rule::in([$catalog->school_id])]]);
 
-        return $this->saveCatalog($request, $catalog);
+        return $this->saveCatalog($request, $catalog, $owner);
     }
 
     public function previewImport(Request $request): JsonResponse
@@ -190,7 +234,7 @@ class MultipleChoiceController extends Controller
                     'handshake.required' => 'Bitte eine gültige handshake.json auswählen.',
                 ]);
             if (isset($data['catalog_id'])) {
-                $this->authorizeOwned(McCatalog::query()->findOrFail($data['catalog_id']));
+                $actor = $this->authorizeOwned(McCatalog::query()->findOrFail($data['catalog_id']));
             }
 
             return response()->json(app(McModuleTemplateSource::class)->preview($actor, $data['catalog_id'] ?? null,
@@ -210,51 +254,51 @@ class MultipleChoiceController extends Controller
 
     public function templateSyncPreview(Request $request, McCatalog $catalog, McCatalogTemplateSync $sync): JsonResponse
     {
-        $this->authorizeOwned($catalog);
+        $owner = $this->authorizeOwned($catalog);
         $data = $request->validate(['title' => ['sometimes', 'string', 'max:255'], 'questions' => ['sometimes', 'array', 'max:2000'],
             'expected_version' => ['required_with:title,questions', 'string', 'size:64']]);
 
-        return response()->json($sync->serialize($catalog, function () use ($sync, $catalog, $data): array {
+        return response()->json($sync->serialize($catalog, function () use ($sync, $catalog, $data, $owner): array {
             $catalog->refresh();
 
-            return $sync->preview($this->teacher(), $catalog, $data);
+            return $sync->preview($owner, $catalog, $data);
         }))->header('Cache-Control', 'private, no-store');
     }
 
     public function templateSyncApply(Request $request, McCatalog $catalog, McCatalogTemplateSync $sync): JsonResponse
     {
-        $this->authorizeOwned($catalog);
+        $owner = $this->authorizeOwned($catalog);
         $data = $request->validate(['token' => ['required', 'string', 'max:8192']]);
 
-        return response()->json($sync->apply($this->teacher(), $catalog, $data['token']))->header('Cache-Control', 'private, no-store');
+        return response()->json($sync->apply($owner, $catalog, $data['token']))->header('Cache-Control', 'private, no-store');
     }
 
     public function disconnectTemplate(Request $request, McCatalog $catalog, McCatalogTemplateSync $sync): JsonResponse
     {
-        $this->authorizeOwned($catalog);
+        $owner = $this->authorizeOwned($catalog);
         $data = $request->validate(['recovery_token' => ['sometimes', 'string', 'max:8192']]);
 
-        return response()->json($sync->disconnect($this->teacher(), $catalog, $data['recovery_token'] ?? null))->header('Cache-Control', 'private, no-store');
+        return response()->json($sync->disconnect($owner, $catalog, $data['recovery_token'] ?? null))->header('Cache-Control', 'private, no-store');
     }
 
     public function questionSummaryPreview(McCatalog $catalog, McQuestionSummary $summaries): JsonResponse
     {
-        $this->authorizeOwned($catalog);
+        $owner = $this->authorizeOwned($catalog);
 
-        return response()->json($summaries->preview($this->teacher(), $catalog))->header('Cache-Control', 'private, no-store');
+        return response()->json($summaries->preview($owner, $catalog))->header('Cache-Control', 'private, no-store');
     }
 
     public function questionSummaryApply(Request $request, McCatalog $catalog, McQuestionSummary $summaries): JsonResponse
     {
-        $this->authorizeOwned($catalog);
+        $owner = $this->authorizeOwned($catalog);
         $data = $request->validate(['token' => ['required', 'string', 'max:8192']]);
 
-        return response()->json($summaries->apply($this->teacher(), $catalog, $data['token']))->header('Cache-Control', 'private, no-store');
+        return response()->json($summaries->apply($owner, $catalog, $data['token']))->header('Cache-Control', 'private, no-store');
     }
 
     public function rosterPreview(Request $request): JsonResponse
     {
-        $user = $this->teacher();
+        $user = $this->catalogContext($request);
         if ($request->has('work_export')) {
             $data = $request->validate([
                 'work_export' => ['required', 'array'],
@@ -285,7 +329,7 @@ class MultipleChoiceController extends Controller
 
     public function testFolderFolders(Request $request, McTestFolderImport $folders): JsonResponse
     {
-        $user = $this->teacher();
+        $user = $this->catalogContext($request);
         $data = $request->validate(['folder_id' => ['nullable', 'string', 'max:255', 'regex:/\Aid:[A-Za-z0-9_-]+\z/'],
             'cursor' => ['nullable', 'string', 'max:16384']]);
 
@@ -295,7 +339,7 @@ class MultipleChoiceController extends Controller
 
     public function testFolderPreview(Request $request, McTestFolderImport $folders): JsonResponse
     {
-        $user = $this->teacher();
+        $user = $this->catalogContext($request);
         $data = $request->validate(['folder_id' => ['required', 'string', 'max:255', 'regex:/\Aid:[A-Za-z0-9_-]+\z/']]);
 
         return response()->json($folders->preview($user, $data['folder_id']))->header('Cache-Control', 'private, no-store');
@@ -303,7 +347,7 @@ class MultipleChoiceController extends Controller
 
     public function testFolderResolve(Request $request, McTestFolderImport $folders): JsonResponse
     {
-        $user = $this->teacher();
+        $user = $this->catalogContext($request);
         $data = $request->validate(['filename' => ['required', 'string', 'max:255'],
             'handshake' => ['nullable', 'string', 'max:4096'], 'content_hash' => ['nullable', 'string', 'regex:/\A[0-9a-f]{64}\z/']]);
 
@@ -317,7 +361,6 @@ class MultipleChoiceController extends Controller
 
     public function createTest(Request $request): JsonResponse
     {
-        $user = $this->teacher();
         $data = $request->validate([
             'catalog_id' => ['required', 'integer'],
             'title' => ['required', 'string', 'max:255'],
@@ -335,7 +378,7 @@ class MultipleChoiceController extends Controller
             'test_folder_proof' => ['sometimes', 'nullable', 'string', 'max:8192'],
         ]);
         $catalog = McCatalog::query()->findOrFail($data['catalog_id']);
-        $this->authorizeOwned($catalog);
+        $user = $this->authorizeOwned($catalog);
         $roster = $this->imports->rosterPreview($data['roster_csv'], (int) $user->school_id);
         if (! ($roster['valid'] ?? false) || empty($roster['rows'])) {
             throw ValidationException::withMessages(['roster_csv' => ['Die gesamte Schülerliste muss eindeutig und fehlerfrei zugeordnet sein. Bitte prüfen Sie die Vorschau.']]);
@@ -427,7 +470,7 @@ class MultipleChoiceController extends Controller
                     throw ValidationException::withMessages(['catalog' => ['Die Testliste hat sich geändert. Bitte schließen Sie den Dialog, aktualisieren Sie die Übersicht und prüfen Sie die Löschung erneut.']]);
                 }
                 foreach ($tests as $test) {
-                    $this->authorizeOwned($test);
+                    abort_unless((int) $test->school_id === (int) $locked->school_id && (int) $test->owner_id === (int) $locked->owner_id, 404);
                     $this->tests->deleteUnlinkedTest($test);
                 }
                 $locked->delete();
@@ -465,7 +508,7 @@ class MultipleChoiceController extends Controller
 
     public function updateTestSettings(Request $request, McTest $test): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'question_count' => ['required', 'integer', 'min:1', 'max:2000'],
@@ -479,7 +522,7 @@ class MultipleChoiceController extends Controller
             'shuffle_questions' => ['required', 'boolean'],
             'shuffle_options' => ['required', 'boolean'],
         ]);
-        $test = $this->tests->updateSettings($test, $data, (int) $this->teacher()->id);
+        $test = $this->tests->updateSettings($test, $data, (int) $owner->id);
         if ($test->start_mode === 'individual') {
             FinalizeMultipleChoiceTest::dispatch((int) $test->id)->delay($test->closes_at)->afterCommit();
         }
@@ -523,15 +566,15 @@ class MultipleChoiceController extends Controller
 
     public function pauseTest(Request $request, McTest $test): JsonResponse
     {
-        $this->authorizeOwned($test);
-        $test = $this->tests->pause($test, (int) $this->teacher()->id);
+        $owner = $this->authorizeOwned($test);
+        $test = $this->tests->pause($test, (int) $owner->id);
 
         return response()->json(['test' => $test]);
     }
 
     public function controlAttempts(Request $request, McTest $test): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
         $data = $request->validate([
             'action' => ['required', 'in:pause,resume,reset'],
             'attempt_ids' => ['required', 'array', 'max:2000'],
@@ -541,7 +584,7 @@ class MultipleChoiceController extends Controller
         ]);
         abort_if($data['action'] === 'reset' && empty($data['confirmed']), 422, 'Das Zurücksetzen muss bestätigt werden.');
         abort_if(empty($data['all']) && empty($data['attempt_ids']), 422, 'Bitte einen Versuch auswählen.');
-        $this->tests->controlAttempts($test, $data['attempt_ids'], $data['action'], (int) $this->teacher()->id,
+        $this->tests->controlAttempts($test, $data['attempt_ids'], $data['action'], (int) $owner->id,
             $data['expected'] ?? [], (bool) ($data['all'] ?? false));
         foreach ($test->attempts()->whereNull('completed_at')->get() as $attempt) {
             if ($attempt->effectiveDeadline($test) !== null) {
@@ -554,8 +597,8 @@ class MultipleChoiceController extends Controller
 
     public function resumeTest(Request $request, McTest $test): JsonResponse
     {
-        $this->authorizeOwned($test);
-        $test = $this->tests->resume($test, (int) $this->teacher()->id);
+        $owner = $this->authorizeOwned($test);
+        $test = $this->tests->resume($test, (int) $owner->id);
         foreach ($test->attempts()->whereNull('completed_at')->get() as $attempt) {
             if ($attempt->effectiveDeadline($test) !== null) {
                 FinalizeMultipleChoiceTest::dispatch((int) $test->id)->delay($attempt->effectiveDeadline($test))->afterCommit();
@@ -585,14 +628,14 @@ class MultipleChoiceController extends Controller
 
     public function reopenAttempts(Request $request, McTest $test): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
         abort_unless(Schema::hasColumns('mc_attempts', ['reopened_until', 'reopen_history']), 503, 'Das individuelle Wiederöffnen ist noch nicht eingerichtet.');
         $data = $request->validate([
             'attempt_ids' => ['required', 'array', 'min:1', 'max:2000'],
             'attempt_ids.*' => ['required', 'integer', 'distinct'],
             'remaining_seconds' => ['required', 'integer', 'min:1', 'max:86400'],
         ]);
-        $teacherId = (int) $this->teacher()->id;
+        $teacherId = (int) $owner->id;
         $attempts = DB::transaction(function () use ($test, $data, $teacherId): Collection {
             $locked = McTest::query()->lockForUpdate()->findOrFail($test->id);
             $selected = $locked->attempts()->whereIn('id', $data['attempt_ids'])->orderBy('id')->lockForUpdate()->get();
@@ -610,11 +653,11 @@ class MultipleChoiceController extends Controller
 
     public function reopenAttempt(Request $request, McTest $test, McAttempt $attempt): JsonResponse
     {
-        $this->authorizeOwned($test);
+        $owner = $this->authorizeOwned($test);
         abort_unless((int) $attempt->test_id === (int) $test->id, 404);
         abort_unless(Schema::hasColumns('mc_attempts', ['reopened_until', 'reopen_history']), 503, 'Das individuelle Wiederöffnen ist noch nicht eingerichtet.');
         $data = $request->validate(['remaining_seconds' => ['required', 'integer', 'min:1', 'max:86400']]);
-        $attempt = $this->tests->reopenAttempt($attempt, $data['remaining_seconds'], (int) $this->teacher()->id);
+        $attempt = $this->tests->reopenAttempt($attempt, $data['remaining_seconds'], (int) $owner->id);
         FinalizeMultipleChoiceTest::dispatch((int) $test->id)->delay($attempt->reopened_until)->afterCommit();
 
         return response()->json(['test' => $test->fresh(), 'attempts' => $this->attemptPayloads($test), 'server_now' => now()->toIso8601String()]);
@@ -653,8 +696,7 @@ class MultipleChoiceController extends Controller
 
     public function exportExercise(Request $request, McTest $test): JsonResponse
     {
-        $this->authorizeOwned($test);
-        $teacher = $this->teacher();
+        $teacher = $this->authorizeOwned($test);
         abort_unless($test->schoolyear_id !== null && (int) $test->schoolyear_id === (int) $teacher->schoolyear_id, 404);
 
         if ($test->status !== 'published' || $test->access_links_disabled_at !== null) {
@@ -847,22 +889,22 @@ class MultipleChoiceController extends Controller
         return response()->json(['test' => $test->fresh()]);
     }
 
-    private function saveCatalog(Request $request, McCatalog $catalog): JsonResponse
+    private function saveCatalog(Request $request, McCatalog $catalog, User $owner): JsonResponse
     {
         $sync = app(McCatalogTemplateSync::class);
         $request->validate(['expected_version' => ['sometimes', 'nullable', 'string', 'size:64']]);
 
-        return $sync->serialize($catalog, function () use ($request, $catalog, $sync): JsonResponse {
+        return $sync->serialize($catalog, function () use ($request, $catalog, $sync, $owner): JsonResponse {
             if ($catalog->exists) {
                 $catalog->refresh();
                 $sync->assertEditable($catalog, $request->input('expected_version'));
             }
 
-            return $this->saveCatalogContents($request, $catalog);
+            return $this->saveCatalogContents($request, $catalog, $owner);
         });
     }
 
-    private function saveCatalogContents(Request $request, McCatalog $catalog): JsonResponse
+    private function saveCatalogContents(Request $request, McCatalog $catalog, User $owner): JsonResponse
     {
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
@@ -888,13 +930,19 @@ class MultipleChoiceController extends Controller
             abort_unless(Schema::hasColumn('mc_catalogs', 'module_sources'), 409, 'Die lokale Migration für Modulquellen wurde noch nicht ausgeführt.');
             $sources = $catalog->module_sources ?? [];
             foreach ($data['module_source_proofs'] as $proof) {
-                $sources[] = app(McModuleTemplateSource::class)->verify($this->teacher(), $created ? null : (int) $catalog->id, $proof);
+                $sources[] = app(McModuleTemplateSource::class)->verify($owner, $created ? null : (int) $catalog->id, $proof);
             }
             $catalog->module_sources = collect($sources)->unique(fn (array $source): string => $source['source_file_id'].':'.$source['source_revision'])->values()->all();
         }
         $catalog->fill(['title' => trim($data['title']), 'questions' => $data['questions']])->save();
 
-        return response()->json(['catalog' => app(McCatalogTemplateSync::class)->payload($catalog), 'errors' => $this->questions->errors($data['questions']), 'warnings' => []], $created ? 201 : 200);
+        $payload = app(McCatalogTemplateSync::class)->payload($catalog);
+        if ($created) {
+            $payload['schoolyear'] = Schoolyear::query()->where('school_id', $owner->school_id)
+                ->find($owner->schoolyear_id, ['id', 'name', 'from', 'until']);
+        }
+
+        return response()->json(['catalog' => $payload, 'errors' => $this->questions->errors($data['questions']), 'warnings' => []], $created ? 201 : 200);
     }
 
     private function teacher(): User
@@ -905,10 +953,18 @@ class MultipleChoiceController extends Controller
         return $user;
     }
 
-    private function authorizeOwned(McCatalog|McTest $model): void
+    private function authorizeOwned(McCatalog|McTest $model): User
     {
-        $user = $this->teacher();
-        abort_unless((int) $model->school_id === (int) $user->school_id && (int) $model->owner_id === (int) $user->id, 404);
+        return $this->schoolScope->owner($this->teacher(), (int) $model->school_id, (int) $model->owner_id);
+    }
+
+    private function catalogContext(Request $request): User
+    {
+        $data = $request->validate(['catalog_id' => ['sometimes', 'required', 'integer', 'min:1']]);
+
+        return isset($data['catalog_id'])
+            ? $this->authorizeOwned(McCatalog::query()->findOrFail($data['catalog_id']))
+            : $this->teacher();
     }
 
     private function invitationMail(McTest $test, McAttempt $attempt, string $addressForm, ?array $message = null): MultipleChoiceInvitation

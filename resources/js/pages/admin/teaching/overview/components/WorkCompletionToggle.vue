@@ -2,7 +2,7 @@
     <div class="d-inline-flex flex-column align-start ga-1">
         <div class="d-flex flex-wrap align-center ga-2">
             <VChip v-if="completed && !iconOnly" color="success" variant="tonal" prepend-icon="mdi-check-circle-outline"
-                size="small" label class="work-completion-chip font-weight-bold">{{ workCompletedLabel }}</VChip>
+                size="small" label class="work-completion-chip font-weight-bold">{{ completedLabel }}</VChip>
             <VBtn :data-testid="`work-completion-toggle-${work.id}`"
                 :text="iconOnly ? undefined : label"
                 :icon="iconOnly ? modeIcon : undefined"
@@ -25,7 +25,7 @@ import { computed, ref } from 'vue'
 import { VBtn } from 'vuetify/components/VBtn'
 import { VChip } from 'vuetify/components/VChip'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
-import { workCompletedLabel, workWorkflowProgress } from '@/helpers/workProgress'
+import { manualWorkStatusLabel, workCompletedLabel, workWorkflowProgress } from '@/helpers/workProgress'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 
@@ -36,6 +36,7 @@ const error = ref('')
 const completed = computed(() => workWorkflowProgress(props.work, props.date, props.now, undefined,
     courses.selected_course?.students_info || []).completed)
 const modeIcon = computed(() => workAutomationEnabled(props.work) ? 'mdi-brain' : 'mdi-account-check-outline')
+const completedLabel = computed(() => workAutomationEnabled(props.work) ? workCompletedLabel : manualWorkStatusLabel(props.work))
 const label = computed(() => completed.value ? 'Als offen markieren' : 'Als erledigt markieren')
 
 async function toggle() {

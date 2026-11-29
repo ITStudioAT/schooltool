@@ -2,7 +2,7 @@
     <div class="ns-game">
         <header v-if="!sessionId" class="ns-toolbar">
             <div><h1>Signal Null</h1><p class="ns-muted" style="margin-top:8px">Das Zahlensystem-Abenteuer für deinen Kurs</p></div>
-            <div class="ns-toolbar"><button v-if="localProbeAvailable" class="ns-button ns-button-secondary" @click="probeDialog = true">Lokal ausprobieren</button><button class="ns-button" :disabled="busy || !available || !timingAvailable || (!courses.length && !externalAvailable)" @click="createDialog = true">Neues Abenteuer</button></div>
+            <div class="ns-toolbar"><button v-if="localProbeAvailable" class="ns-button ns-button-secondary" @click="probeDialog = true">Lokal ausprobieren</button><button class="ns-button" :disabled="busy || loading || !available || !timingAvailable || (!courses.length && !externalTargetAvailable)" @click="openCreate">Neues Abenteuer</button></div>
         </header>
         <div v-if="error" class="ns-alert ns-alert-error" role="alert">{{ error }} <button class="ns-button ns-button-quiet" @click="load">Erneut laden</button></div>
         <p v-if="loading" role="status" style="margin-top:20px">Die Abenteuer werden geladen …</p>
@@ -20,7 +20,7 @@
             <p v-if="!sessions.length" class="ns-muted" style="margin-top:12px">Noch keine Runde vorbereitet. Beginne mit „Neues Abenteuer“.</p>
             <ul class="ns-session-list">
                 <li v-for="session in sessions" :key="session.id" class="ns-session-row">
-                    <div><h3>{{ session.title }}</h3><p class="ns-small">{{ courseLabel(session) }}</p><p class="ns-small ns-muted">{{ numberSystemSessionDates(session) }}</p><p class="ns-small ns-muted">{{ session.planned_minutes }} Minuten geplant · {{ levels[session.difficulty] }} · {{ states[session.status] }} · {{ audiences[session.audience || 'course'] }}</p><p class="ns-small ns-muted">{{ modes[session.mode || 'solo'] }} · {{ timerLabel(session) }}{{ session.ranking_enabled ? ' · Reihung aktiviert' : '' }}</p></div>
+                    <div><h3>{{ session.title }}</h3><p v-if="schoolScope.showNames && schoolName(session.school_id)" class="ns-small">{{ schoolName(session.school_id) }}</p><p class="ns-small">{{ courseLabel(session) }}</p><p class="ns-small ns-muted">{{ numberSystemSessionDates(session) }}</p><p class="ns-small ns-muted">{{ session.planned_minutes }} Minuten geplant · {{ levels[session.difficulty] }} · {{ states[session.status] }} · {{ audiences[session.audience || 'course'] }}</p><p class="ns-small ns-muted">{{ modes[session.mode || 'solo'] }} · {{ timerLabel(session) }}{{ session.ranking_enabled ? ' · Reihung aktiviert' : '' }}</p></div>
                     <div class="ns-toolbar"><button class="ns-button ns-button-quiet" :disabled="busy" :aria-label="`Bezeichnung von ${session.title} ändern`" @click="openRename(session)">Bezeichnung ändern</button><button class="ns-button ns-button-secondary" @click="open(session.id)">{{ session.status === 'ended' ? 'Fortschritt ansehen' : 'Runde öffnen / fortsetzen' }}</button><button class="ns-button ns-button-quiet" :disabled="busy || !['waiting', 'ended'].includes(session.status)" :aria-label="`Klassenrunde ${session.title} löschen`" @click="openDelete(session)">Runde löschen</button></div>
                 </li>
             </ul>
@@ -30,6 +30,7 @@
             <button v-if="!sessionId" class="ns-button ns-button-quiet" style="margin:20px 0" @click="closeMonitor">Zur Rundenübersicht</button>
             <section class="ns-panel ns-stack">
                 <div class="ns-toolbar"><div><h2>{{ selected.session.title }}</h2><p>{{ courseLabel(selected.session) }}</p><p class="ns-muted">{{ states[selected.session.status] }} · {{ selected.session.planned_minutes }} Minuten geplant · {{ levels[selected.session.difficulty] }}</p><p class="ns-small ns-muted">{{ audiences[selected.session.audience || 'course'] }} · {{ modes[selected.session.mode || 'solo'] }} · {{ timerLabel(selected.session) }}{{ selected.session.ranking_enabled ? ' · Reihung aktiviert' : '' }}</p></div><div class="ns-toolbar"><button class="ns-button ns-button-quiet" :disabled="busy" @click="openRename(selected.session)">Bezeichnung ändern</button><button class="ns-button ns-button-quiet" :disabled="busy || !['waiting', 'ended'].includes(selected.session.status)" @click="openDelete({ ...selected.session, runs_count: selected.runs.length })">Runde löschen</button></div></div>
+                <p v-if="schoolScope.showNames && schoolName(selected.session.school_id)" class="ns-small">{{ schoolName(selected.session.school_id) }}</p>
                 <p v-if="!['waiting', 'ended'].includes(selected.session.status)" class="ns-small ns-muted">Zum Löschen die laufende oder pausierte Runde zuerst beenden.</p>
                 <p class="ns-small ns-muted">{{ numberSystemSessionDates(selected.session) }}</p>
                 <NumberSystemClock :clock="selected.clock" />
@@ -72,11 +73,13 @@
                 <h2>Neues Abenteuer vorbereiten</h2>
                 <p>Die Runde beginnt im Warteraum. Beitreten und gemeinsames Starten sind getrennte Schritte.</p>
                 <label class="ns-field"><span>Bezeichnung</span><input v-model="form.title" required maxlength="120" autofocus /></label>
-                <label class="ns-field"><span>Teilnahme</span><select v-model="form.audience"><option value="course">Nur Kurs</option><option v-if="externalAvailable" value="mixed">Kurs und Externe</option><option v-if="externalAvailable && !courseId" value="external">Nur Externe</option></select></label>
+                <label class="ns-field"><span>Teilnahme</span><select v-model="form.audience"><option value="course">Nur Kurs</option><option v-if="externalAvailable" value="mixed">Kurs und Externe</option><option v-if="externalTargetAvailable && !courseId" value="external">Nur Externe</option></select></label>
                 <p v-if="!externalAvailable" class="ns-small">Die Erweiterung für externe Teilnehmende muss noch aktiviert werden.</p>
                 <p v-if="form.audience !== 'course'" class="ns-small">Externe benötigen kein Konto. Ihr Spielstand bleibt in derselben Browser-Sitzung verfügbar. Jede Person nutzt einen eigenen Browser oder ein eigenes Gerät.</p>
                 <div class="ns-form">
-                    <label v-if="form.audience !== 'external'" class="ns-field"><span>Kurs</span><select v-model="form.course_id" :disabled="Boolean(courseId)" required><option value="">Kurs auswählen</option><option v-for="course in courses" :key="course.id" :value="course.id">{{ course.title }}</option></select></label>
+                    <label v-if="form.audience !== 'external'" class="ns-field"><span>Kurs</span><select v-model="form.course_id" :disabled="Boolean(courseId)" required><option value="">Kurs auswählen</option><option v-for="course in courses" :key="course.id" :value="course.id">{{ course.title }}<template v-if="schoolName(course.school_id)"> · {{ schoolName(course.school_id) }}</template></option></select></label>
+                    <label v-else-if="schoolScope.targetSchools.length > 1" class="ns-field"><span>Zielschule</span><select v-model="targetSchoolId" required><option :value="null">Schule auswählen</option><option v-for="school in schoolScope.targetSchools" :key="school.id" :value="school.id">{{ school.name }}</option></select></label>
+                    <p v-else-if="targetSchoolId" class="ns-small">Zielschule <strong>{{ schoolName(targetSchoolId) }}</strong></p>
                     <label class="ns-field"><span>Geplante Spielzeit</span><select v-model.number="form.planned_minutes"><option v-for="minutes in [30,40,60,75]" :key="minutes" :value="minutes">{{ minutes }} Minuten</option></select></label>
                     <label class="ns-field"><span>Schwierigkeit</span><select v-model.number="form.difficulty"><option v-for="(label, value) in levels" :key="value" :value="Number(value)">{{ label }}</option></select></label>
                     <label class="ns-field"><span>Zusammenarbeit</span><select v-model="form.mode"><option value="solo">Einzeln / gemeinsames Gerät</option><option value="teams">Teams, getrennte Hinweise (2–4)</option></select></label>
@@ -84,7 +87,7 @@
                 <NumberSystemStartOptions :model="form" />
                 <p>Leicht: kleine Zahlen und acht Bits. Mittel: Werte bis 255. Anspruchsvoll: auch bis 4095 und zwölf Bits. Jede Runde enthält alle sechs Umrechnungsrichtungen, Forscheraufträge, ASCII und ein Finale.</p>
                 <p v-if="error" role="alert">{{ error }}</p>
-                <div class="ns-toolbar"><button type="button" class="ns-button ns-button-quiet" :disabled="busy" @click="createDialog = false">Abbrechen</button><button class="ns-button" :disabled="busy || !form.title.trim() || (form.audience !== 'external' && !form.course_id)">{{ busy ? 'Wird vorbereitet …' : 'Abenteuer vorbereiten' }}</button></div>
+                <div class="ns-toolbar"><button type="button" class="ns-button ns-button-quiet" :disabled="busy" @click="createDialog = false">Abbrechen</button><button class="ns-button" :disabled="busy || !form.title.trim() || (form.audience !== 'external' ? !form.course_id : (schoolScope.targetSchools.length > 0 && !targetSchoolId))">{{ busy ? 'Wird vorbereitet …' : 'Abenteuer vorbereiten' }}</button></div>
             </form></v-card>
         </v-dialog>
         <v-dialog v-model="probeDialog" persistent max-width="600"><v-card class="ns-dialog"><form @submit.prevent="createProbe"><h2>Selbst ausprobieren</h2><p>Wähle dein Abenteuer und spiele direkt so, wie es deine Schüler:innen sehen.</p><label class="ns-field"><span>Bezeichnung</span><input v-model="probeForm.title" required maxlength="120" /></label><div class="ns-form">
@@ -99,7 +102,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { index, create as createSession, show, resultsPdf, control as controlSession, update as updateSession, remove as removeSession } from '@/actions/App/Http/Controllers/Admin/NumberSystemGameController'
 import NumberSystemInvitation from '@/pages/components/numberSystems/NumberSystemInvitation.vue'
@@ -111,12 +114,15 @@ import { create as createLocalProbe } from '@/actions/App/Http/Controllers/Admin
 import { useRouter } from 'vue-router'
 import '@/pages/components/numberSystems/game.css'
 import { numberSystemSessionDates } from '@/pages/components/numberSystems/sessionDates'
+import { useTeachingToolsSchools } from './teachingToolsSchools'
 const props = defineProps({
     sessionId: { type: Number, default: null },
     courseId: { type: Number, default: null },
     courseDateId: { type: Number, default: null },
 })
 const emit = defineEmits(['deleted'])
+const { scope: schoolScope, schoolName, lockSchoolFilter } = useTeachingToolsSchools()
+const scoped = computed(() => !props.courseId && !props.sessionId && schoolScope.value.query !== null)
 const chapters = ['Maschinenraum', 'Fehlerarchiv', 'Tresor', 'Funkzentrale']
 const levels = { 1: 'Leicht', 2: 'Mittel', 3: 'Anspruchsvoll' }
 const states = { waiting: 'Warteraum', running: 'Runde läuft', paused: 'Pausiert', ended: 'Beendet' }
@@ -127,6 +133,8 @@ const createDialog = ref(false), endDialog = ref(false)
 const downloading = ref(false)
 const timingAvailable = ref(true)
 const externalAvailable = ref(false)
+const externalTargetAvailable = computed(() => externalAvailable.value && (!scoped.value || schoolScope.value.targetSchools.length > 0))
+const targetSchoolId = ref(null)
 const deleteTarget = ref(null)
 const renameTarget = ref(null), renameTitle = ref(''), renameError = ref('')
 const form = reactive({ title: 'Signal Null', audience: 'course', course_id: props.courseId ?? '', planned_minutes: 40, difficulty: 2, mode: 'solo', timer_mode: 'none', countdown_minutes: null, ranking_enabled: false })
@@ -134,6 +142,7 @@ const router = useRouter()
 const localProbeAvailable = ref(false), probeDialog = ref(false)
 const probeForm = reactive({ title: 'Mein Abenteuer', planned_minutes: 30, difficulty: 2, timer_mode: 'none', countdown_minutes: null })
 let poll = null, disposed = false, polling = false, monitorGeneration = 0
+let listGeneration = 0
 let downloadController = null
 const joinedCount = computed(() => (selected.value?.runs ?? []).reduce((sum, run) => sum + run.members.length, 0))
 const courseJoinedCount = computed(() => (selected.value?.runs ?? []).reduce((sum, run) => sum + (run.course_members ?? run.members.length), 0))
@@ -168,13 +177,29 @@ async function rename() {
     finally { busy.value = false }
 }
 async function load() {
+    const generation = ++listGeneration
     loading.value = true; error.value = ''
     if (props.sessionId) {
         try { await open(props.sessionId) } finally { loading.value = false }
         return
     }
-    try { const { data } = await axios.get(index.url(props.courseId ? { query: { course_id: props.courseId } } : undefined)); courses.value = data.courses; sessions.value = props.courseDateId ? data.sessions.filter(session => Number(session.teaching_course_date_id) === props.courseDateId) : data.sessions; available.value = data.available; timingAvailable.value = data.timing_available !== false; externalAvailable.value = data.external_available === true; localProbeAvailable.value = data.local_probe_available === true && !props.courseId }
-    catch (failure) { error.value = failureMessage(failure) } finally { loading.value = false }
+    const query = props.courseId ? { course_id: props.courseId } : schoolScope.value.query
+    try {
+        const { data } = await axios.get(index.url(query ? { query } : undefined))
+        if (disposed || generation !== listGeneration) return
+        courses.value = data.courses
+        sessions.value = props.courseDateId ? data.sessions.filter(session => Number(session.teaching_course_date_id) === props.courseDateId) : data.sessions
+        available.value = data.available
+        timingAvailable.value = data.timing_available !== false
+        externalAvailable.value = data.external_available === true
+        localProbeAvailable.value = data.local_probe_available === true && !props.courseId
+            && (!scoped.value || schoolScope.value.selectedSchools.some(school => school.id === schoolScope.value.currentSchoolId))
+    } catch (failure) {
+        if (generation !== listGeneration) return
+        error.value = failureMessage(failure)
+    } finally {
+        if (generation === listGeneration) loading.value = false
+    }
 }
 function closeMonitor() { ++monitorGeneration; downloadController?.abort(); selected.value = null }
 async function downloadResults() {
@@ -201,11 +226,30 @@ async function open(id, background = false) {
     try { const { data } = await axios.get(show.url(id)); if (!disposed && ticket === monitorGeneration && (!background || selected.value?.session.id === id)) { selected.value = data; error.value = '' } }
     catch (failure) { error.value = failureMessage(failure) }
 }
+function openCreate() {
+    const targetSchools = schoolScope.value.targetSchools
+    targetSchoolId.value = targetSchools.length === 1 ? targetSchools[0].id : null
+    if (form.audience === 'external' && !externalTargetAvailable.value) form.audience = 'course'
+    createDialog.value = true
+}
 async function create() {
     if (busy.value) { return }
+    const schoolId = form.audience === 'external' ? targetSchoolId.value
+        : courses.value.find(course => course.id === form.course_id)?.school_id
+    if (scoped.value && !schoolId) return
     busy.value = true; error.value = ''
-    try { const { data } = await axios.post(createSession.url(), { ...form, title: form.title.trim(), ...(props.courseId ? { course_id: props.courseId } : {}), ...(props.courseDateId ? { course_date_id: props.courseDateId } : {}) }); createDialog.value = false; await load(); await open(data.session.id) }
+    try {
+        const { data } = await axios.post(createSession.url(), {
+            ...form, title: form.title.trim(), ...(props.courseId ? { course_id: props.courseId } : {}),
+            ...(props.courseDateId ? { course_date_id: props.courseDateId } : {}),
+            ...(schoolId ? { school_id: schoolId } : {}),
+        })
+        createDialog.value = false
+        await load()
+        await open(data.session.id)
+    }
     catch (failure) { error.value = failureMessage(failure) } finally { busy.value = false }
+
 }
 function openDelete(session) { error.value = ''; deleteTarget.value = session }
 async function remove() {
@@ -234,7 +278,17 @@ async function control(action) {
     catch (failure) { error.value = failureMessage(failure) } finally { busy.value = false }
 }
 onMounted(() => { void load(); poll = setInterval(async () => { if (selected.value && !busy.value && !polling && !createDialog.value && !endDialog.value && !renameTarget.value && !deleteTarget.value && !document.hidden) { polling = true; try { await open(selected.value.session.id, true) } finally { polling = false } } }, 4000) })
-onBeforeUnmount(() => { disposed = true; downloadController?.abort(); clearInterval(poll) })
+watch(() => JSON.stringify(schoolScope.value.query), () => {
+    if (props.courseId || props.sessionId) return
+    closeMonitor()
+    form.course_id = ''
+    sessions.value = []
+    courses.value = []
+    void load()
+})
+watch(() => Boolean(busy.value || selected.value || createDialog.value || renameTarget.value || deleteTarget.value || probeDialog.value),
+    lockSchoolFilter)
+onBeforeUnmount(() => { disposed = true; downloadController?.abort(); clearInterval(poll); lockSchoolFilter(false) })
 </script>
 <style scoped>
 .ns-dialog .ns-delete-confirm { background: #f2b5a7; border-color: #f2b5a7; color: #381c1b; }

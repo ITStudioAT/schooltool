@@ -11,24 +11,23 @@
 
         <ul v-if="page === 'overview'" class="teaching-tool-card-grid">
             <li>
-                <TeachingToolCard title="Netzwerke" heading-tag="h2" :to="networksPath">
-                    <template #status>
-                        <v-chip size="small" variant="tonal">In Vorbereitung</v-chip>
-                    </template>
-                </TeachingToolCard>
+                <TeachingToolCard title="Netzwerke" heading-tag="h2" :to="networksPath" />
             </li>
         </ul>
-        <ul v-else-if="page === 'networks'" class="teaching-tool-card-grid teaching-tests__sections">
-            <li>
-                <TeachingToolCard title="Netzwerk bauen" heading-tag="h2" :to="networkBuildPath" />
-            </li>
-            <li>
-                <TeachingToolCard title="Fragen zu Geräten" heading-tag="h2" :to="networkDeviceQuestionsPath" />
-            </li>
-            <li>
-                <TeachingToolCard title="Weitere Fragen" heading-tag="h2" :to="networkAdditionalQuestionsPath" />
-            </li>
-        </ul>
+        <template v-else-if="page === 'networks'">
+            <NetworkTests :key="schoolId" />
+            <ul class="teaching-tool-card-grid teaching-tests__sections">
+                <li>
+                    <TeachingToolCard title="Netzwerk bauen" heading-tag="h2" :to="networkBuildPath" />
+                </li>
+                <li>
+                    <TeachingToolCard title="Fragen zu Geräten" heading-tag="h2" :to="networkDeviceQuestionsPath" />
+                </li>
+                <li>
+                    <TeachingToolCard title="Weitere Fragen" heading-tag="h2" :to="networkAdditionalQuestionsPath" />
+                </li>
+            </ul>
+        </template>
         <ul v-else-if="page === 'build-network'" class="teaching-tool-card-grid">
             <li v-for="planNumber in networkRoomPlanNumbers" :key="planNumber">
                 <TeachingToolCard :title="`Raumplan ${planNumber}`" heading-tag="h2" :to="networkRoomPlanPath(planNumber)" />
@@ -36,16 +35,17 @@
         </ul>
         <NetworkQuestions v-else-if="page === 'device-questions' || page === 'additional-questions'"
             :key="`${page}:${schoolId}`" :device="page === 'device-questions'" />
-        <NetworkGroundFloorPlan v-else-if="isGroundFloorPlan" :key="roomPlanDraftKey" :draft-key="roomPlanDraftKey" />
+        <component :is="roomPlanEditor" v-else-if="isGroundFloorPlan" :key="roomPlanDraftKey" :draft-key="roomPlanDraftKey" />
     </section>
 </template>
 
 <script setup>
 import { computed } from 'vue'
 import { useAdminStore } from '@/stores/admin/AdminStore'
-import NetworkGroundFloorPlan from './NetworkGroundFloorPlan.vue'
 import NetworkQuestions from './NetworkQuestions.vue'
+import NetworkTests from './NetworkTests.vue'
 import TeachingToolCard from './TeachingToolCard.vue'
+import { networkRoomPlanEditor } from './networkRoomPlanEditors'
 import {
     networkAdditionalQuestionsPath, networkBuildPath, networkDeviceQuestionsPath, networkRoomPlanNumbers, networkRoomPlanPath,
 } from './networkRoomPlans'
@@ -57,7 +57,8 @@ const props = defineProps({
 })
 
 const admin = useAdminStore()
-const isGroundFloorPlan = computed(() => props.page === 'room-plan' && props.roomPlanNumber === 1)
+const roomPlanEditor = computed(() => networkRoomPlanEditor(props.roomPlanNumber))
+const isGroundFloorPlan = computed(() => props.page === 'room-plan' && Boolean(roomPlanEditor.value))
 const schoolId = computed(() => (admin.selected_school ?? admin.config?.selected_school)?.id ?? admin.config?.user?.school_id)
 const roomPlanDraftKey = computed(() => {
     const user = admin.config?.user

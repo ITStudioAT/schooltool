@@ -98,6 +98,7 @@ class MaterialV2ItemController extends Controller
             readScope: $request->readScope()->forSchool($sourceSchoolId),
             systemCategory: (string) ($validated['system_category'] ?? ''),
             customCategory: trim((string) ($validated['custom_category'] ?? '')),
+            orderByTitle: true,
         );
 
         return MaterialV2ItemResource::collection($items);

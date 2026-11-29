@@ -28,8 +28,20 @@
             <p v-if="loading" class="explanation-detail__loading" role="status">Freigabe wird geladen …</p>
             <section v-else class="explanation-detail__panel" aria-labelledby="explanation-sharing-title">
                 <header class="explanation-sharing-heading"><div><h2 id="explanation-sharing-title">Teilen</h2><p>Lege fest, wer die Erklärung öffnen darf.</p></div>
-                    <span class="explanation-detail__status" :class="{ 'explanation-detail__status--published': sharing?.published }"><span aria-hidden="true"></span>{{ sharing?.published ? 'Veröffentlicht' : 'Nicht veröffentlicht' }}</span>
+                    <span v-if="sharing" class="explanation-detail__status" :class="{ 'explanation-detail__status--published': sharing.published }"><span aria-hidden="true"></span>{{ sharing.published ? 'Veröffentlicht' : 'Nicht veröffentlicht' }}</span>
                 </header>
+                <ul v-if="schoolShares.length" aria-label="Freigaben je Schule" class="mb-4 ps-4">
+                    <li v-for="item in schoolShares" :key="item.school_id">{{ schoolName(item.school_id) }} · {{ item.published ? 'Veröffentlicht' : 'Nicht veröffentlicht' }}</li>
+                </ul>
+                <v-select v-if="chooseTargetSchool && schoolScope.targetSchools.length"
+                    v-model="targetSchoolId" :items="schoolScope.targetSchools" item-title="name" item-value="id"
+                    label="Zielschule" density="compact" variant="outlined" :disabled="busy || hasUnsavedAccess" />
+                <p v-else-if="schoolScope.showNames && schoolName(targetSchoolId)" class="text-body-2 mb-3">
+                    Zielschule <strong>{{ schoolName(targetSchoolId) }}</strong>
+                </p>
+                <p v-if="chooseTargetSchool && !schoolScope.targetSchools.length" class="text-body-2 mb-3">
+                    Wechsle zum gewünschten Schulkonto, um die Freigabe zu bearbeiten.
+                </p>
                 <p v-if="sharing && !sharing.available">Die Freigabefunktion ist noch nicht eingerichtet. Die Schüleransicht kannst du bereits testen.</p>
                 <p v-if="sharing?.published" class="explanation-active-access">Aktiv gespeichert: <strong>{{ accessLabel(sharing.access_mode) }}</strong></p>
                 <fieldset class="explanation-access" :disabled="busy || !sharing?.available"><legend>Zugang auswählen und speichern</legend>
@@ -78,7 +90,7 @@
             <header><h1>{{ currentCategory.title }}</h1></header>
             <ul class="explanations__grid" aria-label="Verfügbare Erklärungen">
                 <li v-for="item in categoryExplanations" :key="item.key" class="explanation-card">
-                    <span class="explanation-card__availability" :class="`explanation-card__availability--${cardAvailability(cardShares[item.key]?.sharing)}`" role="img" :aria-label="`${item.title}: ${cardAvailabilityLabel(cardShares[item.key]?.sharing)}`" :title="cardAvailabilityLabel(cardShares[item.key]?.sharing)"></span>
+                    <span v-if="!chooseTargetSchool" class="explanation-card__availability" :class="`explanation-card__availability--${cardAvailability(cardShares[item.key]?.sharing)}`" role="img" :aria-label="`${item.title}: ${cardAvailabilityLabel(cardShares[item.key]?.sharing)}`" :title="cardAvailabilityLabel(cardShares[item.key]?.sharing)"></span>
                     <RouterLink :to="`/admin/teaching-tools/explanations/${item.key}`" class="explanation-tile" :aria-label="`${item.title} öffnen`">
                         <div v-if="item.category === 'number-systems'" class="explanation-tile__preview" aria-hidden="true"><span>{{ item.sourceNotation.prefix }}{{ item.example }}<sub v-if="item.sourceNotation.subscript">{{ item.sourceNotation.subscript }}</sub></span><span class="explanation-tile__arrow">→</span><span>{{ item.prefix }}{{ item.result }}<sub v-if="item.subscript">{{ item.subscript }}</sub></span></div>
                         <div v-else class="explanation-tile__preview" aria-hidden="true"><v-icon :icon="item.category === 'artificial-intelligence' ? 'mdi-brain' : 'mdi-lan-connect'" size="64" /></div>
@@ -88,15 +100,29 @@
                         </div>
                     </RouterLink>
                     <div class="explanation-card__sharing">
+                        <template v-if="chooseTargetSchool">
+                            <p v-if="cardShares[item.key]?.busy" role="status">Freigaben werden geladen …</p>
+                            <ul v-else-if="cardShares[item.key]?.sharing?.school_shares" :aria-label="`Freigaben zu ${item.title}`" class="ps-4">
+                                <li v-for="share in cardShares[item.key].sharing.school_shares" :key="share.school_id">
+                                    {{ schoolName(share.school_id) }} · {{ share.published ? 'Veröffentlicht' : 'Nicht veröffentlicht' }}
+                                </li>
+                            </ul>
+                            <p v-if="cardShares[item.key]?.error" class="explanation-error" role="alert">{{ cardShares[item.key].error }}</p>
+                        </template>
+                        <template v-else>
                         <button type="button" class="explanation-action" :aria-label="`${item.title}: ${cardShares[item.key]?.sharing && !cardShares[item.key].sharing.published ? 'Link einrichten' : 'Link kopieren'}`" :disabled="cardShares[item.key]?.busy" @click="copyCardLink(item.key)">
                             <v-icon icon="mdi-content-copy" size="18" aria-hidden="true" />
                             {{ cardShares[item.key]?.busy ? 'Wird geladen …' : cardShares[item.key]?.copied ? 'Link kopiert' : cardShares[item.key]?.sharing && !cardShares[item.key].sharing.published ? 'Link einrichten' : 'Link kopieren' }}
                         </button>
-                        <p v-if="cardShares[item.key]?.sharing" class="explanation-card__access">{{ cardShares[item.key].sharing.published ? accessLabel(cardShares[item.key].sharing.access_mode) : 'Noch nicht veröffentlicht' }}</p>
+                        <p v-if="cardShares[item.key]?.sharing" class="explanation-card__access">
+                            <template v-if="schoolScope.showNames && schoolName(targetSchoolId)">{{ schoolName(targetSchoolId) }} · </template>
+                            {{ cardShares[item.key].sharing.published ? accessLabel(cardShares[item.key].sharing.access_mode) : 'Noch nicht veröffentlicht' }}
+                        </p>
                         <p v-if="cardShares[item.key]?.sharing?.invitation?.local_only" class="explanation-local-note">Dieser lokale Link ist nur auf diesem Rechner erreichbar.</p>
                         <span class="explanation-card__feedback" role="status">{{ cardShares[item.key]?.copied ? 'Link kopiert' : '' }}</span>
                         <p v-if="cardShares[item.key]?.error" class="explanation-error" role="alert">{{ cardShares[item.key].error }}</p>
                         <label v-if="cardShares[item.key]?.manualUrl" class="explanation-detail__link">Link zum Kopieren<input :value="cardShares[item.key].manualUrl" readonly @focus="$event.target.select()" /></label>
+                        </template>
                     </div>
                 </li>
             </ul>
@@ -118,14 +144,23 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { show, publish, revoke } from '@/actions/App/Http/Controllers/Admin/TeachingExplanationController'
 import { teachingExplanations, teachingExplanationCategories, teachingExplanationComponent } from '@/helpers/teachingExplanations'
+import { useTeachingToolsSchools } from './teachingToolsSchools'
 
 const props = defineProps({ category: { type: String, default: null }, explanation: { type: String, default: null } })
 const router = useRouter()
 const route = useRoute()
+const { scope: schoolScope, schoolName, lockSchoolFilter } = useTeachingToolsSchools()
+const scopeKey = computed(() => JSON.stringify(schoolScope.value.query))
+const chooseTargetSchool = computed(() => schoolScope.value.query !== null
+    && (schoolScope.value.selectedSchools.length > 1 || schoolScope.value.targetSchools.length !== 1))
+const targetSchoolId = ref(null)
+const schoolShares = ref([])
+const targetQuery = computed(() => targetSchoolId.value && targetSchoolId.value !== schoolScope.value.currentSchoolId
+    ? { school_id: targetSchoolId.value } : null)
 const cardShares = ref({})
 const currentExplanation = computed(() => teachingExplanations.find(item => item.key === props.explanation))
 const explanationCategoryTitle = computed(() => teachingExplanationCategories.find(item => item.key === currentExplanation.value?.category)?.title || '')
@@ -148,6 +183,7 @@ const accessMode = ref('authenticated')
 const copied = ref(false)
 const successMessage = ref('')
 let sharingLoadVersion = 0
+let summaryLoadVersion = 0
 const hasUnsavedAccess = computed(() => Boolean(sharing.value?.published && accessMode.value !== sharing.value.access_mode))
 function accessLabel(mode) { return mode === 'public' ? 'Ohne Anmeldung' : 'Nur mit Schooltool-Anmeldung' }
 function cardAvailability(sharing) {
@@ -162,10 +198,11 @@ async function loadCardShare(key) {
     cardShares.value[key] = { busy: true, sharing: null, copied: false, error: '', manualUrl: '' }
     const state = cardShares.value[key]
     try {
-        const response = await window.axios.get(show.url(key))
+        const query = chooseTargetSchool.value ? schoolScope.value.query : targetQuery.value
+        const response = await window.axios.get(show.url(key, query ? { query } : undefined))
         state.sharing = response.data
     } catch {
-        state.error = 'Die Freigabe konnte nicht geladen werden. Mit „Link kopieren“ erneut versuchen.'
+        state.error = 'Die Freigabe konnte nicht geladen werden.'
     } finally { state.busy = false }
 }
 
@@ -181,7 +218,7 @@ async function copyCardLink(key) {
     state.error = ''
     state.manualUrl = ''
     try {
-        const response = await window.axios.get(show.url(key))
+        const response = await window.axios.get(show.url(key, targetQuery.value ? { query: targetQuery.value } : undefined))
         state.sharing = response.data
         if (!state.sharing.published || !state.sharing.invitation?.url) {
             state.error = 'Die Erklärung ist nicht freigegeben. Bitte zuerst den Link einrichten.'
@@ -200,7 +237,12 @@ async function copyCardLink(key) {
     } finally { state.busy = false }
 }
 
-watch(() => props.category, () => {
+watch([scopeKey, () => schoolScope.value.currentSchoolId], () => {
+    const schools = schoolScope.value.targetSchools
+    targetSchoolId.value = chooseTargetSchool.value ? null : (schools[0]?.id ?? schoolScope.value.currentSchoolId ?? null)
+}, { immediate: true, flush: 'sync' })
+
+watch([() => props.category, scopeKey, targetQuery], () => {
     cardShares.value = {}
     categoryExplanations.value.forEach(item => { void loadCardShare(item.key) })
 }, { immediate: true })
@@ -209,10 +251,14 @@ async function loadSharing() {
     const version = ++sharingLoadVersion
     const key = props.explanation
     if (!currentExplanation.value) return
+    if (chooseTargetSchool.value && !targetSchoolId.value) {
+        loading.value = false
+        return
+    }
     loading.value = true
     error.value = ''
     try {
-        const response = await window.axios.get(show.url(key))
+        const response = await window.axios.get(show.url(key, targetQuery.value ? { query: targetQuery.value } : undefined))
         if (version !== sharingLoadVersion) return
         sharing.value = response.data
         accessMode.value = sharing.value.access_mode
@@ -220,6 +266,18 @@ async function loadSharing() {
         if (version !== sharingLoadVersion) return
         error.value = failure.response?.data?.message || 'Die Freigabe konnte nicht geladen werden.'
     } finally { if (version === sharingLoadVersion) loading.value = false }
+}
+
+async function loadSchoolShares() {
+    const version = ++summaryLoadVersion
+    schoolShares.value = []
+    if (!currentExplanation.value || !chooseTargetSchool.value) return
+    try {
+        const { data } = await window.axios.get(show.url(props.explanation, { query: schoolScope.value.query }))
+        if (version === summaryLoadVersion) schoolShares.value = data.school_shares
+    } catch {
+        if (version === summaryLoadVersion) error.value = 'Die Freigaben der ausgewählten Schulen konnten nicht geladen werden.'
+    }
 }
 
 async function changePublication(action, message) {
@@ -234,19 +292,32 @@ async function changePublication(action, message) {
         accessMode.value = sharing.value.access_mode
         copied.value = false
         successMessage.value = message
+        if (chooseTargetSchool.value) void loadSchoolShares()
     } catch (failure) {
         if (props.explanation !== key) return
         error.value = failure.response?.data?.message || 'Die Freigabe konnte nicht geändert werden.'
     } finally { busy.value = false }
 }
-function publishExplanation() { return changePublication(() => window.axios.post(publish.url(props.explanation), { access_mode: accessMode.value }), 'Zugang gespeichert. Der unten angezeigte Link und der QR-Code oben sind jetzt gültig.') }
-function revokeExplanation() { return changePublication(() => window.axios.delete(revoke.url(props.explanation)), 'Freigabe widerrufen.') }
+function publishExplanation() { return changePublication(() => window.axios.post(publish.url(props.explanation), { access_mode: accessMode.value, ...targetQuery.value }), 'Zugang gespeichert. Der unten angezeigte Link und der QR-Code oben sind jetzt gültig.') }
+function revokeExplanation() { return changePublication(() => window.axios.delete(revoke.url(props.explanation, targetQuery.value ? { query: targetQuery.value } : undefined)), 'Freigabe widerrufen.') }
 async function copyLink() {
     try { await navigator.clipboard.writeText(sharing.value.invitation.url); copied.value = true }
     catch { error.value = 'Bitte den Link im Textfeld markieren und kopieren.' }
 }
-watch(() => props.explanation, () => { sharing.value = null; successMessage.value = ''; void loadSharing() }, { immediate: true })
+watch([() => props.explanation, scopeKey], loadSchoolShares, { immediate: true })
+watch([() => props.explanation, scopeKey, targetSchoolId], () => {
+    sharing.value = null
+    successMessage.value = ''
+    copied.value = false
+    void loadSharing()
+}, { immediate: true })
 watch(accessMode, () => { successMessage.value = '' })
+watch(() => busy.value || hasUnsavedAccess.value, lockSchoolFilter)
+onBeforeUnmount(() => {
+    sharingLoadVersion++
+    summaryLoadVersion++
+    lockSchoolFilter(false)
+})
 </script>
 
 <style scoped>

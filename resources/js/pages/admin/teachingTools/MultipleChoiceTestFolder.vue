@@ -17,7 +17,8 @@
                     <p v-if="!state.configured" class="text-body-2">Dropbox ist noch nicht eingerichtet. Der lokale Import und Download stehen zur Verfügung.</p>
                     <template v-else>
                         <p v-if="!state.writable" class="text-body-2 mb-2">Für den Export ist zusätzlich die Dropbox-Freigabe zum Schreiben erforderlich. Die Zustimmung erfolgt bei Dropbox.</p>
-                        <v-btn v-if="!state.writable" color="primary" :disabled="!!busy" @click="reconnect">Dropbox zum Lesen und Schreiben verbinden</v-btn>
+                        <p v-if="!state.writable && state.can_connect === false" class="text-body-2 mb-2">Wechsle zum Schulkonto dieses Tests, um Dropbox zu verbinden.</p>
+                        <v-btn v-else-if="!state.writable" color="primary" :disabled="!!busy" @click="reconnect">Dropbox zum Lesen und Schreiben verbinden</v-btn>
                         <div v-if="state.connected" class="mt-3">
                             <p v-if="suggesting" role="status" class="text-body-2 mb-2">Passenden Testordner suchen …</p>
                             <p v-if="suggestionMessage" class="text-body-2 mb-2">{{ suggestionMessage }}</p>

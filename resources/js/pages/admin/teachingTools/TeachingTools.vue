@@ -48,19 +48,34 @@
                     :aria-pressed="section === 'simulator'" class="teaching-nav__button">Aufgaben-Simulator</v-btn>
             </v-btn-toggle>
         </v-sheet>
-        <TeachingTests v-if="section === 'tests'" :page="testPage" :room-plan-number="roomPlanNumber" />
-        <TeachingGames v-else-if="section === 'games'" :game="game" />
-        <TeachingExplanations v-else-if="section === 'explanations'" :category="category" :explanation="explanation" />
-        <template v-else-if="section === 'simulator'">
-            <TeachingSimulation v-if="simulatorAvailable" />
-            <v-alert v-else type="info" variant="tonal">Der Aufgaben-Simulator ist nur in der lokalen Testumgebung verfügbar.</v-alert>
+        <div v-if="filterApplies" class="teaching-school-filter mb-3">
+            <v-select v-if="schools.length > 1" :model-value="selection" :items="schoolItems" item-value="id"
+                item-title="name" label="Schulen anzeigen" prepend-inner-icon="mdi-school-outline"
+                variant="outlined" density="compact" multiple chips hide-details
+                :disabled="filterLocked" @update:model-value="selectSchools" />
+            <v-progress-linear v-else-if="loadingSchools" indeterminate aria-label="Schulen werden geladen" />
+            <v-alert v-else-if="schoolError" type="warning" variant="tonal">
+                Die Schulauswahl konnte nicht geladen werden.
+                <v-btn size="small" variant="text" @click="loadSchools">Erneut laden</v-btn>
+            </v-alert>
+        </div>
+        <template v-if="!loadingSchools || (!filterApplies && section !== 'multiple-choice')">
+            <TeachingTests v-if="section === 'tests'" :key="accountKey" :page="testPage" :room-plan-number="roomPlanNumber" />
+            <TeachingGames v-else-if="section === 'games'" :key="accountKey" :game="game" />
+            <TeachingExplanations v-else-if="section === 'explanations'" :key="accountKey" :category="category" :explanation="explanation" />
+            <template v-else-if="section === 'simulator'">
+                <TeachingSimulation v-if="simulatorAvailable" />
+                <v-alert v-else type="info" variant="tonal">Der Aufgaben-Simulator ist nur in der lokalen Testumgebung verfügbar.</v-alert>
+            </template>
+            <MultipleChoiceWorkspace v-else :key="accountKey" />
         </template>
-        <MultipleChoiceWorkspace v-else />
     </v-container>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, provide, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { index as multipleChoiceIndex } from '@/actions/App/Http/Controllers/Admin/MultipleChoiceController'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
 import MultipleChoiceWorkspace from './MultipleChoiceWorkspace.vue'
@@ -68,11 +83,13 @@ import TeachingGames from './TeachingGames.vue'
 import TeachingExplanations from './TeachingExplanations.vue'
 import TeachingSimulation from './TeachingSimulation.vue'
 import TeachingTests from './TeachingTests.vue'
+import { teachingToolsSchoolsKey } from './teachingToolsSchools'
 
 const admin = useAdminStore()
+const route = useRoute()
 const simulatorAvailable = computed(() => admin.config?.teaching_email_delivery?.mode === 'mailpit')
 
-defineProps({
+const props = defineProps({
     section: { type: String, default: 'multiple-choice' },
     testPage: { type: String, default: 'overview' },
     roomPlanNumber: { type: Number, default: null },
@@ -80,9 +97,105 @@ defineProps({
     category: { type: String, default: null },
     explanation: { type: String, default: null },
 })
+
+const allSchools = 'all'
+const schools = ref([])
+const selection = ref([])
+const filterLocked = ref(false)
+const loadingSchools = ref(false)
+const schoolError = ref(false)
+const currentSchoolId = computed(() => Number(admin.config?.user?.school_id ?? admin.config?.selected_school?.id) || null)
+const accountKey = computed(() => admin.config?.user?.id && currentSchoolId.value
+    ? `schooltool:teaching-tools:schools:${admin.config.user.id}:${currentSchoolId.value}` : null)
+const schoolItems = computed(() => [{ id: allSchools, name: 'Alle meine Schulen' }, ...schools.value])
+const filterApplies = computed(() => (
+    (props.section === 'multiple-choice' && !route.query.catalog)
+    || (props.section === 'tests' && ['networks', 'device-questions', 'additional-questions'].includes(props.testPage))
+    || (props.section === 'games' && props.game === 'number-systems')
+    || (props.section === 'explanations' && Boolean(props.category || props.explanation))
+))
+const scope = computed(() => {
+    const all = selection.value.includes(allSchools)
+    const selectedSchools = schools.value.filter(school => all || selection.value.includes(school.id))
+    const schoolIds = selectedSchools.map(school => school.id)
+    const customSelection = schoolIds.length > 0 && (schoolIds.length !== 1 || schoolIds[0] !== currentSchoolId.value)
+
+    return {
+        currentSchoolId: currentSchoolId.value,
+        currentUserId: Number(admin.config?.user?.id) || null,
+        selectedSchools,
+        targetSchools: selectedSchools.filter(school => school.can_target),
+        showNames: schools.value.length > 1,
+        query: all ? { school_scope: 'all' } : customSelection ? { school_scope: 'selected', school_ids: schoolIds } : null,
+    }
+})
+
+provide(teachingToolsSchoolsKey, {
+    scope,
+    schoolName: id => schools.value.find(school => school.id === Number(id))?.name ?? '',
+    lockSchoolFilter: locked => { filterLocked.value = locked },
+})
+
+let schoolRequest = 0
+watch(accountKey, loadSchools, { immediate: true })
+
+function validSelection(values) {
+    if (values.includes(allSchools) && schools.value.length > 1) return [allSchools]
+    const ids = schools.value.filter(school => values.includes(school.id)).map(school => school.id)
+    return ids.length || !currentSchoolId.value ? ids : [currentSchoolId.value]
+}
+
+async function loadSchools() {
+    const request = ++schoolRequest
+    const key = accountKey.value
+    schools.value = []
+    selection.value = []
+    schoolError.value = false
+    loadingSchools.value = Boolean(key)
+    if (!key) return
+
+    try {
+        const { data } = await window.axios.get(multipleChoiceIndex.url({ query: { school_options: 1 } }))
+        if (request !== schoolRequest) return
+        schools.value = data.schools ?? []
+        let stored = []
+        try {
+            const values = JSON.parse(window.localStorage.getItem(key) ?? '[]')
+            if (Array.isArray(values)) stored = values
+        } catch {
+            // The active school is the default when stored preferences are unavailable.
+        }
+        selection.value = validSelection(stored)
+    } catch {
+        if (request === schoolRequest) schoolError.value = true
+    } finally {
+        if (request === schoolRequest) loadingSchools.value = false
+    }
+}
+
+function selectSchools(values) {
+    if (filterLocked.value) return
+    const previouslyAll = selection.value.includes(allSchools)
+    selection.value = validSelection(previouslyAll && values.length > 1
+        ? values.filter(value => value !== allSchools)
+        : values)
+    try {
+        window.localStorage.setItem(accountKey.value, JSON.stringify(selection.value))
+    } catch {
+        // The selection remains available for this page when storage is disabled.
+    }
+}
 </script>
 
 <style scoped>
+.teaching-school-filter {
+    max-width: 640px;
+}
+
+.teaching-school-filter:empty {
+    display: none;
+}
+
 .teaching-nav {
     border-radius: 16px;
     border: 1px solid rgba(148, 163, 184, 0.16);

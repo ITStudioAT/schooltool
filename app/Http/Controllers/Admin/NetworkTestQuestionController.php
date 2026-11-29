@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\NetworkDeviceAnswerKey;
 use App\Models\NetworkTestQuestion;
 use App\Models\User;
+use App\Services\Teaching\TeachingToolsSchoolScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,24 +15,42 @@ use Illuminate\Support\Facades\DB;
 
 class NetworkTestQuestionController extends Controller
 {
+    public function __construct(private TeachingToolsSchoolScope $schoolScope) {}
+
     public function index(Request $request): JsonResponse
     {
         $teacher = $this->teacher();
         $device = $this->isDeviceSection($request);
-        $schoolId = (int) $teacher->school_id;
-        if ($device) {
+        $accounts = $this->schoolScope->selected($request, $teacher);
+        $schoolIds = $accounts->pluck('school_id')->unique()->values();
+        $schoolId = $schoolIds->count() === 1 ? (int) $schoolIds->first() : null;
+        if ($device && $schoolId !== null) {
             NetworkDeviceAnswerKey::initializeQuestionsForSchool($schoolId);
         }
 
-        $questions = $this->questions($teacher, $device)->orderBy('id')->get();
+        $query = NetworkTestQuestion::query()->orderBy('id');
+        if ($device) {
+            $query->whereIn('school_id', $schoolIds)->whereNull('user_id');
+        } else {
+            $this->schoolScope->constrain($query, $accounts, 'user_id');
+        }
+        $questions = $query->get();
+        if ($request->has('school_scope')) {
+            $questions->makeVisible('school_id');
+        }
         $data = $device ? ['school_id' => $schoolId, 'questions' => $questions] : $questions;
+        if ($device && $schoolId === null) {
+            $initialized = NetworkDeviceAnswerKey::query()->whereIn('school_id', $schoolIds)
+                ->where('questions_initialized', true)->pluck('school_id');
+            $data['uninitialized_school_ids'] = $schoolIds->diff($initialized)->values();
+        }
 
         return response()->json($data)->header('Cache-Control', 'private, no-store');
     }
 
     public function store(Request $request): JsonResponse
     {
-        $teacher = $this->teacher();
+        $teacher = $this->schoolScope->target($request, $this->teacher(), 'target_school_id');
         $device = $this->isDeviceSection($request);
         $schoolId = (int) $teacher->school_id;
         $data = $this->validated($request);
@@ -45,13 +64,16 @@ class NetworkTestQuestionController extends Controller
             'user_id' => $device ? null : $teacher->id,
             'school_id' => $schoolId,
         ]);
+        if ($request->has('target_school_id')) {
+            $question->makeVisible('school_id');
+        }
 
         return response()->json($question, 201);
     }
 
     public function update(Request $request, int $question): JsonResponse
     {
-        $teacher = $this->teacher();
+        $teacher = $this->schoolScope->target($request, $this->teacher(), 'target_school_id');
         $device = $this->isDeviceSection($request);
         $entry = DB::transaction(function () use ($request, $teacher, $device, $question): NetworkTestQuestion {
             $entry = $this->editableQuestion($request, $teacher, $device, $question);
@@ -62,12 +84,12 @@ class NetworkTestQuestionController extends Controller
             return $entry;
         }, 3);
 
-        return response()->json($entry);
+        return response()->json($request->has('target_school_id') ? $entry->makeVisible('school_id') : $entry);
     }
 
     public function destroy(Request $request, int $question): Response
     {
-        $teacher = $this->teacher();
+        $teacher = $this->schoolScope->target($request, $this->teacher(), 'target_school_id');
         $device = $this->isDeviceSection($request);
         DB::transaction(function () use ($request, $teacher, $device, $question): void {
             $this->editableQuestion($request, $teacher, $device, $question)->delete();
@@ -92,9 +114,7 @@ class NetworkTestQuestionController extends Controller
     /** @return Builder<NetworkTestQuestion> */
     private function questions(User $teacher, bool $device): Builder
     {
-        return NetworkTestQuestion::query()
-            ->where('school_id', $teacher->school_id)
-            ->where('user_id', $device ? null : $teacher->id);
+        return NetworkTestQuestion::query()->forPool($teacher, $device);
     }
 
     private function editableQuestion(Request $request, User $teacher, bool $device, int $question): NetworkTestQuestion

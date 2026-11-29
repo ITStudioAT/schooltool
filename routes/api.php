@@ -31,6 +31,7 @@ use App\Http\Controllers\Admin\MaterialsV2\MaterialV2ItemController;
 use App\Http\Controllers\Admin\MaterialsV2\MaterialV2LinkPreviewController;
 use App\Http\Controllers\Admin\MultipleChoiceController;
 use App\Http\Controllers\Admin\NavigationController;
+use App\Http\Controllers\Admin\NetworkTestController;
 use App\Http\Controllers\Admin\NetworkTestQuestionController;
 use App\Http\Controllers\Admin\NumberSystemGameController;
 use App\Http\Controllers\Admin\NumberSystemLocalProbeController;
@@ -133,6 +134,7 @@ use App\Http\Controllers\Homepage\StudentTimetableV3TimetableController as Homep
 use App\Http\Controllers\Student\CourseController;
 use App\Http\Controllers\Student\CourseStudentEntryController;
 use App\Http\Controllers\Student\CourseWorkTaskController;
+use App\Http\Controllers\Student\NetworkTestAttemptController;
 use App\Http\Controllers\Student\StudentController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests;
@@ -197,6 +199,15 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware(['auth:sanctum', 'tool-licensed:Lehrertool'])->name('student.course.notifications.read');
         Route::get('/homepage/student/courses/{courseId}/entries', [CourseStudentEntryController::class, 'index'])->middleware('tool-licensed:Lehrertool');
         Route::get('/homepage/student/courses/{courseId}/tasks', [CourseWorkTaskController::class, 'index'])->middleware('tool-licensed:Lehrertool')->name('student.course-work.tasks');
+        Route::prefix('/homepage/student/courses/{courseId}/network-tests')
+            ->middleware(['auth:sanctum', 'tool-licensed:Lehrertool'])
+            ->where(['courseId' => '[0-9]+', 'networkTest' => '[0-9]+'])
+            ->name('student.network-tests.')->group(function (): void {
+                Route::get('/', [NetworkTestAttemptController::class, 'index'])->name('index');
+                Route::post('/{networkTest}/open', [NetworkTestAttemptController::class, 'open'])->name('open');
+                Route::put('/{networkTest}/draft', [NetworkTestAttemptController::class, 'update'])->name('update');
+                Route::post('/{networkTest}/submit', [NetworkTestAttemptController::class, 'submit'])->name('submit');
+            });
         Route::post('/homepage/student/courses/{courseId}/works/{course_work}/start', [CourseWorkTaskController::class, 'start'])->middleware(['auth:sanctum', 'tool-licensed:Lehrertool', 'throttle:30,1'])->name('student.course-work.start');
         Route::post('/homepage/student/courses/{courseId}/works/{course_work}/submissions', [CourseWorkTaskController::class, 'submit'])->middleware(['auth:sanctum', 'tool-licensed:Lehrertool', 'throttle:30,1'])->name('student.course-work.submissions.store');
         Route::delete('/homepage/student/courses/{courseId}/works/{course_work}/submissions/{fileId}', [CourseWorkTaskController::class, 'submit'])->whereUuid('fileId')->middleware(['auth:sanctum', 'tool-licensed:Lehrertool', 'throttle:30,1'])->name('student.course-work.submissions.withdraw');
@@ -258,6 +269,17 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/{explanation}/publication', [TeachingExplanationController::class, 'publish'])->name('publish');
         Route::delete('/{explanation}/publication', [TeachingExplanationController::class, 'revoke'])->name('revoke');
         Route::post('/{explanation}/email-preview', [TeachingExplanationController::class, 'emailPreview'])->name('emailPreview');
+    });
+
+    Route::prefix('/admin/teaching-tools/tests/networks/exams')->middleware([
+        'auth:sanctum', 'api-allowed:scope:teaching_access',
+        'tool-licensed:Lehrertool,auth,scope:teaching_access',
+    ])->where(['networkTest' => '[0-9]+', 'attempt' => '[0-9]+'])->name('admin.teaching-tools.network-tests.')->group(function (): void {
+        Route::get('/', [NetworkTestController::class, 'index'])->name('index');
+        Route::post('/', [NetworkTestController::class, 'store'])->name('store');
+        Route::post('/{networkTest}/start', [NetworkTestController::class, 'start'])->name('start');
+        Route::get('/{networkTest}/attempts', [NetworkTestController::class, 'attempts'])->name('attempts');
+        Route::get('/{networkTest}/attempts/{attempt}', [NetworkTestController::class, 'attempt'])->name('attempt');
     });
 
     Route::prefix('/admin/teaching-tools/tests/networks/device-questions')->middleware([

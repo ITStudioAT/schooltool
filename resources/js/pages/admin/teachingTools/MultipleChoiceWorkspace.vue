@@ -43,7 +43,8 @@
                             <p class="text-body-2 text-medium-emphasis mt-1">{{ catalogs.length }} {{ catalogs.length === 1 ? 'Katalog' : 'Kataloge' }}</p>
                         </div>
                         <v-spacer />
-                        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!!busy"
+                        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus"
+                            :disabled="!!busy || loading || (schoolScope.query !== null && !schoolScope.targetSchools.length)"
                             @click="newCatalog">Neuer Katalog</v-btn>
                     </div>
                     <v-sheet v-if="!catalogs.length" border rounded="lg" class="mc-catalog-empty">
@@ -59,6 +60,9 @@
                                         {{ readyQuestions(item.questions ?? []).length ? 'Für Tests bereit' : 'Entwurf' }}
                                     </v-chip>
                                 </template>
+                                <p v-if="schoolScope.showNames && schoolName(item.school_id)" class="text-body-2 mt-2">
+                                    <v-icon icon="mdi-school-outline" size="16" class="me-1" aria-hidden="true" />{{ schoolName(item.school_id) }}
+                                </p>
                                 <p class="text-body-2 text-medium-emphasis mt-2">{{ item.questions?.length ?? 0 }} {{ item.questions?.length === 1 ? 'Frage' : 'Fragen' }} · {{ readyQuestions(item.questions ?? []).length }} aktiv und geprüft</p>
                                 <template #actions>
                                     <v-btn color="primary" variant="text" append-icon="mdi-arrow-right"
@@ -78,6 +82,9 @@
                     </div>
                     <v-card border rounded="lg" class="mt-3">
                     <v-card-text>
+                        <p v-if="schoolName(catalog.school_id)" class="text-body-2 text-medium-emphasis mb-2">
+                            <v-icon icon="mdi-school-outline" size="16" class="me-1" aria-hidden="true" />{{ schoolName(catalog.school_id) }}
+                        </p>
                         <form v-if="catalogRenaming" @submit.prevent="saveCatalogTitle">
                             <v-text-field v-model="catalogTitleDraft" label="Bezeichnung des Katalogs" variant="outlined"
                                 autofocus maxlength="255" :disabled="!!busy" :error-messages="catalogTitleError"
@@ -204,7 +211,10 @@
                 <div class="mc-toolbar mb-3">
                     <div>
                         <h2>Tests zu „{{ catalog.title }}“</h2>
-                        <p class="text-body-2 text-medium-emphasis mt-1">{{ catalogTests.length }} {{ catalogTests.length === 1 ? 'Test' : 'Tests' }} · {{ showUnassignedTests ? 'Altbestand ohne Schuljahrzuordnung' : schoolyearLabel }}</p>
+                        <p class="text-body-2 text-medium-emphasis mt-1">
+                            <template v-if="schoolScope.showNames && schoolName(catalog.school_id)">{{ schoolName(catalog.school_id) }} · </template>
+                            {{ catalogTests.length }} {{ catalogTests.length === 1 ? 'Test' : 'Tests' }} · {{ showUnassignedTests ? 'Altbestand ohne Schuljahrzuordnung' : schoolyearLabel }}
+                        </p>
                     </div>
                     <v-spacer />
                     <v-btn color="primary" variant="flat" prepend-icon="mdi-plus"
@@ -213,7 +223,7 @@
                 <div class="mc-toolbar mb-3" v-if="unassignedTests.some(test => test.catalog_id === catalog.id)">
                     <label><input type="checkbox" v-model="showUnassignedTests"> Altbestand ohne eindeutiges Schuljahr anzeigen</label>
                 </div>
-                <p class="text-caption text-medium-emphasis mb-3">Fragenkataloge bleiben über Schuljahre hinweg erhalten. Die Testliste folgt dem oben in Schooltool gewählten Schuljahr.</p>
+                <p class="text-caption text-medium-emphasis mb-3">Fragenkataloge bleiben über Schuljahre hinweg erhalten. Die Testliste folgt dem gewählten Schuljahr des Schulkontos.</p>
                 <p v-if="!canPrepareCatalog" class="text-body-2 text-medium-emphasis mb-3">Prüfe und speichere zuerst die Fragen im Katalog. Danach kannst du einen Test anlegen.</p>
                 <v-sheet v-if="!catalogTests.length" border rounded="lg" class="pa-6 text-medium-emphasis">
                     <p>Zu diesem Fragenkatalog gibt es noch keine Tests.</p>
@@ -245,6 +255,7 @@
                     <v-card-title class="px-4 pt-3 pb-1 text-subtitle-1 font-weight-bold">Neuen Test vorbereiten</v-card-title>
                     <v-card-text class="pt-2">
                         <p class="text-body-2 mb-3">Fragenkatalog: <strong>{{ catalog.title }}</strong></p>
+                        <p v-if="schoolName(catalog.school_id)" class="text-body-2 mb-3">Zielschule <strong>{{ schoolName(catalog.school_id) }}</strong></p>
                         <div class="mb-4">
                             <template v-if="!testFolderProof">
                             <v-btn variant="outlined" prepend-icon="mdi-file-link-outline" :loading="testFolderReading"
@@ -942,13 +953,20 @@
                         <v-text-field v-model="newCatalogTitle" label="Bezeichnung" autofocus maxlength="255"
                             variant="outlined" :hide-details="!newCatalogTitleError" :error-messages="newCatalogTitleError"
                             :disabled="!!busy" @update:model-value="error = ''" />
+                        <v-select v-if="schoolScope.targetSchools.length > 1" v-model="newCatalogSchoolId"
+                            :items="schoolScope.targetSchools" item-title="name" item-value="id" label="Zielschule"
+                            prepend-inner-icon="mdi-school-outline" variant="outlined" hide-details class="mt-4"
+                            :disabled="!!busy" />
+                        <p v-else-if="schoolScope.targetSchools.length === 1" class="text-body-2 mt-4">
+                            Zielschule <strong>{{ schoolName(newCatalogSchoolId) }}</strong>
+                        </p>
                         <v-alert v-if="error" type="error" variant="tonal" class="mt-3" role="alert">{{ error }}</v-alert>
                     </v-card-text>
                     <v-card-actions class="pa-4 pt-0">
                         <v-btn :disabled="!!busy" @click="cancelNewCatalog">Abbrechen</v-btn>
                         <v-spacer />
                         <v-btn type="submit" color="primary" variant="flat" :loading="busy === 'new-catalog'"
-                            :disabled="!!busy">Katalog anlegen</v-btn>
+                            :disabled="!!busy || (schoolScope.targetSchools.length > 0 && !newCatalogSchoolId)">Katalog anlegen</v-btn>
                     </v-card-actions>
                 </form>
             </v-card>
@@ -1133,6 +1151,7 @@ import {
 import QuestionEditor from './QuestionEditor.vue'
 import MultipleChoiceTestFolder from './MultipleChoiceTestFolder.vue'
 import TeachingToolCard from './TeachingToolCard.vue'
+import { useTeachingToolsSchools } from './teachingToolsSchools'
 import './teachingToolCards.css'
 import McQuestionReview from '@/components/McQuestionReview.vue'
 import {
@@ -1150,6 +1169,7 @@ import {
 const FilePond = vueFilePond(FilePondPluginFileValidateType)
 const route = useRoute()
 const router = useRouter()
+const { scope: schoolScope, schoolName } = useTeachingToolsSchools()
 const folderDialog = ref(route.query.folder === '1')
 const folderUser = computed(() => ({ id: selectedTest.value?.owner_id, school_id: selectedTest.value?.school_id }))
 const workspacePath = route.path
@@ -1167,7 +1187,11 @@ const tests = ref([])
 const unassignedTests = ref([])
 const selectedSchoolyear = ref(null)
 const showUnassignedTests = ref(false)
-const schoolyearLabel = computed(() => selectedSchoolyear.value?.name || (selectedSchoolyear.value?.from ? `${new Date(selectedSchoolyear.value.from).getFullYear()}/${new Date(selectedSchoolyear.value.until).getFullYear()}` : 'ausgewähltes Schuljahr'))
+const schoolyearLabel = computed(() => {
+    const saved = catalogs.value.find(item => item.id === catalog.value.id)
+    const year = saved?.schoolyear === undefined ? selectedSchoolyear.value : saved.schoolyear
+    return year?.name || (year?.from ? `${new Date(year.from).getFullYear()}/${new Date(year.until).getFullYear()}` : 'ausgewähltes Schuljahr')
+})
 const available = ref(true)
 const unavailableMessage = ref('')
 const loading = ref(false)
@@ -1192,6 +1216,7 @@ const catalogTitleError = computed(() => {
 })
 const newCatalogDialog = ref(false)
 const newCatalogTitle = ref('')
+const newCatalogSchoolId = ref(null)
 const newCatalogAttempted = ref(false)
 const discardCatalogDialog = ref(false)
 const newCatalogTitleError = computed(() => {
@@ -1466,6 +1491,12 @@ onMounted(() => {
         now.value = Date.now()
     }, 500)
 })
+watch(() => JSON.stringify(schoolScope.value.query), () => {
+    catalogs.value = []
+    tests.value = []
+    unassignedTests.value = []
+    loadIndex()
+})
 watch(() => route.fullPath, () => {
     testFolderReadSequence++
     testFolderAbortController?.abort()
@@ -1473,6 +1504,10 @@ watch(() => route.fullPath, () => {
     testFolderDialog.value = false
     testFolderPreview.value = null
     if (indexLoaded && route.path === workspacePath) {
+        if (focusedIndexCatalog !== null && queryId(route.query.catalog) !== focusedIndexCatalog) {
+            loadIndex()
+            return
+        }
         restoreLocation()
     }
 })
@@ -1503,36 +1538,49 @@ async function task(name, callback) {
     }
 }
 
+let indexGeneration = 0
+let focusedIndexCatalog = null
 async function loadIndex() {
-    if (loading.value) {
-        return
-    }
+    const generation = ++indexGeneration
+    const focused = schoolScope.value.showNames ? queryId(route.query.catalog) : null
+    const query = focused ? { focus_catalog_id: focused } : schoolScope.value.query
     loading.value = true
     error.value = ''
     try {
         const {
             data
-        } = await axios.get(index.url())
+        } = await axios.get(index.url(query ? { query } : undefined))
+        if (disposed || generation !== indexGeneration) return
         available.value = data.available !== false
         unavailableMessage.value = data.message ?? ''
         catalogs.value = data.catalogs ?? []
         tests.value = data.tests ?? []
         unassignedTests.value = data.unassigned_tests ?? []
         selectedSchoolyear.value = data.schoolyear ?? null
+        focusedIndexCatalog = focused
         if (!unassignedTests.value.some(test => test.catalog_id === catalog.value.id)) showUnassignedTests.value = false
         indexLoaded = true
         if (available.value) {
             await restoreLocation()
         }
     } catch (failure) {
+        if (generation !== indexGeneration) return
+        if (focused && failure.response?.status === 404) {
+            focusedIndexCatalog = null
+            await router.replace(navigationLocation('catalogs', null))
+            if (queryId(route.query.catalog) !== focused) await loadIndex()
+            error.value = 'Der Fragenkatalog wurde nicht gefunden oder ist nicht zugänglich.'
+            return
+        }
         error.value = requestError(failure)
     } finally {
-        loading.value = false
+        if (generation === indexGeneration) loading.value = false
     }
 }
 
 function newCatalog() {
     newCatalogTitle.value = ''
+    newCatalogSchoolId.value = schoolScope.value.targetSchools.length === 1 ? schoolScope.value.targetSchools[0].id : null
     newCatalogAttempted.value = false
     newCatalogDialog.value = true
     error.value = ''
@@ -1547,17 +1595,21 @@ function cancelNewCatalog() {
 }
 
 function rememberCatalog(saved) {
-    catalogs.value = [...catalogs.value.filter((item) => item.id !== saved.id), saved]
+    const previous = catalogs.value.find(item => item.id === saved.id)
+    catalogs.value = [...catalogs.value.filter((item) => item.id !== saved.id), { ...previous, ...saved }]
         .sort((first, second) => first.title.localeCompare(second.title, 'de'))
 }
 
 async function confirmNewCatalog() {
     newCatalogAttempted.value = true
-    if (newCatalogTitleError.value) {
+    if (newCatalogTitleError.value || (schoolScope.value.targetSchools.length && !newCatalogSchoolId.value)) {
         return
     }
     await task('new-catalog', async () => {
-        const { data } = await axios.post(createCatalog.url(), { title: newCatalogTitle.value.trim(), questions: [] })
+        const { data } = await axios.post(createCatalog.url(), {
+            title: newCatalogTitle.value.trim(), questions: [],
+            ...(newCatalogSchoolId.value ? { target_school_id: newCatalogSchoolId.value } : {}),
+        })
         rememberCatalog(data.catalog)
         openCatalog(data.catalog.id)
         newCatalogDialog.value = false
@@ -2243,7 +2295,8 @@ async function selectTestFolderFiles(items) {
             payload = { filename: file.name, handshake: await readTestFolderHandshake(file) }
         }
         if (sequence !== testFolderReadSequence || disposed || !testFolderDialog.value) return
-        const { data } = await axios.post(testFolderResolve.url(), payload, { signal: testFolderAbortController.signal, timeout: 120000 })
+        const { data } = await axios.post(testFolderResolve.url(), { ...payload, ...linkedCatalogContext() },
+            { signal: testFolderAbortController.signal, timeout: 120000 })
         if (sequence !== testFolderReadSequence || disposed || !testFolderDialog.value || !preparingTest.value) return
         if (!data.folder_proof || !data.path || !data.directory || !Array.isArray(data.rows)) {
             throw new Error('Der Dropbox-Testordner konnte nicht vollständig bestätigt werden.')
@@ -2348,12 +2401,20 @@ async function previewRoster() {
         const {
             data
         } = await axios.post(rosterPreview.url(), {
-            csv
+            csv,
+            ...linkedCatalogContext(),
         })
         if (csv === rosterCsv.value) {
             roster.value = data
         }
     })
+}
+
+function linkedCatalogContext() {
+    const { currentUserId } = schoolScope.value
+    return currentUserId && catalog.value.owner_id && Number(catalog.value.owner_id) !== currentUserId
+        ? { catalog_id: catalog.value.id }
+        : {}
 }
 
 async function publishTest() {

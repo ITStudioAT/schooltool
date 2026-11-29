@@ -87,6 +87,8 @@
                     <v-alert v-if="notificationReadError && ['overview', 'notifications'].includes(currentTab)" type="error" variant="tonal" class="mt-3" role="alert">{{ notificationReadError }}</v-alert>
                     <v-tabs-window v-model="currentTab" style="margin-top: 20px">
                         <v-tabs-window-item value="tasks">
+                            <StudentNetworkTests v-if="course.can_take_network_tests && currentTab === 'tasks'"
+                                :key="courseId" :course-id="courseId" />
                             <StudentCourseTasks :course-id="courseId" :active="currentTab === 'tasks'" />
                         </v-tabs-window-item>
                         <v-tabs-window-item value="notifications">
@@ -519,6 +521,7 @@ import { assessmentDeductionComment } from '@/helpers/assessmentDeductions'
 import StudentNavigationDrawer from '../../components/StudentNavigationDrawer.vue'
 import StudentFeedbackEntries from '../../components/StudentFeedbackEntries.vue'
 import StudentCourseTasks from './StudentCourseTasks.vue'
+import StudentNetworkTests from './StudentNetworkTests.vue'
 import StudentCourseNotifications from './StudentCourseNotifications.vue'
 import '../../../../../../css/student.css'
 
@@ -527,6 +530,7 @@ const pointsProgressPercentFormat = new Intl.NumberFormat('de-AT', { minimumFrac
 export default {
     components: {
         StudentCourseTasks,
+        StudentNetworkTests,
         StudentCourseNotifications,
         ParentAccessPanel,
         StudentNavigationDrawer,

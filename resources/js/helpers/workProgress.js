@@ -8,6 +8,10 @@ import { workDeadlineExpired } from '@/helpers/date'
 
 export const workCompletedLabel = 'ABGESCHLOSSEN'
 
+export function manualWorkStatusLabel(work) {
+    return workMarkedComplete(work) ? 'Manuell erledigt' : 'Manuell offen'
+}
+
 export const workManualCompletionFields = {
     preparation: 'email_preparation_completed', send: 'task_dispatch_completed', collection: 'submission_collection_completed',
     evaluation: 'evaluation_completed', publication: 'publication_completed', notification: 'notification_completed',
@@ -368,8 +372,8 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
         }
     }
     const override = status.completion_override
-    const completed = !notification.postmarkPending && (typeof override === 'boolean' ? override : !reopenedCount && (next?.label === workCompletedLabel
-        || (manual && workMarkedComplete(work, students, now))))
+    const completed = manual ? workMarkedComplete(work)
+        : !notification.postmarkPending && (typeof override === 'boolean' ? override : !reopenedCount && next?.label === workCompletedLabel)
     if (completed) {
         next = { phase: null, label: workCompletedLabel }
     } else if (next?.label === workCompletedLabel) {

@@ -115,15 +115,14 @@ describe('New work overview and assessment mode', () => {
         } finally { wrapper.unmount() }
     })
 
-    it.each(['manual', 'unbound', 'linked'])('shows the closed portal next step in the work row and detail: %s', async mode => {
+    it.each(['unbound', 'linked'])('shows the closed portal next step in the work row and detail: %s', async mode => {
         const date = '2026-11-20'
         const linked = mode === 'linked'
-        const shouldCopy = mode !== 'manual'
         const targetLabel = linked ? 'Dropbox-Prüfungsordner prüfen' : 'Dropbox-Prüfungsordner verknüpfen'
         const file = student_id => ({ id: `file-${student_id}`, student_id, name: 'Beispiel.pdf',
             sha256: 'a'.repeat(64), submitted_at: '2026-11-20T10:00:00Z' })
         const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Fiktive Portalarbeit', date_for_all_groups: date,
-            groups: [{ student_ids: [12, 13] }], automation_enabled: shouldCopy,
+            groups: [{ student_ids: [12, 13] }], automation_enabled: true,
             portal_copy_progress: linked ? { [date]: { linked: true, folder_id: null, complete: false } } : {},
             status: {
                 submission_method: { channel: 'portal' }, portal_submissions: [file(12)],
@@ -134,25 +133,23 @@ describe('New work overview and assessment mode', () => {
         const wrapper = mountOverview(work, { folder: null }, true)
         try {
             await flushPromises()
-            expect(wrapper.get('.work-row .text-orange-darken-2').text()).toBe(shouldCopy ? (linked ? 'Ordner prüfen' : 'Ordner verknüpfen') : 'Bewerten')
+            expect(wrapper.get('.work-row .text-orange-darken-2').text()).toBe(linked ? 'Ordner prüfen' : 'Ordner verknüpfen')
             await wrapper.get('.work-row').trigger('click')
             await flushPromises()
             const workflow = wrapper.get('[aria-label="Ablauf der Arbeit"]')
-            expect(workflow.get('.work-phase--current .work-phase__title').text()).toBe(shouldCopy ? 'Abgeben' : 'Bewerten')
+            expect(workflow.get('.work-phase--current .work-phase__title').text()).toBe('Abgeben')
             const submission = workflow.findAll('h4').find(heading => heading.text().includes('Abgeben'))!
             expect(submission.text()).toContain('Portalabgabe geschlossen · 1 Abgabe')
-            if (shouldCopy) {
-                const recommended = workflow.get('.work-phase--next-copy')
-                expect(recommended.get('[data-primary="true"] button').text()).toBe(targetLabel)
-                expect(recommended.get('[data-primary="true"] button').isVisible()).toBe(true)
-            }
+            const recommended = workflow.get('.work-phase--next-copy')
+            expect(recommended.get('[data-primary="true"] button').text()).toBe(targetLabel)
+            expect(recommended.get('[data-primary="true"] button').isVisible()).toBe(true)
             const collection = workflow.getComponent(WorkSubmissionCollection)
             expect(collection.isVisible()).toBe(true)
             expect(collection.props('date')).toBe(date)
             expect(collection.props('work').status?.portal_submissions).toEqual([file(12)])
 
             wrapper.vm.courseWorkStore.courseWorks = [{ ...work,
-                portal_copy_progress: shouldCopy ? { [date]: { linked: true, folder_id: 'id:exam', complete: true } } : {},
+                portal_copy_progress: { [date]: { linked: true, folder_id: 'id:exam', complete: true } },
                 status: { ...work.status, portal_submissions: [file(12), file(13)] } }]
             await flushPromises()
             expect(workflow.get('.work-phase--next-assessment .work-phase__title').text()).toBe('Bewerten')
@@ -167,21 +164,42 @@ describe('New work overview and assessment mode', () => {
     it.each([true, false])('shows one completion and offers reopening in the works editor for automation mode %s', async automation => {
         const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Fiktive Arbeit', automation_enabled: automation,
             groups: [{ student_ids: [12], use_individual_grades: true, points: [{ student_id: 12, points: 0 }] }],
-            status: automation ? { completion_override: true, evaluation_completed: true, publication_completed: true } : {} }
+            status: { completion_override: true, evaluation_completed: true, publication_completed: true } }
+        const completedLabel = automation ? 'ABGESCHLOSSEN' : 'Manuell erledigt'
         vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: false } }) })
         const wrapper = mountOverview(work)
         try {
             await flushPromises()
             const row = wrapper.get('.work-row')
-            expect(row.text().match(/ABGESCHLOSSEN/g)).toHaveLength(1)
+            expect(row.findAll('span').filter(span => span.text() === completedLabel)).toHaveLength(1)
             expect(row.text()).not.toContain('Schüler:innen informieren')
             expect(row.text()).not.toContain('Offen:')
             await wrapper.get('.work-row').trigger('click')
             await flushPromises()
             const button = wrapper.get('[data-testid="work-completion-toggle-65"]')
             expect(button.text()).toBe('Als offen markieren')
-            expect(button.element.parentElement?.textContent).toContain('ABGESCHLOSSEN')
+            expect(button.element.parentElement?.textContent).toContain(completedLabel)
+            expect(wrapper.find('[aria-label="Ablauf der Arbeit"]').exists()).toBe(automation)
+            if (!automation) {
+                expect(wrapper.text()).toContain('Beurteilungen erfassen').not.toContain('Gesamtstatus prüfen').not.toContain('Zum Ablauf')
+            }
             expect(wrapper.find('.work-phase--current').exists()).toBe(false)
+        } finally { wrapper.unmount() }
+    })
+
+    it('shows manual work without a saved completion as open even with points and an expired deadline', async () => {
+        const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Fiktive Arbeit',
+            finish_until_date: '2020-01-01', groups: [{ student_ids: [12], grade: 0 }],
+            status: { automation_enabled: false, evaluation_completed: true, publication_completed: true } }
+        vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: false } }) })
+        const wrapper = mountOverview(work)
+        try {
+            await flushPromises()
+            expect(wrapper.get('.work-row').text()).toContain('Manuell offen')
+            await wrapper.get('.work-row').trigger('click')
+            await flushPromises()
+            expect(wrapper.get('[data-testid="work-completion-toggle-65"]').text()).toBe('Als erledigt markieren')
+            expect(wrapper.find('[aria-label="Ablauf der Arbeit"]').exists()).toBe(false)
         } finally { wrapper.unmount() }
     })
 
@@ -615,9 +633,13 @@ describe('New work overview and assessment mode', () => {
             await card.get('v-icon').trigger('click')
             expect((wrapper.vm as any).action).toBe('edit_course_work')
             expect((wrapper.vm as any).work_form.id).toBe(65)
-            expect(wrapper.get('[data-testid="work-detail-progress"]').text()).toBe('0 von 1 beurteilt')
-            const workflow = wrapper.getComponent({ name: 'WorkWorkflowOverview' })
-            expect(workflow.props('work').status.automation_enabled).toBe(!enabled)
+            const workflow = wrapper.findComponent({ name: 'WorkWorkflowOverview' })
+            expect(workflow.exists()).toBe(!enabled)
+            expect(wrapper.text().includes('Beurteilungen erfassen')).toBe(enabled)
+            if (!enabled) {
+                expect(wrapper.get('[data-testid="work-detail-progress"]').text()).toBe('0 von 1 beurteilt')
+                expect(workflow.props('work').status.automation_enabled).toBe(true)
+            }
         } finally { wrapper.unmount() }
     })
 

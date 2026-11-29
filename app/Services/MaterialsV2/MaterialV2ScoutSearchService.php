@@ -25,6 +25,7 @@ class MaterialV2ScoutSearchService
         ?MaterialV2ReadScope $readScope = null,
         string $systemCategory = '',
         string $customCategory = '',
+        bool $orderByTitle = false,
     ): LengthAwarePaginator {
         $scope = $readScope ?? MaterialV2ReadScope::forAccount($user);
         $normalizedSearch = Str::squish($search);
@@ -32,6 +33,7 @@ class MaterialV2ScoutSearchService
         $categories = app(MaterialV2CategoryService::class);
         $reminders = ($systemCategory ?: $categories->systemCategoryFromName($normalizedCategory))
             === MaterialV2CategoryService::REMINDER_CATEGORY;
+        $orderByTitle = $orderByTitle && ! $reminders;
         $filter = function (Builder $query) use (
             $scope, $categories, $normalizedCategory, $systemCategory, $customCategory, $clusterId, $reminderFrom, $reminderTo,
         ): void {
@@ -50,6 +52,7 @@ class MaterialV2ScoutSearchService
                 perPage: $perPage,
                 reminders: $reminders,
                 reminderOrder: $reminderOrder,
+                orderByTitle: $orderByTitle,
             );
         }
 
@@ -69,12 +72,18 @@ class MaterialV2ScoutSearchService
                 readScope: $scope,
                 systemCategory: $systemCategory,
                 customCategory: $customCategory,
+                orderByTitle: $orderByTitle,
             );
         }
 
-        return MaterialV2Item::search($normalizedSearch, $engine instanceof CollectionEngine ? $filter : null)
-            ->query($filter)
-            ->paginate($perPage, 'page', $page);
+        $searchQuery = MaterialV2Item::search($normalizedSearch, $engine instanceof CollectionEngine ? $filter : null)
+            ->query($filter);
+
+        if ($orderByTitle) {
+            $searchQuery->orderBy('title')->orderByDesc('id');
+        }
+
+        return $searchQuery->paginate($perPage, 'page', $page);
     }
 
     private function browse(
@@ -83,6 +92,7 @@ class MaterialV2ScoutSearchService
         int $perPage,
         bool $reminders,
         string $reminderOrder,
+        bool $orderByTitle,
     ): LengthAwarePaginator {
         if ($reminders && in_array($reminderOrder, ['asc', 'desc'], true)) {
             return $query
@@ -109,7 +119,7 @@ class MaterialV2ScoutSearchService
         }
 
         return $query
-            ->latest()
+            ->when($orderByTitle, fn (Builder $query) => $query->orderBy('title')->orderByDesc('id'), fn (Builder $query) => $query->latest())
             ->paginate($perPage, page: $page);
     }
 

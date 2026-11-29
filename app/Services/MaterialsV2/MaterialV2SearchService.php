@@ -4,6 +4,7 @@ namespace App\Services\MaterialsV2;
 
 use App\Models\MaterialV2Item;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -27,6 +28,7 @@ class MaterialV2SearchService
         ?MaterialV2ReadScope $readScope = null,
         string $systemCategory = '',
         string $customCategory = '',
+        bool $orderByTitle = false,
     ): LengthAwarePaginator {
         $query = MaterialV2Item::query()->with(['attachments', 'automaticTagSuggestions', 'cluster']);
         ($readScope ?? MaterialV2ReadScope::forAccount($user))->constrain($query);
@@ -35,6 +37,7 @@ class MaterialV2SearchService
         $this->categories->filterItems($query, $normalizedCategory, $systemCategory, $customCategory);
         $reminderCategory = ($systemCategory ?: $this->categories->systemCategoryFromName($normalizedCategory))
             === MaterialV2CategoryService::REMINDER_CATEGORY;
+        $orderByTitle = $orderByTitle && ! $reminderCategory;
 
         if ($clusterId > 0) {
             $query->where('material_v2_cluster_id', $clusterId);
@@ -78,7 +81,7 @@ class MaterialV2SearchService
             }
 
             return $query
-                ->latest()
+                ->when($orderByTitle, fn (Builder $query) => $query->orderBy('title')->orderByDesc('id'), fn (Builder $query) => $query->latest())
                 ->paginate($perPage, page: $page);
         }
 
@@ -88,10 +91,11 @@ class MaterialV2SearchService
             ->take(8)
             ->values();
 
-        $rankedItems = $query
-            ->latest()
-            ->limit(self::MAX_FUZZY_CANDIDATES)
-            ->get()
+        $candidates = $orderByTitle
+            ? $query->orderBy('title')->orderByDesc('id')->lazy()
+            : $query->latest()->limit(self::MAX_FUZZY_CANDIDATES)->get();
+
+        $matchedItems = $candidates
             ->map(function (MaterialV2Item $item) use ($normalizedSearch, $queryTokens): MaterialV2Item {
                 [$score, $matchedTerms] = $this->score($item, $normalizedSearch, $queryTokens);
                 $item->setAttribute('search_score', round($score, 2));
@@ -99,19 +103,34 @@ class MaterialV2SearchService
 
                 return $item;
             })
-            ->filter(fn (MaterialV2Item $item): bool => (float) $item->getAttribute('search_score') > 0)
-            ->sort(function (MaterialV2Item $left, MaterialV2Item $right): int {
+            ->filter(fn (MaterialV2Item $item): bool => (float) $item->getAttribute('search_score') > 0);
+
+        if ($orderByTitle) {
+            $pageItems = [];
+            $total = 0;
+            $offset = ($page - 1) * $perPage;
+
+            foreach ($matchedItems as $item) {
+                if ($total >= $offset && count($pageItems) < $perPage) {
+                    $pageItems[] = $item;
+                }
+
+                $total++;
+            }
+        } else {
+            $rankedItems = $matchedItems->sort(function (MaterialV2Item $left, MaterialV2Item $right): int {
                 $scoreComparison = (float) $right->getAttribute('search_score') <=> (float) $left->getAttribute('search_score');
 
                 return $scoreComparison !== 0 ? $scoreComparison : $right->id <=> $left->id;
-            })
-            ->values();
+            })->values();
 
-        $pageItems = $rankedItems->forPage($page, $perPage)->values();
+            $pageItems = $rankedItems->forPage($page, $perPage)->values();
+            $total = $rankedItems->count();
+        }
 
         return new LengthAwarePaginator(
             items: $pageItems,
-            total: $rankedItems->count(),
+            total: $total,
             perPage: $perPage,
             currentPage: $page,
             options: [

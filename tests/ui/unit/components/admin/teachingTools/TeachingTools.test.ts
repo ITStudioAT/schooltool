@@ -14,8 +14,13 @@ vi.mock('@/pages/admin/teachingTools/NumberSystemsGame.vue', () => ({
 
 const wrappers = []
 const sharingState = { available: true, published: false, access_mode: 'authenticated', invitation: null, courses: [{ id: 21, title: '2A' }], groups: [] }
+const examsEndpoint = '/api/admin/teaching-tools/tests/networks/exams'
+const networkExamSettings = { courses: [], room_plans: [], pool_sizes: { device: 5, additional: 0 }, timezone: 'Europe/Vienna', tests: [] }
 beforeEach(() => {
-    vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: sharingState }), post: vi.fn(), delete: vi.fn() })
+    vi.stubGlobal('axios', {
+        get: vi.fn(async (url: string) => ({ data: url === examsEndpoint ? networkExamSettings : sharingState })),
+        post: vi.fn(), delete: vi.fn(),
+    })
 })
 const navigationButton = defineComponent({
     props: ['to'],
@@ -765,7 +770,6 @@ describe('Teaching tools navigation', () => {
         expect(navigation.get(`a[href="${testsPath}"]`).attributes('aria-pressed')).toBe('true')
         expect(wrapper.get('h1').text()).toBe('Tests')
         expect(wrapper.findAll('li').map(entry => entry.get('h2').text())).toEqual(['Netzwerke'])
-        expect(wrapper.get('li').text()).toContain('In Vorbereitung')
         expect(wrapper.find('[data-test="mc-workspace"]').exists()).toBe(false)
 
         const direct = await renderTools(testsPath, 'office_outlook')
@@ -787,8 +791,9 @@ describe('Teaching tools navigation', () => {
         const revised = { ...initial, question: 'Was ist ein WLAN?', answer: 'Ein drahtloses lokales Netzwerk.', revision: 1 }
         const response = (questions: typeof original) => ({ data: device ? { school_id: 21, questions } : questions })
         const deletion = Promise.withResolvers()
+        const questionGet = vi.fn().mockResolvedValueOnce(response(original)).mockResolvedValueOnce(response([...original, initial]))
         const request = {
-            get: vi.fn().mockResolvedValueOnce(response(original)).mockResolvedValueOnce(response([...original, initial])),
+            get: vi.fn((url: string) => url === examsEndpoint ? Promise.resolve({ data: networkExamSettings }) : questionGet(url)),
             post: vi.fn().mockResolvedValue({ data: initial }),
             put: vi.fn().mockResolvedValue({ data: revised }),
             delete: vi.fn().mockReturnValue(deletion.promise),
@@ -816,7 +821,7 @@ describe('Teaching tools navigation', () => {
         await router.push(overview)
         await router.push(page)
         await flushPromises()
-        expect(request.get).toHaveBeenCalledTimes(2)
+        expect(questionGet).toHaveBeenCalledTimes(2)
         expect(wrapper.text()).toContain(initial.question)
 
         await wrapper.get(`button[aria-label="Frage „${initial.question}“ bearbeiten"]`).trigger('click')
@@ -917,6 +922,7 @@ describe('Teaching tools navigation', () => {
 
         expect(router.currentRoute.value.path).toBe(networksPath)
         expect(wrapper.get('h1').text()).toBe('Netzwerke')
+        expect(wrapper.findAll('button').some(button => button.text() === 'Neuer Test')).toBe(true)
         const sections = wrapper.findAll('li')
         expect(sections.map(section => section.get('h2').text())).toEqual([
             'Netzwerk bauen', 'Fragen zu Geräten', 'Weitere Fragen',
@@ -989,7 +995,7 @@ describe('Teaching tools navigation', () => {
         await wrapper.get(`section a[href="${testsPath}"]`).trigger('click')
         await flushPromises()
         expect(wrapper.get('h1').text()).toBe('Tests')
-        expect(axios.get).not.toHaveBeenCalled()
+        expect(vi.mocked(axios.get).mock.calls).toEqual([[examsEndpoint], [examsEndpoint]])
     })
 
     it.each([
@@ -1000,7 +1006,7 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.get('h1').text()).toBe(title)
         expect(wrapper.findAll('li')).toHaveLength(cardCount)
         expect(wrapper.find('[aria-label="Grundriss"]').exists()).toBe(false)
-        expect(axios.get).not.toHaveBeenCalled()
+        expect(vi.mocked(axios.get).mock.calls).toEqual(path.endsWith('/networks') ? [[examsEndpoint]] : [])
     })
 
     it('offers Zahlensysteme and opens the playable adventure workspace', async () => {
