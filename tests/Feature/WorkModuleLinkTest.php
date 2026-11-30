@@ -2607,7 +2607,7 @@ test('an unverified missing old linked folder skips external cleanup while delet
     expect($this->work->fresh())->toBeNull()->and($this->deletedIds ?? [])->toBe([]);
 });
 
-test('a test used by another work and exam folders remain when the work is deleted', function (): void {
+test('a shared MC test prevents deleting the work and exam folders', function (): void {
     linkExerciseFixture($this);
     addModernExerciseFixture($this);
     $credentials = $this->connection->credentials;
@@ -2619,10 +2619,17 @@ test('a test used by another work and exam folders remain when the work is delet
         'question_count' => 1, 'total_points' => 1, 'duration_seconds' => 300]);
     $binding = ['all' => ['work_id' => $this->work->id, 'test_id' => $test->id]];
     $this->work->update(['status' => ['multiple_choice_tests' => $binding]]);
-    TeachingCourseWork::factory()->create(['teaching_course_id' => $this->course->id, 'status' => ['multiple_choice_tests' => $binding]]);
-    $this->deleteJson('/api/admin/teaching/course_works/'.$this->work->id)->assertOk()->assertJsonPath('deleted', true)->assertJsonPath('skipped_unverified', true);
-    expect($this->work->fresh())->toBeNull()->and($test->fresh())->not->toBeNull()
-        ->and($this->deletedIds ?? [])->toBe([]);
+    $other = TeachingCourseWork::factory()->create(['teaching_course_id' => $this->course->id, 'status' => ['multiple_choice_tests' => $binding]]);
+    $recorded = Http::recorded()->count();
+
+    $this->deleteJson('/api/admin/teaching/course_works/'.$this->work->id)->assertConflict();
+
+    $this->assertModelExists($this->work);
+    $this->assertModelExists($other);
+    $this->assertModelExists($test);
+    $this->assertModelExists($catalog);
+    expect(Http::recorded())->toHaveCount($recorded);
+    expect($this->deletedIds ?? [])->toBe([]);
 });
 
 /** @return array{path: string, root: array<string, mixed>, test: McTest, catalog: McCatalog} */
@@ -2902,25 +2909,40 @@ test('the confirmed initial exam can be deleted without reading unrelated exams'
     expect($this->deletedIds ?? [])->toBe(in_array($scenario, ['catalog', 'changed'], true) ? [] : [$folder['id']]);
 })->with(['normal', 'catalog', 'changed', 'lost response']);
 
-test('one deletion preserves shared resources after a verified sharing conflict', function (string $resource): void {
+test('deletion preserves shared resources and refuses to remove ambiguous or evaluated works', function (string $resource): void {
     $fixture = recursiveRootDeletionFixture($this);
     $other = TeachingCourseWork::factory()->create(['teaching_course_id' => $this->course->id]);
-    if ($resource === 'folder') {
+    if ($resource !== 'mc') {
         TeachingWorkDropboxFolder::factory()->create(['dropbox_connection_id' => $this->connection->id,
             'teaching_course_work_id' => $other->id, 'folder_id' => $fixture['root']['id']]);
     } else {
         $other->update(['status' => ['multiple_choice_tests' => ['all' => ['work_id' => $other->id, 'test_id' => $fixture['test']->id]]]]);
     }
+    $entry = $resource === 'graded folder' ? $this->work->teachingCourseStudentEntries()->create([
+        'teaching_course_id' => $this->course->id, 'user_id' => $fixture['test']->attempts()->firstOrFail()->student_id,
+        'grade' => '0', 'source' => 'course_work',
+    ]) : null;
     $url = '/api/admin/teaching/course_works/'.$this->work->id.'?stream_progress=1';
+
     $response = $this->deleteJson($url)->assertOk();
+
     $events = array_values(array_map(fn ($line) => json_decode($line, true), array_filter(explode("\n", $response->streamedContent()))));
-    expect(end($events)['type'])->toBe('result')->and(end($events)['data']['deleted'])->toBeTrue()
-        ->and(end($events)['data']['skipped_unverified'])->toBeTrue()
-        ->and($this->work->fresh())->toBeNull()->and($other->fresh())->not->toBeNull()
-        ->and($fixture['test']->fresh())->not->toBeNull()->and($fixture['test']->attempts()->count())->toBe(12)
+    if ($resource === 'folder') {
+        expect(end($events)['type'])->toBe('result')->and(end($events)['data']['deleted'])->toBeTrue()
+            ->and(end($events)['data']['skipped_unverified'])->toBeTrue();
+        $this->assertModelMissing($this->work);
+    } else {
+        expect(end($events)['type'])->toBe('error')->and(end($events)['data']['status'])->toBe(409);
+        $this->assertModelExists($this->work);
+    }
+    if ($entry !== null) {
+        expect($entry->fresh()->grade)->toBe('0');
+    }
+    expect($other->fresh())->not->toBeNull()->and($fixture['test']->fresh())->not->toBeNull()
+        ->and($fixture['test']->attempts()->count())->toBe(12)
         ->and(collect($this->online)->contains('id', $fixture['root']['id']))->toBeTrue()
         ->and($this->deletedIds ?? [])->toBe([]);
-})->with(['folder', 'mc']);
+})->with(['folder', 'mc', 'graded folder']);
 
 test('a confirmed unfinished modern status exposes a partial folder for safe revalidation', function (): void {
     linkExerciseFixture($this);

@@ -76,7 +76,7 @@ import FilePondPluginFileValidateType from 'filepond-plugin-file-validate-type'
 import 'filepond/dist/filepond.min.css'
 import { connect, storeFolder } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkDropboxController'
 import { useAdminStore } from '@/stores/admin/AdminStore'
-import { loadWorkDropbox, loadWorkExercise, workDropboxKey, workDropboxStates } from '@/helpers/workDropbox'
+import { loadWorkDropbox, loadWorkExercise, retryWorkFolderPreparation, workDropboxKey, workDropboxStates } from '@/helpers/workDropbox'
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { readModuleHandshake } from '@/helpers/moduleHandshake'
 import { workNeedsPreparation } from '@/helpers/workOverview'
@@ -411,9 +411,8 @@ async function retryPreparation() {
     busy.value = true
     progress.value = { completed: ['file', 'online'], active: 'save', failed: false }
     try {
-        const response = await axios.post(storeFolder.url(work.value.id), { retry_preparation: true },
-            { signal: controller.signal, timeout: 120000 })
-        if (current === operation && key.value === currentKey) applyLinkResult(response.data, currentKey)
+        const result = await retryWorkFolderPreparation(work.value.id, controller.signal)
+        if (current === operation && key.value === currentKey) applyLinkResult(result, currentKey)
     } catch (exception) {
         if (current === operation) {
             error.value = message(exception)

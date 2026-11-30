@@ -5,7 +5,12 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 import CourseWorks from '@/pages/admin/teaching/overview/components/CourseWorks.vue'
 import CourseTable from '@/pages/admin/teaching/overview/components/CourseTable.vue'
 
-const handshake = { filename: 'handshake.json', contents: '{"schema_version":1,"module_id":"a263b873-4f27-4167-90f0-7d94ea0f67fa"}' }
+const moduleHandshake = {
+    filename: 'handshake.json',
+    handshake: '{"schema_version":1,"module_id":"a263b873-4f27-4167-90f0-7d94ea0f67fa"}',
+    proof: 'confirmed-module-proof',
+}
+const confirmedModule = { ...moduleHandshake, path: '/Materialien/Beispiel' }
 const draft = () => ({ id: null, teaching_course_id: 20, type: 'SA', title: 'Beispiel', automation_enabled: true,
     groups: [], is_group_work: false, is_random_groups: false, date_for_all_groups: '2026-10-20',
     finish_until_date: '2026-10-20', finish_until_time: null, description: '', status: {} })
@@ -18,53 +23,57 @@ beforeEach(() => {
 })
 afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-function worksContext(selected = handshake) {
+function worksContext(selected: typeof confirmedModule | false | null = confirmedModule) {
     return {
         config: { user: { id: 7 } }, selected_course: { id: 20 }, work_form: draft(),
         hasSelectedWorkType: true, is_saving: false, is_deleting_work: false,
-        handshakeState: { busy: false, error: '' }, handshakeDraft: selected, handshakePendingCreation: null,
+        handshakeDraft: selected, handshakePendingCreation: null,
         courseWorkStore: { store: vi.fn().mockResolvedValue({ data: saved }), update: vi.fn().mockResolvedValue({ data: saved }) },
         buildIndividualGroups: vi.fn().mockReturnValue([]), normalizeDateString: (value: unknown) => value,
-        refreshWorks: vi.fn().mockResolvedValue(undefined), courseWorks: [saved], semesterCount: 1,
+        refreshWorks: vi.fn().mockResolvedValue(true), courseWorks: [], semesterCount: 1,
         filteredCourseWorks: [saved], editWork: vi.fn(), abortEdit: vi.fn(),
         $nextTick: vi.fn().mockResolvedValue(undefined),
         $refs: { moduleLink: { openLink: vi.fn() }, creationLink: { openLink: vi.fn().mockResolvedValue(undefined) } },
-        resumeHandshakeLink: (CourseWorks as any).methods.resumeHandshakeLink,
     } as any
 }
 
-function tableContext(selected = handshake) {
-    return {
+function tableContext(selected: typeof confirmedModule | false | null = confirmedModule) {
+    const ctx = {
         selected_course: { id: 20 }, workDialog: { courseDate: { date: '2026-10-20' }, open: true },
         workDialogForm: draft(), canSaveDateWork: true, workSaving: false,
-        dateHandshakeState: { busy: false, error: '' }, dateHandshakeDraft: selected, dateHandshakePendingCreation: null,
+        dateHandshakeDraft: selected, dateHandshakePendingCreation: null,
         courseWorkStore: { store: vi.fn().mockResolvedValue({ data: saved }), update: vi.fn().mockResolvedValue({ data: saved }) },
         courseWorkGradeInputModeForType: vi.fn().mockReturnValue('free'),
         courseWorkGroupsForGradeInputMode: (groups: unknown[]) => groups, normalizeDateKey: (value: unknown) => value,
-        applySavedCourseWork: vi.fn(), loadCourseTableData: vi.fn().mockResolvedValue(true), cancelDateWorkForm: vi.fn(), startEditingDateWork: vi.fn(),
+        applySavedCourseWork: vi.fn(), loadCourseTableData: vi.fn().mockResolvedValue(true), cancelDateWorkForm: vi.fn(),
+        startEditingDateWork: vi.fn(work => { ctx.workDialogForm = { ...work } }),
         $nextTick: vi.fn().mockResolvedValue(undefined),
         $refs: { moduleLink: { openLink: vi.fn() }, creationLink: { openLink: vi.fn().mockResolvedValue(undefined) } },
-        resumeDateHandshakeLink: (CourseTable as any).methods.resumeDateHandshakeLink,
     } as any
+    Object.defineProperty(ctx, 'canSaveDateWork', { get: () => ctx.workDialogForm.id !== null || ctx.dateHandshakeDraft !== null })
+    return ctx
 }
 
 describe.each([
     { name: 'Arbeitenübersicht', make: worksContext, save: (ctx: any) => (CourseWorks as any).methods.saveWork.call(ctx),
-        form: 'work_form' },
+        form: 'work_form', edit: 'editWork', refresh: 'refreshWorks', folderRetry: 'folderPreparationRetry' },
     { name: 'Kursspalte', make: tableContext, save: (ctx: any) => (CourseTable as any).methods.saveDateWork.call(ctx),
-        form: 'workDialogForm' },
-])('$name: Erstellung mit Handshake', ({ make, save, form }) => {
-    it('creates once and opens the inline link check with the selected file', async () => {
+        form: 'workDialogForm', edit: 'startEditingDateWork', refresh: 'loadCourseTableData', folderRetry: 'dateFolderPreparationRetry' },
+])('$name: Erstellung mit Handshake', ({ make, save, form, edit, refresh, folderRetry }) => {
+    it('creates the work with the confirmed proof in the same request and opens the saved work', async () => {
         const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: saved } })
         vi.stubGlobal('axios', axios)
         const ctx = make()
         await save(ctx)
         expect(post).toHaveBeenCalledOnce()
-        expect(post.mock.calls[0][1]).toMatchObject({ title: 'Beispiel', teaching_course_id: 20,
-            creation_request_id: expect.any(String) })
+        expect(post).toHaveBeenCalledWith('/api/admin/teaching/course_works', expect.objectContaining({
+            title: 'Beispiel', teaching_course_id: 20, creation_request_id: expect.any(String), module_handshake: moduleHandshake,
+        }))
+        expect(post.mock.calls[0][1].module_handshake).not.toHaveProperty('path')
         expect(ctx.courseWorkStore.store).not.toHaveBeenCalled()
         expect(ctx.$refs.moduleLink.openLink).not.toHaveBeenCalled()
-        expect(ctx.$refs.creationLink.openLink).toHaveBeenCalledExactlyOnceWith(saved, handshake, true)
+        expect(ctx.$refs.creationLink.openLink).not.toHaveBeenCalled()
+        expect(ctx[edit]).toHaveBeenCalledExactlyOnceWith(saved)
         expect(ctx[form].id).toBe(42)
     })
 
@@ -79,7 +88,7 @@ describe.each([
         finish({ data: { data: saved } })
         await Promise.all([first, second])
         expect(post).toHaveBeenCalledOnce()
-        expect(ctx.$refs.creationLink.openLink).toHaveBeenCalledExactlyOnceWith(saved, handshake, true)
+        expect(ctx[edit]).toHaveBeenCalledExactlyOnceWith(saved)
         expect(ctx[form].id).toBe(42)
     })
 
@@ -94,19 +103,22 @@ describe.each([
         expect(post).toHaveBeenCalledTimes(2)
         expect(post.mock.calls[1][1]).toEqual(post.mock.calls[0][1])
         expect(post.mock.calls[1][1].creation_request_id).toBe(post.mock.calls[0][1].creation_request_id)
-        expect(ctx.$refs.creationLink.openLink).toHaveBeenCalledExactlyOnceWith(saved, handshake, true)
+        expect(ctx[edit]).toHaveBeenCalledExactlyOnceWith(saved)
     })
 
-    it('retains the created work and marks the link incomplete if refreshing fails', async () => {
-        vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: saved } })
+    it('retains the saved identity and folder retry if refreshing fails', async () => {
+        const message = 'Der Prüfungsordner konnte noch nicht vorbereitet werden.'
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: saved, module_preparation_message: message } })
         vi.stubGlobal('axios', axios)
         const ctx = make()
-        if (form === 'work_form') ctx.refreshWorks.mockRejectedValueOnce(new Error('Aktualisierung fehlgeschlagen'))
-        else ctx.loadCourseTableData.mockRejectedValueOnce(new Error('Aktualisierung fehlgeschlagen'))
-        await expect(save(ctx)).rejects.toThrow('Aktualisierung fehlgeschlagen')
+        ctx[refresh].mockResolvedValueOnce(false)
+        await save(ctx)
         expect(ctx[form].id).toBe(42)
-        expect(form === 'work_form' ? ctx.handshakeAwaitingLink : ctx.dateHandshakeAwaitingLink).toBe(true)
-        expect(form === 'work_form' ? ctx.handshakeNotice : ctx.dateHandshakeNotice).toContain('noch nicht abgeschlossen')
+        expect(ctx[edit].mock.invocationCallOrder[0]).toBeLessThan(ctx[refresh].mock.invocationCallOrder[0])
+        expect(ctx[folderRetry]).toEqual({ workId: 42, message })
+        await save(ctx)
+        expect(ctx.courseWorkStore.update).toHaveBeenCalledOnce()
+        expect(post).toHaveBeenCalledOnce()
     })
 
     it('reports a saved link accurately while a folder retry is pending and after postponing it', () => {
@@ -124,10 +136,14 @@ describe.each([
         expect(ctx[notice]).not.toContain('noch nicht verknüpft')
     })
 
-    it('uses the ordinary store path when no file was selected', async () => {
+    it('waits for an explicit choice and uses the ordinary store path after choosing no online test', async () => {
         const post = vi.spyOn(axios, 'post')
         vi.stubGlobal('axios', axios)
-        const ctx = make(null as any)
+        const ctx = make(null)
+        await save(ctx)
+        expect(ctx.courseWorkStore.store).not.toHaveBeenCalled()
+        if (form === 'work_form') ctx.handshakeDraft = false
+        else ctx.dateHandshakeDraft = false
         await save(ctx)
         expect(ctx.courseWorkStore.store).toHaveBeenCalledOnce()
         expect(ctx.courseWorkStore.store.mock.calls[0][0]).not.toHaveProperty('creation_request_id')
@@ -139,7 +155,7 @@ describe.each([
         { label: 'ohne Leistungsfeststellung', status: {} },
         { label: 'mit Leistungsfeststellung', status: { folder_imported_at: '2026-10-20T10:00:00Z' } },
     ])('does not send an existing title with ordinary changes: $label', async ({ status }) => {
-        const ctx = make(null as any)
+        const ctx = make(null)
         ctx[form].id = 42
         ctx[form].title = 'Nicht über das allgemeine Speichern ändern'
         ctx[form].status = status

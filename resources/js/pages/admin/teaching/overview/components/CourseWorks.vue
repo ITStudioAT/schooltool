@@ -206,6 +206,8 @@
                     <WorkCreationModule v-if="!work_form.id && selected_course?.id" v-model="handshakeDraft"
                         :course-id="selected_course.id" :disabled="is_saving || Boolean(handshakePendingCreation)" />
                     <v-alert v-if="handshakeNotice && !handshakeAwaitingLink" type="warning" variant="tonal" class="mb-3">{{ handshakeNotice }}</v-alert>
+                    <WorkFolderPreparationRetry v-if="savedWorkForTitle && folderPreparationRetry?.workId === work_form.id"
+                        :key="work_form.id" :work="savedWorkForTitle" :initial-message="folderPreparationRetry.message" @prepared="folderPreparationRetry = null" />
                     <v-btn v-if="handshakeNotice && !work_form.id" variant="text" @click="recoverHandshakeCreation">Frühere Anlage prüfen</v-btn>
                     <v-btn v-if="!work_form.id && handshakeDraft === null" variant="text" min-height="44" @click="abortEdit">Abbrechen</v-btn>
                     <v-card v-show="work_form.id || handshakeDraft !== null" variant="outlined" class="pa-3 mb-4">
@@ -944,6 +946,7 @@ import WorkDropboxLink from './WorkDropboxLink.vue'
 import WorkTitleEditor from './WorkTitleEditor.vue'
 import { canEditWorkTitle } from '@/helpers/workTitlePermission'
 import WorkCreationModule from './WorkCreationModule.vue'
+import WorkFolderPreparationRetry from './WorkFolderPreparationRetry.vue'
 import { clearWorkCreation, pendingWorkCreation, workCreationRequest } from '@/helpers/workCreationReceipt'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import WorkDispatchLog from './WorkDispatchLog.vue'
@@ -967,7 +970,7 @@ import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExercise
 import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 
 export default {
-    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
+    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkFolderPreparationRetry, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -1025,6 +1028,7 @@ export default {
             creatingWork: false,
             handshakeInlineStarted: false,
             handshakeNotice: '',
+            folderPreparationRetry: null,
             group_dialog_open: false,
             group_dialog_index: null,
             group_dialog_add_students_open: false,
@@ -2150,6 +2154,7 @@ export default {
                 else delete payload.maximum_plus
                 let savedWorkId = this.work_form.id
                 let createdWork = null
+                let savedWithModule = false
                 if (this.work_form.id) {
                     // Update existing work
                     ok = await this.courseWorkStore.update(payload)
@@ -2184,15 +2189,22 @@ export default {
                     } else result = await this.courseWorkStore.store(payload)
                     ok = !!result
                     if (ok && result?.data?.id) {
-                        stayOnPage ||= Boolean(payload.module_handshake)
                         createdWork = result.data
+                        savedWithModule = Boolean(payload.module_handshake)
+                        stayOnPage ||= savedWithModule
                         // Capture the new ID from the response
                         savedWorkId = result.data.id
                         // Update form ID so subsequent saves use update instead of store
                         this.work_form.id = savedWorkId
                         // Switch to edit mode since the work now exists
                         this.action = 'edit_course_work'
-                        this.handshakeNotice = result.module_preparation_message || ''
+                        this.handshakeNotice = ''
+                        if (savedWithModule) {
+                            if (!this.courseWorks.some(work => work.id === savedWorkId)) this.courseWorks.unshift(createdWork)
+                            this.editWork(createdWork)
+                            this.folderPreparationRetry = result.module_preparation_message
+                                ? { workId: savedWorkId, message: result.module_preparation_message } : null
+                        }
                     }
                 }
 
@@ -2203,13 +2215,13 @@ export default {
                     if (savedWorkId && this.semesterCount === 2 && !this.filteredCourseWorks.find((w) => w.id === savedWorkId)) {
                         this.activeSemester = 3
                     }
-                    if (stayOnPage) {
+                    if (stayOnPage && !savedWithModule) {
                         // Find the saved work and reload it for editing
                         const savedWork = this.courseWorks.find((w) => w.id === savedWorkId) || createdWork
                         if (savedWork) {
                             this.editWork(savedWork)
                         }
-                    } else {
+                    } else if (!stayOnPage) {
                         this.abortEdit()
                     }
                 }
@@ -2224,6 +2236,7 @@ export default {
             this.handshakeAwaitingLink = false
             this.handshakeInlineStarted = false
             this.handshakeNotice = ''
+            this.folderPreparationRetry = null
         },
         async resumeHandshakeLink(savedWork = null) {
             const work = savedWork || this.courseWorks.find(item => String(item.id) === String(this.work_form.id)) || this.work_form

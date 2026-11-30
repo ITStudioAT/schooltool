@@ -1,7 +1,12 @@
 import { shallowReactive } from 'vue'
-import { folders, show, refresh } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkDropboxController'
+import { folders, show, refresh, storeFolder } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkDropboxController'
 
 export const workDropboxStates = shallowReactive(new Map())
+
+export async function retryWorkFolderPreparation(workId, signal) {
+    const { data } = await axios.post(storeFolder.url(workId), { retry_preparation: true }, { signal, timeout: 120000 })
+    return data
+}
 
 export function workPdfFilename(disposition = '', fallback = 'Aufgaben-PDF.pdf') {
     const encoded = disposition.match(/filename\*=utf-8''([^;]+)/i)?.[1]

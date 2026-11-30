@@ -93,16 +93,26 @@ test('an unverified local test folder binding stops work deletion', function ():
 
 test('shared and ambiguous MC bindings leave the work and test untouched', function (string $mode): void {
     $test = deletionMcFixture($this);
+    $other = null;
     if ($mode === 'shared') {
-        TeachingCourseWork::factory()->create(['teaching_course_id' => $this->course->id,
+        $other = TeachingCourseWork::factory()->create(['teaching_course_id' => $this->course->id,
             'status' => ['multiple_choice_tests' => ['all' => ['work_id' => 999, 'test_id' => (string) $test->id]]]]);
     } else {
         $this->work->update(['status' => ['multiple_choice_tests' => ['all' => ['work_id' => 999, 'test_id' => $test->id]]]]);
     }
-    $this->deleteJson($this->url)->assertStatus(409);
-    $this->assertDatabaseHas('teaching_course_works', ['id' => $this->work->id]);
-    $this->assertDatabaseHas('mc_tests', ['id' => $test->id]);
+    $status = $this->work->fresh()->status;
+    $otherStatus = $other?->fresh()->status;
+
+    $this->deleteJson($this->url)->assertConflict();
+
+    expect($this->work->fresh()->status)->toBe($status);
+    if ($other !== null) {
+        expect($other->fresh()->status)->toBe($otherStatus);
+    }
+    $this->assertModelExists($test);
     $this->assertDatabaseHas('mc_attempts', ['test_id' => $test->id]);
+    $this->assertDatabaseHas('mc_catalogs', ['id' => $test->catalog_id]);
+    Http::assertNothingSent();
 })->with(['shared', 'ambiguous']);
 
 test('a missing old MC test does not prevent work deletion', function (): void {
@@ -110,15 +120,28 @@ test('a missing old MC test does not prevent work deletion', function (): void {
     $this->deleteJson($this->url)->assertNoContent();
 });
 
-test('an imported assessment with no folder link requires clarification', function (): void {
+test('an imported assessment with no folder link requires clarification', function (string $statusKey, ?string $grade): void {
     $test = deletionMcFixture($this);
     $status = $this->work->fresh()->status;
-    $status['assessment_json_packages'] = [['exercise_id' => 'known-assessment']];
+    $status[$statusKey] = [['exercise_id' => 'known-assessment']];
     $this->work->update(['status' => $status]);
-    $this->deleteJson($this->url)->assertStatus(409);
-    $this->assertDatabaseHas('teaching_course_works', ['id' => $this->work->id]);
-    $this->assertDatabaseHas('mc_tests', ['id' => $test->id]);
-});
+    $entry = $grade === null ? null : TeachingCourseStudentEntry::query()->create(['teaching_course_id' => $this->course->id,
+        'teaching_course_work_id' => $this->work->id, 'user_id' => $test->attempts()->firstOrFail()->student_id,
+        'grade' => $grade, 'source' => 'course_work']);
+
+    $this->deleteJson($this->url)->assertConflict();
+
+    expect($this->work->fresh()->status)->toBe($status);
+    if ($entry !== null) {
+        expect($entry->fresh()->grade)->toBe($grade);
+    }
+    $this->assertModelExists($test);
+    $this->assertDatabaseHas('mc_attempts', ['test_id' => $test->id]);
+    Http::assertNothingSent();
+})->with([
+    'package without grade' => ['assessment_json_packages', null],
+    'import with zero points' => ['assessment_json_imports', '0'],
+]);
 
 test('a different teacher cannot delete the work or test', function (): void {
     $test = deletionMcFixture($this);

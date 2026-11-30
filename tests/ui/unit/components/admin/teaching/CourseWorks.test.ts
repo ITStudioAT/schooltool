@@ -355,7 +355,11 @@ describe('New work overview and assessment mode', () => {
                 return Promise.resolve({ data: { can_link: true, proof: 'proof',
                     candidate: { folder_path: '/Materialien/Beispiel' } } })
             }
-            return new Promise(resolve => { finishCreate = resolve })
+            if (url === '/api/admin/teaching/course_works') return new Promise(resolve => { finishCreate = resolve })
+            if (url === '/api/admin/teaching/course_works/65/dropbox/folder') {
+                return Promise.resolve({ data: { ...linked, link_preparation: { status: 'initialized' } } })
+            }
+            throw new Error(`Unexpected request: ${url}`)
         })
         const get = vi.fn().mockResolvedValue({ data: linked })
         vi.stubGlobal('axios', { get, post })
@@ -413,6 +417,16 @@ describe('New work overview and assessment mode', () => {
             expect(wrapper.get('[aria-label="Ablauf der Arbeit"]').exists()).toBe(true)
             expect(wrapper.find('[data-testid="work-module-inline"]').exists()).toBe(false)
             expect(wrapper.text().includes('Ordnerprüfung fehlgeschlagen')).toBe(partial)
+            if (partial) {
+                await button('Prüfungsordner erneut anlegen').trigger('click')
+                await flushPromises()
+                expect(post.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+                    '/api/admin/teaching/course_works/65/dropbox/folder', { retry_preparation: true },
+                ])
+                expect(wrapper.text()).not.toContain('Ordnerprüfung fehlgeschlagen')
+                expect(vm.work_form.id).toBe(65)
+            }
+            expect(button('Prüfungsordner erneut anlegen')).toBeUndefined()
         } finally { wrapper.unmount() }
     })
 

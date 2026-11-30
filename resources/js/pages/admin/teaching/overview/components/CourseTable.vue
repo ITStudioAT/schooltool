@@ -1139,6 +1139,8 @@
                         <WorkCreationModule v-if="!workDialogForm.id && selected_course?.id" v-model="dateHandshakeDraft"
                             :course-id="selected_course.id" :disabled="workSaving || Boolean(dateHandshakePendingCreation)" />
                         <v-alert v-if="dateHandshakeNotice && !dateHandshakeAwaitingLink" type="warning" variant="tonal" class="mb-3">{{ dateHandshakeNotice }}</v-alert>
+                        <WorkFolderPreparationRetry v-if="savedWorkDialogWork && dateFolderPreparationRetry?.workId === workDialogForm.id"
+                            :key="workDialogForm.id" :work="savedWorkDialogWork" :initial-message="dateFolderPreparationRetry.message" @prepared="dateFolderPreparationRetry = null" />
                         <v-btn v-if="dateHandshakeNotice && !workDialogForm.id" variant="text" @click="recoverDateHandshakeCreation">Frühere Anlage prüfen</v-btn>
                         <v-btn v-if="!workDialogForm.id && dateHandshakeDraft === null" variant="text" min-height="44"
                             @click="cancelDateWorkEdit">Abbrechen</v-btn>
@@ -2634,6 +2636,7 @@ import WorkDropboxLink from './WorkDropboxLink.vue'
 import WorkTitleEditor from './WorkTitleEditor.vue'
 import { canEditWorkTitle } from '@/helpers/workTitlePermission'
 import WorkCreationModule from './WorkCreationModule.vue'
+import WorkFolderPreparationRetry from './WorkFolderPreparationRetry.vue'
 import { clearWorkCreation, pendingWorkCreation, workCreationRequest } from '@/helpers/workCreationReceipt'
 import { assessmentActivityLabel, forgetAssessmentRun, workAssessmentActivity } from '@/helpers/workAssessmentRun'
 import WorkQueueProgress from './WorkQueueProgress.vue'
@@ -2670,7 +2673,7 @@ const courseContentBlockedTags = new Set([
 ])
 
 export default {
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline },
+    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkFolderPreparationRetry, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline },
 
     emits: ['update:activeSemester', 'manage-curriculum'],
 
@@ -2797,6 +2800,7 @@ export default {
             dateHandshakeAwaitingLink: false,
             dateHandshakeInlineStarted: false,
             dateHandshakeNotice: '',
+            dateFolderPreparationRetry: null,
             workDialogProgressCheck: null,
             workDialogDateEditing: false,
             workDialogExpectedFinalDeadline: null,
@@ -5024,11 +5028,16 @@ export default {
                 if (returnToWork && String(response.data?.id) !== String(payload.id)) return
 
                 this.applySavedCourseWork(response)
-                await this.loadCourseTableData(this.selected_course?.id, true)
                 if (payload.module_handshake && response.data?.id) {
                     this.startEditingDateWork(response.data)
-                    this.dateHandshakeNotice = response.module_preparation_message || ''
-                } else if (returnToWork) {
+                    this.dateHandshakeNotice = ''
+                    this.dateFolderPreparationRetry = response.module_preparation_message
+                        ? { workId: response.data.id, message: response.module_preparation_message } : null
+                    await this.loadCourseTableData(this.selected_course?.id, true)
+                    return
+                }
+                await this.loadCourseTableData(this.selected_course?.id, true)
+                if (returnToWork) {
                     const savedWork = this.savedWorkDialogWork
                     if (!savedWork) this.applySavedCourseWork(response)
                     this.startEditingDateWork(savedWork || response.data)
@@ -5047,6 +5056,7 @@ export default {
             this.dateHandshakeAwaitingLink = false
             this.dateHandshakeInlineStarted = false
             this.dateHandshakeNotice = ''
+            this.dateFolderPreparationRetry = null
         },
         async resumeDateHandshakeLink(savedWork = null) {
             const work = savedWork || this.savedWorkDialogWork || this.workDialogForm

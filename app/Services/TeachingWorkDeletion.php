@@ -68,6 +68,19 @@ class TeachingWorkDeletion
         return ['tests' => $tests, 'bindings' => $bindings, 'history' => $history, 'targets' => $targets];
     }
 
+    public function hasSavedAssessment(TeachingCourseWork $work): bool
+    {
+        $status = $work->status ?? [];
+        if (! empty($status['assessment_json_packages']) || ! empty($status['assessment_json_imports']) || ! empty($status['evaluation_pdfs'])) {
+            return true;
+        }
+
+        return $work->teachingCourseStudentEntries()
+            ->where('source', TeachingCourseWorkEntrySyncService::SOURCE_COURSE_WORK)
+            ->get(['user_id', 'grade'])
+            ->contains($work->hasResultForEntry(...));
+    }
+
     /** @return array<string, mixed>|null */
     private function receipt(TeachingCourseWork $work): ?array
     {
@@ -124,14 +137,14 @@ class TeachingWorkDeletion
     {
         $bindings = $work->status['multiple_choice_tests'] ?? [];
         if (! is_array($bindings)) {
-            throw new TeachingWorkDeletionConflict('Die MC-Zuordnung ist unvollständig.');
+            abort(409, 'Die MC-Zuordnung ist unvollständig.');
         }
         $ids = [];
         foreach ($bindings as $binding) {
             if (! is_array($binding)
                 || filter_var($binding['work_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== (int) $work->id
                 || filter_var($binding['test_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
-                throw new TeachingWorkDeletionConflict('Die MC-Zuordnung ist nicht eindeutig.');
+                abort(409, 'Die MC-Zuordnung ist nicht eindeutig.');
             }
             $ids[] = (int) $binding['test_id'];
         }
@@ -141,7 +154,7 @@ class TeachingWorkDeletion
             if ((int) $test->school_id !== (int) $work->teachingCourse->school_id
                 || (int) $test->schoolyear_id !== (int) $work->teachingCourse->schoolyear_id
                 || (int) $test->owner_id !== (int) $work->teachingCourse->user_id) {
-                throw new TeachingWorkDeletionConflict('Ein zugeordneter MC-Test gehört nicht eindeutig zu dieser Arbeit.');
+                abort(409, 'Ein zugeordneter MC-Test gehört nicht eindeutig zu dieser Arbeit.');
             }
             $shared = TeachingCourseWork::query()->whereKeyNot($work->id)
                 ->where(function ($query) use ($test): void {
@@ -149,7 +162,7 @@ class TeachingWorkDeletion
                         ->orWhereRaw('JSON_CONTAINS(JSON_EXTRACT(status, ?), ?)', ['$.multiple_choice_tests.*.test_id', json_encode((string) $test->id, JSON_THROW_ON_ERROR)]);
                 })->lockForUpdate()->exists();
             if ($shared) {
-                throw new TeachingWorkDeletionConflict('Ein zugeordneter MC-Test wird auch von einer anderen Arbeit verwendet.');
+                abort(409, 'Ein zugeordneter MC-Test wird auch von einer anderen Arbeit verwendet.');
             }
         }
 

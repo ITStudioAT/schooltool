@@ -1774,6 +1774,10 @@ class CourseWorkController extends Controller
         $filesMayHaveChanged = false;
         $skippedReason = null;
         $deleteWorkOnly = function (TeachingCourseWork $work, TeachingWorkDeletionConflict $exception) use ($entrySyncService, $progressService, &$progress, &$skippedReason): void {
+            if (app(TeachingWorkDeletion::class)->hasSavedAssessment($work)) {
+                throw $exception;
+            }
+
             $skippedReason = $exception->getMessage();
             $progress['completed'] = ['delete_check'];
             $progress['skipped'] = ['delete_folders', 'delete_mc_files'];
