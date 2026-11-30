@@ -129,6 +129,7 @@ class NetworkTestAssessmentResults
 
     private function snapshot(NetworkTest $test, TeachingCourseWork $work, bool $lock = false): array
     {
+        $test->assertWorkTestStarted();
         $now = now()->timestamp;
         abort_unless((int) $test->teaching_course_work_id === (int) $work->id
             && (int) $test->teaching_course_id === (int) $work->teaching_course_id

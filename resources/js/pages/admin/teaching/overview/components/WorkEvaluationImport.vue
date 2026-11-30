@@ -357,6 +357,7 @@ export default {
         },
         openImport(work, quick = false, results = null) {
             if (!this.isSelectedCourseWork(work) || this.import_busy) return
+            if (work.network_test && (work.network_test.preparation_blocked || work.network_test.status !== 'ended')) return
             this.results_options = results?.automatic ? null : results
             this.results_simulation = Boolean(this.results_options && workSimulationCollection(work))
             this.import_work = work

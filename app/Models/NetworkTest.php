@@ -60,6 +60,39 @@ class NetworkTest extends Model
         };
     }
 
+    public function preparationBlocked(int $now): bool
+    {
+        if ($this->teaching_course_work_id === null
+            || ! in_array($this->dropbox_setup['status'] ?? null, ['pending', 'failed'], true)) {
+            return false;
+        }
+        if ($this->dropbox_setup['required_for_work'] ?? false) {
+            return true;
+        }
+
+        // Tests already in use before the preparation gate must remain accessible.
+        return ! $this->hasStarted($now) || ($this->start_mode !== 'manual' && $this->paused_at === null
+            && $this->stopped_at === null && ! $this->attempts()->exists());
+    }
+
+    public function hasStarted(int $now): bool
+    {
+        return in_array($this->statusAt($now), ['running', 'paused', 'ended'], true);
+    }
+
+    public function assertPrepared(): void
+    {
+        abort_if($this->preparationBlocked(now()->timestamp), 409,
+            'Bitte zuerst die Vorbereitung des Netzwerktests abschließen.');
+    }
+
+    public function assertWorkTestStarted(): void
+    {
+        $this->assertPrepared();
+        abort_if($this->teaching_course_work_id !== null && ! $this->hasStarted(now()->timestamp), 409,
+            'Diese Aktion ist erst nach dem Start des Netzwerktests verfügbar.');
+    }
+
     public function effectiveEnd(): ?int
     {
         return $this->stopped_at ?? ($this->paused_at === null ? $this->ends_at : null);

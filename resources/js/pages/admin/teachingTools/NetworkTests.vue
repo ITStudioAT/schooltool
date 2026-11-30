@@ -37,7 +37,7 @@
                                 :disabled="busy || (controlTestId !== null && controlTestId !== test.id)"
                                 @busy="setControlBusy(test.id, $event)" @updated="updateTest" @error="error = $event" />
                             <v-btn v-if="test.status !== 'waiting'" variant="outlined" height="44" class="text-none"
-                                :disabled="busy || controlTestId !== null" @click="reviewTest = test">Abgaben anzeigen</v-btn>
+                                :disabled="busy || controlTestId !== null || test.preparation_blocked" @click="reviewTest = test">Abgaben anzeigen</v-btn>
                         </div>
                     </div>
                     <NetworkTestDropboxStatus v-if="test.dropbox_folder" :test="test" show-name class="mt-2"

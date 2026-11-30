@@ -26,7 +26,7 @@ class NetworkTestAttemptController extends Controller
         $tests = NetworkTest::query()->whereBelongsTo($course)
             ->where(fn (Builder $query) => $query->whereNull('work_student_ids')->orWhereJsonContains('work_student_ids', (int) $student->id))
             ->select(['id', 'title', 'room_plan', 'room_plan_mode', 'teaching_course_work_id', 'question_counts', 'points',
-                'start_mode', 'duration_minutes', 'starts_at', 'ends_at', 'paused_at', 'stopped_at', 'clock_version'])
+                'start_mode', 'duration_minutes', 'starts_at', 'ends_at', 'paused_at', 'stopped_at', 'clock_version', 'dropbox_setup'])
             ->with('teachingCourseWork:id,title')
             ->with([
                 'attempts' => fn ($attempts) => $attempts->where('student_id', $student->id)->select($attemptColumns),

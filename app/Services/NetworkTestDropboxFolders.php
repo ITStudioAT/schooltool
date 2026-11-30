@@ -20,13 +20,15 @@ use Throwable;
 
 class NetworkTestDropboxFolders
 {
+    private const SetupSteps = ['target', 'folder', 'structure', 'documents', 'confirmation'];
+
     public function __construct(
         private DropboxWorkImport $dropbox,
         private TeachingDirectAssessment $assessments,
         private NetworkTestAssessmentPdf $assessmentPdf,
     ) {}
 
-    /** @return array{status: string, name: ?string, message: ?string}|null */
+    /** @return array{status: string, name: ?string, message: ?string, steps: list<array{key: string, state: string}>}|null */
     public static function summary(NetworkTest $test): ?array
     {
         $setup = $test->dropbox_setup;
@@ -34,10 +36,24 @@ class NetworkTestDropboxFolders
             return null;
         }
 
+        $status = $setup['status'];
+        $completed = $status === 'ready' ? count(self::SetupSteps) : (int) ($setup['completed_steps'] ?? 0);
+        $steps = [];
+        foreach (self::SetupSteps as $index => $key) {
+            $steps[] = ['key' => $key, 'state' => match (true) {
+                $index < $completed => 'complete',
+                $index > $completed => 'waiting',
+                $status === 'failed' => 'failed',
+                ($setup['processing'] ?? false) => 'running',
+                default => 'waiting',
+            }];
+        }
+
         return [
             'status' => $setup['status'],
-            'name' => $setup['status'] === 'ready' ? $setup['name'] : null,
+            'name' => $status === 'ready' ? ($setup['name'] ?? null) : null,
             'message' => $setup['message'] ?? null,
+            'steps' => $steps,
         ];
     }
 
@@ -138,7 +154,8 @@ class NetworkTestDropboxFolders
     public function queueNew(NetworkTest $test): void
     {
         $key = (string) Str::uuid();
-        $test->forceFill(['dropbox_setup' => ['key' => $key, 'run' => $key, 'status' => 'pending']])->save();
+        $test->forceFill(['dropbox_setup' => ['key' => $key, 'run' => $key, 'status' => 'pending',
+            'required_for_work' => $test->teaching_course_work_id !== null]])->save();
         $this->dispatch($test->id, $key);
     }
 
@@ -184,7 +201,7 @@ class NetworkTestDropboxFolders
                 'Die begonnene Anlage gehört bereits zu einem anderen Dropbox-Ziel.');
             $run = (string) Str::uuid();
             $locked->forceFill(['dropbox_setup' => array_replace($setup, [
-                'run' => $run, 'status' => 'pending', 'message' => null,
+                'run' => $run, 'status' => 'pending', 'message' => null, 'processing' => false,
                 'requested_root' => $rootId ?? ($setup['requested_root'] ?? null),
             ])])->save();
             $this->dispatch($locked->id, $run);
@@ -232,8 +249,9 @@ class NetworkTestDropboxFolders
         }
 
         try {
-            [$course, $connection] = $this->context($test);
             $setup = $test->dropbox_setup;
+            $this->checkpoint($test, $setup, ['processing' => true, 'completed_steps' => 0]);
+            [$course, $connection] = $this->context($test);
             $names = $this->candidateNames($test, $course);
             $candidateDigest = $this->candidateDigest($names);
             $root = isset($setup['root_id'])
@@ -251,10 +269,10 @@ class NetworkTestDropboxFolders
                     'connection_id' => $connection->id, 'account_id' => $connection->account_id,
                     'name' => $this->folderName($test, $course), 'candidate_digest' => $candidateDigest,
                 ];
-                $test->forceFill(['dropbox_setup' => $setup])->save();
             }
             abort_unless($setup['candidate_digest'] === $candidateDigest, 409,
                 'Die zugeordneten Personen haben sich seit Beginn der Ordneranlage geändert.');
+            $this->checkpoint($test, $setup, ['completed_steps' => 1]);
 
             $this->prepareTree($test, $connection, $root, $setup, $names);
         } catch (ValidationException $exception) {
@@ -268,6 +286,11 @@ class NetworkTestDropboxFolders
                 throw $exception;
             }
             $this->markFailed($testId, $run, $exception->getMessage());
+        } finally {
+            if ($test->dropbox_setup['processing'] ?? false) {
+                NetworkTest::query()->whereKey($testId)->where('dropbox_setup->run', $run)
+                    ->where('dropbox_setup->status', 'pending')->update(['dropbox_setup->processing' => false]);
+            }
         }
     }
 
@@ -277,7 +300,7 @@ class NetworkTestDropboxFolders
             $test = NetworkTest::query()->lockForUpdate()->find($testId);
             if ($test && $this->isPendingRun($test, $run)) {
                 $test->forceFill(['dropbox_setup' => array_replace($test->dropbox_setup, [
-                    'status' => 'failed', 'message' => $message,
+                    'status' => 'failed', 'message' => $message, 'processing' => false,
                 ])])->save();
             }
         }, 3);
@@ -286,6 +309,17 @@ class NetworkTestDropboxFolders
     private function isPendingRun(NetworkTest $test, string $run): bool
     {
         return ($test->dropbox_setup['status'] ?? null) === 'pending' && $test->dropbox_setup['run'] === $run;
+    }
+
+    private function checkpoint(NetworkTest $test, array &$setup, array $changes): void
+    {
+        $setup = array_replace($setup, $changes);
+        $changed = NetworkTest::query()->whereKey($test->id)->where('dropbox_setup->run', $setup['run'])
+            ->where('dropbox_setup->status', 'pending')
+            ->update(['dropbox_setup' => json_encode($setup, JSON_THROW_ON_ERROR)]);
+        abort_unless($changed === 1 || NetworkTest::query()->whereKey($test->id)->where('dropbox_setup->run', $setup['run'])
+            ->where('dropbox_setup->status', 'pending')->exists(), 409, 'Die Dropbox-Ordneranlage wurde zwischenzeitlich geändert.');
+        $test->forceFill(['dropbox_setup' => $setup]);
     }
 
     /** @return array{TeachingCourse, DropboxConnection} */
@@ -450,7 +484,6 @@ class NetworkTestDropboxFolders
             $this->verifyExistingExercise($test, $connection, $final, $conflict);
             $setup['stage_id'] = $final['id'];
             $setup['existing_exercise'] = true;
-            $test->forceFill(['dropbox_setup' => $setup])->save();
         }
         abort_if($final && $final['id'] !== ($setup['stage_id'] ?? null), 409, $conflict);
 
@@ -463,11 +496,11 @@ class NetworkTestDropboxFolders
             }
             $stage ??= $this->dropbox->createExerciseChildFolder($connection, $root['id'], $workingName, $root['path_lower']);
             $setup['stage_id'] = $stage['id'];
-            $test->forceFill(['dropbox_setup' => $setup])->save();
         } else {
             $stage = $final;
         }
         abort_unless($this->isPrivateFolder($stage), 409, 'Der Prüfungsordner ist geteilt.');
+        $this->checkpoint($test, $setup, ['completed_steps' => 2]);
 
         $candidates = $this->ensureChild($connection, $stage, 'Kandidaten');
         $this->ensureChild($connection, $stage, 'Beurteilungen');
@@ -477,18 +510,22 @@ class NetworkTestDropboxFolders
                 $this->ensureChild($connection, $person, $section);
             }
         }
+        $this->checkpoint($test, $setup, ['completed_steps' => 3]);
 
         $this->ensureAssessmentPdf($test, $connection, $stage);
+        $this->checkpoint($test, $setup, ['completed_steps' => 4]);
 
-        $folder = $final ?? $this->dropbox->moveExamFolder(
-            $connection,
-            $stage['id'],
-            ($root['path_display'] ?? $root['path_lower']).'/'.$workingName,
-            ($root['path_display'] ?? $root['path_lower']).'/'.$setup['name'],
-        );
-        $test->forceFill(['dropbox_setup' => array_replace($setup, [
+        $folder = $final
+            ? $this->dropbox->findExerciseChildFolder($connection, $root, $setup['name'])
+            : $this->dropbox->moveExamFolder($connection, $stage['id'],
+                ($root['path_display'] ?? $root['path_lower']).'/'.$workingName,
+                ($root['path_display'] ?? $root['path_lower']).'/'.$setup['name']);
+        abort_unless($folder && $folder['id'] === $stage['id'] && $this->isPrivateFolder($folder),
+            409, 'Der endgültige Prüfungsordner konnte nicht bestätigt werden.');
+        $this->checkpoint($test, $setup, [
             'status' => 'ready', 'folder_id' => $folder['id'], 'message' => null,
-        ])])->save();
+            'completed_steps' => count(self::SetupSteps), 'processing' => false,
+        ]);
     }
 
     private function verifyExistingExercise(NetworkTest $test, DropboxConnection $connection, array $folder, string $conflict): void

@@ -292,6 +292,7 @@ test('the teacher text prompt uses only one completed attempt and keeps its assi
     $otherTest = $this->postJson($this->createUrl, $this->testInput)->assertCreated()->json('id');
     $selection = networkWorkRequest($this->course, [$this->student, $this->classmate], existingNetworkSelection($test));
     $this->postJson('/api/admin/teaching/course_works', $selection)->assertCreated();
+    completeNetworkDropboxFixture($test);
     $this->postJson(route('admin.teaching-tools.network-tests.start', $test))->assertOk();
     $params = ['courseId' => $this->course->id, 'networkTest' => $test];
     $open = route('student.network-tests.open', $params);
@@ -402,6 +403,12 @@ function existingNetworkSelection(int $test): array
     return ['kind' => 'network_existing', 'id' => $test];
 }
 
+function completeNetworkDropboxFixture(int $testId): void
+{
+    $test = NetworkTest::findOrFail($testId);
+    $test->forceFill(['dropbox_setup' => array_replace($test->dropbox_setup, ['status' => 'ready'])])->save();
+}
+
 function fakeNetworkModule(object $fake, string $suffix = 'Fixture'): array
 {
     $module = '/schule2020_2027/Materialien/Lerninhalte/Netzwerke '.$suffix;
@@ -452,10 +459,14 @@ function fakeNetworkDropbox(User $teacher): array
     ]);
     $fake = (object) ['folders' => [], 'creates' => [], 'moves' => [],
         'files' => [], 'uploads' => [], 'foreignPdf' => null, 'assessmentEntries' => [],
+        'observe' => null,
         'timeoutAfterCreate' => false, 'timeoutAfterMove' => false, 'timeoutAfterUpload' => false];
     Http::preventStrayRequests();
     Http::fake(function (Request $request) use ($fake) {
         $url = $request->url();
+        if ($fake->observe !== null) {
+            ($fake->observe)($request);
+        }
         if (str_ends_with($url, '/oauth2/token')) {
             return Http::response(['access_token' => 'synthetic']);
         }
@@ -652,6 +663,85 @@ test('the network setup reuses only a verified assessment folder and resumes a p
     expect(array_intersect_key($fake->files, $original))->toBe($original)->and($fake->moves)->toBe([]);
 })->with(['matching', 'other-work', 'missing']);
 
+test('a linked work exposes actual folder progress and blocks the next phases until preparation and start', function (): void {
+    [$fake, $connection] = fakeNetworkDropbox($this->teacher);
+    $this->actingAs($this->teacher, 'web');
+    $payload = networkWorkRequest($this->course, [$this->student], ['kind' => 'network_new', 'network' => $this->testInput], [$fake, $connection]);
+    $created = $this->postJson('/api/admin/teaching/course_works', $payload)->assertCreated()->json('data');
+    $id = $created['network_test']['id'];
+    $workId = $created['id'];
+    $routes = 'admin.teaching-tools.network-tests.';
+    $state = route($routes.'state', $id);
+    $start = route($routes.'start', $id);
+    $participants = route($routes.'participants', $id);
+    $prompt = route($routes.'courseTextPrompt', $id);
+    $visibility = route('teaching.work-results.visibility', $workId);
+
+    $this->getJson($state)->assertOk()->assertJsonPath('preparation_blocked', true)
+        ->assertJsonPath('dropbox_folder.steps.*.state', array_fill(0, 5, 'waiting'));
+    $this->getJson(route($routes.'overview', $id))->assertOk();
+    $this->postJson($start)->assertConflict();
+    $this->getJson($participants)->assertConflict();
+    $this->getJson($prompt)->assertConflict();
+    $this->postJson(route('teaching.course-works.import-json', $workId))->assertConflict();
+    $this->patchJson($visibility, ['visible' => true, 'expected_changed_at' => null])->assertConflict();
+    expect(NetworkTest::findOrFail($id)->starts_at)->toBeNull();
+
+    $fake->foreignPdf = '%PDF-existing-file';
+    $observed = [];
+    $fake->observe = function (Request $request) use ($id, &$observed): void {
+        if (str_ends_with($request->url(), '/create_folder_v2') || str_ends_with($request->url(), '/upload')
+            || str_ends_with($request->url(), '/move_v2')) {
+            $steps = NetworkTestDropboxFolders::summary(NetworkTest::findOrFail($id))['steps'];
+            $observed[] = collect($steps)->firstWhere('state', 'running')['key'] ?? null;
+        }
+    };
+    $service = app(NetworkTestDropboxFolders::class);
+    Queue::pushed(PrepareNetworkTestDropboxFolder::class)->sole()->handle($service);
+    $this->getJson($state)->assertOk()->assertJsonPath('dropbox_folder.status', 'failed')->assertJsonPath('preparation_blocked', true)
+        ->assertJsonPath('dropbox_folder.steps.*.state', ['complete', 'complete', 'complete', 'failed', 'waiting']);
+    $this->postJson($start)->assertConflict();
+
+    $test = NetworkTest::findOrFail($id);
+    $fake->foreignPdf = null;
+    unset($fake->files[$test->dropbox_setup['stage_id'].'/Beurteilung.pdf']);
+    $this->postJson(route($routes.'retryDropboxFolder', $id))->assertOk()
+        ->assertJsonPath('dropbox_folder.steps.*.state', ['complete', 'complete', 'complete', 'waiting', 'waiting']);
+    Queue::pushed(PrepareNetworkTestDropboxFolder::class)->last()->handle($service);
+    expect(array_values(array_unique($observed)))->toBe(['target', 'folder', 'structure', 'documents', 'confirmation']);
+    $this->getJson($state)->assertOk()->assertJsonPath('dropbox_folder.status', 'ready')->assertJsonPath('preparation_blocked', false)
+        ->assertJsonPath('dropbox_folder.steps.*.state', array_fill(0, 5, 'complete'));
+    $this->getJson($participants)->assertConflict()->assertJsonPath('message', 'Diese Aktion ist erst nach dem Start des Netzwerktests verfügbar.');
+    $this->getJson($prompt)->assertConflict();
+    $this->postJson($start)->assertOk()->assertJsonPath('status', 'running');
+    $this->getJson($participants)->assertOk();
+    $this->getJson($prompt)->assertOk();
+    $this->getJson(route($routes.'courseTextPrompt', ['networkTest' => $id, 'assessment' => 1]))->assertUnprocessable();
+    $this->assertDatabaseCount('network_test_attempts', 0);
+});
+
+test('a scheduled linked test enables submissions only when setup is ready and the actual start is reached', function (): void {
+    [$fake, $connection] = fakeNetworkDropbox($this->teacher);
+    $this->actingAs($this->teacher, 'web');
+    $settings = array_replace($this->testInput, ['start_mode' => 'scheduled', 'scheduled_start' => '2026-11-30T09:10']);
+    $payload = networkWorkRequest($this->course, [$this->student], ['kind' => 'network_new', 'network' => $settings], [$fake, $connection]);
+    $id = $this->postJson('/api/admin/teaching/course_works', $payload)->assertCreated()->json('data.network_test.id');
+    $participants = route('admin.teaching-tools.network-tests.participants', $id);
+    $this->getJson($participants)->assertConflict();
+    $this->travel(10)->minutes();
+    $this->getJson($participants)->assertConflict();
+    $params = ['courseId' => $this->course->id, 'networkTest' => $id];
+    Auth::forgetGuards();
+    $this->actingAs($this->student, 'web')->getJson(route('student.network-tests.state', $params))
+        ->assertOk()->assertJsonPath('status', 'waiting');
+    $this->postJson(route('student.network-tests.open', $params))->assertConflict();
+    $this->assertDatabaseCount('network_test_attempts', 0);
+    Queue::pushed(PrepareNetworkTestDropboxFolder::class)->sole()->handle(app(NetworkTestDropboxFolders::class));
+    $this->postJson(route('student.network-tests.open', $params))->assertOk()->assertJsonPath('status', 'running');
+    Auth::forgetGuards();
+    $this->actingAs($this->teacher, 'web')->getJson($participants)->assertOk();
+});
+
 test('a new standalone network test queues a dated private Dropbox folder and resumes after a lost create response', function (): void {
     [$fake, $connection] = fakeNetworkDropbox($this->teacher);
     $this->course->update(['classes' => ['3B'], 'title' => 'INF - 3B - 2']);
@@ -792,9 +882,10 @@ test('the teacher roster lists only assigned students and identifies their reada
     $this->postJson('/api/admin/teaching/course_works', $selection)->assertCreated();
     $params = ['courseId' => $this->course->id, 'networkTest' => $test];
     $roster = route('admin.teaching-tools.network-tests.participants', $test);
-    $this->getJson($roster)->assertOk()->assertJsonCount(3)->assertJsonPath('2.status', 'not_started');
-
+    completeNetworkDropboxFixture($test);
+    $this->getJson($roster)->assertConflict();
     $this->postJson(route('admin.teaching-tools.network-tests.start', $test))->assertOk();
+    $this->getJson($roster)->assertOk()->assertJsonCount(3)->assertJsonPath('2.status', 'not_started');
     Auth::forgetGuards();
     $question = $this->actingAs($this->student, 'web')->postJson(route('student.network-tests.open', $params))
         ->assertOk()->json('questions.device.0.id');
@@ -843,6 +934,7 @@ test('the teacher can revise the timing of a linked test before its manual start
     $selection = networkWorkRequest($this->course, [$this->student], existingNetworkSelection($id));
     $workId = $this->postJson('/api/admin/teaching/course_works', $selection)
         ->assertCreated()->assertJsonPath('data.network_test.duration_minutes', 25)->json('data.id');
+    completeNetworkDropboxFixture($id);
 
     Auth::forgetGuards();
     $this->actingAs($this->otherTeacher, 'web')->patchJson($timing, $scheduled)->assertNotFound();
@@ -889,6 +981,7 @@ test('a scheduled start takes effect before an update submitted at its start tim
     $selection = networkWorkRequest($this->course, [$this->student], ['kind' => 'network_new', 'network' => $input]);
     $id = $this->postJson('/api/admin/teaching/course_works', $selection)->assertCreated()
         ->assertJsonPath('data.network_test.status', 'scheduled')->json('data.network_test.id');
+    completeNetworkDropboxFixture($id);
     $this->travel(10)->minutes();
     $this->patchJson(route('admin.teaching-tools.network-tests.updateTiming', $id), [
         'start_mode' => 'scheduled', 'scheduled_start' => '2026-12-01T09:10', 'duration_minutes' => 90, 'clock_version' => 0,
@@ -936,6 +1029,7 @@ test('an existing fixed test is linked once to the new work and limited to its p
     $this->postJson(route('teaching.course-works.exercise-run.store', $work), [
         'request_id' => (string) Str::uuid(), 'approved' => true, 'template_points_snapshot' => 22.5, 'expected_test_id' => null,
     ])->assertUnprocessable()->assertJsonPath('message', $message);
+    completeNetworkDropboxFixture($id);
     $this->postJson(route('admin.teaching-tools.network-tests.start', $id))
         ->assertOk()->assertJsonPath('status', 'running')->assertJsonPath('work_id', $work);
     $this->getJson(route('admin.teaching-tools.network-tests.overview', $id))->assertOk()
@@ -978,6 +1072,7 @@ test('students see their completed practical result only while the linked work h
     $workId = $this->postJson('/api/admin/teaching/course_works', $payload)->assertCreated()
         ->assertJsonPath('data.status.grade_visibility.visible', false)->json('data.id');
     $visibility = route('teaching.work-results.visibility', $workId);
+    completeNetworkDropboxFixture($id);
     $this->patchJson($visibility, ['visible' => true, 'expected_changed_at' => null])->assertConflict();
     $this->postJson(route('admin.teaching-tools.network-tests.start', $id))->assertOk();
     $params = ['courseId' => $this->course->id, 'networkTest' => $id];
@@ -1053,6 +1148,7 @@ test('new random tests and work are saved atomically and assignments exhaust all
     $this->postJson($workUrl, $payload)->assertCreated()->assertJsonPath('data.network_test.id', $id);
     $this->assertDatabaseCount('teaching_course_works', 1);
     $this->assertDatabaseCount('network_tests', 1);
+    completeNetworkDropboxFixture($id);
     $this->postJson(route('admin.teaching-tools.network-tests.start', $id))->assertOk();
     $params = ['courseId' => $this->course->id, 'networkTest' => $id];
     $url = route('student.network-tests.open', $params);
@@ -1257,6 +1353,7 @@ test('an individual reopening preserves the saved work and enforces its own star
     $test = NetworkTest::findOrFail($id);
     $work = TeachingCourseWork::factory()->for($this->course)->create();
     $test->update(['teaching_course_work_id' => $work->id]);
+    $test->forceFill(['dropbox_setup' => null])->save();
     $this->postJson(route('admin.teaching-tools.network-tests.start', $id))->assertOk();
     $this->getJson(route('admin.teaching-tools.network-tests.reopeningOptions', $id))->assertConflict();
     $this->course->teachingCourseStudents()->create(['user_id' => $this->outsider->id]);
@@ -1655,6 +1752,7 @@ test('a group reopening assigns personal access to existing and first-time parti
     $test->update(['teaching_course_work_id' => $work->id, 'work_student_ids' => [
         $this->student->id, $this->classmate->id, $this->outsider->id,
     ]]);
+    $test->forceFill(['dropbox_setup' => null])->save();
     $this->postJson(route('admin.teaching-tools.network-tests.start', $id))->assertOk();
 
     $params = ['courseId' => $this->course->id, 'networkTest' => $id];

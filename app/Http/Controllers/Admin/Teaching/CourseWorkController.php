@@ -92,6 +92,7 @@ class CourseWorkController extends Controller
         $result = DB::transaction(function () use ($course_work, $actor, $data, $distribution, $entries): array {
             $work = TeachingCourseWork::query()->with('teachingCourse')->lockForUpdate()->findOrFail($course_work->id);
             $this->authorizeTeachingCourseAccess($work->teachingCourse, $actor);
+            $work->networkTest?->assertPrepared();
             abort_unless(hash_equals($distribution->version($work), $data['expected_version']), 409, 'Die Arbeit wurde inzwischen geändert. Bitte den Stand neu laden.');
 
             $tests = $distribution->runMcManagementAction($work, (int) $actor->id, (int) $data['test_id'], $data['action'],
@@ -125,6 +126,7 @@ class CourseWorkController extends Controller
                 });
                 $work = TeachingCourseWork::query()->with('teachingCourse')->lockForUpdate()->findOrFail($course_work->id);
                 $this->authorizeTeachingCourseAccess($work->teachingCourse, $actor);
+                $work->networkTest?->assertPrepared();
                 if (($data['action'] ?? null) === 'end') {
                     if (! $work->studentReleaseEnded()) {
                         abort_unless(hash_equals($distribution->version($work), $data['expected_version']), 409, 'Die Arbeit wurde inzwischen geändert. Bitte neu öffnen.');
@@ -878,7 +880,9 @@ class CourseWorkController extends Controller
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         abort_unless($actor && $course_work->teachingCourse, 403);
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
-        abort_unless($course_work->automationEnabled() || $course_work->networkTest()->exists(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
+        $networkTest = $course_work->networkTest;
+        $networkTest?->assertWorkTestStarted();
+        abort_unless($course_work->automationEnabled() || $networkTest, 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
         abort_if((int) $request->server('CONTENT_LENGTH', 0) > 6 * 1024 * 1024, 422, 'Upload einschließlich Transportverpackung überschreitet 6 MiB.');
         $data = $request->validate([
             'package' => ['required_without:documents', 'file', 'extensions:json', 'max:256'],
@@ -1724,6 +1728,7 @@ class CourseWorkController extends Controller
     private function mergeWorkCompletionOverride(TeachingCourseWork $work, array $attributes, ?bool $override): array
     {
         if ($override !== null) {
+            $work->networkTest?->assertWorkTestStarted();
             $attributes['status'] ??= $work->status ?? [];
             $attributes['status']['completion_override'] = $override;
         } elseif (isset($attributes['status'], $work->status['completion_override'])) {

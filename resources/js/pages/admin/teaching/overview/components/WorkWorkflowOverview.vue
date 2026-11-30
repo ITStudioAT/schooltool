@@ -18,12 +18,12 @@
         <template v-if="work.network_test">
             <div class="work-workflow__phases">
                 <article v-for="phase in networkPhases" :key="phase.key" class="work-phase"
-                    :class="{ 'work-phase--complete': phase.complete, 'work-phase--current': phase.next,
+                    :class="{ 'work-phase--complete': phase.complete, 'work-phase--current': phase.next, 'work-phase--locked': phase.locked,
                         'work-phase--next': phase.next, 'work-phase--next-assessment': phase.next }">
                     <div class="work-phase__heading-row">
                         <h4 class="work-phase__heading work-phase__header">
-                            <span class="work-phase__icon" :class="{ 'work-phase__icon--closed': phase.closed, 'text-success': phase.complete }">
-                                <v-icon :icon="phase.closed ? 'mdi-lock' : phase.complete ? 'mdi-check-bold' : phaseIcons[phase.key]"
+                            <span class="work-phase__icon" :class="{ 'work-phase__icon--closed': phase.closed || phase.locked, 'text-success': phase.complete }">
+                                <v-icon :icon="phase.closed || phase.locked ? 'mdi-lock' : phase.complete ? 'mdi-check-bold' : phaseIcons[phase.key]"
                                     size="19" aria-hidden="true" />
                             </span>
                             <span class="work-phase__caption">
@@ -53,40 +53,44 @@
                         <div v-else-if="phase.key === 'provision'" class="work-phase__heading-action align-self-center">
                             <NetworkTestTimingSettings :key="work.network_test.id" :test="work.network_test"
                                 :work-id="work.id" :course-id="work.teaching_course_id"
-                                :disabled="!active || mutationDisabled" @updated="emit('test-updated', $event)" />
+                                :disabled="!active || mutationDisabled || phase.locked" @updated="emit('test-updated', $event)" />
                         </div>
                         <div v-else-if="phase.key === 'submission'" class="work-phase__heading-action align-self-center">
                             <NetworkTestReopening v-if="phase.closed" :key="work.network_test.id" :test-id="work.network_test.id"
                                 :date="date || work.date_for_all_groups" :disabled="!active || mutationDisabled" @updated="updateNetworkReopening" />
                             <v-btn type="button" icon width="40" height="40" variant="text"
-                                aria-label="Abgaben anzeigen" aria-haspopup="dialog" @click="networkReview = work.network_test">
+                                aria-label="Abgaben anzeigen" aria-haspopup="dialog" :disabled="phase.locked"
+                                @click="!phase.locked && (networkReview = work.network_test)">
                                 <v-icon icon="mdi-cog-outline" size="20" aria-hidden="true" />
                                 <v-tooltip activator="parent" location="top" open-on-focus text="Abgaben anzeigen" />
                             </v-btn>
                         </div>
                         <div v-else-if="phase.key === 'assessment'" class="work-phase__heading-action align-self-center">
                             <v-btn type="button" icon width="40" :height="phase.next ? 48 : 44" variant="text"
-                                aria-label="Praxis auswerten" aria-haspopup="dialog" @click="networkPracticalReview = work.network_test">
+                                aria-label="Praxis auswerten" aria-haspopup="dialog" :disabled="phase.locked"
+                                @click="!phase.locked && (networkPracticalReview = work.network_test)">
                                 <v-icon icon="mdi-cog-outline" size="20" aria-hidden="true" />
                                 <v-tooltip activator="parent" location="top" open-on-focus text="Praxis auswerten" />
                             </v-btn>
                         </div>
                     </div>
                     <WorkNetworkTest v-if="phase.key === 'provision'" :key="work.network_test.id" class="work-phase__body"
-                        :test="work.network_test" :now="now" :active="active" :disabled="mutationDisabled"
+                        :test="work.network_test" :now="now" :active="active" :disabled="mutationDisabled || phase.locked"
+                        :preparation-locked="phase.locked"
                         @updated="emit('test-updated', $event)" />
-                    <div v-else-if="phase.key === 'assessment' || (phase.key === 'preparation' && networkFolderInProgress)"
+                    <div v-else-if="(phase.key === 'assessment' && !phase.locked) || (phase.key === 'preparation' && work.network_test.dropbox_folder)"
                         class="work-phase__body">
                         <NetworkTestDropboxStatus v-if="phase.key === 'preparation'" :test="work.network_test"
-                            :disabled="!active || mutationDisabled" @updated="emit('test-updated', $event)" />
+                            :disabled="!active || mutationDisabled" show-steps @updated="emit('test-updated', $event)" />
                         <template v-else>
                             <div class="work-phase__actions work-phase__actions--network-assessment">
                                 <v-btn type="button" variant="tonal" size="small" :min-height="phase.next ? 48 : 44"
                                     prepend-icon="mdi-file-import-outline" class="work-phase__network-import text-none"
-                                    :disabled="!active || mutationDisabled || work.network_test.status !== 'ended'"
+                                    :disabled="!active || mutationDisabled || networkStatus !== 'ended'"
                                     @click="emit('import', work, Boolean(work.network_test.assessment_dropbox))">Beurteilungen importieren</v-btn>
                                 <NetworkTestTextPrompt :key="work.network_test.id" :test-id="work.network_test.id"
-                                    class="workflow-command workflow-command--tonal" :data-primary="phase.next" :recommended="phase.next" />
+                                    class="workflow-command workflow-command--tonal" :data-primary="phase.next" :recommended="phase.next"
+                                    :disabled="!active || mutationDisabled || networkStatus !== 'ended'" />
                             </div>
                             <div class="work-phase__item work-phase__item--assessment">
                                 <span v-if="networkImportedCount" class="text-body-2 text-success" role="status">
@@ -359,6 +363,7 @@ import { personalWorkAssessment } from '@/helpers/workSubmission'
 import NetworkTestSubmissions from '@/pages/admin/teachingTools/NetworkTestSubmissions.vue'
 import NetworkTestTextPrompt from '@/pages/admin/teachingTools/NetworkTestTextPrompt.vue'
 import NetworkTestDropboxStatus from '@/pages/admin/teachingTools/NetworkTestDropboxStatus.vue'
+import { networkPreparationBlocked as preparationBlocked, networkReviewLocked as reviewLocked } from '@/pages/admin/teachingTools/networkTestDisplay'
 import NetworkTestOverview from '@/pages/admin/teachingTools/NetworkTestOverview.vue'
 import NetworkTestTimingSettings from '@/pages/admin/teachingTools/NetworkTestTimingSettings.vue'
 import NetworkTestReopening from '@/pages/admin/teachingTools/NetworkTestReopening.vue'
@@ -730,7 +735,9 @@ const pointFormatter = new Intl.NumberFormat('de-AT')
 const networkTestPoints = computed(() => pointFormatter.format(
     Object.values(props.work.network_test.points ?? {}).reduce((total, value) => total + Number(value), 0),
 ))
-const networkFolderInProgress = computed(() => ['pending', 'failed'].includes(props.work.network_test?.dropbox_folder?.status))
+const networkStatus = computed(() => props.work.network_test?.status)
+const networkPreparationBlocked = computed(() => preparationBlocked(props.work.network_test))
+const networkReviewLocked = computed(() => reviewLocked(props.work.network_test))
 const networkImportedCount = computed(() => {
     const exercise = `network-test:${props.work.network_test?.id}:${props.work.id}:${props.work.teaching_course_id}`
     return (props.work.status?.assessment_json_imports ?? []).filter(receipt => receipt.exercise_id === exercise
@@ -738,7 +745,7 @@ const networkImportedCount = computed(() => {
 })
 const networkPhases = computed(() => {
     const test = props.work.network_test
-    const ended = test.status === 'ended'
+    const ended = networkStatus.value === 'ended'
     const markedComplete = props.work.status?.completion_override === true
     const duration = test.duration_minutes
     const provisionDetails = [
@@ -746,16 +753,21 @@ const networkPhases = computed(() => {
         duration > 0 ? `${duration} ${duration === 1 ? 'Minute' : 'Minuten'}` : null,
         test.start_mode === 'manual' ? 'Manueller Start' : null,
     ]
-    const provisioned = ['running', 'paused', 'ended'].includes(test.status)
+    const preparationLock = 'Bis zum Abschluss der Vorbereitung gesperrt'
+    const reviewLock = networkPreparationBlocked.value ? preparationLock : 'Bis zum Teststart gesperrt'
+    const provisioned = !networkReviewLocked.value
     return [
-        { key: 'preparation', complete: true },
+        { key: 'preparation', complete: !test.dropbox_folder || test.dropbox_folder.status === 'ready' },
         {
             key: 'provision',
-            status: provisionDetails.filter(Boolean).join(' · '),
+            status: networkPreparationBlocked.value ? preparationLock : provisionDetails.filter(Boolean).join(' · '),
             complete: provisioned,
+            locked: networkPreparationBlocked.value,
         },
-        { key: 'submission', status: ended ? 'Portalabgabe geschlossen' : 'Online-Abgabe in Schooltool', closed: ended },
-        { key: 'assessment', status: markedComplete ? 'Manuell erledigt' : null, complete: markedComplete, next: ended && !markedComplete },
+        { key: 'submission', status: networkReviewLocked.value ? reviewLock : ended ? 'Portalabgabe geschlossen' : 'Online-Abgabe in Schooltool',
+            closed: ended && !networkReviewLocked.value, locked: networkReviewLocked.value },
+        { key: 'assessment', status: networkReviewLocked.value ? reviewLock : markedComplete ? 'Manuell erledigt' : null,
+            complete: markedComplete && !networkReviewLocked.value, next: ended && !markedComplete && !networkReviewLocked.value, locked: networkReviewLocked.value },
     ]
 })
 
@@ -773,6 +785,13 @@ watch(() => props.work.network_test?.id, () => {
     networkReopeningFeedback.value = ''
     networkReview.value = null
     networkPracticalReview.value = null
+})
+
+watch(networkReviewLocked, (locked) => {
+    if (locked) {
+        networkReview.value = null
+        networkPracticalReview.value = null
+    }
 })
 
 function phaseLockReason(phase) {

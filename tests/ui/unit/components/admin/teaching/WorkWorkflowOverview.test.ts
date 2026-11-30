@@ -35,6 +35,64 @@ function render(currentWork = work, active = true, onSaved = (_work: typeof work
 
 afterEach(() => { clearWorkDropboxStates(); vi.unstubAllGlobals() })
 
+it('uses persisted network preparation steps and separately waits for the actual start before unlocking review', async () => {
+    const keys = ['target', 'folder', 'structure', 'documents', 'confirmation']
+    const folder = (status: string, states: string[], message: string | null = null) => ({
+        status, name: 'Fiktiver Prüfungsordner', message, steps: keys.map((key, index) => ({ key, state: states[index] })),
+    })
+    const test = { id: 81, work_id: 65, course_id: 2, title: 'Fiktiver Netzwerktest', start_mode: 'manual', status: 'waiting',
+        duration_minutes: 45, points: { build: 35, device: 0, additional: 0 }, preparation_blocked: true }
+    const waiting = { ...test, dropbox_folder: folder('pending', keys.map(() => 'waiting')) }
+    const running = { ...test, dropbox_folder: folder('pending', ['complete', 'complete', 'running', 'waiting', 'waiting']) }
+    const ready = { ...test, preparation_blocked: false, dropbox_folder: folder('ready', keys.map(() => 'complete')) }
+    const request = Promise.withResolvers<{ data: typeof running }>()
+    const get = vi.fn().mockReturnValue(request.promise)
+    const post = vi.fn()
+    vi.stubGlobal('axios', { get, post })
+    const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const { wrapper, action, phase } = render({ ...work, network_test: waiting })
+    const items = () => phase('Vorbereiten').findAll('[aria-label="Schritte der Vorbereitung"] li').map(item => item.attributes('data-state'))
+    try {
+        expect(items()).toEqual(['complete', ...keys.map(() => 'waiting')])
+        expect(phase('Vorbereiten').classes()).not.toContain('work-phase--complete')
+        for (const label of ['Bereitstellen', 'Abgeben', 'Bewerten']) {
+            expect(phase(label).classes()).toContain('work-phase--locked')
+        }
+        expect(action('Test starten')).toBeUndefined()
+        expect(phase('Bereitstellen').getComponent({ name: 'NetworkTestTimingSettings' }).props('disabled')).toBe(true)
+        expect(action('Abgaben anzeigen')?.attributes('disabled')).toBeDefined()
+        expect(action('Bewertungskontext kopieren')).toBeUndefined()
+        request.resolve({ data: running })
+        await flushPromises()
+        expect(wrapper.emitted('test-updated')?.at(-1)).toEqual([running])
+        await wrapper.setProps({ work: { ...work, network_test: running } })
+        expect(items()).toEqual(['complete', 'complete', 'complete', 'running', 'waiting', 'waiting'])
+
+        const failed = { ...test, dropbox_folder: folder('failed', ['complete', 'complete', 'failed', 'waiting', 'waiting'], 'Dropbox-Konflikt') }
+        await wrapper.setProps({ work: { ...work, network_test: failed } })
+        expect(phase('Vorbereiten').get('[role="alert"]').text()).toBe('Dropbox-Konflikt')
+        expect(phase('Bewerten').classes()).toContain('work-phase--locked')
+
+        for (const status of ['waiting', 'scheduled']) {
+            await wrapper.setProps({ work: { ...work, network_test: { ...ready, status } } })
+            expect(items()).toEqual(Array(6).fill('complete'))
+            expect(phase('Vorbereiten').classes()).toContain('work-phase--complete')
+            expect(phase('Bereitstellen').classes()).not.toContain('work-phase--locked')
+            expect(phase('Abgeben').text()).toContain('Bis zum Teststart gesperrt')
+            expect(action('Praxis auswerten')?.attributes('disabled')).toBeDefined()
+        }
+        await wrapper.setProps({ work: { ...work, network_test: { ...ready, status: 'running' } } })
+        expect(phase('Abgeben').classes()).not.toContain('work-phase--locked')
+        expect(action('Abgaben anzeigen')?.attributes('disabled')).toBeUndefined()
+        expect(action('Bewertungskontext kopieren')?.attributes('disabled')).toBeDefined()
+        expect(action('Beurteilungen importieren')?.attributes('disabled')).toBeDefined()
+        await wrapper.setProps({ work: { ...work, network_test: { ...ready, status: 'ended' } } })
+        expect(action('Bewertungskontext kopieren')?.attributes('disabled')).toBeUndefined()
+        expect(action('Beurteilungen importieren')?.attributes('disabled')).toBeUndefined()
+        expect(post).not.toHaveBeenCalled()
+    } finally { wrapper.unmount(); visibility.mockRestore() }
+})
+
 it.each([
     ['confirmed sheet from creation run', null, { date, state: 'completed', assignment_points: 35 }, '40 Punkte', ''],
     ['mixed and MC already included', { included: true, points: 35 }, null, '40 Punkte', ''],

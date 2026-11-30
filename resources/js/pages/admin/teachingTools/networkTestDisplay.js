@@ -70,6 +70,14 @@ export function networkTestStatusLabel(test, now) {
     return labels[networkTestStatusAt(test, now)]
 }
 
+export function networkPreparationBlocked(test) {
+    return test?.preparation_blocked ?? ['pending', 'failed'].includes(test?.dropbox_folder?.status)
+}
+
+export function networkReviewLocked(test) {
+    return !!test && (networkPreparationBlocked(test) || !['running', 'paused', 'ended'].includes(test.status))
+}
+
 export function networkRemainingTime(seconds) {
     const minutes = Math.floor(seconds / 60)
     return `${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`

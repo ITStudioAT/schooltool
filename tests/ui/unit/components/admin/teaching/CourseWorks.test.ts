@@ -674,7 +674,10 @@ describe('New work overview and assessment mode', () => {
             expect(stages[2].get('button[aria-label="Abgaben anzeigen"]').text()).not.toContain('Abgaben anzeigen')
             expect(workflow.text()).not.toContain('Leistungsfeststellung erstellen').not.toContain('Gesamtstatus prüfen')
             expect(wrapper.findAll('button').filter(button => button.text() === 'Test starten')).toHaveLength(1)
-            expect(stages[3].text()).toContain('Bewertungskontext kopieren').not.toContain('Netzwerk bauen').not.toContain('Textaufgaben')
+            expect(stages[2].text()).toContain('Bis zum Teststart gesperrt')
+            expect(stages[2].get('button[aria-label="Abgaben anzeigen"]').element.disabled).toBe(true)
+            expect(stages[3].text()).toContain('Bis zum Teststart gesperrt').not.toContain('Bewertungskontext kopieren')
+            expect(stages[3].get('button[aria-label="Praxis auswerten"]').element.disabled).toBe(true)
             expect(stages[3].get('h4').text()).not.toContain('Nächster Schritt')
             expect(stages[3].text()).not.toContain('Praxis auswerten').not.toContain('Beurteilungen erfassen')
         } finally { wrapper.unmount() }

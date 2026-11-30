@@ -84,6 +84,7 @@ class TeachingWorkAssignmentMail
 
     public function prepare(TeachingCourseWork $work, User $actor, string $slot, string $transport, ?string $previous): void
     {
+        $work->networkTest?->assertPrepared();
         $work->assertStudentReleaseOpen();
         $source = $this->messages->source($work, $actor, $slot === 'all' ? null : $slot, $transport);
         $files = $this->messages->documents($work, $actor, $source);
@@ -120,6 +121,7 @@ class TeachingWorkAssignmentMail
                 'prepared_at' => now()->toIso8601String(), 'withdrawn_at' => null, 'recipients' => $rows];
             DB::transaction(function () use ($work, $slot, $state, $previous): void {
                 $locked = TeachingCourseWork::query()->lockForUpdate()->findOrFail($work->id);
+                $locked->networkTest?->assertPrepared();
                 $locked->assertStudentReleaseOpen();
                 $status = $locked->status ?? [];
                 $prior = $status['assignment_mail']['batches'][$slot] ?? null;
@@ -183,6 +185,7 @@ class TeachingWorkAssignmentMail
             && (config('queue.connections.database.connection') ?: DB::getDefaultConnection()) === $work->getConnection()->getName(),
             503, 'Die Versandwarteschlange muss dieselbe Datenbank wie die Arbeit verwenden.');
         $this->change($work->id, $slot, $id, function (array &$batch, TeachingCourseWork $locked) use ($actor, $slot, $id, $includePreviouslySent, $releaseMcTestIds): void {
+            $locked->networkTest?->assertPrepared();
             $locked->assertStudentReleaseOpen();
             abort_if($batch['withdrawn_at'], 409, 'Der Versand ist gestoppt.');
             $tests = $this->pendingMcRelease($locked, $batch, $slot, $actor, lock: true);

@@ -42,6 +42,7 @@ class WorkSubmissionController extends Controller
         $work = DB::transaction(function () use ($course_work, $choice, $actor, $combined): TeachingCourseWork {
             $work = TeachingCourseWork::query()->with('teachingCourse')->lockForUpdate()->findOrFail($course_work->id);
             $this->authorizeTeachingCourseAccess($work->teachingCourse, $actor);
+            $work->networkTest?->assertPrepared();
             $work->assertStudentReleaseOpen();
             $status = $work->status ?? [];
             $current = $status['provision_method']['channel'] ?? null;
@@ -64,6 +65,7 @@ class WorkSubmissionController extends Controller
                 return $work;
             }
             if ($submissionChanged) {
+                $work->networkTest?->assertWorkTestStarted();
                 $this->assertSubmissionChangeAllowed($work, $currentSubmission);
             }
             if ($choice['channel'] === null) {
@@ -99,6 +101,7 @@ class WorkSubmissionController extends Controller
         $work = DB::transaction(function () use ($course_work, $data, $actor): TeachingCourseWork {
             $work = TeachingCourseWork::query()->with('teachingCourse')->lockForUpdate()->findOrFail($course_work->id);
             $this->authorizeTeachingCourseAccess($work->teachingCourse, $actor);
+            $work->networkTest?->assertWorkTestStarted();
             $work->assertStudentReleaseOpen();
             $current = TeachingWorkSubmissions::method($work);
             $method = $this->submissionChoice($data);
@@ -169,6 +172,7 @@ class WorkSubmissionController extends Controller
         [$work, $count] = DB::transaction(function () use ($actor, $course_work, $choice, $reopening): array {
             $work = TeachingCourseWork::query()->with('teachingCourse')->lockForUpdate()->findOrFail($course_work->id);
             $this->authorizeTeachingCourseAccess($work->teachingCourse, $actor);
+            $work->networkTest?->assertWorkTestStarted();
 
             return [$work, $reopening->reopen($work, $choice)];
         }, 3);
@@ -182,6 +186,7 @@ class WorkSubmissionController extends Controller
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         abort_unless($actor && $course_work->teachingCourse, 403);
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
+        $course_work->networkTest?->assertWorkTestStarted();
         $data = $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
 
         return response()->json(['data' => $copy->prepare($course_work, $actor, $data['date'] ?? null)])
@@ -197,6 +202,7 @@ class WorkSubmissionController extends Controller
         $result = DB::transaction(function () use ($actor, $course_work, $copy, $data): array {
             $work = TeachingCourseWork::query()->with('teachingCourse')->lockForUpdate()->findOrFail($course_work->id);
             $this->authorizeTeachingCourseAccess($work->teachingCourse, $actor);
+            $work->networkTest?->assertWorkTestStarted();
 
             $result = $copy->copy($work, $actor, $data['run_id'], (int) $data['item']);
             $entries = app(TeachingCourseWorkEntrySyncService::class);

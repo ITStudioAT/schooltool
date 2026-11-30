@@ -1,7 +1,7 @@
 <template>
     <div class="d-flex flex-column align-start">
         <v-btn type="button" variant="tonal" size="small" :min-height="recommended ? 48 : 44"
-            prepend-icon="mdi-content-copy" :loading="copying" :disabled="copying"
+            prepend-icon="mdi-content-copy" :loading="copying" :disabled="copying || disabled"
             @click="copyPrompt">Bewertungskontext kopieren</v-btn>
         <span class="text-body-2" role="status">{{ message }}</span>
         <NetworkTestPracticalAssessment v-if="practical" :key="practical.id" :result="practical.data"
@@ -15,7 +15,7 @@ import { courseTextPrompt } from '@/routes/admin/teaching-tools/network-tests'
 import { formatNetworkAssessmentPrompt, networkAssessmentFingerprint, networkPracticeMinor } from './networkAssessmentPrompt'
 import NetworkTestPracticalAssessment from './NetworkTestPracticalAssessment.vue'
 
-const props = defineProps({ testId: { type: [Number, String], required: true }, recommended: Boolean })
+const props = defineProps({ testId: { type: [Number, String], required: true }, recommended: Boolean, disabled: Boolean })
 const copying = ref(false)
 const message = ref('')
 const practical = shallowRef(null)
@@ -44,7 +44,7 @@ function writeFromClick(request, signal) {
 }
 
 async function copyPrompt() {
-    if (copying.value) return
+    if (copying.value || props.disabled) return
     controller = new AbortController()
     const { signal } = controller
     copying.value = true

@@ -1,5 +1,6 @@
 <template>
-    <div v-if="current.status !== 'ended' || current.start_mode === 'scheduled' || error" class="d-flex flex-column align-start ga-2">
+    <div v-if="!preparationLocked && (current.status !== 'ended' || current.start_mode === 'scheduled' || error)"
+        class="d-flex flex-column align-start ga-2">
         <p v-if="current.start_mode === 'scheduled'" class="text-body-2">
             Geplanter Start<template v-if="current.starts_at"> · {{ formatViennaDateTime(current.starts_at) }}</template>
         </p>
@@ -22,7 +23,8 @@ import NetworkTestControls from '@/pages/admin/teachingTools/NetworkTestControls
 import { networkRemainingTime, networkTestStatusAt, networkTestStatusLabel } from '@/pages/admin/teachingTools/networkTestDisplay'
 
 const props = defineProps({
-    test: { type: Object, required: true }, disabled: Boolean, now: Number, active: { type: Boolean, default: true },
+    test: { type: Object, required: true }, disabled: Boolean, preparationLocked: Boolean, now: Number,
+    active: { type: Boolean, default: true },
 })
 const emit = defineEmits(['updated'])
 const result = ref(null)
@@ -43,7 +45,11 @@ watch(() => props.test, () => {
     result.value = null
 }, { flush: 'sync' })
 
-onMounted(() => { refreshTimer = window.setInterval(refresh, 5000) })
+onMounted(() => {
+    if (props.test.dropbox_folder?.status === 'pending') refresh()
+    refreshTimer = window.setInterval(refresh, 5000)
+})
+watch(() => props.active, (active, previous) => { if (active && previous === false) refresh() })
 onUnmounted(() => {
     generation++
     window.clearInterval(refreshTimer)
@@ -63,9 +69,12 @@ async function refresh() {
     refreshPending = true
     try {
         const { data } = await window.axios.get(state.url(props.test.id))
+        if (String(data?.id) !== String(known.id)
+            || (known.work_id != null && String(data.work_id) !== String(known.work_id))) return
         if (!controlling.value && version === generation && (data.status !== known.status
             || data.clock_version !== known.clock_version
-            || data.dropbox_folder?.status !== known.dropbox_folder?.status)) updateTest(data)
+            || data.preparation_blocked !== known.preparation_blocked
+            || JSON.stringify(data.dropbox_folder) !== JSON.stringify(known.dropbox_folder))) updateTest(data)
     } catch {
         // A temporary connection failure is retried on the next refresh.
     } finally {

@@ -23,11 +23,11 @@
                         <div v-if="details.duration_minutes != null"><dt>Dauer</dt><dd>{{ details.duration_minutes }} Minuten</dd></div>
                         <div v-if="details.ends_at"><dt>Testende</dt><dd>{{ formatViennaDateTime(details.ends_at) }}</dd></div>
                     </dl>
-                    <v-btn v-if="details.can_manage_connection && work" type="button" variant="tonal" min-height="44"
+                    <v-btn v-if="canManageConnection" type="button" variant="tonal" min-height="44"
                         prepend-icon="mdi-folder-cog-outline" class="text-none mb-4" @click="folderBrowser?.open()">
                         Dropbox-Verbindung verwalten
                     </v-btn>
-                    <WorkFolderBrowser v-if="details.can_manage_connection && work" ref="folderBrowser" :work="work" :date="date" module />
+                    <WorkFolderBrowser v-if="canManageConnection" ref="folderBrowser" :work="work" :date="date" module />
                     <h4 class="text-subtitle-1 font-weight-bold">Unterlagen</h4>
                     <v-list density="compact" class="mb-3" aria-label="Unterlagen des Netzwerktests">
                         <v-list-item v-for="item in details.documents" :key="item.id" :title="item.label" :subtitle="item.format"
@@ -80,6 +80,8 @@ const open = ref(false)
 const folderBrowser = ref(null)
 const details = ref(null)
 const error = ref('')
+const canManageConnection = computed(() => props.work && details.value?.can_manage_connection
+    && props.test.dropbox_folder?.status !== 'pending' && details.value.dropbox_folder?.status !== 'pending')
 const evaluationPdfs = computed(() => [...new Map((props.work?.status?.evaluation_pdfs ?? [])
     .filter(item => item.origin === 'evaluation_import' && item.sha256).map(item => [item.student_id, item])).values()]
     .sort((first, second) => Number(first.student_id != null) - Number(second.student_id != null)))

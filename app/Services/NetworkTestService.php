@@ -73,6 +73,7 @@ class NetworkTestService
             $locked = NetworkTest::query()->lockForUpdate()->findOrFail($test->id);
             $now = now()->timestamp;
             abort_if($locked->teaching_course_work_id === null, 404);
+            $locked->assertPrepared();
             abort_unless(in_array($locked->statusAt($now), ['waiting', 'scheduled'], true), 409,
                 'Der Test hat bereits begonnen. Start und Dauer können nicht mehr geändert werden.');
 
@@ -93,6 +94,7 @@ class NetworkTestService
 
     public function reopeningOptions(NetworkTest $test): array
     {
+        $test->assertWorkTestStarted();
         $now = now()->timestamp;
         abort_unless($test->statusAt($now) === 'ended', 409, 'Der gemeinsame Test muss beendet sein.');
         $candidates = $this->reopeningCandidates($test, $now);
@@ -123,6 +125,7 @@ class NetworkTestService
 
         return DB::transaction(function () use ($test, $data, $start): array {
             $locked = NetworkTest::query()->lockForUpdate()->findOrFail($test->id);
+            $locked->assertWorkTestStarted();
             $now = now()->timestamp;
             abort_unless($locked->statusAt($now) === 'ended', 409, 'Der gemeinsame Test muss beendet sein.');
             $candidates = $this->reopeningCandidates($locked, $now);
@@ -275,6 +278,7 @@ class NetworkTestService
     {
         return DB::transaction(function () use ($test, $attemptId, $change): array {
             $locked = NetworkTest::query()->lockForUpdate()->findOrFail($test->id);
+            $locked->assertWorkTestStarted();
             $attempt = $locked->attempts()->lockForUpdate()->findOrFail($attemptId);
             abort_unless($this->participants($locked, $locked->teachingCourse)->has($attempt->student_id), 404);
             $now = now()->timestamp;
@@ -350,6 +354,8 @@ class NetworkTestService
         $test->update(['teaching_course_work_id' => $work->id, 'work_student_ids' => $students]);
         if ($selection['kind'] === 'network_existing') {
             app(NetworkTestDropboxFolders::class)->prepareLinkedTest($test);
+        } else {
+            $test->forceFill(['dropbox_setup' => array_replace($test->dropbox_setup, ['required_for_work' => true])])->save();
         }
     }
 
@@ -402,6 +408,7 @@ class NetworkTestService
     {
         return DB::transaction(function () use ($test): NetworkTest {
             $locked = NetworkTest::query()->lockForUpdate()->findOrFail($test->id);
+            $locked->assertPrepared();
             abort_unless($locked->start_mode === 'manual', 409, 'Dieser Test startet zum geplanten Termin.');
             abort_if($locked->statusAt(now()->timestamp) === 'ended', 409, 'Dieser Test ist bereits beendet.');
             if ($locked->starts_at === null) {
@@ -417,6 +424,7 @@ class NetworkTestService
     {
         return DB::transaction(function () use ($test, $pause, $version): NetworkTest {
             $locked = NetworkTest::query()->lockForUpdate()->findOrFail($test->id);
+            $locked->assertPrepared();
             $now = now()->timestamp;
             $status = $locked->statusAt($now);
             abort_unless(in_array($status, ['running', 'paused'], true), 409, 'Dieser Test ist nicht mehr offen.');
@@ -440,6 +448,7 @@ class NetworkTestService
     {
         return DB::transaction(function () use ($test): NetworkTest {
             $locked = NetworkTest::query()->lockForUpdate()->findOrFail($test->id);
+            $locked->assertPrepared();
             if ($locked->stopped_at !== null) {
                 return $locked;
             }
@@ -457,6 +466,7 @@ class NetworkTestService
     {
         return DB::transaction(function () use ($test, $student): array {
             $locked = NetworkTest::query()->lockForUpdate()->findOrFail($test->id);
+            $locked->assertPrepared();
             $now = now()->timestamp;
             abort_if($locked->work_student_ids !== null && ! in_array((int) $student->id, $locked->work_student_ids, true), 403);
             $attempt = $locked->attempts()->where('student_id', $student->id)->lockForUpdate()->first();
@@ -498,6 +508,7 @@ class NetworkTestService
     {
         return DB::transaction(function () use ($test, $student, $draft, $submit): array {
             $locked = NetworkTest::query()->lockForUpdate()->findOrFail($test->id);
+            $locked->assertPrepared();
             $attempt = $locked->attempts()->where('student_id', $student->id)->lockForUpdate()->firstOrFail();
             $now = now()->timestamp;
             $status = $attempt->reopeningStatusAt($now) ?? $locked->statusAt($now);
@@ -577,6 +588,7 @@ class NetworkTestService
         $folder = NetworkTestDropboxFolders::summary($test);
 
         return $this->summary($test, $timestamp) + ($folder === null ? [] : ['dropbox_folder' => $folder])
+            + ['preparation_blocked' => $test->preparationBlocked($timestamp)]
             + (NetworkTestDropboxFolders::hasAssessmentBinding($test) ? ['assessment_dropbox' => true] : []);
     }
 
@@ -595,7 +607,10 @@ class NetworkTestService
 
         $summary = $this->summary($test, $now->timestamp);
         $window = $attempt === null ? $access?->window() : $attempt->reopeningWindow();
-        if ($window !== null) {
+        if ($test->preparationBlocked($now->timestamp)) {
+            $summary = array_replace($summary, ['status' => 'waiting', 'starts_at' => null, 'ends_at' => null,
+                'paused_at' => null, 'stopped_at' => null, 'remaining_seconds' => null]);
+        } elseif ($window !== null) {
             $status = $attempt?->reopeningStatusAt($now->timestamp) ?? $access->statusAt($now->timestamp);
             $summary = array_replace($summary, $window, [
                 'status' => $status, 'reopened' => true, 'paused_at' => null, 'stopped_at' => null,

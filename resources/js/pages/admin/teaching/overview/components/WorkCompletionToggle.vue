@@ -13,7 +13,7 @@
                 :title="iconOnly ? label : undefined"
                 :color="iconOnly ? (completed ? 'success' : 'error') : (completed || quiet ? undefined : 'primary')"
                 :variant="iconOnly || completed || quiet ? 'text' : 'tonal'" size="small" class="work-completion-action text-none"
-                :disabled="disabled || Boolean(works.completionSavingId)"
+                :disabled="disabled || phaseLocked || Boolean(works.completionSavingId)"
                 :loading="works.completionSavingId === work.id" @click.stop="toggle" />
         </div>
         <span v-if="error" role="alert" class="text-caption text-error">{{ error }}</span>
@@ -28,6 +28,7 @@ import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { manualWorkStatusLabel, workCompletedLabel, workWorkflowProgress } from '@/helpers/workProgress'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
+import { networkReviewLocked } from '@/pages/admin/teachingTools/networkTestDisplay'
 
 const props = defineProps({ work: { type: Object, required: true }, date: String, now: Number, iconOnly: Boolean, disabled: Boolean, quiet: Boolean })
 const courses = useCourseStore()
@@ -38,9 +39,10 @@ const completed = computed(() => workWorkflowProgress(props.work, props.date, pr
 const modeIcon = computed(() => workAutomationEnabled(props.work) ? 'mdi-brain' : 'mdi-account-check-outline')
 const completedLabel = computed(() => workAutomationEnabled(props.work) ? workCompletedLabel : manualWorkStatusLabel(props.work))
 const label = computed(() => completed.value ? 'Als offen markieren' : 'Als erledigt markieren')
+const phaseLocked = computed(() => networkReviewLocked(props.work.network_test))
 
 async function toggle() {
-    if (props.disabled || works.completionSavingId) return
+    if (props.disabled || phaseLocked.value || works.completionSavingId) return
     error.value = ''
     try {
         await works.setCompletion(props.work, !completed.value)

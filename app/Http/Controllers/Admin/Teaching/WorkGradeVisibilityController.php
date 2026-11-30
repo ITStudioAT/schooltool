@@ -24,6 +24,7 @@ class WorkGradeVisibilityController extends Controller
 
         $work = DB::transaction(function () use ($course_work, $actor, $data): TeachingCourseWork {
             $work = TeachingCourseWork::query()->lockForUpdate()->findOrFail($course_work->id);
+            $work->networkTest?->assertWorkTestStarted();
             $visible = (bool) $data['visible'];
             if ($visible === $work->gradesVisibleToStudents()) {
                 return $work;
@@ -67,6 +68,7 @@ class WorkGradeVisibilityController extends Controller
 
         $work = DB::transaction(function () use ($course_work, $actor, $data): TeachingCourseWork {
             $work = TeachingCourseWork::query()->lockForUpdate()->findOrFail($course_work->id);
+            $work->networkTest?->assertWorkTestStarted();
             $status = $work->status ?? [];
             $visibility = $status['grade_visibility'] ?? ['visible' => true];
             abort_unless($work->gradesVisibleToStudents() && ($visibility['changed_at'] ?? null) === $data['expected_changed_at'],

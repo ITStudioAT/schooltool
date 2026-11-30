@@ -1,14 +1,14 @@
 <template>
     <div class="d-flex flex-wrap ga-2">
         <v-btn v-if="test.status === 'waiting'" type="button" height="44" color="primary" variant="tonal"
-            class="text-none" :disabled="disabled || Boolean(saving)" @click="confirmation = 'start'">Test starten</v-btn>
+            class="text-none" :disabled="controlsDisabled || Boolean(saving)" @click="confirmation = 'start'">Test starten</v-btn>
         <template v-if="active">
             <v-btn v-if="test.status === 'running'" type="button" height="44" variant="tonal" class="text-none"
-                :disabled="disabled || Boolean(saving)" :loading="saving === 'pause'" @click="change('pause')">Test pausieren</v-btn>
+                :disabled="controlsDisabled || Boolean(saving)" :loading="saving === 'pause'" @click="change('pause')">Test pausieren</v-btn>
             <v-btn v-else type="button" height="44" color="primary" variant="tonal" class="text-none"
-                :disabled="disabled || Boolean(saving)" :loading="saving === 'resume'" @click="change('resume')">Test fortsetzen</v-btn>
+                :disabled="controlsDisabled || Boolean(saving)" :loading="saving === 'resume'" @click="change('resume')">Test fortsetzen</v-btn>
             <v-btn type="button" height="44" color="error" variant="text" class="text-none"
-                :disabled="disabled || Boolean(saving)" @click="confirmation = 'stop'">Test beenden</v-btn>
+                :disabled="controlsDisabled || Boolean(saving)" @click="confirmation = 'stop'">Test beenden</v-btn>
         </template>
         <v-dialog :model-value="Boolean(confirmation)" max-width="460" :persistent="Boolean(saving)"
             :aria-labelledby="titleId" @update:model-value="!$event && (confirmation = null)">
@@ -24,7 +24,7 @@
                     <v-btn type="button" height="44" class="text-none" :disabled="Boolean(saving)"
                         @click="confirmation = null">Abbrechen</v-btn>
                     <v-btn type="button" height="44" variant="flat" :color="stopping ? 'error' : 'primary'" class="text-none"
-                        :loading="Boolean(saving)" @click="change(confirmation)">{{ stopping ? 'Endgültig beenden' : 'Jetzt starten' }}</v-btn>
+                    :disabled="controlsDisabled" :loading="Boolean(saving)" @click="change(confirmation)">{{ stopping ? 'Endgültig beenden' : 'Jetzt starten' }}</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -42,12 +42,13 @@ const confirmation = ref(null)
 const saving = ref(null)
 const stopping = computed(() => confirmation.value === 'stop')
 const active = computed(() => ['running', 'paused'].includes(props.test.status))
+const controlsDisabled = computed(() => props.disabled || props.test.preparation_blocked === true)
 
 watch(() => Boolean(confirmation.value || saving.value), busy => emit('busy', busy), { flush: 'sync' })
 onUnmounted(() => { if (confirmation.value || saving.value) emit('busy', false) })
 
 async function change(action) {
-    if (saving.value || props.disabled) return
+    if (saving.value || controlsDisabled.value) return
     saving.value = action
     emit('error', '')
     const id = props.test.id

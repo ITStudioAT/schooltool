@@ -2,7 +2,7 @@
     <v-dialog v-model="open" max-width="640" scrollable :persistent="saving" :aria-labelledby="titleId">
         <template #activator="{ props: activator }">
             <v-btn v-bind="activator" icon width="40" height="40" variant="text"
-                aria-label="Bereitstellung einstellen" aria-haspopup="dialog">
+                aria-label="Bereitstellung einstellen" aria-haspopup="dialog" :disabled="disabled">
                 <v-icon icon="mdi-cog-outline" size="20" aria-hidden="true" />
                 <v-tooltip activator="parent" location="top" open-on-focus text="Bereitstellung einstellen" />
             </v-btn>

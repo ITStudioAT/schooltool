@@ -236,6 +236,7 @@ class NetworkTestController extends Controller
     public function participants(NetworkTest $networkTest, NetworkTestService $tests): JsonResponse
     {
         $this->authorizeTest($networkTest);
+        $networkTest->assertWorkTestStarted();
         $students = $this->orderedParticipants($networkTest, $tests);
         $attempts = $networkTest->attempts()->whereIn('student_id', $students->keys())
             ->get(['id', 'student_id', 'completed_at', 'completion_reason', 'reopening', 'reopened_starts_at', 'reopened_ends_at'])->keyBy('student_id');
@@ -271,6 +272,7 @@ class NetworkTestController extends Controller
     public function attempts(NetworkTest $networkTest): JsonResponse
     {
         $this->authorizeTest($networkTest);
+        $networkTest->assertWorkTestStarted();
         $now = now()->timestamp;
         $attempts = $this->viewableAttempts($networkTest)->with('student:id,first_name,last_name')->orderBy('id')->get()
             ->map(fn (NetworkTestAttempt $attempt): array => $attempt->reviewCompletion($networkTest, $now) + [
@@ -284,6 +286,7 @@ class NetworkTestController extends Controller
     public function attempt(NetworkTest $networkTest, int $attempt, NetworkTestService $tests): JsonResponse
     {
         $this->authorizeTest($networkTest);
+        $networkTest->assertWorkTestStarted();
         $record = $this->viewableAttempts($networkTest)->findOrFail($attempt);
 
         $now = now()->timestamp;
@@ -300,6 +303,7 @@ class NetworkTestController extends Controller
     public function practicalAttempt(NetworkTest $networkTest, int $attempt): JsonResponse
     {
         $this->authorizeTest($networkTest);
+        $networkTest->assertWorkTestStarted();
         $record = $this->viewableAttempts($networkTest)->findOrFail($attempt, [
             'room_plan_state', 'room_layout', 'completed_at', 'completion_reason', 'reopening', 'reopened_starts_at', 'reopened_ends_at',
         ]);
@@ -316,6 +320,7 @@ class NetworkTestController extends Controller
     public function courseTextPrompt(Request $request, NetworkTest $networkTest, NetworkTestService $tests, NetworkTextReviewPrompt $prompt, NetworkTestAssessmentResults $results): JsonResponse
     {
         $owner = $this->authorizeTest($networkTest);
+        $networkTest->assertWorkTestStarted();
         if ($request->boolean('assessment')) {
             return response()->json($results->export($networkTest, $owner))->header('Cache-Control', 'private, no-store');
         }
@@ -349,6 +354,7 @@ class NetworkTestController extends Controller
     public function textPrompt(NetworkTest $networkTest, int $attempt, NetworkTextReviewPrompt $prompt): JsonResponse
     {
         $owner = $this->authorizeTest($networkTest);
+        $networkTest->assertWorkTestStarted();
         $record = $this->viewableAttempts($networkTest)->findOrFail($attempt, ['questions', 'answers']);
 
         return response()->json($prompt->forAttempt($networkTest, $record, $owner))->header('Cache-Control', 'private, no-store');

@@ -737,6 +737,7 @@ class WorkDropboxController extends Controller
     {
         $actor = $this->actor($course_work);
         $networkTest = $course_work->networkTest;
+        $networkTest?->assertWorkTestStarted();
         abort_unless($course_work->automationEnabled() || $networkTest, 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
         $data = $request->validate(['apply' => ['sometimes', 'boolean'], 'hash' => ['required_if:apply,1', 'nullable', 'string', 'size:64'],
             'results_only' => ['sometimes', 'boolean'], 'simulation' => ['sometimes', 'boolean'], 'date' => ['nullable', 'date_format:Y-m-d']]);

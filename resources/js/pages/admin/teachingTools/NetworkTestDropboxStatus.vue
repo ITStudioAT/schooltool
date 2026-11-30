@@ -1,9 +1,19 @@
 <template>
     <div v-if="folder" class="text-body-2">
-        <p v-if="folder.status === 'pending'" role="status">Der Testordner wird in Dropbox angelegt …</p>
-        <p v-else-if="folder.status === 'ready' && showName">Dropbox-Testordner · {{ folder.name }}</p>
-        <div v-else-if="folder.status === 'failed'" class="d-flex align-start flex-wrap ga-2">
-            <p class="text-medium-emphasis">{{ folder.message || 'Der Dropbox-Testordner konnte nicht angelegt werden.' }}</p>
+        <p v-if="folder.status === 'pending' && !showSteps" role="status">Der Testordner wird in Dropbox angelegt …</p>
+        <p v-if="folder.status === 'ready' && showName">Dropbox-Testordner · {{ folder.name }}</p>
+        <ol v-if="showSteps" class="network-setup-steps" aria-label="Schritte der Vorbereitung" aria-live="polite">
+            <li v-for="step in steps" :key="step.key" :data-state="step.state"
+                :aria-current="['running', 'failed'].includes(step.state) ? 'step' : undefined">
+                <v-icon :icon="stepIcons[step.state]" :color="stepColors[step.state]" size="19" aria-hidden="true" />
+                <span>{{ stepLabels[step.key] }}</span>
+                <span class="network-setup-steps__state" :class="stepColors[step.state] && 'text-' + stepColors[step.state]">
+                    {{ stateLabels[step.state] }}
+                </span>
+            </li>
+        </ol>
+        <div v-if="folder.status === 'failed'" class="d-flex align-start flex-wrap ga-2">
+            <p class="text-error" role="alert">{{ folder.message || 'Der Dropbox-Testordner konnte nicht angelegt werden.' }}</p>
             <v-dialog v-model="open" max-width="620" :persistent="saving" :aria-labelledby="titleId">
                 <template #activator="{ props: activator }">
                     <v-btn v-bind="activator" variant="outlined" size="small" min-height="44" class="text-none"
@@ -35,10 +45,19 @@
 import { computed, ref, useId, watch } from 'vue'
 import { dropboxRoots, retryDropboxFolder } from '@/routes/admin/teaching-tools/network-tests'
 
-const props = defineProps({ test: { type: Object, required: true }, disabled: Boolean, showName: Boolean })
+const props = defineProps({ test: { type: Object, required: true }, disabled: Boolean, showName: Boolean, showSteps: Boolean })
 const emit = defineEmits(['updated'])
 const titleId = useId()
 const folder = computed(() => props.test.dropbox_folder)
+const stepLabels = {
+    saved: 'Arbeit und Netzwerktest gespeichert', target: 'Dropbox-Ziel prüfen', folder: 'Prüfungsordner zuordnen oder anlegen',
+    structure: 'Kandidaten- und Beurteilungsordner vorbereiten', documents: 'Beurteilungsgrundlage als PDF prüfen und ablegen',
+    confirmation: 'Endgültigen Prüfungsordner bestätigen',
+}
+const stateLabels = { complete: 'Erledigt', waiting: 'Wartet', running: 'Läuft', failed: 'Fehler' }
+const stepIcons = { complete: 'mdi-check-bold', waiting: 'mdi-clock-outline', running: 'mdi-progress-clock', failed: 'mdi-alert-circle-outline' }
+const stepColors = { complete: 'success', running: 'primary', failed: 'error' }
+const steps = computed(() => [{ key: 'saved', state: 'complete' }, ...(folder.value?.steps ?? [])])
 const open = ref(false)
 const loading = ref(false)
 const saving = ref(false)
@@ -86,3 +105,9 @@ async function retry() {
     }
 }
 </script>
+
+<style scoped>
+.network-setup-steps { display: grid; gap: .375rem; padding-inline-start: 0; margin-block: .375rem; list-style: none; }
+.network-setup-steps li { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; align-items: start; gap: .5rem; }
+.network-setup-steps__state { font-size: .8rem; font-weight: 600; }
+</style>
