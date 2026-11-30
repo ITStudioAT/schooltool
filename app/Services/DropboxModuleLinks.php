@@ -2046,7 +2046,7 @@ class DropboxModuleLinks
     /** @return array<string, mixed> */
     public function resolve(DropboxConnection $connection, TeachingCourseWork $work, string $contents): array
     {
-        $current = $this->current($work);
+        $current = $work->exists ? $this->current($work) : null;
         abort_if($current && ($current->dropbox_connection_id !== $connection->id || $current->account_id !== $connection->account_id),
             409, 'Für diese Arbeit besteht bereits eine Verknüpfung mit einem anderen Dropbox-Konto.');
         $located = $this->locate($connection, $contents);
@@ -2056,6 +2056,7 @@ class DropboxModuleLinks
         $candidate = $located['candidate'];
         $proof = Crypt::encryptString(json_encode(['user_id' => $connection->user_id, 'connection_id' => $connection->id,
             'account_id' => $connection->account_id, 'work_id' => $work->id, 'candidate' => $candidate,
+            'creation_course' => $work->exists ? null : (int) $work->teaching_course_id,
             'expected' => $this->fingerprint($current), 'expires' => now()->addMinutes(10)->timestamp], JSON_THROW_ON_ERROR));
 
         return ['module_id' => $candidate['module_id'], 'candidate' => $candidate, 'proof' => $proof,
@@ -2065,7 +2066,7 @@ class DropboxModuleLinks
     }
 
     /** @return array<string, mixed> */
-    public function store(DropboxConnection $connection, TeachingCourseWork $work, string $contents, string $proof): array
+    public function store(DropboxConnection $connection, TeachingCourseWork $work, string $contents, string $proof, bool $creating = false): array
     {
         abort_unless($this->installed(), 409, 'Die Datenbankmigration für Modulverknüpfungen wurde noch nicht ausgeführt.');
         $local = $this->handshake->parse($contents);
@@ -2075,7 +2076,10 @@ class DropboxModuleLinks
             abort(409, 'Die Bestätigung ist ungültig. Bitte die Datei erneut auswählen.');
         }
         abort_unless(($pending['user_id'] ?? null) === $connection->user_id && ($pending['connection_id'] ?? null) === $connection->id
-            && ($pending['account_id'] ?? null) === $connection->account_id && ($pending['work_id'] ?? null) === $work->id
+            && ($pending['account_id'] ?? null) === $connection->account_id
+            && ($creating
+                ? ($pending['work_id'] ?? null) === null && ($pending['creation_course'] ?? null) === (int) $work->teaching_course_id
+                : ($pending['work_id'] ?? null) === $work->id)
             && ($pending['expires'] ?? 0) >= now()->timestamp && strcasecmp($pending['candidate']['module_id'] ?? '', $local['module_id']) === 0
             && ($pending['candidate']['schema_version'] ?? null) === $local['schema_version']
             && ($local['schema_version'] !== 2 || ($pending['candidate']['folder_id'] ?? null) === $local['dropbox_folder_id']),
@@ -2083,6 +2087,8 @@ class DropboxModuleLinks
         $candidate = $pending['candidate'];
         $file = $this->handshakeMetadata($connection, $candidate['handshake_file_id']);
         $folder = $this->dropbox->metadata($connection, $candidate['folder_id']);
+        abort_if($creating && (! empty($folder['sharing_info']) || ($folder['has_explicit_shared_members'] ?? false)),
+            409, 'Bitte ein privates Dropbox-Lernmodul auswählen.');
         // The proof already authenticates the parsed contents of this immutable Dropbox revision.
         abort_unless($file['rev'] === $candidate['handshake_revision']
             && $file['path_lower'] === $folder['path_lower'].'/handshake.json'

@@ -348,6 +348,9 @@ class NetworkTestService
         abort_unless($test && in_array($test->statusAt(now()->timestamp), ['waiting', 'scheduled'], true), 422,
             'Der Netzwerktest ist bereits angelaufen, gebunden oder gehört zu einem anderen Kurs.');
         $test->update(['teaching_course_work_id' => $work->id, 'work_student_ids' => $students]);
+        if ($selection['kind'] === 'network_existing') {
+            app(NetworkTestDropboxFolders::class)->prepareLinkedTest($test);
+        }
     }
 
     public function courseOwner(TeachingCourse $course): ?User

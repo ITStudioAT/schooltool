@@ -195,7 +195,7 @@
                     </div>
                 </div>
                 <div v-if="creatingWork || handshakeAwaitingLink" class="mt-3 px-4">
-                    <WorkCreationProgress v-if="!handshakeAwaitingLink" :with-dropbox="Boolean(handshakeDraft)" />
+                    <WorkCreationProgress v-if="!handshakeAwaitingLink" />
                     <WorkCreationProgress v-else-if="!handshakeInlineStarted" :step="1" status="waiting" with-dropbox />
                     <v-btn v-if="handshakeAwaitingLink && work_form.id && !handshakeInlineStarted" class="mt-2"
                         :disabled="is_saving" variant="tonal" @click="resumeHandshakeLink()">Lernmodul prüfen</v-btn>
@@ -203,7 +203,12 @@
                         @linked="handshakeLinked" @link-saved="handshakeLinkSaved" @defer="deferHandshakeLink" @closed="handshakeInlineStarted = false" />
                 </div>
                 <v-card-text class="pt-2">
-                    <v-card variant="outlined" class="pa-3 mb-4">
+                    <WorkCreationModule v-if="!work_form.id && selected_course?.id" v-model="handshakeDraft"
+                        :course-id="selected_course.id" :disabled="is_saving || Boolean(handshakePendingCreation)" />
+                    <v-alert v-if="handshakeNotice && !handshakeAwaitingLink" type="warning" variant="tonal" class="mb-3">{{ handshakeNotice }}</v-alert>
+                    <v-btn v-if="handshakeNotice && !work_form.id" variant="text" @click="recoverHandshakeCreation">Frühere Anlage prüfen</v-btn>
+                    <v-btn v-if="!work_form.id && handshakeDraft === null" variant="text" min-height="44" @click="abortEdit">Abbrechen</v-btn>
+                    <v-card v-show="work_form.id || handshakeDraft !== null" variant="outlined" class="pa-3 mb-4">
                         <div :style="isEditingExistingDetails ? 'pointer-events:none; opacity:0.45' : ''">
                             <div class="d-flex align-center ga-2 mb-1 flex-wrap">
                                 <div class="d-flex flex-wrap ga-1">
@@ -283,7 +288,8 @@
                         </div>
                         <template v-if="action === 'new_course_work' || details_editable">
                             <v-text-field v-if="!work_form.id" v-model="work_form.title" label="Titel" />
-                            <WorkTestSelection v-if="!work_form.id && selected_course?.id" v-model="work_form.test_selection"
+                            <WorkTestSelection v-if="!work_form.id && selected_course?.id && (handshakeDraft || work_form.test_selection)"
+                                v-show="handshakeDraft" v-model="work_form.test_selection"
                                 :course-id="selected_course.id" :work-title="work_form.title"
                                 :disabled="is_saving || Boolean(handshakePendingCreation)" />
                             <template v-if="!savedWorkForTitle?.network_test">
@@ -297,8 +303,6 @@
                                     {{ work_form.automation_enabled ? 'Beurteilungen importieren; Ordner, Abgaben und Versand verfolgen.' : 'Beurteilungen direkt in Schooltool eintragen.' }}
                                 </div>
                             </template>
-                            <WorkHandshakeDraft v-if="!work_form.id && (work_form.automation_enabled || handshakeDraft || handshakeState.error)" v-model="handshakeDraft"
-                                :disabled="is_saving || Boolean(handshakePendingCreation)" @state="handshakeState = $event" />
                             <v-date-input v-model="work_form.date_for_all_groups" label="Datum (für alle Gruppen)" />
                             <div class="d-flex flex-wrap ga-1 mt-1" v-if="nextDates.length">
                                 <v-chip v-for="date in nextDates" :key="date.id" size="x-small" variant="outlined" class="cursor-pointer" @click="selectDate(date.date)">
@@ -327,11 +331,10 @@
                             :date="work_form.finish_until_date" :time="work_form.finish_until_time"
                             :color="workDeadlineColor(work_form, deadlineNow)" :disabled="assessmentLocked || is_saving"
                             :pending="finalDeadlinePending" @change="applyFinalDeadline" />
-                        <v-alert v-if="handshakeNotice && !handshakeAwaitingLink" type="warning" variant="tonal" class="mb-3">{{ handshakeNotice }}</v-alert>
-                        <v-btn v-if="handshakeNotice && !work_form.id" variant="text" @click="recoverHandshakeCreation">Frühere Anlage prüfen</v-btn>
                     </v-card>
 
-                    <div ref="workGrading" tabindex="-1" :style="isEditingExistingDetails ? 'pointer-events:none; opacity:0.45' : ''">
+                    <div v-show="work_form.id || handshakeDraft !== null" ref="workGrading" tabindex="-1"
+                        :style="isEditingExistingDetails ? 'pointer-events:none; opacity:0.45' : ''">
                     <v-btn v-if="workEditorShowsWorkflow" size="small" min-height="44"
                         variant="text" prepend-icon="mdi-arrow-up" @click="focusWorkSection('workWorkflow')">Zum Ablauf</v-btn>
 
@@ -940,7 +943,7 @@ import WorkCheckProgress from './WorkCheckProgress.vue'
 import WorkDropboxLink from './WorkDropboxLink.vue'
 import WorkTitleEditor from './WorkTitleEditor.vue'
 import { canEditWorkTitle } from '@/helpers/workTitlePermission'
-import WorkHandshakeDraft from './WorkHandshakeDraft.vue'
+import WorkCreationModule from './WorkCreationModule.vue'
 import { clearWorkCreation, pendingWorkCreation, workCreationRequest } from '@/helpers/workCreationReceipt'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import WorkDispatchLog from './WorkDispatchLog.vue'
@@ -964,7 +967,7 @@ import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExercise
 import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 
 export default {
-    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkHandshakeDraft, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
+    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -1017,7 +1020,6 @@ export default {
             details_editable: false,
             details_snapshot: null,
             handshakeDraft: null,
-            handshakeState: { busy: false, error: '' },
             handshakePendingCreation: null,
             handshakeAwaitingLink: false,
             creatingWork: false,
@@ -1211,6 +1213,7 @@ export default {
             return !this.assessmentLocked && !this.completionSavingId && !this.is_saving && !this.is_deleting_work
                 && !this.workChecking && !this.workExerciseBusy && !this.handshakeAwaitingLink && !this.isEditingExistingDetails
                 && this.hasSelectedWorkType && !this.workMaximumError
+                && (Boolean(this.work_form.id) || this.handshakeDraft !== null)
         },
         canChangeGroupWorkMode() {
             return this.action === 'new_course_work' && !this.work_form.id
@@ -2076,7 +2079,7 @@ export default {
         async saveWork(stayOnPage = false) {
             if (this.assessmentLocked) return
             if (this.workChecking || this.workExerciseBusy) return
-            if (this.handshakeState?.busy || this.handshakeState?.error) return
+            if (!this.work_form.id && this.handshakeDraft === null) return
             if (this.handshakeDraft && !this.work_form.automation_enabled && !this.work_form.id) {
                 this.handshakeNotice = 'Für die Lernmodul-Verknüpfung bitte automatische Beurteilung wählen oder die Datei entfernen.'
                 return
@@ -2136,8 +2139,11 @@ export default {
                     teaching_course_id: this.selected_course?.id || this.work_form.teaching_course_id,
                 }
                 if (this.work_form.id) delete payload.title
-                if (this.work_form.id || !payload.test_selection) delete payload.test_selection
-                if (payload.test_selection) payload.resume_module_link = Boolean(this.handshakeDraft)
+                if (this.work_form.id || !this.handshakeDraft || !payload.test_selection) delete payload.test_selection
+                if (!this.work_form.id && this.handshakeDraft) {
+                    const { filename, handshake, proof } = this.handshakeDraft
+                    payload.module_handshake = { filename, handshake, proof }
+                }
 
                 let ok = false
                 if (requiresMaximum) payload.maximum_plus = Number(this.work_form.maximum_plus)
@@ -2164,11 +2170,10 @@ export default {
                             clearWorkCreation(this.config?.user?.id, payload.teaching_course_id)
                             this.handshakePendingCreation = null
                         } catch (exception) {
-                            if (this.handshakePendingCreation?.test_selection && exception.response?.status === 422) {
+                            if (exception.response?.status === 422) {
                                 clearWorkCreation(this.config?.user?.id, payload.teaching_course_id)
                                 this.handshakePendingCreation = null
-                            } else if (exception.response?.status === 422) {
-                                this.handshakePendingCreation = null
+                                if (exception.response.data?.errors?.module_handshake) this.handshakeDraft = null
                             }
                             this.handshakeNotice = exception.response?.status === 409
                                 ? 'Ein früherer Anlageversuch mit anderen Angaben besteht bereits. Bitte die Arbeitenübersicht prüfen.'
@@ -2179,7 +2184,7 @@ export default {
                     } else result = await this.courseWorkStore.store(payload)
                     ok = !!result
                     if (ok && result?.data?.id) {
-                        stayOnPage ||= Boolean(payload.test_selection)
+                        stayOnPage ||= Boolean(payload.module_handshake)
                         createdWork = result.data
                         // Capture the new ID from the response
                         savedWorkId = result.data.id
@@ -2187,27 +2192,18 @@ export default {
                         this.work_form.id = savedWorkId
                         // Switch to edit mode since the work now exists
                         this.action = 'edit_course_work'
+                        this.handshakeNotice = result.module_preparation_message || ''
                     }
                 }
 
                 if (ok) {
                     this.deadlineNow = Date.now()
-                    if (this.handshakeDraft && savedWorkId) {
-                        this.handshakeAwaitingLink = true
-                        this.handshakeNotice = 'Die Arbeit ist angelegt. Die Lernmodul-Verknüpfung ist noch nicht abgeschlossen.'
-                    }
                     await this.refreshWorks()
                     // If the saved work is hidden by semester filter, switch to 1+2 so it is immediately visible.
                     if (savedWorkId && this.semesterCount === 2 && !this.filteredCourseWorks.find((w) => w.id === savedWorkId)) {
                         this.activeSemester = 3
                     }
-                    if (this.handshakeDraft && savedWorkId) {
-                        const savedWork = this.courseWorks.find((work) => work.id === savedWorkId) || createdWork
-                        if (savedWork) {
-                            this.editWork(savedWork)
-                            await this.resumeHandshakeLink(savedWork)
-                        }
-                    } else if (stayOnPage) {
+                    if (stayOnPage) {
                         // Find the saved work and reload it for editing
                         const savedWork = this.courseWorks.find((w) => w.id === savedWorkId) || createdWork
                         if (savedWork) {
@@ -2224,7 +2220,6 @@ export default {
         },
         resetHandshakeDraft() {
             this.handshakeDraft = null
-            this.handshakeState = { busy: false, error: '' }
             this.handshakePendingCreation = null
             this.handshakeAwaitingLink = false
             this.handshakeInlineStarted = false

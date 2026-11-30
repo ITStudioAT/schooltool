@@ -236,6 +236,38 @@ describe('CourseTable manual work completion', () => {
         return workflow.get<HTMLButtonElement>('button[aria-label^="Bewertung verwalten"], button[aria-label^="Bewertung ansehen"]')
     }
 
+    it('requires a confirmed module before showing test selection in the dated work dialog', async () => {
+        const handshake = JSON.stringify({ schema_version: 2, module_id: 'a263b873-4f27-4167-90f0-7d94ea0f67fa', dropbox_folder_id: 'id:module' })
+        const post = vi.fn().mockResolvedValue({ data: {
+            can_link: true, proof: 'course-proof', candidate: { folder_path: '/Fiktiv/Lernmodul' },
+        } })
+        vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: false } }), post })
+        const { wrapper, date } = mountCompletionTable(false, true)
+        const vm = wrapper.vm as any
+        const button = (text: string) => wrapper.findAll('button').find(item => item.text() === text)!
+        try {
+            vm.openNewWorkDialog(date)
+            await flushPromises()
+            expect(button('Test hinzufügen')).toBeUndefined()
+            expect(post).not.toHaveBeenCalled()
+            wrapper.getComponent({ name: 'FilePond' }).vm.$emit('updatefiles', [{ file: {
+                name: 'handshake.json', size: handshake.length, text: async () => handshake,
+            } }])
+            await flushPromises()
+            await button('Dropbox prüfen').trigger('click')
+            await flushPromises()
+            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works/module-preview', {
+                teaching_course_id: 18, filename: 'handshake.json', handshake,
+            })
+            await button('Ordner bestätigen und weiter').trigger('click')
+            expect(button('Test hinzufügen').isVisible()).toBe(true)
+            vm.workDialogForm.title = 'Fiktive Arbeit'
+            await button('Zurück zu Dropbox').trigger('click')
+            expect(vm.workDialogForm.title).toBe('Fiktive Arbeit')
+            expect(button('Test hinzufügen')).toBeUndefined()
+        } finally { wrapper.unmount(); vi.unstubAllGlobals() }
+    })
+
     it('keeps work details out of the compact card and opens its own tooltip on hover and keyboard focus', async () => {
         vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), {
             width: 1024, height: 768, offsetLeft: 0, offsetTop: 0, scale: 1,

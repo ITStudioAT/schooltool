@@ -142,6 +142,35 @@ class NetworkTestDropboxFolders
         $this->dispatch($test->id, $key);
     }
 
+    public function prepareLinkedTest(NetworkTest $test): void
+    {
+        $setup = $test->dropbox_setup ?? [];
+        abort_if(($setup['status'] ?? null) === 'pending', 422,
+            'Die Dropbox-Ordneranlage dieses Tests läuft noch. Bitte warte auf ihren Abschluss.');
+        if (! isset($setup['stage_id']) && ! isset($setup['folder_id'])) {
+            if (isset($setup['root_id'], $setup['key'])) {
+                [, $connection] = $this->context($test);
+                $root = $this->confirmedRoot($connection, $setup);
+                abort_if($this->dropbox->findExerciseChildFolder($connection, $root, 'Schooltool-Netzwerktest-'.$setup['key']),
+                    422, 'Für diesen Test gibt es bereits einen begonnenen Dropbox-Ordner. Bitte schließe zuerst seine Anlage ab.');
+            }
+            $this->queueNew($test);
+
+            return;
+        }
+
+        [$course, $connection] = $this->context($test);
+        $module = $this->linkedModule($test, $connection);
+        $root = $module ? $this->dropbox->findExerciseChildFolder($connection, $module, 'Leistungsfeststellungen') : null;
+        $folder = $root ? $this->dropbox->findExerciseChildFolder($connection, $root, $this->folderName($test, $course)) : null;
+        abort_unless(($setup['status'] ?? null) === 'ready' && $root && $this->isPrivateFolder($root)
+            && $folder && $this->isPrivateFolder($folder) && $folder['id'] === ($setup['folder_id'] ?? null)
+            && ($setup['root_id'] ?? null) === $root['id'] && ($setup['connection_id'] ?? null) === $connection->id
+            && ($setup['account_id'] ?? null) === $connection->account_id
+            && ($setup['candidate_digest'] ?? null) === $this->candidateDigest($this->candidateNames($test, $course)),
+            422, 'Der vorhandene Testordner gehört zu einem anderen Modul, Termin oder Teilnehmerkreis.');
+    }
+
     public function retry(NetworkTest $test, ?string $rootId): NetworkTest
     {
         return DB::transaction(function () use ($test, $rootId): NetworkTest {
@@ -172,10 +201,14 @@ class NetworkTestDropboxFolders
             return [];
         }
         [$course, $connection] = $this->context($test);
+        $module = $this->linkedModule($test, $connection);
+        $root = $module ? $this->dropbox->findExerciseChildFolder($connection, $module, 'Leistungsfeststellungen') : null;
+        $roots = $module ? array_filter([$root], fn (?array $root): bool => $root && $this->isPrivateFolder($root))
+            : $this->roots($test, $course, $connection);
 
         return array_values(array_map(
             fn (array $root): array => ['id' => $root['id'], 'label' => $root['path_display'] ?? $root['path_lower']],
-            $this->roots($test, $course, $connection),
+            $roots,
         ));
     }
 
@@ -202,10 +235,16 @@ class NetworkTestDropboxFolders
             [$course, $connection] = $this->context($test);
             $setup = $test->dropbox_setup;
             $names = $this->candidateNames($test, $course);
-            $candidateDigest = hash('sha256', json_encode($names, JSON_THROW_ON_ERROR));
+            $candidateDigest = $this->candidateDigest($names);
             $root = isset($setup['root_id'])
                 ? $this->confirmedRoot($connection, $setup)
                 : $this->chooseRoot($test, $course, $connection, $setup['requested_root'] ?? null);
+            if (isset($setup['root_id']) && $test->teaching_course_work_id) {
+                $module = $this->linkedModule($test, $connection);
+                abort_unless(($setup['name'] ?? null) === $this->folderName($test, $course)
+                    && (! $module || dirname($root['path_lower']) === $module['path_lower']),
+                    409, 'Modul, Titel oder Durchführungstermin stimmen nicht mehr mit der begonnenen Ordneranlage überein.');
+            }
             if (! isset($setup['root_id'])) {
                 $setup += [
                     'root_id' => $root['id'], 'root_path' => $root['path_lower'],
@@ -263,6 +302,23 @@ class NetworkTestDropboxFolders
     }
 
     /** @return array<string, array> */
+    private function linkedModule(NetworkTest $test, DropboxConnection $connection): ?array
+    {
+        $link = $test->teaching_course_work_id
+            ? TeachingWorkModuleLink::query()->where('teaching_course_work_id', $test->teaching_course_work_id)->first()
+            : null;
+        if (! $link) {
+            return null;
+        }
+        abort_unless($link->dropbox_connection_id === $connection->id && $link->account_id === $connection->account_id,
+            409, 'Das verknüpfte Lernmodul gehört zu einer anderen Dropbox-Verbindung.');
+        $module = $this->dropbox->findFolderById($connection, $link->folder_id);
+        abort_unless($module && $this->isPrivateFolder($module) && strcasecmp($module['path_lower'], $link->folder_path) === 0,
+            409, 'Das verknüpfte Lernmodul wurde verschoben, geteilt oder gelöscht.');
+
+        return $module;
+    }
+
     private function roots(NetworkTest $test, TeachingCourse $course, DropboxConnection $connection): array
     {
         $workIds = $course->teachingCourseWorks()->select('teaching_course_works.id');
@@ -312,6 +368,15 @@ class NetworkTestDropboxFolders
 
     private function chooseRoot(NetworkTest $test, TeachingCourse $course, DropboxConnection $connection, ?string $requested): array
     {
+        $module = $this->linkedModule($test, $connection);
+        if ($module) {
+            $root = $this->dropbox->findExerciseChildFolder($connection, $module, 'Leistungsfeststellungen');
+            abort_if($requested !== null && ($root['id'] ?? null) !== $requested, 409,
+                'Der ausgewählte Dropbox-Ordner gehört nicht zum verbundenen Lernmodul.');
+            abort_if($root && ! $this->isPrivateFolder($root), 409, 'Der zugeordnete Dropbox-Zielordner ist geteilt.');
+
+            return $root ?? $this->ensureChild($connection, $module, 'Leistungsfeststellungen');
+        }
         $roots = $this->roots($test, $course, $connection);
         abort_if($roots === [], 422, 'Für diesen Kurs ist kein vorhandener Dropbox-Ordner „Leistungsfeststellungen“ bestätigt.');
         if ($requested !== null) {
@@ -355,9 +420,16 @@ class NetworkTestDropboxFolders
         return $names;
     }
 
+    private function candidateDigest(array $names): string
+    {
+        return hash('sha256', json_encode($names, JSON_THROW_ON_ERROR));
+    }
+
     private function folderName(NetworkTest $test, TeachingCourse $course): string
     {
-        $date = $test->teachingCourseWork?->date_for_all_groups?->format('Y-m-d')
+        $work = $test->teachingCourseWork;
+        $dates = $work ? app(TeachingAssessmentTargetGuard::class)->dates($work) : [];
+        $date = $work?->date_for_all_groups?->format('Y-m-d') ?? (count($dates) === 1 ? $dates[0] : null)
             ?? ($test->starts_at !== null
                 ? CarbonImmutable::createFromTimestamp($test->starts_at, config('app.timezone'))->format('Y-m-d')
                 : $test->created_at->timezone(config('app.timezone'))->format('Y-m-d'));
@@ -372,8 +444,15 @@ class NetworkTestDropboxFolders
     private function prepareTree(NetworkTest $test, DropboxConnection $connection, array $root, array $setup, array $names): void
     {
         $final = $this->dropbox->findExerciseChildFolder($connection, $root, $setup['name']);
-        abort_if($final && $final['id'] !== ($setup['stage_id'] ?? null), 409,
-            'Ein anderer Dropbox-Ordner hat bereits den vorgesehenen Namen. Sein Inhalt bleibt erhalten.');
+        $conflict = 'Ein anderer Dropbox-Ordner hat bereits den vorgesehenen Namen. Sein Inhalt bleibt erhalten.';
+        if ($final && (! isset($setup['stage_id']) || ($setup['existing_exercise'] ?? false))) {
+            abort_if(isset($setup['stage_id']) && $setup['stage_id'] !== $final['id'], 409, $conflict);
+            $this->verifyExistingExercise($test, $connection, $final, $conflict);
+            $setup['stage_id'] = $final['id'];
+            $setup['existing_exercise'] = true;
+            $test->forceFill(['dropbox_setup' => $setup])->save();
+        }
+        abort_if($final && $final['id'] !== ($setup['stage_id'] ?? null), 409, $conflict);
 
         $workingName = 'Schooltool-Netzwerktest-'.$setup['key'];
         if ($final === null) {
@@ -410,6 +489,34 @@ class NetworkTestDropboxFolders
         $test->forceFill(['dropbox_setup' => array_replace($setup, [
             'status' => 'ready', 'folder_id' => $folder['id'], 'message' => null,
         ])])->save();
+    }
+
+    private function verifyExistingExercise(NetworkTest $test, DropboxConnection $connection, array $folder, string $conflict): void
+    {
+        $work = $test->teachingCourseWork;
+        abort_unless($work && (int) $work->teaching_course_id === (int) $test->teaching_course_id && $this->isPrivateFolder($folder),
+            409, $conflict);
+        $dates = app(TeachingAssessmentTargetGuard::class)->dates($work);
+        abort_unless(count($dates) === 1, 409, $conflict);
+        $links = app(DropboxModuleLinks::class);
+        $direct = TeachingWorkDropboxFolder::query()->where('teaching_course_work_id', $work->id)->get();
+        abort_if($direct->contains(fn (TeachingWorkDropboxFolder $link): bool => $link->dropbox_connection_id !== $connection->id
+            || $link->folder_id !== $folder['id'])
+            || TeachingWorkDropboxFolder::query()->where('folder_id', $folder['id'])->where('teaching_course_work_id', '!=', $work->id)->exists()
+            || NetworkTest::query()->whereKeyNot($test->id)->where(fn ($query) => $query
+                ->where('dropbox_setup->folder_id', $folder['id'])->orWhere('dropbox_setup->stage_id', $folder['id']))->exists(),
+            409, $conflict);
+        $link = $links->current($work) ?? $direct->first();
+        abort_unless($link, 409, $conflict);
+        try {
+            $verified = $links->verifiedExerciseStatus($connection, $work, $link, $dates[0]);
+        } catch (HttpExceptionInterface $exception) {
+            if ($exception->getStatusCode() !== 409) {
+                throw $exception;
+            }
+            abort(409, $conflict);
+        }
+        abort_unless($verified['folder']['id'] === $folder['id'], 409, $conflict);
     }
 
     private function ensureAssessmentPdf(NetworkTest $test, DropboxConnection $connection, array $folder): void

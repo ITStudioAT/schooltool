@@ -345,91 +345,98 @@ describe('New work overview and assessment mode', () => {
         } finally { wrapper.unmount() }
     })
 
-    it.each([false, true])('creates once and continues or retries a partial folder in the work view: %s', async partial => {
+    it.each([false, true])('confirms the online module before saving in the works editor: %s', async partial => {
         const handshake = JSON.stringify({ schema_version: 1, module_id: 'a263b873-4f27-4167-90f0-7d94ea0f67fa' })
         const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Beispiel', groups: [], status: {} }
-        const connection = { connected: true, configured: true, installed: true, module_link: null }
         const linked = { connected: true, module_link: { folder: { id: 'id:module' } } }
-        const exercise = { status: 'missing', reusable: 'linked', checked_at: '2026-11-20T10:00:00Z',
-            reusable_folder: { id: 'id:exam', name: 'Prüfung' } }
-        let initialized = false
         let finishCreate!: (value: unknown) => void
-        let finishCheck!: (value: unknown) => void
-        let finishLink!: (value: unknown) => void
-        const post = vi.fn().mockImplementation((url, data) => {
-            if (url === '/api/admin/teaching/course_works') return new Promise(resolve => { finishCreate = resolve })
-            if (data.resolve) return new Promise(resolve => { finishCheck = resolve })
-            if (data.proof) return new Promise(resolve => { finishLink = resolve })
-            initialized = true
-            return Promise.resolve({ data: { ...linked, link_preparation: { status: 'initialized' } } })
+        const post = vi.fn().mockImplementation((url) => {
+            if (url.endsWith('/module-preview')) {
+                return Promise.resolve({ data: { can_link: true, proof: 'proof',
+                    candidate: { folder_path: '/Materialien/Beispiel' } } })
+            }
+            return new Promise(resolve => { finishCreate = resolve })
         })
-        const get = vi.fn().mockImplementation((_url, options) => Promise.resolve({
-            data: initialized ? { ...linked, exercise: options?.params?.include_exercise ? exercise : null } : connection,
-        }))
+        const get = vi.fn().mockResolvedValue({ data: linked })
         vi.stubGlobal('axios', { get, post })
         const wrapper = mountOverview(work, null, true)
         try {
             const vm = wrapper.vm as any
-            const progress = () => wrapper.get('[aria-label="Fortschritt beim Anlegen"]')
-            const activeStep = () => progress().get('[aria-current="step"]').text()
-            const workflow = () => wrapper.find('[aria-label="Ablauf der Arbeit"]')
+            const button = (text: string) => wrapper.findAll('button').find(item => item.text() === text)!
             vm.newWork()
+            const selectedFile = (contents: string) => [{ file: { name: 'handshake.json', size: contents.length, text: async () => contents } }]
+            await flushPromises()
+            expect(button('Dropbox prüfen').element.disabled).toBe(true)
+            expect(button('Test hinzufügen')).toBeUndefined()
+            expect(vm.canSaveWork).toBe(false)
+            wrapper.getComponent({ name: 'FilePond' }).vm.$emit('updatefiles', selectedFile('{}'))
+            await flushPromises()
+            expect(button('Dropbox prüfen').element.disabled).toBe(true)
+            expect(post).not.toHaveBeenCalled()
+
+            wrapper.getComponent({ name: 'FilePond' }).vm.$emit('updatefiles', selectedFile(handshake))
+            await flushPromises()
+            await button('Dropbox prüfen').trigger('click')
+            await flushPromises()
+            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works/module-preview', {
+                teaching_course_id: 2, filename: 'handshake.json', handshake,
+            })
+            expect(wrapper.text()).toContain('/Materialien/Beispiel')
+            await button('Ordner bestätigen und weiter').trigger('click')
+            expect(button('Test hinzufügen').isVisible()).toBe(true)
             vm.work_form.type = 'A5'
             vm.work_form.title = 'Beispiel'
+            const selection = { kind: 'network_existing', id: 21 }
+            if (!partial) vm.work_form.test_selection = selection
+            await button('Zurück zu Dropbox').trigger('click')
+            expect(vm.work_form.title).toBe('Beispiel')
+            if (partial) expect(button('Test hinzufügen')).toBeUndefined()
+            else expect(wrapper.getComponent({ name: 'WorkTestSelection' }).element.style.display).toBe('none')
+            await button('Dropbox prüfen').trigger('click')
             await flushPromises()
-            wrapper.getComponent({ name: 'FilePond' }).vm.$emit('updatefiles', [{ file: {
-                name: 'handshake.json', size: handshake.length, text: async () => handshake,
-            } }])
-            await flushPromises()
-            expect(post).not.toHaveBeenCalled()
-            const create = wrapper.findAll('button').find(button => button.text() === 'Arbeit und Prüfungsordner anlegen')
-            expect(create).toBeDefined()
-            expect(wrapper.findAll('button').some(button => button.text() === 'Verknüpfen und Prüfungsordner anlegen')).toBe(false)
-            await create!.trigger('click')
-            await flushPromises()
-            expect(create!.attributes('disabled')).toBeDefined()
-            expect(activeStep()).toContain('Arbeit speichern')
-            expect(workflow().exists()).toBe(false)
-            await create!.trigger('click')
-            expect(post.mock.calls.filter(([url]) => url === '/api/admin/teaching/course_works')).toHaveLength(1)
-            finishCreate({ data: { data: work } })
-            await flushPromises()
-            expect(activeStep()).toContain('Lernmodul in Dropbox prüfen')
-            expect(progress().text()).toContain('Arbeit speichernErledigt')
-            expect(workflow().exists()).toBe(false)
-            expect(wrapper.text()).not.toContain('Kontext kopieren')
+            await button('Ordner bestätigen und weiter').trigger('click')
+            expect(vm.work_form.title).toBe('Beispiel')
 
-            finishCheck({ data: { can_link: true, proof: 'proof', module_id: 'module',
-                candidate: { folder_path: '/Materialien/Beispiel' }, message: 'Online geprüft.' } })
+            const create = button('Arbeit und Prüfungsordner anlegen')
+            await create.trigger('click')
             await flushPromises()
-            expect(activeStep()).toContain('Lernmodul verknüpfen und Prüfungsordner anlegen')
-            expect(workflow().exists()).toBe(false)
-            initialized = !partial
-            finishLink({ data: { ...linked, link_preparation: partial
-                ? { status: 'partial', message: 'Ordnerprüfung fehlgeschlagen' } : { status: 'initialized' } } })
+            expect(create.element.disabled).toBe(true)
+            await create.trigger('click')
+            const saves = post.mock.calls.filter(([url]) => url === '/api/admin/teaching/course_works')
+            expect(saves).toHaveLength(1)
+            expect(saves[0][1]).toMatchObject({
+                title: 'Beispiel', module_handshake: { filename: 'handshake.json', handshake, proof: 'proof' },
+            })
+            if (!partial) expect(saves[0][1].test_selection).toEqual(selection)
+            finishCreate({ data: { data: work, ...(partial ? { module_preparation_message: 'Ordnerprüfung fehlgeschlagen' } : {}) } })
             await flushPromises()
-            expect(post.mock.calls.filter(([url]) => url === '/api/admin/teaching/course_works')).toHaveLength(1)
-            expect(post.mock.calls.filter(([url]) => url.endsWith('/dropbox/folder')).map(([, data]) => data)).toEqual([
-                { handshake, filename: 'handshake.json', resolve: true },
-                { handshake, filename: 'handshake.json', proof: 'proof' },
-            ])
-            if (partial) {
-                expect(activeStep()).toContain('Nicht abgeschlossen')
-                expect(workflow().exists()).toBe(false)
-                expect(wrapper.text()).toContain('Ordnerprüfung fehlgeschlagen')
-                expect(vm.handshakeNotice).toContain('Lernmodul ist verknüpft')
-                await wrapper.findAll('button').find(button => button.text() === 'Prüfungsordner erneut anlegen')!.trigger('click')
-                await flushPromises()
-                expect(post.mock.calls.at(-1)?.[1]).toEqual({ retry_preparation: true })
-                expect(post.mock.calls.filter(([url]) => url === '/api/admin/teaching/course_works')).toHaveLength(1)
-            }
+            expect(wrapper.get('[aria-label="Ablauf der Arbeit"]').exists()).toBe(true)
             expect(wrapper.find('[data-testid="work-module-inline"]').exists()).toBe(false)
-            expect(wrapper.find('[aria-label="Fortschritt beim Anlegen"]').exists()).toBe(false)
-            expect(workflow().get('.work-phase__folder-name').text()).toBe('Prüfung')
-            expect(workflow().text()).toContain('Leistungsfeststellung erstellen')
-            expect(workflow().text()).not.toContain('Prüfungsordner erneut anlegen')
-            expect(vm.handshakeNotice).toBe('')
-            expect(wrapper.findAll('button').some(button => button.text() === 'Verknüpfen und Prüfungsordner anlegen')).toBe(false)
+            expect(wrapper.text().includes('Ordnerprüfung fehlgeschlagen')).toBe(partial)
+        } finally { wrapper.unmount() }
+    })
+
+    it('keeps manual work available without a Dropbox handshake or test', async () => {
+        const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Beispiel', groups: [], status: {} }
+        const post = vi.fn()
+        vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: false } }), post })
+        const wrapper = mountOverview(work, null, true)
+        try {
+            const vm = wrapper.vm as any
+            vm.newWork()
+            await flushPromises()
+            await wrapper.findAll('button').find(button => button.text() === 'Ohne Online-Test fortfahren')!.trigger('click')
+            expect(wrapper.findAll('button').find(button => button.text() === 'Test hinzufügen')).toBeUndefined()
+            vm.work_form.type = 'A5'
+            vm.work_form.title = 'Beispiel'
+            vm.work_form.automation_enabled = false
+            vi.mocked(vm.courseWorkStore.store).mockResolvedValue({ data: work })
+            await vm.saveWork(true)
+            expect(vm.courseWorkStore.store).toHaveBeenCalledWith(expect.objectContaining({ automation_enabled: false, title: 'Beispiel' }))
+            const payload = vi.mocked(vm.courseWorkStore.store).mock.calls[0][0]
+            expect(payload).not.toHaveProperty('test_selection')
+            expect(payload).not.toHaveProperty('module_handshake')
+            expect(post).not.toHaveBeenCalled()
         } finally { wrapper.unmount() }
     })
 

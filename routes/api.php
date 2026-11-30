@@ -882,6 +882,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/course_works/{course_work}/postmark-test/send', [ConnectionStatusController::class, 'sendWorkPostmarkTest'])
             ->middleware([StartSession::class, 'throttle:5,1'])->name('teaching.course-works.postmark-test.send');
         Route::get('/admin/teaching/course_works/test-options', [CourseWorkController::class, 'testOptions'])->name('teaching.course-works.test-options');
+        Route::post('/admin/teaching/course_works/module-preview', [CourseWorkController::class, 'previewCreationModule'])
+            ->middleware('throttle:20,1')->name('teaching.course-works.module-preview');
         Route::get('/admin/teaching/course_works/{course_work}/exercise-options', [CourseWorkController::class, 'exerciseOptions'])->name('teaching.course-works.exercise-options');
         Route::post('/admin/teaching/course_works/{course_work}/prepare-exercise', [CourseWorkController::class, 'prepareExercise'])->middleware('throttle:10,1')->name('teaching.course-works.prepare-exercise');
         Route::post('/admin/teaching/course_works/{course_work}/store-exercise', [CourseWorkController::class, 'storeExercise'])->name('teaching.course-works.store-exercise');

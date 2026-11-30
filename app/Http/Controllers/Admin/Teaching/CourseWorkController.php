@@ -1206,6 +1206,24 @@ class CourseWorkController extends Controller
         ])->header('Cache-Control', 'private, no-store');
     }
 
+    public function previewCreationModule(Request $request, DropboxWorkImport $dropbox, DropboxModuleLinks $modules): JsonResponse
+    {
+        $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
+        abort_unless($actor, 403);
+        $data = $request->validate([
+            'teaching_course_id' => ['required', 'integer'],
+            'filename' => ['required', 'string', 'regex:/\Ahandshake\.json\z/i'],
+            'handshake' => ['required', 'string', 'max:4096'],
+        ]);
+        $course = TeachingCourse::findOrFail($data['teaching_course_id']);
+        $this->authorizeTeachingCourseAccess($course, $actor);
+        $connection = $dropbox->connection($actor);
+        abort_unless($dropbox->canWrite($connection), 422, 'Bitte Dropbox mit Schreibzugriff verbinden.');
+
+        return response()->json($modules->resolve($connection, new TeachingCourseWork(['teaching_course_id' => $course->id]),
+            $data['handshake']))->header('Cache-Control', 'private, no-store');
+    }
+
     public function store(
         Request $request,
         TeachingCourseWorkService $workService,
@@ -1219,9 +1237,12 @@ class CourseWorkController extends Controller
         $course = TeachingCourse::findOrFail($request->input('teaching_course_id'));
         $this->authorizeTeachingCourseAccess($course, $auth_user);
 
-        $testSelection = $request->validate([
-            'creation_request_id' => ['required_with:test_selection', 'uuid'],
-            'resume_module_link' => ['sometimes', 'boolean'],
+        $creation = $request->validate([
+            'creation_request_id' => ['required_with:test_selection,module_handshake', 'uuid'],
+            'module_handshake' => ['required_with:test_selection', 'array:filename,handshake,proof'],
+            'module_handshake.filename' => ['required_with:module_handshake', 'string', 'regex:/\Ahandshake\.json\z/i'],
+            'module_handshake.handshake' => ['required_with:module_handshake', 'string', 'max:4096'],
+            'module_handshake.proof' => ['required_with:module_handshake', 'string', 'max:8192'],
             'test_selection' => ['sometimes', 'required', 'array:kind,id,network,question_count,total_points,duration_minutes'],
             'test_selection.kind' => ['required_with:test_selection', Rule::in(['network_existing', 'network_new', 'mc_existing', 'mc_new'])],
             'test_selection.id' => ['required_if:test_selection.kind,network_existing,mc_existing,mc_new', 'integer', 'min:1'],
@@ -1229,15 +1250,17 @@ class CourseWorkController extends Controller
             'test_selection.question_count' => ['sometimes', 'integer', 'min:1'],
             'test_selection.total_points' => ['sometimes', 'numeric', 'min:0.5'],
             'test_selection.duration_minutes' => ['sometimes', 'integer', 'min:1'],
-        ])['test_selection'] ?? null;
+        ]);
+        $testSelection = $creation['test_selection'] ?? null;
+        $moduleHandshake = $creation['module_handshake'] ?? null;
         $creationRequestId = $request->input('creation_request_id');
         $creationRequestHash = $creationRequestId === null ? null : hash('sha256', json_encode([
             'user_id' => $auth_user->id,
             'payload' => $request->except('creation_request_id'),
         ], JSON_THROW_ON_ERROR));
 
-        $work = DB::transaction(function () use ($request, $course, $auth_user, $workService, $entryService, $entrySyncService,
-            $creationRequestId, $creationRequestHash, $testSelection): TeachingCourseWork {
+        [$work, $linkedModule] = DB::transaction(function () use ($request, $course, $auth_user, $workService, $entryService, $entrySyncService,
+            $creationRequestId, $creationRequestHash, $testSelection, $moduleHandshake): array {
             if ($creationRequestId !== null) {
                 TeachingCourse::query()->whereKey($course->id)->lockForUpdate()->firstOrFail();
                 $existing = TeachingCourseWork::query()->where('teaching_course_id', $course->id)
@@ -1247,27 +1270,57 @@ class CourseWorkController extends Controller
                         && hash_equals($existing->status['creation_receipt']['hash'] ?? '', $creationRequestHash),
                         409, 'Dieser Anlageversuch gehört zu anderen Angaben. Bitte einen neuen Vorgang beginnen.');
 
-                    return $existing;
+                    return [$existing, null];
                 }
             }
 
             $validated = $this->newWorkAttributes($request, $course, $auth_user, $workService, $entryService);
             if ($creationRequestId !== null) {
                 $validated['status']['creation_receipt'] = ['id' => $creationRequestId, 'user_id' => $auth_user->id, 'hash' => $creationRequestHash];
-                if ($testSelection !== null) {
-                    $validated['status']['creation_receipt']['awaits_module_link'] = $request->boolean('resume_module_link');
+                if ($moduleHandshake !== null) {
+                    $validated['status']['creation_receipt']['awaits_module_link'] = false;
                 }
             }
             $work = TeachingCourseWork::create($validated);
+            $module = null;
+            if ($moduleHandshake !== null) {
+                $dropbox = app(DropboxWorkImport::class);
+                $connection = $dropbox->connection($auth_user);
+                abort_unless($dropbox->canWrite($connection), 422, 'Bitte Dropbox mit Schreibzugriff verbinden.');
+                if (str_starts_with($testSelection['kind'] ?? '', 'network_')) {
+                    abort_unless((int) $course->user_id === (int) $connection->user_id, 422,
+                        'Für die Ordneranlage ist die Dropbox-Verbindung der Kurslehrkraft erforderlich.');
+                }
+                try {
+                    $module = app(DropboxModuleLinks::class)->store($connection, $work, $moduleHandshake['handshake'], $moduleHandshake['proof'], creating: true);
+                } catch (HttpExceptionInterface $exception) {
+                    if ($exception->getStatusCode() !== 409) {
+                        throw $exception;
+                    }
+                    throw ValidationException::withMessages(['module_handshake' => $exception->getMessage()]);
+                }
+            }
             $entrySyncService->syncWork($work);
             if ($testSelection !== null) {
                 $this->attachTestOnCreation($work->setRelation('teachingCourse', $course), $auth_user, $testSelection);
             }
 
-            return $work;
+            return [$work, $module];
         }, 3);
 
-        return response()->json(['data' => $entrySyncService->serializeWork($work->fresh(['teachingCourseWorkGroupStudents', 'networkTest']))], 201);
+        $response = ['data' => $entrySyncService->serializeWork($work->fresh(['teachingCourseWorkGroupStudents', 'networkTest']))];
+        if ($linkedModule !== null && ! str_starts_with($testSelection['kind'] ?? '', 'network_')) {
+            try {
+                app(TeachingDirectAssessment::class)->initializeNewLinkedFolder($work, $auth_user, $linkedModule);
+            } catch (ValidationException|HttpExceptionInterface $exception) {
+                $response['module_preparation_message'] = $exception->getMessage();
+            } catch (Throwable $exception) {
+                report($exception);
+                $response['module_preparation_message'] = 'Die Modulverbindung ist gespeichert. Der Prüfungsordner konnte noch nicht vorbereitet werden.';
+            }
+        }
+
+        return response()->json($response, 201);
     }
 
     private function newWorkAttributes(Request $request, TeachingCourse $course, User $auth_user, TeachingCourseWorkService $workService,
