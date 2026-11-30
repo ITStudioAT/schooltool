@@ -25,8 +25,21 @@ test('evaluation orders preserve identities and separate simulation outputs with
         'context' => ['course_roster' => ['participants' => [['schooltool_person_id' => 492], ['schooltool_person_id' => 493]]]],
     ]);
     $result = $export->buildEvaluation($work, $actor, $repeat, '2026-10-16');
+    $evaluationPolicy = [
+        'missing_required_component' => 'zero_points_final',
+        'uncheckable_existing_component' => 'open',
+        'no_submission_before_deadline' => 'open',
+    ];
+    if (! $simulation) {
+        $evaluationPolicy += [
+            'criteria_document' => 'Beurteilung.md',
+            'candidate_submissions_directory' => 'Kandidaten/<Name>/Abgaben',
+            'candidate_evaluation_directory' => 'Kandidaten/<Name>/Auswertung',
+            'existing_candidate_evaluation' => 'replace_matching_files',
+        ];
+    }
     expect($result['context'])->toMatchArray(['purpose' => 'grade-exercise', 'mode' => $repeat ? 'repeat' : 'grade',
-        'evaluation_policy' => ['missing_required_component' => 'zero_points_final', 'uncheckable_existing_component' => 'open', 'no_submission_before_deadline' => 'open'],
+        'evaluation_policy' => $evaluationPolicy,
         'simulation_source' => $source, 'operation' => ['grade' => true, 'preserve_existing' => true,
             'send' => false, 'schooltool_import' => false, 'simulation' => $simulation]])
         ->and($result['text'])->toContain('Skill grade-exercise', 'verbindliche Bewertungskriterien', 'Keine E-Mails versenden', 'Allein ein fehlender Anhang macht die Bewertung nicht vorläufig')

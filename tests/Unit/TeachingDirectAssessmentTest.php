@@ -28,7 +28,7 @@ function directAssessmentFixture(): object
 {
     config(['cache.default' => 'array']);
     Cache::flush();
-    $state = (object) ['files' => [], 'writes' => [], 'reads' => [], 'fail' => null, 'onWrite' => null, 'temporary' => false, 'context' => [
+    $state = (object) ['files' => [], 'writes' => [], 'reads' => [], 'initializedFolders' => [], 'fail' => null, 'onWrite' => null, 'temporary' => false, 'context' => [
         'exported_at' => 'now', 'work' => ['scheduled_date' => '2026-11-18', 'title' => 'Word',
             'main_deadline' => ['date' => '2026-11-19', 'time' => '20:00'], 'maximum_points' => 5],
         'course' => ['folder_group' => '3B_Gruppe-2'], 'course_roster' => ['complete' => true, 'participants' => [
@@ -100,6 +100,13 @@ function directAssessmentFixture(): object
     });
     $modules = Mockery::mock(DropboxModuleLinks::class);
     $modules->shouldReceive('current')->andReturn($link);
+    $modules->shouldReceive('rememberInitializedExercise')
+        ->with($connection, $state->work, $link, '2026-11-18', Mockery::type('array'))
+        ->andReturnUsing(function (DropboxConnection $connection, TeachingCourseWork $work, TeachingWorkModuleLink $link, string $date, array $folder) use ($state): void {
+            $status = json_decode($state->files[$folder['id'].'/status.json']['contents'], true, flags: JSON_THROW_ON_ERROR);
+            expect($status['prepared'])->toBeFalse();
+            $state->initializedFolders[] = $folder['id'];
+        });
     $modules->shouldReceive('exercise')->andReturnUsing(function () use ($state): array {
         foreach ($state->files as $key => $file) {
             if (str_ends_with($key, '/status.json') && (json_decode($file['contents'], true)['prepared'] ?? false)) {
@@ -253,11 +260,13 @@ test('initializes a linked folder once and completes it only after a later previ
     $first = $state->service->initializeLinkedFolder($state->work, $state->user);
     $id = $first['folder']['id'];
     expect($first['status'])->toBe('initialized');
+    expect($state->initializedFolders)->toBe([$id]);
     expect(json_decode($state->files[$id.'/status.json']['contents'], true))->toMatchArray(['prepared' => false,
         'components' => ['aufgabenblatt' => ['included' => false, 'points' => null], 'multiple_choice' => ['included' => false, 'points' => null]], 'total_points' => null]);
     $writes = count($state->writes);
     expect($state->service->initializeLinkedFolder($state->work, $state->user)['folder']['id'])->toBe($id);
     expect($state->writes)->toHaveCount($writes);
+    expect($state->initializedFolders)->toBe([$id, $id]);
     $preview = $state->service->preview($state->work, $state->user, '2026-11-18', 35, null, true);
     expect($preview['reusable_folder'])->toBe('linked');
     expect($state->writes)->toHaveCount($writes);
@@ -369,7 +378,7 @@ test('resumes an incomplete package without overwriting the confirmed files or c
         $state->service->store($state->work, $state->user, $preview['id'], $report);
         test()->fail('The simulated write must fail.');
     } catch (ValidationException) {
-        expect(end($events))->toBe(['start', 'assessment_documents']);
+        expect(array_slice($events, -2))->toBe([['start', 'assessment_documents'], ['detail', 'assessment_documents']]);
         $status = collect($state->writes)->firstWhere('name', 'status.json');
         expect(json_decode($status['bytes'], true)['prepared'])->toBeFalse();
     }

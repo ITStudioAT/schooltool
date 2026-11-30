@@ -85,10 +85,10 @@ function simulationFixture(bool $localCopy = false): array
         $work->status = ['local_test_copy' => ['source_work_id' => 90], 'student_task_files' => [
             ['name' => 'Aufgabenstellung.pdf', 'storage_disk' => 'local', 'file_path' => $path, 'sha256' => hash('sha256', $pdf)],
         ]];
+    } else {
+        $folders->shouldReceive('assignment')->atMost()->once()->with($connection, 'id:exercise')
+            ->andReturn(['name' => 'Aufgabenstellung.pdf', 'bytes' => $pdf]);
     }
-    $folders->shouldReceive('read')->with($connection, 'id:exercise')->andReturn(['cursor' => null,
-        'current' => ['id' => 'id:exercise'], 'entries' => [['id' => 'id:task', 'name' => 'Aufgabenstellung.pdf', 'size' => strlen($pdf), 'type' => 'file']]]);
-    $folders->shouldReceive('pdf')->with($connection, 'id:exercise', 'id:task')->andReturn(['name' => 'Aufgabenstellung.pdf', 'bytes' => $pdf]);
     $mailpit = Mockery::mock(TeachingSimulationMailpit::class);
     $mailpit->shouldReceive('assertSafe')->andReturnNull();
     $service = new TeachingSimulation($export, Mockery::mock(DropboxModuleLinks::class), $dropbox, $folders, app(TeachingSimulationAnswers::class), $mailpit);
