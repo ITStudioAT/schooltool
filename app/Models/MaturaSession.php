@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class MaturaSession extends Model
 {
@@ -24,6 +26,11 @@ class MaturaSession extends Model
         return $this->hasMany(MaturaStudent::class);
     }
 
+    public function assignedStudents(): HasMany
+    {
+        return $this->students()->whereNotNull('matura_room_id');
+    }
+
     public function visits(): HasMany
     {
         return $this->hasMany(MaturaVisit::class);
@@ -39,6 +46,13 @@ class MaturaSession extends Model
         return $this->hasMany(MaturaEvent::class);
     }
 
+    public function latestSetupConfiguration(): HasOne
+    {
+        return $this->hasOne(MaturaEvent::class)->ofMany(['id' => 'max'], function (Builder $query): void {
+            $query->whereIn('action', ['configured', 'configuration_changed']);
+        });
+    }
+
     /**
      * Configuration snapshots use the existing audit log, including on installations without a schema update.
      *
@@ -46,8 +60,10 @@ class MaturaSession extends Model
      */
     public function setupConfiguration(): array
     {
-        $details = $this->events()->whereIn('action', ['configured', 'configuration_changed'])
-            ->latest('id')->first()?->details ?? [];
+        $snapshot = $this->relationLoaded('latestSetupConfiguration')
+            ? $this->latestSetupConfiguration
+            : $this->latestSetupConfiguration()->first();
+        $details = $snapshot?->details ?? [];
 
         return [
             'selected_classes' => $details['selected_classes'] ?? $this->students()

@@ -26,6 +26,7 @@ use App\Services\NetworkTestAssessmentPdf;
 use App\Services\NetworkTestDropboxFolders;
 use App\Services\NetworkTestService;
 use App\Services\TeachingCourseWorkEntrySyncService;
+use App\Support\SchooltoolAssessmentJson;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -1518,19 +1519,24 @@ test('the course text prompt keeps complete participants separate and omits name
     $this->getJson($url)->assertOk()->assertJsonPath('text', $result);
 });
 
-test('the network assessment imports a bound practice and question package and preserves missing submissions and former results', function (): void {
-    Storage::fake('local');
-    [$fake, $connection] = fakeNetworkDropbox($this->teacher);
-    Schoolyear::findOrFail($this->course->schoolyear_id)->update(['name' => '2026/27', 'concerns' => '2026/27']);
+function configureNetworkAssessmentGrading(TeachingCourse $course, User $teacher): void
+{
+    Schoolyear::findOrFail($course->schoolyear_id)->update(['name' => '2026/27', 'concerns' => '2026/27']);
     $area = TeachingEntryArea::factory()->create([
-        'school_id' => $this->course->school_id, 'schoolyear_id' => $this->course->schoolyear_id, 'user_id' => $this->teacher->id,
+        'school_id' => $course->school_id, 'schoolyear_id' => $course->schoolyear_id, 'user_id' => $teacher->id,
     ]);
-    $this->course->update(['teaching_entry_area_id' => $area->id]);
+    $course->update(['teaching_entry_area_id' => $area->id]);
     TeachingEntryDefinition::factory()->create([
-        'school_id' => $this->course->school_id, 'schoolyear_id' => $this->course->schoolyear_id, 'user_id' => $this->teacher->id,
+        'school_id' => $course->school_id, 'schoolyear_id' => $course->schoolyear_id, 'user_id' => $teacher->id,
         'teaching_entry_area_id' => $area->id, 'short_name' => 'NW', 'category' => 'Benotung',
         'has_properties' => true, 'properties_mode' => 'points', 'maximum_points' => 35,
     ]);
+}
+
+test('the network assessment imports a bound practice and question package and preserves missing submissions and former results', function (): void {
+    Storage::fake('local');
+    [$fake, $connection] = fakeNetworkDropbox($this->teacher);
+    configureNetworkAssessmentGrading($this->course, $this->teacher);
     $this->student->update(['first_name' => 'Ada', 'last_name' => 'FiktivA']);
     $this->classmate->update(['first_name' => 'Berta', 'last_name' => 'FiktivB']);
     $this->actingAs($this->teacher, 'web');
@@ -1574,23 +1580,30 @@ test('the network assessment imports a bound practice and question package and p
     $exportUrl = route('admin.teaching-tools.network-tests.courseTextPrompt', ['networkTest' => $id, 'assessment' => 1]);
     $context = $this->getJson($exportUrl)->assertOk()->assertJsonCount(2, 'people')
         ->assertJsonPath('target.id', 'id:exam')->assertJsonPath('target.path', mb_strtolower($root).'/Netzwerktest')
+        ->assertJsonPath('question_scoring.status', 'confirmation_required')
         ->assertJsonPath('people.0.practical.room_plan_state.floorLayoutVersion', 2)
         ->assertJsonPath('people.0.practical.room_plan_state.placements.0.rackModules', $plan['placements'][0]['rackModules'])
-        ->assertJsonPath('people.0.scoreable_criteria', ['Fragen zu Geräten'])
+        ->assertJsonPath('people.0.scoreable_criteria', [])
         ->assertJsonPath('people.1.submission_state', 'not_received')->assertJsonPath('people.1.practical', null)->json();
     expect(json_encode($context, JSON_THROW_ON_ERROR))->not->toContain('FiktivA', 'FiktivB');
     $pdf = Pdf::loadHTML('<p>Fiktive Auswertung</p>')->output();
     $pdfReference = ['filename' => 'Gesamtübersicht.pdf', 'sha256' => hash('sha256', $pdf)];
     $package = ['schema_version' => 1, 'kind' => 'schooltool.assessment', 'overview_pdf' => $pdfReference]
         + array_intersect_key($context, array_flip(['exercise_id', 'exercise', 'rubric', 'maximum_minor']));
-    $package['records'] = array_map(function (array $person) use ($context): array {
+    $legacyScope = [$context['exercise_id'], $context['exercise'], $context['rubric'], $context['target'], $test->clock_version,
+        $test->room_plan, $test->room_plan_mode, $test->question_pools, [$this->student->id, $this->classmate->id],
+        app(DropboxModuleLinks::class)->current($work)?->getAttributes()];
+    $package['records'] = array_map(function (array $person) use ($context, $legacyScope, $attempt): array {
         $received = $person['submission_state'] === 'received';
         $values = $received ? [300, 400] : [null, null];
+        $legacySource = hash_hmac('sha256', SchooltoolAssessmentJson::digest([$legacyScope, $person['participant_id'],
+            $person['person'], $person['candidate_folder_sha256'], $person['submission_state'], $person['submission_note'],
+            $received ? $attempt->getAttributes() : null, null]), config('app.key'));
 
         return array_intersect_key($person, array_flip(['participant_id', 'identity', 'submission_state', 'submission_note'])) + [
             'evaluation_state' => $received ? 'complete' : 'open', 'evaluation_note' => $person['submission_note'],
             'total_minor' => $received ? 700 : null, 'adjustments' => [], 'comment' => $received ? 'Fachlich begründete Teilpunkte.' : 'Offen.',
-            'source_fingerprint' => hash('sha256', $person['source_key'].':'.($values[0] ?? 'open')), 'pdf' => null,
+            'source_fingerprint' => hash('sha256', $legacySource.':'.($values[0] ?? 'open')), 'pdf' => null,
             'criteria' => array_map(fn (array $criterion, ?int $value): array => $criterion + [
                 'earned_minor' => $value, 'checkability' => $received ? 'checkable' : 'unresolved', 'reason' => 'Fiktiver Prüfbeleg.',
             ], $context['rubric'], $values),
@@ -1607,6 +1620,23 @@ test('the network assessment imports a bound practice and question package and p
     $url = route('teaching.course-works.import-json', $work);
     $payload = fn (array $data): array => ['package' => TeachingWorkJsonFixture::upload($data),
         'pdfs' => [UploadedFile::fake()->createWithContent($pdfReference['filename'], $pdf)]];
+    $unconfirmed = $package;
+    foreach ($context['people'] as $index => $person) {
+        $unconfirmed['records'][$index]['source_fingerprint'] = hash('sha256', $person['source_key'].':'.($index === 0 ? 300 : 'open'));
+    }
+    $withoutRule = $this->postJson($url, $payload($unconfirmed))->assertUnprocessable()->assertJsonValidationErrors('package');
+    expect($withoutRule->json('errors.package.0'))->toContain('bestätigten Punkteschlüssel');
+    $practicalOnly = $unconfirmed;
+    $practicalOnly['records'][0]['evaluation_state'] = 'partial';
+    $practicalOnly['records'][0]['total_minor'] = null;
+    $practicalOnly['records'][0]['criteria'][1]['earned_minor'] = null;
+    $practicalOnly['records'][0]['criteria'][1]['checkability'] = 'unresolved';
+    $this->postJson($url, $payload($practicalOnly))->assertOk()->assertJsonPath('preview.can_import', true)
+        ->assertJsonPath('preview.rows.0.will_replace', false);
+    $mixed = $package;
+    $mixed['records'][1]['source_fingerprint'] = $unconfirmed['records'][1]['source_fingerprint'];
+    $mixedVersions = $this->postJson($url, $payload($mixed))->assertUnprocessable()->assertJsonValidationErrors('package');
+    expect($mixedVersions->json('errors.package.0'))->toContain('mischt unterschiedliche Fassungen');
     $foreign = $package;
     $foreign['exercise_id'] = 'network-test:99:999:999';
     $this->postJson($url, $payload($foreign))->assertUnprocessable()->assertJsonValidationErrors('package');
@@ -1639,6 +1669,143 @@ test('the network assessment imports a bound practice and question package and p
         ->and((float) TeachingCourseStudentEntry::where('teaching_course_work_id', $workId)->where('user_id', $this->student->id)->value('grade'))->toBe(7.0);
     $attempt->increment('revision');
     $this->postJson($url, $payload($package))->assertUnprocessable()->assertJsonValidationErrors('package');
+
+    $currentContext = $this->getJson($exportUrl)->assertOk()->json();
+    $ruleUrl = route('admin.teaching-tools.network-tests.confirmQuestionScoring', $test);
+    $this->putJson($ruleUrl, [
+        'rule' => $currentContext['question_scoring']['rule'], 'confirmation_token' => $currentContext['question_scoring']['confirmation_token'],
+    ])->assertNoContent();
+    expect($work->fresh()->getRawOriginal())->toBe($stored);
+    $confirmed = $this->getJson($exportUrl)->assertOk()->assertJsonPath('question_scoring.status', 'confirmed')->json();
+    $withConfirmedSource = $package;
+    foreach ($confirmed['people'] as $index => $person) {
+        $withConfirmedSource['records'][$index]['source_fingerprint'] = hash('sha256', $person['source_key'].':'.($index === 0 ? 300 : 'open'));
+    }
+    $wrongScore = $this->postJson($url, $payload($withConfirmedSource))->assertUnprocessable()->assertJsonValidationErrors('package');
+    expect($wrongScore->json('errors.package.0'))->toContain('bestätigten Punkteschlüssel');
+    $withConfirmedSource['records'][0]['criteria'][1]['earned_minor'] = 250;
+    $withConfirmedSource['records'][0]['total_minor'] = 550;
+    $confirmedHash = $this->postJson($url, $payload($withConfirmedSource))->assertOk()
+        ->assertJsonPath('preview.can_import', true)->assertJsonPath('preview.rows.0.total_minor', 550)->json('preview.hash');
+    $this->postJson($url, $payload($withConfirmedSource) + ['apply' => true, 'hash' => $confirmedHash])->assertOk();
+    $this->getJson($roster)->assertOk()->assertJsonPath('0.assessment', ['practice_minor' => 300, 'question_minor' => 250, 'total_minor' => 550]);
+    expect($earlierEntry->fresh()->getRawOriginal())->toBe($earlierEntry->getRawOriginal());
+});
+
+test('a linked ended test confirms the exact question scoring explicitly and preserves unavailable areas', function (): void {
+    Storage::fake('local');
+    configureNetworkAssessmentGrading($this->course, $this->teacher);
+    $this->student->update(['first_name' => 'Ada', 'last_name' => 'FiktivA']);
+    $this->classmate->update(['first_name' => 'Berta', 'last_name' => 'FiktivB']);
+    $this->actingAs($this->teacher, 'web');
+    $id = $this->postJson($this->createUrl, array_replace($this->testInput, [
+        'points' => ['build' => 30, 'device' => 3, 'additional' => 2],
+    ]))->assertCreated()->json('id');
+    $this->postJson('/api/admin/teaching/course_works',
+        networkWorkRequest($this->course, [$this->student, $this->classmate], existingNetworkSelection($id)) + ['type' => 'NW'])->assertCreated();
+    $test = NetworkTest::findOrFail($id);
+    $confirm = route('admin.teaching-tools.network-tests.confirmQuestionScoring', $id);
+    $export = route('admin.teaching-tools.network-tests.courseTextPrompt', ['networkTest' => $id, 'assessment' => 1]);
+    $rule = 'equal_partial_half_v1';
+    $dummy = ['rule' => $rule, 'confirmation_token' => str_repeat('0', 64)];
+    $this->putJson($confirm, $dummy)->assertConflict();
+    $test->forceFill(['starts_at' => now()->subHour()->timestamp, 'ends_at' => now()->subMinute()->timestamp,
+        'dropbox_setup' => ['status' => 'ready']])->save();
+    $attempt = $test->attempts()->create(['student_id' => $this->student->id, 'questions' => [
+        'device' => [['id' => 1, 'question' => 'Router'], ['id' => 2, 'question' => 'Switch'], ['id' => 3, 'question' => 'Server']],
+        'additional' => [['id' => 10, 'question' => 'LAN'], ['id' => 11, 'question' => 'DNS', 'type' => 'multiple']],
+    ], 'answers' => [['question_id' => 1, 'answer' => 'Fachliche Antwort'], ['question_id' => 2, 'answer' => "\u{00a0}"],
+        ['question_id' => 10, 'answer' => 'Antwort zum LAN']],
+        'room_plan_state' => ['floorLayoutVersion' => 2, 'placements' => [
+            ['id' => 1, 'deviceId' => 'server-rack', 'x' => .25, 'y' => .8, 'rackModules' => ['patch-panel', 'switch', 'router', 'server']],
+        ], 'connections' => []],
+        'completed_at' => now()->subMinute()->timestamp, 'completion_reason' => 'timeout']);
+    $untouchedAttempt = $attempt->refresh()->getRawOriginal();
+
+    $draft = $this->getJson($export)->assertOk()->assertJsonPath('question_scoring.status', 'confirmation_required')
+        ->assertJsonPath('question_scoring.rule', $rule)->assertJsonPath('question_scoring.areas', [
+            ['section' => 'device', 'criterion' => 'Fragen zu Geräten', 'maximum_minor' => 300, 'question_count' => 3, 'full_minor' => 100, 'partial_minor' => 50],
+            ['section' => 'additional', 'criterion' => 'Weitere Fragen', 'maximum_minor' => 200, 'question_count' => 2, 'full_minor' => 100, 'partial_minor' => 50],
+        ])->assertJsonPath('people.0.submission_note', 'Mit Fristablauf abgeschlossen')->json();
+    expect($test->fresh()->question_scoring)->toBeNull();
+    $payload = ['rule' => $rule, 'confirmation_token' => $draft['question_scoring']['confirmation_token']];
+    $this->putJson($confirm, array_replace($payload, ['rule' => 'unapproved']))->assertUnprocessable()->assertJsonValidationErrors('rule');
+    Auth::forgetGuards();
+    $this->actingAs($this->otherTeacher, 'web')->putJson($confirm, $payload)->assertNotFound();
+    Auth::forgetGuards();
+    $this->actingAs($this->teacher, 'web');
+    $originalPoints = $test->points;
+    $test->forceFill(['points' => array_replace($originalPoints, ['device' => 3.03, 'additional' => 2.01])])->save();
+    $this->getJson($export)->assertOk()->assertJsonPath('question_scoring.status', 'unavailable')
+        ->assertJsonMissingPath('question_scoring.confirmation_token')->assertJsonPath('question_scoring.areas.0.full_minor', null);
+    $this->putJson($confirm, $payload)->assertConflict();
+    $test->forceFill(['points' => array_replace($originalPoints, ['additional' => 2.01])])->save();
+    $this->getJson($export)->assertOk()->assertJsonPath('question_scoring.status', 'confirmation_required')
+        ->assertJsonPath('question_scoring.areas.0.full_minor', 100)->assertJsonPath('question_scoring.areas.1.full_minor', null);
+    $this->putJson($confirm, $payload)->assertConflict();
+    $test->forceFill(['points' => $originalPoints])->save();
+
+    $this->putJson($confirm, $payload)->assertNoContent();
+    $saved = $test->fresh()->getRawOriginal();
+    expect($test->fresh()->question_scoring['confirmed_by'])->toBe($this->teacher->id);
+    $this->putJson($confirm, $payload)->assertNoContent();
+    expect($test->fresh()->getRawOriginal())->toBe($saved)->and($attempt->fresh()->getRawOriginal())->toBe($untouchedAttempt);
+    $context = $this->getJson($export)->assertOk()->assertJsonPath('question_scoring.status', 'confirmed')
+        ->assertJsonMissingPath('question_scoring.confirmation_token')->assertJsonPath('people.0.scoreable_criteria', ['Fragen zu Geräten'])
+        ->assertJsonPath('people.0.areas.1.bereichsmaximum_umfasst_auch_ausgelassene_aufgaben', true)
+        ->assertJsonPath('people.1.submission_state', 'not_received')->assertJsonPath('people.1.scoreable_criteria', [])->json();
+    expect($context['people'][0]['source_key'])->not->toBe($draft['people'][0]['source_key']);
+
+    $work = $test->teachingCourseWork;
+    $import = route('teaching.course-works.import-json', $work);
+    $pdf = Pdf::loadHTML('<p>Fiktive Netzwerktest-Auswertung</p>')->output();
+    $filename = 'Gesamtübersicht.pdf';
+    $makePackage = function (array $context, int $device, ?int $additional) use ($pdf, $filename): array {
+        $package = ['schema_version' => 1, 'kind' => 'schooltool.assessment',
+            'overview_pdf' => ['filename' => $filename, 'sha256' => hash('sha256', $pdf)]]
+            + array_intersect_key($context, array_flip(['exercise_id', 'exercise', 'rubric', 'maximum_minor']));
+        $package['records'] = array_map(function (array $person) use ($context, $device, $additional): array {
+            $received = $person['submission_state'] === 'received';
+            $values = $received ? [3000, $device, $additional] : [null, null, null];
+            $complete = $received && $additional !== null;
+
+            return array_intersect_key($person, array_flip(['participant_id', 'identity', 'submission_state', 'submission_note'])) + [
+                'evaluation_state' => $complete ? 'complete' : ($received ? 'partial' : 'open'),
+                'evaluation_note' => $person['submission_note'], 'adjustments' => [], 'total_minor' => $complete ? array_sum($values) : null,
+                'comment' => $received ? 'Fiktive Kriterienprüfung.' : 'Offen.', 'pdf' => null,
+                'source_fingerprint' => hash('sha256', $person['source_key'].':'.($values[0] ?? 'open')),
+                'criteria' => array_map(fn (array $criterion, ?int $value): array => $criterion + [
+                    'earned_minor' => $value, 'checkability' => $value === null ? 'unresolved' : 'checkable', 'reason' => 'Fiktiver Prüfbeleg.',
+                ], $context['rubric'], $values),
+            ];
+        }, $context['people']);
+
+        return ['package' => TeachingWorkJsonFixture::upload($package), 'pdfs' => [UploadedFile::fake()->createWithContent($filename, $pdf)]];
+    };
+    $this->postJson($import, $makePackage($context, 50, null))->assertOk()->assertJsonPath('preview.can_import', true)
+        ->assertJsonPath('preview.rows.0.will_replace', false);
+    $tooHigh = $this->postJson($import, $makePackage($context, 150, null))->assertUnprocessable()->assertJsonValidationErrors('package');
+    expect($tooHigh->json('errors.package.0'))->toContain('beantworteten Fragen');
+    $uncheckable = $this->postJson($import, $makePackage($context, 0, 0))->assertUnprocessable()->assertJsonValidationErrors('package');
+    expect($uncheckable->json('errors.package.0'))->toContain('auswertbare Fragenbereiche');
+
+    $attempt->update(['answers' => []]);
+    $this->getJson($export)->assertOk()->assertJsonPath('people.0.submission_state', 'received')->assertJsonPath('people.0.scoreable_criteria', []);
+    $questions = $attempt->questions;
+    unset($questions['additional'][1]['type']);
+    $attempt->update(['questions' => $questions, 'answers' => array_map(fn (array $question): array => [
+        'question_id' => $question['id'], 'answer' => 'Fiktive fachliche Antwort zum Thema '.$question['question'],
+    ], [...$questions['device'], ...$questions['additional']])]);
+    $completeContext = $this->getJson($export)->assertOk()->assertJsonPath('people.0.scoreable_criteria', ['Fragen zu Geräten', 'Weitere Fragen'])
+        ->assertJsonPath('maximum_minor', 3500)->json();
+    $previewHash = $this->postJson($import, $makePackage($completeContext, 300, 200))->assertOk()
+        ->assertJsonPath('preview.can_import', true)->assertJsonPath('preview.rows.0.total_minor', 3500)
+        ->assertJsonPath('preview.rows.1.will_replace', false)->json('preview.hash');
+    $this->postJson($import, $makePackage($completeContext, 300, 200) + ['apply' => true, 'hash' => $previewHash])->assertOk();
+    $this->getJson(route('admin.teaching-tools.network-tests.participants', $id))->assertOk()
+        ->assertJsonPath('0.assessment', ['practice_minor' => 3000, 'question_minor' => 500, 'total_minor' => 3500])
+        ->assertJsonPath('1.status', 'missing')->assertJsonMissingPath('1.assessment');
+    expect((float) $work->teachingCourseStudentEntries()->where('user_id', $this->student->id)->value('grade'))->toBe(35.0);
 });
 
 test('the network assessment export confirms an older work folder independently of its artifact folders', function (): void {

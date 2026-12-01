@@ -31,15 +31,18 @@
                                 <time :datetime="session.exam_date.slice(0, 10)">{{ dateFormatter.format(new Date(session.exam_date)) }}</time>
                             </div>
                         </div>
-                        <span class="text-body-2 text-medium-emphasis">{{ session.rooms_count }} Räume · {{ session.students_count }} Schüler im Raum</span>
-                        <v-chip size="small" variant="tonal" :color="session.status === 'active' ? 'success' : undefined">{{ lifecycleLabels[session.status] }}</v-chip>
-                        <div v-if="session.can_manage" class="matura-row-actions d-flex flex-wrap justify-end">
-                            <v-btn :id="`matura-classes-${session.id}`" variant="text" color="primary"
-                                :aria-label="`Klassen für ${session.name}`" @click="openSelection(session, 'classes')">Klassen</v-btn>
-                            <v-btn :id="`matura-students-${session.id}`" variant="text" color="primary"
-                                :aria-label="`Schüler für ${session.name}`" @click="openSelection(session, 'students')">Schüler</v-btn>
-                            <v-btn :id="`matura-rooms-${session.id}`" variant="text" color="primary"
-                                :aria-label="`Räume für ${session.name}`" @click="openSelection(session, 'rooms')">Räume</v-btn>
+                        <div class="matura-sections mt-3">
+                            <div v-for="section in sections" v-show="session.can_manage || section.mode === 'classes'"
+                                :key="section.mode" class="matura-section">
+                                <v-btn v-if="session.can_manage" :id="`matura-${section.mode}-${session.id}`" type="button"
+                                    variant="outlined" color="primary" aria-haspopup="dialog"
+                                    :aria-label="`${section.label} für ${session.name}`"
+                                    @click="openSelection(session, section.mode)">{{ section.label }}</v-btn>
+                                <span v-else class="text-body-2 text-medium-emphasis">{{ section.label }}</span>
+                                <span v-if="section.mode === 'classes'" class="matura-class-names text-body-2">
+                                    {{ session.selected_classes?.length ? session.selected_classes.join(', ') : 'Keine Klassen ausgewählt' }}
+                                </span>
+                            </div>
                         </div>
                     </li>
                 </ul>
@@ -52,7 +55,7 @@
         </template>
     </section>
     <MaturaRoomsDialog v-if="selectionTarget?.mode === 'rooms'" :key="selectionTarget.session.id"
-        :session="selectionTarget.session" @close="closeSelection" @saved="updateRoomCount" />
+        :session="selectionTarget.session" @close="closeSelection" />
     <MaturaSelectionEditor v-else-if="selectionTarget" :key="`${selectionTarget.mode}-${selectionTarget.session.id}`"
         :session="selectionTarget.session" :mode="selectionTarget.mode" @close="closeSelection" @saved="finishSelection" />
 </template>
@@ -92,8 +95,12 @@ const visibleSessions = computed(() => {
     const start = (currentPage.value - 1) * sessionsPerPage
     return sessions.value.slice(start, start + sessionsPerPage)
 })
-const lifecycleLabels = { draft: 'Vorbereitung', active: 'Läuft', closed: 'Abgeschlossen' }
 const dateFormatter = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeZone: 'Europe/Vienna' })
+const sections = [
+    { mode: 'classes', label: 'Klassen' },
+    { mode: 'students', label: 'Schüler' },
+    { mode: 'rooms', label: 'Räume' },
+]
 const selectionTarget = ref(null)
 const ready = ref(true)
 const loading = ref(false)
@@ -136,17 +143,11 @@ async function closeSelection() {
 }
 
 function finishSelection(data) {
-    if (selectionTarget.value?.mode === 'classes') updateRow({ students_count: data.students_count })
+    if (selectionTarget.value?.mode === 'classes') {
+        const id = selectionTarget.value.session.id
+        sessions.value = sessions.value.map((session) => session.id === id ? { ...session, selected_classes: data.selected_classes } : session)
+    }
     void closeSelection()
-}
-
-function updateRoomCount(count) {
-    if (selectionTarget.value?.mode === 'rooms') updateRow({ rooms_count: count })
-}
-
-function updateRow(fields) {
-    const id = selectionTarget.value.session.id
-    sessions.value = sessions.value.map((session) => session.id === id ? { ...session, ...fields } : session)
 }
 
 function openCreation() {
@@ -236,16 +237,17 @@ onBeforeUnmount(() => { contextVersion++; listRequest++ })
 
 <style scoped>
 .matura-list { list-style: none; padding: 0; }
-.matura-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content max-content 260px; gap: 16px; align-items: center; padding: 12px 16px; }
+.matura-row { padding: 16px; }
 .matura-row + .matura-row { border-top: 1px solid var(--admin-page-border, #e7e9ef); }
 .matura-row-name { overflow-wrap: anywhere; }
-.matura-row-actions { justify-self: end; }
-@media (max-width: 1000px) {
-    .matura-row { grid-template-columns: minmax(0, 1fr) max-content; gap: 4px 12px; }
-    .matura-row > .v-chip { justify-self: start; }
-    .matura-row-actions { grid-column: 2; grid-row: 1 / span 3; max-width: 260px; }
-}
+.matura-sections { display: grid; gap: 8px; }
+.matura-section { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: center; gap: 4px 12px; }
+.matura-section .v-btn { justify-content: flex-start; min-height: 44px; max-width: 100%; font-weight: 650; text-transform: none; letter-spacing: normal; }
+.matura-section .v-btn:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+.matura-class-names { overflow-wrap: anywhere; }
 @media (max-width: 520px) {
-    .matura-row-actions { grid-column: 1 / -1; grid-row: auto; }
+    .matura-section { grid-template-columns: minmax(0, 1fr); }
+    .matura-section .v-btn { width: min(100%, 7rem); }
+    .matura-class-names { padding: 2px 0 4px; }
 }
 </style>

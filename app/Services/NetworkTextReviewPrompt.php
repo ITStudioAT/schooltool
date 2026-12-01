@@ -46,12 +46,23 @@ class NetworkTextReviewPrompt
 
     public function hasScoreableArea(NetworkTestAttempt $attempt, string $section): bool
     {
+        return $this->scoreableAnswerCount($attempt, $section) > 0;
+    }
+
+    public function scoreableAnswerCount(NetworkTestAttempt $attempt, string $section, ?int $expectedCount = null): int
+    {
         $assigned = $attempt->questions[$section] ?? [];
         $answers = array_column($attempt->answers ?? [], 'answer', 'question_id');
 
-        return $assigned !== []
-            && collect($assigned)->every(fn (mixed $question): bool => $this->isTextQuestion($question))
-            && collect($assigned)->contains(fn (array $question): bool => $this->nonBlankText($answers[$question['id']] ?? null) !== null);
+        if (! is_array($assigned) || $assigned === [] || ! collect($assigned)->every($this->isTextQuestion(...))) {
+            return 0;
+        }
+        if ($expectedCount !== null && (count($assigned) !== $expectedCount
+            || count(array_unique(array_column($assigned, 'id'))) !== $expectedCount)) {
+            return 0;
+        }
+
+        return count(array_filter($assigned, fn (array $question): bool => $this->nonBlankText($answers[$question['id']] ?? null) !== null));
     }
 
     public function attemptSections(NetworkTest $test, NetworkTestAttempt $attempt, User $owner): array

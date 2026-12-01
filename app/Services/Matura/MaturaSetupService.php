@@ -31,7 +31,7 @@ class MaturaSetupService
                 abort_unless($session->status === 'draft', 409, 'Räume und Schüler können nur vor dem Start geändert werden.');
                 abort_if($session->accesses()->exists(), 409, 'Vor einer Raumänderung bitte einen neuen Entwurf anlegen; vergebene Zugänge müssen ihrer Station zugeordnet bleiben.');
                 abort_if($rooms === [] && $session->rooms()->exists(), 422, 'Bitte mindestens einen Raum angeben.');
-                $session->students()->delete();
+                $session->assignedStudents()->delete();
                 $session->rooms()->delete();
                 $session->update($attributes);
             } else {
@@ -96,10 +96,11 @@ class MaturaSetupService
     /**
      * @param  list<string>  $addedClasses
      * @param  list<string>  $removedClasses
+     * @return array{selected_classes: list<string>, students_count: int}
      */
-    public function updateClasses(MaturaSession $existing, User $manager, array $addedClasses, array $removedClasses): int
+    public function updateClasses(MaturaSession $existing, User $manager, array $addedClasses, array $removedClasses): array
     {
-        return DB::transaction(function () use ($existing, $manager, $addedClasses, $removedClasses): int {
+        return DB::transaction(function () use ($existing, $manager, $addedClasses, $removedClasses): array {
             $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
             abort_unless($this->canEditSetup($session), 409, 'Die Klassenzuordnung kann nur vor dem Start und ohne vergebene Zugänge geändert werden.');
             abort_if(array_intersect($addedClasses, $removedClasses) !== [], 422, 'Eine Klasse kann nur hinzugefügt oder entfernt werden.');
@@ -121,7 +122,7 @@ class MaturaSetupService
                 ] + $configuration);
             }
 
-            return $session->students()->count();
+            return ['selected_classes' => $selectedClasses, 'students_count' => $session->assignedStudents()->count()];
         }, 3);
     }
 
@@ -172,34 +173,49 @@ class MaturaSetupService
         }, 3);
     }
 
-    /** @return array{rooms: list<array{id: int, name: string, students_count: int}>, editable: bool} */
+    /** @return array{rooms: list<array{id: int, name: string, students_count: int}>, unassigned_manual_students: list<array{id: int, name: string, class_name: ?string}>, editable: bool} */
     public function roomSelection(MaturaSession $session): array
     {
         return [
             'rooms' => $session->rooms()->withCount('students')->orderBy('id')->get()
                 ->map(fn (MaturaRoom $room): array => $room->only(['id', 'name', 'students_count']))->all(),
+            'unassigned_manual_students' => $session->students()->whereNull('matura_room_id')->whereNull('import116_id')
+                ->orderBy('name')->orderBy('id')->get(['id', 'name', 'class_name'])->toArray(),
             'editable' => $this->canEditSetup($session),
         ];
     }
 
-    /** @return array{room: array{id: int, name: string, students_count: int}, rooms_count: int} */
-    public function saveRoom(MaturaSession $existing, User $manager, string $name, ?int $roomId = null): array
+    /** @return array{room: array{id: int, name: string, students_count: int}, rooms_count: int, students_count: int} */
+    public function saveRoom(MaturaSession $existing, User $manager, ?string $name, ?int $roomId = null, ?int $manualStudentId = null): array
     {
-        return DB::transaction(function () use ($existing, $manager, $name, $roomId): array {
+        return DB::transaction(function () use ($existing, $manager, $name, $roomId, $manualStudentId): array {
             $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
             abort_unless($this->canEditSetup($session), 409, 'Räume können nur vor dem Start und ohne vergebene Zugänge geändert werden.');
 
             $room = $roomId === null ? $session->rooms()->make() : $session->rooms()->findOrFail($roomId);
             abort_if(! $room->exists && $session->rooms()->count() >= 40, 422, 'Pro Matura können bis zu 40 Räume angelegt werden.');
-            $name = trim($name);
+            $name = trim($name ?? $room->name ?? '');
             abort_if($name === '', 422, 'Bitte gib einen Raumnamen an.');
             $duplicate = $session->rooms()->where('name', $name)
                 ->when($room->exists, fn (Builder $query) => $query->whereKeyNot($room->id))->exists();
             abort_if($duplicate, 422, 'Dieser Raumname ist in dieser Matura bereits vergeben.');
 
             $room->name = $name;
-            if ($room->isDirty('name')) {
+            $changed = $room->isDirty('name');
+            if ($changed) {
                 $room->save();
+            }
+
+            if ($manualStudentId !== null) {
+                $student = $session->students()->whereNull('import116_id')->findOrFail($manualStudentId);
+                abort_if($student->matura_room_id !== null && $student->matura_room_id !== $room->id, 409, 'Dieser Schüler ist bereits einem anderen Raum zugeordnet.');
+                if ($student->matura_room_id === null) {
+                    $student->update(['matura_room_id' => $room->id]);
+                    $changed = true;
+                }
+            }
+
+            if ($changed) {
                 $this->workflow->record($session, trim($manager->first_name.' '.$manager->last_name), 'configuration_changed', [
                     'room_id' => $room->id, 'name' => $room->name,
                 ] + $session->setupConfiguration());
@@ -208,6 +224,7 @@ class MaturaSetupService
             return [
                 'room' => $room->loadCount('students')->only(['id', 'name', 'students_count']),
                 'rooms_count' => $session->rooms()->count(),
+                'students_count' => $session->assignedStudents()->count(),
             ];
         }, 3);
     }
@@ -324,7 +341,7 @@ class MaturaSetupService
                 $session->accesses()->whereNull('revoked_at')->update(['revoked_at' => now()]);
             }
             if ($status === 'active') {
-                abort_unless($session->students()->exists(), 422, 'Bitte zuerst Schüler zuordnen.');
+                abort_unless($session->assignedStudents()->exists(), 422, 'Bitte zuerst Schüler zuordnen.');
             }
             $session->update(['status' => $status, 'waiting_places' => $places]);
             $this->workflow->record($session, trim($user->first_name.' '.$user->last_name), 'configuration_changed', [

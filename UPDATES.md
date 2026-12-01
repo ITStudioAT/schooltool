@@ -4,7 +4,8 @@
 
 ### Arbeiten
 
-- Workflow fixen
+- Workflow adaptiert
+- Bewertungen adaptiert
 
 ## 3.54.11
 

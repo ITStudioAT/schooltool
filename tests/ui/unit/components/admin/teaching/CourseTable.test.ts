@@ -168,6 +168,43 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount() }
     })
 
+    it('shows only the first curriculum entry and opens the complete date selection', async () => {
+        const { wrapper, courses, date } = mountCompletionTable(false, true)
+        const firstTitle = 'Netzwerkgrundlagen und -geräte'
+        const otherTitle = 'Vorstellung, Richtlinien, Inhalt, Beurteilung'
+        const adoptedMaterials = [
+            { id: 21, title: `Grundlagen: ${firstTitle}` },
+            { id: 10, title: 'Grundlagen: Fehlersuche' },
+        ]
+        const dialogSelector = '[data-testid="course-table-curriculum-dialog"]'
+        try {
+            courses.selected_course.course_dates = [
+                { id: 3, date: '2026-10-19', adopted_materials: adoptedMaterials },
+                { ...date, adopted_materials: [{ id: 22, title: 'Grundlagen: Verantwortung , Datenschutz und Sicherheit' }] },
+                { id: 2, date: '2026-10-05', adopted_materials: [] },
+                { id: 4, date: '2026-10-26', adopted_materials: [{ id: 23, title: otherTitle }, adoptedMaterials[0]] },
+            ] as never
+            await flushPromises()
+
+            const buttons = wrapper.findAll<HTMLButtonElement>('.course-table-curriculum-row td button')
+            const summaries = buttons.map(button =>
+                button.get('.course-table-curriculum-content, .course-table-curriculum-empty').text().replace(/\s+/gu, ' '),
+            )
+            expect(summaries).toEqual(['—', 'Verantwortung, Datenschutz und Sicherheit', `${firstTitle}…`, `${otherTitle}…`])
+            expect(buttons[2].attributes('aria-label')).toContain('Curriculum-Details öffnen')
+            expect(buttons[2].attributes('aria-haspopup')).toBe('dialog')
+            expect(wrapper.find(dialogSelector).exists()).toBe(false)
+
+            await buttons[2].get('.course-table-curriculum-content-more').trigger('click')
+            const dialog = wrapper.get(dialogSelector)
+            const linkedEntries = dialog.get('[data-testid="course-table-old-curriculum-links"]').findAll('v-list-item')
+            expect(linkedEntries.map(entry => entry.attributes('title'))).toEqual(adoptedMaterials.map(material => material.title))
+            await dialog.findAll('button').find(button => button.text() === 'Schließen')!.trigger('click')
+            expect(wrapper.find(dialogSelector).exists()).toBe(false)
+            expect(courses.selected_course.course_dates[0].adopted_materials).toEqual(adoptedMaterials)
+        } finally { wrapper.unmount() }
+    })
+
     it.each(['entries', 'attendance'])('labels every column of the highlighted date and refreshes at midnight in the %s view', async (view) => {
         vi.useFakeTimers()
         vi.setSystemTime(new Date('2026-10-07T21:59:59Z'))
@@ -188,7 +225,9 @@ describe('CourseTable manual work completion', () => {
             ;(wrapper.vm as any).refreshDeadlineClock()
             await flushPromises()
             expect(currentHeaders()).toHaveLength(1)
-            expect(currentHeaders()[0].text()).toContain('Nächster Unterrichtstag')
+            const nextDateLabel = currentHeaders()[0].get('.course-table-date-current-label')
+            expect(nextDateLabel.get('[aria-hidden="true"]').text()).toBe('Nächster')
+            expect(nextDateLabel.get('.d-sr-only').text()).toBe('Nächster Unterrichtstag')
             expect(currentHeaders()[0].text()).toContain('14.10.')
 
             courses.selected_course.course_dates = [{ id: 1, date: '2026-10-07' }, { id: 2, date: null }] as never
@@ -1833,6 +1872,7 @@ describe('CourseTable hourly cancellation dialog', () => {
         try {
             await flushPromises()
             const header = wrapper.get('[data-testid="course-date-cancellation-1"]')
+            expect(header.get('.course-table-date-hours').text()).toBe('5., 6.')
             expect(header.get('.course-table-date-time').text()).toBe('11:35–13:20')
 
             date.hours = [6, 5, 6]
@@ -1852,12 +1892,190 @@ describe('CourseTable hourly cancellation dialog', () => {
 
             date.hours = [5]
             await flushPromises()
+            expect(header.get('.course-table-date-hours').text()).toBe('5. Stunde')
             expect(header.get('.course-table-date-time').text()).toBe('11:40–12:30')
 
             date.hours = []
             await flushPromises()
             expect(header.find('.course-table-date-time').exists()).toBe(false)
         } finally { wrapper.unmount() }
+    })
+
+    it('shows the compact date and attendance for the selected course roster in both views', async () => {
+        const { wrapper, courses } = mountCancellationTable()
+        courses.selected_course = {
+            id: 18,
+            students_info: [
+                ...Array.from({ length: 14 }, (_, index) => ({ id: index + 10, last_name: `Test ${index}` })),
+                { id: 30, last_name: 'Abgemeldet', canceled_at: '2026-09-30' },
+            ],
+            course_dates: [
+                { id: 1, date: '2026-09-15', hours: [10], attendance_checked: true,
+                    attendance: { s_10: false, s_30: true, s_99: true } },
+                { id: 2, date: '2026-09-15', hours: [11], attendance_checked: false, attendance: { s_10: false, s_11: true } },
+                { id: 3, date: '2026-09-16', status: ['free'], attendance_checked: true },
+                { id: 4, date: '2026-09-22', hours: [2], attendance_checked: true },
+            ],
+        } as never
+        useSchoolHourStore().school_hours = [{ hour: 2, from: '08:40:00', until: '09:30:00' }] as never
+
+        try {
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-02T22:00:00Z') })
+            await flushPromises()
+            const dateHeaders = () => wrapper.findAll('.course-table-title-row th[data-course-date-key]')
+            const trigger = dateHeaders()[0].get('button[aria-label="Unterrichtsentfall bearbeiten"]')
+            expect(trigger.get('.course-table-date-title').text()).toBe('Di, 15.9.')
+            expect(trigger.get('.course-table-date-hours').text()).toBe('10. Stunde')
+            expect(dateHeaders()[0].get('.course-table-date-attendance-summary [aria-hidden="true"]').text()).toBe('13/14')
+            expect(dateHeaders()[0].get('.course-table-date-attendance-summary .d-sr-only').text()).toBe('13 von 14 anwesend')
+            expect(dateHeaders()[1].get('.course-table-date-attendance-summary [aria-hidden="true"]').text()).toBe('Anw. offen')
+            expect(dateHeaders()[2].find('.course-table-date-attendance-summary').exists()).toBe(false)
+            const referenceCell = dateHeaders()[3]
+            expect(referenceCell.get('.course-table-date-title').text()).toBe('Di, 22.9.')
+            expect(referenceCell.get('.course-table-date-hours').text()).toBe('2. Stunde')
+            expect(referenceCell.get('.course-table-date-time').text()).toBe('08:40–09:30')
+            expect(referenceCell.get('.course-table-date-attendance-summary [aria-hidden="true"]').text()).toBe('14/14')
+            expect(referenceCell.find('.course-table-date-completed').exists()).toBe(false)
+
+            await wrapper.setProps({ view: 'entries' })
+            expect(dateHeaders()[0].get('.course-table-date-attendance-summary [aria-hidden="true"]').text()).toBe('13/14')
+
+            useAdminStore().config = { user: { teaching_show_attendance: false } } as never
+            await flushPromises()
+            expect(wrapper.findAll('.course-table-date-attendance-summary')).toHaveLength(0)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('shows open attendance from the start of the lesson date in Vienna and keeps available future counts', async () => {
+        const { wrapper, courses } = mountCancellationTable()
+        courses.selected_course = {
+            id: 18,
+            students_info: [{ id: 10, last_name: 'Test' }],
+            course_dates: [
+                { id: 1, date: '2026-10-02', attendance_checked: false },
+                { id: 2, date: '2026-10-03', attendance_checked: false },
+                { id: 3, date: '2026-10-03', attendance_checked: false, attendance: { s_10: true } },
+            ],
+        } as never
+
+        try {
+            const attendanceLabel = (id: number) => wrapper.find(
+                `[data-course-date-key="course-date-${id}"] .course-table-date-attendance-summary [aria-hidden="true"]`,
+            )
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-02T21:59:59Z') })
+            expect(attendanceLabel(1).text()).toBe('Anw. offen')
+            expect(attendanceLabel(2).exists()).toBe(false)
+            expect(attendanceLabel(3).text()).toBe('1/1')
+
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-02T22:00:00Z') })
+            expect(attendanceLabel(1).text()).toBe('Anw. offen')
+            expect(attendanceLabel(2).text()).toBe('Anw. offen')
+            expect(attendanceLabel(3).text()).toBe('1/1')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('marks a documented past lesson with complete saved attendance in current and legacy formats', async () => {
+        const { wrapper, courses } = mountCancellationTable()
+        const students = Array.from({ length: 14 }, (_, index) => ({ id: index + 10, last_name: `Test ${index}` }))
+        const lesson = { date: '2026-09-22', hours: [2], content: '<p>Gespeicherter Teststoff</p>' }
+        const legacyAttendance = students.map(student => `att:s_${student.id}:1`)
+        courses.selected_course = {
+            id: 18,
+            students_info: students,
+            course_dates: [
+                { ...lesson, id: 1, attendance_checked: false,
+                    attendance: Object.fromEntries(students.map(student => [`s_${student.id}`, true])) },
+                { ...lesson, id: 2, status: legacyAttendance },
+                { ...lesson, id: 3, status: [...legacyAttendance.slice(0, -1), 'att:23:unknown'] },
+                { ...lesson, id: 4, attendance_checked: false, attendance: {}, attendance_counts: { present: 14, absent: 0 } },
+            ],
+        } as never
+        useSchoolHourStore().school_hours = [{ hour: 2, from: '08:40:00', until: '09:30:00' }] as never
+
+        try {
+            const dateHeaders = () => wrapper.findAll('.course-table-title-row th[data-course-date-key]')
+            const label = (index: number) => dateHeaders()[index]
+                .get('.course-table-date-attendance-summary [aria-hidden="true"]').text()
+            const completed = (index: number) => dateHeaders()[index]
+                .find('[role="img"][aria-label="Unterricht dokumentiert, Anwesenheit geprüft"]').exists()
+            await wrapper.setData({ deadlineNow: Date.parse('2026-09-23T12:00:00Z') })
+            await wrapper.setProps({ view: 'entries' })
+
+            expect(dateHeaders()[0].get('.course-table-date-title').text()).toBe('Di, 22.9.')
+            expect(dateHeaders()[0].get('.course-table-date-hours').text()).toBe('2. Stunde')
+            expect(dateHeaders()[0].get('.course-table-date-time').text()).toBe('08:40–09:30')
+            expect(wrapper.findAll('.course-table-content-cell')[0].text()).toContain('Gespeicherter Teststoff')
+            expect([completed(0), completed(1), completed(2), completed(3)]).toEqual([true, true, false, false])
+            expect([label(0), label(1), label(2), label(3)]).toEqual(['14/14', '14/14', 'Anw. offen', 'Anw. offen'])
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('marks future holidays and fully cancelled dates independently of attendance and content', async () => {
+        const { wrapper, courses } = mountCancellationTable()
+        courses.selected_course = {
+            id: 18,
+            students_info: [{ id: 10, last_name: 'Test' }],
+            course_dates: [
+                { id: 1, date: '2026-10-26', hours: [2], status: ['free'], free_reason: 'Ferien' },
+                { id: 2, date: '2026-10-27', hours: [2], status: ['entfaellt'], cancelled_hours: [2] },
+                { id: 3, date: '2026-10-28', hours: [2, 3], cancelled_hours: [2] },
+                { id: 4, date: '2026-10-29', hours: [], free_reason: 'Ferien' },
+            ],
+        } as never
+
+        try {
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-23T12:00:00Z') })
+            const completedDates = () => wrapper.findAll('.course-table-title-row [role="img"]')
+                .map(marker => [marker.element.closest('th')?.dataset.courseDateKey, marker.attributes('aria-label')])
+            const expected = [['course-date-1', 'Unterrichtsfrei'], ['course-date-2', 'Unterricht entfällt']]
+            expect(completedDates()).toEqual(expected)
+            const attendanceLabels = wrapper.findAll('.course-table-date-attendance-summary [aria-hidden="true"]')
+            expect(attendanceLabels.map(label => [label.element.closest('th')?.dataset.courseDateKey, label.text()]))
+                .toEqual([['course-date-2', '-']])
+
+            useAdminStore().config = { user: { teaching_show_attendance: false } } as never
+            await flushPromises()
+            expect(completedDates()).toEqual(expected)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('shows the accessible completion check for regular documented, checked dates after midnight in Vienna', async () => {
+        const { wrapper, courses } = mountCancellationTable()
+        const content = '<p>Beispielstoff</p>'
+        courses.selected_course = {
+            id: 18,
+            students_info: [{ id: 10, last_name: 'Test' }],
+            course_dates: [
+                { id: 1, date: '2026-10-01', content, attendance_checked: false, attendance: {}, status: ['att_checked:1'] },
+                { id: 2, date: '2026-10-01', content: '<p>&nbsp;</p>', attendance_checked: true },
+                { id: 3, date: '2026-10-01', content, attendance_checked: true, attendance: { s_10: null } },
+                { id: 4, date: '2026-10-02', content, status: ['att_checked:1'] },
+                { id: 5, date: '2026-10-03', content, attendance_checked: true },
+            ],
+        } as never
+
+        try {
+            const completionMarkers = () => wrapper.findAll('[role="img"][aria-label="Unterricht dokumentiert, Anwesenheit geprüft"]')
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-02T21:59:59Z') })
+            expect(completionMarkers()).toHaveLength(0)
+            expect(wrapper.get('[data-course-date-key="course-date-1"] .course-table-date-attendance-summary [aria-hidden="true"]').text())
+                .toBe('Anw. offen')
+
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-02T22:00:00Z') })
+            expect(completionMarkers()).toHaveLength(1)
+            expect(completionMarkers()[0].element.closest('th')?.dataset.courseDateKey).toBe('course-date-4')
+            expect(completionMarkers()[0].attributes('icon')).toBe('mdi-check')
+        } finally {
+            wrapper.unmount()
+        }
     })
 
     it.each([[[5]], [[6]], [[5, 6]]])('saves only the selected cancelled hours %j and updates the overview', async (hours) => {
@@ -2795,30 +3013,6 @@ describe('CourseTable', () => {
         expect(methods.curriculumContentForCourseDate({ adopted_materials: null })).toEqual([])
     })
 
-    it('preserves natural curriculum breaks while allowing long words to wrap', () => {
-        const methods = (CourseTable as any).methods
-
-        expect(methods.curriculumContentSegments('Einleitung/Überblick')).toEqual([
-            { endsWithSeparator: true, text: 'Einleitung/' },
-            { endsWithSeparator: false, text: 'Überblick' },
-        ])
-        expect(methods.curriculumContentSegments('Sehr lange Schreibübungen')).toEqual([
-            { endsWithSeparator: false, text: 'Sehr' },
-            { endsWithSeparator: false, text: 'lange' },
-            { endsWithSeparator: false, text: 'Schreibübungen' },
-        ])
-    })
-
-    it('limits displayed curriculum content to three item rows', () => {
-        const methods = (CourseTable as any).methods
-        const context = {
-            curriculumContentForCourseDate: () => ['Eins', 'Zwei', 'Drei', 'Vier'],
-        }
-
-        expect(methods.displayedCurriculumContentForCourseDate.call(context, {})).toEqual(['Eins', 'Zwei', 'Drei'])
-        expect(methods.hasAdditionalCurriculumContent.call(context, {})).toBe(true)
-    })
-
     it('normalizes every curriculum theme and unit for the persistent dialog', () => {
         const computed = (CourseTable as any).computed
 
@@ -3372,7 +3566,7 @@ describe('CourseTable', () => {
         })).toEqual([])
     })
 
-    it('builds separate weekday and date labels for date headers', () => {
+    it('keeps the compact weekday and date labels used in dialogs', () => {
         const methods = (CourseTable as any).methods
         const ctx = {
             getWeekdayShort: methods.getWeekdayShort,
@@ -7080,12 +7274,7 @@ describe('CourseTable', () => {
         expect(source).toContain('class="course-table-curriculum-row"')
         expect(source).toContain('<span>{{ assignedCurriculumTitle }}</span>')
         expect(source).toMatch(/<span>Curriculum<\/span>\s*<template v-if="hasAssignedCurriculum">\s*<br>\s*<span>\{\{ assignedCurriculumTitle \}\}<\/span>/u)
-        expect(source).toContain('v-for="(content, contentIndex) in displayedCurriculumContentForCourseDate(courseDate)"')
-        expect(source).toContain('v-if="contentIndex === 2 && hasAdditionalCurriculumContent(courseDate)"')
-        expect(source).toContain('@click="openCurriculumDialog(courseDate)"')
-        expect(source).toContain('@keydown.enter.prevent="openCurriculumDialog(courseDate)"')
-        expect(source).toContain('@keydown.space.prevent="openCurriculumDialog(courseDate)"')
-        expect(source).toContain('<v-dialog v-if="curriculaEnabled" v-model="curriculumDialog.open" persistent scrollable max-width="720">')
+        expect(source).toContain('<v-dialog v-if="curriculaEnabled" v-model="curriculumDialog.open" persistent scrollable max-width="720"')
         expect(source).toContain('data-testid="course-table-curriculum-dialog"')
         expect(source).toContain('v-for="topic in curriculumDialogTopics"')
         expect(source).toContain('v-for="unit in topic.units"')
@@ -7101,9 +7290,6 @@ describe('CourseTable', () => {
         expect(source).toContain(':deep(.course-table-curriculum-dialog-unit)')
         expect(source).toContain('min-height: 32px !important;')
         expect(source).toContain('@click="closeCurriculumDialog"')
-        expect(source).toContain('v-for="(segment, segmentIndex) in curriculumContentSegments(content)"')
-        expect(source).toMatch(/\.course-table-curriculum-content-item \{[\s\S]*-webkit-line-clamp: 3;[\s\S]*display: -webkit-box;[\s\S]*line-height: 13px;[\s\S]*max-height: 39px;[\s\S]*overflow: hidden;/u)
-        expect(source).toMatch(/\.course-table-curriculum-content-segment \{[\s\S]*overflow-wrap: anywhere;[\s\S]*white-space: normal;/u)
         expect(source).toContain('class="course-table-content-row"')
         expect(source).toContain('class="course-table-content-label-content"')
         expect(source).toContain('<span>Stoff</span>')
@@ -7121,9 +7307,6 @@ describe('CourseTable', () => {
         expect(source).toContain('<span>Inhalt</span>')
         expect(source).toContain('class="course-table-content-tooltip-html"')
         expect(source).toContain('v-html="courseDateFormattedContent(courseDate)"')
-        expect(source).toContain('-webkit-line-clamp: 3;')
-        expect(source).toContain('line-height: 13px;')
-        expect(source).toContain('max-height: 39px;')
         expect(source).toContain('padding: 0 5px;')
         expect(source).toContain('<v-dialog v-model="contentDialog.open" persistent max-width="720">')
         expect(source).toContain('data-testid="course-table-content-dialog"')
@@ -7455,7 +7638,6 @@ describe('CourseTable', () => {
         expect(source).toContain('studentPresencePercentage(student)')
         expect(source).toContain('justify-content: space-between;')
         expect(source).toContain('text-align: right;')
-        expect(source).toContain('class="course-table-date-weekday"')
         expect(source).toContain('class="course-table-date-title"')
         expect(source).toContain('text-align: center;')
         expect(source).toContain('table-layout: auto;')

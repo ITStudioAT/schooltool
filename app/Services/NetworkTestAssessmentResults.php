@@ -8,12 +8,17 @@ use App\Models\User;
 use App\Support\SchooltoolAssessmentJson;
 use Brick\Math\BigDecimal;
 use Brick\Math\Exception\MathException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class NetworkTestAssessmentResults
 {
+    public const EqualPartialHalfRule = 'equal_partial_half_v1';
+
     private const Criteria = ['build' => 'Praxis', 'device' => 'Fragen zu Geräten', 'additional' => 'Weitere Fragen'];
+
+    private const QuestionSections = ['device', 'additional'];
 
     public function __construct(
         private NetworkTestService $tests,
@@ -65,8 +70,33 @@ class NetworkTestAssessmentResults
             'target' => $target, 'artifact_folders_ready' => $artifactFoldersReady,
             'exercise_id' => $snapshot['exercise_id'], 'exercise' => $snapshot['exercise'],
             'rubric' => $snapshot['rubric'], 'maximum_minor' => array_sum(array_column($snapshot['rubric'], 'maximum_minor')),
+            'question_scoring' => $snapshot['question_scoring'],
             'practical_maximum' => $test->points['build'], 'people' => $people,
         ];
+    }
+
+    public function confirmQuestionScoring(NetworkTest $test, User $owner, int $confirmedBy, string $rule, string $token): void
+    {
+        DB::transaction(function () use ($test, $owner, $confirmedBy, $rule, $token): void {
+            $work = TeachingCourseWork::query()->lockForUpdate()->find($test->teaching_course_work_id);
+            $locked = NetworkTest::query()->lockForUpdate()->findOrFail($test->id);
+            abort_unless((int) $locked->owner_id === (int) $owner->id, 404);
+            abort_unless($work, 422, 'Der Test ist mit keiner Schooltool-Arbeit verbunden.');
+            $this->assertAssessmentTarget($locked, $work);
+
+            $scoring = $this->questionScoring($locked, $work, $this->rubric($locked));
+            $configuration = $this->questionScoringConfiguration($locked, $work, $scoring['areas']);
+            abort_unless(in_array($scoring['status'], ['confirmation_required', 'confirmed'], true)
+                && $scoring['rule'] === $rule && hash_equals($this->questionScoringToken($locked, $configuration), $token), 409,
+                'Der Punkteschlüssel kann mit diesem Stand nicht bestätigt werden. Bitte öffne den Bewertungskontext erneut.');
+
+            if ($scoring['status'] === 'confirmation_required') {
+                $locked->forceFill(['question_scoring' => [
+                    'rule' => $rule, 'configuration' => $configuration, 'confirmed_at' => now()->toISOString(),
+                    'confirmed_by' => $confirmedBy,
+                ]])->save();
+            }
+        }, 3);
     }
 
     /** @return array{people: array<string, array>, hash: string} */
@@ -74,11 +104,13 @@ class NetworkTestAssessmentResults
     {
         $snapshot = $this->snapshot($test, $work, lock: true);
         $people = $snapshot['people'];
+        $questionAreas = array_column($snapshot['question_scoring']['areas'], null, 'section');
         $this->parser->check($package['exercise_id'] === $snapshot['exercise_id']
             && $package['exercise'] == $snapshot['exercise'] && $package['rubric'] === $snapshot['rubric']
             && array_intersect(['submission_check', 'final_download', 'teacher_absence_decision'], array_keys($package)) === [],
             'Bewertungspaket gehört nicht zu dieser Netzwerktest-Arbeit oder verwendet ein anderes Raster.');
         $this->parser->check(count($package['records']) === count($people), 'Das Paket benötigt genau die zugeordneten Testteilnehmenden.');
+        $legacyPackage = null;
         foreach ($package['records'] as $record) {
             $person = $people[$record['participant_id']] ?? null;
             $this->parser->check($person !== null && $record['identity'] == $this->alias($person['label'])
@@ -92,12 +124,29 @@ class NetworkTestAssessmentResults
             $this->parser->check($practice === null || ($person['attempt']?->room_plan_state !== null
                 && ($test->room_plan_mode !== 'random' || $person['attempt']->room_layout !== null)),
                 'Praxispunkte benötigen einen vorhandenen auswertbaren Netzplan.');
-            $this->parser->check(hash_equals($this->fingerprint($person['key'], $practice), $record['source_fingerprint'] ?? ''),
+            $fingerprint = $record['source_fingerprint'] ?? '';
+            $currentSource = hash_equals($this->fingerprint($person['key'], $practice), $fingerprint);
+            $legacySource = ! $currentSource && $person['legacy_key'] !== null
+                && hash_equals($this->fingerprint($person['legacy_key'], $practice), $fingerprint);
+            $this->parser->check($currentSource || $legacySource,
                 'Abgabefassung oder Praxispunkte widersprechen dem kopierten Bewertungskontext.');
-            foreach (['device', 'additional'] as $section) {
-                $this->parser->check(($criteria[self::Criteria[$section]] ?? null) === null
-                    || in_array(self::Criteria[$section], $person['scoreable'], true),
+            $this->parser->check($legacyPackage === null || $legacyPackage === $legacySource,
+                'Bewertungspaket mischt unterschiedliche Fassungen des Bewertungskontexts.');
+            $legacyPackage = $legacySource;
+            $scoreable = $legacySource ? $person['legacy_scoreable'] : $person['scoreable'];
+            foreach (self::QuestionSections as $section) {
+                $label = self::Criteria[$section];
+                $earned = $criteria[$label] ?? null;
+                $this->parser->check($earned === null || $legacySource || $snapshot['question_scoring']['status'] === 'confirmed',
+                    'Fragenpunkte benötigen einen zum Bewertungskontext passenden bestätigten Punkteschlüssel.');
+                $this->parser->check($earned === null || in_array($label, $scoreable, true),
                     'Fragenpunkte sind nur für auswertbare Fragenbereiche zulässig.');
+                if ($earned !== null && $snapshot['question_scoring']['status'] === 'confirmed') {
+                    $area = $questionAreas[$section];
+                    $this->parser->check($earned <= $person['answered_questions'][$section] * $area['full_minor']
+                        && $earned % $area['partial_minor'] === 0,
+                        'Die Fragenpunkte für „'.$label.'“ passen nicht zum bestätigten Punkteschlüssel oder zu den beantworteten Fragen.');
+                }
             }
         }
 
@@ -129,12 +178,8 @@ class NetworkTestAssessmentResults
 
     private function snapshot(NetworkTest $test, TeachingCourseWork $work, bool $lock = false): array
     {
-        $test->assertWorkTestStarted();
         $now = now()->timestamp;
-        abort_unless((int) $test->teaching_course_work_id === (int) $work->id
-            && (int) $test->teaching_course_id === (int) $work->teaching_course_id
-            && (int) $test->owner_id === (int) $work->teachingCourse->user_id
-            && $test->statusAt($now) === 'ended', 422, 'Die Bewertung benötigt einen beendeten, eindeutig verknüpften Netzwerktest.');
+        $this->assertAssessmentTarget($test, $work);
         $target = NetworkTestDropboxFolders::assessmentTarget($test);
         $exerciseId = $this->exerciseId($test, $work);
         $exercise = [
@@ -142,18 +187,9 @@ class NetworkTestAssessmentResults
             'date' => $work->date_for_all_groups?->toDateString() ?? $test->created_at->toDateString(),
             'checkpoint' => $exerciseId,
         ];
-        $rubric = [];
-        try {
-            foreach (self::Criteria as $section => $label) {
-                $maximum = BigDecimal::of((string) ($test->points[$section] ?? 0))->multipliedBy(100)->toBigInteger()->toInt();
-                if ($maximum > 0) {
-                    $rubric[] = ['criterion' => $label, 'maximum_minor' => $maximum];
-                }
-            }
-        } catch (MathException) {
-            abort(422, 'Die Testmaxima müssen im Schooltool-Import als exakte Hundertstel darstellbar sein.');
-        }
-        abort_if($rubric === [], 422, 'Für diesen Netzwerktest sind keine bewertbaren Punkte hinterlegt.');
+        $rubric = $this->rubric($test);
+        $scoring = $this->questionScoring($test, $work, $rubric);
+        $questionAreas = array_column($scoring['areas'], null, 'section');
         $students = $this->tests->participants($test, $work->teachingCourse)->sortBy([
             fn (User $left, User $right): int => strnatcasecmp((string) $left->last_name, (string) $right->last_name),
             fn (User $left, User $right): int => strnatcasecmp((string) $left->first_name, (string) $right->first_name),
@@ -162,8 +198,10 @@ class NetworkTestAssessmentResults
         abort_if($students->isEmpty(), 422, 'Dem Test sind keine Teilnehmenden zugeordnet.');
         $attempts = $test->attempts()->whereIn('student_id', $students->keys())->when($lock, fn ($query) => $query->lockForUpdate())->get()->keyBy('student_id');
         $windows = $test->accessWindows()->whereIn('student_id', $students->keys())->when($lock, fn ($query) => $query->lockForUpdate())->get()->keyBy('student_id');
-        $scope = [$exerciseId, $exercise, $rubric, $target, $test->clock_version, $test->room_plan, $test->room_plan_mode,
+        $legacyScope = [$exerciseId, $exercise, $rubric, $target, $test->clock_version, $test->room_plan, $test->room_plan_mode,
             $test->question_pools, array_values($students->keys()->all()), app(DropboxModuleLinks::class)->current($work)?->getAttributes()];
+        $scope = [...$legacyScope, ['question_scoring', $scoring['status'], $scoring['rule'], $scoring['areas']]];
+        $allowLegacySource = $lock && $test->question_scoring === null;
         $people = [];
         foreach ($students as $student) {
             $stored = $attempts->get($student->id);
@@ -192,18 +230,116 @@ class NetworkTestAssessmentResults
             $label = 'Person '.(count($people) + 1);
             $folder = $this->folders->personName(['first_name' => $student->first_name, 'last_name' => $student->last_name]);
             $folderHash = hash('sha256', $folder);
-            $key = $this->sign([$scope, $id, $label, $folderHash, $state, $status, $stored?->getAttributes(), $window?->getAttributes()]);
+            $source = [$id, $label, $folderHash, $state, $status, $stored?->getAttributes(), $window?->getAttributes()];
+            $key = $this->sign([$scope, ...$source]);
             $scoreable = [];
-            foreach (['device', 'additional'] as $section) {
-                if ($attempt && $this->text->hasScoreableArea($attempt, $section)) {
-                    $scoreable[] = self::Criteria[$section];
+            $legacyScoreable = [];
+            $answeredQuestions = [];
+            if ($attempt) {
+                foreach (self::QuestionSections as $section) {
+                    if ($allowLegacySource && $this->text->hasScoreableArea($attempt, $section)) {
+                        $legacyScoreable[] = self::Criteria[$section];
+                    }
+                    if ($scoring['status'] === 'confirmed' && ($questionAreas[$section]['full_minor'] ?? null) !== null) {
+                        $answered = $this->text->scoreableAnswerCount($attempt, $section, $questionAreas[$section]['question_count']);
+                        if ($answered > 0) {
+                            $answeredQuestions[$section] = $answered;
+                            $scoreable[] = self::Criteria[$section];
+                        }
+                    }
                 }
             }
             $people[$id] = ['student_id' => (int) $student->id, 'label' => $label, 'state' => $state, 'status' => $status,
-                'key' => $key, 'folder_hash' => $folderHash, 'attempt' => $attempt, 'scoreable' => $scoreable];
+                'key' => $key, 'folder_hash' => $folderHash, 'attempt' => $attempt, 'scoreable' => $scoreable,
+                'answered_questions' => $answeredQuestions, 'legacy_scoreable' => $legacyScoreable,
+                'legacy_key' => $allowLegacySource ? $this->sign([$legacyScope, ...$source]) : null];
         }
 
-        return ['people' => $people, 'target' => $target, 'exercise_id' => $exerciseId, 'exercise' => $exercise, 'rubric' => $rubric];
+        return ['people' => $people, 'target' => $target, 'exercise_id' => $exerciseId, 'exercise' => $exercise,
+            'rubric' => $rubric, 'question_scoring' => $scoring];
+    }
+
+    private function assertAssessmentTarget(NetworkTest $test, TeachingCourseWork $work): void
+    {
+        $test->assertWorkTestStarted();
+        abort_unless((int) $test->teaching_course_work_id === (int) $work->id
+            && (int) $test->teaching_course_id === (int) $work->teaching_course_id
+            && (int) $test->owner_id === (int) $work->teachingCourse->user_id
+            && $test->statusAt(now()->timestamp) === 'ended', 422, 'Die Bewertung benötigt einen beendeten, eindeutig verknüpften Netzwerktest.');
+    }
+
+    /** @return list<array{criterion: string, maximum_minor: int}> */
+    private function rubric(NetworkTest $test): array
+    {
+        $rubric = [];
+        try {
+            foreach (self::Criteria as $section => $label) {
+                $maximum = BigDecimal::of((string) ($test->points[$section] ?? 0))->multipliedBy(100)->toBigInteger()->toInt();
+                if ($maximum > 0) {
+                    $rubric[] = ['criterion' => $label, 'maximum_minor' => $maximum];
+                }
+            }
+        } catch (MathException) {
+            abort(422, 'Die Testmaxima müssen im Schooltool-Import als exakte Hundertstel darstellbar sein.');
+        }
+        abort_if($rubric === [], 422, 'Für diesen Netzwerktest sind keine bewertbaren Punkte hinterlegt.');
+
+        return $rubric;
+    }
+
+    private function questionScoring(NetworkTest $test, TeachingCourseWork $work, array $rubric): array
+    {
+        $maxima = array_column($rubric, 'maximum_minor', 'criterion');
+        $areas = [];
+        foreach (self::QuestionSections as $section) {
+            $criterion = self::Criteria[$section];
+            if (! isset($maxima[$criterion])) {
+                continue;
+            }
+            $maximum = $maxima[$criterion];
+            $count = filter_var($test->question_counts[$section] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
+            $full = $count > 0 && $maximum % $count === 0 ? intdiv($maximum, $count) : null;
+            $exact = $full !== null && $full % 2 === 0;
+            $areas[] = [
+                'section' => $section, 'criterion' => $criterion, 'maximum_minor' => $maximum, 'question_count' => $count,
+                'full_minor' => $exact ? $full : null, 'partial_minor' => $exact ? intdiv($full, 2) : null,
+                ...($exact ? [] : ['reason' => $count === 0 ? 'Die konfigurierte Aufgabenanzahl fehlt.'
+                    : 'Gleiche volle und halbe Aufgabenpunkte sind mit diesem Maximum nicht in exakten Hundertsteln darstellbar.']),
+            ];
+        }
+
+        $saved = $test->question_scoring;
+        $result = ['status' => 'not_applicable', 'rule' => null, 'areas' => $areas];
+        $usable = array_filter($areas, fn (array $area): bool => $area['full_minor'] !== null);
+        if ($usable === []) {
+            return $areas === [] ? $result : array_replace($result, [
+                'status' => 'unavailable', 'reason' => 'Für keinen Fragenbereich ist die gleiche Aufteilung mit halben Teilpunkten darstellbar.',
+            ]);
+        }
+        $configuration = $this->questionScoringConfiguration($test, $work, $areas);
+        if ($saved !== null && (($saved['rule'] ?? null) !== self::EqualPartialHalfRule
+            || ($saved['configuration'] ?? null) !== $configuration)) {
+            return array_replace($result, [
+                'status' => 'unavailable', 'reason' => 'Der gespeicherte Punkteschlüssel passt nicht mehr zur Testkonfiguration.',
+                'areas' => array_map(fn (array $area): array => array_replace($area, ['full_minor' => null, 'partial_minor' => null]), $areas),
+            ]);
+        }
+
+        return [
+            'status' => $saved === null ? 'confirmation_required' : 'confirmed',
+            'rule' => self::EqualPartialHalfRule, 'areas' => $areas,
+            ...($saved === null ? ['confirmation_token' => $this->questionScoringToken($test, $configuration)] : []),
+        ];
+    }
+
+    private function questionScoringConfiguration(NetworkTest $test, TeachingCourseWork $work, array $areas): string
+    {
+        return SchooltoolAssessmentJson::digest([$this->exerciseId($test, $work), $areas, $test->question_pools]);
+    }
+
+    private function questionScoringToken(NetworkTest $test, string $configuration): string
+    {
+        return $this->sign([self::EqualPartialHalfRule, $configuration, $test->clock_version]);
     }
 
     private function alias(string $label): array

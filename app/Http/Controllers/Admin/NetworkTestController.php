@@ -342,6 +342,18 @@ class NetworkTestController extends Controller
         return response()->json($prompt->forParticipants($networkTest, $participants, $owner))->header('Cache-Control', 'private, no-store');
     }
 
+    public function confirmQuestionScoring(Request $request, NetworkTest $networkTest, NetworkTestAssessmentResults $results): Response
+    {
+        $owner = $this->authorizeTest($networkTest);
+        $data = $request->validate([
+            'rule' => ['required', 'string', 'in:'.NetworkTestAssessmentResults::EqualPartialHalfRule],
+            'confirmation_token' => ['required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
+        ]);
+        $results->confirmQuestionScoring($networkTest, $owner, (int) $request->user()->id, $data['rule'], $data['confirmation_token']);
+
+        return response()->noContent()->header('Cache-Control', 'private, no-store');
+    }
+
     /** @return Collection<int, User> */
     private function orderedParticipants(NetworkTest $test, NetworkTestService $tests): Collection
     {

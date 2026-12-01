@@ -24,6 +24,26 @@
                                     :disabled="Boolean(draft)" :aria-label="`${room.name} umbenennen`" @click="editRoom(room)">Umbenennen</v-btn>
                             </li>
                         </ul>
+                        <section v-if="data.unassigned_manual_students?.length" class="mt-4"
+                            aria-labelledby="matura-unassigned-students-heading">
+                            <h3 id="matura-unassigned-students-heading" class="text-subtitle-2">Manuell erfasste Schüler ohne Raum</h3>
+                            <ul class="matura-room-list" role="list" aria-label="Schüler ohne Raum">
+                                <li v-for="student in data.unassigned_manual_students" :key="student.id"
+                                    class="d-flex flex-wrap align-center justify-space-between ga-2 py-2">
+                                    <span>{{ student.name }}<template v-if="student.class_name"> · {{ student.class_name }}</template></span>
+                                    <div v-if="data.editable && data.rooms.length" class="d-flex flex-wrap align-center ga-2">
+                                        <select v-model="manualTargets[student.id]" class="matura-room-select"
+                                            :aria-label="`Raum für ${student.name}`" :disabled="saving || Boolean(draft)">
+                                            <option :value="undefined" disabled>Raum wählen</option>
+                                            <option v-for="room in data.rooms" :key="room.id" :value="room.id">{{ room.name }}</option>
+                                        </select>
+                                        <v-btn type="button" variant="text" color="primary"
+                                            :disabled="saving || Boolean(draft) || !manualTargets[student.id]"
+                                            @click="assignManualStudent(student.id)">Zuordnen</v-btn>
+                                    </div>
+                                </li>
+                            </ul>
+                        </section>
                         <v-text-field v-if="draft" v-model="draft.name" label="Raumname" variant="outlined" density="compact"
                             required maxlength="80" autofocus hide-details class="mt-4" :disabled="saving" />
                     </template>
@@ -48,11 +68,12 @@ import { rooms, storeRoom, updateRoom } from '@/actions/App/Http/Controllers/Adm
 import { errorMessage } from './maturaFormat'
 
 const props = defineProps({ session: { type: Object, required: true } })
-const emit = defineEmits(['close', 'saved'])
+defineEmits(['close'])
 const data = ref(null)
 const draft = ref(null)
 const loading = ref(false)
 const saving = ref(false)
+const manualTargets = ref({})
 const error = ref('')
 let destroyed = false
 
@@ -97,7 +118,27 @@ async function saveRoom() {
         data.value.rooms = id === null ? [...data.value.rooms, result.room]
             : data.value.rooms.map((room) => room.id === id ? result.room : room)
         draft.value = null
-        emit('saved', result.rooms_count)
+    } catch (failure) {
+        if (!destroyed) error.value = errorMessage(failure)
+    } finally {
+        if (!destroyed) saving.value = false
+    }
+}
+
+async function assignManualStudent(studentId) {
+    const roomId = manualTargets.value[studentId]
+    if (saving.value || draft.value || !data.value?.editable || !roomId) return
+
+    saving.value = true
+    error.value = ''
+    try {
+        const { data: result } = await axios.patch(updateRoom.url({ matura: props.session.id, room: roomId }), {
+            manual_student_id: studentId,
+        })
+        if (destroyed) return
+        data.value.rooms = data.value.rooms.map((room) => room.id === roomId ? result.room : room)
+        data.value.unassigned_manual_students = data.value.unassigned_manual_students.filter((student) => student.id !== studentId)
+        delete manualTargets.value[studentId]
     } catch (failure) {
         if (!destroyed) error.value = errorMessage(failure)
     } finally {
@@ -113,4 +154,5 @@ onBeforeUnmount(() => { destroyed = true })
 .matura-rooms-content { max-height: min(60vh, 640px); overflow: auto; }
 .matura-room-list { padding: 0; list-style: none; overflow-wrap: anywhere; }
 .matura-room-list li + li { border-top: 1px solid var(--admin-page-border, #e7e9ef); }
+.matura-room-select { max-width: 100%; min-height: 44px; padding: 4px 8px; border: 1px solid currentColor; border-radius: 4px; appearance: auto; }
 </style>

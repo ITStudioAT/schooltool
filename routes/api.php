@@ -290,6 +290,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/{networkTest}/stop', [NetworkTestController::class, 'stop'])->name('stop');
         Route::get('/{networkTest}/participants', [NetworkTestController::class, 'participants'])->name('participants');
         Route::get('/{networkTest}/text-prompt', [NetworkTestController::class, 'courseTextPrompt'])->name('courseTextPrompt');
+        Route::put('/{networkTest}/question-scoring', [NetworkTestController::class, 'confirmQuestionScoring'])->name('confirmQuestionScoring');
         Route::get('/{networkTest}/reopening-options', [NetworkTestController::class, 'reopeningOptions'])->name('reopeningOptions');
         Route::post('/{networkTest}/reopen', [NetworkTestController::class, 'reopenParticipants'])->name('reopenParticipants');
         Route::post('/{networkTest}/reopen/start', [NetworkTestController::class, 'startParticipantReopenings'])->name('startParticipantReopenings');

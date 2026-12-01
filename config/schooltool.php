@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '3.54.11',
+    'version' => '3.54.12',
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),
         'npm' => env('APP_NPM_VERSION'),

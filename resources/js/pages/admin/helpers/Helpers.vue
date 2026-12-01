@@ -5,6 +5,17 @@
         <v-sheet class="helpers-nav mb-2">
             <div class="helpers-nav__sections" role="group" aria-label="Helpers-Bereiche">
                 <v-btn
+                    v-if="maturaVisible"
+                    variant="flat"
+                    class="helpers-nav__button"
+                    :class="{ 'v-btn--active': activePanel === 'matura' }"
+                    :color="activePanel === 'matura' ? 'primary' : undefined"
+                    :aria-pressed="activePanel === 'matura'"
+                    prepend-icon="mdi-school-outline"
+                    @click="selectPanel('matura')">
+                    Matura
+                </v-btn>
+                <v-btn
                     v-if="electionsVisible"
                     variant="flat"
                     class="helpers-nav__button"
@@ -17,17 +28,6 @@
                         <span>Klassensprecherwahl</span>
                         <span class="helpers-nav__button-meta">{{ selectedSchoolyearLabel }}</span>
                     </span>
-                </v-btn>
-                <v-btn
-                    v-if="maturaVisible"
-                    variant="flat"
-                    class="helpers-nav__button"
-                    :class="{ 'v-btn--active': activePanel === 'matura' }"
-                    :color="activePanel === 'matura' ? 'primary' : undefined"
-                    :aria-pressed="activePanel === 'matura'"
-                    prepend-icon="mdi-school-outline"
-                    @click="selectPanel('matura')">
-                    Matura
                 </v-btn>
             </div>
         </v-sheet>

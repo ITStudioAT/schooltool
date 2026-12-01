@@ -17,7 +17,7 @@ const textInputStub = {
     props: ['label', 'modelValue', 'type', 'required', 'disabled'],
     template: '<label>{{ label }}<input :value="modelValue" :type="type" :required="required" :disabled="disabled" @input="$emit(\'update:modelValue\', $event.target.value)"></label>',
 }
-const matura = { id: 1, name: 'Deutsch', exam_date: '2030-10-04', status: 'draft', rooms_count: 2, students_count: 10, can_manage: true }
+const matura = { id: 1, name: 'Deutsch', exam_date: '2030-10-04', status: 'draft', rooms_count: 2, students_count: 10, selected_classes: ['8A'], can_manage: true }
 const maturaFeatures = { elections: true, matura: true }
 
 afterEach(() => vi.restoreAllMocks())
@@ -115,6 +115,9 @@ describe('Helpers navigation', () => {
 
         expect(screen.getByRole('heading', { name: 'Helpers · Klassensprecherwahl' })).toBeInTheDocument()
         expect(screen.getByRole('group', { name: 'Klassensprecherwahl-Auswahl' })).toBeInTheDocument()
+        const panels = within(screen.getByRole('group', { name: 'Helpers-Bereiche' })).getAllByRole('button')
+        expect(panels[0]).toHaveAccessibleName('Matura')
+        expect(panels[1]).toHaveAccessibleName('Klassensprecherwahl 2030/31')
         expect(screen.getByRole('button', { name: 'Klassensprecherwahl 2030/31' })).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Überblick' })).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Auswahl 2' })).toBeInTheDocument()
@@ -219,6 +222,7 @@ describe('Helpers navigation', () => {
             ...matura,
             id: index + 1,
             name: `Prüfung ${String(index + 1).padStart(2, '0')}`,
+            selected_classes: index === 0 ? ['8A', '8B-DG'] : [],
         }))
         const getMatura = vi.spyOn(axios, 'get').mockResolvedValue({ data: { ready: true, sessions } })
 
@@ -232,7 +236,14 @@ describe('Helpers navigation', () => {
         expect(screen.queryByRole('heading', { name: /00-Manager/ })).not.toBeInTheDocument()
         expect(screen.queryByLabelText('Bezeichnung')).not.toBeInTheDocument()
         expect(list.getAllByRole('listitem')).toHaveLength(10)
-        expect(list.getAllByRole('listitem')[0]).toHaveTextContent(/Prüfung 01.*04\.10\.2030.*2 Räume.*10 Schüler.*Vorbereitung/)
+        const [first, second] = list.getAllByRole('listitem')
+        expect(first).toHaveTextContent(/Prüfung 01.*04\.10\.2030.*8A, 8B-DG/)
+        expect(second).toHaveTextContent('Keine Klassen ausgewählt')
+        expect(first).not.toHaveTextContent(/2 Räume|Schüler im Raum|Vorbereitung/)
+        const [classesButton, studentsButton, roomsButton] = within(first).getAllByRole('button')
+        expect(classesButton).toHaveAccessibleName('Klassen für Prüfung 01')
+        expect(studentsButton).toHaveAccessibleName('Schüler für Prüfung 01')
+        expect(roomsButton).toHaveAccessibleName('Räume für Prüfung 01')
         expect(list.queryByText('Prüfung 11')).not.toBeInTheDocument()
         expect(pagination.getByRole('button', { name: 'Zurück' })).toBeDisabled()
 
@@ -303,13 +314,17 @@ describe('Helpers navigation', () => {
 
     it('opens class switches from their row, discards staged changes and saves only the final differences', async () => {
         vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/classes')
-            ? { data: { classes: ['8A', '8B', '8C'], selected_classes: ['8A'], editable: true } }
+            ? { data: { classes: ['7A', '8A', '8B', '8C'], selected_classes: ['8A'], editable: true } }
             : { data: { ready: true, sessions: [matura] } })
-        const save = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { id: 1, students_count: 8 } })
+        const save = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { id: 1, students_count: 8, selected_classes: ['8C'] } })
         await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
         const open = await screen.findByRole('button', { name: 'Klassen für Deutsch' })
         await fireEvent.click(open)
         let dialog = within(await screen.findByRole('dialog', { name: 'Klassen · Deutsch' }))
+        const seventhGrade = within(await dialog.findByRole('group', { name: 'Klassenstufe 7' }))
+        const eighthGrade = within(dialog.getByRole('group', { name: 'Klassenstufe 8' }))
+        expect(seventhGrade.getAllByRole('switch')).toHaveLength(1)
+        expect(eighthGrade.getAllByRole('switch')).toHaveLength(3)
         await fireEvent.click(await dialog.findByRole('switch', { name: '8A' }))
         await fireEvent.click(dialog.getByRole('switch', { name: '8B' }))
         await fireEvent.click(dialog.getByRole('button', { name: 'Abbrechen' }))
@@ -324,7 +339,9 @@ describe('Helpers navigation', () => {
         await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
 
         expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/classes', { added_classes: ['8C'], removed_classes: ['8A'] })
-        expect(await screen.findByText('2 Räume · 8 Schüler im Raum')).toBeVisible()
+        const overview = within(screen.getByRole('list', { name: 'Maturen' }))
+        expect(await overview.findByText('8C')).toBeVisible()
+        expect(overview.queryByText('8A')).not.toBeInTheDocument()
     })
 
     it('keeps individual and bulk student selection within each class and restores the saved selection', async () => {
@@ -347,8 +364,23 @@ describe('Helpers navigation', () => {
         const dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
         const firstClass = within(await dialog.findByRole('group', { name: '8A' }))
         const secondClass = within(dialog.getByRole('group', { name: '8B' }))
+        const filters = within(dialog.getByRole('group', { name: 'Sichtbare Klassen' }))
+        const firstClassFilter = filters.getByRole('button', { name: '8A', pressed: true })
+        expect(filters.getByRole('button', { name: '8B', pressed: true })).toBeVisible()
+        expect(filters.getAllByRole('button')).toHaveLength(2)
         expect(firstClass.queryByRole('checkbox', { name: 'Cetin Ada' })).not.toBeInTheDocument()
 
+        await fireEvent.click(firstClassFilter)
+        expect(firstClassFilter).toHaveAttribute('aria-pressed', 'false')
+        expect(dialog.queryByRole('group', { name: '8A' })).not.toBeInTheDocument()
+        expect(secondClass.getByRole('button', { name: 'Alle auswählen' })).toBeVisible()
+        expect(dialog.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+        expect(secondClass.getByRole('checkbox', { name: 'Cetin Ada' })).toBeChecked()
+
+        await fireEvent.click(firstClassFilter)
+        expect(firstClassFilter).toHaveAttribute('aria-pressed', 'true')
+        expect(firstClass.getByRole('checkbox', { name: 'Auer Mia' })).toBeChecked()
+        expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).not.toBeChecked()
         await fireEvent.click(firstClass.getByRole('button', { name: 'Alle auswählen' }))
         expect(firstClass.getByRole('checkbox', { name: 'Auer Mia' })).toBeChecked()
         expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).toBeChecked()
@@ -360,6 +392,9 @@ describe('Helpers navigation', () => {
         expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).not.toBeChecked()
         expect(secondClass.getByRole('checkbox', { name: 'Cetin Ada' })).toBeChecked()
         await fireEvent.click(firstClass.getByRole('checkbox', { name: 'Brunner Max' }))
+        await fireEvent.click(firstClassFilter)
+        await fireEvent.click(firstClassFilter)
+        expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).toBeChecked()
         expect(save).not.toHaveBeenCalled()
         await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
 
@@ -381,6 +416,8 @@ describe('Helpers navigation', () => {
         const dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
         expect(await dialog.findByRole('checkbox', { name: 'Auer Mia' })).toBeDisabled()
         expect(dialog.queryByRole('button', { name: /Alle auswählen|Alle abwählen|Speichern/ })).not.toBeInTheDocument()
+        await fireEvent.click(dialog.getByRole('button', { name: '8A', pressed: true }))
+        expect(dialog.queryByRole('checkbox', { name: 'Auer Mia' })).not.toBeInTheDocument()
     })
 
     it('adds and renames rooms directly from the matura row while retaining the existing room count and assignments', async () => {
@@ -388,8 +425,8 @@ describe('Helpers navigation', () => {
         vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/rooms')
             ? { data: { rooms: [room, { id: 9, name: 'Raum B', students_count: 3 }], editable: true } }
             : { data: { ready: true, sessions: [matura] } })
-        const add = vi.spyOn(axios, 'post').mockResolvedValue({ data: { room: { id: 10, name: 'Raum C', students_count: 0 }, rooms_count: 3 } })
-        const rename = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { room: { ...room, name: 'Prüfungsraum' }, rooms_count: 3 } })
+        const add = vi.spyOn(axios, 'post').mockResolvedValue({ data: { room: { id: 10, name: 'Raum C', students_count: 0 }, rooms_count: 3, students_count: 10 } })
+        const rename = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { room: { ...room, name: 'Prüfungsraum' }, rooms_count: 3, students_count: 10 } })
         await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
         await fireEvent.click(await screen.findByRole('button', { name: 'Räume für Deutsch' }))
         const dialog = within(await screen.findByRole('dialog', { name: 'Räume · Deutsch' }))
@@ -415,7 +452,28 @@ describe('Helpers navigation', () => {
         expect(rooms.getAllByRole('listitem')[0]).toHaveTextContent('Prüfungsraum · 7 Schüler')
         expect(rename).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms/8', { name: 'Prüfungsraum' })
         await fireEvent.click(dialog.getByRole('button', { name: 'Schließen' }))
-        expect(await screen.findByText('3 Räume · 10 Schüler im Raum')).toBeVisible()
+        expect(screen.getByRole('button', { name: 'Räume für Deutsch' })).toHaveFocus()
+    })
+
+    it('assigns a saved manual student without renaming the room and updates its occupancy', async () => {
+        const room = { id: 8, name: 'Raum A', students_count: 0 }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/rooms')
+            ? { data: { rooms: [room], unassigned_manual_students: [{ id: 50, name: 'Testperson' }], editable: true } }
+            : { data: { ready: true, sessions: [{ ...matura, rooms_count: 1, students_count: 0 }] } })
+        const assign = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { room: { ...room, students_count: 1 }, rooms_count: 1, students_count: 1 } })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'Räume für Deutsch' }))
+        const dialog = within(await screen.findByRole('dialog', { name: 'Räume · Deutsch' }))
+        const roomChoice = await dialog.findByRole('combobox', { name: 'Raum für Testperson' })
+        const submit = dialog.getByRole('button', { name: 'Zuordnen' })
+        expect(submit).toBeDisabled()
+
+        await fireEvent.update(roomChoice, '8')
+        await fireEvent.click(submit)
+
+        expect(assign).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms/8', { manual_student_id: 50 })
+        expect(dialog.queryByText('Testperson')).not.toBeInTheDocument()
+        expect(dialog.getByRole('listitem')).toHaveTextContent('Raum A · 1 Schüler')
     })
 
     it('switches between empty submenu choices and resets to the first choice on a panel change', async () => {

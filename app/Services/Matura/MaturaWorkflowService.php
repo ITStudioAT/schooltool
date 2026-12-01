@@ -20,7 +20,7 @@ class MaturaWorkflowService
             abort_unless($session->status === 'active', 409, 'Die Matura ist noch nicht gestartet oder bereits abgeschlossen.');
             $action = $data['action'];
             $visit = isset($data['visit_id']) ? $session->visits()->findOrFail($data['visit_id']) : null;
-            $student = $action === 'request' ? $session->students()->findOrFail($data['student_id'] ?? 0) : null;
+            $student = $action === 'request' ? $session->assignedStudents()->findOrFail($data['student_id'] ?? 0) : null;
             $roomId = $student?->matura_room_id ?? $visit?->matura_room_id;
 
             if ($action === 'claim') {

@@ -103,30 +103,57 @@
                                     :aria-current="outlinedCourseDateKey && normalizeDateKey(courseDate.date) === outlinedCourseDateKey ? 'date' : undefined"
                                     class="course-table-date-col"
                                     :class="[
-                                        { 'course-table-date-col--free': isFreeCourseDate(courseDate) },
+                                        {
+                                            'course-table-date-col--free': isFreeCourseDate(courseDate),
+                                            'course-table-date-col--completed': courseDateHeaderStatus.get(courseDate)?.completionLabel,
+                                        },
                                         courseDateColumnMarkingClass(courseDate),
                                     ]">
                                     <div class="course-table-date-header">
                                         <span
                                             v-if="outlinedCourseDateKey && normalizeDateKey(courseDate.date) === outlinedCourseDateKey"
                                             class="course-table-date-current-label">
-                                            {{ outlinedCourseDateKey === todayDateKey ? 'Heute' : 'Nächster Unterrichtstag' }}
+                                            <template v-if="outlinedCourseDateKey === todayDateKey">Heute</template>
+                                            <template v-else>
+                                                <span aria-hidden="true">Nächster</span>
+                                                <span class="d-sr-only">Nächster Unterrichtstag</span>
+                                            </template>
                                         </span>
-                                        <button type="button" class="course-table-date-trigger"
-                                            :data-testid="`course-date-cancellation-${courseDate.id}`"
-                                            aria-label="Unterrichtsentfall bearbeiten"
-                                            @click.stop="openCancellationDialog(courseDate)">
-                                        <div class="course-table-date-weekday">{{ courseDateWeekday(courseDate) }}</div>
-                                        <div class="course-table-date-title">{{ courseDateDateLabel(courseDate) }}</div>
-                                        <div v-if="courseDateHoursLabel(courseDate)" class="course-table-date-hours">
-                                            <span v-for="hour in cancellationHours(courseDate)" :key="hour"
-                                                :class="{ 'course-table-hour--cancelled': isHourCancelled(courseDate, hour) }"
-                                                :title="isHourCancelled(courseDate, hour) ? 'Entfällt' : undefined">{{ hour }}. </span>Std
+                                        <div class="course-table-date-heading">
+                                            <button type="button" class="course-table-date-trigger"
+                                                :data-testid="`course-date-cancellation-${courseDate.id}`"
+                                                aria-label="Unterrichtsentfall bearbeiten"
+                                                @click.stop="openCancellationDialog(courseDate)">
+                                                <span class="course-table-date-title">{{ courseDateHeaderLabel(courseDate) }}</span>
+                                                <span v-if="courseDateHoursLabel(courseDate)" class="course-table-date-hours">
+                                                    <template v-for="(hour, index) in cancellationHours(courseDate)" :key="hour">
+                                                        <template v-if="index">, </template><span
+                                                            :class="{ 'course-table-hour--cancelled': isHourCancelled(courseDate, hour) }"
+                                                            :title="isHourCancelled(courseDate, hour) ? 'Entfällt' : undefined">{{ hour }}.</span>
+                                                    </template>
+                                                    {{ cancellationHours(courseDate).length === 1 ? 'Stunde' : '' }}
+                                                </span>
+                                                <span v-if="courseDateTimeLabel(courseDate)" class="course-table-date-time">
+                                                    {{ courseDateTimeLabel(courseDate) }}
+                                                </span>
+                                            </button>
+                                            <span v-if="courseDateHeaderStatus.get(courseDate)?.completionLabel" class="course-table-date-completion">
+                                                <v-icon
+                                                    v-bind="studentAttendanceIcon(true)"
+                                                    class="course-table-date-completed"
+                                                    role="img"
+                                                    aria-hidden="false"
+                                                    :aria-label="courseDateHeaderStatus.get(courseDate).completionLabel"
+                                                    :title="courseDateHeaderStatus.get(courseDate).completionLabel" />
+                                            </span>
                                         </div>
-                                        <div v-if="courseDateTimeLabel(courseDate)" class="course-table-date-time">
-                                            {{ courseDateTimeLabel(courseDate) }}
-                                        </div>
-                                        </button>
+                                        <span v-if="courseDateHeaderStatus.get(courseDate)?.label" class="course-table-date-attendance-summary"
+                                            :title="courseDateHeaderStatus.get(courseDate).accessibleLabel">
+                                            <span aria-hidden="true">{{ courseDateHeaderStatus.get(courseDate).label }}</span>
+                                            <span v-if="courseDateHeaderStatus.get(courseDate).accessibleLabel" class="d-sr-only">
+                                                {{ courseDateHeaderStatus.get(courseDate).accessibleLabel }}
+                                            </span>
+                                        </span>
                                         <div
                                             v-if="tableView === 'attendance' && isAttendanceToggleable(courseDate)"
                                             class="course-table-date-attendance-actions">
@@ -338,64 +365,49 @@
                                     </button>
                                 </th>
                                 <td
-                                    v-for="courseDate in sortedCourseDates"
+                                    v-for="{ courseDate, contents, firstTitleWords } in curriculumCells"
                                     :key="`date-curriculum-${courseDate.id || courseDate.date}`"
                                     class="course-table-curriculum-cell"
                                     :class="[
                                         { 'course-table-curriculum-cell--free': isFreeCourseDate(courseDate) },
                                         courseDateColumnMarkingClass(courseDate),
-                                    ]"
-                                    role="button"
-                                    tabindex="0"
-                                    :aria-label="`${compactCourseDateTitle(courseDate)}: Curriculum öffnen`"
-                                    @click="openCurriculumDialog(courseDate)"
-                                    @keydown.enter.prevent="openCurriculumDialog(courseDate)"
-                                    @keydown.space.prevent="openCurriculumDialog(courseDate)">
-                                    <div
-                                        v-if="curriculumContentForCourseDate(courseDate).length"
-                                        class="course-table-curriculum-content">
-                                        <div
-                                            v-for="(content, contentIndex) in displayedCurriculumContentForCourseDate(courseDate)"
-                                            :key="content"
-                                            class="course-table-curriculum-content-item">
-                                            <span
-                                                v-for="(segment, segmentIndex) in curriculumContentSegments(content)"
-                                                :key="`${content}-${segmentIndex}`"
-                                                class="course-table-curriculum-content-segment"
-                                                :class="{
-                                                    'course-table-curriculum-content-segment--separator': segment.endsWithSeparator,
-                                                }">
-                                                {{ segment.text }}
-                                            </span>
-                                            <span
-                                                v-if="contentIndex === 2 && hasAdditionalCurriculumContent(courseDate)"
-                                                class="course-table-curriculum-content-more"
-                                                aria-label="Weitere Curriculum-Einträge">
-                                                …
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <span v-else class="course-table-curriculum-empty" aria-label="Kein Curriculum-Inhalt">
-                                        &mdash;
-                                    </span>
-                                    <v-tooltip
-                                        v-if="curriculumContentForCourseDate(courseDate).length"
-                                        activator="parent"
-                                        content-class="course-table-student-tooltip"
-                                        location="top"
-                                        :max-width="420"
-                                        :open-delay="250">
-                                        <div class="course-table-student-tooltip-name">
-                                            {{ compactCourseDateTitle(courseDate) }}
-                                        </div>
-                                        <div class="course-table-curriculum-tooltip-title">Curriculum</div>
-                                        <div
-                                            v-for="content in curriculumContentForCourseDate(courseDate)"
-                                            :key="`tooltip-${content}`"
-                                            class="course-table-curriculum-tooltip-item">
-                                            {{ content }}
-                                        </div>
-                                    </v-tooltip>
+                                    ]">
+                                    <button
+                                        type="button"
+                                        class="course-table-curriculum-cell-button"
+                                        aria-haspopup="dialog"
+                                        :aria-label="`${compactCourseDateTitle(courseDate)}: Curriculum-Details öffnen`"
+                                        @click="openCurriculumDialog(courseDate, $event.currentTarget)">
+                                        <span v-if="contents.length" class="course-table-curriculum-content">
+                                            <template v-for="(word, index) in firstTitleWords" :key="index">
+                                                <span class="course-table-curriculum-content-word">
+                                                    {{ word }}<span v-if="contents.length > 1 && index === firstTitleWords.length - 1"
+                                                        class="course-table-curriculum-content-more" aria-hidden="true">…</span>
+                                                </span>{{ index < firstTitleWords.length - 1 ? ' ' : '' }}
+                                            </template>
+                                        </span>
+                                        <span v-else class="course-table-curriculum-empty" aria-label="Kein Curriculum-Inhalt">
+                                            &mdash;
+                                        </span>
+                                        <v-tooltip
+                                            v-if="contents.length"
+                                            activator="parent"
+                                            content-class="course-table-student-tooltip"
+                                            location="top"
+                                            :max-width="420"
+                                            :open-delay="250">
+                                            <div class="course-table-student-tooltip-name">
+                                                {{ compactCourseDateTitle(courseDate) }}
+                                            </div>
+                                            <div class="course-table-curriculum-tooltip-title">Curriculum</div>
+                                            <div
+                                                v-for="content in contents"
+                                                :key="`tooltip-${content}`"
+                                                class="course-table-curriculum-tooltip-item">
+                                                {{ content }}
+                                            </div>
+                                        </v-tooltip>
+                                    </button>
                                 </td>
                             </tr>
                             <tr v-if="tableView === 'entries'" class="course-table-content-row">
@@ -547,12 +559,9 @@
                                         <v-icon
                                             v-if="attendanceVisible && tableView === 'entries' && studentAttendanceState(student, courseDate) !== null"
                                             class="course-table-entry-cell-attendance-marker"
-                                            :color="studentAttendanceState(student, courseDate) ? 'success' : 'error'"
-                                            size="14"
+                                            v-bind="studentAttendanceIcon(studentAttendanceState(student, courseDate))"
                                             :aria-label="studentAttendanceState(student, courseDate) ? 'Anwesend' : 'Abwesend'"
-                                            :title="studentAttendanceState(student, courseDate) ? 'Anwesend' : 'Abwesend'">
-                                            {{ studentAttendanceState(student, courseDate) ? 'mdi-check' : 'mdi-close' }}
-                                        </v-icon>
+                                            :title="studentAttendanceState(student, courseDate) ? 'Anwesend' : 'Abwesend'" />
                                         <div class="course-table-entry-cell-content">
                                             <div
                                                 v-if="tableView === 'entries' && entriesForCell(student, courseDate).length"
@@ -613,10 +622,7 @@
                                                 <v-progress-circular v-if="isAttendanceCellSaving(student, courseDate)" indeterminate size="18" width="2" />
                                                 <v-icon
                                                     v-else-if="studentAttendanceState(student, courseDate) !== null"
-                                                    :color="studentAttendanceState(student, courseDate) ? 'success' : 'error'"
-                                                    size="18">
-                                                    {{ studentAttendanceState(student, courseDate) ? 'mdi-check' : 'mdi-close' }}
-                                                </v-icon>
+                                                    v-bind="studentAttendanceIcon(studentAttendanceState(student, courseDate))" />
                                             </span>
                                         </div>
                                         <v-tooltip
@@ -677,7 +683,8 @@
             </v-card-text>
         </v-card>
 
-        <v-dialog v-if="curriculaEnabled" v-model="curriculumDialog.open" persistent scrollable max-width="720">
+        <v-dialog v-if="curriculaEnabled" v-model="curriculumDialog.open" persistent scrollable max-width="720"
+            @after-leave="restoreCurriculumDialogFocus">
             <v-card class="course-table-curriculum-dialog-card" data-testid="course-table-curriculum-dialog">
                 <v-card-title class="course-table-curriculum-dialog-title">
                     <v-icon color="deep-purple" size="22">mdi-book-education-outline</v-icon>
@@ -2722,6 +2729,7 @@ export default {
                 open: false,
             },
             curriculumDialogRequestId: 0,
+            curriculumDialogTrigger: null,
             curriculumFileError: '',
             curriculumFilePending: null,
             curriculumFilePreview: null,
@@ -3029,6 +3037,14 @@ export default {
         assignedCurriculumTitle() {
             return this.selected_course?.teaching_curriculum?.title || 'Curriculum'
         },
+        curriculumCells() {
+            return this.sortedCourseDates.map((courseDate) => {
+                const contents = this.curriculumContentForCourseDate(courseDate)
+                const firstTitleWords = contents[0]?.replace(/\s+(?=,)/gu, '').split(/\s+/u) ?? []
+
+                return { courseDate, contents, firstTitleWords }
+            })
+        },
         curriculumDialogTitle() {
             return this.curriculumDialog.curriculum?.title
                 || this.selected_course?.teaching_curriculum?.title
@@ -3133,6 +3149,41 @@ export default {
             return students
                 .filter((student) => !this.isStudentCanceled(student))
                 .sort((first, second) => this.compareStudentsBySelectedSort(first, second))
+        },
+        courseDateHeaderStatus() {
+            const summaries = new Map()
+            const students = this.sortedSelectedStudents
+            const showAttendance = this.attendanceVisible && students.length > 0
+            const today = this.todayDateKey
+            for (const courseDate of this.sortedCourseDates) {
+                if (this.isFreeCourseDate(courseDate)) {
+                    const cancelled = courseDate.status.includes('entfaellt')
+                    summaries.set(courseDate, {
+                        completionLabel: cancelled ? 'Unterricht entfällt' : 'Unterrichtsfrei',
+                        label: cancelled ? '-' : '',
+                    })
+                    continue
+                }
+                if (!showAttendance || !this.isAttendanceToggleable(courseDate)) continue
+
+                const attendance = this.getAttendanceMap(courseDate)
+                const checked = this.isAttendanceChecked(courseDate)
+                // The date-level check confirms missing entries. A complete set of saved states also qualifies.
+                const states = students.map(student => student.id ? attendanceState(attendance, student.id, checked) : null)
+                const hasOpenAttendance = states.includes(null)
+                const date = this.normalizeDateKey(courseDate.date)
+                if (hasOpenAttendance && date > today) continue
+
+                const present = states.filter(state => state === true).length
+                const documented = date && date < today && !hasOpenAttendance && this.courseDateContentPreview(courseDate)
+                summaries.set(courseDate, {
+                    label: hasOpenAttendance ? 'Anw. offen' : `${present}/${students.length}`,
+                    accessibleLabel: hasOpenAttendance ? 'Anwesenheit offen' : `${present} von ${students.length} anwesend`,
+                    completionLabel: documented ? 'Unterricht dokumentiert, Anwesenheit geprüft' : '',
+                })
+            }
+
+            return summaries
         },
         tableColumnCount() {
             return this.sortedCourseDates.length + 1
@@ -3693,7 +3744,7 @@ export default {
 
             window.open(courseOverviewPdf.url(this.selected_course.id), '_blank', 'noopener')
         },
-        async openCurriculumDialog(courseDate) {
+        async openCurriculumDialog(courseDate, trigger = null) {
             this.curriculumFileError = ''
             const curriculumId = this.assignedCurriculumId
             if (!curriculumId && !courseDate?.adopted_materials?.length) {
@@ -3703,6 +3754,7 @@ export default {
             if (curriculumId && !this.curriculumStore?.show) return
 
             const requestId = ++this.curriculumDialogRequestId
+            this.curriculumDialogTrigger = trigger
             this.curriculumDialog = {
                 courseDate: courseDate || null,
                 curriculum: null,
@@ -3731,6 +3783,10 @@ export default {
                 loading: false,
                 open: false,
             }
+        },
+        restoreCurriculumDialogFocus() {
+            this.curriculumDialogTrigger?.focus({ preventScroll: true })
+            this.curriculumDialogTrigger = null
         },
         curriculumUnitTitle(topic, unit) {
             return [topic?.title, unit?.title]
@@ -3955,22 +4011,16 @@ export default {
                     .filter(Boolean),
             )]
         },
-        displayedCurriculumContentForCourseDate(courseDate) {
-            return this.curriculumContentForCourseDate(courseDate).slice(0, 3)
-        },
-        hasAdditionalCurriculumContent(courseDate) {
-            return this.curriculumContentForCourseDate(courseDate).length > 3
-        },
         isCurriculumUnitLinkedToDialogDate(topic, unit) {
             return this.curriculumUnitAdoptedMaterials(topic, unit).length > 0
         },
-        curriculumContentSegments(content) {
-            const segments = String(content || '').match(/[^\s/]+\/?/gu) || []
+        courseDateHeaderLabel(courseDate) {
+            const date = parseLocalDate(courseDate?.date ?? '')
+            if (!Number.isFinite(date.getTime())) return 'Ohne Datum'
 
-            return segments.map((segment) => ({
-                endsWithSeparator: segment.endsWith('/'),
-                text: segment,
-            }))
+            const weekday = this.getWeekdayShort(date).replace(/\.$/, '')
+
+            return `${weekday}, ${date.getDate()}.${date.getMonth() + 1}.`
         },
         compactCourseDateTitle(courseDate) {
             return [this.courseDateWeekday(courseDate), this.courseDateDateLabel(courseDate)].filter(Boolean).join(', ') || 'Ohne Datum'
@@ -6732,6 +6782,13 @@ export default {
 
             return `${this.studentName(student)} - ${this.compactCourseDateTitle(courseDate)}: ${current}. Klicken: ${next}`
         },
+        studentAttendanceIcon(present) {
+            return {
+                icon: present ? 'mdi-check' : 'mdi-close',
+                color: present ? 'success' : 'error',
+                size: this.tableView === 'attendance' ? 18 : 14,
+            }
+        },
         activateStudentCell(student, courseDate) {
             if (this.entryTransfer) {
                 return this.toggleEntryTransferTarget(student, courseDate)
@@ -6779,10 +6836,10 @@ export default {
             status.forEach((item) => {
                 if (typeof item !== 'string' || !item.startsWith('att:')) return
                 const parts = item.split(':')
-                const studentId = String(parts[1] || '').trim()
+                const studentId = String(parts[1] || '').trim().replace(/^s_/, '')
                 const present = String(parts[2] || '').trim()
                 if (!studentId) return
-                attendance[studentId] = present === 'null' ? null : ['1', 'true'].includes(present)
+                attendance[studentId] = present
             })
 
             return this.sanitizeAttendanceMap(attendance)
@@ -7196,6 +7253,7 @@ export default {
 .course-table-date-trigger {
     width: 100%;
     color: inherit;
+    display: block;
     font: inherit;
     text-align: inherit;
     cursor: pointer;
@@ -7277,9 +7335,36 @@ export default {
     z-index: 2;
 }
 
-.course-table-date-col {
+.course-table-title-row .course-table-date-col {
     min-width: 88px;
+    vertical-align: top;
     width: 88px;
+}
+
+.course-table-date-attendance-summary {
+    color: #475569;
+    font-size: 0.72rem;
+    line-height: 1.2;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.course-table-date-heading {
+    position: relative;
+    width: 100%;
+}
+
+.course-table-date-completion {
+    align-items: center;
+    display: flex;
+    height: 1lh;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    position: absolute;
+}
+
+.course-table-date-col--completed .course-table-date-title {
+    padding-inline-end: 21px;
 }
 
 .course-table-header-label {
@@ -7291,8 +7376,6 @@ export default {
     align-items: center;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    min-height: 44px;
     text-align: center;
 }
 
@@ -7303,8 +7386,9 @@ export default {
     font-size: 0.66rem;
     font-weight: 800;
     line-height: 1.2;
+    margin-bottom: 4px;
     padding: 3px 6px;
-    white-space: normal;
+    white-space: nowrap;
 }
 
 .course-table-date-attendance-actions {
@@ -7312,6 +7396,7 @@ export default {
     display: flex;
     gap: 4px;
     justify-content: center;
+    margin-top: 4px;
 }
 
 .course-table-date-attendance-action {
@@ -7320,18 +7405,17 @@ export default {
     width: 22px;
 }
 
-.course-table-date-title {
-    color: #172033;
+.course-table-date-title,
+.course-table-date-completion {
     font-size: 0.82rem;
-    font-weight: 850;
     line-height: 1.2;
 }
 
-.course-table-date-weekday {
-    color: #1e3a8a;
-    font-size: 0.76rem;
-    font-weight: 700;
-    line-height: 1.1;
+.course-table-date-title {
+    color: #172033;
+    display: block;
+    font-weight: 850;
+    white-space: nowrap;
 }
 
 .course-table-date-hours,
@@ -7340,6 +7424,11 @@ export default {
     color: #64748b;
     font-size: 0.74rem;
     line-height: 1.25;
+}
+
+.course-table-date-hours,
+.course-table-date-time {
+    display: block;
 }
 
 .course-table-date-time {
@@ -7424,13 +7513,13 @@ export default {
 .course-table-curriculum-cell {
     color: #581c87;
     cursor: pointer;
-    outline: none;
+    position: relative;
     text-align: left;
     transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .course-table-curriculum-cell:hover,
-.course-table-curriculum-cell:focus-visible {
+.course-table-curriculum-cell:has(.course-table-curriculum-cell-button:focus-visible) {
     background: #ede9fe;
     box-shadow: inset 0 0 0 2px #8b5cf6;
 }
@@ -7439,41 +7528,40 @@ export default {
     background: var(--course-table-free-cell-background);
 }
 
-.course-table-curriculum-content {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    max-width: 100%;
-    min-width: 0;
+.course-table-curriculum-cell-button {
+    display: block;
+    min-width: 100%;
+    text-align: inherit;
+    width: min-content;
 }
 
-.course-table-curriculum-content-item {
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    display: -webkit-box;
+.course-table-curriculum-cell-button:focus-visible {
+    outline: none;
+}
+
+.course-table-curriculum-cell-button::after {
+    content: '';
+    inset: 0;
+    position: absolute;
+}
+
+.course-table-curriculum-content {
+    display: block;
     font-size: 0.68rem;
     font-weight: 650;
     line-height: 13px;
-    max-height: 39px;
-    overflow: hidden;
 }
 
-.course-table-curriculum-content-segment {
+.course-table-curriculum-content-word {
     display: inline-block;
-    margin-right: 0.25em;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-    vertical-align: bottom;
-    white-space: normal;
-}
-
-.course-table-curriculum-content-segment--separator,
-.course-table-curriculum-content-segment:last-child {
-    margin-right: 0;
+    white-space: nowrap;
 }
 
 .course-table-curriculum-content-more {
-    white-space: nowrap;
+    background: #ede9fe;
+    border-radius: 4px;
+    margin-inline-start: 3px;
+    padding-inline: 4px;
 }
 
 .course-table-curriculum-empty {
@@ -7512,6 +7600,10 @@ export default {
     white-space: normal;
 }
 
+.course-table-curriculum-dialog-title > div {
+    min-width: 0;
+}
+
 .course-table-curriculum-dialog-content {
     overflow-y: auto;
 }
@@ -7548,6 +7640,10 @@ export default {
     display: flex;
     align-items: center;
     gap: 6px;
+}
+
+.course-table-curriculum-unit-title {
+    min-width: 0;
 }
 
 .course-table-curriculum-planning {
@@ -7616,6 +7712,17 @@ export default {
     padding-inline: 16px;
 }
 
+.course-table-curriculum-dialog-title .text-subtitle-2,
+:deep(.course-table-curriculum-dialog-list .v-list-subheader__text),
+:deep(.course-table-curriculum-dialog-unit .v-list-item-title) {
+    hyphens: none;
+    min-width: 0;
+    overflow-wrap: normal;
+    overflow-x: auto;
+    text-overflow: clip;
+    white-space: normal;
+}
+
 :deep(.course-table-curriculum-dialog-unit) {
     min-height: 32px !important;
     padding-bottom: 1px;
@@ -7629,8 +7736,6 @@ export default {
 :deep(.course-table-curriculum-dialog-unit .v-list-item-title) {
     font-size: 0.84rem;
     line-height: 1.2;
-    white-space: normal;
-    overflow-wrap: anywhere;
 }
 
 :deep(.course-table-curriculum-dialog-unit .v-btn) {
@@ -9113,7 +9218,7 @@ button.course-table-curriculum-file-name:disabled {
         width: 1%;
     }
 
-    .course-table-date-col {
+    .course-table-title-row .course-table-date-col {
         min-width: 82px;
         width: 82px;
     }

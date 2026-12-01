@@ -31,7 +31,7 @@ class MaturaReportService
      */
     public function state(MaturaSession $session, array $actor): array
     {
-        $session->load(['rooms', 'students', 'accesses']);
+        $session->load(['rooms', 'assignedStudents', 'accesses']);
         $configuration = $session->setupConfiguration();
         $visits = $session->visits()->with(['student', 'room'])->whereIn('status', MaturaVisit::Active)->orderBy('id')->get();
         $accesses = $session->accesses->keyBy('id');
@@ -48,12 +48,12 @@ class MaturaReportService
             'actor' => $actor + ['owns_station' => $actor['manager'] || (int) $currentId === $actor['access_id'], 'current_supervisor' => $supervisor($currentId), 'current_access_id' => $currentId],
             'rooms' => $session->rooms->map(fn ($room): array => [
                 'id' => $room->id, 'name' => $room->name,
-                'student_count' => $session->students->where('matura_room_id', $room->id)->count(),
+                'student_count' => $session->assignedStudents->where('matura_room_id', $room->id)->count(),
                 'away_count' => $visits->where('matura_room_id', $room->id)->whereIn('status', ['departed', 'arrived', 'toilet', 'returning'])->count(),
                 'supervisor' => $supervisor($room->supervisor_access_id),
             ])->values(),
             'station_supervisor' => $supervisor($session->station_access_id),
-            'students' => $session->students->filter(fn ($student): bool => $actor['manager'] || $student->matura_room_id === $roomId)
+            'students' => $session->assignedStudents->filter(fn ($student): bool => $actor['manager'] || $student->matura_room_id === $roomId)
                 ->map(fn ($student): array => $student->only(['id', 'matura_room_id', 'name', 'class_name', 'import116_id']))->values(),
             'visits' => $visits->map(function (MaturaVisit $visit) use ($actor, $roomId): array {
                 $data = $this->visit($visit);
@@ -83,7 +83,7 @@ class MaturaReportService
             $query->where('matura_room_id', $filters['room_id']);
         }
         if (! empty($filters['student_id'])) {
-            $session->students()->findOrFail($filters['student_id']);
+            $session->assignedStudents()->findOrFail($filters['student_id']);
             $query->where('matura_student_id', $filters['student_id']);
         }
         if (! empty($filters['status'])) {

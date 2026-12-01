@@ -44,9 +44,13 @@ class MaturaController extends Controller
             ->when(! $user->hasAnyRole(['admin', 'super_admin']), fn ($query) => $query->where(fn ($query) => $query
                 ->where('created_by', $user->id)->orWhereHas('accesses', fn ($access) => $access
                 ->where('user_id', $user->id)->whereNull('revoked_at')->where('expires_at', '>', now()))))
-            ->withCount('rooms', 'students')->orderByDesc('exam_date')->orderByDesc('id')->get();
+            ->with('latestSetupConfiguration:id,matura_session_id,details')
+            ->withCount('rooms', 'assignedStudents as students_count')->orderByDesc('exam_date')->orderByDesc('id')->get();
 
-        return response()->json(['ready' => true, 'sessions' => $sessions->map(fn (MaturaSession $session): array => $session->toArray() + ['can_manage' => $this->access->canManage($session, $user)])]);
+        return response()->json(['ready' => true, 'sessions' => $sessions->map(fn (MaturaSession $session): array => $session->attributesToArray() + [
+            'can_manage' => $this->access->canManage($session, $user),
+            'selected_classes' => $session->setupConfiguration()['selected_classes'],
+        ])]);
     }
 
     public function roster(Request $request): JsonResponse
@@ -95,9 +99,9 @@ class MaturaController extends Controller
             'removed_classes' => ['present', 'array', 'list', 'max:500'],
             'removed_classes.*' => ['required', 'string', 'max:80', 'distinct'],
         ]);
-        $studentCount = $this->setup->updateClasses($matura, $manager, $data['added_classes'], $data['removed_classes']);
+        $selection = $this->setup->updateClasses($matura, $manager, $data['added_classes'], $data['removed_classes']);
 
-        return response()->json(['id' => $matura->id, 'students_count' => $studentCount]);
+        return response()->json(['id' => $matura->id] + $selection);
     }
 
     public function students(Request $request, MaturaSession $matura): JsonResponse
@@ -139,9 +143,15 @@ class MaturaController extends Controller
     public function updateRoom(Request $request, MaturaSession $matura, int $room): JsonResponse
     {
         $manager = $this->access->manager($request, $matura);
-        $data = $request->validate(['name' => ['required', 'string', 'max:80']]);
+        $data = $request->validate([
+            'name' => ['required_without:manual_student_id', 'string', 'max:80'],
+            'manual_student_id' => ['required_without:name', 'integer', 'min:1'],
+        ]);
 
-        return response()->json($this->setup->saveRoom($matura, $manager, $data['name'], $room));
+        return response()->json($this->setup->saveRoom(
+            $matura, $manager, $data['name'] ?? null, $room,
+            isset($data['manual_student_id']) ? (int) $data['manual_student_id'] : null,
+        ));
     }
 
     public function show(Request $request, MaturaSession $matura): JsonResponse
