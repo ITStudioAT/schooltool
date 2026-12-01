@@ -18,6 +18,7 @@ const Users_UsersWithRoles = () => import('@/pages/admin/users/UsersWithRoles/It
 const RegisterSystem = () => import('@/pages/admin/registerSystem/RegisterSystem.vue')
 const RegisterSystem_Details = () => import('@/pages/admin/registerSystem/RegisterDetails.vue')
 const Helpers = () => import('@/pages/admin/helpers/Helpers.vue')
+const TutoringDashboard = () => import('@/pages/admin/tutoring/TutoringDashboard.vue')
 
 
 const Teaching = () => import('@/pages/admin/teaching/Teaching.vue')
@@ -51,6 +52,7 @@ export const routes = [
     { path: '/admin/register_system', component: RegisterSystem, meta: { capability: 'register_system' } },
     { path: '/admin/register_system/details', component: RegisterSystem_Details, meta: { capability: 'register_system' } },
     { path: '/admin/helpers', component: Helpers, meta: { capability: 'helpers' } },
+    { path: '/admin/nachhilfe', component: TutoringDashboard, meta: { capability: 'tutoring_dashboard' } },
     { path: '/admin/super_admin/:section?', redirect: '/admin' },
     { path: '/admin/teaching/:section?', component: Teaching, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools', redirect: '/admin/teaching-tools/multiple-choice', meta: { capability: 'teaching' } },

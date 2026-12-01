@@ -15,8 +15,8 @@
 .zero-toolbar, .zero-actions, .zero-request-form { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
 .zero-toolbar { padding: 0 0 24px; }
 .zero-grow { flex: 1; min-width: 180px; }
-.zero-manager label, .zero-field { display: flex; flex-direction: column; gap: 7px; font-size: .8rem; font-weight: 650; color: #334f58; }
-.zero-manager input:not([type=checkbox]), .zero-manager select, .zero-manager textarea, .zero-field textarea { width: 100%; min-height: 46px; padding: 11px 13px; color: #17343c; background: white; border: 1px solid #c8d8db; border-radius: 10px; font: inherit; font-size: .9rem; }
+.zero-manager label:not(.v-label), .zero-field { display: flex; flex-direction: column; gap: 7px; font-size: .8rem; font-weight: 650; color: #334f58; }
+.zero-manager input:not([type=checkbox], .v-field__input), .zero-manager select, .zero-manager textarea, .zero-field textarea { width: 100%; min-height: 46px; padding: 11px 13px; color: #17343c; background: white; border: 1px solid #c8d8db; border-radius: 10px; font: inherit; font-size: .9rem; }
 .zero-manager select { padding-right: 24px; appearance: auto; }
 .zero-manager label small, .zero-field small { font-weight: 400; color: #62757c; }
 .zero-button { display: inline-flex; justify-content: center; align-items: center; min-height: 46px; padding: 11px 20px; border: 1px solid transparent; border-radius: 11px; background: #08796f; color: white !important; font-weight: 700; font-size: .85rem; line-height: 1.4; text-decoration: none; cursor: pointer; transition: background .15s, transform .15s; }
@@ -78,12 +78,6 @@
 .zero-manager .zero-checkbox { display: flex; flex-direction: row; gap: 12px; align-items: center; padding: 10px 13px; border-bottom: 1px solid #f0f4f4; min-height: 50px; }
 .zero-checkbox input { width: 19px; height: 19px; accent-color: #08796f; }
 .zero-checkbox small { display: block; margin-top: 3px; }
-.zero-session-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 18px; }
-.zero-session-card { text-align: left; padding: 27px; border: 1px solid var(--zero-line); border-radius: 18px; background: white; transition: border-color .15s, box-shadow .15s; }
-.zero-session-card:hover { border-color: #79aea5; box-shadow: 0 5px 20px #234f4310; }
-.zero-session-card h2 { margin: 12px 0; }
-.zero-session-card p { font-size: .82rem; color: #637c83; margin-bottom: 22px; }
-.zero-session-card > div { display: flex; justify-content: space-between; align-items: center; }
 .zero-error, .zero-notice { padding: 16px 20px; border-radius: 12px; margin-bottom: 18px; font-size: .85rem; }
 .zero-error { background: #fff0ec; color: #8a3824; border: 1px solid #eccbbf; }
 .zero-notice { background: #f2f5f8; color: #4b657c; border: 1px solid #dce5ed; }

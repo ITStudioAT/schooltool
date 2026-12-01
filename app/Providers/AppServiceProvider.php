@@ -219,6 +219,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('use-version-four', fn (?User $user): bool => app(SchoolToolModuleStatusService::class)->canAccessVersionFour($user));
         Gate::define('use-class-speaker-election', fn (?User $user): bool => app(SchoolToolModuleStatusService::class)->canAccessVersionFourFeature($user, 'elections'));
         Gate::define('use-matura', fn (?User $user): bool => app(SchoolToolModuleStatusService::class)->canAccessVersionFourFeature($user, 'matura'));
+        Gate::define('use-tutoring-dashboard', fn (User $user): bool => app(SchoolToolModuleStatusService::class)->canAccessTutoringDashboard($user));
 
         Pulse::user(fn (User $user): array => [
             'name' => "User #{$user->getAuthIdentifier()}",

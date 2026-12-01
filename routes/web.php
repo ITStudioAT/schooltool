@@ -34,6 +34,13 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         Route::post('/', [MaturaController::class, 'store'])->name('store');
         Route::get('/{matura}', [MaturaController::class, 'show'])->name('show');
         Route::put('/{matura}', [MaturaController::class, 'update'])->name('update');
+        Route::get('/{matura}/classes', [MaturaController::class, 'classes'])->name('classes');
+        Route::patch('/{matura}/classes', [MaturaController::class, 'updateClasses'])->name('update_classes');
+        Route::get('/{matura}/students', [MaturaController::class, 'students'])->name('students');
+        Route::patch('/{matura}/students', [MaturaController::class, 'updateStudents'])->name('update_students');
+        Route::get('/{matura}/rooms', [MaturaController::class, 'rooms'])->name('rooms');
+        Route::post('/{matura}/rooms', [MaturaController::class, 'storeRoom'])->name('store_room');
+        Route::patch('/{matura}/rooms/{room}', [MaturaController::class, 'updateRoom'])->whereNumber('room')->name('update_room');
         Route::post('/{matura}/action', [MaturaController::class, 'action'])->name('action');
         Route::put('/{matura}/lifecycle', [MaturaController::class, 'lifecycle'])->name('lifecycle');
         Route::post('/{matura}/accesses', [MaturaController::class, 'invite'])->name('invite');
@@ -145,6 +152,10 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
     Route::get('/admin/aba/{any?}', function () {
         return view('spa::admin');
     })->where('any', '.*')->middleware(['auth:sanctum', 'aba-access']);
+
+    Route::view('/admin/nachhilfe', 'spa::admin')
+        ->middleware(['auth:sanctum', 'web-allowed:scope:admin_shell_access', 'can:use-tutoring-dashboard'])
+        ->name('admin.nachhilfe');
 
     Route::get('/admin/groups', function (): View {
         abort_unless(auth()->user()?->hasRole('super_admin'), 403);

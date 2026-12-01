@@ -60,6 +60,8 @@ function isSetupDraft(data) {
     const form = data?.form
     if (!form || typeof form.name !== 'string' || form.name.length > 160
         || typeof form.exam_date !== 'string' || form.exam_date.length > 32
+        || [form.exam_start_time, form.exam_end_time].some((value) => value !== undefined && (typeof value !== 'string' || !/^(?:\d{2}:\d{2})?$/.test(value)))
+        || (data.basicsOnly !== undefined && typeof data.basicsOnly !== 'boolean')
         || !['number', 'string'].includes(typeof form.waiting_places)
         || (form.toilet_places !== undefined && !['number', 'string'].includes(typeof form.toilet_places))
         || (form.selected_classes !== undefined && (!Array.isArray(form.selected_classes) || form.selected_classes.length > 500 || !form.selected_classes.every((item) => typeof item === 'string' && item.length <= 100)))

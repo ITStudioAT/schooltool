@@ -118,6 +118,13 @@ beforeEach(function () {
     ]);
     $this->admin->assignRole('admin');
 
+    $this->superAdmin = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'is_active' => true,
+    ]);
+    $this->superAdmin->assignRole('super_admin');
+
     $this->teacherUser = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -265,12 +272,6 @@ describe('loadConfig', function () {
 
 describe('saveModuleStatuses', function () {
     test('only a super admin can release version four and its routes', function () {
-        $superAdmin = User::factory()->create([
-            'school_id' => $this->school->id,
-            'schoolyear_id' => $this->schoolyear->id,
-            'is_active' => true,
-        ]);
-        $superAdmin->assignRole('super_admin');
         $classesUrl = "/api/admin/helpers/classes?schoolyear_id={$this->schoolyear->id}";
         $saveUrl = '/api/admin/school_tools/save_module_statuses';
         $payload = ['data' => [
@@ -284,7 +285,7 @@ describe('saveModuleStatuses', function () {
         $this->getJson('/api/admin/school_tools/load_config')->assertJsonMissingPath('version_four_visible');
         $this->postJson($saveUrl, $payload)->assertForbidden();
 
-        $this->actingAs($superAdmin)->getJson($classesUrl)->assertOk();
+        $this->actingAs($this->superAdmin)->getJson($classesUrl)->assertOk();
         $this->getJson('/api/admin/school_tools/load_config')->assertJsonPath('version_four_visible', false);
         $this->postJson($saveUrl, $payload)->assertOk();
         $this->actingAs($this->admin)->getJson($classesUrl)->assertOk();
@@ -292,12 +293,12 @@ describe('saveModuleStatuses', function () {
         $this->assertDatabaseHas('school_tools', ['id' => $this->schoolTool->id, 'register_visible_admin' => true]);
 
         $payload['data']['version_four_visible'] = false;
-        $this->actingAs($superAdmin)->postJson($saveUrl, $payload)->assertOk();
+        $this->actingAs($this->superAdmin)->postJson($saveUrl, $payload)->assertOk();
         $this->actingAs($this->admin)->getJson($classesUrl)->assertForbidden();
     });
 
-    test('admin can save module statuses', function () {
-        $this->actingAs($this->admin);
+    test('active super admin can save module statuses', function () {
+        $this->actingAs($this->superAdmin);
 
         $payload = [
             'data' => [
@@ -357,6 +358,25 @@ describe('saveModuleStatuses', function () {
             ->assertJsonPath('students_timetables.admin_version', 'v3');
     });
 
+    test('ordinary admins and inactive super admins cannot save module statuses', function (string $actor, bool $isActive) {
+        $user = $this->{$actor};
+        $user->forceFill(['is_active' => $isActive])->save();
+        $payload = $this->schoolTool->only(moduleVisibilityKeys());
+
+        $this->actingAs($user)
+            ->postJson('/api/admin/school_tools/save_module_statuses', [
+                'data' => ['id' => $this->schoolTool->id, ...$payload, 'register_visible_admin' => false],
+            ])->assertForbidden();
+
+        $this->assertDatabaseHas('school_tools', [
+            'id' => $this->schoolTool->id,
+            'register_visible_admin' => true,
+        ]);
+    })->with([
+        'ordinary admin' => ['admin', true],
+        'inactive super admin' => ['superAdmin', false],
+    ]);
+
     test('save module statuses only updates the authenticated school', function () {
         $otherSchool = School::factory()->create();
         $otherSchoolTool = SchoolTool::factory()->create([
@@ -365,7 +385,7 @@ describe('saveModuleStatuses', function () {
             'register_visible_user' => false,
         ]);
 
-        $this->actingAs($this->admin);
+        $this->actingAs($this->superAdmin);
 
         $this->postJson('/api/admin/school_tools/save_module_statuses', [
             'data' => [
@@ -433,7 +453,7 @@ describe('saveModuleStatuses', function () {
     });
 
     test('save module statuses validates booleans', function () {
-        $this->actingAs($this->admin);
+        $this->actingAs($this->superAdmin);
 
         $response = $this->postJson('/api/admin/school_tools/save_module_statuses', [
             'data' => [
@@ -466,7 +486,7 @@ describe('saveModuleStatuses', function () {
     });
 
     test('save module statuses forces user visibility off when admin visibility is off', function () {
-        $this->actingAs($this->admin);
+        $this->actingAs($this->superAdmin);
 
         $response = $this->postJson('/api/admin/school_tools/save_module_statuses', [
             'data' => [
@@ -576,13 +596,7 @@ test('set active schoolyear rejects a schoolyear from another school', function 
 });
 
 test('super admin can set the active schoolyear for their school', function () {
-    $superAdmin = User::factory()->create([
-        'school_id' => $this->school->id,
-        'schoolyear_id' => $this->schoolyear->id,
-    ]);
-    $superAdmin->assignRole('super_admin');
-
-    $this->actingAs($superAdmin)
+    $this->actingAs($this->superAdmin)
         ->postJson('/api/admin/school_tools/set_active_schoolyear', [
             'schoolyear_id' => $this->schoolyear->id,
         ])
@@ -618,12 +632,13 @@ test('saving from another school applies the SEPP user state app-wide without ch
         'students_timetables_admin_version' => 'v2',
         'restaurant_service_email' => 'school@example.test',
     ]);
-    $otherAdmin = User::factory()->create([
+    $otherSuperAdmin = User::factory()->create([
         'school_id' => $otherSchool->id,
         'schoolyear_id' => $otherSchoolyear->id,
+        'is_active' => true,
     ]);
-    $otherAdmin->assignRole('admin');
-    $this->actingAs($otherAdmin);
+    $otherSuperAdmin->assignRole('super_admin');
+    $this->actingAs($otherSuperAdmin);
 
     $configuration = $this->getJson('/api/admin/school_tools/load_config')
         ->assertOk()
@@ -695,7 +710,7 @@ test('saving a payload without optional SEPP flags preserves the app-wide SEPP s
     ]);
     $payload = $this->schoolTool->only(moduleVisibilityKeys());
 
-    $this->actingAs($this->admin)
+    $this->actingAs($this->superAdmin)
         ->postJson('/api/admin/school_tools/save_module_statuses', ['data' => ['id' => 1, ...$payload]])
         ->assertOk()
         ->assertJsonPath('students_timetables_visible_user', true);
@@ -749,7 +764,7 @@ test('app-wide module states govern both schools user and admin access independe
         "{$module}_user_test_mode" => $testMode,
         "{$module}_user_comming_soon" => $comingSoon,
     ];
-    $this->actingAs($this->admin)
+    $this->actingAs($this->superAdmin)
         ->postJson('/api/admin/school_tools/save_module_statuses', [
             'data' => ['id' => $this->schoolTool->id, ...$payload, ...$flags],
         ])->assertOk()

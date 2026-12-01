@@ -2,6 +2,7 @@
 
 namespace App\Services\Matura;
 
+use App\Models\MaturaEvent;
 use App\Models\MaturaSession;
 use App\Models\MaturaVisit;
 use Carbon\CarbonInterface;
@@ -100,7 +101,8 @@ class MaturaReportService
             'session' => $session, 'rows' => $rows, 'summary' => $this->summary($rows),
             'students' => $byStudent, 'rooms' => $byRoom, 'filters' => $filters,
             'generated_at' => now()->toIso8601String(),
-            'events' => $session->events()->when($filters !== [], fn ($query) => $query->whereIn('matura_visit_id', $rows->pluck('id')))
+            'events' => $session->events()->where('action', '<>', MaturaEvent::StudentSelectionChanged)
+                ->when($filters !== [], fn ($query) => $query->whereIn('matura_visit_id', $rows->pluck('id')))
                 ->orderBy('id')->get(),
         ];
     }

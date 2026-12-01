@@ -1,12 +1,28 @@
 import { createTestingPinia } from '@pinia/testing'
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import axios from 'axios'
 import Helpers from '@/pages/admin/helpers/Helpers.vue'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { resolveAdminRouteAccess } from '../../../../../../resources/routes/admin.js'
 
-async function renderPage(path = '/admin/helpers', features = { elections: true, matura: true }) {
+const buttonStub = { props: { type: { type: String, default: 'button' } }, template: '<button :type="type"><slot /></button>' }
+const choiceInputStub = {
+    inheritAttrs: false,
+    props: ['modelValue', 'label', 'disabled'],
+    template: '<label><input type="checkbox" :role="$attrs.role" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', $event.target.checked)">{{ label }}</label>',
+}
+const textInputStub = {
+    props: ['label', 'modelValue', 'type', 'required', 'disabled'],
+    template: '<label>{{ label }}<input :value="modelValue" :type="type" :required="required" :disabled="disabled" @input="$emit(\'update:modelValue\', $event.target.value)"></label>',
+}
+const matura = { id: 1, name: 'Deutsch', exam_date: '2030-10-04', status: 'draft', rooms_count: 2, students_count: 10, can_manage: true }
+const maturaFeatures = { elections: true, matura: true }
+
+afterEach(() => vi.restoreAllMocks())
+
+async function renderPage(path = '/admin/helpers', features = maturaFeatures, useRealMaturaOverview = false) {
     const getClasses = vi.fn(async () => ({ data: { data: [
         { name: '1A', variants: ['1A'], student_count: 23, announced: false },
         { name: '2B', variants: ['2B'], student_count: 19, announced: false },
@@ -23,7 +39,10 @@ async function renderPage(path = '/admin/helpers', features = { elections: true,
 
     const pinia = createTestingPinia({
         initialState: {
-            AdminAdminStore: { selected_schoolyear: { id: 1, name: '2030/31' }, config: { helpers_features: features } },
+            AdminAdminStore: {
+                selected_schoolyear: { id: 1, name: '2030/31' },
+                config: { helpers_features: features, user: { id: 7, school_id: 8 } },
+            },
         },
     })
 
@@ -34,11 +53,17 @@ async function renderPage(path = '/admin/helpers', features = { elections: true,
                 router,
             ],
             stubs: {
-                MaturaManager: { template: '<section>Koordination der Matura</section>' },
+                ...(useRealMaturaOverview ? {} : { MaturaOverview: { template: '<section>Koordination der Matura</section>' } }),
                 VContainer: { template: '<div><slot /></div>' },
                 VSheet: { template: '<div><slot /></div>' },
-                VBtn: { template: '<button type="button"><slot /></button>' },
-                'v-btn': { template: '<button type="button"><slot /></button>' },
+                VBtn: buttonStub,
+                'v-btn': buttonStub,
+                VSwitch: choiceInputStub,
+                'v-switch': choiceInputStub,
+                VCheckbox: choiceInputStub,
+                'v-checkbox': choiceInputStub,
+                VTextField: textInputStub,
+                'v-text-field': textInputStub,
                 VDialog: { template: '<div role="dialog"><slot /></div>' },
                 'v-dialog': { template: '<div role="dialog"><slot /></div>' },
                 VCard: { template: '<div><slot /></div>' },
@@ -109,7 +134,7 @@ describe('Helpers navigation', () => {
         await fireEvent.click(screen.getByRole('button', { name: 'Matura' }))
         await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?panel=matura'))
         expect(screen.getByRole('heading', { name: 'Helpers · Matura' })).toBeInTheDocument()
-        expect(screen.getByRole('group', { name: 'Matura-Auswahl' })).toBeInTheDocument()
+        expect(screen.queryByRole('group', { name: 'Matura-Auswahl' })).not.toBeInTheDocument()
         expect(screen.queryByRole('table')).not.toBeInTheDocument()
     })
 
@@ -189,6 +214,210 @@ describe('Helpers navigation', () => {
         expect(screen.getByRole('heading', { name: 'Helpers · Klassensprecherwahl' })).toBeInTheDocument()
     })
 
+    it('opens the paginated overview and compact creation from the Matura panel', async () => {
+        const sessions = Array.from({ length: 12 }, (_, index) => ({
+            ...matura,
+            id: index + 1,
+            name: `Prüfung ${String(index + 1).padStart(2, '0')}`,
+        }))
+        const getMatura = vi.spyOn(axios, 'get').mockResolvedValue({ data: { ready: true, sessions } })
+
+        const { router } = await renderPage('/admin/helpers', maturaFeatures, true)
+        await fireEvent.click(screen.getByRole('button', { name: 'Matura' }))
+
+        const list = within(await screen.findByRole('list', { name: 'Maturen' }))
+        const pagination = within(screen.getByRole('navigation', { name: 'Matura-Seiten' }))
+        expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?panel=matura')
+        expect(screen.queryByRole('group', { name: 'Matura-Auswahl' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('heading', { name: /00-Manager/ })).not.toBeInTheDocument()
+        expect(screen.queryByLabelText('Bezeichnung')).not.toBeInTheDocument()
+        expect(list.getAllByRole('listitem')).toHaveLength(10)
+        expect(list.getAllByRole('listitem')[0]).toHaveTextContent(/Prüfung 01.*04\.10\.2030.*2 Räume.*10 Schüler.*Vorbereitung/)
+        expect(list.queryByText('Prüfung 11')).not.toBeInTheDocument()
+        expect(pagination.getByRole('button', { name: 'Zurück' })).toBeDisabled()
+
+        await fireEvent.click(pagination.getByRole('button', { name: 'Weiter' }))
+        expect(pagination.getByRole('status')).toHaveTextContent('Seite 2 von 2')
+        expect(list.getAllByRole('listitem')).toHaveLength(2)
+        expect(list.getByRole('button', { name: 'Klassen für Prüfung 11' })).toBeVisible()
+        expect(list.getByRole('button', { name: 'Schüler für Prüfung 11' })).toBeVisible()
+        expect(list.getByRole('button', { name: 'Räume für Prüfung 11' })).toBeVisible()
+        expect(list.queryByText('Prüfung 01')).not.toBeInTheDocument()
+        expect(pagination.getByRole('button', { name: 'Weiter' })).toBeDisabled()
+        expect(getMatura).toHaveBeenCalledTimes(1)
+
+        await fireEvent.click(pagination.getByRole('button', { name: 'Zurück' }))
+        expect(list.getByText('Prüfung 01')).toBeVisible()
+
+        await fireEvent.click(pagination.getByRole('button', { name: 'Weiter' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
+        const setupHeading = await screen.findByRole('heading', { name: 'Neue Matura einrichten' })
+        expect(setupHeading).toBeVisible()
+        await fireEvent.click(within(setupHeading.closest('section')!).getByRole('button', { name: 'Abbrechen' }))
+        expect(await screen.findByText('Prüfung 11')).toBeVisible()
+    })
+
+    it('normalizes old direct links and browser history to the overview without requesting old details', async () => {
+        const getMatura = vi.spyOn(axios, 'get').mockResolvedValue({ data: { ready: true, sessions: [matura] } })
+        const { router } = await renderPage('/admin/helpers?panel=matura&matura=1&filter=active', maturaFeatures, true)
+
+        await screen.findByRole('list', { name: 'Maturen' })
+        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?panel=matura&filter=active'))
+        await router.push('/admin/helpers?filter=active')
+        expect(await screen.findByRole('heading', { name: 'Helpers · Klassensprecherwahl' })).toBeVisible()
+        router.back()
+        expect(await screen.findByRole('list', { name: 'Maturen' })).toBeVisible()
+        router.forward()
+        expect(await screen.findByRole('heading', { name: 'Helpers · Klassensprecherwahl' })).toBeVisible()
+
+        await router.push('/admin/helpers?panel=matura&matura=1&matura_setup=new&filter=active')
+        expect(await screen.findByRole('list', { name: 'Maturen' })).toBeVisible()
+        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?panel=matura&filter=active'))
+        expect(screen.queryByRole('button', { name: /Öffnen|Aufsichten & Start|Live-Übersicht|Protokoll & PDF/ })).not.toBeInTheDocument()
+        expect(screen.queryByRole('heading', { name: 'Neue Matura einrichten' })).not.toBeInTheDocument()
+        expect(getMatura.mock.calls.every(([url]) => url.endsWith('?schoolyear_id=1'))).toBe(true)
+    })
+
+    it('creates only basic matura data and returns to the list after saving', async () => {
+        const list = vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: { ready: true, sessions: [] } })
+            .mockResolvedValue({ data: { ready: true, sessions: [matura] } })
+        const save = vi.spyOn(axios, 'post').mockResolvedValue({ data: { id: 1 } })
+        const { router } = await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        await screen.findByText('Für dieses Schuljahr sind noch keine Maturen angelegt.')
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
+        await fireEvent.update(await screen.findByLabelText('Bezeichnung'), 'Deutsch')
+        await fireEvent.update(screen.getByLabelText('Prüfungsdatum'), '2030-10-04')
+        await fireEvent.update(screen.getByLabelText('Von'), '08:00')
+        await fireEvent.update(screen.getByLabelText('Bis'), '10:00')
+        expect(screen.queryByText('Räume & Schüler')).not.toBeInTheDocument()
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Matura anlegen' }))
+
+        expect(await screen.findByText('Deutsch')).toBeVisible()
+        expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager', {
+            schoolyear_id: 1, name: 'Deutsch', exam_date: '2030-10-04', exam_start_time: '08:00', exam_end_time: '10:00',
+        })
+        expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?panel=matura')
+        expect(list).toHaveBeenCalledTimes(2)
+    })
+
+    it('opens class switches from their row, discards staged changes and saves only the final differences', async () => {
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/classes')
+            ? { data: { classes: ['8A', '8B', '8C'], selected_classes: ['8A'], editable: true } }
+            : { data: { ready: true, sessions: [matura] } })
+        const save = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { id: 1, students_count: 8 } })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        const open = await screen.findByRole('button', { name: 'Klassen für Deutsch' })
+        await fireEvent.click(open)
+        let dialog = within(await screen.findByRole('dialog', { name: 'Klassen · Deutsch' }))
+        await fireEvent.click(await dialog.findByRole('switch', { name: '8A' }))
+        await fireEvent.click(dialog.getByRole('switch', { name: '8B' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Abbrechen' }))
+        expect(save).not.toHaveBeenCalled()
+
+        await fireEvent.click(open)
+        dialog = within(await screen.findByRole('dialog', { name: 'Klassen · Deutsch' }))
+        expect(await dialog.findByRole('switch', { name: '8A' })).toBeChecked()
+        expect(dialog.getByRole('switch', { name: '8B' })).not.toBeChecked()
+        await fireEvent.click(dialog.getByRole('switch', { name: '8A' }))
+        await fireEvent.click(dialog.getByRole('switch', { name: '8C' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+
+        expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/classes', { added_classes: ['8C'], removed_classes: ['8A'] })
+        expect(await screen.findByText('2 Räume · 8 Schüler im Raum')).toBeVisible()
+    })
+
+    it('keeps individual and bulk student selection within each class and restores the saved selection', async () => {
+        const groups = [
+            { class_name: '8A', students: [{ id: 10, last_name: 'Auer', first_name: 'Mia' }, { id: 11, last_name: 'Brunner', first_name: 'Max' }] },
+            { class_name: '8B', students: [{ id: 20, last_name: 'Cetin', first_name: 'Ada' }, { id: 21, last_name: 'Dorn', first_name: 'Lio' }] },
+        ]
+        let savedIds = [10, 20]
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/students')
+            ? { data: { groups, selected_student_ids: savedIds, editable: true } }
+            : { data: { ready: true, sessions: [matura] } })
+        const save = vi.spyOn(axios, 'patch').mockImplementation(async (_, changes) => {
+            const { added_student_ids, removed_student_ids } = changes as { added_student_ids: number[], removed_student_ids: number[] }
+            savedIds = [...savedIds.filter((id) => !removed_student_ids.includes(id)), ...added_student_ids]
+            return { data: { id: 1 } }
+        })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        const open = await screen.findByRole('button', { name: 'Schüler für Deutsch' })
+        await fireEvent.click(open)
+        const dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        const firstClass = within(await dialog.findByRole('group', { name: '8A' }))
+        const secondClass = within(dialog.getByRole('group', { name: '8B' }))
+        expect(firstClass.queryByRole('checkbox', { name: 'Cetin Ada' })).not.toBeInTheDocument()
+
+        await fireEvent.click(firstClass.getByRole('button', { name: 'Alle auswählen' }))
+        expect(firstClass.getByRole('checkbox', { name: 'Auer Mia' })).toBeChecked()
+        expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).toBeChecked()
+        expect(secondClass.getByRole('checkbox', { name: 'Cetin Ada' })).toBeChecked()
+        expect(secondClass.getByRole('checkbox', { name: 'Dorn Lio' })).not.toBeChecked()
+
+        await fireEvent.click(firstClass.getByRole('button', { name: 'Alle abwählen' }))
+        expect(firstClass.getByRole('checkbox', { name: 'Auer Mia' })).not.toBeChecked()
+        expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).not.toBeChecked()
+        expect(secondClass.getByRole('checkbox', { name: 'Cetin Ada' })).toBeChecked()
+        await fireEvent.click(firstClass.getByRole('checkbox', { name: 'Brunner Max' }))
+        expect(save).not.toHaveBeenCalled()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+
+        expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students', { added_student_ids: [11], removed_student_ids: [10] })
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Schüler · Deutsch' })).not.toBeInTheDocument())
+        await fireEvent.click(open)
+        const reopened = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        expect(await reopened.findByRole('checkbox', { name: 'Brunner Max' })).toBeChecked()
+        expect(reopened.getByRole('checkbox', { name: 'Auer Mia' })).not.toBeChecked()
+        expect(reopened.getByRole('checkbox', { name: 'Cetin Ada' })).toBeChecked()
+    })
+
+    it('shows locked student selections without enabling individual or bulk edits', async () => {
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/students')
+            ? { data: { groups: [{ class_name: '8A', students: [{ id: 10, last_name: 'Auer', first_name: 'Mia' }] }], selected_student_ids: [10], editable: false } }
+            : { data: { ready: true, sessions: [matura] } })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'Schüler für Deutsch' }))
+        const dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        expect(await dialog.findByRole('checkbox', { name: 'Auer Mia' })).toBeDisabled()
+        expect(dialog.queryByRole('button', { name: /Alle auswählen|Alle abwählen|Speichern/ })).not.toBeInTheDocument()
+    })
+
+    it('adds and renames rooms directly from the matura row while retaining the existing room count and assignments', async () => {
+        const room = { id: 8, name: 'Raum A', students_count: 7 }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/rooms')
+            ? { data: { rooms: [room, { id: 9, name: 'Raum B', students_count: 3 }], editable: true } }
+            : { data: { ready: true, sessions: [matura] } })
+        const add = vi.spyOn(axios, 'post').mockResolvedValue({ data: { room: { id: 10, name: 'Raum C', students_count: 0 }, rooms_count: 3 } })
+        const rename = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { room: { ...room, name: 'Prüfungsraum' }, rooms_count: 3 } })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'Räume für Deutsch' }))
+        const dialog = within(await screen.findByRole('dialog', { name: 'Räume · Deutsch' }))
+        const rooms = within(await dialog.findByRole('list', { name: 'Räume' }))
+        expect(rooms.getAllByRole('listitem')[0]).toHaveTextContent('Raum A · 7 Schüler')
+
+        await fireEvent.click(dialog.getByRole('button', { name: 'Raum anlegen' }))
+        await fireEvent.update(dialog.getByLabelText('Raumname'), 'Raum C')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+        expect(await rooms.findByText('Raum C')).toBeVisible()
+        expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms', { name: 'Raum C' })
+
+        await fireEvent.click(dialog.getByRole('button', { name: 'Raum A umbenennen' }))
+        await fireEvent.update(dialog.getByLabelText('Raumname'), 'Verworfen')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Abbrechen' }))
+        expect(rename).not.toHaveBeenCalled()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Raum A umbenennen' }))
+        expect(dialog.getByLabelText('Raumname')).toHaveValue('Raum A')
+        await fireEvent.update(dialog.getByLabelText('Raumname'), 'Prüfungsraum')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+
+        expect(await rooms.findByText('Prüfungsraum')).toBeVisible()
+        expect(rooms.getAllByRole('listitem')[0]).toHaveTextContent('Prüfungsraum · 7 Schüler')
+        expect(rename).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms/8', { name: 'Prüfungsraum' })
+        await fireEvent.click(dialog.getByRole('button', { name: 'Schließen' }))
+        expect(await screen.findByText('3 Räume · 10 Schüler im Raum')).toBeVisible()
+    })
+
     it('switches between empty submenu choices and resets to the first choice on a panel change', async () => {
         const { router } = await renderPage()
 
@@ -198,7 +427,8 @@ describe('Helpers navigation', () => {
 
         await fireEvent.click(screen.getByRole('button', { name: 'Matura' }))
         await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?panel=matura'))
-        expect(screen.getByRole('button', { name: '00-Manager' })).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.queryByRole('group', { name: 'Matura-Auswahl' })).not.toBeInTheDocument()
+        expect(screen.getByText('Koordination der Matura')).toBeInTheDocument()
     })
 
     it('reloads the class overview when the personal schoolyear changes', async () => {

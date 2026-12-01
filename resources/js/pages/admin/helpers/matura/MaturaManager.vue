@@ -1,28 +1,27 @@
 <template>
     <div class="zero-manager">
-        <header class="zero-hero">
+        <header v-if="state && !setupOpen" class="zero-hero">
             <div><div class="zero-eyebrow">MATURA · GEMEINSAM KOORDINIERT</div><h1>00-Manager<span class="zero-hero-dot">.</span></h1><p>Ruhiger Ablauf. Klare Wege. Alles im Blick.</p></div>
             <div class="zero-live" :class="{ 'zero-live--offline': stale }"><span></span>{{ state ? (stale ? 'Verbindung unterbrochen' : 'Gemeinsamer Stand') : 'Bereit für die Prüfung' }}<small v-if="state">Aktualisiert {{ time(lastUpdated) }}</small></div>
         </header>
         <div v-if="error" class="zero-error" role="alert">{{ error }} <button class="zero-link" @click="refresh">Erneut laden</button></div>
         <div v-if="!ready" class="zero-empty"><h2>Der 00-Manager ist vorbereitet.</h2><p>Die einmalige Freischaltung durch die Administration steht noch aus.</p></div>
         <template v-else>
-            <div v-if="!setupOpen" class="zero-toolbar">
-                <label v-if="!state" class="zero-grow">Matura auswählen<select v-model="selectedId"><option :value="null">Alle Maturen</option><option v-for="session in sessions" :key="session.id" :value="session.id">{{ session.name }} · {{ date(session.exam_date) }} · {{ lifecycleLabels[session.status] }}</option></select></label>
-                <button v-if="!state" class="zero-button" :disabled="!schoolyearId || busy" @click="newSession">+ Neue Matura</button>
-                <button v-if="state" class="zero-button zero-button--secondary" @click="selectedId = null">Übersicht</button>
+            <div v-if="!setupOpen && state" class="mb-4" aria-label="Zurücknavigation">
+                <v-btn color="primary" variant="text" prepend-icon="mdi-arrow-left" @click="selectedId = null">Übersicht</v-btn>
             </div>
             <p v-if="loading && !state" class="zero-loading" role="status">Koordination wird geladen …</p>
-            <p v-if="setupOpen && !classesOnly && !roomsOnly" class="zero-help mb-3" role="status">{{ editingRoomId ? 'Änderungen speichern gilt nur für diesen Raum. Abbruch lässt die gespeicherten Angaben unverändert.' : draftWarning || 'Deine Eingaben bleiben als Entwurf in diesem Browser erhalten, bis du speicherst.' }}</p>
-            <MaturaSetup v-if="setupOpen" :key="setupKey || setupYear" :roster="roster.students" :schoolyear-id="setupYear" :existing="editing ? state : null" :busy="busy" :draft="editingRoomId || classesOnly || roomsOnly ? null : setupDraft" :classes-only="classesOnly" :rooms-only="roomsOnly" :initial-step="editing ? editingSetupStep : null" :room-only="Boolean(editingRoomId)" :initial-room-index="editingRoomIndex" @draft="persistDraft" @save="saveSetup" @cancel="cancelSetup" />
+            <p v-if="setupOpen && !classesOnly && !roomsOnly && (editing || draftWarning)" class="zero-help mb-3" role="status">{{ editingRoomId ? 'Änderungen speichern gilt nur für diesen Raum. Abbruch lässt die gespeicherten Angaben unverändert.' : draftWarning || 'Deine Eingaben bleiben als Entwurf in diesem Browser erhalten, bis du speicherst.' }}</p>
+            <MaturaSetup v-if="setupOpen" :key="setupKey || setupYear" :roster="roster.students" :schoolyear-id="setupYear" :existing="editing ? state : null" :busy="busy" :draft="editingRoomId || classesOnly || roomsOnly ? null : setupDraft" :basics-only="!editing" :classes-only="classesOnly" :rooms-only="roomsOnly" :initial-step="editing ? editingSetupStep : null" :room-only="Boolean(editingRoomId)" :initial-room-index="editingRoomIndex" @draft="persistDraft" @save="saveSetup" @cancel="cancelSetup" />
             <template v-else-if="state && state.actor.manager">
                 <nav class="zero-tabs" aria-label="00-Manager Ansichten"><button :class="{ active: tab === 'setup' }" :aria-pressed="tab === 'setup'" @click="tab = 'setup'">Vorbereitung</button><button :class="{ active: tab === 'access' }" :aria-pressed="tab === 'access'" @click="openAccess">Aufsichten & Start</button><button :class="{ active: tab === 'live' }" :aria-pressed="tab === 'live'" @click="tab = 'live'">Live-Übersicht</button><button :class="{ active: tab === 'report' }" :aria-pressed="tab === 'report'" @click="tab = 'report'">Protokoll & PDF</button></nav>
                 <MaturaSetup v-if="tab === 'setup'" :key="state.session.id" :existing="state" :busy="busy" :initial-step="selectedSetupStep" view-only @step="selectedSetupStep = $event">
-                <template #heading><div class="zero-matura-heading"><h2>{{ state.session.name }}</h2><span>{{ date(state.session.exam_date, true) }}</span><button v-if="canEditRooms" type="button" class="zero-heading-edit" aria-label="Name und Datum bearbeiten" title="Name und Datum bearbeiten" :disabled="busy || stale" @click="editMetadata"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z M13 6l5 5" /></svg></button></div></template>
+                <template #heading><div class="zero-matura-heading"><h2>{{ state.session.name }}</h2><span>{{ date(state.session.exam_date, true) }}<template v-if="state.session.exam_start_time && state.session.exam_end_time"> · {{ state.session.exam_start_time }}–{{ state.session.exam_end_time }} Uhr</template></span><button v-if="canEditRooms" type="button" class="zero-heading-edit" aria-label="Name und Datum bearbeiten" title="Name und Datum bearbeiten" :disabled="busy || stale" @click="editMetadata"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6L16 3Z M13 6l5 5" /></svg></button></div></template>
                 <template #header-editor>
                     <form v-if="metadataOpen" ref="metadataForm" class="zero-panel zero-metadata-editor" aria-label="Name und Datum bearbeiten" @submit.prevent="saveMetadata">
                         <p v-if="metadataError" class="zero-error" role="alert">{{ metadataError }}</p>
                         <div class="zero-form-grid"><label>Name der Matura<input ref="metadataNameInput" v-model="metadata.name" required maxlength="160" :disabled="busy"></label><label>Prüfungsdatum<input v-model="metadata.exam_date" type="date" required :disabled="busy"></label></div>
+                        <div class="zero-form-grid mt-3"><label>Von (optional)<input v-model="metadata.exam_start_time" type="time" :disabled="busy"></label><label>Bis (optional)<input v-model="metadata.exam_end_time" type="time" :disabled="busy"></label></div>
                         <div class="zero-dialog-actions mt-3"><button type="button" class="zero-button zero-cancel" :disabled="busy" @click="metadataOpen = false">Abbruch</button><button type="submit" class="zero-button" :disabled="busy || stale || !canEditRooms">Speichern</button></div>
                     </form>
                 </template>
@@ -50,12 +49,13 @@
                     <p v-if="state.visits.length" class="zero-help mt-2">Abschluss möglich, sobald alle offenen Gänge beendet sind.</p>
                     <template v-if="state.session.status !== 'closed'">
                         <hr class="zero-divider"><h2>Aufsicht zuordnen</h2>
+                        <p v-if="needsRoomForAccess" class="zero-help mt-3">Lege zuerst einen Raum an, um eine Aufsicht zuzuordnen.</p>
                         <form class="zero-form-grid mt-4" @submit.prevent="inviteAccess">
                             <label>Station<select v-model="invitation.room_id"><option :value="null">Zwischenstation / Toilette</option><option v-for="room in state.rooms" :key="room.id" :value="room.id">{{ room.name }}</option></select></label>
                             <label>Bestehendes Konto<select v-model="invitation.user_id"><option :value="null">Gast ohne Lehrerkonto</option><option v-for="person in roster.supervisors" :key="person.id" :value="person.id">{{ person.name }}</option></select></label>
                             <label v-if="!invitation.user_id">Name der Aufsicht<input v-model="invitation.name" required maxlength="180" placeholder="Vorname Nachname"></label>
                             <label>Gültig ab jetzt (Stunden)<input v-model.number="invitation.hours" type="number" min="1" max="72" required></label>
-                            <div class="zero-actions"><button class="zero-button" :disabled="busy">Zugang erstellen</button></div>
+                            <div class="zero-actions"><button class="zero-button" :disabled="busy || needsRoomForAccess">Zugang erstellen</button></div>
                         </form>
                     </template>
                     <div v-if="invitationUrl" class="zero-share" role="status"><h3>Persönlicher Stationszugang</h3><p>Diesen Link an die zugeordnete Aufsicht weitergeben. Er wird nur jetzt angezeigt.</p><input :value="invitationUrl" readonly aria-label="Persönlicher Zugangslink" @focus="$event.target.select()"><div class="zero-actions mt-3"><button class="zero-button" @click="copyLink">{{ copied ? 'Kopiert ✓' : 'Link kopieren' }}</button><a class="zero-link" :href="invitationUrl" target="_blank" rel="noreferrer">Zugang öffnen</a></div><small>Am Handy eine im Schulnetz erreichbare Adresse verwenden. localhost ist nur auf diesem Computer erreichbar.</small></div>
@@ -68,10 +68,33 @@
                 <div class="zero-section-title"><div><h2>{{ state.session.name }}</h2><p class="zero-help">{{ date(state.session.exam_date) }} · {{ lifecycleLabels[state.session.status] }}</p></div><span class="zero-badge">{{ state.actor.name }}</span></div>
                 <MaturaBoard :key="state.session.id" :state="state" :disabled="busy || stale" @action="runAction" />
             </template>
-            <div v-else-if="!loading && !setupOpen" class="zero-session-grid">
-                <button v-for="session in sessions" :key="session.id" class="zero-session-card" @click="selectedId = session.id"><span class="zero-eyebrow">{{ date(session.exam_date) }}</span><h2>{{ session.name }}</h2><p>{{ session.rooms_count }} Räume · {{ session.students_count }} Schüler</p><div><span class="zero-badge">{{ lifecycleLabels[session.status] }}</span><span aria-hidden="true">↗</span></div></button>
-                <div v-if="!sessions.length" class="zero-empty"><span class="zero-empty-symbol">00</span><h2>Die nächste Matura kann kommen.</h2><p>Räume, Schüler und Aufsichten einmal einrichten — danach gemeinsam koordinieren.</p><button class="zero-button mt-4" :disabled="!schoolyearId" @click="newSession">Erste Matura einrichten</button><p v-if="!schoolyearId" class="zero-help mt-3">Bitte zuerst ein Schuljahr auswählen.</p></div>
-            </div>
+            <section v-else-if="!loading" aria-labelledby="matura-list-heading">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-4">
+                    <h2 id="matura-list-heading" class="matura-list-heading">Maturen</h2>
+                    <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!schoolyearId || busy" @click="newSession">Neu anlegen</v-btn>
+                </div>
+                <v-sheet v-if="!sessions.length && !error" border rounded="lg" class="pa-4 text-body-2 text-medium-emphasis">
+                    <p>{{ schoolyearId ? 'Für dieses Schuljahr sind noch keine Maturen angelegt.' : 'Bitte zuerst ein Schuljahr auswählen.' }}</p>
+                </v-sheet>
+                <template v-if="sessions.length">
+                    <v-sheet border rounded="lg" class="overflow-hidden">
+                    <ul class="zero-session-list" aria-label="Maturen" role="list">
+                        <li v-for="session in visibleSessions" :key="session.id">
+                            <button type="button" class="zero-session-row" @click="selectedId = session.id">
+                                <span><strong>{{ session.name }}</strong><time :datetime="session.exam_date">{{ date(session.exam_date) }}</time></span>
+                                <span class="zero-session-counts">{{ session.rooms_count }} Räume · {{ session.students_count }} Schüler</span>
+                                <v-chip size="small" variant="tonal" :color="session.status === 'active' ? 'success' : undefined">{{ lifecycleLabels[session.status] }}</v-chip>
+                            </button>
+                        </li>
+                    </ul>
+                    </v-sheet>
+                    <nav v-if="pageCount > 1" class="zero-session-pagination" aria-label="Matura-Seiten">
+                        <v-btn variant="text" prepend-icon="mdi-chevron-left" :disabled="currentPage === 1" @click="currentPage--">Zurück</v-btn>
+                        <span role="status">Seite {{ currentPage }} von {{ pageCount }}</span>
+                        <v-btn variant="text" append-icon="mdi-chevron-right" :disabled="currentPage === pageCount" @click="currentPage++">Weiter</v-btn>
+                    </nav>
+                </template>
+            </section>
         </template>
         <v-dialog v-model="closeDialog" max-width="480"><v-card class="pa-5"><h2>Matura abschließen?</h2><p class="my-4">Alle Stationszugänge werden beendet. Das Protokoll und die PDF-Auswertung bleiben für die Leitung verfügbar.</p><div class="zero-dialog-actions"><button class="zero-button zero-cancel" @click="closeDialog = false">Abbruch</button><button class="zero-button" :disabled="busy" @click="changeLifecycle('closed')">Abschließen</button></div></v-card></v-dialog>
     </div>
@@ -95,6 +118,13 @@ const schoolyearId = computed(() => Number((adminStore.selected_schoolyear ?? ad
 const draftScope = computed(() => setupDraftScope(adminStore.config?.user?.id, (adminStore.selected_school ?? adminStore.config?.selected_school)?.id ?? adminStore.config?.user?.school_id, schoolyearId.value))
 const selectedId = ref(Number(route.query.matura) || null)
 const sessions = ref([])
+const sessionsPerPage = 10
+const currentPage = ref(1)
+const pageCount = computed(() => Math.max(1, Math.ceil(sessions.value.length / sessionsPerPage)))
+const visibleSessions = computed(() => {
+    const start = (currentPage.value - 1) * sessionsPerPage
+    return sessions.value.slice(start, start + sessionsPerPage)
+})
 const state = ref(null)
 const roster = ref({ students: [], supervisors: [] })
 const ready = ref(true)
@@ -110,6 +140,7 @@ const editingSetupStep = ref(null)
 const editingRoomId = ref(null)
 const editingRoomIndex = ref(0)
 const canEditRooms = computed(() => Boolean(state.value?.actor.manager && state.value.session.status === 'draft' && !state.value.accesses.length))
+const needsRoomForAccess = computed(() => state.value?.session.status === 'draft' && !state.value.rooms.length)
 const editing = ref(false)
 const classesOnly = computed(() => editing.value && editingSetupStep.value === 0 && !editingRoomId.value)
 const roomsOnly = computed(() => editing.value && editingSetupStep.value === 1 && !editingRoomId.value)
@@ -124,7 +155,7 @@ const invitationUrl = ref('')
 const copied = ref(false)
 const closeDialog = ref(false)
 const metadataOpen = ref(false)
-const metadata = reactive({ name: '', exam_date: '' })
+const metadata = reactive({ name: '', exam_date: '', exam_start_time: '', exam_end_time: '' })
 const metadataForm = ref(null)
 const metadataNameInput = ref(null)
 const metadataError = ref('')
@@ -171,6 +202,7 @@ async function list() {
     const response = await axios.get(index.url({ query: { schoolyear_id: year } }))
     if (!isCurrent(version)) return
     sessions.value = response.data.sessions
+    currentPage.value = Math.min(currentPage.value, pageCount.value)
     ready.value = response.data.ready
     listedYear = year
     if (selectedId.value && !isListed(selectedId.value)) selectedId.value = null
@@ -215,6 +247,11 @@ function persistDraft(data) {
     if (!setupOpen.value || editingRoomId.value || classesOnly.value || roomsOnly.value) return
     const key = setupDraftKey(draftScope.value, editing.value ? selectedId.value : null)
     if (key !== setupKey.value) return
+    const previousDraft = setupDraft.value
+    if (!editing.value && previousDraft && !previousDraft.basicsOnly) {
+        const { name, exam_date, exam_start_time, exam_end_time } = data.form
+        data = { ...previousDraft, form: { ...previousDraft.form, name, exam_date, exam_start_time, exam_end_time } }
+    }
     const draftStored = writeSetupDraft(key, data)
     const activeStored = writeSetupDraft(draftScope.value ? `${draftScope.value}:active` : null, { sessionId: editing.value ? selectedId.value : null })
     const stored = draftStored && activeStored
@@ -225,12 +262,13 @@ function cancelSetup() {
     if (!editingRoomId.value && !classesOnly.value && !roomsOnly.value) removeSetupDraft(draftScope.value ? `${draftScope.value}:active` : null)
     setupOpen.value = false
     editingRoomId.value = null
+    if (route.query.matura_setup === 'new') void router.replace({ query: { ...route.query, matura_setup: undefined } })
 }
 async function resumeSetup() {
     if (!ready.value || !draftScope.value) return
     const active = readActiveSetup(draftScope.value)
-    if (!active) return
-    if (active.sessionId === null) { await newSession(); return }
+    if (route.query.matura_setup === 'new' && !selectedId.value) { newSession(); return }
+    if (!active?.sessionId || active.sessionId !== selectedId.value) return
     const version = contextVersion
     const session = sessions.value.find((item) => Number(item.id) === active.sessionId)
     if (!session || session.status !== 'draft' || !session.can_manage) return
@@ -252,13 +290,11 @@ async function resumeSetup() {
     state.value = detail
     await editSetup()
 }
-async function newSession() {
-    const year = schoolyearId.value
-    const version = contextVersion
-    if (!year) return
+function newSession() {
+    if (!schoolyearId.value) return
     error.value = ''
-    try { if (!await loadRoster(year)) return; openSetup(false) }
-    catch (failure) { if (isCurrent(version)) error.value = errorMessage(failure) }
+    openSetup(false)
+    if (route.query.matura_setup !== 'new') void router.replace({ query: { ...route.query, matura_setup: 'new' } })
 }
 async function editSetup(step = null) {
     const version = contextVersion
@@ -297,7 +333,8 @@ function savedSetupData(rooms = state.value.rooms) {
 }
 async function editMetadata() {
     if (!canEditRooms.value || busy.value || stale.value) return
-    Object.assign(metadata, { name: state.value.session.name, exam_date: state.value.session.exam_date.slice(0, 10) })
+    const session = state.value.session
+    Object.assign(metadata, { name: session.name, exam_date: session.exam_date.slice(0, 10), exam_start_time: session.exam_start_time ?? '', exam_end_time: session.exam_end_time ?? '' })
     metadataError.value = ''
     metadataOpen.value = true
     await nextTick()
@@ -308,8 +345,16 @@ async function saveMetadata() {
     metadataError.value = ''
     if (!metadata.name.trim()) { metadataError.value = 'Bitte gib der Matura einen Namen.'; return }
     if (!metadataForm.value.reportValidity()) return
+    const { exam_start_time: startTime, exam_end_time: endTime } = metadata
+    if ((startTime || endTime) && (!startTime || !endTime || startTime >= endTime)) {
+        metadataError.value = 'Bitte gib beide Uhrzeiten an. „Bis“ muss nach „Von“ liegen.'
+        return
+    }
     const sessionId = selectedId.value
     const data = { ...savedSetupData(), name: metadata.name.trim(), exam_date: metadata.exam_date }
+    if (startTime !== (state.value.session.exam_start_time ?? '') || endTime !== (state.value.session.exam_end_time ?? '')) {
+        Object.assign(data, { exam_start_time: startTime || null, exam_end_time: endTime || null })
+    }
     await mutate(async (current) => {
         await axios.put(update.url(sessionId), data)
         if (!current() || selectedId.value !== sessionId) return
@@ -364,18 +409,31 @@ async function saveSetup(data) {
     const key = setupKey.value
     const scope = draftScope.value
     const sessionId = editing.value ? selectedId.value : null
-    const savedDraft = JSON.stringify(readSetupDraft(key))
+    const savedDraft = readSetupDraft(key)
     await mutate(async (current) => {
         const response = sessionId ? await axios.put(update.url(sessionId), data) : await axios.post(store.url(), data)
-        if (!roomId && !savingClasses && !savingRooms && JSON.stringify(readSetupDraft(key)) === savedDraft) {
-            if (readActiveSetup(scope)?.sessionId === sessionId) removeSetupDraft(`${scope}:active`)
-            removeSetupDraft(key)
+        if (!roomId && !savingClasses && !savingRooms && JSON.stringify(readSetupDraft(key)) === JSON.stringify(savedDraft)) {
+            const activeKey = `${scope}:active`
+            const wasActive = readActiveSetup(scope)?.sessionId === sessionId
+            const legacyPreparation = !sessionId && savedDraft && !savedDraft.basicsOnly
+            if (legacyPreparation) {
+                const newKey = setupDraftKey(scope, Number(response.data.id))
+                writeSetupDraft(newKey, savedDraft)
+                if (readSetupDraft(newKey)) {
+                    if (wasActive) writeSetupDraft(activeKey, { sessionId: Number(response.data.id) })
+                    removeSetupDraft(key)
+                }
+            } else {
+                if (wasActive) removeSetupDraft(activeKey)
+                removeSetupDraft(key)
+            }
         }
         if (!current()) return
         setupOpen.value = false
         editingRoomId.value = null
+        if (!sessionId) await router.replace({ query: { ...route.query, matura_setup: undefined } })
+        if (!current()) return
         await list()
-        if (current()) selectedId.value = response.data.id
     })
 }
 async function runAction(data) { await mutate(async () => { await axios.post(action.url(selectedId.value), { ...data, operation_key: operationKey() }) }) }
@@ -387,7 +445,7 @@ async function openAccess() { const version = contextVersion; tab.value = 'acces
 async function inviteAccess() { await mutate(async (current) => { const response = await axios.post(invite.url(selectedId.value), { ...invitation }); if (!current()) return; invitationUrl.value = response.data.url || ''; copied.value = false; invitation.name = '' }) }
 async function revokeAccess(id) { await mutate(async () => { await axios.delete(revoke.url({ matura: selectedId.value, access: id })) }) }
 async function copyLink() { const version = contextVersion; try { await navigator.clipboard.writeText(invitationUrl.value); if (isCurrent(version)) copied.value = true } catch { if (isCurrent(version)) error.value = 'Bitte den Link im Feld markieren und kopieren.' } }
-watch(selectedId, async (id) => { resetDetails(); await router.replace({ query: { ...route.query, matura: id || undefined } }); await loadState(); if (state.value) waitingPlaces.value = state.value.session.waiting_places })
+watch(selectedId, async (id) => { resetDetails(); await router.replace({ query: { ...route.query, matura: id || undefined, matura_setup: undefined } }); await loadState(); if (state.value && selectedId.value === id) { waitingPlaces.value = state.value.session.waiting_places; await resumeSetup() } })
 watch(() => route.query.matura, (id) => {
     const value = Number(id) || null
     selectedId.value = value && isListed(value) ? value : null
@@ -396,11 +454,12 @@ watch(() => route.query.matura, (id) => {
 watch(() => `${schoolyearId.value}:${draftScope.value}`, () => {
     contextVersion++
     sessions.value = []
+    currentPage.value = 1
     listedYear = null
     selectedId.value = null
     busy.value = false
     resetDetails()
-    void router.replace({ query: { ...route.query, matura: undefined } })
+    void router.replace({ query: { ...route.query, matura: undefined, matura_setup: undefined } })
     void refresh()
 }, { flush: 'sync' })
 async function poll() { if (destroyed) return; if (!document.hidden && !busy.value) await loadState(); timer = setTimeout(poll, 3000) }
@@ -408,6 +467,20 @@ onMounted(async () => { await refresh(); poll() })
 onBeforeUnmount(() => { destroyed = true; clearTimeout(timer) })
 </script>
 <style scoped>
+.zero-manager .matura-list-heading { font-size: 1.15rem; font-weight: 650; color: var(--admin-page-text, #243447); letter-spacing: normal; }
+.zero-session-list { padding: 0; list-style: none; }
+.zero-session-list li + li { border-top: 1px solid var(--admin-page-border, #e7e9ef); }
+.zero-session-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content max-content; align-items: center; gap: 20px; width: 100%; padding: 12px 16px; text-align: left; }
+.zero-session-row:hover, .zero-session-row:focus-visible { background: rgba(var(--v-theme-primary), 0.06); }
+.zero-session-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.zero-session-row strong { display: block; overflow-wrap: anywhere; }
+.zero-session-row time, .zero-session-counts { color: #516770; font-size: .85rem; }
+.zero-session-pagination { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+@media (max-width: 600px) {
+    .zero-session-row { grid-template-columns: minmax(0, 1fr) max-content; gap: 4px 12px; }
+    .zero-session-counts { grid-column: 1; grid-row: 2; }
+    .zero-session-row .zero-badge { grid-column: 2; grid-row: 1 / span 2; }
+}
 .zero-matura-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .zero-matura-heading > span { font-size: 1rem; color: #516770; }
 .zero-heading-edit { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 6px; color: var(--zero-teal); }

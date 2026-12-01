@@ -55,6 +55,61 @@ test('returns 403 when an ordinary admin tries to change superadmin visibility',
     $this->getJson('/api/admin/school_tools/load_config')->assertOk()->assertJsonMissingPath('version_four_features');
 });
 
+test('the tutoring switch controls the dashboard menu and direct page access', function () {
+    [$superAdmin, $tool, $year] = versionFourFeatureFixture();
+    $admin = User::factory()->create(['school_id' => $tool->school_id, 'schoolyear_id' => $year->id, 'is_active' => true]);
+    $admin->assignRole(Role::findOrCreate('admin', 'web'));
+    $saveUrl = '/api/admin/school_tools/save_module_statuses';
+    $pageUrl = route('admin.nachhilfe');
+
+    $this->actingAs($admin)->getJson('/api/admin/config')
+        ->assertOk()->assertJsonPath('capabilities.tutoring_dashboard', false)->assertJsonMissing(['title' => 'Nachhilfe-Tool']);
+    $this->get($pageUrl)->assertForbidden();
+
+    foreach ([true, false] as $enabled) {
+        $this->actingAs($superAdmin)->postJson($saveUrl, ['data' => [
+            'id' => $tool->id,
+            'version_four_features' => ['tutoring_dashboard' => $enabled],
+        ]])->assertOk()->assertJsonPath('version_four_features.tutoring_dashboard', $enabled);
+        expect($tool->fresh()->version_four_features['tutoring_dashboard'])->toBe($enabled);
+
+        $config = $this->actingAs($admin)->getJson('/api/admin/config')
+            ->assertOk()->assertJsonPath('capabilities.tutoring_dashboard', $enabled);
+        $page = $this->get($pageUrl);
+
+        if ($enabled) {
+            $config->assertJsonFragment(['title' => 'Nachhilfe-Tool', 'to' => '/admin/nachhilfe']);
+            $page->assertOk()->assertViewIs('spa::admin');
+        } else {
+            $config->assertJsonMissing(['title' => 'Nachhilfe-Tool']);
+            $page->assertForbidden();
+        }
+    }
+});
+
+test('only the tutoring dashboard roles can open the enabled tutoring page', function (string $role, bool $allowed) {
+    [, $tool, $year] = versionFourFeatureFixture(features: ['tutoring_dashboard' => true]);
+    $account = User::factory()->create(['school_id' => $tool->school_id, 'schoolyear_id' => $year->id, 'is_active' => true]);
+    $account->assignRole($role === 'tutoring_admin' ? Role::findByName($role, 'web') : Role::findOrCreate($role, 'web'));
+
+    $this->actingAs($account)->get('/admin')->assertOk();
+    $config = $this->getJson('/api/admin/config')->assertOk()->assertJsonPath('capabilities.tutoring_dashboard', $allowed);
+    $page = $this->get(route('admin.nachhilfe'));
+
+    if ($allowed) {
+        $config->assertJsonFragment(['title' => 'Nachhilfe-Tool', 'to' => '/admin/nachhilfe']);
+        $page->assertOk();
+    } else {
+        $config->assertJsonMissing(['title' => 'Nachhilfe-Tool']);
+        $page->assertForbidden();
+    }
+})->with([
+    'tutoring admin' => ['tutoring_admin', true],
+    'admin' => ['admin', true],
+    'super admin' => ['super_admin', true],
+    'teacher' => ['teacher', false],
+]);
+
 test('validates feature names and boolean values', function (array $features, string $error) {
     [$user, $tool] = versionFourFeatureFixture();
 

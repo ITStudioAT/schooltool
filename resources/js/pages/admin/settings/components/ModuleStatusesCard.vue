@@ -18,7 +18,7 @@
             <div v-for="feature in versionFourRows" :key="feature.key" class="module-status-card__row module-status-card__row--preview">
                 <div class="module-status-card__copy">
                     <div class="module-status-card__module">{{ feature.label }}</div>
-                    <div class="module-status-card__meta">Version 4 · Sichtbarkeit für Superadmin</div>
+                    <div class="module-status-card__meta">{{ feature.meta ?? 'Version 4 · Sichtbarkeit für Superadmin' }}</div>
                 </div>
                 <div class="module-status-card__controls">
                     <button
@@ -27,9 +27,9 @@
                         :class="schoolToolStore.data.version_four_features[feature.key] ? 'module-status-card__button--admin' : 'module-status-card__button--off'"
                         :disabled="isSaving || !schoolToolStore.data.id"
                         :aria-pressed="schoolToolStore.data.version_four_features[feature.key]"
-                        :aria-label="`${feature.label}: für Superadmin sichtbar`"
+                        :aria-label="`${feature.label}: ${feature.accessibleLabel ?? 'für Superadmin sichtbar'}`"
                         @click="save({ version_four_features: { [feature.key]: !schoolToolStore.data.version_four_features[feature.key] } })">
-                        <span class="module-status-card__audience">Superadmin</span>
+                        <span class="module-status-card__audience">{{ feature.audience ?? 'Superadmin' }}</span>
                         <strong class="module-status-card__state">{{ schoolToolStore.data.version_four_features[feature.key] ? 'Angezeigt' : 'Aus' }}</strong>
                     </button>
                 </div>
@@ -161,6 +161,13 @@ export default {
                 { key: 'elections', label: 'Helpers – Klassensprecherwahl' },
                 { key: 'matura', label: 'Helpers – Matura (00-Manager)' },
                 { key: 'homepage', label: 'Homepage – neues Design' },
+                {
+                    key: 'tutoring_dashboard',
+                    label: 'Nachhilfe-Tool',
+                    meta: 'Sichtbarkeit im Dashboardmenü',
+                    audience: 'Dashboard',
+                    accessibleLabel: 'im Dashboardmenü sichtbar',
+                },
             ].filter((feature) => typeof features[feature.key] === 'boolean')
         },
     },

@@ -60,7 +60,7 @@ class SchoolToolModuleStatusService
 
     private ?SchoolTool $globalSchoolToolCache = null;
 
-    /** @return array{elections: bool, matura: bool, homepage: bool} */
+    /** @return array{elections: bool, matura: bool, homepage: bool, tutoring_dashboard: bool} */
     public function versionFourFeatures(): array
     {
         $stored = $this->globalSchoolTool()?->version_four_features ?? [];
@@ -69,6 +69,7 @@ class SchoolToolModuleStatusService
             'elections' => (bool) ($stored['elections'] ?? true),
             'matura' => (bool) ($stored['matura'] ?? true),
             'homepage' => (bool) ($stored['homepage'] ?? true),
+            'tutoring_dashboard' => (bool) ($stored['tutoring_dashboard'] ?? false),
         ];
     }
 
@@ -77,7 +78,7 @@ class SchoolToolModuleStatusService
         return (bool) $this->globalSchoolTool()?->version_four_visible;
     }
 
-    public function canManageVersionFour(?User $user): bool
+    public function canManageModuleVisibility(?User $user): bool
     {
         return $user?->is_active && $user->hasRole('super_admin');
     }
@@ -88,6 +89,13 @@ class SchoolToolModuleStatusService
             || $this->canAccessVersionFourFeature($user, 'matura');
     }
 
+    public function canAccessTutoringDashboard(?User $user): bool
+    {
+        $roles = app(AccessScopeService::class)->roleNamesForScope('tutoring_dashboard_access');
+
+        return $user?->is_active && $user->hasAnyRole($roles) && $this->versionFourFeatures()['tutoring_dashboard'];
+    }
+
     public function canAccessVersionFourFeature(?User $user, string $feature): bool
     {
         $features = $this->versionFourFeatures();
@@ -95,11 +103,11 @@ class SchoolToolModuleStatusService
             return false;
         }
 
-        if ($this->canManageVersionFour($user)) {
+        if ($this->canManageModuleVisibility($user)) {
             return $features[$feature];
         }
 
-        return $feature !== 'homepage' && $this->versionFourVisible();
+        return in_array($feature, ['elections', 'matura'], true) && $this->versionFourVisible();
     }
 
     public static function moduleEnabledByDefault(string $moduleKey): bool

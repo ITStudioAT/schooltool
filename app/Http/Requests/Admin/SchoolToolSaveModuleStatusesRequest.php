@@ -3,15 +3,15 @@
 namespace App\Http\Requests\Admin;
 
 use App\Models\SchoolTool;
+use App\Services\SchoolToolModuleStatusService;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 
 class SchoolToolSaveModuleStatusesRequest extends FormRequest
 {
-    public function authorize(): bool
+    public function authorize(SchoolToolModuleStatusService $moduleStatusService): bool
     {
-        return Auth::check();
+        return $moduleStatusService->canManageModuleVisibility($this->user());
     }
 
     public function rules(): array
@@ -23,13 +23,14 @@ class SchoolToolSaveModuleStatusesRequest extends FormRequest
                 'required',
                 'integer',
                 Rule::exists('school_tools', 'id')
-                    ->where('school_id', Auth::user()?->school_id),
+                    ->where('school_id', $this->user()?->school_id),
             ],
             'data.version_four_visible' => ['sometimes', 'boolean'],
-            'data.version_four_features' => ['sometimes', 'array:elections,matura,homepage', 'min:1'],
+            'data.version_four_features' => ['sometimes', 'array:elections,matura,homepage,tutoring_dashboard', 'min:1'],
             'data.version_four_features.elections' => ['sometimes', 'boolean'],
             'data.version_four_features.matura' => ['sometimes', 'boolean'],
             'data.version_four_features.homepage' => ['sometimes', 'boolean'],
+            'data.version_four_features.tutoring_dashboard' => ['sometimes', 'boolean'],
             'data.register_visible_admin' => [$versionFourOnly, 'required', 'boolean'],
             'data.register_visible_user' => [$versionFourOnly, 'required', 'boolean'],
             'data.register_user_test_mode' => [$versionFourOnly, 'required', 'boolean'],

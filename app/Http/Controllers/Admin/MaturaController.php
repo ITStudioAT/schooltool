@@ -79,6 +79,71 @@ class MaturaController extends Controller
         return response()->json(['id' => $matura->id]);
     }
 
+    public function classes(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+
+        return response()->json($this->setup->classSelection($matura))->header('Cache-Control', 'no-store');
+    }
+
+    public function updateClasses(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $manager = $this->access->manager($request, $matura);
+        $data = $request->validate([
+            'added_classes' => ['present', 'array', 'list', 'max:500'],
+            'added_classes.*' => ['required', 'string', 'max:80', 'distinct'],
+            'removed_classes' => ['present', 'array', 'list', 'max:500'],
+            'removed_classes.*' => ['required', 'string', 'max:80', 'distinct'],
+        ]);
+        $studentCount = $this->setup->updateClasses($matura, $manager, $data['added_classes'], $data['removed_classes']);
+
+        return response()->json(['id' => $matura->id, 'students_count' => $studentCount]);
+    }
+
+    public function students(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+
+        return response()->json($this->setup->studentSelection($matura))->header('Cache-Control', 'no-store');
+    }
+
+    public function updateStudents(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $manager = $this->access->manager($request, $matura);
+        $data = $request->validate([
+            'added_student_ids' => ['present', 'array', 'list', 'max:5000'],
+            'added_student_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'removed_student_ids' => ['present', 'array', 'list', 'max:5000'],
+            'removed_student_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+        $this->setup->updateStudents($matura, $manager, array_map('intval', $data['added_student_ids']), array_map('intval', $data['removed_student_ids']));
+
+        return response()->json(['id' => $matura->id]);
+    }
+
+    public function rooms(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+
+        return response()->json($this->setup->roomSelection($matura))->header('Cache-Control', 'no-store');
+    }
+
+    public function storeRoom(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $manager = $this->access->manager($request, $matura);
+        $data = $request->validate(['name' => ['required', 'string', 'max:80']]);
+
+        return response()->json($this->setup->saveRoom($matura, $manager, $data['name']), 201);
+    }
+
+    public function updateRoom(Request $request, MaturaSession $matura, int $room): JsonResponse
+    {
+        $manager = $this->access->manager($request, $matura);
+        $data = $request->validate(['name' => ['required', 'string', 'max:80']]);
+
+        return response()->json($this->setup->saveRoom($matura, $manager, $data['name'], $room));
+    }
+
     public function show(Request $request, MaturaSession $matura): JsonResponse
     {
         return DB::transaction(fn (): JsonResponse => response()->json($this->reports->state(

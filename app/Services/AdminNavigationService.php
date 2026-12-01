@@ -167,6 +167,10 @@ class AdminNavigationService
             }
         }
 
+        if ($moduleStatusService->canAccessTutoringDashboard($user)) {
+            $menu[] = ['title' => 'Nachhilfe-Tool', 'icon' => 'mdi-book-open-page-variant-outline', 'to' => '/admin/nachhilfe', 'active_paths' => ['/admin/nachhilfe'], 'is_active' => true];
+        }
+
         // DOKUMENTATION
         $menu[] = ['title' => 'Dokumentation', 'icon' => 'mdi-book-open-variant', 'href' => '/documentation/index.html', 'is_active' => true];
 
@@ -218,6 +222,7 @@ class AdminNavigationService
             'restaurant' => false,
             'students_timetables' => false,
             'aba' => false,
+            'tutoring_dashboard' => false,
         ];
 
         if (! $user) {
@@ -241,6 +246,7 @@ class AdminNavigationService
         $capabilities['restaurant'] = $this->menuRouteCapability($user, $menuByPath, '/admin/restaurant', self::RESTAURANT_DASHBOARD_ROLES);
         $capabilities['students_timetables'] = $this->menuRouteCapability($user, $menuByPath, '/admin/students-timetables', self::STUDENTS_TIMETABLES_DASHBOARD_ROLES);
         $capabilities['aba'] = $this->menuRouteCapability($user, $menuByPath, '/admin/aba', self::ABA_DASHBOARD_ROLES);
+        $capabilities['tutoring_dashboard'] = $capabilities['home'] && isset($menuByPath['/admin/nachhilfe']);
 
         return $capabilities;
     }

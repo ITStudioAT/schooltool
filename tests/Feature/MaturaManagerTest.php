@@ -104,6 +104,240 @@ test('setup snapshots current imported students and rejects cross-school and dup
     $this->postJson(route('admin.matura.store'), $payload)->assertNotFound();
 });
 
+test('creates a basic matura draft and keeps its optional times during later preparation', function (array $times) {
+    [$owner, , $year] = maturaFixture();
+    $basics = ['schoolyear_id' => $year->id, 'name' => 'Englisch', 'exam_date' => '2027-05-04'];
+    $this->actingAs($owner);
+    $id = $this->postJson(route('admin.matura.store'), $basics + $times)->assertCreated()->json('id');
+
+    $this->getJson(route('admin.matura.show', $id))->assertOk()
+        ->assertJsonPath('session.name', 'Englisch')->assertJsonPath('session.exam_date', '2027-05-04')
+        ->assertJsonPath('session.status', 'draft')->assertJsonPath('session.exam_start_time', $times['exam_start_time'] ?? null)
+        ->assertJsonPath('session.exam_end_time', $times['exam_end_time'] ?? null)->assertJsonCount(0, 'rooms');
+    $this->postJson(route('admin.matura.invite', $id), ['name' => 'Aufsicht', 'hours' => 4])->assertUnprocessable();
+    $this->putJson(route('admin.matura.update', $id), $basics + ['waiting_places' => 1, 'rooms' => []])->assertOk();
+    $this->putJson(route('admin.matura.update', $id), $basics + [
+        'waiting_places' => 1,
+        'rooms' => [['name' => 'Raum A', 'student_ids' => [], 'manual_students' => [['name' => 'Max Muster']]]],
+    ])->assertOk();
+    $this->putJson(route('admin.matura.lifecycle', $id), ['status' => 'active', 'waiting_places' => 1])->assertOk()
+        ->assertJsonPath('session.exam_start_time', $times['exam_start_time'] ?? null)
+        ->assertJsonPath('session.exam_end_time', $times['exam_end_time'] ?? null);
+})->with([
+    'without times' => [[]],
+    'with times' => [['exam_start_time' => '08:30', 'exam_end_time' => '11:45']],
+]);
+
+test('rejects incomplete or reversed exam times on a new matura', function () {
+    [$owner, , $year] = maturaFixture();
+    $basics = ['schoolyear_id' => $year->id, 'name' => 'Englisch', 'exam_date' => '2027-05-04'];
+
+    $this->actingAs($owner)->postJson(route('admin.matura.store'), $basics + ['exam_start_time' => '08:30'])
+        ->assertUnprocessable()->assertJsonValidationErrors('exam_end_time');
+    $this->postJson(route('admin.matura.store'), $basics + ['exam_start_time' => '08:30', 'exam_end_time' => '08:00'])
+        ->assertUnprocessable()->assertJsonValidationErrors('exam_end_time');
+    $this->assertDatabaseMissing('matura_sessions', ['name' => 'Englisch']);
+});
+
+test('lists the matura schoolyear classes and applies class changes without replacing rooms or manual students', function () {
+    [$owner, , $year] = maturaFixture(active: false);
+    $school = School::findOrFail($owner->school_id);
+    $otherYear = Schoolyear::factory()->create(['school_id' => $school->id]);
+    $import = Import116::factory()->forSchool($school)->importedBy($owner);
+    $assigned = $import->create(['schoolyear_id' => $year->id, 'class' => '8A']);
+    $import->create(['schoolyear_id' => $year->id, 'class' => '8B']);
+    $import->create(['schoolyear_id' => $year->id, 'class' => '8C']);
+    $import->create(['schoolyear_id' => $otherYear->id, 'class' => '8X']);
+    $import->deleted()->create(['schoolyear_id' => $year->id, 'class' => '8Y']);
+    $session = app(MaturaSetupService::class)->save($owner, [
+        'name' => 'Französisch', 'exam_date' => '2027-05-04', 'schoolyear_id' => $year->id,
+        'exam_start_time' => '08:00', 'exam_end_time' => '10:00', 'toilet_places' => 2,
+        'rooms' => [['name' => 'Raum A', 'student_ids' => [$assigned->id], 'manual_students' => [['name' => 'Manuell', 'class_name' => '8A']]]],
+    ]);
+    $room = $session->rooms()->sole();
+    $read = route('admin.matura.classes', $session);
+    $write = route('admin.matura.update_classes', $session);
+    $this->actingAs($owner)->getJson($read)->assertOk()->assertExactJson([
+        'classes' => ['8A', '8B', '8C'], 'selected_classes' => ['8A'], 'editable' => true,
+    ]);
+
+    $this->patchJson($write, ['added_classes' => ['8C'], 'removed_classes' => []])->assertOk()->assertJsonPath('students_count', 2);
+    $this->patchJson($write, ['added_classes' => ['8B'], 'removed_classes' => ['8A']])->assertOk()->assertJsonPath('students_count', 1);
+
+    $this->getJson($read)->assertOk()->assertJsonPath('selected_classes', ['8C', '8B']);
+    $this->assertDatabaseMissing('matura_students', ['matura_session_id' => $session->id, 'import116_id' => $assigned->id]);
+    $this->assertDatabaseHas('matura_students', ['matura_session_id' => $session->id, 'matura_room_id' => $room->id, 'name' => 'Manuell']);
+    $this->getJson(route('admin.matura.show', $session))->assertOk()->assertJsonPath('rooms.0.id', $room->id)
+        ->assertJsonPath('session.exam_start_time', '08:00')->assertJsonPath('session.toilet_places', 2);
+
+    $previousEvents = $session->events()->count();
+    $this->patchJson($write, ['added_classes' => ['8B'], 'removed_classes' => ['8A']])->assertOk()->assertJsonPath('students_count', 1);
+    expect($session->events()->count())->toBe($previousEvents);
+});
+
+test('validates class changes before removing saved assignments', function (array $added, string $message) {
+    [$owner, $session] = maturaFixture(active: false);
+    $this->actingAs($owner)->patchJson(route('admin.matura.update_classes', $session), ['added_classes' => $added, 'removed_classes' => ['8A']])
+        ->assertUnprocessable()->assertJsonPath('message', $message);
+    expect($session->students()->count())->toBe(3);
+    expect($session->events()->count())->toBe(1);
+})->with([
+    'class outside the schoolyear' => [['8X'], 'Bitte Klassen aus dem gewählten Schuljahr auswählen.'],
+    'contradictory changes' => [['8A'], 'Eine Klasse kann nur hinzugefügt oder entfernt werden.'],
+]);
+
+test('protects class reads and writes with the existing matura permissions', function () {
+    [$owner, $session] = maturaFixture(active: false);
+    $read = route('admin.matura.classes', $session);
+    $write = route('admin.matura.update_classes', $session);
+    $changes = ['added_classes' => [], 'removed_classes' => []];
+    $this->getJson($read)->assertUnauthorized();
+    $this->patchJson($write, $changes)->assertUnauthorized();
+
+    $colleague = User::factory()->create(['school_id' => $owner->school_id, 'is_active' => true]);
+    $colleague->assignRole('teacher');
+    $this->actingAs($colleague)->getJson($read)->assertForbidden();
+    $this->patchJson($write, $changes)->assertForbidden();
+
+    [$outsider] = maturaFixture();
+    $this->actingAs($outsider)->getJson($read)->assertNotFound();
+    $this->patchJson($write, $changes)->assertNotFound();
+});
+
+test('returns a read-only class selection and rejects writes when the matura is locked', function (string $lock) {
+    [$owner, $session] = maturaFixture(active: false);
+    $this->actingAs($owner);
+    if ($lock === 'access') {
+        $this->postJson(route('admin.matura.invite', $session), ['name' => 'Aufsicht', 'hours' => 4])->assertCreated();
+    } else {
+        $session->update(['status' => $lock]);
+    }
+
+    $this->getJson(route('admin.matura.classes', $session))->assertOk()->assertJsonPath('editable', false);
+    $this->patchJson(route('admin.matura.update_classes', $session), ['added_classes' => [], 'removed_classes' => ['8A']])->assertConflict();
+    $this->getJson(route('admin.matura.students', $session))->assertOk()->assertJsonPath('editable', false);
+    $this->patchJson(route('admin.matura.update_students', $session), ['added_student_ids' => [], 'removed_student_ids' => []])->assertConflict();
+    $room = $session->rooms()->firstOrFail();
+    $this->getJson(route('admin.matura.rooms', $session))->assertOk()->assertJsonPath('editable', false);
+    $this->postJson(route('admin.matura.store_room', $session), ['name' => 'Raum C'])->assertConflict();
+    $this->patchJson(route('admin.matura.update_room', [$session, $room]), ['name' => 'Raum X'])->assertConflict();
+    expect($session->students()->count())->toBe(3);
+})->with(['active', 'closed', 'access']);
+
+test('groups individually selected students by assigned class and keeps their selection independent of rooms', function () {
+    [$owner, , $year] = maturaFixture(active: false);
+    $import = Import116::factory()->forSchool(School::findOrFail($owner->school_id))->importedBy($owner);
+    $roomStudent = $import->create(['schoolyear_id' => $year->id, 'class' => '8A', 'last_name' => 'Albert']);
+    $otherStudent = $import->create(['schoolyear_id' => $year->id, 'class' => '8A', 'last_name' => 'Zeiler']);
+    $secondClassStudent = $import->create(['schoolyear_id' => $year->id, 'class' => '8B']);
+    $session = app(MaturaSetupService::class)->save($owner, [
+        'name' => 'Englisch', 'exam_date' => '2027-05-04', 'schoolyear_id' => $year->id, 'selected_classes' => ['8B', '8A'],
+        'rooms' => [['name' => 'Raum A', 'student_ids' => [$roomStudent->id], 'manual_students' => []]],
+    ]);
+    $read = route('admin.matura.students', $session);
+    $write = route('admin.matura.update_students', $session);
+    $this->actingAs($owner)->getJson($read)->assertOk()->assertJsonPath('groups.0.class_name', '8A')
+        ->assertJsonPath('groups.0.students.0.id', $roomStudent->id)->assertJsonPath('groups.0.students.1.id', $otherStudent->id)
+        ->assertJsonPath('groups.1.class_name', '8B')->assertJsonPath('groups.1.students.0.id', $secondClassStudent->id)
+        ->assertJsonPath('selected_student_ids', [$roomStudent->id]);
+
+    $this->patchJson($write, ['added_student_ids' => [$secondClassStudent->id], 'removed_student_ids' => []])->assertOk();
+    $this->patchJson($write, ['added_student_ids' => [$otherStudent->id], 'removed_student_ids' => [$roomStudent->id]])
+        ->assertOk()->assertJsonPath('id', $session->id);
+    $this->getJson($read)->assertOk()->assertJsonPath('selected_student_ids', [$secondClassStudent->id, $otherStudent->id]);
+    expect($session->students()->pluck('import116_id')->all())->toBe([$roomStudent->id]);
+
+    $this->patchJson(route('admin.matura.update_classes', $session), ['added_classes' => [], 'removed_classes' => ['8B']])->assertOk();
+    $this->patchJson(route('admin.matura.update_classes', $session), ['added_classes' => ['8B'], 'removed_classes' => []])->assertOk();
+    $this->getJson($read)->assertOk()->assertJsonPath('selected_student_ids', [$otherStudent->id]);
+    $this->patchJson($write, ['added_student_ids' => [], 'removed_student_ids' => [$otherStudent->id]])->assertOk();
+    $this->getJson($read)->assertOk()->assertJsonPath('selected_student_ids', []);
+    expect($session->students()->pluck('import116_id')->all())->toBe([$roomStudent->id]);
+});
+
+test('scopes student selection to the matura, its school, schoolyear and classes', function () {
+    [$owner, $session, $year] = maturaFixture(active: false);
+    [$foreignOwner, , $foreignYear] = maturaFixture();
+    $school = School::findOrFail($owner->school_id);
+    $otherYear = Schoolyear::factory()->create(['school_id' => $school->id]);
+    $import = Import116::factory()->forSchool($school)->importedBy($owner);
+    $eligible = $import->create(['schoolyear_id' => $year->id, 'class' => '8A']);
+    $otherClass = $import->create(['schoolyear_id' => $year->id, 'class' => '8B']);
+    $old = $import->create(['schoolyear_id' => $otherYear->id, 'class' => '8A']);
+    $inactive = $import->deleted()->create(['schoolyear_id' => $year->id, 'class' => '8A']);
+    $foreign = Import116::factory()->forSchool(School::findOrFail($foreignOwner->school_id))->importedBy($foreignOwner)
+        ->create(['schoolyear_id' => $foreignYear->id, 'class' => '8A']);
+    $otherMatura = app(MaturaSetupService::class)->save($owner, [
+        'name' => 'Mathematik', 'exam_date' => '2027-05-05', 'schoolyear_id' => $year->id, 'selected_classes' => ['8B'],
+    ]);
+    $read = route('admin.matura.students', $session);
+    $write = route('admin.matura.update_students', $session);
+    $this->getJson($read)->assertUnauthorized();
+    $this->patchJson($write, ['added_student_ids' => [], 'removed_student_ids' => []])->assertUnauthorized();
+    $this->actingAs($foreignOwner)->getJson($read)->assertNotFound();
+    $this->patchJson($write, ['added_student_ids' => [], 'removed_student_ids' => []])->assertNotFound();
+
+    $this->actingAs($owner)->patchJson(route('admin.matura.update_classes', $session), ['added_classes' => ['8A'], 'removed_classes' => []])->assertOk();
+    $this->getJson($read)->assertOk()->assertJsonCount(1, 'groups.0.students')->assertJsonPath('groups.0.students.0.id', $eligible->id);
+    foreach ([$foreign, $old, $otherClass, $inactive] as $unavailable) {
+        $this->patchJson($write, ['added_student_ids' => [$eligible->id, $unavailable->id], 'removed_student_ids' => []])
+            ->assertUnprocessable()->assertJsonPath('message', 'Bitte Schüler aus den zugeordneten Klassen dieser Matura auswählen.');
+    }
+    $this->getJson($read)->assertOk()->assertJsonPath('selected_student_ids', []);
+    $this->patchJson($write, ['added_student_ids' => [$eligible->id], 'removed_student_ids' => []])->assertOk();
+    $this->getJson(route('admin.matura.students', $otherMatura))->assertOk()->assertJsonPath('selected_student_ids', [])
+        ->assertJsonPath('groups.0.students.0.id', $otherClass->id);
+});
+
+test('lists and adds rooms and renames a room in place with all student assignments intact', function () {
+    [$owner, $session] = maturaFixture(active: false);
+    $room = $session->rooms()->where('name', 'Raum A')->sole();
+    $assignedStudents = $room->students()->orderBy('id')->pluck('id')->all();
+    $this->actingAs($owner)->getJson(route('admin.matura.rooms', $session))->assertOk()
+        ->assertJsonPath('editable', true)->assertJsonCount(2, 'rooms')
+        ->assertJsonPath('rooms.0.id', $room->id)->assertJsonPath('rooms.0.students_count', 2);
+
+    $new = $this->postJson(route('admin.matura.store_room', $session), ['name' => 'Raum C'])->assertCreated()
+        ->assertJsonPath('room.students_count', 0)->assertJsonPath('rooms_count', 3)->json('room.id');
+    $this->patchJson(route('admin.matura.update_room', [$session, $room]), ['name' => 'Prüfungsraum'])->assertOk()
+        ->assertJsonPath('room.id', $room->id)->assertJsonPath('room.students_count', 2)->assertJsonPath('rooms_count', 3);
+
+    $this->getJson(route('admin.matura.rooms', $session))->assertOk()->assertJsonPath('rooms.0.name', 'Prüfungsraum')
+        ->assertJsonPath('rooms.2.id', $new)->assertJsonPath('rooms.2.name', 'Raum C');
+    expect($room->students()->orderBy('id')->pluck('id')->all())->toBe($assignedStudents);
+});
+
+test('rejects duplicate room names and room edits outside the authorized matura', function () {
+    [$owner, $session, $year] = maturaFixture(active: false);
+    [$foreignOwner] = maturaFixture();
+    $other = app(MaturaSetupService::class)->save($owner, [
+        'name' => 'Mathematik', 'exam_date' => '2027-05-04', 'schoolyear_id' => $year->id,
+        'rooms' => [['name' => 'Raum A', 'student_ids' => [], 'manual_students' => []]],
+    ]);
+    $room = $session->rooms()->where('name', 'Raum A')->sole();
+    $otherRoom = $other->rooms()->sole();
+    $read = route('admin.matura.rooms', $session);
+    $add = route('admin.matura.store_room', $session);
+    $rename = route('admin.matura.update_room', [$session, $room]);
+    $this->actingAs($foreignOwner)->getJson($read)->assertNotFound();
+    $this->postJson($add, ['name' => 'Raum X'])->assertNotFound();
+    $this->patchJson($rename, ['name' => 'Raum X'])->assertNotFound();
+
+    $colleague = User::factory()->create(['school_id' => $owner->school_id, 'is_active' => true]);
+    $colleague->assignRole('teacher');
+    $this->actingAs($colleague)->getJson($read)->assertForbidden();
+    $this->postJson($add, ['name' => 'Raum X'])->assertForbidden();
+    $this->patchJson($rename, ['name' => 'Raum X'])->assertForbidden();
+
+    $this->actingAs($owner)->patchJson(route('admin.matura.update_room', [$session, $otherRoom]), ['name' => 'Raum X'])->assertNotFound();
+    $this->postJson($add, ['name' => 'raum a'])->assertUnprocessable()
+        ->assertJsonPath('message', 'Dieser Raumname ist in dieser Matura bereits vergeben.');
+    $this->patchJson($rename, ['name' => 'Raum B'])->assertUnprocessable();
+    $this->assertDatabaseHas('matura_rooms', ['id' => $room->id, 'name' => 'Raum A']);
+    $this->assertDatabaseHas('matura_rooms', ['id' => $otherRoom->id, 'name' => 'Raum A']);
+    expect($session->rooms()->count())->toBe(2);
+});
+
 test('capacity reserves every released place including zero waiting places', function (int $places) {
     [$owner, $session] = maturaFixture($places);
     $this->actingAs($owner);

@@ -1,5 +1,31 @@
 <template>
-    <section class="zero-panel zero-setup">
+    <section :class="{ 'zero-panel zero-setup': !basicsOnly }">
+        <form v-if="basicsOnly" ref="stepForm" @submit.prevent="saveBasics">
+            <v-card border rounded="lg">
+                <h2 class="pa-4 pb-0 matura-basics-heading">Neue Matura einrichten</h2>
+                <v-card-text>
+                    <v-alert v-if="validationError" type="error" variant="tonal" class="mb-3" role="alert">{{ validationError }}</v-alert>
+                    <div class="zero-form-grid">
+                        <v-text-field v-model="form.name" label="Bezeichnung" variant="outlined" required maxlength="160"
+                            placeholder="z. B. Deutsch · Haupttermin" :disabled="busy" hide-details />
+                        <v-text-field v-model="form.exam_date" label="Prüfungsdatum" type="date" variant="outlined"
+                            required :disabled="busy" hide-details />
+                    </div>
+                    <fieldset class="zero-setup-fields mt-4">
+                        <legend class="text-body-2 mb-2">Uhrzeit (optional)</legend>
+                        <div class="zero-form-grid">
+                            <v-text-field v-model="form.exam_start_time" label="Von" type="time" variant="outlined" :disabled="busy" hide-details />
+                            <v-text-field v-model="form.exam_end_time" label="Bis" type="time" variant="outlined" :disabled="busy" hide-details />
+                        </div>
+                    </fieldset>
+                </v-card-text>
+                <v-card-actions class="pa-4 pt-0 justify-end flex-wrap ga-2">
+                    <v-btn type="button" variant="text" :disabled="busy" @click="$emit('cancel')">Abbrechen</v-btn>
+                    <v-btn type="submit" color="primary" variant="flat" prepend-icon="mdi-content-save-outline" :loading="busy" :disabled="busy">Matura anlegen</v-btn>
+                </v-card-actions>
+            </v-card>
+        </form>
+        <template v-else>
         <div class="zero-section-title"><div><span class="zero-eyebrow">{{ viewOnly ? 'MATURA' : 'VORBEREITUNG' }}</span><slot name="heading"><h2>{{ viewOnly ? existing.session.name : roomOnly ? 'Schüler zuordnen' : roomsOnly ? 'Räume bearbeiten' : existing ? 'Matura bearbeiten' : 'Neue Matura einrichten' }}</h2></slot></div></div>
         <slot name="header-editor" />
         <p v-if="!viewOnly" class="zero-help mb-4">{{ classesOnly ? 'Abbruch verwirft deine ungespeicherte Klassenauswahl.' : existing ? 'Mit „Änderungen speichern“ kehrst du zur gespeicherten Matura zurück.' : 'In drei Schritten vorbereiten. Am Ende speicherst du die Matura.' }}</p>
@@ -155,14 +181,15 @@
             <button v-if="allCompleted" type="button" class="zero-button" :disabled="busy" @click="save">{{ busy ? 'Wird gespeichert …' : 'Matura speichern' }}</button>
         </div>
         <v-dialog v-if="roomsOnly" v-model="roomRemovalOpen" max-width="480"><v-card class="pa-5"><h2>Raum {{ room.name }} entfernen?</h2><p class="my-4">Der Raum und seine Schülerzuordnungen werden beim Speichern entfernt. Die Schüler im Import bleiben erhalten.</p><div class="zero-dialog-actions"><button type="button" class="zero-button zero-cancel" @click="roomRemovalOpen = false">Abbruch</button><button type="button" class="zero-button" :disabled="busy || form.rooms.length <= 1" @click="removeRoom(); roomRemovalOpen = false">Raum entfernen</button></div></v-card></v-dialog>
+        </template>
     </section>
 </template>
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { restoreSetupDraft, selectedSetupClasses } from './maturaSetupDraft'
-const props = defineProps({ roster: { type: Array, default: () => [] }, schoolyearId: Number, existing: Object, busy: Boolean, draft: Object, viewOnly: Boolean, classesOnly: Boolean, roomsOnly: Boolean, initialStep: { type: Number, default: null }, roomOnly: Boolean, initialRoomIndex: { type: Number, default: 0 } })
+const props = defineProps({ roster: { type: Array, default: () => [] }, schoolyearId: Number, existing: Object, busy: Boolean, draft: Object, viewOnly: Boolean, basicsOnly: Boolean, classesOnly: Boolean, roomsOnly: Boolean, initialStep: { type: Number, default: null }, roomOnly: Boolean, initialRoomIndex: { type: Number, default: 0 } })
 const emit = defineEmits(['save', 'cancel', 'draft', 'step'])
-const restoredDraft = props.draft ? restoreSetupDraft(props.draft, props.roster, props.existing?.session.selected_classes ?? []) : null
+const restoredDraft = props.draft && !props.basicsOnly ? restoreSetupDraft(props.draft, props.roster, props.existing?.session.selected_classes ?? []) : null
 const tasks = [
     { title: 'Matura & Klassen', description: props.viewOnly ? 'Name, Datum und teilnehmende Klassen ansehen.' : props.existing ? 'Teilnehmende Klassen festlegen.' : 'Name, Datum und teilnehmende Klassen festlegen.' },
     { title: 'Räume & Schüler', description: props.viewOnly ? 'Räume und zugeordnete Schüler ansehen.' : props.roomsOnly ? 'Räume benennen, hinzufügen und entfernen.' : props.roomOnly ? 'Schüler dieses Raums zuordnen.' : 'Räume anlegen und Schüler zuordnen.' },
@@ -180,9 +207,18 @@ const assignmentNotice = ref(restoredDraft?.removedStudents ? 'Einige Schüler s
 let roomKey = 0
 function blankRoom() { return { key: ++roomKey, name: '', student_ids: [], classFilter: '', search: '', manualText: '' } }
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Vienna' }).format(new Date())
-const form = reactive({ name: props.existing?.session.name || '', exam_date: props.existing?.session.exam_date?.slice(0, 10) || today, waiting_places: props.existing?.session.waiting_places ?? 1, rooms: props.existing && !props.viewOnly ? props.existing.rooms.map((room) => ({ ...blankRoom(), id: room.id, name: room.name, student_ids: props.existing.students.filter((student) => student.matura_room_id === room.id && student.import116_id).map((student) => student.import116_id), manualText: props.existing.students.filter((student) => student.matura_room_id === room.id && !student.import116_id).map((student) => student.name).join('\n') })) : [blankRoom()] })
+const form = reactive({ name: props.existing?.session.name || '', exam_date: props.existing?.session.exam_date?.slice(0, 10) || today, waiting_places: props.existing?.session.waiting_places ?? 1, rooms: props.existing?.rooms.length && !props.viewOnly ? props.existing.rooms.map((room) => ({ ...blankRoom(), id: room.id, name: room.name, student_ids: props.existing.students.filter((student) => student.matura_room_id === room.id && student.import116_id).map((student) => student.import116_id), manualText: props.existing.students.filter((student) => student.matura_room_id === room.id && !student.import116_id).map((student) => student.name).join('\n') })) : [blankRoom()] })
 if (restoredDraft) Object.assign(form, restoredDraft.form, { rooms: restoredDraft.form.rooms.map((item) => ({ ...item, key: ++roomKey })) })
 if (props.existing) Object.assign(form, { name: props.existing.session.name, exam_date: props.existing.session.exam_date.slice(0, 10) })
+if (props.basicsOnly) {
+    const basics = props.draft?.form
+    Object.assign(form, {
+        name: basics?.name ?? '',
+        exam_date: basics?.exam_date ?? today,
+        exam_start_time: basics?.exam_start_time ?? '',
+        exam_end_time: basics?.exam_end_time ?? '',
+    })
+}
 form.toilet_places = restoredDraft?.form.toilet_places ?? props.existing?.session.toilet_places ?? 1
 form.selected_classes = restoredDraft ? selectedSetupClasses(form, props.roster, props.existing?.session.selected_classes ?? []) : props.existing?.session.selected_classes ? [...props.existing.session.selected_classes] : selectedSetupClasses(form, props.roster)
 const loadedClasses = [...form.selected_classes]
@@ -271,7 +307,28 @@ watch(() => [form.name, form.exam_date, form.selected_classes], () => invalidate
 watch(() => form.selected_classes, pruneAssignments, { deep: true, flush: 'sync' })
 watch(() => JSON.stringify(form.rooms.map((item) => ({ name: item.name, student_ids: item.student_ids, manualText: item.manualText }))), () => invalidate(1), { flush: 'sync' })
 watch(() => [form.waiting_places, form.toilet_places], () => invalidate(2), { flush: 'sync' })
-watch(() => ({ form: { ...form, rooms: form.rooms.map(({ key, ...item }) => item) }, completed, activeStep: activeStep.value, roomIndex: roomIndex.value }), (draft) => { if (!props.viewOnly) emit('draft', JSON.parse(JSON.stringify(draft))) }, { deep: true, immediate: true, flush: 'sync' })
+watch(() => ({ form: { ...form, rooms: form.rooms.map(({ key, ...item }) => item) }, completed, activeStep: activeStep.value, roomIndex: roomIndex.value, ...(props.basicsOnly ? { basicsOnly: true } : {}) }), (draft) => { if (!props.viewOnly) emit('draft', JSON.parse(JSON.stringify(draft))) }, { deep: true, immediate: true, flush: 'sync' })
+function saveBasics() {
+    if (props.busy) return
+    validationError.value = ''
+    const name = form.name.trim()
+    if (!name) {
+        validationError.value = 'Bitte gib der Matura einen Namen.'
+        return
+    }
+    if (!stepForm.value.reportValidity()) return
+    const times = form.exam_start_time || form.exam_end_time
+    if (times && (!form.exam_start_time || !form.exam_end_time || form.exam_start_time >= form.exam_end_time)) {
+        validationError.value = 'Bitte gib beide Uhrzeiten an. „Bis“ muss nach „Von“ liegen.'
+        return
+    }
+    emit('save', {
+        schoolyear_id: props.schoolyearId,
+        name,
+        exam_date: form.exam_date,
+        ...(times ? { exam_start_time: form.exam_start_time, exam_end_time: form.exam_end_time } : {}),
+    })
+}
 function preventInputSubmit(event) { if (event.target.tagName === 'INPUT' && event.target.type !== 'checkbox') event.preventDefault() }
 function validateStep() {
     validationError.value = ''
@@ -311,6 +368,7 @@ function emitSave() {
 </script>
 <style scoped>
 .zero-setup { max-width: 1000px; margin-inline: auto; }
+.matura-basics-heading { font-size: 1.15rem; font-weight: 650; color: var(--admin-page-text, #243447); letter-spacing: normal; }
 .zero-setup-tasks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 24px; }
 .zero-setup-task { padding: 14px; border: 1px solid var(--zero-line); border-radius: 10px; background: #f7faf9; text-align: left; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; color: var(--zero-ink); cursor: pointer; }
 .zero-setup-task strong { font-size: 1rem; }

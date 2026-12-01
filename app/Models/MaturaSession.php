@@ -42,7 +42,7 @@ class MaturaSession extends Model
     /**
      * Configuration snapshots use the existing audit log, including on installations without a schema update.
      *
-     * @return array{selected_classes: list<string>, toilet_places: int}
+     * @return array{selected_classes: list<string>, toilet_places: int, exam_start_time: ?string, exam_end_time: ?string}
      */
     public function setupConfiguration(): array
     {
@@ -53,6 +53,8 @@ class MaturaSession extends Model
             'selected_classes' => $details['selected_classes'] ?? $this->students()
                 ->whereNotNull('import116_id')->whereNotNull('class_name')->distinct()->pluck('class_name')->all(),
             'toilet_places' => (int) ($details['toilet_places'] ?? 1),
+            'exam_start_time' => $details['exam_start_time'] ?? null,
+            'exam_end_time' => $details['exam_end_time'] ?? null,
         ];
     }
 }

@@ -1,0 +1,116 @@
+<template>
+    <v-dialog :model-value="true" :persistent="saving" max-width="800" aria-labelledby="matura-rooms-heading"
+        @update:model-value="!$event && $emit('close')">
+        <v-card border rounded="lg">
+            <form @submit.prevent="saveRoom">
+                <div class="pa-4 pb-0 d-flex flex-wrap align-center justify-space-between ga-3">
+                    <h2 id="matura-rooms-heading" class="text-h6">Räume · {{ session.name }}</h2>
+                    <v-btn v-if="data?.editable" type="button" color="primary" variant="flat" prepend-icon="mdi-plus"
+                        :disabled="Boolean(draft) || data.rooms.length >= 40" @click="editRoom()">Raum anlegen</v-btn>
+                </div>
+                <v-card-text class="matura-rooms-content">
+                    <p v-if="loading" role="status">Räume werden geladen …</p>
+                    <v-alert v-if="error" type="error" variant="tonal" class="mb-3" role="alert">
+                        {{ error }}
+                        <v-btn v-if="!data" type="button" variant="text" @click="loadRooms">Erneut laden</v-btn>
+                    </v-alert>
+                    <template v-if="data">
+                        <p v-if="!data.editable" class="mb-3 text-medium-emphasis">Nach dem Start oder nach Vergabe eines Zugangs sind die Räume schreibgeschützt.</p>
+                        <p v-if="!data.rooms.length" class="text-medium-emphasis">Für diese Matura sind noch keine Räume angelegt.</p>
+                        <ul v-else class="matura-room-list" role="list" aria-label="Räume">
+                            <li v-for="room in data.rooms" :key="room.id" class="d-flex flex-wrap align-center justify-space-between ga-2 py-2">
+                                <span><strong>{{ room.name }}</strong> · {{ room.students_count }} Schüler</span>
+                                <v-btn v-if="data.editable" type="button" variant="text" color="primary"
+                                    :disabled="Boolean(draft)" :aria-label="`${room.name} umbenennen`" @click="editRoom(room)">Umbenennen</v-btn>
+                            </li>
+                        </ul>
+                        <v-text-field v-if="draft" v-model="draft.name" label="Raumname" variant="outlined" density="compact"
+                            required maxlength="80" autofocus hide-details class="mt-4" :disabled="saving" />
+                    </template>
+                </v-card-text>
+                <v-card-actions class="pa-4 pt-0 justify-end flex-wrap ga-2">
+                    <template v-if="draft">
+                        <v-btn type="button" variant="text" :disabled="saving" @click="cancelEdit">Abbrechen</v-btn>
+                        <v-btn type="submit" color="primary" variant="flat" prepend-icon="mdi-content-save-outline"
+                            :disabled="saving || !draft.name.trim() || draft.name.trim() === draft.originalName" :loading="saving">Speichern</v-btn>
+                    </template>
+                    <v-btn v-else type="button" variant="text" @click="$emit('close')">Schließen</v-btn>
+                </v-card-actions>
+            </form>
+        </v-card>
+    </v-dialog>
+</template>
+
+<script setup>
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import axios from 'axios'
+import { rooms, storeRoom, updateRoom } from '@/actions/App/Http/Controllers/Admin/MaturaController'
+import { errorMessage } from './maturaFormat'
+
+const props = defineProps({ session: { type: Object, required: true } })
+const emit = defineEmits(['close', 'saved'])
+const data = ref(null)
+const draft = ref(null)
+const loading = ref(false)
+const saving = ref(false)
+const error = ref('')
+let destroyed = false
+
+async function loadRooms() {
+    if (loading.value) return
+    loading.value = true
+    error.value = ''
+    try {
+        const response = await axios.get(rooms.url(props.session.id), { timeout: 12000 })
+        if (!destroyed) data.value = response.data
+    } catch (failure) {
+        if (!destroyed) error.value = errorMessage(failure)
+    } finally {
+        if (!destroyed) loading.value = false
+    }
+}
+
+function editRoom(room = null) {
+    const name = room?.name ?? ''
+    draft.value = { id: room?.id ?? null, name, originalName: name }
+    error.value = ''
+}
+
+function cancelEdit() {
+    draft.value = null
+    error.value = ''
+}
+
+async function saveRoom() {
+    if (saving.value || !data.value?.editable || !draft.value) return
+    const { id, originalName } = draft.value
+    const name = draft.value.name.trim()
+    if (!name || name === originalName) return
+
+    saving.value = true
+    error.value = ''
+    try {
+        const { data: result } = id === null
+            ? await axios.post(storeRoom.url(props.session.id), { name })
+            : await axios.patch(updateRoom.url({ matura: props.session.id, room: id }), { name })
+        if (destroyed) return
+        data.value.rooms = id === null ? [...data.value.rooms, result.room]
+            : data.value.rooms.map((room) => room.id === id ? result.room : room)
+        draft.value = null
+        emit('saved', result.rooms_count)
+    } catch (failure) {
+        if (!destroyed) error.value = errorMessage(failure)
+    } finally {
+        if (!destroyed) saving.value = false
+    }
+}
+
+onMounted(loadRooms)
+onBeforeUnmount(() => { destroyed = true })
+</script>
+
+<style scoped>
+.matura-rooms-content { max-height: min(60vh, 640px); overflow: auto; }
+.matura-room-list { padding: 0; list-style: none; overflow-wrap: anywhere; }
+.matura-room-list li + li { border-top: 1px solid var(--admin-page-border, #e7e9ef); }
+</style>

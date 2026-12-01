@@ -32,7 +32,7 @@
             </div>
         </v-sheet>
 
-        <v-sheet v-if="activePanel" class="helpers-subnav mb-3">
+        <v-sheet v-if="activePanel === 'klassensprecherwahl'" class="helpers-subnav mb-3">
             <div class="helpers-subnav__sections" role="group" :aria-label="`${activePanelLabel}-Auswahl`">
                 <v-btn
                     v-for="selection in 2"
@@ -43,14 +43,14 @@
                     :color="activeSelection === selection ? 'primary' : undefined"
                     :aria-pressed="activeSelection === selection"
                     @click="selectSelection(selection)">
-                    {{ selection === 1 ? (activePanel === 'matura' ? '00-Manager' : 'Überblick') : 'Auswahl 2' }}
+                    {{ selection === 1 ? 'Überblick' : 'Auswahl 2' }}
                 </v-btn>
             </div>
         </v-sheet>
 
         <v-sheet class="helpers-content">
             <p v-if="!activePanel" class="mb-0">Für dieses Konto ist kein Helpers-Bereich eingeblendet.</p>
-            <MaturaManager v-if="activePanel === 'matura' && activeSelection === 1" />
+            <MaturaOverview v-if="activePanel === 'matura'" />
             <template v-if="activePanel === 'klassensprecherwahl' && activeSelection === 1">
                 <h2 class="text-h6 mb-3">Klassen · {{ selectedSchoolyearLabel }}</h2>
                 <p v-if="!overviewSchoolyearId" class="mb-0">Bitte zuerst ein Schuljahr auswählen.</p>
@@ -137,10 +137,10 @@ import { mapState } from 'pinia'
 import { classes as helperClasses } from '@/actions/App/Http/Controllers/Admin/SchoolyearController'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
-import MaturaManager from './matura/MaturaManager.vue'
+import MaturaOverview from './matura/MaturaOverview.vue'
 
 export default {
-    components: { AdminPageHeader, MaturaManager },
+    components: { AdminPageHeader, MaturaOverview },
 
     data() {
         return {
@@ -297,6 +297,8 @@ export default {
                 delete query.panel
             }
             delete query.selection
+            delete query.matura
+            delete query.matura_setup
 
             this.$router.push({ path: this.$route.path, query })
         },

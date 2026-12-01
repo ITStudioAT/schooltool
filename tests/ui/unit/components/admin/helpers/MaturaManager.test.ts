@@ -64,8 +64,18 @@ function mountManager(realSetup = false) {
         MaturaBoard: { template: '<div>Live-Details</div>' },
         MaturaReport: true,
         ...(realSetup ? {} : { MaturaSetup: { props: { viewOnly: Boolean }, template: '<div v-if="viewOnly"><slot name="flow" /></div><div v-else>Einrichtung offen<button @click="$emit(\'save\', {})">Einrichtung speichern</button><button @click="$emit(\'cancel\')">Einrichtung abbrechen</button></div>' } }),
+        'v-btn': { props: ['type'], template: '<button :type="type || \'button\'"><slot /></button>' },
+        'v-sheet': { template: '<div><slot /></div>' },
+        'v-chip': { template: '<span><slot /></span>' },
+        'v-alert': { template: '<div><slot /></div>' },
         'v-dialog': { props: ['modelValue'], template: '<div v-if="modelValue" role="dialog"><slot /></div>' },
         'v-card': { template: '<div><slot /></div>' },
+        'v-card-text': { template: '<div><slot /></div>' },
+        'v-card-actions': { template: '<div><slot /></div>' },
+        'v-text-field': {
+            inheritAttrs: false, props: ['modelValue', 'label', 'type'], emits: ['update:modelValue'],
+            template: '<label>{{ label }}<input v-bind="$attrs" :type="type || \'text\'" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)"></label>',
+        },
     } } })
 }
 
@@ -282,7 +292,7 @@ describe('00-Manager selected schoolyear', () => {
             ],
         })
         expect(readSetupDraft(draftKey)).toEqual(independentDraft)
-        expect(screen.queryByRole('button', { name: '+ Neue Matura' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Neu anlegen' })).not.toBeInTheDocument()
     })
 
     it.each([422, 500])('retains heading edits after a %s failure and validates empty name and date', async (status) => {
@@ -313,20 +323,20 @@ describe('00-Manager selected schoolyear', () => {
         expect(screen.getByRole('button', { name: 'Name und Datum bearbeiten' }).parentElement).toHaveTextContent('Deutsch-HT')
     })
 
-    it('keeps selection and creation in the overview and hides them in matura details', async () => {
+    it('keeps the list and creation in the overview and hides them in matura details', async () => {
         mountManager()
         await screen.findByRole('button', { name: /Matura 10/ })
-        expect(screen.getByRole('combobox', { name: 'Matura auswählen' })).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: '+ Neue Matura' })).toBeEnabled()
+        expect(screen.getByRole('list', { name: 'Maturen' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Neu anlegen' })).toBeEnabled()
 
         await fireEvent.click(screen.getByRole('button', { name: /Matura 10/ }))
         await screen.findByText('Live-Details')
-        expect(screen.queryByRole('combobox', { name: 'Matura auswählen' })).not.toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: '+ Neue Matura' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('list', { name: 'Maturen' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Neu anlegen' })).not.toBeInTheDocument()
 
         await fireEvent.click(screen.getByRole('button', { name: 'Übersicht' }))
-        await screen.findByRole('combobox', { name: 'Matura auswählen' })
-        expect(screen.getByRole('button', { name: '+ Neue Matura' })).toBeEnabled()
+        await screen.findByRole('list', { name: 'Maturen' })
+        expect(screen.getByRole('button', { name: 'Neu anlegen' })).toBeEnabled()
         expect(screen.queryByText('Live-Details')).not.toBeInTheDocument()
     })
 
@@ -672,7 +682,7 @@ describe('00-Manager selected schoolyear', () => {
         mountManager()
         await screen.findByText('Bitte zuerst ein Schuljahr auswählen.')
         expect(axios.get).not.toHaveBeenCalled()
-        expect(screen.getByRole('button', { name: '+ Neue Matura' })).toBeDisabled()
+        expect(screen.getByRole('button', { name: 'Neu anlegen' })).toBeDisabled()
     })
 
     it('resets details, invitation data and an open dialog when the year changes', async () => {
@@ -693,7 +703,7 @@ describe('00-Manager selected schoolyear', () => {
         expect(screen.queryByDisplayValue('https://example.test/#private')).not.toBeInTheDocument()
         expect(context.route.query.matura).toBeUndefined()
         vi.mocked(axios.get).mockResolvedValue({ data: detail(2, 20) })
-        await fireEvent.update(screen.getByRole('combobox'), '2')
+        await fireEvent.click(screen.getByRole('button', { name: /Matura 20/ }))
         await screen.findByText('Live-Details')
         await fireEvent.click(screen.getByRole('button', { name: 'Aufsichten & Start' }))
         expect(screen.getByPlaceholderText('Vorname Nachname')).toHaveValue('')
@@ -727,7 +737,7 @@ describe('00-Manager selected schoolyear', () => {
         await nextTick()
         expect(screen.queryByText('Live-Details')).not.toBeInTheDocument()
         vi.mocked(axios.get).mockResolvedValue({ data: detail(2, 20) })
-        await fireEvent.update(screen.getByRole('combobox'), '2')
+        await fireEvent.click(screen.getByRole('button', { name: /Matura 20/ }))
         await screen.findByText('Live-Details')
         await fireEvent.click(screen.getByRole('button', { name: 'Aufsichten & Start' }))
         const oldInvite = deferred()
@@ -743,16 +753,11 @@ describe('00-Manager selected schoolyear', () => {
     it('does not reopen setup or select a newly saved matura after switching years', async () => {
         mountManager()
         await screen.findByRole('button', { name: /Matura 10/ })
-        const oldRoster = deferred()
-        vi.mocked(axios.get).mockImplementationOnce(() => oldRoster.promise as any)
-        await fireEvent.click(screen.getByRole('button', { name: '+ Neue Matura' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
         context.admin.selected_schoolyear = { id: 20 }
         await screen.findByRole('button', { name: /Matura 20/ })
-        oldRoster.resolve({ data: { students: [], supervisors: [] } })
-        await nextTick()
-        await nextTick()
         expect(screen.queryByText('Einrichtung offen')).not.toBeInTheDocument()
-        await fireEvent.click(screen.getByRole('button', { name: '+ Neue Matura' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
         await screen.findByText('Einrichtung offen')
         const oldSave = deferred()
         vi.mocked(axios.post).mockImplementationOnce(() => oldSave.promise as any)
@@ -767,131 +772,168 @@ describe('00-Manager selected schoolyear', () => {
         expect(screen.queryByText('Live-Details')).not.toBeInTheDocument()
     })
 
-    it('selects a newly saved matura after refreshing the current year list', async () => {
+    it('returns to the overview with the newly saved matura', async () => {
         mountManager()
         await screen.findByRole('button', { name: /Matura 10/ })
-        await fireEvent.click(screen.getByRole('button', { name: '+ Neue Matura' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
         await screen.findByText('Einrichtung offen')
         vi.mocked(axios.post).mockResolvedValueOnce({ data: { id: 99 } })
         vi.mocked(axios.get).mockImplementation(async (url) => String(url).includes('schoolyear_id=')
-            ? { data: { ready: true, sessions: [session(99)] } }
+            ? { data: { ready: true, sessions: [{ ...session(99), name: 'Neue Matura' }] } }
             : { data: detail(99) })
         await fireEvent.click(screen.getByRole('button', { name: 'Einrichtung speichern' }))
-        await screen.findByText('Live-Details')
-        expect(context.route.query.matura).toBe(99)
-        expect(screen.queryByRole('combobox', { name: 'Matura auswählen' })).not.toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: '+ Neue Matura' })).not.toBeInTheDocument()
+        await screen.findByRole('button', { name: /Neue Matura/ })
+        expect(context.route.query.matura).toBeUndefined()
+        expect(context.route.query.matura_setup).toBeUndefined()
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Neu anlegen' })).toBeEnabled())
+        expect(screen.queryByText('Live-Details')).not.toBeInTheDocument()
     })
 
-    it('hides the selection toolbar during setup and restores it after cancellation', async () => {
+    it('hides the list and creation action during setup and restores them after cancellation', async () => {
         context.route.query = { matura: '1' }
         mountManager()
         await screen.findByText('Live-Details')
         await fireEvent.click(screen.getByRole('button', { name: 'Übersicht' }))
-        await screen.findByRole('combobox', { name: 'Matura auswählen' })
-        await fireEvent.click(screen.getByRole('button', { name: '+ Neue Matura' }))
+        await screen.findByRole('list', { name: 'Maturen' })
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
         await screen.findByText('Einrichtung offen')
-        expect(screen.queryByRole('combobox', { name: 'Matura auswählen' })).not.toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: '+ Neue Matura' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('list', { name: 'Maturen' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Neu anlegen' })).not.toBeInTheDocument()
         expect(screen.queryByRole('button', { name: 'Übersicht' })).not.toBeInTheDocument()
         await fireEvent.click(screen.getByRole('button', { name: 'Einrichtung abbrechen' }))
-        expect(screen.getByRole('combobox', { name: 'Matura auswählen' })).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: '+ Neue Matura' })).toBeInTheDocument()
+        expect(screen.getByRole('list', { name: 'Maturen' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Neu anlegen' })).toBeInTheDocument()
         expect(screen.queryByRole('button', { name: 'Übersicht' })).not.toBeInTheDocument()
     })
 
-    it('restores the open setup, values, completed tasks and active room after remounting', async () => {
+    it('saves only the designation, date and optional times and keeps preparation closed', async () => {
         mountManager(true)
-        await screen.findByRole('button', { name: /Matura 10/ })
-        await fireEvent.click(screen.getByRole('button', { name: '+ Neue Matura' }))
-        await fireEvent.click(await screen.findByRole('button', { name: /^1 Matura & Klassen/ }))
-        await fireEvent.update(screen.getByLabelText('Name der Matura'), 'Entwurf Deutsch')
-        await fireEvent.update(screen.getByLabelText('Prüfungsdatum'), '2026-10-04')
-        await fireEvent.click(screen.getByRole('button', { name: /^(Änderungen speichern|Weiter:|Zusammenfassung anzeigen)/ }))
-        await fireEvent.click(screen.getByRole('button', { name: /^2 Räume & Schüler/ }))
-        await fireEvent.update(screen.getByPlaceholderText('z. B. 3.12'), 'Raum A')
-        await fireEvent.click(screen.getByRole('button', { name: '+ Raum hinzufügen' }))
-        await fireEvent.update(screen.getByPlaceholderText('z. B. 3.12'), 'Raum B')
-        await fireEvent.click(screen.getByText('Weitere Schüler ohne Import hinzufügen'))
-        await fireEvent.update(screen.getByPlaceholderText('Nachname Vorname'), 'Gast Eins')
-        await fireEvent.click(screen.getByRole('button', { name: /^(Änderungen speichern|Weiter:|Zusammenfassung anzeigen)/ }))
-        await fireEvent.click(screen.getByRole('button', { name: /^3 Ablauf/ }))
-        await fireEvent.update(screen.getByRole('spinbutton', { name: /Warteplätze an der Zwischenstation/ }), '4')
+        await screen.findByRole('list', { name: 'Maturen' })
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
+
+        expect(screen.queryByRole('button', { name: /^1 Matura & Klassen/ })).not.toBeInTheDocument()
+        expect(screen.queryByLabelText('Warteplätze an der Zwischenstation')).not.toBeInTheDocument()
+        await fireEvent.update(screen.getByLabelText('Bezeichnung'), 'Englisch')
+        await fireEvent.update(screen.getByLabelText('Prüfungsdatum'), '2027-05-04')
+        await fireEvent.update(screen.getByLabelText('Von'), '08:30')
+        await fireEvent.click(screen.getByRole('button', { name: 'Matura anlegen' }))
+        expect(screen.getByRole('alert')).toHaveTextContent('Bitte gib beide Uhrzeiten an')
+        expect(axios.post).not.toHaveBeenCalled()
+        await fireEvent.update(screen.getByLabelText('Bis'), '11:45')
         cleanup()
-        window.sessionStorage.clear()
         mountManager(true)
-        expect(await screen.findByRole('spinbutton', { name: /Warteplätze an der Zwischenstation/ })).toHaveValue(4)
-        expect(screen.queryByRole('combobox', { name: 'Matura auswählen' })).not.toBeInTheDocument()
-        expect(screen.getByText('2 von 3 Aufgaben erledigt')).toBeInTheDocument()
-        await fireEvent.click(screen.getByRole('button', { name: /^✓ Räume & Schüler/ }))
-        expect(screen.getByPlaceholderText('z. B. 3.12')).toHaveValue('Raum B')
-        expect(screen.getByPlaceholderText('Nachname Vorname')).toHaveValue('Gast Eins')
-        await fireEvent.click(screen.getByRole('button', { name: /^✓ Matura & Klassen/ }))
-        expect(screen.getByLabelText('Name der Matura')).toHaveValue('Entwurf Deutsch')
+        expect(await screen.findByLabelText('Bis')).toHaveValue('11:45')
+
+        const savedSession = { ...session(99), status: 'draft', name: 'Englisch', exam_date: '2027-05-04', exam_start_time: '08:30', exam_end_time: '11:45' }
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { id: 99 } })
+        vi.mocked(axios.get).mockImplementation(async (url) => {
+            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [savedSession] } }
+            if (String(url).endsWith('/roster')) return { data: { students: [], supervisors: [] } }
+            return { data: { ...detail(99), session: savedSession, rooms: [], students: [], accesses: [] } }
+        })
+        await fireEvent.click(screen.getByRole('button', { name: 'Matura anlegen' }))
+
+        expect(axios.post).toHaveBeenCalledWith('/admin/helpers/00-manager', {
+            schoolyear_id: 10, name: 'Englisch', exam_date: '2027-05-04', exam_start_time: '08:30', exam_end_time: '11:45',
+        })
+        const row = await screen.findByRole('button', { name: /Englisch/ })
+        expect(screen.queryByRole('button', { name: /^2 Räume & Schüler/ })).not.toBeInTheDocument()
+        await fireEvent.click(row)
+        expect(await screen.findByText(/08:30–11:45 Uhr/)).toBeInTheDocument()
+        await fireEvent.click(screen.getByRole('button', { name: /^2 Räume & Schüler/ }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Räume bearbeiten' }))
+        expect(await screen.findByLabelText('Name von Raum 1')).toHaveValue('')
+    })
+
+    it('restores only the basic fields from an old draft when reopening creation', async () => {
+        const previous = draftFixture({ activeStep: 1 })
+        const scope = storeDraft(previous)
+        context.route.query = { matura_setup: 'new' }
+        mountManager(true)
+        expect(await screen.findByLabelText('Bezeichnung')).toHaveValue('Entwurf Deutsch')
         expect(screen.getByLabelText('Prüfungsdatum')).toHaveValue('2026-10-04')
+        expect(screen.queryByRole('button', { name: /Räume & Schüler/ })).not.toBeInTheDocument()
+        expect(screen.queryByText('Entwurfsraum')).not.toBeInTheDocument()
+        expect(vi.mocked(axios.get).mock.calls.some(([url]) => String(url).endsWith('/roster'))).toBe(false)
+        await fireEvent.update(screen.getByLabelText('Bezeichnung'), 'Entwurf mit neuer Bezeichnung')
+        cleanup()
+        mountManager(true)
+
+        expect(await screen.findByLabelText('Bezeichnung')).toHaveValue('Entwurf mit neuer Bezeichnung')
+        expect(readSetupDraft(setupDraftKey(scope))?.form.rooms).toEqual(previous.form.rooms)
         expect(axios.post).not.toHaveBeenCalled()
     })
 
     it('restores drafts only for the selected user, school and year and discards them on abort', async () => {
         const scope = storeDraft()
+        async function reopenDraft() {
+            await nextTick()
+            const button = await screen.findByRole('button', { name: 'Neu anlegen' })
+            await waitFor(() => expect(button).toBeEnabled())
+            await fireEvent.click(button)
+            expect(await screen.findByLabelText('Bezeichnung')).toHaveValue('Entwurf Deutsch')
+        }
         mountManager(true)
-        await screen.findByText('Entwurf Deutsch')
+        await screen.findByRole('list', { name: 'Maturen' })
+        expect(screen.queryByText('Entwurf Deutsch')).not.toBeInTheDocument()
+        await reopenDraft()
         context.admin.selected_schoolyear = { id: 20 }
-        await screen.findByRole('combobox', { name: 'Matura auswählen' })
+        await screen.findByRole('list', { name: 'Maturen' })
         expect(screen.queryByText('Entwurf Deutsch')).not.toBeInTheDocument()
         context.admin.selected_schoolyear = { id: 10 }
-        await screen.findByText('Entwurf Deutsch')
+        await reopenDraft()
         context.admin.config.user.id = 99
-        await screen.findByRole('combobox', { name: 'Matura auswählen' })
+        await screen.findByRole('list', { name: 'Maturen' })
         expect(screen.queryByText('Entwurf Deutsch')).not.toBeInTheDocument()
         context.admin.config.user.id = 7
-        await screen.findByText('Entwurf Deutsch')
+        await reopenDraft()
         context.admin.config.selected_school.id = 99
-        await screen.findByRole('combobox', { name: 'Matura auswählen' })
+        await screen.findByRole('list', { name: 'Maturen' })
         expect(screen.queryByText('Entwurf Deutsch')).not.toBeInTheDocument()
         context.admin.config.selected_school.id = 8
-        await screen.findByText('Entwurf Deutsch')
-        await fireEvent.click(screen.getByRole('button', { name: 'Abbruch' }))
+        await reopenDraft()
+        await fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
         expect(readSetupDraft(setupDraftKey(scope))).toBeNull()
         expect(readActiveSetup(scope)).toBeNull()
         cleanup()
         mountManager(true)
-        await screen.findByRole('combobox', { name: 'Matura auswählen' })
-        await fireEvent.click(screen.getByRole('button', { name: '+ Neue Matura' }))
-        await screen.findByLabelText('Name der Matura')
-        expect(screen.getByLabelText('Name der Matura')).toHaveValue('')
+        await screen.findByRole('list', { name: 'Maturen' })
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
+        expect(await screen.findByLabelText('Bezeichnung')).toHaveValue('')
     })
 
     it('keeps a draft after failed saving and removes it only after successful saving', async () => {
-        const scope = storeDraft()
+        const scope = storeDraft(draftFixture({ basicsOnly: true }))
+        context.route.query = { matura_setup: 'new' }
         mountManager(true)
-        await screen.findByRole('button', { name: 'Matura speichern' })
+        await screen.findByRole('button', { name: 'Matura anlegen' })
         vi.mocked(axios.post).mockRejectedValueOnce({ response: { status: 422, data: { message: 'Bitte prüfen' } } })
-        await fireEvent.click(screen.getByRole('button', { name: 'Matura speichern' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Matura anlegen' }))
         await screen.findByRole('alert')
         expect(readSetupDraft(setupDraftKey(scope))).not.toBeNull()
         expect(readActiveSetup(scope)).not.toBeNull()
         cleanup()
         mountManager(true)
-        await screen.findByRole('button', { name: 'Matura speichern' })
+        await screen.findByRole('button', { name: 'Matura anlegen' })
         vi.mocked(axios.post).mockResolvedValueOnce({ data: { id: 99 } })
         vi.mocked(axios.get).mockImplementation(async (url) => String(url).includes('schoolyear_id=')
-            ? { data: { ready: true, sessions: [session(99)] } } : { data: detail(99) })
-        await fireEvent.click(screen.getByRole('button', { name: 'Matura speichern' }))
-        await screen.findByText('Live-Details')
+            ? { data: { ready: true, sessions: [{ ...session(99), name: 'Neue Matura' }] } } : { data: detail(99) })
+        await fireEvent.click(screen.getByRole('button', { name: 'Matura anlegen' }))
+        await screen.findByRole('button', { name: /Neue Matura/ })
         expect(readSetupDraft(setupDraftKey(scope))).toBeNull()
         expect(window.sessionStorage.getItem(`${scope}:active`)).toBeNull()
         expect(window.localStorage.getItem(`${scope}:active`)).toBeNull()
         expect(window.localStorage.getItem(setupDraftKey(scope))).toBeNull()
         cleanup()
         mountManager(true)
-        await screen.findByText('Live-Details')
-        expect(screen.queryByRole('button', { name: 'Matura speichern' })).not.toBeInTheDocument()
+        await screen.findByRole('button', { name: /Neue Matura/ })
+        expect(screen.queryByRole('button', { name: 'Matura anlegen' })).not.toBeInTheDocument()
     })
 
     it('restores an edit draft only for its editable session and leaves a new draft separate', async () => {
         storeDraft(draftFixture({ form: { ...draftFixture().form, name: 'Neuer Entwurf' } }))
         storeDraft(draftFixture({ form: { ...draftFixture().form, name: 'Bearbeiteter Entwurf' } }), 1)
+        context.route.query = { matura: '1' }
         vi.mocked(axios.get).mockImplementation(async (url) => {
             if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [{ ...session(), status: 'draft', can_manage: true }] } }
             if (String(url).endsWith('/roster')) return { data: { students: [], supervisors: [] } }
@@ -905,37 +947,41 @@ describe('00-Manager selected schoolyear', () => {
         expect(screen.queryByText('Neuer Entwurf')).not.toBeInTheDocument()
         await fireEvent.click(screen.getByRole('button', { name: 'Abbruch' }))
         await fireEvent.click(await screen.findByRole('button', { name: 'Übersicht' }))
-        await screen.findByRole('combobox', { name: 'Matura auswählen' })
-        await fireEvent.click(screen.getByRole('button', { name: '+ Neue Matura' }))
-        await screen.findByText('Neuer Entwurf')
+        await screen.findByRole('list', { name: 'Maturen' })
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
+        expect(await screen.findByLabelText('Bezeichnung')).toHaveValue('Neuer Entwurf')
         expect(axios.put).not.toHaveBeenCalled()
     })
 
-    it('restores multiple selected classes and individual corrections after reload', async () => {
+    it('preserves older local preparation for later editing without submitting it during creation', async () => {
         const students = [
             { id: 1, first_name: 'Änne', last_name: 'Müller', class: '8A' },
             { id: 2, first_name: 'Emil', last_name: 'Öztürk', class: '8A' },
             { id: 3, first_name: 'Zoë', last_name: 'Groß', class: '8B' },
         ]
-        vi.mocked(axios.get).mockImplementation(async (url) => {
-            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [session()] } }
-            if (String(url).endsWith('/roster')) return { data: { students, supervisors: [] } }
-            return { data: detail() }
+        const form = draftFixture().form
+        const previous = draftFixture({
+            activeStep: 1, completed: [true, false, false],
+            form: { ...form, selected_classes: ['8A', '8B'], rooms: [{ ...form.rooms[0], student_ids: [1, 3] }] },
         })
+        const scope = storeDraft(previous)
         mountManager(true)
-        await screen.findByRole('button', { name: /Matura 10/ })
-        await fireEvent.click(screen.getByRole('button', { name: '+ Neue Matura' }))
-        await fireEvent.click(await screen.findByRole('button', { name: /^1 Matura & Klassen/ }))
-        await fireEvent.update(screen.getByLabelText('Name der Matura'), 'Deutsch')
-        await fireEvent.click(screen.getByRole('button', { name: /^8A / }))
-        await fireEvent.click(screen.getByRole('button', { name: /^8B / }))
-        await fireEvent.click(screen.getByRole('button', { name: /^(Änderungen speichern|Weiter:|Zusammenfassung anzeigen)/ }))
-        await fireEvent.click(screen.getByRole('button', { name: /^2 Räume & Schüler/ }))
-        await fireEvent.update(screen.getByPlaceholderText('z. B. 3.12'), 'A')
-        await fireEvent.click(screen.getByRole('checkbox', { name: /Müller Änne/ }))
-        await fireEvent.click(screen.getByRole('checkbox', { name: /Groß Zoë/ }))
-        cleanup()
-        mountManager(true)
+        await screen.findByRole('list', { name: 'Maturen' })
+        await fireEvent.click(screen.getByRole('button', { name: 'Neu anlegen' }))
+        const savedSession = { ...session(99), status: 'draft', can_manage: true, name: previous.form.name }
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { id: 99 } })
+        vi.mocked(axios.get).mockImplementation(async (url) => {
+            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [savedSession] } }
+            if (String(url).endsWith('/roster')) return { data: { students, supervisors: [] } }
+            return { data: { ...detail(99), session: savedSession, rooms: [], students: [], accesses: [] } }
+        })
+        await fireEvent.click(screen.getByRole('button', { name: 'Matura anlegen' }))
+
+        expect(axios.post).toHaveBeenCalledWith('/admin/helpers/00-manager', { schoolyear_id: 10, name: previous.form.name, exam_date: previous.form.exam_date })
+        const row = await screen.findByRole('button', { name: /Entwurf Deutsch/ })
+        expect(screen.queryByRole('checkbox', { name: /Müller Änne/ })).not.toBeInTheDocument()
+        expect(readSetupDraft(setupDraftKey(scope, 99))?.form.rooms).toEqual(previous.form.rooms)
+        await fireEvent.click(row)
         await screen.findByRole('checkbox', { name: /Müller Änne/ })
         expect(screen.getByRole('checkbox', { name: /Müller Änne/ })).toBeChecked()
         expect(screen.getByRole('checkbox', { name: /Groß Zoë/ })).toBeChecked()
@@ -943,6 +989,5 @@ describe('00-Manager selected schoolyear', () => {
         await fireEvent.click(screen.getByRole('button', { name: /^✓ Matura & Klassen/ }))
         expect(screen.getByRole('button', { name: /^8A / })).toHaveAttribute('aria-pressed', 'true')
         expect(screen.getByRole('button', { name: /^8B / })).toHaveAttribute('aria-pressed', 'true')
-        expect(axios.post).not.toHaveBeenCalled()
     })
 })

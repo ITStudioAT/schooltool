@@ -41,6 +41,15 @@ describe('admin routes', () => {
         expect(resolveAdminRouteAccess('/admin/groups')).toEqual({ public: false, capability: 'groups' })
     })
 
+    it('opens the tutoring page with its dedicated capability', async () => {
+        const path = '/admin/nachhilfe'
+        const route = router.resolve(path)
+
+        expect(route.matched).toHaveLength(1)
+        expect(resolveAdminRouteAccess(path)).toEqual({ public: false, capability: 'tutoring_dashboard' })
+        await expect(route.matched[0].components.default()).resolves.toHaveProperty('default')
+    })
+
     it('registers the restaurant menu plans route', () => {
         const resolvedRoute = router.resolve('/admin/restaurant/menu-plans')
 

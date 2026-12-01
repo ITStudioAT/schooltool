@@ -33,19 +33,12 @@ class SchoolToolController extends Controller
 
     public function saveModuleStatuses(SchoolToolSaveModuleStatusesRequest $request)
     {
-        if (! $auth_user = $this->userHasRole(['super_admin', 'admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
         $validated = $request->validated()['data'];
         $schoolTool = SchoolTool::query()
-            ->where('school_id', $auth_user->school_id)
+            ->where('school_id', $request->user()->school_id)
             ->whereKey($validated['id'])
             ->firstOrFail();
         $moduleStatusService = app(SchoolToolModuleStatusService::class);
-        if (array_key_exists('version_four_visible', $validated) || array_key_exists('version_four_features', $validated)) {
-            abort_unless($moduleStatusService->canManageVersionFour($auth_user), 403);
-        }
 
         $updatable = collect($moduleStatusService->existingSchoolToolAttributes(
             collect($validated)

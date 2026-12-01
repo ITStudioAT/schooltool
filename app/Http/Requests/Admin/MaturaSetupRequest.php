@@ -14,15 +14,22 @@ class MaturaSetupRequest extends FormRequest
     /** @return array<string, array<int, string>> */
     public function rules(): array
     {
+        $creating = $this->route('matura') === null;
+        $basicsOnly = $creating && ! $this->hasAny(['rooms', 'waiting_places', 'toilet_places', 'selected_classes']);
+
         return [
             'schoolyear_id' => ['required', 'integer'],
             'name' => ['required', 'string', 'max:160'],
             'exam_date' => ['required', 'date_format:Y-m-d'],
-            'waiting_places' => ['required', 'integer', 'between:0,10'],
+            'exam_start_time' => ['nullable', 'required_with:exam_end_time', 'date_format:H:i'],
+            'exam_end_time' => ['nullable', 'required_with:exam_start_time', 'date_format:H:i', 'after:exam_start_time'],
+            'waiting_places' => [$basicsOnly ? 'sometimes' : 'required', 'integer', 'between:0,10'],
             'toilet_places' => ['sometimes', 'integer', 'between:1,10'],
             'selected_classes' => ['sometimes', 'array', 'max:500'],
             'selected_classes.*' => ['required', 'string', 'max:80', 'distinct'],
-            'rooms' => ['required', 'array', 'min:1', 'max:40'],
+            'rooms' => $creating
+                ? [$basicsOnly ? 'sometimes' : 'required', 'array', 'min:1', 'max:40']
+                : ['present', 'array', 'max:40'],
             'rooms.*.name' => ['required', 'string', 'max:80', 'distinct'],
             'rooms.*.student_ids' => ['present', 'array', 'max:500'],
             'rooms.*.student_ids.*' => ['integer', 'distinct'],

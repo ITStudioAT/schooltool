@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class MaturaEvent extends Model
 {
+    public const StudentSelectionChanged = 'student_selection_changed';
+
     public $timestamps = false;
 
     protected $guarded = ['id'];

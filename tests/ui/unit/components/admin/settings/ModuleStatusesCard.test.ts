@@ -72,12 +72,13 @@ async function clickAndSave(button) {
 
 describe('ModuleStatusesCard', () => {
     it.each([
-        ['elections', 'Helpers – Klassensprecherwahl'],
-        ['matura', 'Helpers – Matura (00-Manager)'],
-        ['homepage', 'Homepage – neues Design'],
-    ])('saves the %s superadmin switch independently of other features', async (key, label) => {
+        ['elections', 'Helpers – Klassensprecherwahl', 'für Superadmin sichtbar'],
+        ['matura', 'Helpers – Matura (00-Manager)', 'für Superadmin sichtbar'],
+        ['homepage', 'Homepage – neues Design', 'für Superadmin sichtbar'],
+        ['tutoring_dashboard', 'Nachhilfe-Tool', 'im Dashboardmenü sichtbar'],
+    ])('saves the %s switch independently of other features', async (key, label, audience) => {
         const store = renderPanel({ version_four_features: { elections: true, matura: true, homepage: true, [key]: false } })
-        const button = screen.getByRole('button', { name: `${label}: für Superadmin sichtbar` })
+        const button = screen.getByRole('button', { name: `${label}: ${audience}` })
 
         expect(button).toHaveAttribute('aria-pressed', 'false')
         await clickAndSave(button)
@@ -90,6 +91,7 @@ describe('ModuleStatusesCard', () => {
     it('does not show version four controls to accounts without superadmin configuration', () => {
         renderPanel()
         expect(screen.queryByRole('button', { name: /für Superadmin sichtbar/ })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /Nachhilfe-Tool/ })).not.toBeInTheDocument()
     })
 
     it('disables only unavailable user controls and preserves their stored flags', async () => {

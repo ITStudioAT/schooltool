@@ -27,7 +27,7 @@ class SchoolToolResource extends JsonResource
             'active_schoolyear_id' => $this->active_schoolyear_id,
             'module_rows' => $moduleStatusService->configurableModuleRows(),
             ...$moduleVisibilityFields,
-            ...($moduleStatusService->canManageVersionFour($request->user()) ? [
+            ...($moduleStatusService->canManageModuleVisibility($request->user()) ? [
                 'version_four_visible' => $moduleStatusService->versionFourVisible(),
                 'version_four_features' => $moduleStatusService->versionFourFeatures(),
             ] : []),

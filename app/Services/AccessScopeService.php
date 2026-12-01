@@ -13,6 +13,7 @@ class AccessScopeService
         'admin_access' => ['admin'],
         'super_admin_access' => ['super_admin'],
         'admin_or_super_admin_access' => ['admin', 'super_admin'],
+        'tutoring_dashboard_access' => ['tutoring_admin', 'admin', 'super_admin'],
         'aba_teacher_access' => ['aba_teacher'],
         'admin_user_profile_access' => ['user', 'super_admin', 'admin', 'register_admin', 'teaching_admin', 'materials_admin', 'teacher', 'studentstimetables_admin', 'studentstimetables_moderator'],
         'teaching_upload_access' => ['admin', 'teaching_admin'],
@@ -26,7 +27,7 @@ class AccessScopeService
         'schoolyear_access' => ['super_admin', 'admin', 'register_admin', 'teacher', 'aba_teacher', 'studentstimetables_admin', 'studentstimetables_moderator'],
         'staff_admin_access' => ['admin', 'register_admin', 'teaching_admin', 'materials_admin', 'materials_moderator', 'teacher'],
         'tool_web_access' => ['admin', 'register_admin', 'teaching_admin', 'teacher', 'lunch_admin'],
-        'admin_shell_access' => ['super_admin', 'admin', 'register_admin', 'teaching_admin', 'materials_admin', 'materials_moderator', 'teacher', 'lunch_admin', 'aba_teacher', 'studentstimetables_admin', 'studentstimetables_moderator'],
+        'admin_shell_access' => ['super_admin', 'admin', 'register_admin', 'teaching_admin', 'materials_admin', 'materials_moderator', 'teacher', 'lunch_admin', 'aba_teacher', 'studentstimetables_admin', 'studentstimetables_moderator', 'tutoring_admin'],
     ];
 
     /**
