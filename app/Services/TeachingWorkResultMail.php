@@ -45,15 +45,18 @@ class TeachingWorkResultMail
             }
         }
         $current ??= $this->compose($work, $actor, $source, []);
+        $selected = $work->networkTest ? array_values(array_intersect($current['student_ids'], $source['student_ids'])) : $current['student_ids'];
+        $messages = $work->networkTest ? array_values(array_filter($current['messages'],
+            fn (array $message): bool => in_array($message['student_id'], $selected, true))) : $current['messages'];
         $states = $deliveries->map($this->deliveryState(...));
 
         return [
             'work_id' => $work->id, 'course_id' => $work->teaching_course_id, 'transport' => $transport,
             'rows' => $source['rows'], 'workflow_blocked' => $source['workflow_blocked'],
             'draft_id' => $draft?->id, 'prepared_at' => $draft ? $this->date($draft->prepared_at)->toIso8601String() : null,
-            'student_ids' => $current['student_ids'], 'subject' => $current['subject'], 'body' => $current['body'],
+            'student_ids' => $selected, 'subject' => $current['subject'], 'body' => $current['body'],
             'sender' => $current['sender'], 'sender_name' => $current['sender_name'], 'reply_to' => $current['reply_to'],
-            'messages' => $current['messages'], 'deliveries' => $states, 'preview_hash' => $previewHash,
+            'messages' => $messages, 'deliveries' => $states, 'preview_hash' => $previewHash,
             'postmark_deliveries' => $source['postmark_deliveries'],
             'ready' => $review === null && $draft && $deliveries->isEmpty() && $this->matches($work, $actor, $source, $current),
             'can_resume' => $deliveries->contains(fn (object $row): bool => $row->state === 'queued' && $this->date($row->updated_at)->lt(now()->subMinutes(2))),

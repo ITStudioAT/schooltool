@@ -137,10 +137,12 @@ test('network result mail uses the committed test receipt and keeps release and 
     expect($response->json('data.preview_hash'))->toBeString();
     $this->postJson($this->url.'/preview', resultMailPrepareInput($this, ['student_ids' => [$this->students[1]->id]]))
         ->assertConflict();
+    $this->assertDatabaseCount(TeachingWorkResultMail::DRAFTS, 0);
 
+    $draftId = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data.draft_id');
     $currentId = (string) Str::uuid();
     $delivery = [
-        'work_id' => $this->work->id, 'student_id' => $this->students[0]->id, 'draft_id' => (string) Str::uuid(),
+        'work_id' => $this->work->id, 'student_id' => $this->students[0]->id, 'draft_id' => $draftId,
         'transport' => 'postmark', 'updated_at' => '2026-11-22 11:00:00',
     ];
     DB::table(TeachingWorkResultMail::DELIVERIES)->insert([
@@ -154,7 +156,9 @@ test('network result mail uses the committed test receipt and keeps release and 
         ->assertJsonPath('data.rows.0.delivery.state', 'queued')
         ->assertJsonPath('data.rows.0.eligible', false)
         ->assertJsonPath('data.rows.0.previous_delivery.postmark_status', 'delivered')
-        ->assertJsonPath('data.rows.0.previous_delivery.postmark_event_at', '2026-11-22T10:15:00+01:00');
+        ->assertJsonPath('data.rows.0.previous_delivery.postmark_event_at', '2026-11-22T10:15:00+01:00')
+        ->assertJsonPath('data.student_ids', [])
+        ->assertJsonPath('data.messages', []);
     DB::table(TeachingWorkResultMail::DELIVERIES)->where('id', $currentId)->update([
         'state' => 'accepted', 'postmark_status' => 'bounced', 'postmark_event_at' => '2026-11-22 11:05:00',
         'accepted_at' => '2026-11-22 11:01:00',
@@ -163,8 +167,8 @@ test('network result mail uses the committed test receipt and keeps release and 
         ->assertJsonPath('data.rows.0.delivery.postmark_status', 'bounced')
         ->assertJsonPath('data.rows.0.delivery.postmark_event_at', '2026-11-22T11:05:00+01:00')
         ->assertJsonPath('data.rows.0.eligible', false)
-        ->assertJsonPath('data.student_ids', []);
-    $this->assertDatabaseCount(TeachingWorkResultMail::DRAFTS, 0);
+        ->assertJsonPath('data.student_ids', [])
+        ->assertJsonPath('data.messages', []);
     Queue::assertNothingPushed();
     Http::assertNothingSent();
 });
