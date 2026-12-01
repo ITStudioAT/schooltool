@@ -1,7 +1,7 @@
 <template>
     <v-dialog v-model="opened" scrollable max-width="900" :persistent="busy || Boolean(confirmation)">
         <v-card>
-            <v-card-title class="text-wrap">Schüler:innen informieren · {{ work.title }}</v-card-title>
+            <v-card-title class="text-wrap">{{ work.network_test ? 'Schüler:innen per E-Mail verständigen' : 'Schüler:innen informieren' }} · {{ work.title }}</v-card-title>
             <v-card-text>
                 <v-progress-linear v-if="busy || previewPending" indeterminate class="mb-3" />
                 <v-alert v-if="error" type="error" variant="tonal" class="mb-3" role="alert">{{ error }}</v-alert>
@@ -14,12 +14,19 @@
                     <p v-if="result.workflow_blocked" class="mb-3">{{ result.workflow_blocked }}</p>
                     <p class="mb-2">{{ selected.length }} Schüler:innen ausgewählt. Jede Person erhält eine eigene E-Mail.</p>
                     <v-table density="compact" aria-label="Empfänger der Ergebnisbenachrichtigung">
-                        <thead><tr><th>Auswahl</th><th>Nachname, Vorname</th><th>Status</th></tr></thead>
+                        <thead><tr><th>Auswahl</th><th>Nachname, Vorname</th><th>Status</th><th v-if="work.network_test">Datum und Uhrzeit</th></tr></thead>
                         <tbody><tr v-for="row in sortedPeople(result.rows)" :key="row.student_id">
                             <td><input v-model="selected" type="checkbox" :value="row.student_id" :disabled="busy || processing || uncertain || !row.eligible"
                                 :aria-label="`${row.last_name}, ${row.first_name} informieren`" @change="updatePreview" /></td>
                             <td>{{ row.last_name }}, {{ row.first_name }}<div class="text-caption">{{ row.email || 'E-Mail-Adresse fehlt' }}</div></td>
-                            <td>{{ deliveryLabel(row) }}</td>
+                            <td>
+                                {{ deliveryLabel(row) }}
+                                <div v-if="work.network_test && row.previous_delivery" class="text-caption">
+                                    Vorheriger Bewertungsstand · {{ deliveryStatusLabel(row.previous_delivery) }}
+                                    · {{ deliveryTime(row.previous_delivery) }}
+                                </div>
+                            </td>
+                            <td v-if="work.network_test">{{ deliveryTime(row.delivery) }}</td>
                         </tr></tbody>
                     </v-table>
                     <v-text-field v-model="subject" label="Betreff" maxlength="200" :disabled="busy || processing || uncertain || !hasEligible" class="mt-4" @update:model-value="updatePreview" />
@@ -48,6 +55,8 @@
                 <v-btn v-if="result?.can_resume" color="primary" variant="tonal" min-height="44" :disabled="busy" @click="resume">Versand fortsetzen</v-btn>
                 <v-btn v-if="uncertain" variant="tonal" min-height="44" :disabled="busy" @click="checkReceipt">Versandbeleg prüfen</v-btn>
                 <v-btn v-if="hasPostmarkEvidence" variant="text" min-height="44" prepend-icon="mdi-refresh" :disabled="busy || dirty" @click="checkPostmark">Versandstatus prüfen</v-btn>
+                <v-btn v-else-if="work.network_test && result" variant="text" min-height="44" prepend-icon="mdi-refresh"
+                    :disabled="busy || dirty" @click="request(loadDraft)">Stand aktualisieren</v-btn>
                 <v-btn variant="text" min-height="44" :disabled="busy" @click="opened = false">Schließen</v-btn>
             </v-card-actions>
         </v-card>
@@ -76,6 +85,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { draft, preview, confirm, reconcile, refreshPostmark, send as sendNotification } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkResultNotificationController'
+import { formatViennaDateTime } from '@/helpers/date'
 import { sortedPeople } from '@/helpers/personNames'
 
 const props = defineProps({ work: { type: Object, required: true }, date: { type: String, default: '' } })
@@ -98,8 +108,12 @@ let providerPolls = 0
 let manualPolls = 0
 
 const deliveries = computed(() => result.value?.deliveries || [])
-const scopeDeliveries = computed(() => result.value?.transport === 'postmark' ? result.value.postmark_deliveries ?? deliveries.value : deliveries.value)
-const processing = computed(() => deliveries.value.some(row => ['queued', 'sending'].includes(row.state)))
+const scopeDeliveries = computed(() => {
+    if (props.work.network_test) return (result.value?.rows || []).map(row => row.delivery).filter(Boolean)
+    return result.value?.transport === 'postmark' ? result.value.postmark_deliveries ?? deliveries.value : deliveries.value
+})
+const processing = computed(() => (props.work.network_test ? scopeDeliveries.value : deliveries.value)
+    .some(row => ['queued', 'sending'].includes(row.state)))
 const uncertain = computed(() => deliveries.value.some(row => row.state === 'uncertain'))
 const hasEligible = computed(() => result.value?.rows.some(row => row.eligible))
 const providerSent = row => ['sent', 'delivered'].includes(row.postmark_status)
@@ -118,9 +132,23 @@ const providerLabels = {
     sent: 'Von Postmark versandt', delivered: 'Vom Empfängerserver angenommen',
     deferred: 'Zustellung verzögert', bounced: 'Unzustellbar',
 }
+function deliveryStatusLabel(delivery) {
+    if (props.work.network_test && delivery?.postmark_status === 'queued') return 'Beim Versanddienst in Warteschlange'
+    return providerLabels[delivery?.postmark_status] || deliveryLabels.value[delivery?.state]
+}
+
 function deliveryLabel(row) {
-    const delivery = scopeDeliveries.value.find(delivery => String(delivery.student_id) === String(row.student_id))
-    return providerLabels[delivery?.postmark_status] || deliveryLabels.value[delivery?.state] || row.status
+    const delivery = props.work.network_test ? row.delivery
+        : scopeDeliveries.value.find(item => String(item.student_id) === String(row.student_id))
+    return deliveryStatusLabel(delivery) || (props.work.network_test && row.eligible ? 'Noch nicht versendet' : row.status)
+}
+
+function deliveryTime(delivery) {
+    if (!delivery) return '–'
+    const timestamp = delivery.postmark_status ? delivery.postmark_event_at
+        : delivery.state === 'accepted' ? delivery.accepted_at
+            : ['queued', 'sending', 'blocked', 'rejected'].includes(delivery.state) ? delivery.updated_at : null
+    return Number.isFinite(Date.parse(timestamp)) ? formatViennaDateTime(timestamp) : '–'
 }
 
 const statusText = computed(() => {

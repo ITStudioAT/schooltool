@@ -17,11 +17,26 @@ export const workManualCompletionFields = {
     evaluation: 'evaluation_completed', publication: 'publication_completed', notification: 'notification_completed',
 }
 
+export function networkWorkCompletedImports(work) {
+    const completed = new Map()
+    if (!work?.network_test) return completed
+    const exercise = `network-test:${work.network_test.id}:${work.id}:${work.teaching_course_id}`
+    for (const receipt of work.status?.assessment_json_imports ?? []) {
+        if (receipt.exercise_id !== exercise || !receipt.student_id) continue
+        const latest = [receipt, ...(receipt.history ?? []).slice().reverse()]
+            .find(version => version.record?.evaluation_state === 'complete')
+        if (latest) completed.set(String(receipt.student_id), latest)
+    }
+    return completed
+}
+
 export function currentResultMailDeliveries(work) {
     const assigned = new Set((work?.groups || []).flatMap(group => group.student_ids || []).map(String))
+    const networkImports = work?.network_test ? networkWorkCompletedImports(work) : null
     return (work?.result_mail_deliveries || []).filter(row => assigned.has(String(row.student_id))
         && ['schooltool_postmark', 'schooltool_mailpit'].includes(row.origin)
-        && row.record_checksum && row.record_checksum === personalWorkAssessment(work, row.student_id)?.record_checksum
+        && row.record_checksum && row.record_checksum === (networkImports
+            ? networkImports.get(String(row.student_id))?.record_checksum : personalWorkAssessment(work, row.student_id)?.record_checksum)
         && (row.origin === 'schooltool_postmark' || Number.isFinite(Date.parse(row.sent_at))))
 }
 
@@ -35,9 +50,10 @@ export function resultMailShouldPoll(work, now = Date.now()) {
         && now - Date.parse(row.accepted_at || row.updated_at) < 15 * 60 * 1000)
 }
 
-export function workResultNotificationLabel(work) {
+export function workResultNotificationLabel(work, { includeCourseNotice = true } = {}) {
     const studentIds = new Set((work?.groups || []).flatMap(group => group.student_ids || []).map(String))
-    const portalIds = new Set((work?.status?.grade_visibility?.student_notice?.student_ids || []).map(String).filter(id => studentIds.has(id)))
+    const portalIds = new Set((includeCourseNotice ? work?.status?.grade_visibility?.student_notice?.student_ids || [] : [])
+        .map(String).filter(id => studentIds.has(id)))
     const isForCurrentResult = (record, date) => {
         const id = String(record.student_id)
         if (!studentIds.has(id)) return false

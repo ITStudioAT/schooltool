@@ -46,11 +46,19 @@ class TeachingWorkResultNotification
 
     public function preview(TeachingCourseWork $work, User $actor, array $input = [], bool $direct = false): array
     {
-        abort_unless($work->automationEnabled(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
+        $networkTest = $direct ? $work->networkTest : null;
+        abort_unless($networkTest || $work->automationEnabled(), 422, 'Automatik ist für diese Arbeit ausgeschaltet.');
         abort_unless($work->gradesVisibleToStudents(), 409, 'Bitte zuerst die Bewertungen für den Schülerbereich freigeben.');
+        $networkTest?->assertWorkTestStarted();
         $source = $this->snapshot($work, $actor);
         $local = app()->isLocal();
         $emailCounts = $direct ? array_count_values(array_map(fn ($person): string => strtolower(trim((string) $person['email'])), $source['people'])) : [];
+        $networkResults = $networkTest ? app(NetworkTestAssessmentResults::class) : null;
+        if ($networkTest) {
+            $participants = app(NetworkTestService::class)->participants($networkTest, $work->teachingCourse);
+            $source['people'] = array_values(array_filter($source['people'],
+                fn (array $person): bool => $participants->has((int) $person['schooltool_person_id'])));
+        }
         if ($direct && filled($input['date'] ?? null)) {
             $groups = $this->entries->groupsForWork($work);
             $groups = array_filter($groups, fn ($group) => ($group['date'] ?? $work->date_for_all_groups?->format('Y-m-d')) === $input['date']);
@@ -64,12 +72,14 @@ class TeachingWorkResultNotification
         abort_if($previewOnly && ! Str::isUuid($previewId), 422);
         $addressForm = $direct ? 'sie' : ($input['address_form'] ?? 'sie');
         abort_unless(in_array($addressForm, ['du', 'sie'], true), 422, 'Bitte Du-Form oder Sie-Form auswählen.');
-        $history = $this->status($work, $actor->id);
+        $history = $networkTest ? null : $this->status($work, $actor->id);
         $rows = $bindings = [];
         foreach ($source['people'] as $person) {
             $id = (int) $person['schooltool_person_id'];
-            $receipt = collect($work->status['assessment_json_imports'] ?? [])->last(fn (array $item): bool => (int) $item['student_id'] === $id);
+            $receipt = $networkResults ? $networkResults->completedImportReceipt($networkTest, $work, $id)
+                : collect($work->status['assessment_json_imports'] ?? [])->last(fn (array $item): bool => (int) $item['student_id'] === $id);
             $record = $receipt['record'] ?? [];
+            $completedAt = $record['evaluation_completed_at'] ?? ($networkTest ? ($receipt['imported_at'] ?? null) : null);
             $pdf = collect($work->status['evaluation_pdfs'] ?? [])->first(fn (array $item): bool => (int) ($item['student_id'] ?? 0) === $id
                 && ($item['origin'] ?? null) === 'evaluation_import' && ($item['sha256'] ?? null) === ($record['pdf']['sha256'] ?? null));
             $simulated = collect($source['simulation']['evaluation']['rows'] ?? [])->firstWhere('student_id', $id);
@@ -83,11 +93,11 @@ class TeachingWorkResultNotification
             } elseif ($direct && (! preg_match('/\A[a-f0-9]{64}\z/', $receipt['record_checksum'] ?? '')
                 || ($record['record_checksum'] ?? null) !== $receipt['record_checksum']
                 || ! filled($receipt['participant_id'] ?? null) || ($record['participant_id'] ?? null) !== $receipt['participant_id']
-                || strtotime($record['evaluation_completed_at'] ?? '') === false)) {
+                || strtotime($completedAt ?? '') === false)) {
                 $reason = 'Abschluss der Bewertung ist nicht belegt';
             } elseif (! $local && str_starts_with($receipt['exercise_id'] ?? '', 'simulation:')) {
                 $reason = 'Testbewertung – kein echter Ergebnisversand';
-            } elseif ($source['simulation'] && (($source['simulation']['evaluation']['run_complete'] ?? null) === false || ! $simulated || $simulated['state'] !== 'complete'
+            } elseif (! $networkTest && $source['simulation'] && (($source['simulation']['evaluation']['run_complete'] ?? null) === false || ! $simulated || $simulated['state'] !== 'complete'
                 || ($simulated['pdf_sha256'] ?? null) !== $pdf['sha256']
                 || strtotime($simulated['evaluation_completed_at'] ?? '') !== strtotime($record['evaluation_completed_at'] ?? ''))) {
                 $reason = 'Aktuelle Testbewertung noch nicht übernommen';
@@ -99,14 +109,14 @@ class TeachingWorkResultNotification
             if (! $local && $receipt) {
                 $already = $already || collect($work->status['dispatch_notifications'] ?? [])->contains(fn (array $item): bool => ($item['purpose'] ?? 'results') === 'results'
                     && (int) $item['student_id'] === $id && ($item['origin'] ?? null) === 'dispatch_import'
-                    && strtotime($item['sent_at'] ?? '') >= strtotime($record['evaluation_completed_at'] ?? '')
+                    && strtotime($item['sent_at'] ?? '') >= strtotime($completedAt ?? '')
                     && collect($work->status['dispatch_logs'] ?? [])->contains('sha256', $item['log_sha256'] ?? null));
             }
             if (! $reason) {
                 $bindings[$id] = ['record_checksum' => $receipt['record_checksum'], 'pdf_sha256' => $pdf['sha256']];
             }
             if ($direct && ! $reason) {
-                $bindings[$id]['evaluation_completed_at'] = $record['evaluation_completed_at'] ?? null;
+                $bindings[$id]['evaluation_completed_at'] = $completedAt;
             }
             $rows[] = ['student_id' => $id, 'first_name' => $person['first_name'], 'last_name' => $person['last_name'],
                 'email' => $person['email'], 'greeting' => $this->greeting($person, $addressForm), 'eligible' => ! $reason && ! $already,
@@ -115,7 +125,7 @@ class TeachingWorkResultNotification
         usort($rows, fn (array $a, array $b): int => strnatcasecmp($a['last_name'].' '.$a['first_name'], $b['last_name'].' '.$b['first_name']));
         $eligible = array_column(array_values(array_filter($rows, fn (array $row): bool => $row['eligible'])), 'student_id');
         $workflowBlocked = null;
-        if ($source['simulation']) {
+        if (! $networkTest && $source['simulation']) {
             if (! $source['simulation']['complete']) {
                 $workflowBlocked = 'Zuerst die Testabgaben vollständig einsammeln.';
             } elseif (($source['simulation']['evaluation']['run_complete'] ?? false) !== true) {
@@ -125,7 +135,7 @@ class TeachingWorkResultNotification
                 && ! isset($bindings[$row['student_id']]))) {
                 $workflowBlocked = 'Zuerst alle abgeschlossenen Ergebnisse des aktuellen Bewertungslaufs übernehmen.';
             }
-        } elseif ($change = $source['collection']['last_changed_at'] ?? (($source['collection']['changes_detected'] ?? false) === true ? ($source['collection']['completed_at'] ?? null) : null)) {
+        } elseif (! $networkTest && ($change = $source['collection']['last_changed_at'] ?? (($source['collection']['changes_detected'] ?? false) === true ? ($source['collection']['completed_at'] ?? null) : null))) {
             $latestImport = collect($work->status['assessment_json_packages'] ?? [])->filter(fn (array $package): bool => preg_match('/\A[a-f0-9]{64}\z/', $package['package_checksum'] ?? '')
                 && collect($source['people'])->every(fn (array $person): bool => collect($work->status['assessment_json_imports'] ?? [])->contains(fn (array $receipt): bool => (int) $receipt['student_id'] === (int) $person['schooltool_person_id'] && $receipt['exercise_id'] === $package['exercise_id'])))
                 ->max('imported_at');

@@ -35,6 +35,55 @@ function render(currentWork = work, active = true, onSaved = (_work: typeof work
 
 afterEach(() => { clearWorkDropboxStates(); vi.unstubAllGlobals() })
 
+it('completes network assessment from a saved import and opens the separate read-only email preview only after release', async () => {
+    const network = { ...work, network_test: { id: 81, work_id: work.id, course_id: course.id, title: 'Fiktiver Netzwerktest',
+        status: 'ended', start_mode: 'manual', duration_minutes: 45, points: { build: 30, device: 3, additional: 2 } } }
+    const checksum = 'a'.repeat(64)
+    const imported = { student_id: 12, exercise_id: 'network-test:81:65:2', record_checksum: checksum,
+        record: { evaluation_state: 'complete' } }
+    const preview = { work_id: work.id, course_id: course.id, transport: 'postmark', rows: [], student_ids: [],
+        messages: [], deliveries: [], preview_hash: null }
+    const get = vi.fn().mockResolvedValue({ data: { data: preview } })
+    const post = vi.fn()
+    vi.stubGlobal('axios', { get, post })
+    const { wrapper, action, phase } = render({ ...network,
+        status: { assessment_json_imports: [{ ...imported, exercise_id: 'network-test:99:65:2' }] } })
+    try {
+        expect(phase('Bewerten').classes()).not.toContain('work-phase--complete')
+        expect(wrapper.find('[aria-label="Sichtbarkeit"]').exists()).toBe(false)
+
+        const visibility = (visible: boolean) => ({
+            ...network,
+            status: { grade_visibility: { visible, student_notice: { student_ids: [12] } }, assessment_json_imports: [imported] },
+        })
+        await wrapper.setProps({ work: visibility(false) })
+        expect(phase('Bewerten').classes()).toContain('work-phase--complete')
+        expect(phase('Bewerten').text()).toContain('1 Beurteilung übernommen')
+        const step = wrapper.get('section[aria-label="Sichtbarkeit"]')
+        expect(step.find('details').exists()).toBe(false)
+        expect(step.findAll('button').map(button => button.text()))
+            .toEqual(['Bewertungen und Praxisergebnisse freigeben', 'Schüler:innen per E-Mail verständigen'])
+        expect(action('Schüler:innen per E-Mail verständigen')?.attributes('disabled')).toBeDefined()
+        expect(step.text()).toContain('Zuerst die Bewertungen und Praxisergebnisse freigeben.')
+
+        await wrapper.setProps({ work: { ...visibility(true), result_mail_deliveries: [
+            { student_id: 12, record_checksum: checksum, origin: 'schooltool_postmark', state: 'accepted', postmark_status: 'delivered',
+                sent_at: '2026-11-20T14:00:00Z' },
+        ] } })
+        expect(phase('Bewerten').classes()).toContain('work-phase--complete')
+        expect(step.findAll('button').map(button => button.text()))
+            .toEqual(['Freigabe zurückziehen', 'Schüler:innen per E-Mail verständigen'])
+        expect(step.text()).not.toMatch(/Mitteilung im Kurs|Im Kurs verständigen|Mitteilung im Schülerbereich/)
+        expect(step.text()).toContain('von Postmark versandt')
+        expect(get.mock.calls.some(([url]) => url.includes('/result-notifications/'))).toBe(false)
+        await action('Schüler:innen per E-Mail verständigen')?.trigger('click')
+        await flushPromises()
+        expect(get).toHaveBeenCalledWith(expect.stringContaining('/result-notifications/draft'), { params: { date, review: 1 } })
+        expect(wrapper.findComponent({ name: 'WorkResultNotification' }).exists()).toBe(true)
+        expect(post).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+})
+
 it('uses persisted network preparation steps and separately waits for the actual start before unlocking review', async () => {
     const keys = ['target', 'folder', 'structure', 'documents', 'confirmation']
     const folder = (status: string, states: string[], message: string | null = null) => ({

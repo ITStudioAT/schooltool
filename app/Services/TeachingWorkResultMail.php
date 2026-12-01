@@ -307,7 +307,8 @@ class TeachingWorkResultMail
 
     private function assertVisible(TeachingCourseWork $work): void
     {
-        abort_unless($work->automationEnabled() && $work->gradesVisibleToStudents(), 409, 'Bitte zuerst die Bewertungen für den Schülerbereich freigeben.');
+        abort_unless($work->gradesVisibleToStudents() && ($work->automationEnabled() || $work->networkTest), 409,
+            'Bitte zuerst die Bewertungen für den Schülerbereich freigeben.');
     }
 
     private function source(TeachingCourseWork $work, User $actor, ?string $date, string $transport, ?string $ownDelivery = null): array
@@ -317,10 +318,17 @@ class TeachingWorkResultMail
         $existing = DB::table(self::DELIVERIES)->where('work_id', $work->id)->where('transport', $transport)
             ->whereIn('state', ['queued', 'sending', 'uncertain', 'accepted', 'blocked', 'rejected'])->get()->groupBy('student_id');
         $preview['postmark_deliveries'] = [];
+        $isNetworkTest = $work->networkTest !== null;
         foreach ($preview['rows'] as &$row) {
             $revision = $preview['bindings'][$row['student_id']]['record_checksum'] ?? null;
-            $delivery = ($existing[$row['student_id']] ?? collect())
-                ->first(fn (object $delivery): bool => $delivery->revision === $revision && $delivery->id !== $ownDelivery);
+            $recipientDeliveries = $existing[$row['student_id']] ?? collect();
+            $delivery = $recipientDeliveries->first(fn (object $delivery): bool => $delivery->revision === $revision && $delivery->id !== $ownDelivery);
+            if ($isNetworkTest) {
+                $previous = $recipientDeliveries->filter(fn (object $item): bool => $item->revision !== $revision && $item->id !== $ownDelivery)
+                    ->sortByDesc('updated_at')->first();
+                $row['delivery'] = $delivery ? $this->deliveryState($delivery) : null;
+                $row['previous_delivery'] = $previous ? $this->deliveryState($previous) : null;
+            }
             if ($delivery && $transport === 'postmark') {
                 $preview['postmark_deliveries'][] = $this->deliveryState($delivery);
             }
@@ -352,6 +360,8 @@ class TeachingWorkResultMail
             'state' => $this->stalled($delivery) ? 'uncertain' : $delivery->state,
             'accepted_at' => $delivery->accepted_at ? $this->date($delivery->accepted_at)->toIso8601String() : null,
             'postmark_status' => $delivery->postmark_status,
+            'postmark_event_at' => $delivery->postmark_event_at ? $this->date($delivery->postmark_event_at)->toIso8601String() : null,
+            'updated_at' => $this->date($delivery->updated_at)->toIso8601String(),
         ];
     }
 

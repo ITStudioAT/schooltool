@@ -18,7 +18,7 @@ const data = {
     sender: 'schule@example.test', sender_name: 'Schooltool', reply_to: 'lehrer@example.test', rows, student_ids: [1, 3],
     messages, draft_id: null, preview_hash: 'a'.repeat(64), deliveries: [],
 }
-const mountDialog = () => mount(WorkResultNotification, { props: { work, date: '2026-11-20', modelValue: true }, global: { stubs: {
+const mountDialog = (currentWork = work) => mount(WorkResultNotification, { props: { work: currentWork, date: '2026-11-20', modelValue: true }, global: { stubs: {
     'v-btn': { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
     'v-dialog': { props: { modelValue: Boolean, persistent: Boolean }, template: '<section v-if="modelValue" role="dialog" :data-persistent="persistent"><slot /></section>' },
     'v-text-field': { props: ['modelValue', 'label'], emits: ['update:modelValue'], template: '<input :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
@@ -29,6 +29,62 @@ const button = (wrapper: ReturnType<typeof mountDialog>, label: string) => wrapp
 const response = (data: object, evidence: object[] = []) => ({ data: { data, work: { result_mail_deliveries: evidence } } })
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('shows verified Vienna timestamps and keeps earlier network delivery evidence separate from the current status', async () => {
+    const studentRows = [
+        { ...rows[0], eligible: false, delivery: { state: 'accepted', postmark_status: 'delivered',
+            accepted_at: '2026-11-20T08:55:00Z', postmark_event_at: '2026-11-20T09:00:00Z' } },
+        { ...rows[1], eligible: false, delivery: { state: 'queued', updated_at: '2026-11-20T09:15:00Z' } },
+        { ...rows[2], eligible: false, delivery: { state: 'accepted', postmark_status: 'bounced', postmark_event_at: '2026-11-20T09:25:00Z' },
+            previous_delivery: { state: 'accepted', postmark_status: 'delivered', postmark_event_at: '2026-11-19T07:30:00Z' } },
+    ]
+    const get = vi.fn().mockResolvedValue(response({ ...data, rows: studentRows, student_ids: [], preview_hash: null, messages: [] }))
+    const post = vi.fn().mockResolvedValue(response({ ...data, student_ids: [], messages: [] }))
+    vi.stubGlobal('axios', { get, post })
+    const network = { ...work, network_test: { id: 8 } }
+    const wrapper = mountDialog(network)
+    const rowFor = (name: string) => wrapper.get('[aria-label="Empfänger der Ergebnisbenachrichtigung"]')
+        .findAll('tbody tr').find(row => row.text().includes(name))!
+    try {
+        await flushPromises()
+        expect(rowFor('Zeller').text()).toContain('Vom Empfängerserver angenommen')
+        expect(rowFor('Zeller').text()).toContain('20.11.2026 um 10:00 Uhr')
+        expect(rowFor('Zeller').get('input').attributes('disabled')).toBeDefined()
+        expect(rowFor('Alpha').text()).toContain('Für den Versand vorgemerkt')
+        expect(rowFor('Alpha').text()).toContain('20.11.2026 um 10:15 Uhr')
+        expect(rowFor('Berger').text()).toContain('Unzustellbar')
+        expect(rowFor('Berger').text()).toContain('20.11.2026 um 10:25 Uhr')
+        expect(rowFor('Berger').text()).toContain('Vorheriger Bewertungsstand')
+        expect(rowFor('Berger').text()).toContain('19.11.2026 um 08:30 Uhr')
+        expect(button(wrapper, 'Benachrichtigung versenden')).toBeUndefined()
+        expect(post).not.toHaveBeenCalled()
+        await button(wrapper, 'Versandstatus prüfen')?.trigger('click')
+        await flushPromises()
+        expect(post).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/result-notifications/delivery-status'),
+            { date: '2026-11-20' })
+        expect(get).toHaveBeenCalledTimes(2)
+    } finally { wrapper.unmount() }
+})
+
+it('shows the confirmed Mailpit time and offers a read-only refresh for network results', async () => {
+    const get = vi.fn().mockResolvedValue(response({ ...data, transport: 'mailpit', student_ids: [], messages: [], rows: [
+        { ...rows[0], eligible: false, delivery: { state: 'accepted', accepted_at: '2026-11-20T08:45:00Z' } },
+    ] }))
+    const post = vi.fn()
+    vi.stubGlobal('axios', { get, post })
+    const network = { ...work, network_test: { id: 8 } }
+    const wrapper = mountDialog(network)
+    try {
+        await flushPromises()
+        const table = wrapper.get('[aria-label="Empfänger der Ergebnisbenachrichtigung"]')
+        expect(table.text()).toContain('In Mailpit bestätigt')
+        expect(table.text()).toContain('20.11.2026 um 09:45 Uhr')
+        await button(wrapper, 'Stand aktualisieren')?.trigger('click')
+        await flushPromises()
+        expect(get).toHaveBeenCalledTimes(2)
+        expect(post).not.toHaveBeenCalled()
+    } finally { wrapper.unmount() }
+})
 
 it('opens read-only, renders the full message and lets the teacher select a different personalized example', async () => {
     const get = vi.fn().mockResolvedValue(response(data))

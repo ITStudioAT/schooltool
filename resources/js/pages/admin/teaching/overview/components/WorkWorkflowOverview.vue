@@ -100,14 +100,32 @@
                                     <WorkEvaluationPdf :work="work" />
                                 </div>
                             </div>
-                            <details class="work-phase__details work-phase__details--results">
-                                <summary>Sichtbarkeit der Bewertungen und Praxisergebnisse</summary>
-                                <WorkGradeVisibility class="mt-2" :work="work" :disabled="mutationDisabled" @saved="emit('saved', $event)" />
-                            </details>
                         </template>
                     </div>
                 </article>
+                <section v-if="networkVisibilityAvailable" class="work-phase" aria-label="Sichtbarkeit">
+                    <div class="work-phase__heading-row">
+                        <h4 class="work-phase__heading work-phase__header">
+                            <span class="work-phase__icon"><v-icon icon="mdi-eye-outline" size="19" aria-hidden="true" /></span>
+                            <span class="work-phase__title">Sichtbarkeit</span>
+                        </h4>
+                    </div>
+                    <div class="work-phase__body">
+                        <WorkGradeVisibility mode="visibility" :work="work" :disabled="!active || mutationDisabled"
+                            @saved="emit('saved', $event)" />
+                        <div class="work-assessment-notice" role="group" aria-label="Ergebnis-E-Mail">
+                            <p v-if="networkGradesVisible" aria-live="polite">{{ resultNotificationLabel }}</p>
+                            <p v-else id="network-result-mail-availability">Zuerst die Bewertungen und Praxisergebnisse freigeben.</p>
+                            <v-btn variant="tonal" min-height="44" prepend-icon="mdi-email-outline" aria-haspopup="dialog"
+                                :aria-describedby="networkGradesVisible ? undefined : 'network-result-mail-availability'"
+                                :disabled="!active || mutationDisabled || !networkGradesVisible"
+                                @click.stop="networkResultMailOpen = true">Schüler:innen per E-Mail verständigen</v-btn>
+                        </div>
+                    </div>
+                </section>
             </div>
+            <WorkResultNotification v-if="networkResultMailOpen && networkVisibilityAvailable && networkGradesVisible"
+                v-model="networkResultMailOpen" :work="work" :date="date" @saved="emit('saved', $event)" />
             <NetworkTestSubmissions v-model="networkReview" mode="roster" />
             <NetworkTestSubmissions v-model="networkPracticalReview" mode="practical" />
         </template>
@@ -357,8 +375,8 @@ import { assessmentActivityLabel, workAssessmentActivity } from '@/helpers/workA
 import { workAutomationEnabled } from '@/helpers/workAutomation'
 import { workProvisionEvidence, workStudentDistribution } from '@/helpers/workDispatch'
 import { workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
-import { confirmedExerciseFolder, workFolderNeedsRetry } from '@/helpers/workOverview'
-import { currentResultMailDeliveries, workResultNotificationLabel, workWorkflowProgress } from '@/helpers/workProgress'
+import { confirmedExerciseFolder, workFolderNeedsRetry, workGradesVisible } from '@/helpers/workOverview'
+import { currentResultMailDeliveries, networkWorkCompletedImports, workResultNotificationLabel, workWorkflowProgress } from '@/helpers/workProgress'
 import { personalWorkAssessment } from '@/helpers/workSubmission'
 import NetworkTestSubmissions from '@/pages/admin/teachingTools/NetworkTestSubmissions.vue'
 import NetworkTestTextPrompt from '@/pages/admin/teachingTools/NetworkTestTextPrompt.vue'
@@ -384,6 +402,7 @@ import WorkImportActions from './WorkImportActions.vue'
 import WorkNetworkTest from './WorkNetworkTest.vue'
 import WorkProvisionMethod from './WorkProvisionMethod.vue'
 import WorkQueueProgress from './WorkQueueProgress.vue'
+import WorkResultNotification from './WorkResultNotification.vue'
 import WorkSubmissionMethod from './WorkSubmissionMethod.vue'
 import WorkSubmissionCollection from './WorkSubmissionCollection.vue'
 import WorkPortalSubmissionCopy from './WorkPortalSubmissionCopy.vue'
@@ -402,6 +421,7 @@ const mutationDisabled = computed(() => props.disabled || Boolean(activity.value
 const networkReview = ref(null)
 const networkReopeningFeedback = ref('')
 const networkPracticalReview = ref(null)
+const networkResultMailOpen = ref(false)
 const assignmentMail = ref(null)
 const confirmedRun = ref(null)
 const checkingOverall = ref(false)
@@ -543,7 +563,9 @@ const workflowProgress = computed(() => workWorkflowProgress(props.work, props.d
     props.assessment?.emailDispatch || checked.value?.data?.exercise?.email_dispatch || {}, props.course?.students_info || [],
     props.assessment || checked.value?.data?.exercise))
 const hasAssessedResults = computed(() => workflowProgress.value.assessed > 0)
-const resultNotificationLabel = computed(() => workResultNotificationLabel(workflowProgress.value.scoped))
+const resultNotificationLabel = computed(() => workResultNotificationLabel(workflowProgress.value.scoped, {
+    includeCourseNotice: !props.work.network_test,
+}))
 const hasPostmarkEvidence = computed(() => currentResultMailDeliveries(workflowProgress.value.scoped).some(row => row.origin === 'schooltool_postmark'))
 const checkingPostmark = ref(false)
 const postmarkCheckError = ref('')
@@ -738,15 +760,16 @@ const networkTestPoints = computed(() => pointFormatter.format(
 const networkStatus = computed(() => props.work.network_test?.status)
 const networkPreparationBlocked = computed(() => preparationBlocked(props.work.network_test))
 const networkReviewLocked = computed(() => reviewLocked(props.work.network_test))
-const networkImportedCount = computed(() => {
-    const exercise = `network-test:${props.work.network_test?.id}:${props.work.id}:${props.work.teaching_course_id}`
-    return (props.work.status?.assessment_json_imports ?? []).filter(receipt => receipt.exercise_id === exercise
-        && [receipt, ...(receipt.history ?? [])].some(version => version.record?.evaluation_state === 'complete')).length
-})
+const networkImportedCount = computed(() => networkWorkCompletedImports(props.work).size)
+const networkVisibilityAvailable = computed(() => networkImportedCount.value > 0 && !networkReviewLocked.value)
+const networkGradesVisible = computed(() => workGradesVisible(props.work))
+watch([() => props.work.id, () => props.work.network_test?.id, () => props.date, () => props.active,
+    networkVisibilityAvailable, networkGradesVisible], () => { networkResultMailOpen.value = false })
 const networkPhases = computed(() => {
     const test = props.work.network_test
     const ended = networkStatus.value === 'ended'
     const markedComplete = props.work.status?.completion_override === true
+    const assessmentComplete = networkImportedCount.value > 0 || markedComplete
     const duration = test.duration_minutes
     const provisionDetails = [
         'Schülerbereich',
@@ -767,7 +790,8 @@ const networkPhases = computed(() => {
         { key: 'submission', status: networkReviewLocked.value ? reviewLock : ended ? 'Portalabgabe geschlossen' : 'Online-Abgabe in Schooltool',
             closed: ended && !networkReviewLocked.value, locked: networkReviewLocked.value },
         { key: 'assessment', status: networkReviewLocked.value ? reviewLock : markedComplete ? 'Manuell erledigt' : null,
-            complete: markedComplete && !networkReviewLocked.value, next: ended && !markedComplete && !networkReviewLocked.value, locked: networkReviewLocked.value },
+            complete: assessmentComplete && !networkReviewLocked.value, next: ended && !assessmentComplete && !networkReviewLocked.value,
+            locked: networkReviewLocked.value },
     ]
 })
 

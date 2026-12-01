@@ -156,19 +156,29 @@ class NetworkTestAssessmentResults
     /** @return array{practice_minor: ?int, question_minor: ?int, total_minor: int}|null */
     public function importedScores(NetworkTest $test, TeachingCourseWork $work, int $studentId): ?array
     {
+        $receipt = $this->completedImportReceipt($test, $work, $studentId);
+        if ($receipt === null) {
+            return null;
+        }
+
+        $record = $receipt['record'];
+        $criteria = array_column($record['criteria'], 'earned_minor', 'criterion');
+        $questions = array_intersect_key($criteria, array_flip([self::Criteria['device'], self::Criteria['additional']]));
+
+        return ['practice_minor' => $criteria[self::Criteria['build']] ?? null,
+            'question_minor' => $questions === [] ? null : array_sum($questions), 'total_minor' => $record['total_minor']];
+    }
+
+    public function completedImportReceipt(NetworkTest $test, TeachingCourseWork $work, int $studentId): ?array
+    {
+        $exerciseId = $this->exerciseId($test, $work);
         foreach (array_reverse($work->status['assessment_json_imports'] ?? []) as $receipt) {
-            if ($receipt['exercise_id'] !== $this->exerciseId($test, $work) || (int) $receipt['student_id'] !== $studentId) {
+            if ($receipt['exercise_id'] !== $exerciseId || (int) $receipt['student_id'] !== $studentId) {
                 continue;
             }
             foreach ([$receipt, ...array_reverse($receipt['history'] ?? [])] as $version) {
-                $record = $version['record'];
-                if ($record['evaluation_state'] === 'complete') {
-                    $criteria = array_column($record['criteria'], 'earned_minor', 'criterion');
-                    $questions = array_intersect_key($criteria,
-                        array_flip([self::Criteria['device'], self::Criteria['additional']]));
-
-                    return ['practice_minor' => $criteria[self::Criteria['build']] ?? null,
-                        'question_minor' => $questions === [] ? null : array_sum($questions), 'total_minor' => $record['total_minor']];
+                if ($version['record']['evaluation_state'] === 'complete') {
+                    return $version;
                 }
             }
         }

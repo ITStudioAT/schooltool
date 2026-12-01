@@ -42,7 +42,10 @@ class TeachingWorkResultPostmark
             return;
         }
         $ids = $this->studentIds($work, $date);
-        $revisions = collect($work->status['assessment_json_imports'] ?? [])->keyBy('student_id');
+        $revisions = $work->networkTest
+            ? collect($ids)->mapWithKeys(fn (int $id): array => [$id => app(NetworkTestAssessmentResults::class)
+                ->completedImportReceipt($work->networkTest, $work, $id)])
+            : collect($work->status['assessment_json_imports'] ?? [])->keyBy('student_id');
         $query = $this->accepted()->where('work_id', $work->id)->whereIn('student_id', $ids)
             ->whereIn('revision', $revisions->only($ids)->pluck('record_checksum')->filter()->all())
             ->orderBy('postmark_checked_at')->limit(100);
@@ -66,7 +69,9 @@ class TeachingWorkResultPostmark
         }
         try {
             $work = TeachingCourseWork::query()->find($row->work_id);
-            $current = collect($work?->status['assessment_json_imports'] ?? [])->last(fn ($receipt) => (int) $receipt['student_id'] === (int) $row->student_id);
+            $current = $work?->networkTest
+                ? app(NetworkTestAssessmentResults::class)->completedImportReceipt($work->networkTest, $work, (int) $row->student_id)
+                : collect($work?->status['assessment_json_imports'] ?? [])->last(fn ($receipt) => (int) $receipt['student_id'] === (int) $row->student_id);
             if (! $work?->teachingCourse || ($current['record_checksum'] ?? null) !== $row->revision
                 || ! in_array((int) $row->student_id, $this->studentIds($work, null), true)) {
                 $query->where('postmark_checked_at', $claim)->update(['postmark_next_check_at' => $claim->copy()->addHours(6)]);

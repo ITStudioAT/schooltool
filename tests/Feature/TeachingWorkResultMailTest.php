@@ -2,6 +2,7 @@
 
 use App\Jobs\RefreshTeachingWorkResultPostmark;
 use App\Jobs\SendTeachingWorkResultMail;
+use App\Models\NetworkTest;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
@@ -100,6 +101,73 @@ function resultMailConfirmation(array $preview, ?string $date): array
     return ['date' => $date, 'student_ids' => $preview['student_ids'], 'subject' => $preview['subject'], 'body' => $preview['body'],
         'previous_id' => $preview['draft_id'], 'preview_hash' => $preview['preview_hash']];
 }
+
+test('network result mail uses the committed test receipt and keeps release and preview separate', function (): void {
+    $test = NetworkTest::query()->create([
+        'teaching_course_id' => $this->work->teaching_course_id, 'teaching_course_work_id' => $this->work->id,
+        'owner_id' => $this->teacher->id, 'title' => 'Fiktiver Netzwerktest', 'room_plan' => 1,
+        'question_pools' => [], 'question_counts' => [], 'points' => ['build' => 30, 'device' => 3, 'additional' => 2],
+        'start_mode' => 'manual', 'duration_minutes' => 45, 'starts_at' => now()->subHours(2)->timestamp,
+        'ends_at' => now()->subHour()->timestamp, 'work_student_ids' => $this->students->take(2)->pluck('id')->all(),
+    ]);
+    $exercise = "network-test:{$test->id}:{$this->work->id}:{$this->work->teaching_course_id}";
+    $status = $this->work->status;
+    $status['automation_enabled'] = false;
+    $status['grade_visibility']['visible'] = false;
+    foreach ($status['assessment_json_imports'] as $index => &$receipt) {
+        $receipt['exercise_id'] = $index === 0 ? $exercise : 'network-test:999:999:999';
+        $receipt['imported_at'] = '2026-11-22T09:30:00Z';
+        unset($receipt['record']['evaluation_completed_at']);
+        if ($index === 1) {
+            $receipt['record']['evaluation_state'] = 'complete';
+        }
+    }
+    unset($receipt);
+    $this->work->update(['status' => $status]);
+
+    $this->getJson($this->url.'/draft?review=1')->assertConflict();
+    $status['grade_visibility']['visible'] = true;
+    $this->work->update(['status' => $status]);
+    $response = $this->getJson($this->url.'/draft?date='.$this->date.'&review=1')->assertOk()
+        ->assertJsonPath('data.student_ids', [$this->students[0]->id])
+        ->assertJsonPath('data.messages.0.email', 'alpha@example.test')
+        ->assertJsonPath('data.rows.1.eligible', false)
+        ->assertJsonCount(2, 'data.rows')
+        ->assertJsonCount(1, 'data.messages');
+    expect($response->json('data.preview_hash'))->toBeString();
+    $this->postJson($this->url.'/preview', resultMailPrepareInput($this, ['student_ids' => [$this->students[1]->id]]))
+        ->assertConflict();
+
+    $currentId = (string) Str::uuid();
+    $delivery = [
+        'work_id' => $this->work->id, 'student_id' => $this->students[0]->id, 'draft_id' => (string) Str::uuid(),
+        'transport' => 'postmark', 'updated_at' => '2026-11-22 11:00:00',
+    ];
+    DB::table(TeachingWorkResultMail::DELIVERIES)->insert([
+        [...$delivery, 'id' => $currentId, 'revision' => $status['assessment_json_imports'][0]['record_checksum'], 'state' => 'queued',
+            'postmark_status' => null, 'postmark_event_at' => null, 'accepted_at' => null],
+        [...$delivery, 'id' => (string) Str::uuid(), 'revision' => str_repeat('c', 64), 'state' => 'accepted',
+            'postmark_status' => 'delivered', 'postmark_event_at' => '2026-11-22 10:15:00', 'accepted_at' => '2026-11-22 10:10:00'],
+    ]);
+    $draftUrl = $this->url.'/draft?date='.$this->date.'&review=1';
+    $this->getJson($draftUrl)->assertOk()
+        ->assertJsonPath('data.rows.0.delivery.state', 'queued')
+        ->assertJsonPath('data.rows.0.eligible', false)
+        ->assertJsonPath('data.rows.0.previous_delivery.postmark_status', 'delivered')
+        ->assertJsonPath('data.rows.0.previous_delivery.postmark_event_at', '2026-11-22T10:15:00+01:00');
+    DB::table(TeachingWorkResultMail::DELIVERIES)->where('id', $currentId)->update([
+        'state' => 'accepted', 'postmark_status' => 'bounced', 'postmark_event_at' => '2026-11-22 11:05:00',
+        'accepted_at' => '2026-11-22 11:01:00',
+    ]);
+    $this->getJson($draftUrl)->assertOk()
+        ->assertJsonPath('data.rows.0.delivery.postmark_status', 'bounced')
+        ->assertJsonPath('data.rows.0.delivery.postmark_event_at', '2026-11-22T11:05:00+01:00')
+        ->assertJsonPath('data.rows.0.eligible', false)
+        ->assertJsonPath('data.student_ids', []);
+    $this->assertDatabaseCount(TeachingWorkResultMail::DRAFTS, 0);
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
+});
 
 test('Postmark status polling binds each receipt and preserves the send reservation through delays and bounces', function (): void {
     $providerIds = $this->students->mapWithKeys(fn (User $student) => [$student->email => (string) Str::uuid()]);
