@@ -75,6 +75,7 @@ describe('ModuleStatusesCard', () => {
         ['elections', 'Helpers – Klassensprecherwahl', 'für Superadmin sichtbar'],
         ['matura', 'Helpers – Matura (00-Manager)', 'für Superadmin sichtbar'],
         ['homepage', 'Homepage – neues Design', 'für Superadmin sichtbar'],
+        ['inselpost', 'Spiel – Inselpost', 'auf der Startseite anzeigen'],
         ['tutoring_dashboard', 'Nachhilfe-Tool', 'im Dashboardmenü sichtbar'],
     ])('saves the %s switch independently of other features', async (key, label, audience) => {
         const store = renderPanel({ version_four_features: { elections: true, matura: true, homepage: true, [key]: false } })

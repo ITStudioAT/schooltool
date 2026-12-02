@@ -114,9 +114,12 @@ class HomepageController extends Controller
             ->whereHas('licences')
             ->get(['id', 'long_name', 'short_name', 'logo']);
 
+        $features = $moduleStatuses->versionFourFeatures();
+
         return response()->json([
             'schools' => SchoolResource::collection($schools),
-            'homepage_design_enabled' => $moduleStatuses->versionFourFeatures()['homepage'],
+            'homepage_design_enabled' => $features['homepage'],
+            'inselpost_enabled' => $features['inselpost'],
         ]);
     }
 

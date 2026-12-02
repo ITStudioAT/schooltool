@@ -41,14 +41,39 @@ test('saves a superadmin feature without changing other features or releasing ve
 
     expect($tool->fresh()->version_four_features)->toMatchArray([$feature => false, 'elections' => false]);
     $this->assertDatabaseHas('school_tools', ['id' => $tool->id, 'register_visible_admin' => true, 'version_four_visible' => false]);
-})->with(['elections', 'matura', 'homepage']);
+})->with(['elections', 'matura', 'homepage', 'inselpost']);
+
+test('the Inselpost switch controls the public tile and game route without changing the homepage design', function () {
+    [$superAdmin, $tool] = versionFourFeatureFixture(features: ['homepage' => false]);
+    $gameUrl = route('inselpost');
+    $homepageConfigUrl = '/api/homepage/login_schools';
+    $saveUrl = '/api/admin/school_tools/save_module_statuses';
+
+    $this->getJson($homepageConfigUrl)->assertOk()->assertJsonPath('inselpost_enabled', true);
+    $this->get($gameUrl)->assertOk();
+
+    foreach ([false, true] as $enabled) {
+        $this->actingAs($superAdmin)->postJson($saveUrl, ['data' => [
+            'id' => $tool->id,
+            'version_four_features' => ['inselpost' => $enabled],
+        ]])->assertOk()
+            ->assertJsonPath('version_four_features.inselpost', $enabled)
+            ->assertJsonPath('version_four_features.homepage', false);
+
+        auth('web')->logout();
+        $this->getJson($homepageConfigUrl)->assertOk()
+            ->assertJsonPath('inselpost_enabled', $enabled)
+            ->assertJsonPath('homepage_design_enabled', false);
+        $this->get($gameUrl)->assertStatus($enabled ? 200 : 404);
+    }
+});
 
 test('returns 403 when an ordinary admin tries to change superadmin visibility', function () {
     [$user, $tool] = versionFourFeatureFixture('admin');
 
     $this->actingAs($user)->postJson('/api/admin/school_tools/save_module_statuses', ['data' => [
         'id' => $tool->id,
-        'version_four_features' => ['homepage' => true],
+        'version_four_features' => ['homepage' => true, 'inselpost' => false],
     ]])->assertForbidden();
 
     expect($tool->fresh()->version_four_features)->toBe([]);
@@ -122,6 +147,7 @@ test('validates feature names and boolean values', function (array $features, st
 })->with([
     [['unrecognised' => true], 'data.version_four_features'],
     [['homepage' => 'enabled'], 'data.version_four_features.homepage'],
+    [['inselpost' => 'enabled'], 'data.version_four_features.inselpost'],
     [[], 'data.version_four_features'],
 ]);
 

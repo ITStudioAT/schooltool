@@ -107,6 +107,7 @@
                         >Weiter</v-btn>
                     </div>
                 </section>
+                <InselpostTeaser v-if="inselpostEnabled" />
             </div>
         </section>
 
@@ -193,6 +194,7 @@
                         >Weiter</v-btn>
                     </div>
                 </div>
+                <InselpostTeaser v-if="inselpostEnabled" />
             </div>
         </section>
 
@@ -441,6 +443,7 @@ import { mapWritableState } from 'pinia'
 import { homepageStartupRequestTimeout, useHomepageStore } from '@/stores/homepage/HomepageStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import SchoolEntryHeader from './SchoolEntryHeader.vue'
+import InselpostTeaser from './InselpostTeaser.vue'
 
 const schoolLogosForLightBackgrounds = {
     BGZ: {
@@ -539,7 +542,7 @@ export default {
         return { ...useValidationRulesSetup(), discoveryClock, previewDiscoveryMotion }
     },
 
-    components: { SchoolEntryHeader },
+    components: { SchoolEntryHeader, InselpostTeaser },
 
     async beforeMount() {
         this.homepageStore = useHomepageStore()
@@ -555,6 +558,7 @@ export default {
             homepageStore: null,
             step: null,
             homepageDesignEnabled: false,
+            inselpostEnabled: false,
             isInitializing: false,
             schoolListLoadFailed: false,
             isSelectingSchool: false,
@@ -737,6 +741,7 @@ export default {
                 this.schoolListLoadFailed = !result
                 this.login_schools = result?.schools || []
                 this.homepageDesignEnabled = result?.homepage_design_enabled === true
+                this.inselpostEnabled = result?.inselpost_enabled === true
                 this.step = 'selectSchool'
 
                 const match = school && this.login_schools.find((entry) => entry.short_name === school)
