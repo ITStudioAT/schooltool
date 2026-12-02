@@ -1,6 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import MyCourse from '@/pages/homepage/student/overview/myCourse/MyCourse.vue'
 
+describe('Student MyCourse date materials', () => {
+    const groups = (MyCourse as any).methods.dateMaterialAttachmentGroups
+
+    it('keeps link order within material types and retains unclassified attachments without a label', () => {
+        const explanation = { id: 1, explanation_key: 'binary-to-decimal', preview_url: '/learning-materials/course/1' }
+        const pdf = { id: 2, mime_type: 'application/pdf', preview_url: '/attachments/2/preview' }
+        const otherLink = { id: 3, preview_url: 'https://example.test/worksheet' }
+        const download = { id: 4, preview_url: '/attachments/4/preview', download_url: '/attachments/4/download' }
+        const anotherExplanation = { id: 5, explanation_key: 'decimal-to-binary', preview_url: '/learning-materials/course/5' }
+        const missingFile = { id: 6, mime_type: 'application/pdf' }
+
+        expect(groups([explanation, pdf, otherLink, download, anotherExplanation, missingFile])).toEqual([
+            { id: 'materials', label: 'Lernmaterialien', attachments: [pdf, download] },
+            { id: 'interactive', label: 'Interaktive Erklärungen', attachments: [explanation, anotherExplanation] },
+            { id: 'other', attachments: [otherLink, missingFile] },
+        ])
+    })
+
+    it('omits empty groups for dates with just one kind of attachment or none', () => {
+        expect(groups([{ explanation_key: 'decimal-to-binary', preview_url: '/learning-materials/course/1' }])
+            .map(group => group.label)).toEqual(['Interaktive Erklärungen'])
+        expect(groups([])).toEqual([])
+    })
+})
+
 describe('Student MyCourse date status display', () => {
     it.each([
         ['present', 'Anwesend', 'success'],

@@ -2,6 +2,11 @@
 
 ## 3.54.12
 
+### System
+
+- Testspiel entfernt
+- Rolle tutoring-admin wieder eingeführt
+
 ### Arbeiten
 
 - Workflow adaptiert

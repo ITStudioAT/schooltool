@@ -462,11 +462,21 @@
                                                                     <span>{{ mat.title }}</span>
                                                                     <v-chip v-if="mat.type" size="x-small" variant="tonal" color="primary" class="ml-1">{{ mat.type }}</v-chip>
                                                                 </div>
-                                                                <div v-if="mat.attachments && mat.attachments.length" class="date-adopted-attachments">
-                                                                    <a v-for="att in mat.attachments" :key="att.id" :href="att.preview_url" target="_blank" class="date-adopted-attachment" :title="att.name">
-                                                                        <v-icon size="14">{{ att.explanation_key ? 'mdi-presentation-play' : 'mdi-paperclip' }}</v-icon>
-                                                                        <span class="text-caption">{{ att.name }}</span>
-                                                                    </a>
+                                                                <div v-if="mat.attachments?.length" class="date-adopted-attachment-groups">
+                                                                    <div v-for="group in dateMaterialAttachmentGroups(mat.attachments)" :key="group.id"
+                                                                        :class="{ 'date-adopted-attachment-group--interactive': group.id === 'interactive' }"
+                                                                        :role="group.label ? 'group' : undefined" :aria-label="group.label">
+                                                                        <div v-if="group.label" class="date-adopted-attachment-label" aria-hidden="true">
+                                                                            {{ group.label }}
+                                                                        </div>
+                                                                        <div class="date-adopted-attachments">
+                                                                            <a v-for="att in group.attachments" :key="att.id" :href="att.preview_url"
+                                                                                target="_blank" class="date-adopted-attachment" :title="att.name">
+                                                                                <v-icon size="14">{{ att.explanation_key ? 'mdi-presentation-play' : 'mdi-paperclip' }}</v-icon>
+                                                                                <span class="text-caption">{{ att.name }}</span>
+                                                                            </a>
+                                                                        </div>
+                                                                    </div>
                                                                 </div>
                                                             </div>
                                                         </div>
@@ -1512,6 +1522,29 @@ export default {
             return rawType
         },
 
+        dateMaterialAttachmentGroups(attachments) {
+            const materials = []
+            const interactive = []
+            const other = []
+
+            for (const attachment of attachments) {
+                const hasPreview = typeof attachment.preview_url === 'string' && attachment.preview_url.trim() !== ''
+                if (hasPreview && attachment.explanation_key) {
+                    interactive.push(attachment)
+                } else if (hasPreview && (attachment.download_url || attachment.mime_type)) {
+                    materials.push(attachment)
+                } else {
+                    other.push(attachment)
+                }
+            }
+
+            return [
+                { id: 'materials', label: 'Lernmaterialien', attachments: materials },
+                { id: 'interactive', label: 'Interaktive Erklärungen', attachments: interactive },
+                { id: 'other', attachments: other },
+            ].filter(group => group.attachments.length)
+        },
+
         getDateStatusClass(status) {
             if (!status || !Array.isArray(status)) return ''
             const statusStr = status.join(' ').toLowerCase()
@@ -2196,13 +2229,25 @@ export default {
     line-height: 1.4;
 }
 
+.date-adopted-attachment-groups {
+    display: grid;
+    gap: 8px;
+    margin-top: 7px;
+    padding-inline-start: 22px;
+}
+
+.date-adopted-attachment-label {
+    color: #314d5d;
+    font-size: 0.8rem;
+    font-weight: 700;
+    margin-bottom: 4px;
+}
+
 .date-adopted-attachments {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 6px;
-    margin-top: 7px;
-    padding-left: 22px;
 }
 
 .date-adopted-attachment {
@@ -2229,6 +2274,17 @@ export default {
 .date-adopted-attachment:hover {
     background: #e8eefb;
     border-color: #b5c5e8;
+}
+
+.date-adopted-attachment-group--interactive .date-adopted-attachment {
+    background: #edf6f5;
+    border-color: #c9e2dd;
+    color: #215d58;
+}
+
+.date-adopted-attachment-group--interactive .date-adopted-attachment:hover {
+    background: #e0f0ee;
+    border-color: #a4cdc5;
 }
 
 .student-workspace .date-adopted-attachment:focus-visible {
