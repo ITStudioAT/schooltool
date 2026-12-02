@@ -157,7 +157,7 @@
                     <v-card-text class="pa-0" v-if="!isDayOverviewMode">
                         <v-list density="compact" class="students-grid">
                             <v-list-item
-                                v-for="student in sortedSelectedStudents"
+                                v-for="student in visibleCourseStudents"
                                 :key="student.id"
                                 :link="false">
                                 <div class="student-row ga-2 w-100" :class="[{ 'student-row--canceled': isStudentCanceled(student) }, showPerformances && !show_bulk_entry ? 'student-row--performances' : 'd-flex flex-wrap align-center']">
@@ -171,7 +171,7 @@
                                     <div class="student-identity d-flex align-center ga-2">
                                         <div class="student-presence student-presence--left">
                                             <v-btn
-                                                v-if="attendanceVisible && canEditAttendance && selectedCourseDateForCourse"
+                                                v-if="attendanceVisible && canEditAttendance && selectedCourseDateForCourse && !hasInactiveAccount(student)"
                                                 :key="`presence-${student.id}-${isStudentPresentForSelectedDate(student.id) ? '1' : '0'}`"
                                                 size="x-small"
                                                 :color="studentAttendanceStateForSelectedDate(student.id) === null ? undefined : studentAttendanceStateForSelectedDate(student.id) ? 'success' : 'error'"
@@ -191,7 +191,7 @@
                                                     {{ student.last_name }}, {{ student.first_name }}
                                                 </span>
                                                 <v-btn
-                                                    v-if="canImpersonateStudents"
+                                                    v-if="canImpersonateStudents && !hasInactiveAccount(student)"
                                                     size="x-small"
                                                     variant="tonal"
                                                     color="primary"
@@ -201,7 +201,7 @@
                                                     :loading="impersonatingStudentId !== null && impersonatingStudentId === student.user_id"
                                                     :disabled="!student.user_id || impersonatingStudentId !== null || hasUnsavedAttendanceChanges || show_bulk_entry"
                                                     @click.stop="impersonateStudent(student)">Account öffnen</v-btn>
-                                                <CourseStudentIndicators v-if="studentForSelectedSemester(student).stars.length" :student="studentForSelectedSemester(student)" :course-id="selected_course.id" stars-only
+                                                <CourseStudentIndicators v-if="!hasInactiveAccount(student) && studentForSelectedSemester(student).stars.length" :student="studentForSelectedSemester(student)" :course-id="selected_course.id" stars-only
                                                     @select="$refs.studentNotes.open(student, $event)" />
                                                 <v-icon
                                                     v-if="studentSexIcon(student)"
@@ -213,7 +213,10 @@
                                                 <v-chip v-if="student.schoolclass || student.class" size="x-small" variant="tonal" color="primary">
                                                     {{ student.schoolclass || student.class }}
                                                 </v-chip>
-                                                <CourseStudentIndicators :student="studentForSelectedSemester(student)" :course-id="selected_course.id"
+                                                <v-chip v-if="hasInactiveAccount(student)" size="x-small" variant="outlined" color="warning">
+                                                    Konto inaktiv
+                                                </v-chip>
+                                                <CourseStudentIndicators :student="studentForSelectedSemester(student)" v-else :course-id="selected_course.id"
                                                     :active-semester="activeSemester" :semester-two-start-date="countSem2StartDate"
                                                     :schoolyear="config.selected_schoolyear"
                                                     @select="$refs.studentNotes.open(student, $event)" />
@@ -273,13 +276,6 @@
                             <v-list-item v-if="!visibleStudentsCount">
                                 <v-list-item-title class="text-caption text-medium-emphasis">Keine Schüler:innen in dieser Ansicht.</v-list-item-title>
                             </v-list-item>
-                            <template v-if="!show_bulk_entry && sortedInactiveStudents.length">
-                                <v-divider v-if="activeStudentsCount" />
-                                <v-list-subheader>Inaktive Konten ({{ sortedInactiveStudents.length }})</v-list-subheader>
-                                <v-list-item v-for="student in sortedInactiveStudents" :key="`inactive-${student.id}`" :link="false">
-                                    <v-list-item-title>{{ student.last_name }}, {{ student.first_name }}</v-list-item-title>
-                                </v-list-item>
-                            </template>
                         </v-list>
                     </v-card-text>
                     <v-card-text class="pa-0" v-else>
@@ -728,14 +724,16 @@ export default {
                 .filter(isEffectiveStudent)
                 .sort((a, b) => this.compareStudentsBySelectedSort(a, b))
         },
-        sortedInactiveStudents() {
+        visibleCourseStudents() {
+            if (this.show_bulk_entry) return this.sortedSelectedStudents
             const list = this.selected_course?.students_info || []
-            return list.filter((student) => hasInactiveAccount(student) && !this.isStudentCanceled(student))
+            return list.filter((student) => !this.isStudentCanceled(student))
                 .sort((a, b) => this.compareStudentsBySelectedSort(a, b))
         },
         visibleStudentsCount() {
             if (this.show_bulk_entry || this.isDayOverviewMode) return this.activeStudentsCount
-            return this.activeStudentsCount + this.sortedInactiveStudents.length
+            const ids = this.visibleCourseStudents.filter((student) => student?.id).map((student) => String(student.id))
+            return new Set(ids).size
         },
         activeStudentsCount() {
             const list = this.selected_course?.students_info || []
@@ -1225,6 +1223,7 @@ export default {
         isStudentCanceled(student) {
             return !!student?.canceled_at || !!student?.deleted_at
         },
+        hasInactiveAccount,
         studentNameClass(student) {
             return this.isStudentCanceled(student) ? 'student-name--canceled' : ''
         },

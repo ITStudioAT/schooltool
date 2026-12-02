@@ -549,7 +549,7 @@ describe('CourseStudents sorting', () => {
         expect(roster).toHaveLength(3)
     })
 
-    it('shows assigned inactive accounts in the overview when the course has no active students', () => {
+    it('includes assigned inactive accounts in the same card roster even when the course has no active accounts', () => {
         const component = CourseStudents as any
         const state = {
             ...component.methods,
@@ -566,11 +566,11 @@ describe('CourseStudents sorting', () => {
             isDayOverviewMode: false,
         }
 
-        const sortedInactiveStudents = component.computed.sortedInactiveStudents.call(state)
+        const visibleCourseStudents = component.computed.visibleCourseStudents.call(state)
 
-        expect(sortedInactiveStudents.map((student: { id: number }) => student.id)).toEqual([2, 1])
-        expect(component.computed.visibleStudentsCount.call({ ...state, sortedInactiveStudents })).toBe(2)
-        expect(component.computed.visibleStudentsCount.call({ ...state, sortedInactiveStudents, show_bulk_entry: true })).toBe(0)
+        expect(visibleCourseStudents.map((student: { id: number }) => student.id)).toEqual([2, 1])
+        expect(component.computed.visibleStudentsCount.call({ ...state, visibleCourseStudents })).toBe(2)
+        expect(component.computed.visibleCourseStudents.call({ ...state, sortedSelectedStudents: [], show_bulk_entry: true })).toEqual([])
     })
 
     it('does not include canceled students in the overview list', () => {
@@ -716,13 +716,13 @@ describe('CourseStudents sorting', () => {
         expect(source).toContain('@select="$refs.studentNotes.open(student, $event)"')
     })
 
-    it('keeps active, inactive, and day overview rows from opening student details', async () => {
+    it('keeps student cards and day overview rows from opening student details', async () => {
         const source = await import('node:fs/promises').then((fs) =>
             fs.readFile('resources/js/pages/admin/teaching/overview/components/CourseStudents.vue', 'utf8')
         )
         expect(source).not.toContain('@click="openStudent')
         expect(source).not.toContain('student-list-item--clickable')
-        expect(source.match(/:link="false"/g)).toHaveLength(3)
+        expect(source.match(/:link="false"/g)).toHaveLength(2)
         expect((CourseStudents as any).methods.openStudent).toBeUndefined()
     })
 
@@ -845,7 +845,7 @@ describe('CourseStudents attendance editing', () => {
         )
 
         expect(source).toContain('v-if="attendanceVisible && canEditAttendance && selectedCourseDateForCourse && !isDayOverviewMode && !show_bulk_entry"')
-        expect(source).toContain('v-if="attendanceVisible && canEditAttendance && selectedCourseDateForCourse"')
+        expect(source).toContain('v-if="attendanceVisible && canEditAttendance && selectedCourseDateForCourse && !hasInactiveAccount(student)"')
     })
 
     it('does not toggle one student when attendance editing is disabled', () => {
