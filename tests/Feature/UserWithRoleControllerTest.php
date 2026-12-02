@@ -59,7 +59,7 @@ beforeEach(function () {
 // roles
 // ============================================================================
 
-test('admin can load roles excluding super_admin', function () {
+test('admin can load roles ordered alphabetically excluding super_admin', function () {
     $this->actingAs($this->adminUser, 'sanctum');
 
     $response = $this->getJson('/api/admin/users_with_roles/roles');
@@ -72,7 +72,7 @@ test('admin can load roles excluding super_admin', function () {
         ]);
 
     $names = collect($response->json('roles'))->pluck('name')->all();
-    expect($names)->toEqualCanonicalizing(['admin', 'teacher']);
+    expect($names)->toBe(['admin', 'teacher', 'tutoring_admin']);
 });
 
 test('non admin receives empty roles list', function () {
