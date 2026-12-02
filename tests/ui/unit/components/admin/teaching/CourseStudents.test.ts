@@ -531,7 +531,7 @@ describe('CourseStudents sorting', () => {
         expect(data.bulk_entry_saving).toBe(false)
     })
 
-    it('filters inactive rows from the overview, count, and bulk selection without changing the roster', async () => {
+    it('excludes inactive rows from the active roster, active count, and bulk selection', async () => {
         const component = CourseStudents as any
         const roster = [{ id: 1, is_active: false }, { id: 2, is_active: null }, { id: 3, is_active: true }]
         const state: any = { ...component.methods, selected_course: { id: 1, students_info: roster },
@@ -547,6 +547,30 @@ describe('CourseStudents sorting', () => {
         expect(state.entryStore.store).toHaveBeenCalledTimes(1)
         expect(state.entryStore.store).toHaveBeenCalledWith(expect.objectContaining({ user_id: 2 }))
         expect(roster).toHaveLength(3)
+    })
+
+    it('shows assigned inactive accounts in the overview when the course has no active students', () => {
+        const component = CourseStudents as any
+        const state = {
+            ...component.methods,
+            selected_course: {
+                students_info: [
+                    { id: 1, last_name: 'Winter', is_active: false },
+                    { id: 2, last_name: 'Sommer', is_active: '0' },
+                    { id: 3, last_name: 'Frühling', is_active: 0, canceled_at: '2026-02-16' },
+                    { id: 4, last_name: 'Herbst', is_active: false, deleted_at: '2026-02-16' },
+                ],
+            },
+            activeStudentsCount: 0,
+            show_bulk_entry: false,
+            isDayOverviewMode: false,
+        }
+
+        const sortedInactiveStudents = component.computed.sortedInactiveStudents.call(state)
+
+        expect(sortedInactiveStudents.map((student: { id: number }) => student.id)).toEqual([2, 1])
+        expect(component.computed.visibleStudentsCount.call({ ...state, sortedInactiveStudents })).toBe(2)
+        expect(component.computed.visibleStudentsCount.call({ ...state, sortedInactiveStudents, show_bulk_entry: true })).toBe(0)
     })
 
     it('does not include canceled students in the overview list', () => {
@@ -692,13 +716,13 @@ describe('CourseStudents sorting', () => {
         expect(source).toContain('@select="$refs.studentNotes.open(student, $event)"')
     })
 
-    it('keeps student cards and day overview rows from opening student details', async () => {
+    it('keeps active, inactive, and day overview rows from opening student details', async () => {
         const source = await import('node:fs/promises').then((fs) =>
             fs.readFile('resources/js/pages/admin/teaching/overview/components/CourseStudents.vue', 'utf8')
         )
         expect(source).not.toContain('@click="openStudent')
         expect(source).not.toContain('student-list-item--clickable')
-        expect(source.match(/:link="false"/g)).toHaveLength(2)
+        expect(source.match(/:link="false"/g)).toHaveLength(3)
         expect((CourseStudents as any).methods.openStudent).toBeUndefined()
     })
 

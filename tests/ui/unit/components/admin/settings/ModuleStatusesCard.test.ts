@@ -75,7 +75,6 @@ describe('ModuleStatusesCard', () => {
         ['elections', 'Helpers – Klassensprecherwahl', 'für Superadmin sichtbar'],
         ['matura', 'Helpers – Matura (00-Manager)', 'für Superadmin sichtbar'],
         ['homepage', 'Homepage – neues Design', 'für Superadmin sichtbar'],
-        ['inselpost', 'Spiel – Inselpost', 'auf der Startseite anzeigen'],
         ['tutoring_dashboard', 'Nachhilfe-Tool', 'im Dashboardmenü sichtbar'],
     ])('saves the %s switch independently of other features', async (key, label, audience) => {
         const store = renderPanel({ version_four_features: { elections: true, matura: true, homepage: true, [key]: false } })
@@ -93,6 +92,13 @@ describe('ModuleStatusesCard', () => {
         renderPanel()
         expect(screen.queryByRole('button', { name: /für Superadmin sichtbar/ })).not.toBeInTheDocument()
         expect(screen.queryByRole('button', { name: /Nachhilfe-Tool/ })).not.toBeInTheDocument()
+    })
+
+    it('does not render a visibility switch for a retired game', () => {
+        renderPanel({ version_four_features: { homepage: true, inselpost: true } })
+
+        expect(screen.getByRole('button', { name: /Homepage – neues Design/ })).toBeVisible()
+        expect(screen.queryByRole('button', { name: /Inselpost/i })).not.toBeInTheDocument()
     })
 
     it('disables only unavailable user controls and preserves their stored flags', async () => {

@@ -162,13 +162,6 @@ export default {
                 { key: 'matura', label: 'Helpers – Matura (00-Manager)' },
                 { key: 'homepage', label: 'Homepage – neues Design' },
                 {
-                    key: 'inselpost',
-                    label: 'Spiel – Inselpost',
-                    meta: 'Animierte Kachel und öffentlicher Spielzugang',
-                    audience: 'Startseite',
-                    accessibleLabel: 'auf der Startseite anzeigen',
-                },
-                {
                     key: 'tutoring_dashboard',
                     label: 'Nachhilfe-Tool',
                     meta: 'Sichtbarkeit im Dashboardmenü',

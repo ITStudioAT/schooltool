@@ -12,7 +12,6 @@ use App\Http\Controllers\SharedTeachingExplanationController;
 use App\Http\Controllers\Student\CourseController;
 use App\Http\Controllers\TeachingCourseStudentEntryNotificationConfirmationController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
-use App\Services\SchoolToolModuleStatusService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Route;
 
@@ -216,12 +215,6 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
     Route::get('/', function () {
         return view('homepage');
     });
-
-    Route::get('/spiele/inselpost', function (SchoolToolModuleStatusService $moduleStatuses): View {
-        abort_unless($moduleStatuses->versionFourFeatures()['inselpost'], 404);
-
-        return view('homepage');
-    })->name('inselpost');
 
     Route::get('/student/games/number-systems/{run?}', function (): View {
         return view('homepage');

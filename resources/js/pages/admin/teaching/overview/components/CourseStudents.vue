@@ -1,5 +1,5 @@
 <template>
-    <ItsGridBox variant="overview" color="primary" :title="activeStudentsCount + ' Schüler:innen'" icon="mdi-invoice-list" class="w-100" v-if="selected_course" :disabled="action != ''">
+    <ItsGridBox variant="overview" color="primary" :title="visibleStudentsCount + ' Schüler:innen'" icon="mdi-invoice-list" class="w-100" v-if="selected_course" :disabled="action != ''">
         <template #header-actions>
             <div v-if="selectedCourseDateForCourse" class="students-date-navigation d-flex align-center ga-1">
                 <v-btn icon="mdi-chevron-left" size="x-small" color="primary" variant="tonal" :disabled="!hasPrevCourseDate" @click="selectPrevCourseDate" />
@@ -270,9 +270,16 @@
                                         :load-failed="performanceLoadFailed" />
                                 </div>
                             </v-list-item>
-                            <v-list-item v-if="!selected_course?.students_info?.length">
-                                <v-list-item-title class="text-caption text-medium-emphasis">Keine Schülerinnen ausgewählt.</v-list-item-title>
+                            <v-list-item v-if="!visibleStudentsCount">
+                                <v-list-item-title class="text-caption text-medium-emphasis">Keine Schüler:innen in dieser Ansicht.</v-list-item-title>
                             </v-list-item>
+                            <template v-if="!show_bulk_entry && sortedInactiveStudents.length">
+                                <v-divider v-if="activeStudentsCount" />
+                                <v-list-subheader>Inaktive Konten ({{ sortedInactiveStudents.length }})</v-list-subheader>
+                                <v-list-item v-for="student in sortedInactiveStudents" :key="`inactive-${student.id}`" :link="false">
+                                    <v-list-item-title>{{ student.last_name }}, {{ student.first_name }}</v-list-item-title>
+                                </v-list-item>
+                            </template>
                         </v-list>
                     </v-card-text>
                     <v-card-text class="pa-0" v-else>
@@ -363,9 +370,12 @@ import CourseStudentPerformance from './CourseStudentPerformance.vue'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCourseStudentCategoryEvaluationStore } from '@/stores/admin/teaching/CourseStudentCategoryEvaluationStore'
 
+function hasInactiveAccount(student) {
+    return [false, 0, '0'].includes(student?.is_active)
+}
+
 function isEffectiveStudent(student) {
-    return !student?.canceled_at && !student?.deleted_at
-        && student?.is_active !== false && student?.is_active !== 0 && student?.is_active !== '0'
+    return !student?.canceled_at && !student?.deleted_at && !hasInactiveAccount(student)
 }
 
 export default {
@@ -717,6 +727,15 @@ export default {
             return [...list]
                 .filter(isEffectiveStudent)
                 .sort((a, b) => this.compareStudentsBySelectedSort(a, b))
+        },
+        sortedInactiveStudents() {
+            const list = this.selected_course?.students_info || []
+            return list.filter((student) => hasInactiveAccount(student) && !this.isStudentCanceled(student))
+                .sort((a, b) => this.compareStudentsBySelectedSort(a, b))
+        },
+        visibleStudentsCount() {
+            if (this.show_bulk_entry || this.isDayOverviewMode) return this.activeStudentsCount
+            return this.activeStudentsCount + this.sortedInactiveStudents.length
         },
         activeStudentsCount() {
             const list = this.selected_course?.students_info || []
