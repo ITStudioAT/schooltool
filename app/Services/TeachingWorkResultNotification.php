@@ -120,7 +120,10 @@ class TeachingWorkResultNotification
             }
             $rows[] = ['student_id' => $id, 'first_name' => $person['first_name'], 'last_name' => $person['last_name'],
                 'email' => $person['email'], 'greeting' => $this->greeting($person, $addressForm), 'eligible' => ! $reason && ! $already,
-                'status' => $reason ?: ($already ? 'Bereits informiert' : 'Ergebnis verfügbar'), 'already_sent' => $already];
+                'status' => $reason ?: ($already ? 'Bereits informiert' : 'Ergebnis verfügbar'), 'already_sent' => $already,
+                ...($networkTest && ($record['total_minor'] ?? null) === 0 && $pdf && in_array($id, $source['entry_ids'], true)
+                    && $work->resultDetailsForStudent($id)['points'] === 0.0
+                    ? ['result_label' => '0'] : [])];
         }
         usort($rows, fn (array $a, array $b): int => strnatcasecmp($a['last_name'].' '.$a['first_name'], $b['last_name'].' '.$b['first_name']));
         $eligible = array_column(array_values(array_filter($rows, fn (array $row): bool => $row['eligible'])), 'student_id');

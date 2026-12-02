@@ -123,7 +123,12 @@ test('network result mail uses the committed test receipt and keeps release and 
         }
     }
     unset($receipt);
-    $this->work->update(['status' => $status]);
+    $status['assessment_json_imports'][0]['record']['total_minor'] = 0;
+    $status['assessment_json_imports'][0]['record']['submission_state'] = 'not_received';
+    $status['assessment_json_imports'][0]['record']['submission_note'] = 'Innerhalb der Frist nicht abgegeben';
+    $groups = $this->work->groups;
+    $groups[0]['points'] = [['student_id' => $this->students[0]->id, 'points' => 0]];
+    $this->work->update(['status' => $status, 'groups' => $groups]);
 
     $this->getJson($this->url.'/draft?review=1')->assertConflict();
     $status['grade_visibility']['visible'] = true;
@@ -131,6 +136,8 @@ test('network result mail uses the committed test receipt and keeps release and 
     $response = $this->getJson($this->url.'/draft?date='.$this->date.'&review=1')->assertOk()
         ->assertJsonPath('data.student_ids', [$this->students[0]->id])
         ->assertJsonPath('data.messages.0.email', 'alpha@example.test')
+        ->assertJsonPath('data.rows.0.result_label', '0')
+        ->assertJsonMissingPath('data.rows.1.result_label')
         ->assertJsonPath('data.rows.1.eligible', false)
         ->assertJsonCount(2, 'data.rows')
         ->assertJsonCount(1, 'data.messages');

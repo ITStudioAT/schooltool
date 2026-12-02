@@ -9,20 +9,32 @@
                         <div class="font-weight-medium">{{ person.student_name }}</div>
                         <div class="text-body-2 text-medium-emphasis">{{ statuses[person.status].label }}</div>
                     </div>
-                    <div>
-                        <div class="text-caption text-medium-emphasis">Praxis</div>
-                        <div class="text-body-2">{{ scoreLabel(person) }}</div>
-                    </div>
-                    <div>
-                        <div class="text-caption text-medium-emphasis">Fragenpunkte</div>
-                        <div v-if="person.assessment?.question_minor != null" class="text-body-2">
-                            {{ formatPoints(person.assessment.question_minor / 100) }}<template v-if="questionMaximum !== null"> · max. {{ formatPoints(questionMaximum) }}</template>
+                    <template v-if="person.assessment?.non_submission">
+                        <div>
+                            <div class="text-caption text-medium-emphasis">Kriterium</div>
+                            <div class="text-body-2">Nicht abgegeben</div>
                         </div>
-                        <div v-else class="text-caption text-medium-emphasis">
-                            Noch nicht ausgewertet<template v-if="questionMaximum !== null"> · max. {{ formatPoints(questionMaximum) }}</template>
+                        <div>
+                            <div class="text-caption text-medium-emphasis">Erreicht</div>
+                            <div class="text-body-2">0</div>
                         </div>
-                        <div v-if="person.assessment" class="text-body-2 mt-1">Gesamt {{ formatPoints(person.assessment.total_minor / 100) }}</div>
-                    </div>
+                    </template>
+                    <template v-else>
+                        <div>
+                            <div class="text-caption text-medium-emphasis">Praxis</div>
+                            <div class="text-body-2">{{ scoreLabel(person) }}</div>
+                        </div>
+                        <div>
+                            <div class="text-caption text-medium-emphasis">Fragenpunkte</div>
+                            <div v-if="person.assessment?.question_minor != null" class="text-body-2">
+                                {{ formatPoints(person.assessment.question_minor / 100) }}<template v-if="questionMaximum !== null"> · max. {{ formatPoints(questionMaximum) }}</template>
+                            </div>
+                            <div v-else class="text-caption text-medium-emphasis">
+                                Noch nicht ausgewertet<template v-if="questionMaximum !== null"> · max. {{ formatPoints(questionMaximum) }}</template>
+                            </div>
+                            <div v-if="person.assessment" class="text-body-2 mt-1">Gesamt {{ formatPoints(person.assessment.total_minor / 100) }}</div>
+                        </div>
+                    </template>
                     <v-btn v-if="results[person.id]?.data" :id="buttonId(person.id)" type="button" variant="text" min-height="44"
                         class="text-none network-practical-roster__detail" :aria-label="'Praxisdetails für ' + person.student_name"
                         @click="emit('select', person, results[person.id].data, buttonId(person.id))">Details</v-btn>

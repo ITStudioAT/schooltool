@@ -20,6 +20,7 @@
                                 :aria-label="`${row.last_name}, ${row.first_name} informieren`" @change="updatePreview" /></td>
                             <td>{{ row.last_name }}, {{ row.first_name }}<div class="text-caption">{{ row.email || 'E-Mail-Adresse fehlt' }}</div></td>
                             <td>
+                                <div v-if="row.result_label" class="font-weight-bold">{{ row.result_label }}</div>
                                 {{ deliveryLabel(row) }}
                                 <div v-if="work.network_test && row.previous_delivery" class="text-caption">
                                     Vorheriger Bewertungsstand · {{ deliveryStatusLabel(row.previous_delivery) }}

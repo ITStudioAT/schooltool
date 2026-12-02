@@ -68,7 +68,7 @@ it('shows verified Vienna timestamps and keeps earlier network delivery evidence
 
 it('shows the confirmed Mailpit time and offers a read-only refresh for network results', async () => {
     const get = vi.fn().mockResolvedValue(response({ ...data, transport: 'mailpit', student_ids: [], messages: [], rows: [
-        { ...rows[0], eligible: false, delivery: { state: 'accepted', accepted_at: '2026-11-20T08:45:00Z' } },
+        { ...rows[0], eligible: false, result_label: '0', delivery: { state: 'accepted', accepted_at: '2026-11-20T08:45:00Z' } },
     ] }))
     const post = vi.fn()
     vi.stubGlobal('axios', { get, post })
@@ -78,6 +78,7 @@ it('shows the confirmed Mailpit time and offers a read-only refresh for network 
         await flushPromises()
         const table = wrapper.get('[aria-label="Empfänger der Ergebnisbenachrichtigung"]')
         expect(table.text()).toContain('In Mailpit bestätigt')
+        expect(table.get('tbody td .font-weight-bold').text()).toBe('0')
         expect(table.text()).toContain('20.11.2026 um 09:45 Uhr')
         await button(wrapper, 'Stand aktualisieren')?.trigger('click')
         await flushPromises()
