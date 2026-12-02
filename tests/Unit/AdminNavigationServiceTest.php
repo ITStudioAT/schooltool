@@ -1289,6 +1289,7 @@ describe('routeCapabilities', function () {
             'restaurant' => false,
             'students_timetables' => false,
             'aba' => false,
+            'tutoring_dashboard' => false,
         ]);
     });
 
