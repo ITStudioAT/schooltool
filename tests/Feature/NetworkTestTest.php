@@ -25,6 +25,7 @@ use App\Services\MultipleChoice\McTestService;
 use App\Services\NetworkTestAssessmentPdf;
 use App\Services\NetworkTestDropboxFolders;
 use App\Services\NetworkTestService;
+use App\Services\TeachingCourseEvaluationService;
 use App\Services\TeachingCourseWorkEntrySyncService;
 use App\Support\SchooltoolAssessmentJson;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -1690,6 +1691,118 @@ test('the network assessment imports a bound practice and question package and p
     $this->postJson($url, $payload($withConfirmedSource) + ['apply' => true, 'hash' => $confirmedHash])->assertOk();
     $this->getJson($roster)->assertOk()->assertJsonPath('0.assessment', ['practice_minor' => 300, 'question_minor' => 250, 'total_minor' => 550]);
     expect($earlierEntry->fresh()->getRawOriginal())->toBe($earlierEntry->getRawOriginal());
+
+    $deadline = now()->subDay()->setTime(23, 59);
+    $work->refresh()->update(['finish_until_date' => $deadline->toDateString(), 'finish_until_time' => null]);
+    $absence = $withConfirmedSource;
+    $reason = 'Innerhalb der Frist nicht abgegeben';
+    $absence['records'][1]['submission_note'] = $absence['records'][1]['evaluation_note'] = $absence['records'][1]['comment'] = $reason;
+    $absence['records'][1]['evaluation_state'] = 'complete';
+    $absence['records'][1]['total_minor'] = 0;
+    foreach ($absence['records'][1]['criteria'] as &$criterion) {
+        $criterion['earned_minor'] = 0;
+        $criterion['checkability'] = 'uncheckable';
+        $criterion['reason'] = $reason;
+    }
+    unset($criterion);
+    $decision = ['schema_version' => 1, 'kind' => 'schooltool.teacher-absence-decision', 'exercise_id' => $absence['exercise_id'],
+        'participant_ids' => [$absence['records'][1]['participant_id']], 'deadline_at' => $deadline->copy()->utc()->toISOString(),
+        'decided_at' => now()->subSecond()->utc()->toISOString(), 'deadline_evidence_sha256' => str_repeat('a', 64),
+        'instruction' => 'Fehlende Abgabe mit null Punkten bewerten.', 'reason' => $reason, 'search_state' => 'incomplete'];
+    $absence['teacher_absence_decision'] = $decision + ['decision_checksum' => SchooltoolAssessmentJson::digest($decision)];
+    $protected = $this->postJson($url, $payload($absence))->assertUnprocessable();
+    expect($protected->json('errors.package.0'))->toContain('bereits gespeichertes Ergebnis');
+
+    $groups = $work->fresh()->groups;
+    foreach ($groups as &$group) {
+        foreach (['points', 'grades', 'comments'] as $field) {
+            $group[$field] = array_values(array_filter($group[$field] ?? [],
+                fn (array $row): bool => (int) $row['student_id'] !== $this->classmate->id));
+        }
+    }
+    unset($group);
+    $work->update(['groups' => $groups]);
+    app(TeachingCourseWorkEntrySyncService::class)->syncWork($work, useStoredGroups: true);
+    $window = $test->accessWindows()->create(['student_id' => $this->classmate->id, 'start_mode' => 'time',
+        'duration_minutes' => 30, 'starts_at' => now()->addHour()->timestamp, 'ends_at' => now()->addMinutes(90)->timestamp]);
+    $this->postJson($url, $payload($absence))->assertUnprocessable()->assertJsonValidationErrors('package');
+    $window->delete();
+
+    $preview = $this->postJson($url, $payload($absence))->assertOk()
+        ->assertJsonPath('preview.rows.0.change', 'unchanged')
+        ->assertJsonPath('preview.deadline_context.current_time', '23:59')
+        ->assertJsonPath('preview.rows.1.will_replace', true)->assertJsonPath('preview.rows.1.total_minor', 0);
+    $this->postJson($url, $payload($absence) + ['apply' => true, 'hash' => $preview->json('preview.hash')])->assertOk();
+    $this->getJson($roster)->assertOk()->assertJsonPath('1.assessment.non_submission', true)->assertJsonPath('1.assessment.total_minor', 0);
+    $zeroEntry = TeachingCourseStudentEntry::query()->where('teaching_course_work_id', $workId)->where('user_id', $this->classmate->id)->firstOrFail();
+    expect($zeroEntry->grade)->not->toBeNull()->and((float) $zeroEntry->grade)->toBe(0.0);
+    expect($work->fresh()->finish_until_time)->toBeNull();
+    $this->postJson($url, $payload($absence))->assertOk()->assertJsonPath('preview.rows.1.change', 'unchanged');
+
+    $table = $this->getJson('/api/admin/teaching/course_student_entries?include_table_data=1&course_id='.$this->course->id)
+        ->assertOk()->json();
+    $shown = collect($table['data'])->firstWhere('id', $zeroEntry->id);
+    $shownWork = collect($table['course_works'])->firstWhere('id', $workId);
+    $shownPoints = collect($shownWork['groups'])->flatMap(fn ($group) => $group['points'] ?? [])->firstWhere('student_id', $this->classmate->id);
+    expect(is_numeric($shown['effective_grade']))->toBeTrue()
+        ->and((float) $shown['effective_grade'])->toBe(0.0)
+        ->and(is_numeric($shownPoints['points']))->toBeTrue()->and((float) $shownPoints['points'])->toBe(0.0);
+
+    Schoolyear::findOrFail($this->course->schoolyear_id)->update([
+        'from' => '2026-09-01', 'until' => '2027-07-01', 'sem_2_start' => '2027-02-01',
+    ]);
+    $calculation = app(TeachingCourseEvaluationService::class)->report($this->course->fresh(), 3);
+    $studentResult = collect($calculation['students'])->firstWhere('user_id', $this->classmate->id);
+    $entries = collect($studentResult['semesters'])->flatMap(fn ($semester) => [
+        ...$semester['unassigned_types'], ...collect($semester['parts'])->flatMap(fn ($part) => $part['types'])->all(),
+    ])->flatMap(fn ($type) => $type['entries'])->where('work_id', $workId);
+    $entry = $entries->sole();
+    expect($entry['status'])->toBe('included')->and(is_numeric($entry['numeric_value']))->toBeTrue()
+        ->and((float) $entry['numeric_value'])->toBe(0.0);
+
+    // Revisions of the older export can include a confirmed zero for non-submission.
+    $test->refresh()->forceFill(['question_scoring' => null])->save();
+    $revised = $absence;
+    $revised['records'][0]['criteria'][1]['earned_minor'] = 500;
+    $revised['records'][0]['total_minor'] = 800;
+    $revised['records'][0]['comment'] = 'Geänderte fiktive Beurteilung.';
+    foreach ($confirmed['people'] as $index => $person) {
+        $legacySource = hash_hmac('sha256', SchooltoolAssessmentJson::digest([$legacyScope, $person['participant_id'],
+            $person['person'], $person['candidate_folder_sha256'], $person['submission_state'], $person['submission_note'],
+            $index === 0 ? $attempt->fresh()->getAttributes() : null, null]), config('app.key'));
+        $revised['records'][$index]['source_fingerprint'] = hash('sha256', $legacySource.':'.($index === 0 ? 300 : 'open'));
+    }
+    $revisedPdf = Pdf::loadHTML('<p>Geänderte fiktive Auswertung</p>')->output();
+    $revised['overview_pdf']['sha256'] = hash('sha256', $revisedPdf);
+    $revisionFiles = [
+        'Schooltool-Bewertungen.json' => json_encode(TeachingWorkJsonFixture::sign($revised), JSON_THROW_ON_ERROR),
+        $pdfReference['filename'] => $revisedPdf,
+    ];
+    foreach ($fake->assessmentEntries['id:exam'] as &$file) {
+        $bytes = $revisionFiles[$file['name']];
+        $file['rev'] .= '-revised';
+        $file['size'] = strlen($bytes);
+        $fake->files[$examPath.'/Beurteilungen/'.$file['name']] = ['rev' => $file['rev'], 'body' => $bytes];
+    }
+    unset($file);
+    $savedWork = $work->fresh()->getRawOriginal();
+    $this->postJson($dropbox, ['results_only' => true])->assertOk()
+        ->assertJsonPath('preview.can_import', true)
+        ->assertJsonPath('preview.rows.0.change', 'updated')
+        ->assertJsonPath('preview.rows.0.total_minor', 800)
+        ->assertJsonPath('preview.rows.1.total_minor', 0);
+    expect($work->fresh()->getRawOriginal())->toBe($savedWork)
+        ->and($attempt->fresh()->revision)->toBe($attempt->revision)
+        ->and($fake->uploads)->toBe([]);
+
+    $wrongRubric = $absence;
+    $wrongRubric['rubric'][1]['criterion'] = 'Fremdes Kriterium';
+    foreach ($wrongRubric['records'] as &$record) {
+        $record['criteria'][1]['criterion'] = 'Fremdes Kriterium';
+    }
+    unset($record);
+    $response = $this->postJson($url, $payload($wrongRubric))->assertUnprocessable();
+    expect($response->json('errors.package.0'))->toContain('anderes Raster');
 });
 
 test('a linked ended test confirms the exact question scoring explicitly and preserves unavailable areas', function (): void {

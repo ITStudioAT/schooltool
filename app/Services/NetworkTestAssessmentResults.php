@@ -16,6 +16,8 @@ class NetworkTestAssessmentResults
 {
     public const EqualPartialHalfRule = 'equal_partial_half_v1';
 
+    private const NonSubmissionReason = 'Innerhalb der Frist nicht abgegeben';
+
     private const Criteria = ['build' => 'Praxis', 'device' => 'Fragen zu Geräten', 'additional' => 'Weitere Fragen'];
 
     private const QuestionSections = ['device', 'additional'];
@@ -105,22 +107,39 @@ class NetworkTestAssessmentResults
         $snapshot = $this->snapshot($test, $work, lock: true);
         $people = $snapshot['people'];
         $questionAreas = array_column($snapshot['question_scoring']['areas'], null, 'section');
+        $decision = $package['teacher_absence_decision'] ?? null;
+        $decisionAt = $decision ? $this->parser->instant($decision['decided_at'])->getTimestamp() : null;
+        $gradedStudents = $decision ? $work->teachingCourseStudentEntries()
+            ->where('teaching_course_id', $work->teaching_course_id)->get(['user_id', 'grade'])
+            ->filter(fn ($entry): bool => $work->hasResultForEntry($entry))->pluck('user_id')->map(fn ($id): int => (int) $id)->all() : [];
         $this->parser->check($package['exercise_id'] === $snapshot['exercise_id']
             && $package['exercise'] == $snapshot['exercise'] && $package['rubric'] === $snapshot['rubric']
-            && array_intersect(['submission_check', 'final_download', 'teacher_absence_decision'], array_keys($package)) === [],
+            && array_intersect(['submission_check', 'final_download'], array_keys($package)) === [],
             'Bewertungspaket gehört nicht zu dieser Netzwerktest-Arbeit oder verwendet ein anderes Raster.');
         $this->parser->check(count($package['records']) === count($people), 'Das Paket benötigt genau die zugeordneten Testteilnehmenden.');
         $legacyPackage = null;
         foreach ($package['records'] as $record) {
             $person = $people[$record['participant_id']] ?? null;
+            $absence = $record['submission_state'] === 'not_received' && $record['evaluation_state'] === 'complete';
+            $submissionNote = $absence ? self::NonSubmissionReason : ($person['status'] ?? null);
             $this->parser->check($person !== null && $record['identity'] == $this->alias($person['label'])
-                && $record['submission_state'] === $person['state'] && $record['submission_note'] === $person['status']
+                && $record['submission_state'] === $person['state'] && $record['submission_note'] === $submissionNote
                 && $record['adjustments'] === [] && ! isset($record['email_collected_at'])
                 && ! array_key_exists('submission_sha256', $record)
-                && ($person['state'] === 'received' || $record['evaluation_state'] === 'open'),
+                && ($person['state'] === 'received' || $record['evaluation_state'] === 'open' || $absence),
                 'Teilnehmer, Abgabestatus oder Korrekturen widersprechen dem Netzwerktest.');
+            if ($absence) {
+                $this->parser->check(in_array($record['participant_id'], $decision['participant_ids'] ?? [], true)
+                    && $decisionAt !== null && $person['absence_deadline'] !== null && $decisionAt > $person['absence_deadline']
+                    && self::isNonSubmissionResult($record), 'Null Punkte bei Nichtabgabe benötigen eine nach Fristablauf bestätigte Nichtabgabe.');
+                $prior = $this->completedImportReceipt($test, $work, $person['student_id']);
+                $existingPoints = $work->resultDetailsForStudent($person['student_id'])['points'];
+                $this->parser->check((! in_array($person['student_id'], $gradedStudents, true) && $existingPoints === null)
+                    || (self::isNonSubmissionResult($prior['record'] ?? []) && $existingPoints === 0.0),
+                    'Die Nullwertung würde ein anderes bereits gespeichertes Ergebnis überschreiben.');
+            }
             $criteria = array_column($record['criteria'], 'earned_minor', 'criterion');
-            $practice = $criteria[self::Criteria['build']] ?? null;
+            $practice = $absence ? null : ($criteria[self::Criteria['build']] ?? null);
             $this->parser->check($practice === null || ($person['attempt']?->room_plan_state !== null
                 && ($test->room_plan_mode !== 'random' || $person['attempt']->room_layout !== null)),
                 'Praxispunkte benötigen einen vorhandenen auswertbaren Netzplan.');
@@ -133,6 +152,9 @@ class NetworkTestAssessmentResults
             $this->parser->check($legacyPackage === null || $legacyPackage === $legacySource,
                 'Bewertungspaket mischt unterschiedliche Fassungen des Bewertungskontexts.');
             $legacyPackage = $legacySource;
+            if ($absence) {
+                continue;
+            }
             $scoreable = $legacySource ? $person['legacy_scoreable'] : $person['scoreable'];
             foreach (self::QuestionSections as $section) {
                 $label = self::Criteria[$section];
@@ -153,7 +175,15 @@ class NetworkTestAssessmentResults
         return ['people' => $people, 'hash' => hash('sha256', implode(':', array_column($people, 'key')))];
     }
 
-    /** @return array{practice_minor: ?int, question_minor: ?int, total_minor: int}|null */
+    public static function isNonSubmissionResult(array $record): bool
+    {
+        return ($record['submission_state'] ?? null) === 'not_received'
+            && ($record['evaluation_state'] ?? null) === 'complete'
+            && ($record['total_minor'] ?? null) === 0
+            && ($record['submission_note'] ?? null) === self::NonSubmissionReason;
+    }
+
+    /** @return array{practice_minor: ?int, question_minor: ?int, total_minor: int, non_submission?: true}|null */
     public function importedScores(NetworkTest $test, TeachingCourseWork $work, int $studentId): ?array
     {
         $receipt = $this->completedImportReceipt($test, $work, $studentId);
@@ -162,6 +192,9 @@ class NetworkTestAssessmentResults
         }
 
         $record = $receipt['record'];
+        if (self::isNonSubmissionResult($record)) {
+            return ['practice_minor' => null, 'question_minor' => null, 'total_minor' => 0, 'non_submission' => true];
+        }
         $criteria = array_column($record['criteria'], 'earned_minor', 'criterion');
         $questions = array_intersect_key($criteria, array_flip([self::Criteria['device'], self::Criteria['additional']]));
 
@@ -208,6 +241,8 @@ class NetworkTestAssessmentResults
         abort_if($students->isEmpty(), 422, 'Dem Test sind keine Teilnehmenden zugeordnet.');
         $attempts = $test->attempts()->whereIn('student_id', $students->keys())->when($lock, fn ($query) => $query->lockForUpdate())->get()->keyBy('student_id');
         $windows = $test->accessWindows()->whereIn('student_id', $students->keys())->when($lock, fn ($query) => $query->lockForUpdate())->get()->keyBy('student_id');
+        $workDeadline = $work->finalDeadlineInstant()?->timestamp;
+        $testDeadline = $test->effectiveEnd();
         $legacyScope = [$exerciseId, $exercise, $rubric, $target, $test->clock_version, $test->room_plan, $test->room_plan_mode,
             $test->question_pools, array_values($students->keys()->all()), app(DropboxModuleLinks::class)->current($work)?->getAttributes()];
         $scope = [...$legacyScope, ['question_scoring', $scoring['status'], $scoring['rule'], $scoring['areas']]];
@@ -261,6 +296,8 @@ class NetworkTestAssessmentResults
             }
             $people[$id] = ['student_id' => (int) $student->id, 'label' => $label, 'state' => $state, 'status' => $status,
                 'key' => $key, 'folder_hash' => $folderHash, 'attempt' => $attempt, 'scoreable' => $scoreable,
+                'absence_deadline' => $state === 'not_received' && $stored === null && $workDeadline !== null && $testDeadline !== null
+                    ? max($workDeadline, $testDeadline, $window?->ends_at ?? 0) : null,
                 'answered_questions' => $answeredQuestions, 'legacy_scoreable' => $legacyScoreable,
                 'legacy_key' => $allowLegacySource ? $this->sign([$legacyScope, ...$source]) : null];
         }

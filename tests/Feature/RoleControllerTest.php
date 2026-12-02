@@ -83,7 +83,7 @@ test('super admin can load roles ordered alphabetically', function () {
         ->assertJsonStructure([
             ['id', 'name', 'is_admin'],
         ])
-        ->assertJsonCount(5);
+        ->assertJsonCount(6);
 
     $names = collect($response->json())->pluck('name')->all();
 
@@ -93,10 +93,12 @@ test('super admin can load roles ordered alphabetically', function () {
         'student',
         'super_admin',
         'teacher',
+        'tutoring_admin',
     ]);
 
     expect(collect($response->json())->firstWhere('name', 'admin')['is_admin'])->toBeTrue();
     expect(collect($response->json())->firstWhere('name', 'student')['is_admin'])->toBeFalse();
+    expect(collect($response->json())->firstWhere('name', 'tutoring_admin')['is_admin'])->toBeTrue();
 });
 
 test('admin without super admin role can load roles', function () {

@@ -95,11 +95,12 @@ class TeachingWorkJsonImport
             'Ein Netzwerktest-Paket verwendet die gebundenen anonymen Teilnehmerkennungen.');
         $network = $networkTest ? $this->networkResults->validatePackage($networkTest, $work, $package) : null;
         $identityBinding = isset($bundle['identity_export']) ? $this->identityBinding($work, $actor, $bundle) : null;
-        $deadlineContext = $this->deadlineContext($work, $package);
+        $networkAbsence = $networkTest !== null && isset($package['teacher_absence_decision']);
+        $deadlineContext = $this->deadlineContext($work, $package, $networkAbsence);
         $deadlineNeedsReview = $deadlineContext['requires_review'] ?? false;
         if (isset($package['teacher_absence_decision'])) {
             if (! $deadlineNeedsReview) {
-                $this->checkDeadline($work, $package['teacher_absence_decision']);
+                $this->checkDeadline($work, $package['teacher_absence_decision'], $networkAbsence);
             }
         }
         $previousDownload = null;
@@ -263,7 +264,8 @@ class TeachingWorkJsonImport
     public function apply(TeachingCourseWork $work, array $bundle, array $preview, array $uploads, array &$createdPaths): void
     {
         $package = $bundle['package'];
-        $deadlineContext = $this->deadlineContext($work, $package);
+        $networkAbsence = isset($package['teacher_absence_decision']) && $work->networkTest !== null;
+        $deadlineContext = $this->deadlineContext($work, $package, $networkAbsence);
         $this->parser->check(! ($deadlineContext['requires_review'] ?? false), $deadlineContext['message'] ?? 'Fristbezug benötigt erneute Prüfung.');
         $groups = $this->sync->groupsForWork($work);
         foreach ($groups as $index => &$group) {
@@ -573,7 +575,7 @@ class TeachingWorkJsonImport
     /** @param array<string, mixed> $package
      * @return array{state: string, current_at: ?string, current_date: ?string, current_time: ?string, source_at: string, requires_review: bool, message: string}|null
      */
-    private function deadlineContext(TeachingCourseWork $work, array $package): ?array
+    private function deadlineContext(TeachingCourseWork $work, array $package, bool $networkAbsence = false): ?array
     {
         $deadlines = [];
         foreach (['submission_check', 'final_download', 'teacher_absence_decision'] as $field) {
@@ -586,6 +588,7 @@ class TeachingWorkJsonImport
         }
         $date = $work->finish_until_date?->format('Y-m-d');
         $time = $work->finish_until_time === null || $work->finish_until_time === '' ? null : (string) $work->finish_until_time;
+        $time ??= $networkAbsence ? $work->finalDeadlineInstant()?->format('H:i') : null;
         $zone = new DateTimeZone('Europe/Vienna');
         $source = $deadlines[0];
         $current = null;
@@ -594,7 +597,7 @@ class TeachingWorkJsonImport
         if ($date !== null && $time !== null) {
             $this->parser->check(preg_match('/\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z/', $time) === 1, 'Ungültige Ziel-Fristuhrzeit. Zielarbeit prüfen und speichern.');
             $current = (new DateTimeImmutable($date.' '.$time.':00', $zone))->setTimezone(new DateTimeZone('UTC'));
-            $this->checkDeadline($work, ['deadline_at' => $current->format('Y-m-d\TH:i:s\Z')]);
+            $this->checkDeadline($work, ['deadline_at' => $current->format('Y-m-d\TH:i:s\Z')], $networkAbsence);
             $matches = collect($deadlines)->every(fn (DateTimeImmutable $deadline): bool => $deadline == $current);
             $state = $matches ? 'matched' : 'changed';
             $message = $matches ? 'Paketbelege entsprechen der aktuellen Lehrkraftfrist.'
@@ -605,10 +608,13 @@ class TeachingWorkJsonImport
             'source_at' => $source->format('Y-m-d\TH:i:s\Z'), 'requires_review' => $state !== 'matched', 'message' => $message];
     }
 
-    private function checkDeadline(TeachingCourseWork $work, array $check): void
+    private function checkDeadline(TeachingCourseWork $work, array $check, bool $networkAbsence = false): void
     {
         $date = $work->finish_until_date?->format('Y-m-d') ?? '';
         $time = (string) $work->finish_until_time;
+        if ($time === '' && $networkAbsence) {
+            $time = $work->finalDeadlineInstant()?->format('H:i') ?? '';
+        }
         $this->parser->check($date !== '' && preg_match('/\A[0-9]{2}:[0-9]{2}\z/', $time) === 1, 'Abgabeprüfung benötigt eine belegte Ziel-Frist mit Uhrzeit.');
         $instant = $this->parser->instant($check['deadline_at']);
         $zone = new DateTimeZone('Europe/Vienna');
