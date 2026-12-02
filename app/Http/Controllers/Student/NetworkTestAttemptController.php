@@ -25,6 +25,11 @@ class NetworkTestAttemptController extends Controller
         $attemptColumns = ['id', 'network_test_id', 'completed_at', 'completion_reason', 'reopening', 'reopened_starts_at', 'reopened_ends_at'];
         $tests = NetworkTest::query()->whereBelongsTo($course)
             ->where(fn (Builder $query) => $query->whereNull('work_student_ids')->orWhereJsonContains('work_student_ids', (int) $student->id))
+            // A work can be removed while its test retains the assigned participants.
+            ->where(fn (Builder $query) => $query->whereNotNull('teaching_course_work_id')->orWhereNull('work_student_ids')
+                ->orWhereNotNull('starts_at')->orWhereNotNull('stopped_at')
+                ->orWhereHas('attempts', fn (Builder $attempts) => $attempts->where('student_id', $student->id))
+                ->orWhereHas('accessWindows', fn (Builder $windows) => $windows->where('student_id', $student->id)))
             ->select(['id', 'title', 'room_plan', 'room_plan_mode', 'teaching_course_work_id', 'question_counts', 'points',
                 'start_mode', 'duration_minutes', 'starts_at', 'ends_at', 'paused_at', 'stopped_at', 'clock_version', 'dropbox_setup'])
             ->with('teachingCourseWork:id,title')

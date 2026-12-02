@@ -64,11 +64,11 @@ describe('createRoles', function () {
     });
 
     it('handles empty array gracefully', function () {
-        $roles = [];
+        $existing = Role::query()->orderBy('id')->get()->toArray();
 
-        $this->service->createRoles($roles);
+        $this->service->createRoles([]);
 
-        expect(Role::count())->toBe(0);
+        expect(Role::query()->orderBy('id')->get()->toArray())->toBe($existing);
     });
 
     it('creates roles with special characters in name', function () {
@@ -85,22 +85,26 @@ describe('createRoles', function () {
         for ($i = 1; $i <= 10; $i++) {
             $roles[] = "role_{$i}";
         }
+        $existing = Role::query()->pluck('name')->all();
 
         $this->service->createRoles($roles);
 
-        expect(Role::count())->toBe(10);
+        expect(Role::query()->pluck('name')->all())->toEqualCanonicalizing([...$existing, ...$roles]);
     });
 
     it('maintains existing roles when creating new ones', function () {
         // Create initial roles
         $initialRoles = ['admin', 'teacher'];
         $this->service->createRoles($initialRoles);
+        $existing = Role::query()->orderBy('id')->get()->toArray();
 
         // Create additional roles
         $additionalRoles = ['student', 'parent'];
         $this->service->createRoles($additionalRoles);
 
-        expect(Role::count())->toBe(4)
+        expect(Role::query()->pluck('name')->all())
+            ->toEqualCanonicalizing([...array_column($existing, 'name'), ...$additionalRoles])
+            ->and(Role::query()->whereKey(array_column($existing, 'id'))->orderBy('id')->get()->toArray())->toBe($existing)
             ->and(Role::where('name', 'admin')->exists())->toBeTrue()
             ->and(Role::where('name', 'teacher')->exists())->toBeTrue()
             ->and(Role::where('name', 'student')->exists())->toBeTrue()
@@ -618,9 +622,11 @@ describe('edge cases and error handling', function () {
     });
 
     it('handles empty role array', function () {
+        $existing = Role::query()->orderBy('id')->get()->toArray();
+
         $this->service->createRoles([]);
 
-        expect(Role::count())->toBe(0);
+        expect(Role::query()->orderBy('id')->get()->toArray())->toBe($existing);
     });
 
     it('handles role names with spaces', function () {

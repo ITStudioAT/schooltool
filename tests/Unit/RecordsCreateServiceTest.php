@@ -37,7 +37,8 @@ describe('initRecords', function () {
     });
 
     it('creates admin roles', function () {
-        expect(Role::count())->toBe(0);
+        $standardRoles = ['super_admin', 'admin', 'studentstimetables_admin'];
+        expect(Role::query()->whereIn('name', $standardRoles)->exists())->toBeFalse();
 
         $this->service->initRecords();
 
@@ -308,6 +309,28 @@ describe('checkOrCreateAdminRoles (private method behavior)', function () {
             ->and($role->guard_name)->toBe('web');
     });
 
+    it('restores a missing tutoring admin role and retains assignments on repeated initialization', function () {
+        $migratedRole = Role::findByName('tutoring_admin', 'web');
+        expect((bool) $migratedRole->is_admin)->toBeTrue();
+        $migratedRole->delete();
+        expect(Role::query()->where('name', 'tutoring_admin')->exists())->toBeFalse();
+
+        $this->service->initRecords();
+
+        $role = Role::findByName('tutoring_admin', 'web');
+        expect($role->guard_name)->toBe('web')
+            ->and((bool) $role->is_admin)->toBeTrue();
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        $this->service->initRecords();
+
+        expect(Role::query()->where('name', 'tutoring_admin')->count())->toBe(1)
+            ->and(Role::findByName('tutoring_admin', 'web')->getKey())->toBe($role->getKey())
+            ->and((bool) $role->refresh()->is_admin)->toBeTrue()
+            ->and($user->fresh()->hasRole('tutoring_admin'))->toBeTrue();
+    });
+
     it('does not duplicate roles on multiple calls', function () {
         $this->service->initRecords();
         $this->service->initRecords();
@@ -462,20 +485,21 @@ describe('checkOrCreateSchoolyears (private method behavior)', function () {
 });
 
 describe('integration scenarios', function () {
-    it('handles complete initialization from empty database', function () {
-        // Ensure database is truly empty for this integration test
+    it('handles complete initialization from a newly migrated database', function () {
         User::query()->delete();
+        $standardRoles = ['super_admin', 'admin', 'studentstimetables_admin'];
+        $migratedRoles = Role::query()->pluck('name')->all();
 
         expect(School::count())->toBe(0)
             ->and(Schoolyear::count())->toBe(0)
-            ->and(Role::count())->toBe(0)
+            ->and(array_intersect($migratedRoles, $standardRoles))->toBe([])
             ->and(User::count())->toBe(0);
 
         $this->service->initRecords();
 
         expect(School::count())->toBeGreaterThan(0)
             ->and(Schoolyear::count())->toBeGreaterThan(0)
-            ->and(Role::count())->toBeGreaterThanOrEqual(3)
+            ->and(Role::query()->pluck('name')->all())->toEqualCanonicalizing([...$migratedRoles, ...$standardRoles])
             ->and(User::count())->toBeGreaterThan(0);
     });
 

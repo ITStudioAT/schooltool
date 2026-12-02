@@ -150,6 +150,51 @@ test('a common manual start is idempotent and each enrolled student keeps one pr
     $this->assertDatabaseCount('network_test_attempts', 2);
 });
 
+test('the student list hides unused tests detached from their work and keeps planned tests and saved attempts', function (): void {
+    $this->actingAs($this->teacher, 'web');
+    $create = fn (array $settings = []): NetworkTest => NetworkTest::findOrFail(
+        $this->postJson($this->createUrl, array_replace($this->testInput, $settings))->assertCreated()->json('id'));
+    $assignment = ['work_student_ids' => [$this->student->id, $this->classmate->id], 'dropbox_setup' => ['status' => 'failed']];
+    $detached = [$create(), $create()];
+    foreach ($detached as $test) {
+        $test->forceFill($assignment)->save();
+    }
+
+    $scheduled = $create(['start_mode' => 'scheduled', 'scheduled_start' => '2026-11-30T09:10']);
+    $manual = $create();
+    $finished = $create();
+    $work = $this->postJson('/api/admin/teaching/course_works', networkWorkRequest(
+        $this->course, [$this->student, $this->classmate], existingNetworkSelection($finished->id),
+    ))->assertCreated()->json('data.id');
+    completeNetworkDropboxFixture($finished->id);
+    $finished->refresh()->forceFill(['starts_at' => now()->subHour()->timestamp, 'ends_at' => now()->subMinute()->timestamp])->save();
+
+    $prior = $create();
+    $prior->forceFill($assignment)->save();
+    foreach ([$finished, $prior] as $test) {
+        $test->attempts()->create(['student_id' => $this->student->id, 'questions' => [], 'answers' => [],
+            'completed_at' => now()->subMinutes(2)->timestamp, 'completion_reason' => 'submitted']);
+    }
+
+    Auth::forgetGuards();
+    $index = route('student.network-tests.index', $this->course->id);
+    $visible = collect($this->actingAs($this->student, 'web')->getJson($index)->assertOk()->json('tests'))->keyBy('id');
+
+    expect($visible->keys()->all())->toEqualCanonicalizing([$scheduled->id, $manual->id, $finished->id, $prior->id]);
+    expect($visible[$scheduled->id]['status'])->toBe('scheduled')
+        ->and($visible[$manual->id]['status'])->toBe('waiting')
+        ->and($visible[$finished->id]['status'])->toBe('ended')
+        ->and($visible[$finished->id]['work_id'])->toBe($work)
+        ->and($visible[$finished->id]['has_completed_attempt'])->toBeTrue()
+        ->and($visible[$prior->id]['has_completed_attempt'])->toBeTrue();
+
+    Auth::forgetGuards();
+    $classmate = collect($this->actingAs($this->classmate, 'web')->getJson($index)->assertOk()->json('tests'))->keyBy('id');
+    expect($classmate->keys()->all())->toEqualCanonicalizing([$scheduled->id, $manual->id, $finished->id]);
+    $this->assertDatabaseCount('network_tests', 6);
+    $this->assertDatabaseCount('network_test_attempts', 2);
+});
+
 test('scheduled tests persist the last accepted draft and reject changes at and after the deadline', function (): void {
     $test = $this->actingAs($this->teacher, 'web')->postJson($this->createUrl, array_replace($this->testInput, [
         'start_mode' => 'scheduled', 'scheduled_start' => '2026-11-30T09:10', 'duration_minutes' => 15,

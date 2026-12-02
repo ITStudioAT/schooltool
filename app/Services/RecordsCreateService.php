@@ -302,6 +302,7 @@ class RecordsCreateService
         Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
         Role::firstOrCreate(['name' => 'studentstimetables_admin', 'guard_name' => 'web']);
+        Role::firstOrCreate(['name' => 'tutoring_admin', 'guard_name' => 'web'], ['is_admin' => true]);
     }
 
     private function checkOrCreateAdmins(School $school): void
