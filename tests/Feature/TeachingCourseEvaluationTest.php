@@ -99,6 +99,38 @@ test('dispatch and preparation imports leave unassessed works out of semester an
     ]],
 ]);
 
+test('open manual work counts recorded results without blocking calculations for students still awaiting a grade', function () {
+    $this->part->update(['points_assessment_mode' => 'sum_percent']);
+    $definition = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 5]);
+    evaluationEntry($this, $definition, '4');
+    $peer = User::factory()->create(['school_id' => $this->school->id]);
+    TeachingCourseStudent::query()->create(['teaching_course_id' => $this->course->id, 'user_id' => $peer->id]);
+    $work = TeachingCourseWork::factory()->create([
+        'teaching_course_id' => $this->course->id,
+        'type' => $definition->short_name,
+        'date_for_all_groups' => '2026-11-19',
+        'status' => ['automation_enabled' => false, 'completion_override' => false, 'submission_checks' => [['check' => []]]],
+        'groups' => [['student_ids' => [$this->student->id, $peer->id]]],
+    ]);
+    $entry = ['source' => 'course_work', 'teaching_course_work_id' => $work->id, 'date' => '2026-11-19'];
+    evaluationEntry($this, $definition, null, $entry);
+    evaluationEntry($this, $definition, '0', [...$entry, 'user_id' => $peer->id]);
+
+    $report = app(TeachingCourseEvaluationService::class)->report($this->course->fresh(), 1);
+    $students = collect($report['students'])->keyBy('user_id');
+    $pending = $students[$this->student->id]['semesters'][0];
+    $assessed = $students[$peer->id]['semesters'][0];
+
+    expect($pending['status'])->toBe('complete')
+        ->and($pending['result'])->toBe(2.0)
+        ->and($pending['parts'][0]['trace']['sum'])->toBe(4.0)
+        ->and($pending['parts'][0]['trace']['maximum'])->toBe(5.0)
+        ->and($pending['excluded_entries'][0]['work_id'])->toBe($work->id);
+    expect($assessed['status'])->toBe('complete')
+        ->and($assessed['parts'][0]['trace']['sum'])->toBe(0.0)
+        ->and($assessed['parts'][0]['trace']['maximum'])->toBe(5.0);
+});
+
 test('globally started works keep a missing individual result incomplete', function (array $status, array $groupValues, ?string $peerGrade) {
     $this->part->update(['points_assessment_mode' => 'sum_percent']);
     $definition = evaluationDefinition($this, ['properties_mode' => 'points', 'maximum_points' => 5]);

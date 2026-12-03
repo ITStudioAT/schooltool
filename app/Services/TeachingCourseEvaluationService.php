@@ -63,7 +63,8 @@ class TeachingCourseEvaluationService
         $parts = TeachingEntryGradingPart::query()->where('user_id', $course->user_id)
             ->where('school_id', $course->school_id)->where('schoolyear_id', $course->schoolyear_id)
             ->where('teaching_entry_area_id', $course->teaching_entry_area_id)->get();
-        $entries = TeachingCourseStudentEntry::query()->with('teachingCourseWork')->where('teaching_course_id', $course->id)->orderBy('date')->orderBy('id')->get();
+        $entries = TeachingCourseStudentEntry::query()->with('teachingCourseWork.networkTest:id,teaching_course_work_id')
+            ->where('teaching_course_id', $course->id)->orderBy('date')->orderBy('id')->get();
         if ($studentView) {
             $entries = $entries->filter(fn (TeachingCourseStudentEntry $entry): bool => $entry->visibleInStudentResults());
         }
@@ -104,10 +105,11 @@ class TeachingCourseEvaluationService
             if (! $definitions->contains('short_name', $entry->type)) {
                 continue;
             }
-            if ($entry->source === 'course_work' && in_array($entry->teaching_course_work_id, $unprocessedWorkIds, true)) {
+            if ($entry->source === 'course_work'
+                && (in_array($entry->teaching_course_work_id, $unprocessedWorkIds, true) || $this->isPendingManualResult($entry))) {
                 $excluded[] = ['id' => $entry->id, 'work_id' => $entry->teaching_course_work_id, 'date' => $this->entryDate($entry),
                     'raw_value' => $entry->grade, 'type' => $entry->type,
-                    'issues' => [$this->issue('unprocessed_work', 'Die Arbeit ist noch nicht beurteilt und wird samt Gewicht nicht berücksichtigt.', 'info')]];
+                    'issues' => [$this->issue('unprocessed_work', 'Für diesen Eintrag liegt noch keine Bewertung vor. Er wird samt Gewicht nicht berücksichtigt.', 'info')]];
 
                 continue;
             }
@@ -170,8 +172,15 @@ class TeachingCourseEvaluationService
             }
         }
 
-        return $entries->every(fn (TeachingCourseStudentEntry $entry): bool => trim((string) $entry->grade) === ''
-            && trim((string) $entry->status) === '');
+        return $entries->every(fn (TeachingCourseStudentEntry $entry): bool => blank($entry->grade) && blank($entry->status));
+    }
+
+    private function isPendingManualResult(TeachingCourseStudentEntry $entry): bool
+    {
+        $work = $entry->teachingCourseWork;
+
+        return blank($entry->grade) && $work !== null && ! $work->automationEnabled()
+            && ($work->status['completion_override'] ?? null) !== true && $work->networkTest === null;
     }
 
     private function structuredTotal(array &$reports, Collection $parts, ?TeachingEntryArea $area): array
