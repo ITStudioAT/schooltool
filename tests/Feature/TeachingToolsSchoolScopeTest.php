@@ -181,6 +181,7 @@ test('filters network questions and keeps personal and school-owned pools isolat
 });
 
 test('lists games and explanation releases by school and writes only in the authorized target school', function (): void {
+    config(['schooltool.teaching_explanation_sharing_enabled' => true]);
     $active = teachingToolsSchoolAccount('Schule Nord');
     $linked = teachingToolsSchoolAccount('Schule Süd');
     $foreign = teachingToolsSchoolAccount('Fremde Schule');

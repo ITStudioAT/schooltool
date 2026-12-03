@@ -16,12 +16,15 @@ const explanationComponents = {
     'network-security': defineAsyncComponent(() => import('@/pages/admin/teachingTools/NetworkSecurityExplanation.vue')),
     'network-operations': defineAsyncComponent(() => import('@/pages/admin/teachingTools/NetworkOperationsExplanation.vue')),
     'neural-network-learning': defineAsyncComponent(() => import('@/pages/admin/teachingTools/NeuralNetworkExplanation.vue')),
+    'table-design': defineAsyncComponent(() => import('@/pages/admin/teachingTools/TableDesignExplanation.vue')),
+    'book-queries': defineAsyncComponent(() => import('@/pages/admin/teachingTools/BookQueriesExplanation.vue')),
 }
 
 export const teachingExplanationCategories = [
     { key: 'number-systems', title: 'Zahlensysteme', icon: 'mdi-numeric-2-box-multiple-outline' },
-    { key: 'networks', title: 'Netzwerke', icon: 'mdi-lan' },
-    { key: 'artificial-intelligence', title: 'Künstliche Intelligenz', icon: 'mdi-brain' },
+    { key: 'networks', title: 'Netzwerke', icon: 'mdi-lan', previewIcon: 'mdi-lan-connect' },
+    { key: 'artificial-intelligence', title: 'Künstliche Intelligenz', icon: 'mdi-brain', previewIcon: 'mdi-brain' },
+    { key: 'databases', title: 'Datenbanken', icon: 'mdi-database-outline', previewIcon: 'mdi-table' },
 ]
 
 export const teachingExplanations = [
@@ -39,6 +42,13 @@ export const teachingExplanations = [
     { key: 'network-security', category: 'networks', title: 'Netzwerksicherheit und Datenschutz', description: 'Entdecke, wie Schutzziele, MFA, Firewall und Verschlüsselung zusammenwirken. Erkenne typische Angriffe und gehe im Schulnetz sorgsam mit Daten um.' },
     { key: 'network-operations', category: 'networks', title: 'Netzwerke planen, betreiben und Störungen erkennen', description: 'Vergleiche Netzwerktopologien, plane Verbindungen im Gebäude und grenze Störungen ein. Lerne Leistungsbegriffe und Diagnosewerkzeuge mit ihren Grenzen kennen.' },
     { key: 'neural-network-learning', category: 'artificial-intelligence', title: 'Wie ein neuronales Netz lernt', description: 'Verfolge, wie ein neuronales Netz ein Beispiel verarbeitet, seine Ausgabe vergleicht und seine Verbindungen anpasst.' },
+    { key: 'table-design', category: 'databases', title: 'Tabellenentwurf', description: 'Plane Spalten, Datentypen und Schlüssel am Beispiel einer Bibliothek.' },
+    {
+        key: 'book-queries', category: 'databases', title: 'Abfragen',
+        description: 'Öffne die Tabelle buch und bearbeite ihre Beispieldatensätze.',
+        previewButtonLabel: 'Tabelle buch öffnen',
+        previewProps: { openImmediately: true },
+    },
 ].map(item => item.category === 'number-systems'
     ? { sourceSystem: 'Dezimal', ...item, ...numberSystemNotation(item.base), sourceNotation: numberSystemNotation(item.sourceBase || 10) }
     : item)

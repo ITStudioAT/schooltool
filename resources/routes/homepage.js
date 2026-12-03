@@ -31,7 +31,6 @@ const routes = [
     { path: '/learning-materials/curriculum/:material', component: SharedTeachingExplanation, props: { materialContext: 'curriculum' } },
     { path: '/learning-materials/teaching/:material', component: SharedTeachingExplanation, props: { materialContext: 'teaching' } },
     { path: '/learning-materials/course/:material', component: SharedTeachingExplanation, props: { materialContext: 'course' } },
-    { path: '/explanations/:token', component: SharedTeachingExplanation },
     { path: '/', component: Index },
     { path: '/homepage/schooltool', name: 'schooltool-introduction', component: SchooltoolIntroduction },
     { path: '/homepage/products', component: Products },

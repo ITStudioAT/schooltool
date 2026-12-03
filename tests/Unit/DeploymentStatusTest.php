@@ -171,8 +171,16 @@ BASH);
     writeStatusFixtureExecutable($directory, 'pgrep', "#!/usr/bin/bash\nexit 1\n");
     writeStatusFixtureExecutable($directory, 'tar', <<<'BASH'
 #!/usr/bin/bash
+umask 077
 printf '{}\n' > "$4/manifest.json"
 cp deployment/source-commit "$4/deployment-source.txt"
+BASH);
+    writeStatusFixtureExecutable($directory, 'chmod', <<<'BASH'
+#!/usr/bin/bash
+if [ "$TEST_FAILURE" = frontend-permissions ] && [ "$1" = -R ]; then
+    exit 1
+fi
+exec /usr/bin/chmod "$@"
 BASH);
     foreach (['frontend-build.tar.gz', 'frontend-build.sha256', 'source-manifest.sha256'] as $path) {
         file_put_contents($directory.'/deployment/'.$path, 'fixture');
@@ -202,6 +210,21 @@ it('announces before maintenance and reports completion only after the applicati
         ->and($calls)->toMatch('/queue:health-check.*deployment-status.php scheduled.*artisan down --render=maintenance --retry=15.*composer install.*artisan up.*deployment-status.php completed/s')
         ->and(readStatus($this->deploymentDirectory)['state'])->toBe('completed')
         ->and(is_file($this->deploymentDirectory.'/storage/framework/down'))->toBeFalse();
+
+    if (PHP_OS_FAMILY !== 'Windows') {
+        expect(fileperms($this->deploymentDirectory.'/public/build') & 0050)->toBe(0050)
+            ->and(fileperms($this->deploymentDirectory.'/public/build/manifest.json') & 0040)->toBe(0040);
+    }
+});
+
+it('keeps the previous frontend online when the new frontend permissions cannot be prepared', function (): void {
+    $process = runStatusDeploymentFixture($this->deploymentDirectory, 'frontend-permissions');
+
+    expect($process->isSuccessful())->toBeFalse()
+        ->and($process->getErrorOutput())->toContain('could not be made readable by the web server group')
+        ->and(readStatus($this->deploymentDirectory)['state'])->toBe('idle')
+        ->and(is_file($this->deploymentDirectory.'/storage/framework/down'))->toBeFalse()
+        ->and(file_get_contents($this->deploymentDirectory.'/public/build/previous-build.txt'))->toBe('previous');
 });
 
 it('leaves maintenance prepared across the terminal pull handoff', function (): void {

@@ -7,8 +7,11 @@ const wrappers = []
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.unstubAllGlobals() })
 
 async function renderShared(suffix = '') {
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/explanations/:token', component: SharedTeachingExplanation }] })
-    await router.push(`/explanations/${'a'.repeat(48)}${suffix}`)
+    const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/learning-materials/course/:material', component: SharedTeachingExplanation, props: { materialContext: 'course' } }],
+    })
+    await router.push(`/learning-materials/course/73${suffix}`)
     await router.isReady()
     const wrapper = mount(RouterView, { attachTo: document.body, global: { plugins: [router] } })
     wrappers.push(wrapper)
@@ -95,7 +98,7 @@ it('restores the requested step and keeps other URL state while navigating', asy
     window.dispatchEvent(new MessageEvent('message', { source: frame.element.contentWindow, data: { type: 'schooltool-neural-network-step', step: 21 } }))
     await vi.waitFor(() => expect(router.currentRoute.value.query.lernschritt).toBe('21'))
 
-    const restored = await renderShared(router.currentRoute.value.fullPath.split('a'.repeat(48))[1])
+    const restored = await renderShared(router.currentRoute.value.fullPath.slice('/learning-materials/course/73'.length))
     await vi.waitFor(() => expect(restored.wrapper.find('iframe').exists()).toBe(true))
     const restoredFrame = restored.wrapper.get('iframe')
     const restoredMessage = vi.spyOn(restoredFrame.element.contentWindow, 'postMessage')
@@ -117,19 +120,19 @@ it.each([401, 404])('does not render the explanation when access is refused with
     vi.stubGlobal('axios', { get: vi.fn().mockRejectedValue({ response: { status } }) })
     const { wrapper } = await renderShared()
     expect(wrapper.find('.binary-explanation').exists()).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain(status === 401 ? 'Schooltool-Konto' : 'nicht mehr verfügbar')
+    expect(wrapper.get('[role="alert"]').text()).toContain(status === 401 ? 'Schooltool-Konto' : 'nicht verfügbar')
 })
 
 it('does not use an older access response after the link changes', async () => {
     let resolveOld
     vi.stubGlobal('axios', { get: vi.fn().mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve })).mockRejectedValue({ response: { status: 404 } }) })
     const { wrapper, router } = await renderShared()
-    await router.push(`/explanations/${'b'.repeat(48)}`)
+    await router.push('/learning-materials/course/74')
     await flushPromises()
     resolveOld({ data: { explanation: 'decimal-to-binary' } })
     await flushPromises()
     expect(wrapper.find('.binary-explanation').exists()).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain('nicht mehr verfügbar')
+    expect(wrapper.get('[role="alert"]').text()).toContain('nicht verfügbar')
 })
 
 it.each(['curriculum', 'teaching', 'course'])('loads the protected %s assignment context and renders hexadecimal', async materialContext => {

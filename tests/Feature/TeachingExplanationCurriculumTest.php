@@ -124,6 +124,7 @@ test('visible teaching material works without a publication and stays accessible
     $this->getJson($url)->assertOk()->assertJsonPath('explanation', 'decimal-to-binary')->assertJsonPath('return_url', '/student/course/'.$this->course->id);
     $this->getJson('/api/homepage/student/courses/'.$this->course->id)->assertOk()->assertJsonPath('course.course_dates.0.adopted_materials.0.attachments.0.preview_url', $url);
     curriculumExplanationAs($this, $this->teacher);
+    config(['schooltool.teaching_explanation_sharing_enabled' => true]);
     $share = $this->postJson($this->publicationUrl, ['access_mode' => 'public'])->assertOk();
     $this->deleteJson($this->publicationUrl)->assertOk();
     $this->get($share->json('invitation.url'))->assertNotFound();
@@ -132,6 +133,7 @@ test('visible teaching material works without a publication and stays accessible
 });
 
 test('hiding one assignment leaves another course assignment and the separate public share intact', function (): void {
+    config(['schooltool.teaching_explanation_sharing_enabled' => true]);
     $this->putJson($this->visibilityUrl, ['student_visible' => true])->assertOk();
     $first = $this->date->materials()->sole()->attachments()->sole();
     $otherCourse = TeachingCourse::factory()->create([
@@ -188,6 +190,7 @@ test('another teacher cannot manage or open a curriculum or teaching assignment'
 });
 
 test('hexadecimal and binary have independent publications and teaching references', function (): void {
+    config(['schooltool.teaching_explanation_sharing_enabled' => true]);
     $hex = $this->postJson($this->unitEndpoint.'/explanations', ['explanation_key' => 'decimal-to-hexadecimal'])->assertCreated();
     $hexFile = TeachingCurriculumDocument::findOrFail($hex->json('data.id'));
     $this->putJson("/api/admin/teaching/course_dates/{$this->date->id}/curriculum-files/{$hexFile->id}/visibility", ['student_visible' => true])->assertOk();
@@ -204,6 +207,7 @@ test('hexadecimal and binary have independent publications and teaching referenc
 });
 
 test('all registered explanations have separate public shares and course assignment links', function (): void {
+    config(['schooltool.teaching_explanation_sharing_enabled' => true]);
     $explanations = TeachingExplanationCatalog::all();
     $links = [];
     $shares = [];
@@ -221,6 +225,7 @@ test('all registered explanations have separate public shares and course assignm
     foreach (array_diff_key($shares, ['binary-to-hexadecimal' => true]) as $key => $url) {
         $this->getJson('/api/explanations/'.basename($url))->assertOk()->assertJsonPath('explanation', $key);
     }
+    config(['schooltool.teaching_explanation_sharing_enabled' => false]);
     curriculumExplanationAs($this, $this->student);
     foreach ($links as $key => $url) {
         $this->getJson($url)->assertOk()->assertJsonPath('explanation', $key);

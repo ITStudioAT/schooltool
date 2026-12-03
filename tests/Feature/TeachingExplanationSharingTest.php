@@ -19,6 +19,8 @@ uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
     config(['app.key' => 'base64:'.base64_encode(str_repeat('e', 32))]);
+    $this->sharingEnabledByDefault = config('schooltool.teaching_explanation_sharing_enabled');
+    config(['schooltool.teaching_explanation_sharing_enabled' => true]);
     Role::findOrCreate('teacher', 'web');
     Role::findOrCreate('student', 'web');
     $this->school = School::factory()->create();
@@ -40,6 +42,27 @@ function explanationAs(TestCase $test, ?User $user): void
         auth()->guard('web')->logout();
     }
 }
+
+test('standalone explanation sharing is disabled even for existing public links', function (): void {
+    expect($this->sharingEnabledByDefault)->toBeFalse();
+    config(['schooltool.teaching_explanation_sharing_enabled' => $this->sharingEnabledByDefault]);
+    $share = TeachingExplanationShare::factory()->create([
+        'school_id' => $this->school->id,
+        'user_id' => $this->teacher->id,
+        'access_mode' => 'public',
+        'is_active' => true,
+    ]);
+
+    $this->get('/explanations/'.$share->token)->assertNotFound();
+    $this->getJson('/api/explanations/'.$share->token)->assertNotFound();
+
+    explanationAs($this, $this->teacher);
+    $this->getJson($this->base)->assertNotFound();
+    $this->postJson($this->base.'/publication', ['access_mode' => 'authenticated'])->assertNotFound();
+    $this->deleteJson($this->base.'/publication')->assertNotFound();
+    $this->postJson($this->base.'/email-preview')->assertNotFound();
+    expect($share->fresh()->is_active)->toBeTrue();
+});
 
 test('unpublished explanations and invalid links do not deliver the student view', function (): void {
     $share = TeachingExplanationShare::factory()->create(['school_id' => $this->school->id, 'user_id' => $this->teacher->id]);

@@ -112,7 +112,6 @@ const filterApplies = computed(() => (
     (props.section === 'multiple-choice' && !route.query.catalog)
     || (props.section === 'tests' && ['networks', 'device-questions', 'additional-questions'].includes(props.testPage))
     || (props.section === 'games' && props.game === 'number-systems')
-    || (props.section === 'explanations' && Boolean(props.category || props.explanation))
 ))
 const scope = computed(() => {
     const all = selection.value.includes(allSchools)
@@ -137,7 +136,8 @@ provide(teachingToolsSchoolsKey, {
 })
 
 let schoolRequest = 0
-watch(accountKey, loadSchools, { immediate: true })
+const schoolOptionsAccount = computed(() => props.section === 'explanations' ? null : accountKey.value)
+watch(schoolOptionsAccount, loadSchools, { immediate: true })
 
 function validSelection(values) {
     if (values.includes(allSchools) && schools.value.length > 1) return [allSchools]
@@ -147,7 +147,7 @@ function validSelection(values) {
 
 async function loadSchools() {
     const request = ++schoolRequest
-    const key = accountKey.value
+    const key = schoolOptionsAccount.value
     schools.value = []
     selection.value = []
     schoolError.value = false

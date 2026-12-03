@@ -288,6 +288,11 @@ prepare_frontend_artifact() {
         return 1
     fi
 
+    if ! chmod -R g+rX -- "$frontend_artifact_directory"; then
+        echo "The verified frontend artifact could not be made readable by the web server group." >&2
+        return 1
+    fi
+
     echo "Frontend artifact verified for ${release_source_commit}."
 }
 

@@ -12,6 +12,7 @@ return [
     'pagination' => 30,
     'token_expire_time' => 60,
     'noreply_email' => 'noreply@schooltool.at',
+    'teaching_explanation_sharing_enabled' => false,
     'sa_pw' => env('SA_PW'),
     'sa_last_name' => env('SA_LAST_NAME', ''),
     'sa_first_name' => env('SA_FIRST_NAME', ''),

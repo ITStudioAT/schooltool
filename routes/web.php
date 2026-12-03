@@ -12,6 +12,7 @@ use App\Http\Controllers\SharedTeachingExplanationController;
 use App\Http\Controllers\Student\CourseController;
 use App\Http\Controllers\TeachingCourseStudentEntryNotificationConfirmationController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
+use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Route;
 
@@ -48,8 +49,10 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         Route::get('/{matura}/report', [MaturaController::class, 'report'])->name('report');
         Route::get('/{matura}/pdf', [MaturaController::class, 'pdf'])->name('pdf');
     });
-    Route::get('/explanations/{token}', [SharedTeachingExplanationController::class, 'entry'])->where('token', '[A-Za-z0-9]{48}')->name('explanations.entry');
-    Route::get('/api/explanations/{token}', [SharedTeachingExplanationController::class, 'show'])->where('token', '[A-Za-z0-9]{48}')->name('explanations.show');
+    Route::middleware(EnsureTeachingExplanationSharingEnabled::class)->group(function (): void {
+        Route::get('/explanations/{token}', [SharedTeachingExplanationController::class, 'entry'])->where('token', '[A-Za-z0-9]{48}')->name('explanations.entry');
+        Route::get('/api/explanations/{token}', [SharedTeachingExplanationController::class, 'show'])->where('token', '[A-Za-z0-9]{48}')->name('explanations.show');
+    });
 
     Route::middleware(['auth', 'students-timetables-impersonation', 'api-allowed:scope:teaching_access', 'tool-licensed:Lehrertool,auth,scope:teaching_access'])->group(function (): void {
         Route::get('/learning-materials/curriculum/{file}', [CurriculumUnitFileController::class, 'explanation'])

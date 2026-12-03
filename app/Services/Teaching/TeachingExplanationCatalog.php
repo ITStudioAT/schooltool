@@ -78,6 +78,16 @@ class TeachingExplanationCatalog
                 'title' => 'Wie ein neuronales Netz lernt',
                 'category' => 'Künstliche Intelligenz',
             ],
+            'table-design' => [
+                'key' => 'table-design',
+                'title' => 'Tabellenentwurf',
+                'category' => 'Datenbanken',
+            ],
+            'book-queries' => [
+                'key' => 'book-queries',
+                'title' => 'Abfragen',
+                'category' => 'Datenbanken',
+            ],
         ];
     }
 

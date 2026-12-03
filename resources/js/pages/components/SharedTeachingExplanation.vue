@@ -10,19 +10,20 @@
 <script setup>
 import { ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { show } from '@/actions/App/Http/Controllers/SharedTeachingExplanationController'
 import { explanation as curriculumExplanation } from '@/actions/App/Http/Controllers/Admin/Teaching/CurriculumUnitFileController'
 import { explanation as teachingExplanation } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseDateController'
 import { explanation as courseExplanation } from '@/actions/App/Http/Controllers/Student/CourseController'
 import { teachingExplanationComponent } from '@/helpers/teachingExplanations'
 
-const props = defineProps({ materialContext: { type: String, default: null } })
+const props = defineProps({ materialContext: { type: String, required: true } })
 const route = useRoute()
 const loading = ref(false)
 const explanationComponent = shallowRef(null)
 const error = ref('')
 const returnUrl = ref('/')
 let loadVersion = 0
+const materialActions = { curriculum: curriculumExplanation, teaching: teachingExplanation, course: courseExplanation }
+
 async function load() {
     const currentVersion = ++loadVersion
     explanationComponent.value = null
@@ -30,19 +31,18 @@ async function load() {
     loading.value = true
     error.value = ''
     try {
-        const materialActions = { curriculum: curriculumExplanation, teaching: teachingExplanation, course: courseExplanation }
-        const action = props.materialContext ? materialActions[props.materialContext] : show
-        const { data } = await window.axios.get(action.url(String(route.params.material || route.params.token)), { headers: { Accept: 'application/json' } })
+        const action = materialActions[props.materialContext]
+        const { data } = await window.axios.get(action.url(String(route.params.material)), { headers: { Accept: 'application/json' } })
         if (currentVersion !== loadVersion) return
         explanationComponent.value = teachingExplanationComponent(data.explanation)
         if (typeof data.return_url === 'string' && data.return_url.startsWith('/') && !data.return_url.startsWith('//')) returnUrl.value = data.return_url
         if (!explanationComponent.value) error.value = 'Diese Erklärung ist nicht mehr verfügbar.'
     } catch (failure) {
         if (currentVersion !== loadVersion) return
-        error.value = failure.response?.status === 401 ? 'Bitte melde dich mit deinem Schooltool-Konto an und öffne den Link erneut.' : props.materialContext ? 'Dieses Unterrichtsmaterial ist für dich nicht verfügbar.' : 'Diese Freigabe ist nicht mehr verfügbar.'
+        error.value = failure.response?.status === 401 ? 'Bitte melde dich mit deinem Schooltool-Konto an und öffne das Unterrichtsmaterial erneut.' : 'Dieses Unterrichtsmaterial ist für dich nicht verfügbar.'
     } finally { if (currentVersion === loadVersion) loading.value = false }
 }
-watch([() => route.params.token, () => route.params.material, () => props.materialContext], load, { immediate: true })
+watch([() => route.params.material, () => props.materialContext], load, { immediate: true })
 </script>
 
 <style scoped>

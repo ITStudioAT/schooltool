@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter, RouterLink, RouterView } from 'vue-r
 import { routes } from '../../../../../../resources/routes/admin.js'
 import { roomPlanPracticalScore, roomPlanTaskSteps } from '@/pages/admin/teachingTools/networkRoomPlanTasks'
 import { formatPoints } from '@/pages/admin/teachingTools/networkTestDisplay'
+import { teachingExplanationCategories, teachingExplanations } from '@/helpers/teachingExplanations'
 
 vi.mock('@/pages/admin/teachingTools/MultipleChoiceWorkspace.vue', () => ({
     default: { template: '<div data-test="mc-workspace">Vorhandener MC-Workflow</div>' },
@@ -15,12 +16,11 @@ vi.mock('@/pages/admin/teachingTools/NumberSystemsGame.vue', () => ({
 }))
 
 const wrappers = []
-const sharingState = { available: true, published: false, access_mode: 'authenticated', invitation: null, courses: [{ id: 21, title: '2A' }], groups: [] }
 const examsEndpoint = '/api/admin/teaching-tools/tests/networks/exams'
 const networkExamSettings = { courses: [], room_plans: [], pool_sizes: { device: 5, additional: 0 }, timezone: 'Europe/Vienna', tests: [] }
 beforeEach(() => {
     vi.stubGlobal('axios', {
-        get: vi.fn(async (url: string) => ({ data: url === examsEndpoint ? networkExamSettings : sharingState })),
+        get: vi.fn(async (url: string) => ({ data: url === examsEndpoint ? networkExamSettings : {} })),
         post: vi.fn(), delete: vi.fn(),
     })
 })
@@ -1120,7 +1120,7 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.get('a[href="/admin/teaching-tools/explanations"]').attributes('aria-pressed')).toBe('true')
         expect(wrapper.get('h1').text()).toBe('Erklärungen')
         expect(wrapper.find('[aria-label="Dezimal auf Dual öffnen"]').exists()).toBe(false)
-        expect(wrapper.get('[aria-label="Verfügbare Kategorien"]').findAll('a')).toHaveLength(3)
+        expect(wrapper.get('[aria-label="Verfügbare Kategorien"]').findAll('a')).toHaveLength(4)
         await wrapper.get('[aria-label="Zahlensysteme öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/number-systems')
@@ -1190,6 +1190,30 @@ describe('Teaching tools navigation', () => {
         expect(window.axios.post).not.toHaveBeenCalled()
     })
 
+    it('keeps descriptions in the details and removes the school filter from explanations', async () => {
+        const schools = [
+            { id: 21, name: 'Schule Nord', can_target: true },
+            { id: 22, name: 'Schule Süd', can_target: true },
+        ]
+        window.localStorage.setItem('schooltool:teaching-tools:schools:1:21', JSON.stringify(['all']))
+        window.axios.get.mockImplementation(async url => ({
+            data: url.includes('school_options=1') ? { schools } : {},
+        }))
+
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/number-systems', 'mailpit', 1)
+        const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
+        expect(cards.text()).not.toContain('Immer durch zwei teilen')
+        expect(cards.text()).not.toContain('Schule Nord')
+        expect(cards.text()).not.toContain('Schule Süd')
+
+        await cards.get('[aria-label="Dezimal auf Dual öffnen"]').trigger('click')
+        await flushPromises()
+        expect(wrapper.text()).toContain('Immer durch zwei teilen')
+        expect(wrapper.text()).not.toContain('Schule Nord')
+        expect(wrapper.find('.teaching-school-filter').exists()).toBe(false)
+        expect(window.axios.get).not.toHaveBeenCalled()
+    })
+
     it('opens the artificial intelligence category and its interactive student preview without publishing', async () => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations')
 
@@ -1201,12 +1225,267 @@ describe('Teaching tools navigation', () => {
         await flushPromises()
         expect(wrapper.get('h1').text()).toBe('Wie ein neuronales Netz lernt')
         expect(wrapper.get('.explanations__back').attributes('href')).toBe('/admin/teaching-tools/explanations/artificial-intelligence')
-        expect(window.axios.get).toHaveBeenCalledWith('/api/admin/teaching-explanations/neural-network-learning')
 
         await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] iframe').attributes('title')).toBe('Wie ein neuronales Netz lernt'))
         expect(wrapper.get('[role="dialog"] iframe').attributes('sandbox')).toBe('allow-scripts')
         expect(window.axios.post).not.toHaveBeenCalled()
+    })
+
+    it('starts the table design lesson with a question and reveals the book and its fields in order', async () => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations')
+
+        const databaseCategory = wrapper.get('[aria-label="Datenbanken öffnen"]')
+        expect(databaseCategory.text()).toContain('2 Erklärungen')
+        await databaseCategory.trigger('click')
+        await flushPromises()
+        expect(wrapper.get('h1').text()).toBe('Datenbanken')
+
+        await wrapper.get('[aria-label="Tabellenentwurf öffnen"]').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/table-design')
+        expect(wrapper.get('h1').text()).toBe('Tabellenentwurf')
+        expect(wrapper.get('.explanations__back').attributes('href')).toBe('/admin/teaching-tools/explanations/databases')
+
+        await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h2').text()).toBe('Welche Informationen sind wichtig?'))
+        const dialog = wrapper.get('[role="dialog"]')
+        const click = async (label: string) => {
+            await dialog.findAll('button').find(button => button.text() === label)!.trigger('click')
+            await flushPromises()
+        }
+        const progress = dialog.get('.lesson-progress')
+        const lessonContent = () => dialog.get('.table-design-lesson > section')
+        expect(progress.text()).toBe('Schritt 1 von 40')
+        expect(dialog.text()).toContain('Was sollte eine Schulbibliothek zu jedem Buch speichern?')
+        expect(dialog.find('img').exists()).toBe(false)
+        expect(dialog.find('table').exists()).toBe(false)
+
+        await click('Buch ansehen')
+        expect(dialog.get('h2').text()).toBe('Factfulness')
+        expect(dialog.get('img').attributes('alt')).toContain('Factfulness')
+        expect(dialog.find('table').exists()).toBe(false)
+
+        await click('Buch aufschlagen')
+        expect(dialog.get('h2').text()).toBe('Ein Blick ins Buch')
+        expect(dialog.text()).toContain('Ullstein Taschenbuch')
+        expect(lessonContent().text()).not.toContain('Wie soll die Tabelle heißen?')
+        expect(dialog.find('table').exists()).toBe(false)
+
+        await click('Weiter zur Tabelle')
+        expect(dialog.get('h2').text()).toBe('Was ist eine Tabelle?')
+        const example = dialog.get('[aria-label="Beispieltabelle mit einem Buchexemplar"]')
+        expect(example.findAll('thead th').map(cell => cell.text())).toEqual(['Titel', 'Verlag'])
+        expect(example.findAll('tbody td').map(cell => cell.text())).toEqual(['Factfulness', 'Ullstein Taschenbuch'])
+        expect(dialog.findAll('dt').map(term => term.text())).toEqual(['Spalte (Feld)', 'Zeile (Datensatz)', 'Zelle'])
+
+        await click('Weiter zum Tabellennamen')
+        expect(dialog.get('h2').text()).toBe('Wie soll die Tabelle heißen?')
+        expect(progress.text()).toBe('Schritt 5 von 40')
+        expect(dialog.text()).toContain('Singular')
+        expect(dialog.text()).toContain('Plural')
+        expect(dialog.text()).toContain('Deutsch oder Englisch')
+        expect(dialog.get('code').text()).toBe('buch')
+        expect(dialog.find('table').exists()).toBe(false)
+
+        await click('Felder entwerfen')
+        const fields = [
+            'titel', 'untertitel', 'hauptautor', 'isbn', 'verlag', 'erscheinungsjahr', 'auflage',
+            'sprache', 'seitenzahl', 'genre', 'harter_einband', 'regalstandort', 'anschaffungsdatum', 'anschaffungspreis',
+        ]
+        const discoveredFields = dialog.get('[aria-label="Gefundene Felder"]')
+        for (const [index, field] of fields.entries()) {
+            expect(dialog.get('h2').text()).toBe(`Feld ${index + 2} · ${field}`)
+            expect(progress.text()).toBe(`Schritt ${index + 6} von 40`)
+            expect(dialog.get('#table-design-current-name').text()).toBe('Tabelle buch')
+            expect(discoveredFields.findAll('thead th').map(cell => cell.text())).toEqual(['Feld', 'Beispiel', 'Kommentar'])
+            expect(discoveredFields.findAll('tbody th').map(cell => cell.text())).toEqual(fields.slice(0, index + 1))
+            const currentField = discoveredFields.get('tr[aria-current="true"]')
+            expect(currentField.get('th').text()).toBe(field)
+            const cells = currentField.findAll('td')
+            expect(cells[0].text()).not.toBe('')
+            if (field === 'harter_einband') expect(cells[0].text()).toBe('Nein')
+            expect(cells[1].text()).not.toBe('')
+            expect(lessonContent().text()).not.toContain('AUTO_INCREMENT')
+            await click(index === fields.length - 1 ? 'Weiter zu den Datentypen' : 'Weiter')
+        }
+
+        expect(dialog.get('h2').text()).toBe('Was ist ein MySQL-Datentyp?')
+        expect(progress.text()).toBe('Schritt 20 von 40')
+        expect(dialog.find('table').exists()).toBe(false)
+
+        await click('Datentypen zuordnen')
+        const dataTypeTable = () => dialog.get('[aria-label="Gefundene Felder"]')
+        const displayedTypes = () => dataTypeTable().findAll('tbody tr').map(row => row.findAll('td')[1].text())
+        const mysqlTypes = [
+            'VARCHAR(255)', 'VARCHAR(255)', 'VARCHAR(160)', 'CHAR(13)', 'VARCHAR(120)', 'INT UNSIGNED',
+            'SMALLINT UNSIGNED', 'VARCHAR(40)', 'SMALLINT UNSIGNED', 'VARCHAR(80)', 'TINYINT(1)',
+            'VARCHAR(80)', 'DATE', 'DECIMAL(7,2)',
+        ]
+        const bindingIndex = fields.indexOf('harter_einband')
+        for (const [index, field] of fields.entries()) {
+            expect(dialog.get('h2').text()).toBe(`MySQL-Datentyp für ${field}`)
+            const stepNumber = index + 21 + (index > bindingIndex ? 2 : 0)
+            expect(progress.text()).toBe(`Schritt ${stepNumber} von 40`)
+            expect(dataTypeTable().findAll('tbody th').map(cell => cell.text())).toEqual(fields)
+            const expectedTypes = mysqlTypes.map((type, typeIndex) => typeIndex <= index ? type : 'Offen')
+            if (index === bindingIndex) expectedTypes[index] = 'BOOLEAN'
+            expect(displayedTypes()).toEqual(expectedTypes)
+            const currentField = dataTypeTable().get('tr[aria-current="true"]')
+            expect(currentField.get('th').text()).toBe(field)
+            expect(currentField.findAll('td')[2].text()).toContain(expectedTypes[index].split('(')[0])
+            if (index === bindingIndex) {
+                expect(currentField.findAll('td')[0].text()).toContain('Nein (0)')
+                await click('Weiter')
+                expect(dialog.get('h2').text()).toBe('Warum zeigt MySQL TINYINT(1) an?')
+                expect(dialog.text()).toContain('ist in MySQL ein Alias für')
+                expect(dialog.find('table').exists()).toBe(false)
+
+                await click('Änderung anzeigen')
+                expect(dialog.get('h2').text()).toBe('Aktualisierter Datentyp für harter_einband')
+                expect(displayedTypes()[index]).toBe('TINYINT(1)')
+                expect(dataTypeTable().get('tr[aria-current="true"]').text()).toContain('Nein (0)')
+            }
+            await click(index === fields.length - 1 ? 'Zum Primärschlüssel' : 'Weiter')
+        }
+
+        expect(dialog.get('h2').text()).toBe('Was ist ein Primärschlüssel?')
+        expect(progress.text()).toBe('Schritt 37 von 40')
+        expect(dialog.text()).toContain('Jeder Schlüsselwert kommt nur einmal vor')
+        expect(dialog.findAll('dt').map(term => term.text())).toEqual(['Ein Feld', 'Kombination mehrerer Felder'])
+        expect(lessonContent().text()).not.toContain('AUTO_INCREMENT')
+
+        await click('Felder prüfen')
+        expect(dialog.get('h2').text()).toBe('Welches unserer Felder eignet sich?')
+        expect(progress.text()).toBe('Schritt 38 von 40')
+        expect(dialog.findAll('dt').map(term => term.text())).toEqual(['titel', 'isbn', 'regalstandort'])
+        expect(dialog.text()).toContain('Wenn jede Zeile eine andere Ausgabe mit ISBN enthält, eignet sich die ISBN als Primärschlüssel.')
+        expect(lessonContent().text()).not.toContain('AUTO_INCREMENT')
+
+        await click('ID einführen')
+        expect(dialog.get('h2').text()).toBe('Feld 1 · id')
+        expect(progress.text()).toBe('Schritt 39 von 40')
+        expect(dialog.get('#table-design-current-name').text()).toBe('Tabelle buch')
+        expect(dataTypeTable().findAll('tbody th').map(cell => cell.text())).toEqual(['id', ...fields])
+        expect(dataTypeTable().get('tr[aria-current="true"] th').text()).toBe('id')
+        const idTypeCell = dataTypeTable().get('tr[aria-current="true"] .lesson-field-type')
+        expect(idTypeCell.findAll('code').map(code => code.text())).toEqual(['INT UNSIGNED', 'AUTO_INCREMENT'])
+        expect(displayedTypes().slice(1)).toEqual(mysqlTypes)
+        expect(dialog.text()).toContain('PRIMARY KEY')
+        expect(dialog.text()).toContain('In unserem Beispiel bekommt ein Exemplar die ID 42 und das nächste die ID 43.')
+        expect(dialog.text()).toContain('id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY')
+
+        await click('Zurück')
+        expect(dialog.get('h2').text()).toBe('Welches unserer Felder eignet sich?')
+        expect(lessonContent().text()).not.toContain('AUTO_INCREMENT')
+        await click('ID einführen')
+        await click('Datentypen im Überblick')
+        expect(dialog.get('h2').text()).toBe('Die wichtigsten MySQL-Datentypen')
+        expect(progress.text()).toBe('Schritt 40 von 40')
+        const overview = dialog.get('[aria-label="Überblick über MySQL-Datentypen"]')
+        expect(overview.findAll('tbody th').map(cell => cell.text()))
+            .toEqual(['VARCHAR(n)', 'CHAR(n)', 'TEXT', 'SMALLINT', 'INT', 'BIGINT', 'DECIMAL(p,s)', 'DATE', 'TIME', 'DATETIME', 'TIMESTAMP', 'BOOLEAN'])
+        expect(overview.findAll('thead th').map(cell => cell.text())).toContain('Maximum')
+        expect(overview.findAll('tbody tr').every(row => row.findAll('td')[1].text().length > 'Maximum'.length)).toBe(true)
+        expect(overview.text()).toContain('Kurze Texte.')
+        expect(overview.text()).toContain('VARCHAR(255) erlaubt bis zu 255 Zeichen.')
+        expect(overview.text()).toContain('65.535 Bytes. Bei einem Byte pro Zeichen')
+        expect(overview.text()).toContain('838:59:59')
+        expect(overview.text()).toContain('2038-01-19 03:14:07 UTC')
+        await click('Von vorne beginnen')
+        expect(dialog.get('h2').text()).toBe('Welche Informationen sind wichtig?')
+        expect(progress.text()).toBe('Schritt 1 von 40')
+        expect(router.currentRoute.value.query.lernschritt).toBeUndefined()
+        expect(window.axios.post).not.toHaveBeenCalled()
+    })
+
+    it('opens the book query table and keeps edits and new books after a fresh load', async () => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/databases')
+        const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
+        expect(cards.findAll('a').map(link => link.attributes('aria-label'))).toEqual(['Tabellenentwurf öffnen', 'Abfragen öffnen'])
+
+        await cards.get('[aria-label="Abfragen öffnen"]').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/book-queries')
+        await wrapper.findAll('button').find(button => button.text() === 'Tabelle buch öffnen')!.trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('[role="dialog"] tbody').findAll('tr')).toHaveLength(100))
+        const dialog = wrapper.get('[role="dialog"]')
+
+        await dialog.get('[aria-label="Buch 42 bearbeiten"]').trigger('click')
+        await dialog.get('input[name="titel"]').setValue('Factfulness, bearbeitet')
+        await dialog.get('form').trigger('submit')
+        await vi.waitFor(() => expect(dialog.text()).toContain('Buch 42 gespeichert.'))
+
+        await dialog.findAll('button').find(button => button.text() === 'Buch hinzufügen')!.trigger('click')
+        await dialog.get('input[name="titel"]').setValue('Neues Testbuch')
+        await dialog.get('input[name="harter_einband"]').setValue(true)
+        await dialog.get('form').trigger('submit')
+        await vi.waitFor(() => expect(dialog.text()).toContain('Buch 101 gespeichert.'))
+
+        const restored = await renderTools(router.currentRoute.value.fullPath)
+        await vi.waitFor(() => expect(restored.wrapper.get('[role="dialog"] tbody').findAll('tr')).toHaveLength(101))
+        const rows = restored.wrapper.get('[role="dialog"] tbody')
+        const editedRow = rows.get('[aria-label="Buch 42 bearbeiten"]').element.closest('tr')
+        expect(editedRow?.textContent).toContain('Factfulness, bearbeitet')
+        expect(editedRow?.lastElementChild?.textContent).toBe('16,50')
+        const newRow = rows.get('[aria-label="Buch 101 bearbeiten"]').element.closest('tr')
+        expect(newRow?.textContent).toContain('Neues Testbuch')
+        expect(newRow?.textContent).toContain('Ja (1)')
+        expect(window.axios.post).not.toHaveBeenCalled()
+    })
+
+    it('jumps directly to any table design page from the step picker', async () => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/table-design?preview=1&other=kept#section')
+        const dialog = wrapper.get('[role="dialog"]')
+        await vi.waitFor(() => expect(dialog.get('h2').text()).toBe('Welche Informationen sind wichtig?'))
+        const stepPicker = dialog.get('select')
+        expect(stepPicker.findAll('option')).toHaveLength(40)
+
+        await stepPicker.setValue('39')
+        await flushPromises()
+        expect(dialog.get('h2').text()).toBe('Die wichtigsten MySQL-Datentypen')
+        expect(router.currentRoute.value.query).toEqual({ preview: '1', other: 'kept', lernschritt: 'datentypen-ueberblick' })
+        expect(router.currentRoute.value.hash).toBe('#section')
+
+        const restored = await renderTools(router.currentRoute.value.fullPath)
+        const restoredDialog = restored.wrapper.get('[role="dialog"]')
+        await vi.waitFor(() => expect(restoredDialog.get('select').element.value).toBe('39'))
+
+        await restoredDialog.get('select').setValue('7')
+        await flushPromises()
+        expect(restoredDialog.get('h2').text()).toBe('Feld 4 · hauptautor')
+        expect(restored.router.currentRoute.value.query.lernschritt).toBe('8')
+    })
+
+    it('restores the table design step from the URL and preserves the preview, other parameters and hash', async () => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/table-design?preview=1&lernschritt=8&other=kept#section')
+        const dialog = wrapper.get('[role="dialog"]')
+        await vi.waitFor(() => expect(dialog.get('h2').text()).toBe('Feld 4 · hauptautor'))
+        expect(dialog.get('[aria-label="Gefundene Felder"]').findAll('tbody th').map(cell => cell.text()))
+            .toEqual(['titel', 'untertitel', 'hauptautor'])
+
+        await dialog.findAll('button').find(button => button.text() === 'Weiter')!.trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.query).toEqual({ preview: '1', lernschritt: '9', other: 'kept' })
+        expect(router.currentRoute.value.hash).toBe('#section')
+
+        const restored = await renderTools(router.currentRoute.value.fullPath)
+        await vi.waitFor(() => expect(restored.wrapper.get('[role="dialog"] h2').text()).toBe('Feld 5 · isbn'))
+
+        const dataType = await renderTools('/admin/teaching-tools/explanations/table-design?preview=1&lernschritt=datentyp-isbn')
+        const dataTypeDialog = dataType.wrapper.get('[role="dialog"]')
+        await vi.waitFor(() => expect(dataTypeDialog.get('h2').text()).toBe('MySQL-Datentyp für isbn'))
+        expect(dataTypeDialog.get('tr[aria-current="true"]').text()).toContain('CHAR(13)')
+
+        const binding = await renderTools('/admin/teaching-tools/explanations/table-design?preview=1&lernschritt=datentyp-einband')
+        await vi.waitFor(() => expect(binding.wrapper.get('[role="dialog"] h2').text()).toBe('MySQL-Datentyp für harter_einband'))
+
+        const storedBinding = await renderTools('/admin/teaching-tools/explanations/table-design?preview=1&lernschritt=datentyp-harter_einband-gespeichert')
+        await vi.waitFor(() => expect(storedBinding.wrapper.get('[role="dialog"] h2').text()).toBe('Aktualisierter Datentyp für harter_einband'))
+        expect(storedBinding.wrapper.get('tr[aria-current="true"] .lesson-field-type').text()).toBe('TINYINT(1)')
+
+        const legacy = await renderTools('/admin/teaching-tools/explanations/table-design?preview=1&lernschritt=20')
+        await vi.waitFor(() => expect(legacy.wrapper.get('[role="dialog"] h2').text()).toBe('Feld 1 · id'))
     })
 
     it('keeps the student preview and other URL state when the learning step changes', async () => {
@@ -1221,30 +1500,7 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.find('[role="dialog"] iframe').exists()).toBe(true)
     })
 
-    it('shows the confirmed availability and an unknown status when the status refresh fails', async () => {
-        const url = 'https://schooltool.example/explanations/active'
-        window.axios.get.mockImplementation(path => {
-            if (path.endsWith('/binary-to-hexadecimal')) return Promise.reject(new Error('Unavailable'))
-            if (path.endsWith('/decimal-to-binary')) return Promise.resolve({ data: { ...sharingState, published: true, invitation: { url } } })
-            if (path.endsWith('/hexadecimal-to-binary')) return Promise.resolve({ data: { ...sharingState, available: false, published: true, invitation: { url } } })
-            return Promise.resolve({ data: sharingState })
-        })
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/number-systems')
-
-        expect(wrapper.find('[aria-label="Dezimal auf Dual: veröffentlicht"]').exists()).toBe(true)
-        expect(wrapper.find('[aria-label="Dezimal auf Hexadezimal: nicht verfügbar"]').exists()).toBe(true)
-        expect(wrapper.find('[aria-label="Dual auf Hexadezimal: Status unbekannt"]').exists()).toBe(true)
-        expect(wrapper.find('[aria-label="Hexadezimal auf Dual: nicht verfügbar"]').exists()).toBe(true)
-
-        window.axios.get.mockRejectedValueOnce(new Error('Unavailable'))
-        await wrapper.get('button[aria-label="Dezimal auf Dual: Link kopieren"]').trigger('click')
-        await flushPromises()
-        expect(wrapper.find('[aria-label="Dezimal auf Dual: veröffentlicht"]').exists()).toBe(false)
-        expect(wrapper.find('[aria-label="Dezimal auf Dual: Status unbekannt"]').exists()).toBe(true)
-        expect(wrapper.text()).toContain('Der aktuelle Link konnte nicht geladen werden')
-    })
-
-    it('opens the network learning area, student preview and sharing setup', async () => {
+    it('opens the network learning area and its student preview', async () => {
         const { wrapper } = await renderTools('/admin/teaching-tools/explanations')
         expect(wrapper.get('[aria-label="Netzwerke öffnen"]').text()).toContain('7 Erklärungen')
         expect(wrapper.get('[aria-label="Verfügbare Kategorien"]').find('.explanation-tile__preview').exists()).toBe(false)
@@ -1264,17 +1520,10 @@ describe('Teaching tools navigation', () => {
         expect(wrapper.get('h1').text()).toBe('Netzwerkgrundlagen und Geräte')
         expect(wrapper.get('.explanations__back').attributes('href')).toBe('/admin/teaching-tools/explanations/networks')
         expect(wrapper.text()).not.toContain('Mit eigener Zahl')
-        expect(window.axios.get).toHaveBeenCalledWith('/api/admin/teaching-explanations/network-fundamentals')
         expect(window.axios.post).not.toHaveBeenCalled()
         await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toContain('Netzwerkgrundlagen'))
         await wrapper.findAll('button').find(button => button.text() === 'Vorschau beenden').trigger('click')
-        window.axios.post.mockResolvedValueOnce({ data: { ...sharingState, published: true, access_mode: 'public', invitation: { url: 'https://schooltool.example/explanations/network', qr_data_url: 'data:image/svg+xml;base64,test' } } })
-        await wrapper.get('input[value="public"]').setValue(true)
-        await wrapper.findAll('button').find(button => button.text() === 'Veröffentlichen').trigger('click')
-        await flushPromises()
-        expect(window.axios.post).toHaveBeenCalledWith('/api/admin/teaching-explanations/network-fundamentals/publication', { access_mode: 'public' })
-        expect(wrapper.get('.explanation-detail__link input').element.value).toBe('https://schooltool.example/explanations/network')
     })
 
     it('opens network protocols and loads the interactive student preview without publishing', async () => {
@@ -1282,7 +1531,6 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Netzwerkprotokolle und Dienste öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/network-protocols')
-        expect(window.axios.get).toHaveBeenCalledWith('/api/admin/teaching-explanations/network-protocols')
         await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] .protocols-lesson h1').text()).toBe('Netzwerkprotokolle und Dienste'))
         expect(wrapper.get('[role="dialog"]').text()).toContain('Client und Server')
@@ -1294,7 +1542,6 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Netzwerksicherheit und Datenschutz öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/network-security')
-        expect(window.axios.get).toHaveBeenCalledWith('/api/admin/teaching-explanations/network-security')
         await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] .security-lesson h1').text()).toBe('Netzwerksicherheit und Datenschutz'))
         expect(wrapper.get('[role="dialog"]').text()).toContain('Vertraulichkeit')
@@ -1306,7 +1553,6 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Netzwerke planen, betreiben und Störungen erkennen öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/network-operations')
-        expect(window.axios.get).toHaveBeenCalledWith('/api/admin/teaching-explanations/network-operations')
         await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] .operations-lesson h1').text()).toBe('Netzwerke planen, betreiben und Störungen erkennen'))
         expect(wrapper.get('[role="dialog"]').text()).toContain('Nutzung und Dienste')
@@ -1318,7 +1564,6 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="IP-Adressen, Netze und Routing öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/network-addressing')
-        expect(window.axios.get).toHaveBeenCalledWith('/api/admin/teaching-explanations/network-addressing')
         await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] .addressing-lesson h1').text()).toBe('IP-Adressen, Netze und Routing'))
         expect(wrapper.get('[role="dialog"]').text()).toContain('Was passiert wann?')
@@ -1330,7 +1575,6 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Übertragungsmedien, LAN und WLAN öffnen"]').trigger('click')
         await flushPromises()
         expect(wrapper.get('h1').text()).toBe('Übertragungsmedien, LAN und WLAN')
-        expect(window.axios.get).toHaveBeenCalledWith('/api/admin/teaching-explanations/network-media')
         await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toBe('Übertragungsmedien, LAN und WLAN'))
     })
@@ -1340,145 +1584,34 @@ describe('Teaching tools navigation', () => {
         await wrapper.get('[aria-label="Datenkommunikation und Internet öffnen"]').trigger('click')
         await flushPromises()
         expect(wrapper.get('h1').text()).toBe('Datenkommunikation und Internet')
-        expect(window.axios.get).toHaveBeenCalledWith('/api/admin/teaching-explanations/network-communication')
         await wrapper.findAll('button').find(button => button.text() === 'Schüleransicht testen').trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toBe('Datenkommunikation und Internet'))
     })
 
-    it.each([
-        ['decimal-to-binary', 'Dezimal auf Dual'],
-        ['decimal-to-hexadecimal', 'Dezimal auf Hexadezimal'],
-        ['binary-to-hexadecimal', 'Dual auf Hexadezimal'],
-        ['hexadecimal-to-binary', 'Hexadezimal auf Dual'],
-        ['binary-to-decimal', 'Dual auf Dezimal'],
-        ['hexadecimal-to-decimal', 'Hexadezimal auf Dezimal'],
-    ])('copies the current student link for %s directly from its card', async (key, title) => {
-        const writeText = vi.fn().mockResolvedValue(undefined)
-        vi.stubGlobal('navigator', { clipboard: { writeText } })
-        window.axios.get.mockImplementation(url => Promise.resolve({ data: { ...sharingState, published: true,
-            invitation: { url: `https://schooltool.example/explanations/${url.split('/').at(-1)}` } } }))
-        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/number-systems')
-        const currentUrl = `https://schooltool.example/explanations/${key}-current`
-        window.axios.get.mockResolvedValueOnce({ data: { ...sharingState, published: true,
-            invitation: { url: currentUrl } } })
+    it.each(teachingExplanationCategories.map(({ key }) => key))('shows only explanation links on the %s cards', async category => {
+        const { wrapper } = await renderTools(`/admin/teaching-tools/explanations/${category}`)
+        const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
+        const expectedLinks = teachingExplanations
+            .filter(explanation => explanation.category === category)
+            .map(({ key }) => `/admin/teaching-tools/explanations/${key}`)
 
-        await wrapper.get(`button[aria-label="${title}: Link kopieren"]`).trigger('click')
-        await flushPromises()
-
-        expect(writeText).toHaveBeenCalledExactlyOnceWith(currentUrl)
-        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/number-systems')
-        expect(wrapper.get(`button[aria-label="${title}: Link kopieren"]`).text()).toContain('Link kopiert')
-        expect(window.axios.post).not.toHaveBeenCalled()
-        expect(window.axios.delete).not.toHaveBeenCalled()
+        expect(cards.findAll('a').map(link => link.attributes('href'))).toEqual(expectedLinks)
+        expect(cards.find('button, input, [role="img"]').exists()).toBe(false)
+        expect(window.axios.get).not.toHaveBeenCalled()
     })
 
-    it('opens sharing setup for an unpublished card without publishing it', async () => {
-        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/number-systems')
+    it.each(teachingExplanations.map(({ key, previewButtonLabel }) => [key, previewButtonLabel ?? 'Schüleransicht testen']))(
+        'offers the student preview without separate sharing for %s',
+        async (key, buttonLabel) => {
+            const { wrapper } = await renderTools(`/admin/teaching-tools/explanations/${key}`)
+            const detail = wrapper.get('.explanation-detail')
 
-        await wrapper.get('button[aria-label="Dezimal auf Dual: Link einrichten"]').trigger('click')
-        await flushPromises()
-
-        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/decimal-to-binary')
-        expect(window.axios.post).not.toHaveBeenCalled()
-    })
-
-    it('offers the student link for manual copying when clipboard access fails', async () => {
-        vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('Denied')) } })
-        const url = 'https://schooltool.example/explanations/manual'
-        window.axios.get.mockResolvedValue({ data: { ...sharingState, published: true,
-            invitation: { url, local_only: true } } })
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/number-systems')
-
-        await wrapper.get('button[aria-label="Dezimal auf Dual: Link kopieren"]').trigger('click')
-        await flushPromises()
-
-        const card = wrapper.get('button[aria-label="Dezimal auf Dual: Link kopieren"]').element.closest('li')!
-        expect(card.querySelector('input')?.value).toBe(url)
-        expect(card.textContent).toContain('Textfeld markieren und kopieren')
-        expect(card.textContent).toContain('nur auf diesem Rechner erreichbar')
-        expect(card.querySelector('[aria-label="Dezimal auf Dual: veröffentlicht"]')).not.toBeNull()
-        expect(card.querySelector('button')?.textContent).not.toContain('Link kopiert')
-    })
-
-    it.each(['revoked', 'unavailable'])('does not copy a stale link when sharing is %s', async condition => {
-        const writeText = vi.fn()
-        vi.stubGlobal('navigator', { clipboard: { writeText } })
-        window.axios.get.mockResolvedValue({ data: { ...sharingState, published: true,
-            invitation: { url: 'https://schooltool.example/explanations/stale' } } })
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/number-systems')
-        if (condition === 'revoked') window.axios.get.mockResolvedValueOnce({ data: sharingState })
-        else window.axios.get.mockRejectedValueOnce(new Error('Offline'))
-
-        await wrapper.get('button[aria-label="Dezimal auf Dual: Link kopieren"]').trigger('click')
-        await flushPromises()
-
-        expect(writeText).not.toHaveBeenCalled()
-        expect(wrapper.get('[role="alert"]').text()).toContain(condition === 'revoked' ? 'nicht freigegeben' : 'nicht geladen')
-        expect(wrapper.find(`[aria-label="Dezimal auf Dual: ${condition === 'revoked' ? 'nicht verfügbar' : 'Status unbekannt'}"]`).exists()).toBe(true)
-        expect(window.axios.post).not.toHaveBeenCalled()
-    })
-
-    it('distinguishes unsaved access selection and replaces link and QR only after a successful save', async () => {
-        const previous = { ...sharingState, published: true, invitation: { url: 'https://schooltool.example/explanations/old', qr_data_url: 'data:image/svg+xml;base64,old' } }
-        window.axios.get.mockResolvedValue({ data: previous })
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/decimal-to-hexadecimal')
-        expect(wrapper.get('h1').text()).toBe('Dezimal auf Hexadezimal')
-        await wrapper.get('input[value="public"]').setValue(true)
-        expect(window.axios.post).not.toHaveBeenCalled()
-        expect(wrapper.get('.explanation-unsaved').text()).toContain('bisherige Link und QR-Code ungültig')
-        expect(wrapper.get('.explanation-detail__link input').element.value).toBe(previous.invitation.url)
-        const save = wrapper.findAll('button').find(button => button.text() === 'Zugangsänderung speichern')!
-        window.axios.post.mockRejectedValueOnce({ response: { data: { message: 'Speichern fehlgeschlagen' } } })
-        await save.trigger('click')
-        await flushPromises()
-        expect(wrapper.get('[role="alert"]').text()).toContain('Speichern fehlgeschlagen')
-        expect(wrapper.find('.explanation-success').exists()).toBe(false)
-        expect(wrapper.get('.explanation-detail__link input').element.value).toBe(previous.invitation.url)
-        window.axios.post.mockResolvedValueOnce({ data: { ...previous, access_mode: 'public', invitation: { url: 'https://schooltool.example/explanations/new', qr_data_url: 'data:image/svg+xml;base64,new' } } })
-        await save.trigger('click')
-        await flushPromises()
-        expect(window.axios.post).toHaveBeenLastCalledWith('/api/admin/teaching-explanations/decimal-to-hexadecimal/publication', { access_mode: 'public' })
-        expect(wrapper.find('.explanation-unsaved').exists()).toBe(false)
-        expect(wrapper.get('.explanation-success').text()).toContain('Zugang gespeichert')
-        expect(wrapper.get('.explanation-detail__link input').element.value).toContain('/new')
-        expect(wrapper.get('.explanation-detail__qr').attributes('src')).toBe('data:image/svg+xml;base64,new')
-    })
-
-    it('publishes only on explicit action with the chosen access and can revoke the share', async () => {
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/decimal-to-binary')
-        expect(window.axios.post).not.toHaveBeenCalled()
-        window.axios.post.mockResolvedValue({ data: { ...sharingState, published: true, access_mode: 'public', invitation: { url: 'https://schooltool.example/explanations/token', qr_data_url: 'data:image/svg+xml;base64,test' } } })
-        await wrapper.get('input[value="public"]').setValue(true)
-        await wrapper.findAll('button').find(button => button.text() === 'Veröffentlichen').trigger('click')
-        await flushPromises()
-        expect(window.axios.post).toHaveBeenCalledWith('/api/admin/teaching-explanations/decimal-to-binary/publication', { access_mode: 'public' })
-        expect(wrapper.get('img[alt="QR-Code zur freigegebenen Erklärung"]').attributes('src')).toBe('data:image/svg+xml;base64,test')
-        window.axios.delete.mockResolvedValue({ data: sharingState })
-        await wrapper.findAll('button').find(button => button.text() === 'Freigabe widerrufen').trigger('click')
-        await flushPromises()
-        expect(wrapper.text()).toContain('Nicht veröffentlicht')
-        expect(wrapper.find('.explanation-detail__link').exists()).toBe(false)
-        expect(wrapper.find('img[alt="QR-Code zur freigegebenen Erklärung"]').exists()).toBe(false)
-    })
-
-    it.each(['public', 'authenticated'])('shows the existing QR immediately with %s access without creating a publication', async accessMode => {
-        window.axios.get.mockResolvedValue({ data: { ...sharingState, published: true, access_mode: accessMode,
-            invitation: { url: 'https://schooltool.example/explanations/existing', qr_data_url: 'data:image/svg+xml;base64,existing' } } })
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/decimal-to-binary')
-
-        expect(wrapper.get('img[alt="QR-Code zur freigegebenen Erklärung"]').attributes('src')).toBe('data:image/svg+xml;base64,existing')
-        expect(wrapper.get('input[name="explanation-access"]:checked').element.value).toBe(accessMode)
-        expect(window.axios.post).not.toHaveBeenCalled()
-    })
-
-    it('offers only link copying and the visible QR for sharing without an email entry or recipient picker', async () => {
-        window.axios.get.mockResolvedValue({ data: { ...sharingState, published: true, invitation: { url: 'https://schooltool.example/explanations/token', qr_data_url: 'data:image/svg+xml;base64,existing' } } })
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/decimal-to-binary')
-
-        expect(wrapper.findAll('button').some(button => button.text() === 'Link kopieren')).toBe(true)
-        expect(wrapper.find('img[alt="QR-Code zur freigegebenen Erklärung"]').exists()).toBe(true)
-        expect(wrapper.text()).not.toContain('E-Mail')
-        expect(wrapper.find('select').exists()).toBe(false)
-        expect(window.axios.post).not.toHaveBeenCalled()
-    })
+            expect(detail.findAll('button').map(button => button.text())).toEqual([buttonLabel])
+            expect(detail.find('figure, img, input, select').exists()).toBe(false)
+            expect(detail.text()).not.toMatch(/\bTeilen\b|Freigabe|Veröffentlichen|QR-Code/)
+            expect(window.axios.get).not.toHaveBeenCalled()
+            expect(window.axios.post).not.toHaveBeenCalled()
+            expect(window.axios.delete).not.toHaveBeenCalled()
+        },
+    )
 })

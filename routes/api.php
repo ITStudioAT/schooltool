@@ -137,6 +137,7 @@ use App\Http\Controllers\Student\CourseWorkTaskController;
 use App\Http\Controllers\Student\NetworkTestAttemptController;
 use App\Http\Controllers\Student\StudentController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
+use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
 use Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
@@ -263,6 +264,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     });
 
     Route::prefix('/admin/teaching-explanations')->middleware([
+        EnsureTeachingExplanationSharingEnabled::class,
         'auth:sanctum', 'api-allowed:scope:teaching_access',
         'tool-licensed:Lehrertool,auth,scope:teaching_access',
     ])->name('admin.teaching-explanations.')->group(function (): void {

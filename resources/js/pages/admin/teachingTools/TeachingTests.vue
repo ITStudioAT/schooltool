@@ -10,11 +10,11 @@
         </h1>
         <nav v-if="page === 'networks' || page === 'network-tasks'" aria-label="Netzwerke"
             class="teaching-tests__network-nav mb-4">
-            <v-btn :to="networkTestsPath" exact :active="page === 'networks'" :ripple="false" :variant="page === 'networks' ? 'tonal' : 'text'"
-                color="primary" height="44" class="text-none">Testübersicht</v-btn>
             <v-btn :to="networkTasksPath" exact :active="page === 'network-tasks'" :ripple="false"
                 :variant="page === 'network-tasks' ? 'tonal' : 'text'"
                 color="primary" height="44" class="text-none">Aufgabenbereiche</v-btn>
+            <v-btn :to="networkTestsPath" exact :active="page === 'networks'" :ripple="false" :variant="page === 'networks' ? 'tonal' : 'text'"
+                color="primary" height="44" class="text-none">Testübersicht</v-btn>
         </nav>
 
         <ul v-if="page === 'overview'" class="teaching-tool-card-grid">
