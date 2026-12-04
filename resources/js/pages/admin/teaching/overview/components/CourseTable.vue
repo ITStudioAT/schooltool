@@ -1309,12 +1309,15 @@
                                             <v-btn variant="tonal" size="small" min-height="44" prepend-icon="mdi-pencil-outline"
                                                 :disabled="assessmentLocked || workSaving || workDeleting || workDialogTypeEditing || workDialogModeEditing"
                                                 @click="openDateWorkGrading">Beurteilungen erfassen</v-btn>
+                                            <WorkGradeVisibility mode="visibility" :work="savedWorkDialogWork"
+                                                :disabled="assessmentLocked || workSaving || workDeleting || workDialogTypeEditing || workDialogModeEditing"
+                                                @saved="applySavedCourseWork({ data: $event })" />
                                             <WorkContextCopy :work="savedWorkDialogWork" :course="selected_course" :date="workDialog.courseDate?.date || ''" />
                                             <WorkEvaluationPdf :work="savedWorkDialogWork" />
                                         </div>
                                         <details>
-                                            <summary>Sichtbarkeit der Bewertungen</summary>
-                                            <WorkGradeVisibility class="mt-2" :work="savedWorkDialogWork"
+                                            <summary>Kursmitteilung</summary>
+                                            <WorkGradeVisibility mode="notice" class="mt-2" :work="savedWorkDialogWork"
                                                 :disabled="assessmentLocked || workSaving || workDeleting || workDialogTypeEditing || workDialogModeEditing"
                                                 @saved="applySavedCourseWork({ data: $event })" />
                                         </details>

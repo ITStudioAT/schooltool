@@ -43,7 +43,7 @@ vi.mock('@/pages/admin/teaching/overview/components/WorkStudentDistribution.vue'
 } }))
 vi.mock('@/pages/admin/teaching/overview/components/WorkSubmissionMethod.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('@/pages/admin/teaching/overview/components/WorkQueueProgress.vue', () => ({ default: { template: '<span />' } }))
-vi.mock('@/pages/admin/teaching/overview/components/WorkGradeVisibility.vue', () => ({ default: { template: '<span />' } }))
+
 vi.mock('@/pages/admin/teaching/overview/components/WorkAssignmentMail.vue', () => ({ default: { template: '<span />' } }))
 
 function workCardTooltip(card: DOMWrapper<Element>) {
@@ -780,6 +780,20 @@ describe('CourseTable manual work completion', () => {
         return { ...table, work }
     }
 
+    it.each([false, true])('shows the grade visibility action beside manual grading in the date dialog (visible: %s)', async visible => {
+        const { wrapper, works, work } = mountManualGradingWork()
+        works.courseWorks = [{ ...work, status: { ...work.status, grade_visibility: { visible } } }] as never
+        try {
+            await flushPromises()
+            await wrapper.get('.course-table-work-summary').trigger('click')
+            await flushPromises()
+            const visibility = wrapper.get('.grade-visibility')
+            expect(visibility.element.closest('details')).toBeNull()
+            expect(visibility.get('button').text()).toBe(visible ? 'Freigabe zurückziehen' : 'Bewertungen freigeben')
+            expect(visibility.element.parentElement?.parentElement?.textContent).toContain('Beurteilungen erfassen')
+        } finally { wrapper.unmount() }
+    })
+
     it.each(['students', 'groups'])('returns from %s grading without saving and keeps other work edits', async (gradingTab) => {
         const { wrapper, works, date, work } = mountManualGradingWork(gradingTab === 'groups')
         const editGrades = () => wrapper.findAll('button').find(button => button.text() === 'Beurteilungen erfassen')!
@@ -791,7 +805,8 @@ describe('CourseTable manual work completion', () => {
             vm.applyWorkDialogFinalDeadline({ date: date.date, time: '15:30' })
             expect(wrapper.find('[aria-label="Ablauf der Arbeit"]').exists()).toBe(false)
             expect(wrapper.text()).not.toContain('Gesamtstatus prüfen')
-            expect(wrapper.findAll('summary').some(summary => summary.text() === 'Sichtbarkeit der Bewertungen')).toBe(true)
+            expect(wrapper.get('.grade-visibility').element.closest('details')).toBeNull()
+            expect(wrapper.findAll('summary').some(summary => summary.text() === 'Kursmitteilung')).toBe(true)
             await editGrades().trigger('click')
 
             expect(wrapper.get(`[data-testid="course-table-work-${gradingTab}-panel"]`).isVisible()).toBe(true)
@@ -999,6 +1014,7 @@ describe('CourseTable manual work completion', () => {
         const roster = [12, 13].map(id => ({ id: id + 900, user_id: id, first_name: 'Test', last_name: String(id) }))
         const work = { ...first, groups: [{ student_ids: [12, 13, 14] }], status: {
             submission_method: { channel: 'portal' },
+            grade_visibility: { visible: false },
             student_distribution: { published_at: `${date.date}T08:00:00Z`, ended_at: `${date.date}T10:00:00Z`, student_ids: [12, 13, 14] },
         } }
         const result = (studentId: number) => {

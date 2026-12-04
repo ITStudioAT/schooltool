@@ -21,7 +21,7 @@ vi.mock('vue-filepond/dist/vue-filepond.js', () => ({ default: () => ({
 }) }))
 vi.mock('@/pages/admin/teaching/overview/components/WorkSubmissionMethod.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('@/pages/admin/teaching/overview/components/WorkQueueProgress.vue', () => ({ default: { template: '<span />' } }))
-vi.mock('@/pages/admin/teaching/overview/components/WorkGradeVisibility.vue', () => ({ default: { template: '<span />' } }))
+
 vi.mock('@/pages/admin/teaching/overview/components/WorkAssignmentMail.vue', () => ({ default: { template: '<span />' } }))
 
 describe('New work overview and assessment mode', () => {
@@ -158,6 +158,34 @@ describe('New work overview and assessment mode', () => {
             wrapper.vm.abortEdit()
             await flushPromises()
             expect(wrapper.get('.work-row .text-orange-darken-2').text()).toBe('Bewerten')
+        } finally { wrapper.unmount() }
+    })
+
+    it.each([false, true])('offers manual grade visibility in the list and editor (visible: %s)', async visible => {
+        const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Fiktive Arbeit', automation_enabled: false,
+            groups: [], status: { grade_visibility: { visible } } }
+        const saved = { ...work, status: { grade_visibility: { visible: !visible } } }
+        const patch = vi.fn().mockResolvedValue({ data: { data: saved } })
+        const put = vi.fn()
+        vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: {} }), patch, put })
+        const wrapper = mountOverview(work, null, true)
+        const label = (released: boolean) => released ? 'Freigabe zurückziehen' : 'Bewertungen freigeben'
+        try {
+            await flushPromises()
+            const row = wrapper.get('.work-row')
+            const action = row.get('.grade-visibility button')
+            expect(action.text()).toBe(label(visible))
+            await action.trigger('click')
+            expect(patch).not.toHaveBeenCalled()
+            await wrapper.findAll('button').find(button => button.text() === (visible ? 'Jetzt zurückziehen' : 'Jetzt freigeben'))!.trigger('click')
+            await flushPromises()
+            expect(row.get('.grade-visibility button').text()).toBe(label(!visible))
+            expect(put).not.toHaveBeenCalled()
+            await row.trigger('click')
+            await flushPromises()
+            const editor = wrapper.get('.grade-visibility')
+            expect(editor.get('button').text()).toBe(label(!visible))
+            expect(editor.element.closest('details')).toBeNull()
         } finally { wrapper.unmount() }
     })
 
@@ -632,7 +660,7 @@ describe('New work overview and assessment mode', () => {
             const card = wrapper.get('.work-row')
             expect(card.text()).toContain('Neue Arbeit')
             expect(card.text()).not.toContain('Noch kein Ordner verbunden.').not.toContain(label)
-            expect(card.findAll('v-icon')).toHaveLength(2)
+            expect(card.findAll('v-icon').filter(icon => !icon.element.closest('.grade-visibility'))).toHaveLength(2)
             expect(card.findComponent({ name: 'WorkFolderStatus' }).exists()).toBe(false)
             expect(card.get('v-icon').attributes('icon')).toBe(icon)
             expect(card.get('v-icon').attributes('aria-label')).toBe(label)
@@ -644,7 +672,7 @@ describe('New work overview and assessment mode', () => {
             expect(card.get('v-icon').attributes('icon')).toBe(nextIcon)
             expect(card.get('v-icon').attributes('title')).toBe(nextLabel)
             expect(card.text()).not.toContain(nextLabel)
-            expect(card.findAll('v-icon')).toHaveLength(2)
+            expect(card.findAll('v-icon').filter(icon => !icon.element.closest('.grade-visibility'))).toHaveLength(2)
             expect(card.findComponent({ name: 'WorkFolderStatus' }).exists()).toBe(false)
 
             await card.get('button').trigger('click')

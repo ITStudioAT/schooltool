@@ -137,6 +137,11 @@
                                 </div>
                             </div>
                             </template>
+                            <div v-if="work.id && !workAutomationEnabled(work)" @click.stop @keydown.stop>
+                                <WorkGradeVisibility mode="visibility" :work="work"
+                                    :disabled="Boolean(assessmentActivity(work)) || is_saving || is_deleting_work"
+                                    @saved="workflowWorkSaved($event, work)" />
+                            </div>
                         </div>
                     </v-list-item>
                 </v-list>
@@ -183,12 +188,15 @@
                             <v-btn variant="tonal" size="small" min-height="44" prepend-icon="mdi-pencil-outline"
                                 :disabled="assessmentLocked || is_saving || is_deleting_work || isEditingExistingDetails"
                                 @click="focusWorkSection('workGrading')">Beurteilungen erfassen</v-btn>
+                            <WorkGradeVisibility mode="visibility" :work="savedWorkForTitle"
+                                :disabled="assessmentLocked || is_saving || is_deleting_work || isEditingExistingDetails"
+                                @saved="workflowWorkSaved" />
                             <WorkContextCopy :work="savedWorkForTitle" :course="selected_course" :date="workflowDate" />
                             <WorkEvaluationPdf :work="savedWorkForTitle" />
                         </div>
                         <details>
-                            <summary>Sichtbarkeit der Bewertungen</summary>
-                            <WorkGradeVisibility class="mt-2" :work="savedWorkForTitle"
+                            <summary>Kursmitteilung</summary>
+                            <WorkGradeVisibility mode="notice" class="mt-2" :work="savedWorkForTitle"
                                 :disabled="assessmentLocked || is_saving || is_deleting_work || isEditingExistingDetails"
                                 @saved="workflowWorkSaved" />
                         </details>
@@ -1436,13 +1444,12 @@ export default {
             const key = workDropboxKey(this.config?.user?.id, this.savedWorkForTitle)
             if (key && check?.checkKey === key) this.workflowProgressCheck = check
         },
-        workflowWorkSaved(work) {
-            const current = this.savedWorkForTitle
+        workflowWorkSaved(work, current = this.savedWorkForTitle) {
             if (!work?.id || String(work.id) !== String(current?.id) || String(work.teaching_course_id) !== String(current?.teaching_course_id)) return
             const index = this.courseWorks.indexOf(current)
             if (index >= 0) this.courseWorks.splice(index, 1, work)
             if (String(this.selected_courseWork?.id) === String(work.id)) this.selected_courseWork = work
-            this.work_form.status = work.status
+            if (String(this.work_form.id) === String(work.id)) this.work_form.status = work.status
         },
         focusWorkSection(section) {
             const target = this.$refs[section]
