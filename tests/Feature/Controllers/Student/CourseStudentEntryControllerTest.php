@@ -367,8 +367,13 @@ test('student points progress is opt in course scoped and projects only personal
         'has_properties' => true, 'properties_mode' => 'points', 'maximum_points' => 35]);
     foreach ([[$this->student->id, 'A5', '3.40', '2026-10-02'], [$this->student->id, 'A5', '4.35', '2026-10-16'],
         [$this->student->id, 'PP', '12.5', '2027-03-01'], [$this->student->id, 'TV', '7', '2026-10-02'], [$this->peer->id, 'A5', '1', '2026-10-02']] as [$studentId, $type, $grade, $date]) {
+        $work = $type === 'A5' ? TeachingCourseWork::create([
+            'teaching_course_id' => $this->course->id, 'type' => $type, 'groups' => [],
+            'status' => ['grade_visibility' => ['visible' => true]],
+        ]) : null;
         TeachingCourseStudentEntry::query()->create(['teaching_course_id' => $this->course->id, 'user_id' => $studentId,
-            'type' => $type, 'grade' => $grade, 'date' => $date]);
+            'type' => $type, 'grade' => $grade, 'date' => $date,
+            ...($work ? ['source' => 'course_work', 'teaching_course_work_id' => $work->id] : [])]);
     }
     $url = "/api/homepage/student/courses/{$this->course->id}/entries";
     $this->actingAs($this->student)->getJson($url)->assertOk()->assertJsonPath('points_progress', null);
@@ -383,11 +388,39 @@ test('student points progress is opt in course scoped and projects only personal
         ->and($progress['parts'][1]['name'])->toBe('Basis')->and($progress['parts'][1]['sum'])->toEqual(12.5)->and($progress['parts'][1]['maximum'])->toEqual(15)
         ->and(array_keys($progress['parts'][0]))->toBe(['id', 'name', 'semester', 'status', 'sum', 'maximum', 'grade_boundaries']);
     expect($progress['parts'][0]['grade_boundaries'])->toEqual([50, 62.5, 75, 87.5]);
+    $this->course->update(['teaching_student_grade_columns' => ['show_points_progress' => true, 'show_planned_maximum' => true]]);
+    $this->getJson($url)->assertOk()->assertJsonPath('points_progress.parts.0.planned_maximum', 10);
+    $this->course->update(['teaching_student_grade_columns' => ['show_points_progress' => true]]);
     $hiddenWork = TeachingCourseWork::create(['teaching_course_id' => $this->course->id, 'type' => 'A5', 'groups' => [],
+        'title' => 'Nicht veröffentlichter Auftrag', 'description' => 'Vertraulicher Aufgabentext',
         'status' => ['grade_visibility' => ['visible' => false]]]);
     TeachingCourseStudentEntry::create(['teaching_course_id' => $this->course->id, 'teaching_course_work_id' => $hiddenWork->id,
         'user_id' => $this->student->id, 'type' => 'A5', 'date' => '2026-10-17', 'grade' => '5', 'source' => 'course_work']);
     $this->getJson($url)->assertOk()->assertJsonPath('points_progress.parts.0.sum', 7.75)->assertJsonPath('points_progress.parts.0.maximum', 10);
+    $released = $this->getJson($url)->assertOk()->assertJsonMissingPath('points_progress.parts.0.planned_maximum')->json();
+    $tasksUrl = "/api/homepage/student/courses/{$this->course->id}/tasks";
+    $tasks = $this->getJson($tasksUrl)->assertOk()->json();
+    enableSchoolToolModuleForTests($this->school, 'teaching');
+    $this->actingAs($this->teacher)->postJson('/api/admin/teaching/save_settings', [
+        'teaching_course_id' => $this->course->id,
+        'teaching_student_grade_columns' => ['show_planned_maximum' => true],
+    ])->assertOk();
+    $teacherReport = $this->getJson("/api/admin/teaching/courses/{$this->course->id}/evaluations?semester=1")->assertOk();
+    $teacherPart = collect($teacherReport->json('data.students'))->firstWhere('user_id', $this->student->id)['semesters'][0]['parts'][0];
+    expect($teacherPart['trace']['maximum'])->toEqual(15);
+    Auth::forgetGuards();
+    $withPlan = $this->actingAs($this->student, 'web')->getJson($url)->assertOk()
+        ->assertJsonPath('points_progress.parts.0.planned_maximum', 15)
+        ->assertJsonPath('points_progress.parts.0.maximum', 10)
+        ->assertJsonPath('points_progress.parts.0.sum', 7.75)->json();
+    foreach ($withPlan['points_progress']['parts'] as &$progressPart) {
+        unset($progressPart['planned_maximum']);
+    }
+    unset($progressPart);
+    expect($withPlan)->toBe($released);
+    expect(collect($withPlan['entries'])->pluck('work.id'))->not->toContain($hiddenWork->id);
+    expect(json_encode([$withPlan, $tasks], JSON_UNESCAPED_UNICODE))->not->toContain($hiddenWork->title, $hiddenWork->description);
+    $this->getJson($tasksUrl)->assertOk()->assertExactJson($tasks);
     $teacherResults = app(TeachingCourseEvaluationService::class)->report($this->course->fresh(), 3)['students'];
     expect(collect($teacherResults)->firstWhere('user_id', $this->student->id)['semesters'][0]['parts'][0]['trace']['sum'])->toEqual(12.75);
     $this->getJson("/api/homepage/student/courses/{$this->course->id}")->assertOk()->assertJsonPath('course.show_points_progress', true);

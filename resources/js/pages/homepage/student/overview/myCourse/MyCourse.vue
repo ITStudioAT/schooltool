@@ -226,7 +226,11 @@
                                 <div v-for="part in studentPointsProgress" :key="`${part.semester}-${part.id}`" class="student-points-progress-part">
                                     <div class="student-points-progress-heading"><strong>{{ part.name }}</strong><span v-if="hasTwoSemesters">{{ part.semester }}. Semester</span></div>
                                     <template v-if="part.percent !== null">
-                                        <div class="student-points-progress-values">Erreicht: {{ formatEntryValue(part.sum) }} Punkte · Maximal möglich: {{ formatEntryValue(part.maximum) }} Punkte</div>
+                                        <div v-if="Number.isFinite(part.planned_maximum)" class="student-points-progress-values">
+                                            {{ formatEntryValue(part.planned_maximum) }} mögliche Gesamtpunkte, davon {{ formatEntryValue(part.maximum) }} aus freigegebenen Ergebnissen.
+                                            Erreicht: {{ formatEntryValue(part.sum) }} Punkte.
+                                        </div>
+                                        <div v-else class="student-points-progress-values">Erreicht: {{ formatEntryValue(part.sum) }} Punkte · Maximal möglich: {{ formatEntryValue(part.maximum) }} Punkte</div>
                                         <div v-if="part.adjustment" class="student-points-progress-values">Vorher: {{ formatEntryValue(part.adjustment.original) }} Punkte · {{ part.adjustment.source }}: {{ part.adjustment.change > 0 ? '+' : '' }}{{ formatEntryValue(part.adjustment.change) }} Punkte<span v-if="part.adjustment.requested_change !== part.adjustment.change"> (berechnet {{ part.adjustment.requested_change > 0 ? '+' : '' }}{{ formatEntryValue(part.adjustment.requested_change) }}, begrenzt)</span></div>
                                         <div class="student-points-progress-track">
                                             <v-progress-linear :model-value="part.fill" height="36" rounded color="transparent" :aria-label="`${part.name}, ${part.semester}. Semester`" :aria-valuetext="progressValueText(part)" />

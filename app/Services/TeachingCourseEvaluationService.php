@@ -65,6 +65,13 @@ class TeachingCourseEvaluationService
             ->where('teaching_entry_area_id', $course->teaching_entry_area_id)->get();
         $entries = TeachingCourseStudentEntry::query()->with('teachingCourseWork.networkTest:id,teaching_course_work_id')
             ->where('teaching_course_id', $course->id)->orderBy('date')->orderBy('id')->get();
+        $plannedWorks = null;
+        if ($studentView && ($course->teaching_student_grade_columns['show_planned_maximum'] ?? false)) {
+            $plannedWorks = $entries->filter(fn (TeachingCourseStudentEntry $entry): bool => $entry->source === 'course_work'
+                && $entry->teachingCourseWork instanceof TeachingCourseWork
+                && (int) $entry->teachingCourseWork->teaching_course_id === (int) $course->id
+                && ! $entry->visibleInStudentResults());
+        }
         if ($studentView) {
             $entries = $entries->filter(fn (TeachingCourseStudentEntry $entry): bool => $entry->visibleInStudentResults());
         }
@@ -82,12 +89,34 @@ class TeachingCourseEvaluationService
             $aliases = array_filter([$student->user_id, $student->import116?->user_id]);
             $studentEntries = $entries->filter(fn ($entry): bool => in_array($entry->user_id, $aliases, true));
             $reports = array_map(fn (int $value): array => $this->semester($value, $semesterCount, $year, $definitions, $parts, $studentEntries, $area, $unprocessedWorkIds), $semesters);
-            $students[] = ['course_student_id' => $student->id, 'user_id' => $student->user_id, 'import116_id' => $student->import116_id,
+            $personal = ['course_student_id' => $student->id, 'user_id' => $student->user_id, 'import116_id' => $student->import116_id,
                 'semesters' => $reports, 'year' => $this->year($reports, $grading, $semesterCount)];
+            if ($plannedWorks !== null) {
+                $personal['unreleased_maxima'] = $this->unreleasedMaxima($plannedWorks->whereInStrict('user_id', $aliases), $definitions, $year, $semesterCount);
+            }
+            $students[] = $personal;
         }
 
         return ['course_id' => $course->id, 'schoolyear_id' => $year->id, 'semester' => $semester, 'semester_count' => $semesterCount,
             'rounding' => ($area?->grading_part_groups ?? []) !== [] || $area?->grading_level_weights !== null || $parts->contains(fn ($part): bool => in_array($part->points_assessment_mode, ['sign_adjust', 'sign_points'], true)) ? 'half_up' : false, 'issues' => $area ? [] : [$this->issue('missing_area', 'Dem Kurs ist kein gültiger eigener Eintragsbereich zugeordnet.')], 'students' => $students];
+    }
+
+    private function unreleasedMaxima(Collection $works, Collection $definitions, Schoolyear $year, int $semesterCount): array
+    {
+        $byType = $definitions->where('properties_mode', 'points')->keyBy('short_name');
+        $maxima = [];
+        foreach ($works->unique('teaching_course_work_id') as $entry) {
+            $definition = $byType->get($entry->type);
+            $date = $this->entryDate($entry);
+            if (! $definition || ! $definition->teaching_entry_grading_part_id || ! $date || $date < $year->from || $date > $year->until) {
+                continue;
+            }
+            $semester = $semesterCount === 2 && $date >= $year->sem_2_start ? 2 : 1;
+            $id = $definition->teaching_entry_grading_part_id;
+            $maxima[$semester][$id] = ($maxima[$semester][$id] ?? 0) + $definition->maximum_points;
+        }
+
+        return $maxima;
     }
 
     /** @param list<int> $unprocessedWorkIds */

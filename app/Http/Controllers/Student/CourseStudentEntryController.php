@@ -366,6 +366,9 @@ class CourseStudentEntryController extends Controller
                 if ($available && ($trace['points_adjustment']['status'] ?? null) === 'complete') {
                     $progressPart['adjustment'] = array_intersect_key($trace['points_adjustment'], array_flip(['source', 'original', 'change', 'requested_change']));
                 }
+                if ($available && $trace['method'] === 'sum_percent' && isset($personal['unreleased_maxima'])) {
+                    $progressPart['planned_maximum'] = $trace['maximum'] + ($personal['unreleased_maxima'][$semester['semester']][$part['id']] ?? 0);
+                }
                 $parts[] = $progressPart;
             }
         }

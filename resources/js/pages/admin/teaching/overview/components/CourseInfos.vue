@@ -113,6 +113,14 @@
                                 :loading="saving_info_action === 'show_points_progress'"
                                 @update:model-value="saveAssignedGradeVisibility('show_points_progress', $event)" />
                             <v-switch
+                                v-if="studentPointsProgressVisible && teachingStore?.settings?.teaching_calculations_enabled !== false"
+                                :model-value="selected_course?.teaching_student_grade_columns?.show_planned_maximum === true"
+                                label="Geplante Gesamtpunkte für Schüler:innen anzeigen"
+                                color="primary" inset hide-details
+                                :disabled="isSavingInfo"
+                                :loading="saving_info_action === 'show_planned_maximum'"
+                                @update:model-value="saveAssignedGradeVisibility('show_planned_maximum', $event)" />
+                            <v-switch
                                 :model-value="studentStarsVisible"
                                 label="Sterne für Schüler:innen anzeigen"
                                 color="primary"

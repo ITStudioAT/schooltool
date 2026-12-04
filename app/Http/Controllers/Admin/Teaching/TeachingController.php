@@ -186,12 +186,13 @@ class TeachingController extends Controller
             'teaching_show_attendance' => ['sometimes', 'boolean'],
             'teaching_calculations_enabled' => ['sometimes', 'boolean'],
             'teaching_show_calculated_grade' => ['sometimes', 'boolean'],
-            'teaching_student_grade_columns' => ['sometimes', 'array:show_semester_grade,show_behaviour_grade,show_points_progress,show_stars'],
+            'teaching_student_grade_columns' => ['sometimes', 'array:show_semester_grade,show_behaviour_grade,show_points_progress,show_planned_maximum,show_stars'],
             'teaching_student_grade_columns.show_semester_grade' => ['sometimes', 'boolean'],
             'teaching_student_grade_columns.show_behaviour_grade' => ['sometimes', 'boolean'],
             'teaching_student_grade_columns.show_points_progress' => ['sometimes', 'boolean'],
+            'teaching_student_grade_columns.show_planned_maximum' => ['sometimes', 'boolean'],
             'teaching_student_grade_columns.show_stars' => ['sometimes', 'boolean'],
-            'teaching_course_id' => 'required_with:teaching_show_calculated_grade,teaching_student_grade_columns.show_semester_grade,teaching_student_grade_columns.show_behaviour_grade,teaching_student_grade_columns.show_points_progress,teaching_student_grade_columns.show_stars|nullable|integer',
+            'teaching_course_id' => 'required_with:teaching_show_calculated_grade,teaching_student_grade_columns.show_semester_grade,teaching_student_grade_columns.show_behaviour_grade,teaching_student_grade_columns.show_points_progress,teaching_student_grade_columns.show_planned_maximum,teaching_student_grade_columns.show_stars|nullable|integer',
         ]);
 
         if (array_key_exists('teaching_show_attendance', $validated) && ! Schema::hasColumn('users', 'teaching_show_attendance')) {
@@ -696,7 +697,7 @@ class TeachingController extends Controller
         $mergedColumns = array_replace($existingColumns, $columns);
         $normalizedColumns = $existingColumns;
 
-        foreach (['show_semester_grade', 'show_behaviour_grade', 'show_points_progress', 'show_stars'] as $key) {
+        foreach (['show_semester_grade', 'show_behaviour_grade', 'show_points_progress', 'show_planned_maximum', 'show_stars'] as $key) {
             if (array_key_exists($key, $mergedColumns)) {
                 $normalizedColumns[$key] = (bool) $mergedColumns[$key];
             }

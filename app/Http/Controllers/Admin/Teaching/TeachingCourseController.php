@@ -1103,6 +1103,7 @@ class TeachingCourseController extends Controller
             'show_semester_grade' => (bool) ($course->teaching_student_grade_columns['show_semester_grade'] ?? true),
             'show_behaviour_grade' => (bool) ($course->teaching_student_grade_columns['show_behaviour_grade'] ?? true),
             'show_points_progress' => (bool) ($course->teaching_student_grade_columns['show_points_progress'] ?? false),
+            'show_planned_maximum' => (bool) ($course->teaching_student_grade_columns['show_planned_maximum'] ?? false),
             'show_stars' => (bool) ($course->teaching_student_grade_columns['show_stars'] ?? true),
         ];
 

@@ -318,6 +318,16 @@ describe('student combined performance and behaviour page', () => {
         expect(wrapper.get('.student-points-progress-values').text()).toBe('Erreicht: 29,55 Punkte · Maximal möglich: 45 Punkte')
     })
 
+    it('shows planned points separately and computes progress from released results', async () => {
+        const wrapper = await mountFeedback({ url: '/student/course/18?panel=entries', courseOverrides: { show_points_progress: true },
+            pointsProgress: { course_id: 18, parts: [
+                { id: 7, name: 'Grundlagen', semester: 1, status: 'complete', sum: 7.75, maximum: 10, planned_maximum: 15 },
+            ] } })
+        expect(wrapper.get('.student-points-progress-values').text()).toContain('15 mögliche Gesamtpunkte, davon 10 aus freigegebenen Ergebnissen')
+        expect(wrapper.get('.student-points-progress-percent').text()).toBe('77,5 %')
+        expect(wrapper.get('.student-points-progress v-progress-linear').attributes('aria-valuetext')).toBe('7,75 von 10 Punkten, 77,5 Prozent')
+    })
+
     it('shows independent points bases with their own sums and maxima instead of combining them', async () => {
         const wrapper = await mountFeedback({ url: '/student/course/18?panel=entries', courseOverrides: { show_points_progress: true },
             pointsProgress: { course_id: 18, parts: [
