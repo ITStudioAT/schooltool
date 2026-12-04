@@ -11,7 +11,7 @@ const buttonStub = { props: { type: { type: String, default: 'button' } }, templ
 const choiceInputStub = {
     inheritAttrs: false,
     props: ['modelValue', 'label', 'disabled'],
-    template: '<label><input type="checkbox" :role="$attrs.role" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', $event.target.checked)">{{ label }}</label>',
+    template: '<label><input type="checkbox" :role="$attrs.role" :aria-label="$attrs[\'aria-label\']" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', $event.target.checked)"><slot name="label">{{ label }}</slot></label>',
 }
 const textInputStub = {
     props: ['label', 'modelValue', 'type', 'required', 'disabled'],
@@ -19,6 +19,7 @@ const textInputStub = {
 }
 const matura = { id: 1, name: 'Deutsch', exam_date: '2030-10-04', status: 'draft', rooms_count: 2, students_count: 10, selected_classes: ['8A'], can_manage: true }
 const maturaFeatures = { elections: true, matura: true }
+const electionPath = '/admin/helpers?panel=klassensprecherwahl'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -62,6 +63,8 @@ async function renderPage(path = '/admin/helpers', features = maturaFeatures, us
                 'v-switch': choiceInputStub,
                 VCheckbox: choiceInputStub,
                 'v-checkbox': choiceInputStub,
+                VIcon: { template: '<i />' },
+                'v-icon': { template: '<i />' },
                 VTextField: textInputStub,
                 'v-text-field': textInputStub,
                 VDialog: { template: '<div role="dialog"><slot /></div>' },
@@ -97,6 +100,7 @@ describe('Helpers navigation', () => {
         expect(screen.queryByRole('button', { name: 'Matura' })).not.toBeInTheDocument()
         expect(screen.queryByText('Koordination der Matura')).not.toBeInTheDocument()
         expect(screen.getByRole('heading', { name: 'Helpers · Klassensprecherwahl' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Klassensprecherwahl 2030/31', pressed: true })).toBeVisible()
     })
 
     it('does not load hidden areas when both Helpers switches are off', async () => {
@@ -110,15 +114,27 @@ describe('Helpers navigation', () => {
         expect(resolveAdminRouteAccess('/admin/helpers')).toEqual({ public: false, capability: 'helpers' })
     })
 
-    it('opens Klassensprecherwahl by default and switches to Matura with a deep link', async () => {
-        const { router, getClasses } = await renderPage()
+    it.each(['/admin/helpers', '/admin/helpers?panel=matura'])('selects and opens Matura on %s', async (path) => {
+        const { router, getClasses } = await renderPage(path)
+
+        expect(screen.getByRole('heading', { name: 'Helpers · Matura' })).toBeVisible()
+        expect(screen.getByText('Koordination der Matura')).toBeVisible()
+        expect(screen.getByRole('button', { name: 'Matura', pressed: true })).toHaveClass('v-btn--active')
+        expect(screen.getByRole('button', { name: 'Klassensprecherwahl 2030/31', pressed: false })).toBeVisible()
+        expect(getClasses).not.toHaveBeenCalled()
+        expect(router.currentRoute.value.fullPath).toBe(path)
+    })
+
+    it('opens an explicit election link and switches to Matura', async () => {
+        const { router, getClasses } = await renderPage(electionPath)
 
         expect(screen.getByRole('heading', { name: 'Helpers · Klassensprecherwahl' })).toBeInTheDocument()
         expect(screen.getByRole('group', { name: 'Klassensprecherwahl-Auswahl' })).toBeInTheDocument()
         const panels = within(screen.getByRole('group', { name: 'Helpers-Bereiche' })).getAllByRole('button')
         expect(panels[0]).toHaveAccessibleName('Matura')
         expect(panels[1]).toHaveAccessibleName('Klassensprecherwahl 2030/31')
-        expect(screen.getByRole('button', { name: 'Klassensprecherwahl 2030/31' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Klassensprecherwahl 2030/31', pressed: true })).toHaveClass('v-btn--active')
+        expect(screen.getByRole('button', { name: 'Matura', pressed: false })).toBeVisible()
         expect(screen.getByRole('button', { name: 'Überblick' })).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Auswahl 2' })).toBeInTheDocument()
         expect(screen.queryByText('Dieser Bereich ist in Vorbereitung.')).not.toBeInTheDocument()
@@ -142,7 +158,7 @@ describe('Helpers navigation', () => {
     })
 
     it('selects individual classes and can select or deselect all classes', async () => {
-        await renderPage()
+        await renderPage(electionPath)
         await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument())
 
         const firstClass = screen.getByRole('checkbox', { name: 'Klasse 1A auswählen' })
@@ -173,7 +189,7 @@ describe('Helpers navigation', () => {
     })
 
     it('uses the local date for each announcement draft and updates the earliest election date', async () => {
-        await renderPage()
+        await renderPage(electionPath)
         await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument())
 
         await fireEvent.click(screen.getByRole('checkbox', { name: 'Klasse 1A auswählen' }))
@@ -213,7 +229,7 @@ describe('Helpers navigation', () => {
         expect(screen.getByRole('heading', { name: 'Helpers · Matura' })).toBeInTheDocument()
 
         await fireEvent.click(screen.getByRole('button', { name: 'Klassensprecherwahl 2030/31' }))
-        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?filter=active'))
+        await waitFor(() => expect(router.currentRoute.value.query).toEqual({ panel: 'klassensprecherwahl', filter: 'active' }))
         expect(screen.getByRole('heading', { name: 'Helpers · Klassensprecherwahl' })).toBeInTheDocument()
     })
 
@@ -227,11 +243,10 @@ describe('Helpers navigation', () => {
         const getMatura = vi.spyOn(axios, 'get').mockResolvedValue({ data: { ready: true, sessions } })
 
         const { router } = await renderPage('/admin/helpers', maturaFeatures, true)
-        await fireEvent.click(screen.getByRole('button', { name: 'Matura' }))
 
         const list = within(await screen.findByRole('list', { name: 'Maturen' }))
         const pagination = within(screen.getByRole('navigation', { name: 'Matura-Seiten' }))
-        expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?panel=matura')
+        expect(router.currentRoute.value.fullPath).toBe('/admin/helpers')
         expect(screen.queryByRole('group', { name: 'Matura-Auswahl' })).not.toBeInTheDocument()
         expect(screen.queryByRole('heading', { name: /00-Manager/ })).not.toBeInTheDocument()
         expect(screen.queryByLabelText('Bezeichnung')).not.toBeInTheDocument()
@@ -274,7 +289,7 @@ describe('Helpers navigation', () => {
 
         await screen.findByRole('list', { name: 'Maturen' })
         await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?panel=matura&filter=active'))
-        await router.push('/admin/helpers?filter=active')
+        await router.push(`${electionPath}&filter=active`)
         expect(await screen.findByRole('heading', { name: 'Helpers · Klassensprecherwahl' })).toBeVisible()
         router.back()
         expect(await screen.findByRole('list', { name: 'Maturen' })).toBeVisible()
@@ -342,6 +357,198 @@ describe('Helpers navigation', () => {
         const overview = within(screen.getByRole('list', { name: 'Maturen' }))
         expect(await overview.findByText('8C')).toBeVisible()
         expect(overview.queryByText('8A')).not.toBeInTheDocument()
+    })
+
+    it('adds a class to the schoolyear without selecting it at the term', async () => {
+        const before = { classes: ['8A', '8B'], selected_classes: ['8A'], editable: true }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/classes')
+            ? { data: before } : { data: { ready: true, sessions: [matura] } })
+        const add = vi.spyOn(axios, 'post').mockResolvedValue({ data: { ...before, classes: ['8A', '8B', '8Z'] } })
+        const save = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { selected_classes: ['8A', '8B', '8Z'] } })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'Klassen für Deutsch' }))
+        const dialog = within(await screen.findByRole('dialog', { name: 'Klassen · Deutsch' }))
+        await fireEvent.click(await dialog.findByRole('switch', { name: '8B' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zusatzklasse anlegen' }))
+        const addButton = dialog.getByRole('button', { name: 'Anlegen', exact: true })
+        expect(addButton).toBeDisabled()
+        await fireEvent.update(dialog.getByLabelText('Klassenbezeichnung'), ' 8Z ')
+        await fireEvent.click(addButton)
+
+        expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/classes/additional', { name: '8Z' })
+        expect(await dialog.findByRole('switch', { name: '8Z' })).not.toBeChecked()
+        expect(dialog.getByRole('switch', { name: '8A' })).toBeChecked()
+        expect(dialog.getByRole('switch', { name: '8B' })).toBeChecked()
+        expect(save).not.toHaveBeenCalled()
+        await fireEvent.click(dialog.getByRole('switch', { name: '8Z' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+        expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/classes', { added_classes: ['8B', '8Z'], removed_classes: [] })
+    })
+
+    it('opens the pencil independently, preserves staged switches on rename and confirms deletion by name', async () => {
+        const classData = (name: string) => ({
+            classes: ['8A', name], selected_classes: [name], additional_classes: [{ id: 20, name }], editable: true,
+        })
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/classes')
+            ? { data: classData('8Q') } : { data: { ready: true, sessions: [{ ...matura, selected_classes: ['8Q'] }] } })
+        const patch = vi.spyOn(axios, 'patch').mockImplementation(async (url) => url.endsWith('/additional/20')
+            ? { data: classData('8Z') } : { data: { selected_classes: ['8Z', '8A'] } })
+        const remove = vi.spyOn(axios, 'delete').mockResolvedValue({ data: { classes: ['8A'], selected_classes: [], additional_classes: [], editable: true } })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'Klassen für Deutsch' }))
+        const dialog = within(await screen.findByRole('dialog', { name: 'Klassen · Deutsch' }))
+        const extra = await dialog.findByRole('switch', { name: '8Q' })
+        const regular = dialog.getByRole('switch', { name: '8A' })
+        expect(dialog.queryByRole('button', { name: 'Zusatzklasse 8A bearbeiten' })).not.toBeInTheDocument()
+        await fireEvent.click(regular)
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zusatzklasse 8Q bearbeiten' }))
+        expect(extra).toBeChecked()
+        expect(regular).toBeChecked()
+        expect(patch).not.toHaveBeenCalled()
+        await fireEvent.update(dialog.getByLabelText('Klassenbezeichnung'), '8Z')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Änderung speichern' }))
+        expect(patch).toHaveBeenCalledWith('/admin/helpers/00-manager/1/classes/additional/20', { previous_name: '8Q', name: '8Z' })
+        expect(await dialog.findByRole('switch', { name: '8Z' })).toBeChecked()
+        expect(regular).toBeChecked()
+
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zusatzklasse 8Z bearbeiten' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zusatzklasse löschen' }))
+        expect(dialog.getByText(/aus der Klassenauswahl entfernen/)).toHaveTextContent('8Z')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zurück' }))
+        expect(remove).not.toHaveBeenCalled()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zusatzklasse löschen' }))
+        await fireEvent.click(dialog.getByRole('button', { name: '8Z löschen' }))
+        expect(remove).toHaveBeenCalledWith('/admin/helpers/00-manager/1/classes/additional/20', { data: { previous_name: '8Z' } })
+        await waitFor(() => expect(dialog.queryByRole('switch', { name: '8Z' })).not.toBeInTheDocument())
+        expect(regular).toBeChecked()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern', exact: true }))
+        expect(patch).toHaveBeenLastCalledWith('/admin/helpers/00-manager/1/classes', { added_classes: ['8A'], removed_classes: [] })
+    })
+
+    it('shows the empty-list guidance and keeps roster edits independent of an unselected supplemental class', async () => {
+        const extra = { id: 20, name: '8Q' }
+        const member = { id: 1, member_id: 1, manual: true, first_name: 'Ada', last_name: 'Probe' }
+        const data = (available: boolean, lastName?: string) => ({
+            groups: available ? [{ class_name: extra.name, additional_class_id: extra.id, selected_for_term: false,
+                selection_enabled: false, students: lastName ? [{ ...member, last_name: lastName }] : [] }] : [],
+            additional_classes: available ? [extra] : [], selected_student_ids: [], selected_manual_student_ids: [], editable: true,
+        })
+        let current = data(false)
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/students')
+            ? { data: current } : { data: { ready: true, sessions: [matura] } })
+        const add = vi.spyOn(axios, 'post').mockImplementation(async () => ({ data: current = data(true, 'Probe') }))
+        const patch = vi.spyOn(axios, 'patch').mockImplementation(async () => ({ data: current = data(true, 'Neu') }))
+        const remove = vi.spyOn(axios, 'delete').mockImplementation(async () => ({ data: current = data(true) }))
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        const open = await screen.findByRole('button', { name: 'Schüler für Deutsch' })
+        await fireEvent.click(open)
+        let dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        expect(await dialog.findByText('Zusatzklassen legst du im Dialog „Klassen“ an.')).toBeVisible()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Abbrechen' }))
+        current = data(true)
+        await fireEvent.click(open)
+        dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        const group = within(await dialog.findByRole('group', { name: '8Q' }))
+        expect(group.getByText('Keine Schüler verfügbar.')).toBeVisible()
+        await fireEvent.click(group.getByRole('button', { name: 'Schüler anlegen' }))
+        await fireEvent.update(group.getByLabelText('Vorname'), 'Ada')
+        await fireEvent.update(group.getByLabelText('Nachname'), 'Probe')
+        await fireEvent.click(group.getByRole('button', { name: 'Anlegen', exact: true }))
+        expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional', { class_id: 20, first_name: 'Ada', last_name: 'Probe' })
+        expect(await group.findByRole('checkbox', { name: 'Probe Ada' })).toBeDisabled()
+        expect(dialog.getByRole('button', { name: 'Speichern', exact: true })).toBeDisabled()
+        await fireEvent.click(group.getByRole('button', { name: 'Probe Ada bearbeiten' }))
+        await fireEvent.update(group.getByLabelText('Nachname'), 'Neu')
+        await fireEvent.click(group.getByRole('button', { name: 'Änderungen übernehmen' }))
+        expect(await group.findByRole('checkbox', { name: 'Neu Ada' })).toBeDisabled()
+        expect(patch).toHaveBeenCalledTimes(1)
+        await fireEvent.click(group.getByRole('button', { name: 'Neu Ada bearbeiten' }))
+        await fireEvent.click(group.getByRole('button', { name: 'Schüler löschen' }))
+        expect(remove).not.toHaveBeenCalled()
+        await fireEvent.click(group.getByRole('button', { name: 'Schüler löschen' }))
+        expect(await group.findByText('Keine Schüler verfügbar.')).toBeVisible()
+        expect(dialog.getByRole('button', { name: 'Speichern', exact: true })).toBeDisabled()
+    })
+
+    it('adds, moves, selects and confirms removal of a manual student in the additional roster', async () => {
+        const extraClasses = [{ id: 20, name: '8Y' }, { id: 21, name: '8Z' }]
+        const regular = { class_name: '8A', students: [{ id: 11, first_name: 'Eva', last_name: 'Import', sex: 'w' }] }
+        const person = { id: 11, member_id: 11, manual: true, first_name: 'Ada', last_name: 'Probe', sex: null }
+        const data = (classId = 0, lastName = 'Probe', selectedManual: number[] = []) => ({
+            groups: [regular, ...extraClasses.map((item) => ({ class_name: item.name, additional_class_id: item.id,
+                students: item.id === classId ? [{ ...person, last_name: lastName }] : [] }))],
+            additional_classes: extraClasses, selected_manual_student_ids: selectedManual, selected_student_ids: [11], editable: true,
+        })
+        let current = data()
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/students')
+            ? { data: current } : { data: { ready: true, sessions: [matura] } })
+        const add = vi.spyOn(axios, 'post').mockImplementation(async () => ({ data: current = data(20) }))
+        const patch = vi.spyOn(axios, 'patch').mockImplementation(async (url) => {
+            current = url.endsWith('/additional/11') ? data(21, 'Korrektur') : data(21, 'Korrektur', [11])
+            return { data: current }
+        })
+        const remove = vi.spyOn(axios, 'delete').mockImplementation(async () => ({ data: current = data() }))
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        const open = await screen.findByRole('button', { name: 'Schüler für Deutsch' })
+        await fireEvent.click(open)
+        let dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        const source = within(await dialog.findByRole('group', { name: '8Y' }))
+        expect(source.getByText('Keine Schüler verfügbar.')).toBeVisible()
+        await fireEvent.click(source.getByRole('button', { name: 'Schüler anlegen' }))
+        const [lastName, firstName] = source.getAllByRole('textbox')
+        expect(lastName).toHaveAccessibleName('Nachname')
+        expect(firstName).toHaveAccessibleName('Vorname')
+        await fireEvent.update(lastName, 'Probe')
+        await fireEvent.update(firstName, 'Ada')
+        await fireEvent.click(source.getByRole('button', { name: 'Anlegen', exact: true }))
+        expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional', { class_id: 20, first_name: 'Ada', last_name: 'Probe' })
+        const manualChoice = await source.findByRole('checkbox', { name: 'Probe Ada' })
+        expect(manualChoice).not.toBeChecked()
+        expect(dialog.getByRole('checkbox', { name: 'Import Eva' })).toBeChecked()
+        await fireEvent.click(manualChoice)
+
+        await fireEvent.click(source.getByRole('button', { name: 'Probe Ada bearbeiten' }))
+        const [editLastName, editFirstName] = source.getAllByRole('textbox')
+        expect(editLastName).toHaveAccessibleName('Nachname')
+        expect(editFirstName).toHaveAccessibleName('Vorname')
+        expect(editLastName).toHaveFocus()
+        expect(editLastName).toHaveValue('Probe')
+        expect(editFirstName).toHaveValue('Ada')
+        await fireEvent.update(editLastName, 'Korrektur')
+        await fireEvent.update(source.getByLabelText('Zusatzklasse'), '21')
+        await fireEvent.click(source.getByRole('button', { name: 'Änderungen übernehmen' }))
+        expect(patch).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional/11', { class_id: 21, first_name: 'Ada', last_name: 'Korrektur' })
+        expect(await dialog.findByRole('checkbox', { name: 'Korrektur Ada' })).toBeChecked()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+        expect(patch).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students', { added_student_ids: [], removed_student_ids: [], added_manual_student_ids: [11] })
+
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Schüler · Deutsch' })).not.toBeInTheDocument())
+        await fireEvent.click(open)
+        dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        expect(await dialog.findByRole('checkbox', { name: 'Korrektur Ada' })).toBeChecked()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Korrektur Ada bearbeiten' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Schüler löschen' }))
+        expect(remove).not.toHaveBeenCalled()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Schüler löschen' }))
+        expect(remove).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional/11')
+        await waitFor(() => expect(dialog.queryByRole('checkbox', { name: 'Korrektur Ada' })).not.toBeInTheDocument())
+        expect(dialog.getByRole('checkbox', { name: 'Import Eva' })).toBeChecked()
+    })
+
+    it('labels the gender symbols from supplied values while keeping the pupil checkboxes usable', async () => {
+        const rows = ['m', 'w', 'f', 'd', null, 'x'].map((sex, index) => ({ id: index + 10, last_name: `Test ${index}`, first_name: 'Alex', sex }))
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/students')
+            ? { data: { groups: [{ class_name: '8A', students: rows }], selected_student_ids: [], editable: true } }
+            : { data: { ready: true, sessions: [matura] } })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'Schüler für Deutsch' }))
+        const group = within(await screen.findByRole('group', { name: '8A' }))
+        expect(group.getByRole('img', { name: 'männlich' })).toBeVisible()
+        expect(group.getAllByRole('img', { name: 'weiblich' })).toHaveLength(2)
+        expect(group.getByRole('img', { name: 'divers' })).toBeVisible()
+        expect(group.getAllByRole('img', { name: 'Geschlecht nicht angegeben' })).toHaveLength(2)
+        await fireEvent.click(group.getByRole('checkbox', { name: 'Test 3 Alex' }))
+        expect(group.getByRole('checkbox', { name: 'Test 3 Alex' })).toBeChecked()
     })
 
     it('keeps individual and bulk student selection within each class and restores the saved selection', async () => {
@@ -476,21 +683,30 @@ describe('Helpers navigation', () => {
         expect(dialog.getByRole('listitem')).toHaveTextContent('Raum A · 1 Schüler')
     })
 
-    it('switches between empty submenu choices and resets to the first choice on a panel change', async () => {
-        const { router } = await renderPage()
+    it('honors old election submenu links and resets the submenu on a panel change', async () => {
+        const { router } = await renderPage('/admin/helpers?selection=2')
+
+        expect(screen.getByRole('button', { name: 'Auswahl 2', pressed: true })).toBeVisible()
+        expect(screen.queryByRole('table')).not.toBeInTheDocument()
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Überblick' }))
+        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe(electionPath))
+        expect(await screen.findByRole('table')).toBeVisible()
 
         await fireEvent.click(screen.getByRole('button', { name: 'Auswahl 2' }))
-        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?selection=2'))
+        await waitFor(() => expect(router.currentRoute.value.fullPath).toBe(`${electionPath}&selection=2`))
         expect(screen.queryByRole('table')).not.toBeInTheDocument()
 
         await fireEvent.click(screen.getByRole('button', { name: 'Matura' }))
         await waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/admin/helpers?panel=matura'))
         expect(screen.queryByRole('group', { name: 'Matura-Auswahl' })).not.toBeInTheDocument()
         expect(screen.getByText('Koordination der Matura')).toBeInTheDocument()
+        await fireEvent.click(screen.getByRole('button', { name: 'Klassensprecherwahl 2030/31' }))
+        expect(await screen.findByRole('button', { name: 'Überblick', pressed: true })).toBeVisible()
     })
 
     it('reloads the class overview when the personal schoolyear changes', async () => {
-        const { store, getClasses } = await renderPage()
+        const { store, getClasses } = await renderPage(electionPath)
         await waitFor(() => expect(getClasses).toHaveBeenCalledTimes(1))
 
         store.selected_schoolyear = { id: 2, name: '2031/32' }

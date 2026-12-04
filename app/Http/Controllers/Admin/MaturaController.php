@@ -10,6 +10,7 @@ use App\Models\MaturaSession;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\Matura\MaturaAccessService;
+use App\Services\Matura\MaturaAdditionalRoster;
 use App\Services\Matura\MaturaReportService;
 use App\Services\Matura\MaturaSetupService;
 use App\Services\Matura\MaturaWorkflowService;
@@ -28,6 +29,7 @@ class MaturaController extends Controller
         private MaturaSetupService $setup,
         private MaturaWorkflowService $workflow,
         private MaturaReportService $reports,
+        private MaturaAdditionalRoster $additionalRoster,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -104,6 +106,36 @@ class MaturaController extends Controller
         return response()->json(['id' => $matura->id] + $selection);
     }
 
+    public function addAdditionalClass(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+        $data = $request->validate(['name' => ['required', 'string', 'max:80', 'regex:/\S/u', 'not_regex:/\p{Cc}/u']]);
+        $this->additionalRoster->addClass($matura, $data['name']);
+
+        return response()->json($this->setup->classSelection($matura), 201);
+    }
+
+    public function renameAdditionalClass(Request $request, MaturaSession $matura, int $class): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+        $data = $request->validate([
+            'previous_name' => ['required', 'string', 'max:80'],
+            'name' => ['required', 'string', 'max:80', 'regex:/\S/u', 'not_regex:/\p{Cc}/u'],
+        ]);
+        $this->additionalRoster->renameClass($matura, $class, $data['previous_name'], $data['name']);
+
+        return response()->json($this->setup->classSelection($matura))->header('Cache-Control', 'no-store');
+    }
+
+    public function archiveAdditionalClass(Request $request, MaturaSession $matura, int $class): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+        $data = $request->validate(['previous_name' => ['required', 'string', 'max:80']]);
+        $this->additionalRoster->archiveClass($matura, $class, $data['previous_name']);
+
+        return response()->json($this->setup->classSelection($matura))->header('Cache-Control', 'no-store');
+    }
+
     public function students(Request $request, MaturaSession $matura): JsonResponse
     {
         $this->access->manager($request, $matura);
@@ -119,10 +151,60 @@ class MaturaController extends Controller
             'added_student_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
             'removed_student_ids' => ['present', 'array', 'list', 'max:5000'],
             'removed_student_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'added_manual_student_ids' => ['sometimes', 'array', 'list', 'max:5000'],
+            'added_manual_student_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'removed_manual_student_ids' => ['sometimes', 'array', 'list', 'max:5000'],
+            'removed_manual_student_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
         ]);
-        $this->setup->updateStudents($matura, $manager, array_map('intval', $data['added_student_ids']), array_map('intval', $data['removed_student_ids']));
+        $this->setup->updateStudents($matura, $manager, array_map('intval', $data['added_student_ids']), array_map('intval', $data['removed_student_ids']),
+            array_map('intval', $data['added_manual_student_ids'] ?? []), array_map('intval', $data['removed_manual_student_ids'] ?? []));
 
         return response()->json(['id' => $matura->id]);
+    }
+
+    public function additionalStudentOptions(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+        $data = $request->validate(['query' => ['required', 'string', 'min:2', 'max:80', 'regex:/\S/u']]);
+
+        return response()->json($this->additionalRoster->importOptions($matura, $data['query']))->header('Cache-Control', 'no-store');
+    }
+
+    public function storeAdditionalStudent(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+        $this->additionalRoster->saveMember($matura, $this->additionalStudentData($request));
+
+        return response()->json($this->setup->studentSelection($matura), 201)->header('Cache-Control', 'no-store');
+    }
+
+    public function updateAdditionalStudent(Request $request, MaturaSession $matura, int $member): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+        $this->additionalRoster->saveMember($matura, $this->additionalStudentData($request, updating: true), $member);
+
+        return response()->json($this->setup->studentSelection($matura))->header('Cache-Control', 'no-store');
+    }
+
+    public function deleteAdditionalStudent(Request $request, MaturaSession $matura, int $member): JsonResponse
+    {
+        $this->access->manager($request, $matura);
+        $this->additionalRoster->removeMember($matura, $member);
+
+        return response()->json($this->setup->studentSelection($matura))->header('Cache-Control', 'no-store');
+    }
+
+    /** @return array{class_id: int, import116_id?: int, first_name?: string, last_name?: string} */
+    private function additionalStudentData(Request $request, bool $updating = false): array
+    {
+        $name = ['sometimes', 'required', 'string', 'max:80', 'regex:/\S/u', 'not_regex:/\p{Cc}/u'];
+
+        return $request->validate([
+            'class_id' => ['required', 'integer', 'min:1'],
+            'import116_id' => $updating ? ['prohibited'] : ['sometimes', 'required', 'integer', 'min:1', 'prohibits:first_name,last_name'],
+            'first_name' => $name,
+            'last_name' => $name,
+        ]);
     }
 
     public function rooms(Request $request, MaturaSession $matura): JsonResponse

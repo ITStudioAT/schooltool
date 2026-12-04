@@ -57,7 +57,8 @@
     <MaturaRoomsDialog v-if="selectionTarget?.mode === 'rooms'" :key="selectionTarget.session.id"
         :session="selectionTarget.session" @close="closeSelection" />
     <MaturaSelectionEditor v-else-if="selectionTarget" :key="`${selectionTarget.mode}-${selectionTarget.session.id}`"
-        :session="selectionTarget.session" :mode="selectionTarget.mode" @close="closeSelection" @saved="finishSelection" />
+        :session="selectionTarget.session" :mode="selectionTarget.mode" @close="closeSelection" @saved="finishSelection"
+        @class-renamed="updateClassLabel" />
 </template>
 
 <script setup>
@@ -148,6 +149,13 @@ function finishSelection(data) {
         sessions.value = sessions.value.map((session) => session.id === id ? { ...session, selected_classes: data.selected_classes } : session)
     }
     void closeSelection()
+}
+
+function updateClassLabel(previous, next) {
+    sessions.value = sessions.value.map((session) => ({
+        ...session,
+        selected_classes: session.selected_classes?.map((name) => name === previous ? next : name),
+    }))
 }
 
 function openCreation() {

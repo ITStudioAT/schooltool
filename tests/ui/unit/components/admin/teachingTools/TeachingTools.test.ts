@@ -1399,7 +1399,7 @@ describe('Teaching tools navigation', () => {
         expect(window.axios.post).not.toHaveBeenCalled()
     })
 
-    it('opens the book query table and keeps edits and new books after a fresh load', async () => {
+    it('keeps new books, edits and confirmed deletions after a fresh load', async () => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/databases')
         const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
         expect(cards.findAll('a').map(link => link.attributes('aria-label'))).toEqual(['Tabellenentwurf öffnen', 'Abfragen öffnen'])
@@ -1431,7 +1431,55 @@ describe('Teaching tools navigation', () => {
         const newRow = rows.get('[aria-label="Buch 101 bearbeiten"]').element.closest('tr')
         expect(newRow?.textContent).toContain('Neues Testbuch')
         expect(newRow?.textContent).toContain('Ja (1)')
+
+        const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+        vi.stubGlobal('confirm', confirm)
+        const deleteButton = rows.get('[aria-label="Buch 101 löschen"]')
+        await deleteButton.trigger('click')
+        expect(confirm).toHaveBeenLastCalledWith('Buch 101 „Neues Testbuch“ löschen?')
+        expect(rows.text()).toContain('Neues Testbuch')
+
+        await deleteButton.trigger('click')
+        await vi.waitFor(() => expect(restored.wrapper.get('.book-queries [role="status"]').text()).toBe('Buch 101 gelöscht.'))
+        expect(rows.find('[aria-label="Buch 101 löschen"]').exists()).toBe(false)
+
+        const afterDeletion = await renderTools(router.currentRoute.value.fullPath)
+        await vi.waitFor(() => expect(afterDeletion.wrapper.get('[role="dialog"] tbody').findAll('tr')).toHaveLength(100))
+        expect(afterDeletion.wrapper.find('[aria-label="Buch 101 löschen"]').exists()).toBe(false)
+        expect(afterDeletion.wrapper.get('[role="dialog"] tbody').text()).toContain('Factfulness, bearbeitet')
         expect(window.axios.post).not.toHaveBeenCalled()
+        expect(window.axios.delete).not.toHaveBeenCalled()
+    })
+
+    it('handles a stale book and persists an empty table when the final book is deleted', async () => {
+        const storageKey = 'schooltool:book-queries:buch:v1'
+        const path = '/admin/teaching-tools/explanations/book-queries?preview=1'
+        window.localStorage.setItem(storageKey, JSON.stringify([{ id: 101, titel: 'Testbuch' }]))
+        vi.stubGlobal('confirm', vi.fn().mockReturnValue(true))
+        const { wrapper } = await renderTools(path)
+        const deleteSelector = '[aria-label="Buch 101 löschen"]'
+        await vi.waitFor(() => expect(wrapper.get(deleteSelector).exists()).toBe(true))
+
+        window.localStorage.setItem(storageKey, JSON.stringify([{ id: 101, titel: 'Geändertes Testbuch' }]))
+        await wrapper.get(deleteSelector).trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toContain('Dieser Eintrag wurde geändert.'))
+        expect(wrapper.get('tbody').text()).toContain('Geändertes Testbuch')
+
+        window.localStorage.setItem(storageKey, '[]')
+        await wrapper.get(deleteSelector).trigger('click')
+        await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toContain('nicht mehr vorhanden'))
+        expect(wrapper.get('tbody').text()).toBe('Die Tabelle enthält keine Bücher.')
+
+        window.localStorage.setItem(storageKey, JSON.stringify([{ id: 101, titel: 'Letztes Testbuch' }]))
+        const reloaded = await renderTools(path)
+        await vi.waitFor(() => expect(reloaded.wrapper.get(deleteSelector).exists()).toBe(true))
+        await reloaded.wrapper.get(deleteSelector).trigger('click')
+        await vi.waitFor(() => expect(reloaded.wrapper.get('tbody').text()).toBe('Die Tabelle enthält keine Bücher.'))
+        expect(window.localStorage.getItem(storageKey)).toBe('[]')
+
+        const emptyTable = await renderTools(path)
+        await vi.waitFor(() => expect(emptyTable.wrapper.get('tbody').text()).toBe('Die Tabelle enthält keine Bücher.'))
+        expect(emptyTable.wrapper.get('.book-toolbar').text()).toContain('0 Bücher')
     })
 
     it('jumps directly to any table design page from the step picker', async () => {

@@ -4,6 +4,7 @@ namespace App\Services\Matura;
 
 use App\Models\Import116;
 use App\Models\MaturaAccess;
+use App\Models\MaturaAdditionalStudent;
 use App\Models\MaturaEvent;
 use App\Models\MaturaRoom;
 use App\Models\MaturaSession;
@@ -16,7 +17,7 @@ use Illuminate\Support\Str;
 
 class MaturaSetupService
 {
-    public function __construct(private MaturaWorkflowService $workflow) {}
+    public function __construct(private MaturaWorkflowService $workflow, private MaturaAdditionalRoster $additionalRoster) {}
 
     /** @param array<string, mixed> $data */
     public function save(User $user, array $data, ?MaturaSession $existing = null): MaturaSession
@@ -79,17 +80,19 @@ class MaturaSetupService
         }, 3);
     }
 
-    /** @return array{classes: list<string>, selected_classes: list<string>, editable: bool} */
+    /** @return array{classes: list<string>, selected_classes: list<string>, additional_classes: list<array{id: int, name: string}>, editable: bool} */
     public function classSelection(MaturaSession $session): array
     {
-        $selectedClasses = $session->setupConfiguration()['selected_classes'];
+        $selectedClasses = array_values(array_diff($session->setupConfiguration()['selected_classes'], $this->archivedClassNames($session)));
         $classes = array_unique([...$this->classesForSchoolyear($session->school_id, $session->schoolyear_id), ...$selectedClasses]);
         sort($classes, SORT_NATURAL | SORT_FLAG_CASE);
 
         return [
             'classes' => $classes,
             'selected_classes' => $selectedClasses,
-            'editable' => $this->canEditSetup($session),
+            'additional_classes' => $this->additionalRoster->classes($session->school_id, $session->schoolyear_id)
+                ->orderBy('name')->get(['id', 'name'])->toArray(),
+            'editable' => $session->canEditSetup(),
         ];
     }
 
@@ -102,8 +105,12 @@ class MaturaSetupService
     {
         return DB::transaction(function () use ($existing, $manager, $addedClasses, $removedClasses): array {
             $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
-            abort_unless($this->canEditSetup($session), 409, 'Die Klassenzuordnung kann nur vor dem Start und ohne vergebene Zugänge geändert werden.');
+            abort_unless($session->canEditSetup(), 409, 'Die Klassenzuordnung kann nur vor dem Start und ohne vergebene Zugänge geändert werden.');
+            $addedClasses = $session->resolveClassNames($addedClasses);
+            $removedClasses = $session->resolveClassNames($removedClasses);
             abort_if(array_intersect($addedClasses, $removedClasses) !== [], 422, 'Eine Klasse kann nur hinzugefügt oder entfernt werden.');
+            abort_if(array_intersect([...$addedClasses, ...$removedClasses], $this->archivedClassNames($session)) !== [],
+                409, 'Eine Zusatzklasse wurde zwischenzeitlich gelöscht. Bitte lade die Klassenauswahl erneut.');
 
             $configuration = $session->setupConfiguration();
             $currentClasses = $configuration['selected_classes'];
@@ -126,49 +133,93 @@ class MaturaSetupService
         }, 3);
     }
 
-    /** @return array{groups: list<array{class_name: string, students: list<array{id: int, first_name: string, last_name: string}>}>, selected_student_ids: list<int>, editable: bool} */
+    /** @return array<string, mixed> */
     public function studentSelection(MaturaSession $session): array
     {
-        $classes = $session->setupConfiguration()['selected_classes'];
+        $selectedClasses = $session->setupConfiguration()['selected_classes'];
+        $additionalClasses = $this->additionalRoster->classes($session->school_id, $session->schoolyear_id)
+            ->withTrashed()->orderBy('name')->get(['id', 'name', 'deleted_at'])->keyBy('name');
+        $activeClasses = $additionalClasses->reject(fn ($class): bool => $class->trashed());
+        $classes = array_values(array_unique([...$selectedClasses, ...$activeClasses->pluck('name')->all()]));
         sort($classes, SORT_NATURAL | SORT_FLAG_CASE);
-        $students = $this->eligibleStudents($session, $classes)
+        $members = $this->eligibleMembers($session, $classes, true)->get()->groupBy('matura_additional_class_id');
+        $students = $this->eligibleStudents($session, $classes, true)
             ->orderBy('last_name')->orderBy('first_name')->orderBy('id')
-            ->get(['id', 'class', 'first_name', 'last_name']);
+            ->get(['id', 'class', 'first_name', 'last_name', 'sex']);
         $byClass = $students->groupBy('class');
-        $savedIds = $this->savedStudentSelection($session) ?? $this->roomStudentIds($session);
+        $byId = $students->keyBy('id');
+        $saved = $this->savedStudentSelection($session);
+        $manualIds = [];
+        $importIds = [];
+        $groups = [];
+        foreach ($classes as $class) {
+            $additional = $additionalClasses->get($class);
+            $chosen = in_array($class, $selectedClasses, true);
+            $groupStudents = $chosen ? $byClass->get($class, collect())->map(
+                fn (Import116 $student): array => $student->only(['id', 'first_name', 'last_name', 'sex']),
+            )->all() : [];
+            foreach ($members->get($additional?->id, []) as $member) {
+                $import = $byId->get($member->import116_id);
+                if ($member->import116_id === null) {
+                    $groupStudents[] = $member->only(['id', 'first_name', 'last_name']) + ['manual' => true, 'member_id' => $member->id, 'sex' => null];
+                } elseif ($import !== null) {
+                    $groupStudents[] = $import->only(['id', 'first_name', 'last_name', 'sex']) + ['member_id' => $member->id];
+                }
+            }
+            if ($additional !== null) {
+                usort($groupStudents, fn (array $first, array $second): int => strnatcasecmp($first['last_name'].' '.$first['first_name'], $second['last_name'].' '.$second['first_name']));
+            }
+            if ($chosen) {
+                foreach ($groupStudents as $student) {
+                    if ($student['manual'] ?? false) {
+                        $manualIds[] = $student['id'];
+                    } else {
+                        $importIds[] = $student['id'];
+                    }
+                }
+            }
+            $groups[] = [
+                'class_name' => $class, 'students' => $groupStudents, 'selected_for_term' => $chosen,
+                'selection_enabled' => $chosen && ! $additional?->trashed(),
+                'additional_class_id' => $activeClasses->get($class)?->id,
+            ];
+        }
 
         return [
-            'groups' => array_map(fn (string $class): array => [
-                'class_name' => $class,
-                'students' => $byClass->get($class, collect())->map(
-                    fn (Import116 $student): array => $student->only(['id', 'first_name', 'last_name']),
-                )->all(),
-            ], $classes),
-            'selected_student_ids' => array_values(array_intersect($savedIds, $students->modelKeys())),
-            'editable' => $this->canEditSetup($session),
+            'groups' => $groups,
+            'additional_classes' => $activeClasses->map(fn ($class): array => $class->only(['id', 'name']))->values()->all(),
+            'selected_student_ids' => array_values(array_intersect($saved['selected_student_ids'] ?? $this->roomStudentIds($session), $importIds)),
+            'selected_manual_student_ids' => array_values(array_intersect($saved['selected_manual_student_ids'] ?? [], $manualIds)),
+            'editable' => $session->canEditSetup(),
         ];
     }
 
     /**
      * @param  list<int>  $addedIds
      * @param  list<int>  $removedIds
+     * @param  list<int>  $addedManualIds
+     * @param  list<int>  $removedManualIds
      */
-    public function updateStudents(MaturaSession $existing, User $manager, array $addedIds, array $removedIds): void
+    public function updateStudents(MaturaSession $existing, User $manager, array $addedIds, array $removedIds, array $addedManualIds = [], array $removedManualIds = []): void
     {
-        DB::transaction(function () use ($existing, $manager, $addedIds, $removedIds): void {
+        DB::transaction(function () use ($existing, $manager, $addedIds, $removedIds, $addedManualIds, $removedManualIds): void {
             $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
-            abort_unless($this->canEditSetup($session), 409, 'Die Schülerauswahl kann nur vor dem Start und ohne vergebene Zugänge geändert werden.');
-            abort_if(array_intersect($addedIds, $removedIds) !== [], 422, 'Ein Schüler kann nur hinzugefügt oder entfernt werden.');
+            abort_unless($session->canEditSetup(), 409, 'Die Schülerauswahl kann nur vor dem Start und ohne vergebene Zugänge geändert werden.');
+            abort_if(array_intersect($addedIds, $removedIds) !== [] || array_intersect($addedManualIds, $removedManualIds) !== [], 422, 'Ein Schüler kann nur hinzugefügt oder entfernt werden.');
             $classNames = $session->setupConfiguration()['selected_classes'];
             $changedIds = [...$addedIds, ...$removedIds];
-            $eligibleStudents = $this->eligibleStudents($session, $classNames);
-            abort_unless((clone $eligibleStudents)->whereIn('id', $changedIds)->count() === count($changedIds), 422, 'Bitte Schüler aus den zugeordneten Klassen dieser Matura auswählen.');
+            $changedManualIds = [...$addedManualIds, ...$removedManualIds];
+            abort_unless($this->eligibleStudents($session, $classNames)->whereIn('id', $changedIds)->count() === count($changedIds)
+                && $this->eligibleMembers($session, $classNames)->whereNull('import116_id')->whereIn('id', $changedManualIds)->count() === count($changedManualIds),
+                422, 'Bitte Schüler aus den zugeordneten Klassen dieser Matura auswählen.');
 
-            $savedIds = $this->savedStudentSelection($session);
-            $currentIds = $savedIds ?? $this->roomStudentIds($session);
-            $selectedIds = array_values(array_unique([...array_diff($currentIds, $removedIds), ...$addedIds]));
-            if ($selectedIds !== $currentIds) {
-                $this->recordStudentSelection($session, $manager, $selectedIds);
+            $saved = $this->savedStudentSelection($session);
+            $currentIds = $saved['selected_student_ids'] ?? $this->roomStudentIds($session);
+            $currentManualIds = $saved['selected_manual_student_ids'] ?? [];
+            $nextIds = array_values(array_unique([...array_diff($currentIds, $removedIds), ...$addedIds]));
+            $nextManualIds = array_values(array_unique([...array_diff($currentManualIds, $removedManualIds), ...$addedManualIds]));
+            if ($nextIds !== $currentIds || $nextManualIds !== $currentManualIds) {
+                $this->recordStudentSelection($session, $manager, $nextIds, $nextManualIds);
             }
         }, 3);
     }
@@ -181,7 +232,7 @@ class MaturaSetupService
                 ->map(fn (MaturaRoom $room): array => $room->only(['id', 'name', 'students_count']))->all(),
             'unassigned_manual_students' => $session->students()->whereNull('matura_room_id')->whereNull('import116_id')
                 ->orderBy('name')->orderBy('id')->get(['id', 'name', 'class_name'])->toArray(),
-            'editable' => $this->canEditSetup($session),
+            'editable' => $session->canEditSetup(),
         ];
     }
 
@@ -190,7 +241,7 @@ class MaturaSetupService
     {
         return DB::transaction(function () use ($existing, $manager, $name, $roomId, $manualStudentId): array {
             $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
-            abort_unless($this->canEditSetup($session), 409, 'Räume können nur vor dem Start und ohne vergebene Zugänge geändert werden.');
+            abort_unless($session->canEditSetup(), 409, 'Räume können nur vor dem Start und ohne vergebene Zugänge geändert werden.');
 
             $room = $roomId === null ? $session->rooms()->make() : $session->rooms()->findOrFail($roomId);
             abort_if(! $room->exists && $session->rooms()->count() >= 40, 422, 'Pro Matura können bis zu 40 Räume angelegt werden.');
@@ -232,21 +283,25 @@ class MaturaSetupService
     /** @param list<string> $classes */
     private function removeStudentsOutsideClasses(MaturaSession $session, User $manager, array $classes): void
     {
-        $savedIds = $this->savedStudentSelection($session);
-        if ($savedIds === null || $savedIds === []) {
+        $saved = $this->savedStudentSelection($session);
+        if ($saved === null) {
             return;
         }
 
-        $selectedIds = array_values(array_intersect($savedIds, $this->eligibleStudents($session, $classes)->whereIn('id', $savedIds)->pluck('id')->all()));
-        if ($selectedIds !== $savedIds) {
-            $this->recordStudentSelection($session, $manager, $selectedIds);
+        $savedIds = $saved['selected_student_ids'] ?? [];
+        $savedManualIds = $saved['selected_manual_student_ids'] ?? [];
+        $selectedIds = array_values(array_intersect($savedIds, $this->eligibleStudents($session, $classes, true)->whereIn('id', $savedIds)->pluck('id')->all()));
+        $selectedManualIds = array_values(array_intersect($savedManualIds, $this->eligibleMembers($session, $classes, true)
+            ->whereNull('import116_id')->whereIn('id', $savedManualIds)->pluck('id')->all()));
+        if ($selectedIds !== $savedIds || $selectedManualIds !== $savedManualIds) {
+            $this->recordStudentSelection($session, $manager, $selectedIds, $selectedManualIds);
         }
     }
 
-    /** @return list<int>|null */
+    /** @return array{selected_student_ids?: list<int>, selected_manual_student_ids?: list<int>}|null */
     private function savedStudentSelection(MaturaSession $session): ?array
     {
-        return $session->events()->where('action', MaturaEvent::StudentSelectionChanged)->latest('id')->first()?->details['selected_student_ids'] ?? null;
+        return $session->events()->where('action', MaturaEvent::StudentSelectionChanged)->latest('id')->first()?->details;
     }
 
     /** @return list<int> */
@@ -255,11 +310,15 @@ class MaturaSetupService
         return $session->students()->whereNotNull('import116_id')->pluck('import116_id')->all();
     }
 
-    /** @param list<int> $selectedIds */
-    private function recordStudentSelection(MaturaSession $session, User $manager, array $selectedIds): void
+    /**
+     * @param  list<int>  $selectedIds
+     * @param  list<int>  $selectedManualIds
+     */
+    private function recordStudentSelection(MaturaSession $session, User $manager, array $selectedIds, array $selectedManualIds): void
     {
         $this->workflow->record($session, trim($manager->first_name.' '.$manager->last_name), MaturaEvent::StudentSelectionChanged, [
             'selected_student_ids' => $selectedIds,
+            'selected_manual_student_ids' => $selectedManualIds,
         ]);
     }
 
@@ -267,32 +326,41 @@ class MaturaSetupService
      * @param  list<string>  $classes
      * @return Builder<Import116>
      */
-    private function eligibleStudents(MaturaSession $session, array $classes): Builder
+    private function eligibleStudents(MaturaSession $session, array $classes, bool $includingArchived = false): Builder
     {
-        return Import116::query()
-            ->where('school_id', $session->school_id)
-            ->where('schoolyear_id', $session->schoolyear_id)
-            ->whereNotNull('exists_date')
-            ->whereIn('class', $classes);
+        $linked = $this->eligibleMembers($session, $classes, $includingArchived)->whereNotNull('import116_id')->select('import116_id');
+
+        return $this->additionalRoster->imports($session->school_id, $session->schoolyear_id)
+            ->where(fn (Builder $query) => $query->whereIn('class', $classes)->orWhereIn('id', $linked));
+    }
+
+    /**
+     * @param  list<string>  $classes
+     * @return Builder<MaturaAdditionalStudent>
+     */
+    private function eligibleMembers(MaturaSession $session, array $classes, bool $includingArchived = false): Builder
+    {
+        return $this->additionalRoster->members($session, $includingArchived)->whereHas('additionalClass',
+            fn (Builder $query) => $query->withTrashed($includingArchived)->whereIn('name', $classes));
+    }
+
+    /** @return list<string> */
+    private function archivedClassNames(MaturaSession $session): array
+    {
+        return $this->additionalRoster->classes($session->school_id, $session->schoolyear_id)->onlyTrashed()->pluck('name')->all();
     }
 
     /** @return list<string> */
     private function classesForSchoolyear(int $schoolId, int $schoolyearId): array
     {
-        return Import116::query()
-            ->where('school_id', $schoolId)
-            ->where('schoolyear_id', $schoolyearId)
-            ->whereNotNull('exists_date')
+        $regular = $this->additionalRoster->imports($schoolId, $schoolyearId)
             ->whereNotNull('class')
             ->where('class', '<>', '')
             ->distinct()
             ->pluck('class')
             ->all();
-    }
 
-    private function canEditSetup(MaturaSession $session): bool
-    {
-        return $session->status === 'draft' && ! $session->accesses()->exists();
+        return [...$regular, ...$this->additionalRoster->classes($schoolId, $schoolyearId)->pluck('name')->all()];
     }
 
     /** @param array<string, mixed> $data

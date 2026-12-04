@@ -16,13 +16,14 @@
                     <p>{{ books.length }} {{ books.length === 1 ? 'Buch' : 'Bücher' }}</p>
                 </div>
                 <div class="book-actions">
-                    <button type="button" class="book-button" :disabled="draft !== null" @click="opened = false">Tabelle schließen</button>
-                    <button type="button" class="book-button book-button--primary" :disabled="draft !== null"
+                    <button type="button" class="book-button" :disabled="rowActionsDisabled" @click="opened = false">Tabelle schließen</button>
+                    <button type="button" class="book-button book-button--primary" :disabled="rowActionsDisabled"
                         @click="editBook(newBookDraft())">Buch hinzufügen</button>
                 </div>
             </header>
 
-            <p v-if="savedMessage" role="status" class="book-feedback">{{ savedMessage }}</p>
+            <p v-if="feedbackMessage" role="status" class="book-feedback">{{ feedbackMessage }}</p>
+            <p v-if="deleteError" role="alert" class="book-error">{{ deleteError }}</p>
 
             <form v-if="draft" class="book-editor" aria-labelledby="book-editor-title" @submit.prevent="submitBook">
                 <h3 id="book-editor-title" ref="editorHeading" tabindex="-1">
@@ -60,13 +61,23 @@
                     <tbody>
                         <tr v-for="row in books" :key="row.id">
                             <td>
-                                <button type="button" class="book-button book-button--row" :disabled="draft !== null"
-                                    :aria-label="`Buch ${row.id} bearbeiten`" title="Bearbeiten" @click="editBook(row)">
-                                    <v-icon icon="mdi-pencil-outline" size="18" aria-hidden="true" />
-                                </button>
+                                <div class="book-row-actions">
+                                    <button type="button" class="book-button book-button--row" :disabled="rowActionsDisabled"
+                                        :aria-label="`Buch ${row.id} bearbeiten`" title="Bearbeiten" @click="editBook(row)">
+                                        <v-icon icon="mdi-pencil-outline" size="18" aria-hidden="true" />
+                                    </button>
+                                    <button type="button" class="book-button book-button--row book-button--delete"
+                                        :disabled="rowActionsDisabled" :aria-label="`Buch ${row.id} löschen`"
+                                        title="Löschen" @click="removeBook(row)">
+                                        <v-icon icon="mdi-trash-can-outline" size="18" aria-hidden="true" />
+                                    </button>
+                                </div>
                             </td>
                             <th scope="row">{{ row.id }}</th>
                             <td v-for="column in dataColumns" :key="column.name">{{ cellValue(column.name, row[column.name]) }}</td>
+                        </tr>
+                        <tr v-if="!books.length">
+                            <td :colspan="bookColumns.length + 1">Die Tabelle enthält keine Bücher.</td>
                         </tr>
                     </tbody>
                 </table>
@@ -81,9 +92,9 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { tableName } from './bookTableSchema'
-import { bookColumns, bookEditors, createBookTableSql, newBookDraft, readBookTable, saveBook } from './bookQueriesData'
+import { bookColumns, bookEditors, createBookTableSql, deleteBook, newBookDraft, readBookTable, saveBook } from './bookQueriesData'
 
 const props = defineProps({ openImmediately: Boolean })
 const dataColumns = bookColumns.slice(1)
@@ -91,11 +102,14 @@ const books = ref([])
 const opened = ref(false)
 const draft = ref(null)
 const saving = ref(false)
+const deleting = ref(false)
 const loadError = ref('')
 const saveError = ref('')
-const savedMessage = ref('')
+const deleteError = ref('')
+const feedbackMessage = ref('')
 const editorHeading = ref(null)
 const tableHeading = ref(null)
+const rowActionsDisabled = computed(() => draft.value !== null || deleting.value)
 const priceFormat = new Intl.NumberFormat('de-AT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 function cellValue(field, value) {
@@ -107,6 +121,8 @@ function cellValue(field, value) {
 
 async function openTable() {
     loadError.value = ''
+    deleteError.value = ''
+    feedbackMessage.value = ''
     try {
         books.value = readBookTable()
         opened.value = true
@@ -120,7 +136,8 @@ async function openTable() {
 async function editBook(row) {
     draft.value = { ...newBookDraft(), ...row }
     saveError.value = ''
-    savedMessage.value = ''
+    deleteError.value = ''
+    feedbackMessage.value = ''
     await nextTick()
     editorHeading.value?.focus()
 }
@@ -139,12 +156,35 @@ async function submitBook() {
     try {
         const saved = await saveBook(draft.value)
         books.value = saved.books
-        savedMessage.value = `Buch ${saved.id} gespeichert.`
+        feedbackMessage.value = `Buch ${saved.id} gespeichert.`
         await cancelEditing()
     } catch (error) {
         saveError.value = error?.message || 'Das Buch konnte nicht gespeichert werden.'
     } finally {
         saving.value = false
+    }
+}
+
+async function removeBook(row) {
+    if (rowActionsDisabled.value || !window.confirm(`Buch ${row.id} „${row.titel}“ löschen?`)) return
+
+    deleting.value = true
+    deleteError.value = ''
+    feedbackMessage.value = ''
+    try {
+        const result = await deleteBook(row)
+        books.value = result.books
+        if (result.error) {
+            deleteError.value = result.error
+        } else {
+            feedbackMessage.value = `Buch ${row.id} gelöscht.`
+        }
+        await nextTick()
+        tableHeading.value?.focus({ preventScroll: true })
+    } catch (error) {
+        deleteError.value = error?.message || 'Das Buch konnte nicht gelöscht werden.'
+    } finally {
+        deleting.value = false
     }
 }
 
@@ -155,15 +195,26 @@ onMounted(() => { if (props.openImmediately) void openTable() })
 .book-queries {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+    gap: 16px;
     max-inline-size: 1440px;
     margin-inline: auto;
     color: #173458;
+    font-size: .875rem;
+}
+
+.book-queries h1 {
+    font-size: 1.7rem;
+    line-height: 1.25;
+}
+
+.book-queries :is(h2, h3) {
+    font-size: 1rem;
+    line-height: 1.4;
 }
 
 .book-queries__intro,
 .book-editor {
-    padding: clamp(14px, 3vw, 24px);
+    padding: 12px 14px;
     border: 1px solid #c8d5e5;
     border-radius: 12px;
     background: white;
@@ -174,11 +225,16 @@ onMounted(() => { if (props.openImmediately) void openTable() })
 .book-editor {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 8px;
 }
 
 .book-queries__intro {
     justify-items: start;
+    max-inline-size: 230px;
+}
+
+.book-queries__intro p {
+    line-height: 1.45;
 }
 
 .book-toolbar,
@@ -186,7 +242,7 @@ onMounted(() => { if (props.openImmediately) void openTable() })
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
 }
 
 .book-toolbar {
@@ -217,6 +273,20 @@ onMounted(() => { if (props.openImmediately) void openTable() })
     padding: 0;
 }
 
+.book-row-actions {
+    display: flex;
+    gap: 4px;
+}
+
+.book-button--delete {
+    color: #a62e30;
+}
+
+.book-button--delete:hover:not(:disabled) {
+    background: #fff1f1;
+    border-color: currentColor;
+}
+
 .book-button:disabled {
     opacity: .5;
 }
@@ -229,7 +299,7 @@ onMounted(() => { if (props.openImmediately) void openTable() })
 .book-editor__fields {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
-    gap: 12px;
+    gap: 8px;
     min-inline-size: 0;
     padding: 0;
     border: 0;

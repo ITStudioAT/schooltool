@@ -41,6 +41,11 @@ class MaturaSession extends Model
         return $this->hasMany(MaturaAccess::class);
     }
 
+    public function canEditSetup(): bool
+    {
+        return $this->status === 'draft' && ! $this->accesses()->exists();
+    }
+
     public function events(): HasMany
     {
         return $this->hasMany(MaturaEvent::class);
@@ -65,12 +70,36 @@ class MaturaSession extends Model
             : $this->latestSetupConfiguration()->first();
         $details = $snapshot?->details ?? [];
 
+        $classes = $details['selected_classes'] ?? $this->students()
+            ->whereNotNull('import116_id')->whereNotNull('class_name')->distinct()->pluck('class_name')->all();
+
         return [
-            'selected_classes' => $details['selected_classes'] ?? $this->students()
-                ->whereNotNull('import116_id')->whereNotNull('class_name')->distinct()->pluck('class_name')->all(),
+            'selected_classes' => $this->resolveClassNames($classes),
             'toilet_places' => (int) ($details['toilet_places'] ?? 1),
             'exam_start_time' => $details['exam_start_time'] ?? null,
             'exam_end_time' => $details['exam_end_time'] ?? null,
         ];
+    }
+
+    /**
+     * Resolve previous labels without rewriting existing configuration events.
+     *
+     * @param  list<string>  $names
+     * @return list<string>
+     */
+    public function resolveClassNames(array $names): array
+    {
+        if ($names === []) {
+            return [];
+        }
+
+        $renamed = MaturaAdditionalClass::withTrashed()->forSchoolyear($this->school_id, $this->schoolyear_id)
+            ->whereNotNull('previous_names')->get(['name', 'previous_names']);
+        $aliases = [];
+        foreach ($renamed as $class) {
+            $aliases += array_fill_keys($class->previous_names, $class->name);
+        }
+
+        return array_values(array_unique(array_map(fn (string $name): string => $aliases[$name] ?? $name, $names)));
     }
 }

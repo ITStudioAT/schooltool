@@ -164,10 +164,12 @@ export default {
             return this.config?.helpers_features?.matura === true
         },
         activePanel() {
-            if (this.$route.query.panel === 'matura' && this.maturaVisible) return 'matura'
-            if (this.electionsVisible) return 'klassensprecherwahl'
+            const { panel, selection } = this.$route.query
+            const electionRequested = panel === 'klassensprecherwahl' || (panel === undefined && selection === '2')
+            if (electionRequested && this.electionsVisible) return 'klassensprecherwahl'
+            if (this.maturaVisible) return 'matura'
 
-            return this.maturaVisible ? 'matura' : null
+            return this.electionsVisible ? 'klassensprecherwahl' : null
         },
         activePanelLabel() {
             if (!this.activePanel) return 'Keine Bereiche eingeblendet'
@@ -290,12 +292,7 @@ export default {
         selectPanel(panel) {
             if (this.activePanel === panel) return
 
-            const query = { ...this.$route.query }
-            if (panel === 'matura') {
-                query.panel = 'matura'
-            } else {
-                delete query.panel
-            }
+            const query = { ...this.$route.query, panel }
             delete query.selection
             delete query.matura
             delete query.matura_setup
@@ -305,7 +302,7 @@ export default {
         selectSelection(selection) {
             if (this.activeSelection === selection) return
 
-            const query = { ...this.$route.query }
+            const query = { ...this.$route.query, panel: 'klassensprecherwahl' }
             if (selection === 2) {
                 query.selection = '2'
             } else {

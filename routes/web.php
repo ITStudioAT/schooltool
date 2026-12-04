@@ -37,8 +37,15 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         Route::put('/{matura}', [MaturaController::class, 'update'])->name('update');
         Route::get('/{matura}/classes', [MaturaController::class, 'classes'])->name('classes');
         Route::patch('/{matura}/classes', [MaturaController::class, 'updateClasses'])->name('update_classes');
+        Route::post('/{matura}/classes/additional', [MaturaController::class, 'addAdditionalClass'])->name('add_additional_class');
+        Route::patch('/{matura}/classes/additional/{class}', [MaturaController::class, 'renameAdditionalClass'])->whereNumber('class')->name('rename_additional_class');
+        Route::delete('/{matura}/classes/additional/{class}', [MaturaController::class, 'archiveAdditionalClass'])->whereNumber('class')->name('archive_additional_class');
         Route::get('/{matura}/students', [MaturaController::class, 'students'])->name('students');
         Route::patch('/{matura}/students', [MaturaController::class, 'updateStudents'])->name('update_students');
+        Route::get('/{matura}/students/additional-options', [MaturaController::class, 'additionalStudentOptions'])->name('additional_student_options');
+        Route::post('/{matura}/students/additional', [MaturaController::class, 'storeAdditionalStudent'])->name('store_additional_student');
+        Route::patch('/{matura}/students/additional/{member}', [MaturaController::class, 'updateAdditionalStudent'])->whereNumber('member')->name('update_additional_student');
+        Route::delete('/{matura}/students/additional/{member}', [MaturaController::class, 'deleteAdditionalStudent'])->whereNumber('member')->name('delete_additional_student');
         Route::get('/{matura}/rooms', [MaturaController::class, 'rooms'])->name('rooms');
         Route::post('/{matura}/rooms', [MaturaController::class, 'storeRoom'])->name('store_room');
         Route::patch('/{matura}/rooms/{room}', [MaturaController::class, 'updateRoom'])->whereNumber('room')->name('update_room');

@@ -124,8 +124,12 @@ export function newBookDraft() {
     }
 }
 
+function withBookTableLock(commit) {
+    return window.navigator.locks ? window.navigator.locks.request(storageKey, commit) : commit()
+}
+
 export function saveBook(draft) {
-    const commit = () => {
+    return withBookTableLock(() => {
         const books = readBookTable()
         const id = draft.id ?? books.reduce((maximum, row) => Math.max(maximum, row.id), 0) + 1
         if (id > 4294967295) throw new Error('Die maximale ID ist erreicht.')
@@ -143,7 +147,23 @@ export function saveBook(draft) {
         const updated = draft.id === null ? [...books, row] : books.map(book => book.id === id ? row : book)
         window.localStorage.setItem(storageKey, JSON.stringify(updated))
         return { books: updated, id }
-    }
+    })
+}
 
-    return window.navigator.locks ? window.navigator.locks.request(storageKey, commit) : commit()
+export function deleteBook(book) {
+    return withBookTableLock(() => {
+        const books = readBookTable()
+        const index = books.findIndex(row => row.id === book.id)
+        const stored = books[index]
+        if (!stored) {
+            return { books, error: 'Dieser Eintrag ist in der gespeicherten Tabelle nicht mehr vorhanden.' }
+        }
+        if (fields.some(({ name }) => stored[name] !== book[name])) {
+            return { books, error: 'Dieser Eintrag wurde geändert. Prüfe ihn vor dem Löschen erneut.' }
+        }
+
+        books.splice(index, 1)
+        window.localStorage.setItem(storageKey, JSON.stringify(books))
+        return { books }
+    })
 }

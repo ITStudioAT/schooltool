@@ -7,14 +7,16 @@
                     <h1>{{ currentExplanation.title }}</h1>
                     <p class="explanation-detail__summary">{{ currentExplanation.description }}<template v-if="currentExplanation.category === 'number-systems'"> Mit eigener Zahl, Weiter, Zurück und Neustart.</template></p>
                 </header>
-                <section class="explanation-preview" aria-labelledby="explanation-preview-title">
+                <section class="explanation-preview" :class="{ 'explanation-preview--book-queries': isBookQueries }"
+                    aria-labelledby="explanation-preview-title">
                     <div v-if="currentExplanation.category === 'number-systems'" class="explanation-preview__example" role="img" :aria-label="`Beispielumrechnung: ${currentExplanation.example} ${currentExplanation.sourceSystem} entspricht ${currentExplanation.result} ${currentExplanation.system}`">
                         <div class="explanation-preview__decimal" :class="{ 'explanation-preview__decimal--long': String(currentExplanation.example).length > 4 }"><span>{{ currentExplanation.sourceSystem }}</span><strong>{{ currentExplanation.sourceNotation.prefix }}{{ currentExplanation.example }}<sub v-if="currentExplanation.sourceNotation.subscript">{{ currentExplanation.sourceNotation.subscript }}</sub></strong></div>
                         <span class="explanation-preview__connector" aria-hidden="true"><v-icon icon="mdi-arrow-down" size="22" /></span>
                         <div class="explanation-preview__binary"><span>{{ currentExplanation.system }}</span><div><span v-if="currentExplanation.prefix" class="explanation-preview__prefix">{{ currentExplanation.prefix }}</span><b v-for="(digit, index) in currentExplanation.result" :key="index">{{ digit }}</b><sub v-if="currentExplanation.subscript">{{ currentExplanation.subscript }}</sub></div></div>
                     </div>
-                    <div v-else class="explanation-preview__icon" aria-hidden="true"><v-icon :icon="explanationCategory?.previewIcon" size="96" /></div>
-                    <div class="explanation-preview__copy"><h2 id="explanation-preview-title">{{ currentExplanation.category === 'networks' ? 'Schüleransicht ansehen' : 'Erst selbst ausprobieren' }}</h2>
+                    <div v-else class="explanation-preview__icon" aria-hidden="true"><v-icon :icon="explanationCategory?.previewIcon" :size="isBookQueries ? 36 : 96" /></div>
+                    <div class="explanation-preview__copy">
+                        <h2 id="explanation-preview-title">{{ currentExplanation.category === 'networks' ? 'Schüleransicht ansehen' : 'Erst selbst ausprobieren' }}</h2>
                         <p>Teste die Erklärung so, wie deine Schüler:innen sie sehen.</p>
                         <button type="button" class="explanation-action explanation-preview__button" @click="previewOpened = true">
                             <v-icon icon="mdi-eye-outline" size="20" aria-hidden="true" />{{ currentExplanation.previewButtonLabel ?? 'Schüleransicht testen' }}
@@ -71,6 +73,7 @@ const props = defineProps({ category: { type: String, default: null }, explanati
 const router = useRouter()
 const route = useRoute()
 const currentExplanation = computed(() => teachingExplanations.find(item => item.key === props.explanation))
+const isBookQueries = computed(() => props.explanation === 'book-queries')
 const explanationCategory = computed(() => teachingExplanationCategories.find(item => item.key === currentExplanation.value?.category))
 const currentCategory = computed(() => teachingExplanationCategories.find(item => item.key === props.category))
 const categoryExplanations = computed(() => teachingExplanations.filter(item => item.category === props.category))
@@ -112,8 +115,6 @@ const previewOpened = computed({
 .explanation-card .explanation-tile__copy { display: flex; flex: 1; flex-direction: column; gap: 8px; }
 .explanation-card .explanation-tile__open { margin-top: auto; }
 .explanation-card > .explanation-tile:focus-visible { outline-offset: -3px; }
-.explanation-card--database { max-inline-size: 230px; }
-.explanation-card--database .explanation-tile__preview { min-height: 52px; }
 .explanations__back { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 16px; color: #1b62c5; font-weight: 600; text-decoration: none; }
 .explanation-detail { width: 100%; max-width: 1180px; margin: 0 auto; }
 .explanation-detail .explanations__back { min-height: 32px; font-size: .85rem; font-weight: 600; color: #526780; margin-bottom: 14px; }
@@ -154,5 +155,13 @@ const previewOpened = computed({
     .explanation-preview { grid-template-columns: 1fr; gap: 18px; padding: 20px; }
     .explanation-preview__binary b { width: 30px; height: 39px; font-size: 1.2rem; }
 }
+.explanation-card--database, .explanation-preview--book-queries { max-inline-size: 230px; }
+.explanation-preview--book-queries { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; border-color: #c8d5e5; border-radius: 12px; background: #fff; }
+.explanation-card--database .explanation-tile__preview, .explanation-preview--book-queries .explanation-preview__icon { min-height: 52px; }
+.explanation-preview--book-queries .explanation-preview__icon { border-radius: 11px 11px 0 0; background: #eaf1fb; color: inherit; }
+.explanation-preview--book-queries .explanation-preview__copy { display: grid; gap: 8px; padding: 12px 14px; }
+.explanation-preview--book-queries .explanation-preview__copy h2 { font-size: 1rem; }
+.explanation-preview--book-queries .explanation-preview__copy p { margin: 0; font-size: .875rem; line-height: 1.45; }
+.explanation-preview--book-queries .explanation-action { min-height: 44px; padding: 8px 12px; font-size: .875rem; }
 @media (prefers-reduced-motion: reduce) { .explanation-action { transition: none; } }
 </style>
