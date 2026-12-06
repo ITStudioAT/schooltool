@@ -7,9 +7,9 @@
         <div class="d-flex flex-wrap align-start justify-space-between ga-4 mb-4">
             <div>
                 <div class="text-overline text-primary font-weight-bold">Lokale Materialdateien</div>
-                <h2 class="text-h5 font-weight-bold">Aktive Schule aus Cloudflare lokal bereitstellen</h2>
+                <h2 class="text-h5 font-weight-bold">Aktive Schule aus dem Online-Objektspeicher lokal bereitstellen</h2>
                 <div class="text-body-2 text-medium-emphasis">
-                    Wenn du die Online-Datenbank lokal eingespielt hast, kannst du hier alle Materialdateien der aktiven Schule aus Cloudflare in den lokalen Speicher laden. Bereits vorhandene lokale Dateien bleiben unverändert.
+                    Wenn du die Online-Datenbank lokal eingespielt hast, kannst du hier alle Materialdateien der aktiven Schule aus dem Online-Objektspeicher in den lokalen Speicher laden. Bereits vorhandene lokale Dateien bleiben unverändert.
                 </div>
             </div>
 
@@ -72,10 +72,10 @@
 
                         <div class="d-flex flex-wrap justify-end ga-2">
                             <v-chip size="small" variant="tonal" color="primary" prepend-icon="mdi-database-search">
-                                Cloudflare: {{ report.bucket.object_count }} Objekte
+                                Online-Objektspeicher: {{ report.bucket.object_count }} Objekte
                             </v-chip>
                             <v-chip size="small" variant="tonal" color="primary" prepend-icon="mdi-harddisk">
-                                Cloudflare: {{ formatBytes(report.bucket.total_bytes) }}
+                                Online-Objektspeicher: {{ formatBytes(report.bucket.total_bytes) }}
                             </v-chip>
                         </div>
                     </div>
@@ -91,10 +91,10 @@
                             <v-icon size="20">mdi-arrow-left-right</v-icon>
                         </div>
                         <v-sheet class="storage-audit-storage-card pa-3" rounded="lg">
-                            <div class="storage-audit-kpi__label">Cloudflare</div>
-                            <div class="storage-audit-storage-card__path">{{ cloudflareStoragePath(report) }}</div>
-                            <div class="storage-audit-kpi__value">{{ cloudflareFileCount(report) }} Dateien</div>
-                            <div class="storage-audit-kpi__meta">{{ formatBytes(cloudflareStorageBytes(report)) }}</div>
+                            <div class="storage-audit-kpi__label">Online-Objektspeicher</div>
+                            <div class="storage-audit-storage-card__path">{{ bucketStoragePath(report) }}</div>
+                            <div class="storage-audit-kpi__value">{{ bucketFileCount(report) }} Dateien</div>
+                            <div class="storage-audit-kpi__meta">{{ formatBytes(bucketStorageBytes(report)) }}</div>
                         </v-sheet>
                     </div>
 
@@ -136,7 +136,7 @@
                     <template v-if="report.scope_key === 'active_school' && !isLocalEnvironment">
                         <div class="storage-audit-section-head">
                             <div>
-                                <div class="text-subtitle-2 font-weight-bold">Cloudflare-Dateien ohne Materialeintrag</div>
+                                <div class="text-subtitle-2 font-weight-bold">Dateien im Online-Objektspeicher ohne Materialeintrag</div>
                                 <div class="text-caption text-medium-emphasis">
                                     Diese gespeicherten Dateien haben keinen passenden Materialanhang in der Datenbank.
                                 </div>
@@ -175,7 +175,7 @@
                     <template v-if="report.scope_key === 'all_schools'">
                         <div class="storage-audit-section-head">
                             <div>
-                                <div class="text-subtitle-2 font-weight-bold">Cloudflare je Schule</div>
+                                <div class="text-subtitle-2 font-weight-bold">Online-Objektspeicher je Schule</div>
                                 <div class="text-caption text-medium-emphasis">
                                     {{ allSchoolsSummaryDescription }}
                                 </div>
@@ -203,7 +203,7 @@
                             </v-list-item>
                         </v-list>
                         <v-alert v-else type="success" variant="tonal">
-                            Keine Cloudflare-Dateien für Schulen gefunden.
+                            Keine Dateien für Schulen im Online-Objektspeicher gefunden.
                         </v-alert>
                     </template>
 
@@ -212,7 +212,7 @@
                             <div>
                                 <div class="text-subtitle-2 font-weight-bold">Materialien mit fehlender Datei</div>
                                 <div class="text-caption text-medium-emphasis">
-                                    Diese Materialeinträge haben einen Anhang, dessen Datei in Cloudflare nicht existiert.
+                                    Zu diesen Materialeinträgen fehlt die Anhangsdatei im Online-Objektspeicher.
                                 </div>
                             </div>
                             <div class="d-flex flex-column align-end ga-2">
@@ -371,7 +371,7 @@ export default {
         },
         allSchoolsSummaryDescription() {
             if (this.isLocalEnvironment) {
-                return 'Pro Schule: gespeicherte Objekte und belegter Cloudflare-Speicher.'
+                return 'Gespeicherte Objekte und belegter Online-Objektspeicher je Schule.'
             }
 
             return 'Pro Schule: gespeicherte Objekte, belegter Speicher und fehlende Zuordnungen.'
@@ -783,13 +783,13 @@ export default {
         localStoragePath(report) {
             return String(report?.local?.path || '').trim()
         },
-        cloudflareFileCount(report) {
+        bucketFileCount(report) {
             return Number(report?.bucket?.object_count || 0)
         },
-        cloudflareStorageBytes(report) {
+        bucketStorageBytes(report) {
             return Number(report?.bucket?.total_bytes || 0)
         },
-        cloudflareStoragePath(report) {
+        bucketStoragePath(report) {
             return String(report?.bucket?.path || report?.bucket_prefix || '').trim()
         },
         schoolCloudSummaries(report) {
