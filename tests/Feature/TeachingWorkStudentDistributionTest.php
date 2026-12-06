@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\DropboxModuleLinks;
 use App\Services\MultipleChoice\McTestService;
 use App\Services\TeachingWorkStudentDistribution;
+use App\Services\TeachingWorkSubmissions;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -89,7 +90,9 @@ function studentTaskMcFixture(TeachingCourseWork $work, User $teacher, array $st
     return $test;
 }
 
-test('portal submissions retain files and enforce the saved method, release, identity and deadline', function (): void {
+test('portal submissions retain files and enforce the saved method, release, identity and deadline', function (string $submissionDisk): void {
+    config(['filesystems.teaching_work_submissions' => $submissionDisk]);
+    Storage::fake(TeachingWorkSubmissions::OVH_DISK);
     $this->travelTo(CarbonImmutable::parse('2026-11-05 09:00', 'Europe/Vienna'));
     $settings = route('teaching.work-submission-method.update', $this->work);
     $uploadUrl = route('student.course-work.submissions.store', ['courseId' => $this->course->id, 'course_work' => $this->work]);
@@ -115,13 +118,15 @@ test('portal submissions retain files and enforce the saved method, release, ide
     expect(app(TeachingWorkStudentDistribution::class)->version($this->work->fresh()))->toBe($releaseVersion);
     expect(array_keys($receipt))->toEqualCanonicalizing(['id', 'name', 'submitted_at', 'withdrawn_at']);
     $record = $this->work->fresh()->status['portal_submissions'][0];
-    expect($record['sha256'])->toBe(hash('sha256', 'Meine Übung'));
-    Storage::disk('local')->assertExists($record['file_path']);
+    expect($record['sha256'])->toBe(hash('sha256', 'Meine Übung'))
+        ->and($record['storage_disk'])->toBe($submissionDisk);
+    Storage::disk($submissionDisk)->assertExists($record['file_path']);
     $this->postJson($uploadUrl, ['file' => $file()])->assertOk()->assertJsonCount(1, 'files')->assertJsonPath('files.0.id', $receipt['id']);
     $download = route('teaching.work-submissions.download', ['course_work' => $this->work, 'fileId' => $receipt['id']]);
     $this->get($download)->assertForbidden();
     $otherTeacher = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id])->assignRole('teacher');
     $as($otherTeacher)->get($download)->assertForbidden();
+    config(['filesystems.teaching_work_submissions' => $submissionDisk === 'local' ? TeachingWorkSubmissions::OVH_DISK : 'local']);
     $response = $as($this->teacher)->get($download)->assertOk()->assertDownload('Mein Dokument.txt');
     expect($response->streamedContent())->toBe('Meine Übung');
     $this->putJson($settings, $email + ['expected' => $portal])->assertConflict()->assertJsonPath('submission_lock_reason', 'started');
@@ -142,9 +147,9 @@ test('portal submissions retain files and enforce the saved method, release, ide
     $status = $this->work->fresh()->status;
     $status['portal_submissions'][0]['file_path'] = 'private/unrelated-document.txt';
     $this->work->update(['status' => $status]);
-    Storage::disk('local')->put('private/unrelated-document.txt', 'Nicht zugeordnet');
+    Storage::disk($submissionDisk)->put('private/unrelated-document.txt', 'Nicht zugeordnet');
     $as($this->teacher)->get($download)->assertNotFound();
-});
+})->with(['local', TeachingWorkSubmissions::OVH_DISK]);
 
 test('portal upload uses the same Vienna deadline for different work dates without ending the release', function (): void {
     $this->work->update([

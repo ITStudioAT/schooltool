@@ -230,21 +230,37 @@ class TeachingWorkSubmissions
             ->values()->all();
     }
 
-    public static function storagePath(TeachingCourseWork $work, array $file): ?string
+    public const OVH_DISK = 'ovh_submissions';
+
+    public static function writeDisk(): string
+    {
+        return config('filesystems.teaching_work_submissions') === self::OVH_DISK ? self::OVH_DISK : 'local';
+    }
+
+    /** @return ?array{disk: string, path: string} */
+    public static function storageReference(TeachingCourseWork $work, array $file): ?array
     {
         $path = $file['file_path'] ?? null;
-        if (($file['storage_disk'] ?? null) !== 'local' || ! is_string($path) || str_contains($path, '..') || str_contains($path, '\\')) {
+        $disk = $file['storage_disk'] ?? null;
+        if (! in_array($disk, ['local', self::OVH_DISK], true) || ! is_string($path)
+            || str_contains($path, '..') || str_contains($path, '\\') || preg_match('/[\x00-\x1f\x7f]/', $path)) {
             return null;
         }
         $schoolId = $work->teachingCourse->school_id;
-        $folders = ["teaching/work_submissions/{$schoolId}/{$work->id}/", "teaching/work_submissions/{$schoolId}/restored/",
-            "teaching/synchronisation/{$schoolId}/", 'teaching/personal_restores/'];
+        $folders = ["teaching/work_submissions/{$schoolId}/{$work->id}/", "teaching/work_submissions/{$schoolId}/restored/"];
+        if ($disk === 'local') {
+            $folders = [...$folders, "teaching/synchronisation/{$schoolId}/", 'teaching/personal_restores/'];
+        }
 
-        return Str::startsWith($path, $folders) ? $path : null;
+        return Str::startsWith($path, $folders) ? ['disk' => $disk, 'path' => $path] : null;
     }
 
-    /** Save after checking the student's submission window under the caller's work row lock. */
-    public function upload(TeachingCourseWork $work, User $student, UploadedFile $upload, ?string &$createdPath): void
+    /**
+     * Save after checking the student's submission window under the caller's work row lock.
+     *
+     * @param  ?array{disk: string, path: string}  $createdFile
+     */
+    public function upload(TeachingCourseWork $work, User $student, UploadedFile $upload, ?array &$createdFile): void
     {
         if (! $upload->getSize()) {
             throw ValidationException::withMessages(['file' => 'Die ausgewählte Datei ist leer.']);
@@ -256,7 +272,8 @@ class TeachingWorkSubmissions
         $personal = collect($files)->where('student_id', $student->id);
         foreach ($personal as $index => $previous) {
             if (($previous['sha256'] ?? null) === $digest && ($previous['name'] ?? null) === $name
-                && ($path = self::storagePath($work, $previous)) !== null && Storage::disk('local')->exists($path)) {
+                && ($reference = self::storageReference($work, $previous)) !== null
+                && Storage::disk($reference['disk'])->exists($reference['path'])) {
                 if (! empty($previous['withdrawn_at'])) {
                     $files[$index]['withdrawn_at'] = null;
                     $files[$index]['submitted_at'] = now()->toIso8601String();
@@ -274,11 +291,12 @@ class TeachingWorkSubmissions
         }
         $id = (string) Str::uuid();
         $directory = 'teaching/work_submissions/'.$work->teachingCourse->school_id.'/'.$work->id;
-        $createdPath = $directory.'/'.$id;
-        abort_unless(Storage::disk('local')->putFileAs($directory, $upload, $id, ['visibility' => 'private']), 500, 'Die Abgabe konnte nicht gespeichert werden.');
+        $disk = self::writeDisk();
+        $createdFile = ['disk' => $disk, 'path' => $directory.'/'.$id];
+        abort_unless(Storage::disk($disk)->putFileAs($directory, $upload, $id, ['visibility' => 'private']), 500, 'Die Abgabe konnte nicht gespeichert werden.');
         $files[] = ['id' => $id, 'student_id' => (int) $student->id, 'student_name' => trim($student->first_name.' '.$student->last_name),
-            'name' => $name, 'size' => $upload->getSize(), 'sha256' => $digest, 'storage_disk' => 'local',
-            'file_path' => $createdPath, 'submitted_at' => now()->toIso8601String(), 'withdrawn_at' => null];
+            'name' => $name, 'size' => $upload->getSize(), 'sha256' => $digest, 'storage_disk' => $disk,
+            'file_path' => $createdFile['path'], 'submitted_at' => now()->toIso8601String(), 'withdrawn_at' => null];
         $work->update(['status' => [...$work->status, 'portal_submissions' => $files]]);
     }
 

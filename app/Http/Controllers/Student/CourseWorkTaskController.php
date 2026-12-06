@@ -169,9 +169,9 @@ class CourseWorkTaskController extends Controller
         $course = $this->authorizedCourse($courseId, $student);
         abort_unless((int) $course_work->teaching_course_id === $courseId, 404);
         $upload = $fileId === null ? $request->validate(['file' => ['required', 'file', 'max:'.TeachingWorkSubmissions::MAX_FILE_KIB]])['file'] : null;
-        $createdPath = null;
+        $createdFile = null;
         try {
-            $receipts = DB::transaction(function () use ($course, $course_work, $student, $distribution, $submissions, $reopening, $fileId, $upload, &$createdPath): array {
+            $receipts = DB::transaction(function () use ($course, $course_work, $student, $distribution, $submissions, $reopening, $fileId, $upload, &$createdFile): array {
                 $work = $course->teachingCourseWorks()->lockForUpdate()->findOrFail($course_work->id);
                 $work->setRelation('teachingCourse', $course);
                 $status = $distribution->studentTaskStatus($work, $student);
@@ -184,7 +184,7 @@ class CourseWorkTaskController extends Controller
                 abort_unless((TeachingWorkSubmissions::method($work)['channel'] ?? null) === 'portal', 409, 'Für diese Aufgabe ist keine Abgabe im Schülerbereich vorgesehen.');
                 abort_if($personal?->isPast() ?? TeachingWorkSubmissions::expired($work), 409, 'Die Abgabefrist ist abgelaufen.');
                 if ($fileId === null) {
-                    $submissions->upload($work, $student, $upload, $createdPath);
+                    $submissions->upload($work, $student, $upload, $createdFile);
                 } else {
                     $submissions->withdraw($work, $student, $fileId);
                 }
@@ -192,8 +192,13 @@ class CourseWorkTaskController extends Controller
                 return TeachingWorkSubmissions::receipts($work, $student);
             });
         } catch (Throwable $exception) {
-            if ($createdPath !== null) {
-                Storage::disk('local')->delete($createdPath);
+            if ($createdFile !== null) {
+                rescue(function () use ($course_work, $createdFile): void {
+                    $stored = $course_work->fresh()?->status['portal_submissions'] ?? [];
+                    if (! collect($stored)->contains(fn (array $file): bool => ($file['file_path'] ?? null) === $createdFile['path'])) {
+                        Storage::disk($createdFile['disk'])->delete($createdFile['path']);
+                    }
+                }, report: false);
             }
             throw $exception;
         }

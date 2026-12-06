@@ -19,6 +19,8 @@ return [
 
     'default' => env('FILESYSTEM_DISK', 'local'),
 
+    'teaching_work_submissions' => env('SCHOOLTOOL_TEACHING_PORTAL_USE_OVH', false) ? 'ovh_submissions' : 'local',
+
     /*
     |--------------------------------------------------------------------------
     | Filesystem Disks
@@ -60,6 +62,12 @@ return [
             'url' => $useOvh ? null : env('AWS_URL'),
             'endpoint' => $useOvh ? OvhProductionStorage::ENDPOINT : env('AWS_ENDPOINT'),
             'use_path_style_endpoint' => $useOvh || env('AWS_USE_PATH_STYLE_ENDPOINT', false),
+            'throw' => false,
+            'report' => false,
+        ],
+
+        'ovh_submissions' => [
+            'driver' => OvhProductionStorage::DRIVER,
             'throw' => false,
             'report' => false,
         ],

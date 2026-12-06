@@ -284,11 +284,14 @@ class TeachingWorkPortalSubmissionCopy
 
     private function originalBytes(TeachingCourseWork $work, array $file): string
     {
-        $path = TeachingWorkSubmissions::storagePath($work, $file);
+        $reference = TeachingWorkSubmissions::storageReference($work, $file);
         $size = $file['size'] ?? null;
-        abort_unless($path && is_int($size) && $size > 0 && $size <= TeachingWorkSubmissions::MAX_FILE_KIB * 1024
-            && Storage::disk('local')->size($path) === $size, 409, 'Das gespeicherte Portaloriginal fehlt oder ist unvollständig.');
-        $bytes = Storage::disk('local')->get($path);
+        abort_unless($reference !== null && is_int($size) && $size > 0 && $size <= TeachingWorkSubmissions::MAX_FILE_KIB * 1024,
+            409, 'Das gespeicherte Portaloriginal fehlt oder ist unvollständig.');
+        $disk = Storage::disk($reference['disk']);
+        abort_unless($disk->exists($reference['path']) && $disk->size($reference['path']) === $size,
+            409, 'Das gespeicherte Portaloriginal fehlt oder ist unvollständig.');
+        $bytes = $disk->get($reference['path']);
         abort_unless(is_string($bytes) && strlen($bytes) === $size && is_string($file['sha256'] ?? null)
             && hash_equals($file['sha256'], hash('sha256', $bytes)), 409, 'Die Prüfsumme des Portaloriginals stimmt nicht.');
 

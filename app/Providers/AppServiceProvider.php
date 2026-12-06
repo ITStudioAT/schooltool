@@ -49,11 +49,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        if (config('filesystems.disks.s3.driver') === OvhProductionStorage::DRIVER) {
-            Storage::extend(OvhProductionStorage::DRIVER, fn ($app, array $settings) => $app
-                ->make(OvhProductionStorage::class)
-                ->disk($app['filesystem'], $settings));
-        }
+        Storage::extend(OvhProductionStorage::DRIVER, fn ($app, array $settings) => $app
+            ->make(OvhProductionStorage::class)
+            ->disk($app['filesystem'], $settings));
 
         View::addNamespace('spa', resource_path('views/vendor/spa'));
         Route::model('user', User::class);

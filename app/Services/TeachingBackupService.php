@@ -2625,10 +2625,16 @@ class TeachingBackupService
                 ->flatMap(function (array $row): array {
                     $status = $this->arrayValue($row['status'] ?? []);
 
-                    return array_merge($status['evaluation_pdfs'] ?? [], $status['dispatch_logs'] ?? [], $status['student_task_files'] ?? [], $status['portal_submissions'] ?? [],
+                    $local = array_merge($status['evaluation_pdfs'] ?? [], $status['dispatch_logs'] ?? [], $status['student_task_files'] ?? [],
                         array_values(TeachingWorkAssignmentMail::artifactReferences($status)));
-                })
-                ->map(fn (array $pdf): array => $this->filePayload($pdf['file_path'], 'local', true)))
+
+                    return array_merge(
+                        array_map(fn (array $file): array => $this->filePayload($file['file_path'], 'local', true), $local),
+                        array_map(fn (array $file): array => $this->filePayload($file['file_path'],
+                            ($file['storage_disk'] ?? null) === TeachingWorkSubmissions::OVH_DISK ? TeachingWorkSubmissions::OVH_DISK : 'local', true),
+                            $status['portal_submissions'] ?? []),
+                    );
+                }))
             ->merge(collect($tables['teaching_course_date_material_attachments'] ?? [])
                 ->pluck('file_path')
                 ->filter(fn (mixed $path): bool => is_string($path) && trim($path) !== '')
@@ -3852,8 +3858,11 @@ class TeachingBackupService
             $status['student_task_files'][$index]['storage_disk'] = 'local';
         }
         foreach ($status['portal_submissions'] ?? [] as $index => $file) {
-            $status['portal_submissions'][$index]['file_path'] = $this->restoreFilePath($file['file_path'], $files, "teaching/work_submissions/{$schoolId}/restored");
-            $status['portal_submissions'][$index]['storage_disk'] = 'local';
+            $sourceDisk = ($file['storage_disk'] ?? null) === TeachingWorkSubmissions::OVH_DISK ? TeachingWorkSubmissions::OVH_DISK : 'local';
+            $targetDisk = TeachingWorkSubmissions::writeDisk();
+            $restoredPath = $this->restoreFilePath($file['file_path'], $files, "teaching/work_submissions/{$schoolId}/restored", $targetDisk, $sourceDisk);
+            $status['portal_submissions'][$index]['file_path'] = $restoredPath;
+            $status['portal_submissions'][$index]['storage_disk'] = $restoredPath === $file['file_path'] ? $sourceDisk : $targetDisk;
             if ($userIdMap !== []) {
                 $status['portal_submissions'][$index]['student_id'] = $userIdMap[$file['student_id']] ?? throw new RuntimeException('Schülerzuordnung der Aufgabenabgabe fehlt.');
             }
@@ -3889,7 +3898,7 @@ class TeachingBackupService
         return json_encode($status, JSON_THROW_ON_ERROR);
     }
 
-    private function restoreFilePath(mixed $path, array $files, string $targetDirectory): ?string
+    private function restoreFilePath(mixed $path, array $files, string $targetDirectory, string $targetDisk = 'local', string $sourceDisk = 'local'): ?string
     {
         if (! is_string($path) || trim($path) === '') {
             return null;
@@ -3898,9 +3907,14 @@ class TeachingBackupService
         $file = $files[$path] ?? null;
         $basename = basename($path);
         $targetPath = trim($targetDirectory, '/').'/'.Str::uuid().'-'.$basename;
+        if ($targetDisk === TeachingWorkSubmissions::OVH_DISK) {
+            DB::afterRollBack(static function () use ($targetDisk, $targetPath): void {
+                rescue(fn () => Storage::disk($targetDisk)->delete($targetPath), report: false);
+            });
+        }
 
         if (is_array($file) && ($file['exists'] ?? false) === true && is_string($file['_archive_entry'] ?? null)) {
-            $this->archiveReader->copyFileToStorage($file, 'local', $targetPath);
+            $this->archiveReader->copyFileToStorage($file, $targetDisk, $targetPath);
 
             return $targetPath;
         }
@@ -3912,13 +3926,32 @@ class TeachingBackupService
                 throw new JsonException('Legacy backup file content is invalid.');
             }
 
-            Storage::disk('local')->put($targetPath, $decoded);
+            if (! Storage::disk($targetDisk)->put($targetPath, $decoded, ['visibility' => 'private'])) {
+                throw new RuntimeException('Die gesicherte Unterrichtsdatei konnte nicht gespeichert werden.');
+            }
 
             return $targetPath;
         }
 
-        if (Storage::disk('local')->exists($path)) {
-            Storage::disk('local')->copy($path, $targetPath);
+        $source = Storage::disk($sourceDisk);
+        if ($source->exists($path)) {
+            if ($sourceDisk === $targetDisk) {
+                if (! $source->copy($path, $targetPath)) {
+                    throw new RuntimeException('Die vorhandene Unterrichtsdatei konnte nicht kopiert werden.');
+                }
+            } else {
+                $stream = $source->readStream($path);
+                if (! is_resource($stream)) {
+                    throw new RuntimeException('Die vorhandene Unterrichtsdatei konnte nicht gelesen werden.');
+                }
+                try {
+                    if (! Storage::disk($targetDisk)->writeStream($targetPath, $stream, ['visibility' => 'private'])) {
+                        throw new RuntimeException('Die vorhandene Unterrichtsdatei konnte nicht gespeichert werden.');
+                    }
+                } finally {
+                    fclose($stream);
+                }
+            }
 
             return $targetPath;
         }

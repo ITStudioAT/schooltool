@@ -219,10 +219,12 @@ class WorkSubmissionController extends Controller
         abort_unless($actor && $course_work->teachingCourse, 403);
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
         $file = collect($course_work->status['portal_submissions'] ?? [])->firstWhere('id', $fileId);
-        $path = TeachingWorkSubmissions::storagePath($course_work, $file ?? []);
-        abort_unless($path !== null && empty($file['withdrawn_at']) && Storage::disk('local')->exists($path), 404);
+        $reference = TeachingWorkSubmissions::storageReference($course_work, $file ?? []);
+        abort_unless($reference !== null && empty($file['withdrawn_at']), 404);
+        $disk = Storage::disk($reference['disk']);
+        abort_unless($disk->exists($reference['path']), 404);
 
-        return Storage::disk('local')->download($path, $file['name'], [
+        return $disk->download($reference['path'], $file['name'], [
             'Content-Type' => 'application/octet-stream', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
         ]);
     }

@@ -188,8 +188,8 @@ class PersonalTeachingBackupService
                 PersonalTeachingBackup::query()->whereKey($freshBackup->id)->update(['recovery_requested_at' => null]);
             });
         } catch (Throwable $exception) {
-            if ($createdPaths !== []) {
-                Storage::disk('local')->delete($createdPaths);
+            foreach ($createdPaths as $disk => $paths) {
+                rescue(fn () => Storage::disk($disk)->delete($paths), report: false);
             }
             throw $exception;
         }
@@ -405,7 +405,9 @@ class PersonalTeachingBackupService
             foreach (['evaluation_pdfs', 'dispatch_logs', 'student_task_files', 'portal_submissions'] as $key) {
                 foreach ($status[$key] ?? [] as $index => $file) {
                     $this->assertSafeFilePath('teaching_course_works', $row + ['school_id' => $course['school_id']], $file['file_path'], $file['storage_disk']);
-                    $files[] = ['table' => 'teaching_course_works', 'id' => (int) $row['id'], 'column' => "status.{$key}.{$index}.file_path", 'disk' => 'local', 'path' => $file['file_path']];
+                    $disk = $key === 'portal_submissions' && $file['storage_disk'] === TeachingWorkSubmissions::OVH_DISK
+                        ? TeachingWorkSubmissions::OVH_DISK : 'local';
+                    $files[] = ['table' => 'teaching_course_works', 'id' => (int) $row['id'], 'column' => "status.{$key}.{$index}.file_path", 'disk' => $disk, 'path' => $file['file_path']];
                 }
             }
         }
@@ -499,16 +501,22 @@ class PersonalTeachingBackupService
 
     /** @param array<string, array<int, array<string, mixed>>> $tables
      * @param  array<int, array<string, mixed>>  $files
-     * @param  array<int, string>  $createdPaths
+     * @param  array<string, list<string>>  $createdPaths
      */
     private function restoreFiles(array &$tables, array $files, array &$createdPaths): void
     {
         foreach ($files as $file) {
-            $path = $file['column'] === 'materials.archive_path'
-                ? 'teaching/imported_curricula/'.Str::uuid().'.zip'
-                : 'teaching/personal_restores/'.Str::uuid();
-            $createdPaths[] = $path;
-            if (! Storage::disk('local')->put($path, base64_decode($file['content'], true), ['visibility' => 'private'])) {
+            $disk = $file['table'] === 'teaching_course_works' && str_starts_with($file['column'], 'status.portal_submissions.')
+                ? TeachingWorkSubmissions::writeDisk() : 'local';
+            $directory = 'teaching/personal_restores/';
+            if ($disk === TeachingWorkSubmissions::OVH_DISK) {
+                $work = collect($tables['teaching_course_works'])->firstWhere('id', $file['id']);
+                $course = collect($tables['teaching_courses'])->firstWhere('id', $work['teaching_course_id']);
+                $directory = "teaching/work_submissions/{$course['school_id']}/restored/";
+            }
+            $path = $file['column'] === 'materials.archive_path' ? 'teaching/imported_curricula/'.Str::uuid().'.zip' : $directory.Str::uuid();
+            $createdPaths[$disk][] = $path;
+            if (! Storage::disk($disk)->put($path, base64_decode($file['content'], true), ['visibility' => 'private'])) {
                 $this->invalid('Eine Datei konnte nicht wiederhergestellt werden.');
             }
             foreach ($tables[$file['table']] as &$row) {
@@ -531,7 +539,7 @@ class PersonalTeachingBackupService
                 } elseif ($file['table'] === 'teaching_course_works' && preg_match('/\Astatus\.(evaluation_pdfs|dispatch_logs|student_task_files|portal_submissions)\.(\d+)\.file_path\z/', $file['column'], $match)) {
                     $status = is_array($row['status']) ? $row['status'] : json_decode($row['status'], true, 512, JSON_THROW_ON_ERROR);
                     $status[$match[1]][(int) $match[2]]['file_path'] = $path;
-                    $status[$match[1]][(int) $match[2]]['storage_disk'] = 'local';
+                    $status[$match[1]][(int) $match[2]]['storage_disk'] = $disk;
                     $row['status'] = json_encode($status, JSON_THROW_ON_ERROR);
                 } else {
                     $row['file_path'] = $path;
