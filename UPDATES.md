@@ -10,6 +10,10 @@
 
 - Sicherheitsupdates
 
+### Games
+
+- Ball Bop mit gewichteten Schussfarben und direkt anklickbarer Pausenanzeige für Superadmins hinzugefügt
+
 ## 3.54.12
 
 ### System

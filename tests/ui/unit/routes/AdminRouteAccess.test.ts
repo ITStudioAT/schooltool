@@ -60,6 +60,13 @@ describe('admin route access metadata', () => {
         })
     })
 
+    it.each([
+        ['/admin/spiele', 'games'],
+        ['/admin/spiele/gezeitenlabor', 'games'],
+    ])('protects %s with the %s capability', (path, capability) => {
+        expect(resolveAdminRouteAccess(path)).toEqual({ public: false, capability })
+    })
+
     it('treats the legacy super admin route as a redirect without capability guard', () => {
         expect(resolveAdminRouteAccess('/admin/super_admin/teachers')).toEqual({
             public: false,

@@ -171,6 +171,10 @@ class AdminNavigationService
             $menu[] = ['title' => 'Nachhilfe-Tool', 'icon' => 'mdi-book-open-page-variant-outline', 'to' => '/admin/nachhilfe', 'active_paths' => ['/admin/nachhilfe'], 'is_active' => true];
         }
 
+        if ($user->hasRole('super_admin')) {
+            $menu[] = ['title' => 'Spiele', 'icon' => 'mdi-gamepad-variant-outline', 'to' => '/admin/spiele', 'active_paths' => ['/admin/spiele'], 'is_active' => true];
+        }
+
         // DOKUMENTATION
         $menu[] = ['title' => 'Dokumentation', 'icon' => 'mdi-book-open-variant', 'href' => '/documentation/index.html', 'is_active' => true];
 
@@ -223,6 +227,7 @@ class AdminNavigationService
             'students_timetables' => false,
             'aba' => false,
             'tutoring_dashboard' => false,
+            'games' => false,
         ];
 
         if (! $user) {
@@ -230,6 +235,7 @@ class AdminNavigationService
         }
 
         $menuByPath = $this->dashboardMenuByPath($menu);
+        $isSuperAdmin = $user->hasRole('super_admin');
 
         $capabilities['home'] = $user->hasAdminShellAccess();
         $capabilities['helpers'] = $capabilities['home'] && isset($menuByPath['/admin/helpers']);
@@ -247,6 +253,7 @@ class AdminNavigationService
         $capabilities['students_timetables'] = $this->menuRouteCapability($user, $menuByPath, '/admin/students-timetables', self::STUDENTS_TIMETABLES_DASHBOARD_ROLES);
         $capabilities['aba'] = $this->menuRouteCapability($user, $menuByPath, '/admin/aba', self::ABA_DASHBOARD_ROLES);
         $capabilities['tutoring_dashboard'] = $capabilities['home'] && isset($menuByPath['/admin/nachhilfe']);
+        $capabilities['games'] = $isSuperAdmin;
 
         return $capabilities;
     }

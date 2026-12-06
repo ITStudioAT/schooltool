@@ -167,6 +167,16 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         ->middleware(['auth:sanctum', 'web-allowed:scope:admin_shell_access', 'can:use-tutoring-dashboard'])
         ->name('admin.nachhilfe');
 
+    Route::middleware(['auth:sanctum', 'web-allowed:scope:admin_shell_access'])->group(function (): void {
+        $superAdminPage = static function (): View {
+            abort_unless(auth()->user()?->hasRole('super_admin'), 403);
+
+            return view('spa::admin');
+        };
+
+        Route::get('/admin/spiele/{any?}', $superAdminPage)->where('any', '.*')->name('admin.games');
+    });
+
     Route::get('/admin/groups', function (): View {
         abort_unless(auth()->user()?->hasRole('super_admin'), 403);
 
