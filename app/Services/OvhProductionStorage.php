@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use Aws\CommandInterface;
+use Aws\Middleware;
 use Illuminate\Contracts\Filesystem\Cloud;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Support\Facades\Crypt;
@@ -38,7 +40,7 @@ class OvhProductionStorage
             throw new RuntimeException('Der private OVH-Produktionszugang passt nicht zum Zielbucket.');
         }
 
-        return $manager->createS3Driver(array_replace($settings, [
+        $disk = $manager->createS3Driver(array_replace($settings, [
             'driver' => 's3',
             'key' => $credentials['key'],
             'secret' => $credentials['secret'],
@@ -48,5 +50,16 @@ class OvhProductionStorage
             'use_path_style_endpoint' => true,
             'visibility' => 'private',
         ]));
+
+        $disk->getClient()->getHandlerList()->prependInit(Middleware::mapCommand(static function (CommandInterface $command): CommandInterface {
+            // PutObject uses private by default. Flysystem sends that ACL explicitly, which may require an ACL permission.
+            if (in_array($command->getName(), ['PutObject', 'CreateMultipartUpload'], true) && ($command['ACL'] ?? null) === 'private') {
+                unset($command['ACL']);
+            }
+
+            return $command;
+        }));
+
+        return $disk;
     }
 }

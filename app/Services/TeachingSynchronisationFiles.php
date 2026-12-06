@@ -5,6 +5,8 @@ namespace App\Services;
 use Aws\S3\Exception\S3Exception;
 use Aws\S3\S3Client;
 use Aws\S3\S3ClientInterface;
+use Illuminate\Filesystem\AwsS3V3Adapter;
+use Illuminate\Filesystem\FilesystemManager;
 use RuntimeException;
 
 class TeachingSynchronisationFiles
@@ -87,7 +89,8 @@ class TeachingSynchronisationFiles
                             || hash_file('sha256', $absolute) !== hash('sha256', $contents)) {
                             throw new RuntimeException('Eine Unterrichtsdatei wurde während des Lesens geändert.');
                         }
-                    } elseif ($disk === 's3' && ($config['driver'] ?? null) === 's3' && $live) {
+                    } elseif ($live && (($disk === 's3' && ($config['driver'] ?? null) === 's3')
+                        || ($config['driver'] ?? null) === OvhProductionStorage::DRIVER)) {
                         $contents = $this->readS3($reference['path'], $config, self::MAX_BYTES - $total);
                         if ($contents === null) {
                             continue;
@@ -144,11 +147,17 @@ class TeachingSynchronisationFiles
             || ! empty($configuration['endpoint']) && parse_url($configuration['endpoint'], PHP_URL_SCHEME) !== 'https') {
             throw new RuntimeException('Der Cloud-Dateispeicher ist nicht sicher konfiguriert.');
         }
-        $client = $this->sourceClient ?? new S3Client(array_filter([
-            'version' => 'latest', 'region' => $configuration['region'], 'endpoint' => $configuration['endpoint'] ?? null,
-            'use_path_style_endpoint' => $configuration['use_path_style_endpoint'] ?? false,
-            'credentials' => ['key' => $configuration['key'], 'secret' => $configuration['secret']],
-        ], fn ($value): bool => $value !== null));
+        if (($configuration['driver'] ?? null) === OvhProductionStorage::DRIVER) {
+            $bucket = OvhProductionStorage::BUCKET;
+            $client = $this->sourceClient ?? $this->ovhClient($configuration);
+        } else {
+            $bucket = $configuration['bucket'];
+            $client = $this->sourceClient ?? new S3Client(array_filter([
+                'version' => 'latest', 'region' => $configuration['region'], 'endpoint' => $configuration['endpoint'] ?? null,
+                'use_path_style_endpoint' => $configuration['use_path_style_endpoint'] ?? false,
+                'credentials' => ['key' => $configuration['key'], 'secret' => $configuration['secret']],
+            ], fn ($value): bool => $value !== null));
+        }
         $prefix = '';
         foreach (['root', 'prefix'] as $part) {
             if (! empty($configuration[$part])) {
@@ -156,7 +165,7 @@ class TeachingSynchronisationFiles
                 $prefix .= rtrim($configuration[$part], '/').'/';
             }
         }
-        $parameters = ['Bucket' => $configuration['bucket'], 'Key' => $prefix.$path];
+        $parameters = ['Bucket' => $bucket, 'Key' => $prefix.$path];
         try {
             $before = $client->headObject($parameters);
         } catch (S3Exception $exception) {
@@ -189,6 +198,16 @@ class TeachingSynchronisationFiles
         }
 
         return $contents;
+    }
+
+    private function ovhClient(array $configuration): S3ClientInterface
+    {
+        $disk = (new OvhProductionStorage)->disk(new FilesystemManager(app()), $configuration);
+        if (! $disk instanceof AwsS3V3Adapter) {
+            throw new RuntimeException('Der private OVH-Produktionsspeicher ist nicht verfügbar.');
+        }
+
+        return $disk->getClient();
     }
 
     public function rewrite(array $tables, array $files, int $schoolId): array

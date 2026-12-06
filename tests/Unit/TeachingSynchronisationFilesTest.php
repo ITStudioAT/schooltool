@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\OvhProductionStorage;
 use App\Services\TeachingSynchronisationFiles;
 use Aws\Result;
 use Aws\S3\S3ClientInterface;
@@ -51,6 +52,21 @@ test('changed S3 objects abort rather than producing a mixed snapshot', function
     expect(fn () => $service->capture(['teaching_curriculum_documents' => [['file_path' => 'teaching/file.pdf', 'storage_disk' => 's3']]],
         ['default' => 'local', 'disks' => ['s3' => ['driver' => 's3', 'region' => 'eu-central-1', 'bucket' => 'fixture', 'key' => 'fixture', 'secret' => 'fixture']]], true))
         ->toThrow(RuntimeException::class, 'geändert');
+});
+
+test('live export reads the OVH bucket without R2 endpoint or credentials in its configuration', function (): void {
+    $client = Mockery::mock(S3ClientInterface::class);
+    $key = 'teaching/curriculum_unit_files/3/fixture.pdf';
+    $arguments = ['Bucket' => OvhProductionStorage::BUCKET, 'Key' => $key];
+    $head = new Result(['ETag' => '"v1"', 'ContentLength' => 3]);
+    $client->shouldReceive('headObject')->twice()->with($arguments)->andReturn($head);
+    $client->shouldReceive('getObject')->once()->with($arguments + ['IfMatch' => '"v1"'])
+        ->andReturn(new Result(['Body' => Utils::streamFor('PDF')]));
+    $service = new TeachingSynchronisationFiles($client);
+    $tables = ['teaching_curriculum_documents' => [['file_path' => $key, 'storage_disk' => 's3']]];
+    $config = ['default' => 'local', 'disks' => ['s3' => ['driver' => OvhProductionStorage::DRIVER]]];
+
+    expect($service->capture($tables, $config, true)['s3:'.$key]['sha256'])->toBe(hash('sha256', 'PDF'));
 });
 
 test('import source downloads retain their authorized year directory after remapping', function () {
