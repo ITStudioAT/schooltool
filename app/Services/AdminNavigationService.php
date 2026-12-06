@@ -173,6 +173,7 @@ class AdminNavigationService
 
         if ($user->hasRole('super_admin')) {
             $menu[] = ['title' => 'Spiele', 'icon' => 'mdi-gamepad-variant-outline', 'to' => '/admin/spiele', 'active_paths' => ['/admin/spiele'], 'is_active' => true];
+            $menu[] = ['title' => 'Speicher', 'icon' => 'mdi-database-outline', 'to' => '/admin/speicher', 'active_paths' => ['/admin/speicher'], 'is_active' => true];
         }
 
         // DOKUMENTATION
@@ -228,6 +229,7 @@ class AdminNavigationService
             'aba' => false,
             'tutoring_dashboard' => false,
             'games' => false,
+            'storage' => false,
         ];
 
         if (! $user) {
@@ -254,6 +256,7 @@ class AdminNavigationService
         $capabilities['aba'] = $this->menuRouteCapability($user, $menuByPath, '/admin/aba', self::ABA_DASHBOARD_ROLES);
         $capabilities['tutoring_dashboard'] = $capabilities['home'] && isset($menuByPath['/admin/nachhilfe']);
         $capabilities['games'] = $isSuperAdmin;
+        $capabilities['storage'] = $isSuperAdmin;
 
         return $capabilities;
     }

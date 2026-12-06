@@ -32,9 +32,10 @@ it('renders a released zero and personal PDF after the deadline and removes the 
         await flushPromises()
         const result = wrapper.get('[aria-label="Bewertung"]')
         expect(result.text()).toContain('0 / 35 Punkte')
-        expect(result.text()).toContain('<b>Eigene Rückmeldung</b>')
-        expect(result.find('b').exists()).toBe(false)
-        expect(result.get('[href]').attributes('href')).toBe(`/api/homepage/student/courses/4/works/12/evaluations/${sha256}`)
+        expect(result.text()).not.toContain('Eigene Rückmeldung')
+        const evaluation = result.get('[href]')
+        expect(evaluation.text()).toBe('Auswertung (PDF)')
+        expect(evaluation.attributes('href')).toBe(`/api/homepage/student/courses/4/works/12/evaluations/${sha256}`)
         expect(wrapper.get('[aria-label="Meine Abgabe"]').text()).toContain('Die Abgabe ist geschlossen.')
 
         await wrapper.get('.task-heading-actions v-btn').trigger('click')
@@ -48,6 +49,24 @@ it('renders a released zero and personal PDF after the deadline and removes the 
         wrapper.unmount()
         vi.useRealTimers()
     }
+})
+
+it('shows the evaluation comment as plain text when no personal PDF is available', async () => {
+    const comment = '<b>Eigene Rückmeldung</b>'
+    const get = vi.fn().mockResolvedValue({ data: { tasks: [{
+        id: 12, title: 'Testarbeit', status: 'released', result: { grade: 'Gut', comment, evaluation_pdf: null },
+    }] } })
+    vi.stubGlobal('axios', { get })
+    const wrapper = mount(StudentCourseTasks, { props: { courseId: 4 } })
+    try {
+        await flushPromises()
+
+        const result = wrapper.get('[aria-label="Bewertung"]')
+        expect(result.text()).toContain('Gut')
+        expect(result.text()).toContain(comment)
+        expect(result.find('b').exists()).toBe(false)
+        expect(result.text()).not.toContain('Auswertung (PDF)')
+    } finally { wrapper.unmount() }
 })
 
 it('records a deliberate opening before showing the released task instructions', async () => {

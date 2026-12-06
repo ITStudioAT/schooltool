@@ -99,7 +99,7 @@
                                 : pointsLabel(task.result.points) }}
                         </p>
                         <p v-else-if="task.result.grade" class="task-result-value">{{ task.result.grade }}</p>
-                        <p v-if="task.result.comment" class="task-instructions">{{ task.result.comment }}</p>
+                        <p v-if="!task.result.evaluation_pdf && task.result.comment" class="task-instructions">{{ task.result.comment }}</p>
                         <v-btn v-if="task.result.evaluation_pdf" class="mt-2" min-height="44" variant="tonal"
                             prepend-icon="mdi-file-pdf-box" :href="resultPdfUrl(task)" :title="task.result.evaluation_pdf.name"
                             target="_blank" rel="noopener">Auswertung (PDF)</v-btn>

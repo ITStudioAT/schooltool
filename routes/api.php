@@ -35,6 +35,7 @@ use App\Http\Controllers\Admin\NetworkTestController;
 use App\Http\Controllers\Admin\NetworkTestQuestionController;
 use App\Http\Controllers\Admin\NumberSystemGameController;
 use App\Http\Controllers\Admin\NumberSystemLocalProbeController;
+use App\Http\Controllers\Admin\OvhStorageTestController;
 use App\Http\Controllers\Admin\RegisterDateBookingController;
 use App\Http\Controllers\Admin\RegisterDateController;
 use App\Http\Controllers\Admin\RegisterPrintController;
@@ -1221,6 +1222,24 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
     /* SANCTUM - super_admin */
     Route::middleware(['auth:sanctum', 'api-allowed:scope:super_admin_access'])->group(function () {
+        Route::prefix('/admin/speicher/ovh-test')->name('admin.ovh-storage-test.')
+            ->withoutMiddleware('throttle:api')
+            ->middleware('throttle:450,1,ovh-storage-test')
+            ->controller(OvhStorageTestController::class)
+            ->group(function (): void {
+                Route::get('/', 'index')->name('index');
+                Route::get('/automatic', 'automaticOverview')->name('automatic-overview');
+                Route::post('/automatic', 'startAutomatic')->name('start-automatic');
+                Route::get('/automatic/{run}', 'automaticStatus')->whereUlid('run')->name('automatic-status');
+                Route::post('/runs', 'start')->name('start');
+                Route::get('/runs/{run}', 'files')->whereUlid('run')->name('files');
+                Route::post('/runs/{run}/files', 'store')->whereUlid('run')->name('store');
+                Route::get('/runs/{run}/files/{file}', 'download')->whereUlid('run')
+                    ->where('file', '[A-Za-z0-9_-]{1,1400}')->name('download');
+                Route::delete('/runs/{run}/files/{file}', 'destroy')->whereUlid('run')
+                    ->where('file', '[A-Za-z0-9_-]{1,1400}')->name('destroy');
+            });
+
         Route::post('/admin/schools/{school}/cloudways-sync/preview', [CloudwaysSchoolSynchronizationController::class, 'preview']);
         Route::post('/admin/schools/{school}/cloudways-sync', [CloudwaysSchoolSynchronizationController::class, 'store']);
         Route::get('/admin/get_log', [LogController::class, 'getLog']);

@@ -20,6 +20,7 @@ const RegisterSystem_Details = () => import('@/pages/admin/registerSystem/Regist
 const Helpers = () => import('@/pages/admin/helpers/Helpers.vue')
 const TutoringDashboard = () => import('@/pages/admin/tutoring/TutoringDashboard.vue')
 const Games = () => import('@/pages/admin/games/Games.vue')
+const Storage = () => import('@/pages/admin/storage/Storage.vue')
 
 
 const Teaching = () => import('@/pages/admin/teaching/Teaching.vue')
@@ -60,6 +61,13 @@ export const routes = [
         name: 'admin-gezeitenlabor',
         component: Games,
         meta: { capability: 'games' },
+    },
+    { path: '/admin/speicher', redirect: { name: 'admin-ovh-cloud' }, meta: { capability: 'storage' } },
+    {
+        path: '/admin/speicher/ovh-cloud',
+        name: 'admin-ovh-cloud',
+        component: Storage,
+        meta: { capability: 'storage' },
     },
     { path: '/admin/super_admin/:section?', redirect: '/admin' },
     { path: '/admin/teaching/:section?', component: Teaching, meta: { capability: 'teaching' } },

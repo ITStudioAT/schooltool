@@ -175,6 +175,7 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         };
 
         Route::get('/admin/spiele/{any?}', $superAdminPage)->where('any', '.*')->name('admin.games');
+        Route::get('/admin/speicher/{any?}', $superAdminPage)->where('any', '.*')->name('admin.storage');
     });
 
     Route::get('/admin/groups', function (): View {

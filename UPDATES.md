@@ -1,5 +1,16 @@
 # UPDATES
 
+## 3.54.14
+
+### System
+
+- Eigener Speicherbereich für Superadmins mit einem getrennten OVH-Dateitest
+
+### Unterricht
+
+- Fällige Erinnerungen werden nach einer Verbindungsstörung automatisch erneut geladen
+- Persönliche Rückmeldungen erscheinen bei vorhandener PDF-Auswertung über den PDF-Link
+
 ## 3.54.13
 
 ### Erklärungen

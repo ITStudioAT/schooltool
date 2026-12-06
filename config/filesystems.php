@@ -60,6 +60,21 @@ return [
             'report' => false,
         ],
 
+        'ovh_test' => [
+            'driver' => 's3',
+            'key' => env('OVH_TEST_S3_ACCESS_KEY_ID'),
+            'secret' => env('OVH_TEST_S3_SECRET_ACCESS_KEY'),
+            'region' => env('OVH_TEST_S3_REGION', 'eu-west-par'),
+            'bucket' => env('OVH_TEST_S3_BUCKET'),
+            'endpoint' => env('OVH_TEST_S3_ENDPOINT', 'https://s3.eu-west-par.io.cloud.ovh.net'),
+            'use_path_style_endpoint' => true,
+            'visibility' => 'private',
+            'http' => ['connect_timeout' => 3, 'timeout' => 12],
+            'retries' => 1,
+            'throw' => true,
+            'report' => false,
+        ],
+
     ],
 
     /*

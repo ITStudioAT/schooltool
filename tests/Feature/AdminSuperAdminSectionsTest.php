@@ -9,7 +9,7 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
-test('only super admins see games in the shared menu and can open the game pages', function (string $role, bool $allowed) {
+test('only super admins see games and storage in the shared menu and can open their pages', function (string $role, bool $allowed) {
     $school = School::factory()->create();
     $year = Schoolyear::factory()->create(['school_id' => $school->id]);
     SchoolTool::factory()->create([
@@ -25,15 +25,21 @@ test('only super admins see games in the shared menu and can open the game pages
     $this->actingAs($user);
 
     $config = $this->getJson('/api/admin/config')->assertOk()
-        ->assertJsonPath('capabilities.games', $allowed);
+        ->assertJsonPath('capabilities.games', $allowed)
+        ->assertJsonPath('capabilities.storage', $allowed);
     if ($allowed) {
-        $config->assertJsonFragment(['title' => 'Spiele', 'to' => '/admin/spiele']);
+        $config->assertJsonFragment(['title' => 'Spiele', 'to' => '/admin/spiele'])
+            ->assertJsonFragment(['title' => 'Speicher', 'to' => '/admin/speicher']);
+        $titles = array_column($config->json('menu'), 'title');
+        expect(array_search('Speicher', $titles, true))->toBe(array_search('Spiele', $titles, true) + 1);
     } else {
-        $config->assertJsonMissing(['title' => 'Spiele']);
+        $config->assertJsonMissing(['title' => 'Spiele'])->assertJsonMissing(['title' => 'Speicher']);
     }
 
     $this->get(route('admin.games'))->assertStatus($allowed ? 200 : 403);
     $this->get(route('admin.games', ['any' => 'gezeitenlabor']))->assertStatus($allowed ? 200 : 403);
+    $this->get(route('admin.storage'))->assertStatus($allowed ? 200 : 403);
+    $this->get(route('admin.storage', ['any' => 'ovh-cloud']))->assertStatus($allowed ? 200 : 403);
 })->with([
     'super admin' => ['super_admin', true],
     'admin' => ['admin', false],
@@ -41,7 +47,9 @@ test('only super admins see games in the shared menu and can open the game pages
     'teacher' => ['teacher', false],
 ]);
 
-test('guests must sign in to open games', function () {
+test('guests must sign in to open games and storage', function () {
     $this->get(route('admin.games'))->assertRedirect(route('login'));
     $this->get(route('admin.games', ['any' => 'gezeitenlabor']))->assertRedirect(route('login'));
+    $this->get(route('admin.storage'))->assertRedirect(route('login'));
+    $this->get(route('admin.storage', ['any' => 'ovh-cloud']))->assertRedirect(route('login'));
 });

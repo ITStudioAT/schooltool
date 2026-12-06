@@ -84,15 +84,16 @@ describe('Due teaching reminders', () => {
         expect(wrapper.text()).not.toContain('Unterlagen mitbringen')
     })
 
-    it('recovers from a failed poll on the next interval', async () => {
+    it('hides an empty reminder section after a failed poll and retries on the next interval', async () => {
         mockNotifications('denied')
         vi.mocked(axios.get).mockRejectedValueOnce(new Error('offline'))
         wrapper = mount(TeachingDueReminders)
         await flushPromises()
-        expect(wrapper.text()).toContain('konnten nicht aktualisiert')
+        expect(wrapper.text()).toBe('')
+        expect(wrapper.find('section').exists()).toBe(false)
         await vi.advanceTimersByTimeAsync(60000)
+        expect(axios.get).toHaveBeenCalledTimes(2)
         expect(wrapper.text()).toContain('Unterlagen mitbringen')
-        expect(wrapper.text()).not.toContain('konnten nicht aktualisiert')
     })
 
     it('preserves a reminder when completing it throws and allows retrying', async () => {

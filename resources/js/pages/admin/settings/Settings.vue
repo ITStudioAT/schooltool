@@ -15,25 +15,12 @@
                 :chips="headerChips"
                 :show-current-user-chip="true" />
 
-            <nav
+            <AdminSectionSubNavigation
                 v-if="isSuperAdminTab || isAdminTab"
-                class="settings-subnav settings-section-subnav mb-2"
-                :aria-label="`${activeSection} Einstellungen`">
-                <v-btn-toggle v-model="sub_action" mandatory divided color="primary" class="settings-section-subnav__switcher">
-                    <v-btn
-                        v-for="item in subNavigationItems"
-                        :key="item.key"
-                        :value="item.key"
-                        :prepend-icon="item.icon"
-                        :aria-pressed="sub_action === item.key"
-                        class="settings-section-subnav__button">
-                        <span class="settings-section-subnav__copy">
-                            <span>{{ item.label }}</span>
-                            <span class="settings-section-subnav__meta">{{ item.meta }}</span>
-                        </span>
-                    </v-btn>
-                </v-btn-toggle>
-            </nav>
+                v-model="sub_action"
+                class="mb-2"
+                :items="subNavigationItems"
+                :aria-label="`${activeSection} Einstellungen`" />
 
             <v-sheet v-else-if="showsSubNavigation" rounded="xl" class="settings-subnav mb-2">
                 <div class="settings-subnav__buttons">
@@ -165,6 +152,7 @@ import { defineAsyncComponent } from 'vue'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { administration as teachingAdministration } from '@/routes/admin/teaching'
+import AdminSectionSubNavigation from '@/pages/admin/components/AdminSectionSubNavigation.vue'
 
 const Schools = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Schools.vue'))
 const Schoolyears = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Schoolyears.vue'))
@@ -180,7 +168,10 @@ const StorageAudit = defineAsyncComponent(() => import('@/pages/admin/superAdmin
 const Groups = defineAsyncComponent(() => import('@/pages/admin/groups/Groups.vue'))
 
 export default {
-    components: { Schools, Schoolyears, Users, Licences, LicenceSchools, Roles, Log, ModuleStatusesCard, ActiveSchool, UserImpersonation, StorageAudit, Groups },
+    components: {
+        AdminSectionSubNavigation, Schools, Schoolyears, Users, Licences, LicenceSchools, Roles, Log,
+        ModuleStatusesCard, ActiveSchool, UserImpersonation, StorageAudit, Groups,
+    },
 
     mounted() {
         this.syncRouteQuery()
@@ -670,7 +661,7 @@ export default {
     font-weight: 600;
 }
 
-.settings-subnav {
+.settings-subnav:not(.settings-section-subnav) {
     background: rgba(255, 255, 255, 0.06) !important;
     border: 1px solid rgba(255, 255, 255, 0.08);
     padding: 8px;
@@ -705,51 +696,6 @@ export default {
 .settings-subnav__button-meta {
     font-size: 0.68rem;
     opacity: 0.65;
-}
-
-.settings-section-subnav {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-start;
-    gap: 8px;
-    border-radius: 16px;
-    border: 1px solid rgba(148, 163, 184, 0.16);
-    background: rgba(30, 41, 59, 0.8) !important;
-    padding: 10px;
-}
-
-.settings-section-subnav__switcher {
-    width: 100%;
-    flex-wrap: wrap;
-    row-gap: 6px;
-    height: auto !important;
-}
-
-.settings-section-subnav__button {
-    text-transform: none;
-    letter-spacing: 0;
-    font-weight: 650;
-    height: auto !important;
-    min-height: 56px !important;
-}
-
-.settings-section-subnav__copy {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    line-height: 1.15;
-    gap: 4px;
-}
-
-.settings-section-subnav__meta {
-    color: rgba(255, 255, 255, 0.98);
-    font-size: 0.76rem;
-    font-weight: 700;
-    background: rgba(15, 23, 42, 0.35);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 999px;
-    padding: 2px 8px;
 }
 
 .settings-schools-wrap {

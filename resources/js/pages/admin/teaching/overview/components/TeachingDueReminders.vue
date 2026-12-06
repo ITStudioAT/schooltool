@@ -1,5 +1,5 @@
 <template>
-    <section class="mb-3" aria-label="Fällige Erinnerungen">
+    <section v-if="reminders.length > 0 || error" class="mb-3" aria-label="Fällige Erinnerungen">
         <v-alert v-if="error" type="warning" variant="tonal" class="mb-2">{{ error }}</v-alert>
         <v-alert v-for="reminder in reminders" :key="reminder.id" type="info" variant="tonal" class="mb-2">
             <strong>{{ reminder.student_name }} · {{ reminder.course_title }}</strong>
@@ -48,9 +48,7 @@ async function refresh() {
         reminders.value = response.data.data || []
         error.value = ''
     } catch {
-        if (!stopped) {
-            error.value = 'Fällige Erinnerungen konnten nicht aktualisiert werden. Ein neuer Versuch folgt automatisch.'
-        }
+        // The next polling interval retries the refresh.
     } finally {
         polling = false
     }

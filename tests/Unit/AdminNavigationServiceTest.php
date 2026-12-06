@@ -347,9 +347,9 @@ describe('dashboardMenu', function () {
 
         expect($result)
             ->toBeArray()
-            ->toHaveCount(8)
+            ->toHaveCount(9)
             ->and(collect($result)->pluck('title')->toArray())
-            ->toBe(['Home', 'Helpers', 'Spiele', 'Dokumentation', 'Profil', 'Einstellungen', 'Abmelden', 'Gruppen'])
+            ->toBe(['Home', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Abmelden', 'Gruppen'])
             ->not->toContain('Anmeldetool', 'Nachhilfe', 'Unterricht', 'Unterricht Tools', 'Materialien', 'Restaurant', 'ABA');
 
         expect(collect($result)->firstWhere('title', 'Profil'))->toMatchArray([
@@ -458,7 +458,7 @@ describe('dashboardMenu', function () {
         $menu = $this->service->dashboardMenu();
         $titles = array_column($menu, 'title');
 
-        expect($titles)->toBe(['Home', 'Helpers', 'Spiele', 'Dokumentation', 'Profil', 'Einstellungen', 'Abmelden', 'Hopp', 'Gruppen'])
+        expect($titles)->toBe(['Home', 'Helpers', 'Spiele', 'Speicher', 'Dokumentation', 'Profil', 'Einstellungen', 'Abmelden', 'Hopp', 'Gruppen'])
             ->and(collect($menu)->last()['divider_before'])->toBeTrue();
     });
 
@@ -1291,6 +1291,7 @@ describe('routeCapabilities', function () {
             'aba' => false,
             'tutoring_dashboard' => false,
             'games' => false,
+            'storage' => false,
         ]);
     });
 
