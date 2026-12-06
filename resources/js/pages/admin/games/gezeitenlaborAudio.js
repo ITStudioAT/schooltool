@@ -1,49 +1,69 @@
+import { createGameAudio } from './gameAudio.js'
+
 const errorBeats = 3
 export const errorBeatDuration = 550
 export const errorDuration = errorBeats * errorBeatDuration
 
-export function createGezeitenlaborAudio() {
-    let audio
-
-    function tone({ wave, from, to, duration, volume, delay = 0 }) {
-        if (audio?.state !== 'running') return
-
-        const oscillator = audio.createOscillator()
-        const gain = audio.createGain()
-        const start = audio.currentTime + 0.005 + delay
-        const end = start + duration
-        oscillator.type = wave
-        oscillator.frequency.setValueAtTime(from, start)
-        oscillator.frequency.exponentialRampToValueAtTime(to, end)
-        gain.gain.setValueAtTime(0.001, start)
-        gain.gain.linearRampToValueAtTime(volume, start + 0.012)
-        gain.gain.exponentialRampToValueAtTime(0.001, end)
-        oscillator.connect(gain).connect(audio.destination)
-        oscillator.onended = () => {
-            oscillator.disconnect()
-            gain.disconnect()
+function descentBuffer(context) {
+    const period = 1.65
+    const buffer = context.createBuffer(1, Math.round(period * context.sampleRate), context.sampleRate)
+    const samples = buffer.getChannelData(0)
+    const pulses = [
+        { start: 0, duration: 0.64, pitch: 154, volume: 0.047 },
+        { start: 0.78, duration: 0.49, pitch: 118, volume: 0.031 },
+    ]
+    for (const { start, duration, pitch, volume } of pulses) {
+        const first = Math.round(start * context.sampleRate)
+        const length = Math.round(duration * context.sampleRate)
+        for (let index = 0; index < length; index++) {
+            const time = index / context.sampleRate
+            const envelope = Math.min(1, time / 0.045) * (1 - index / length) ** 2
+            const phase = 2 * Math.PI * pitch * time
+            samples[first + index] = volume * envelope * (Math.sin(phase) + 0.23 * Math.sin(2 * phase))
         }
-        oscillator.start(start)
-        oscillator.stop(end)
+    }
+    return buffer
+}
+
+export function createGezeitenlaborAudio() {
+    let descending = false
+    let descent
+    let buffer
+    const channel = createGameAudio({
+        onEnable: playDescent,
+        onClose() {
+            stopDescent()
+            buffer = null
+        },
+    })
+    const { tone, withAudio } = channel
+
+    function stopDescent() {
+        if (!descent) return
+        descent.stop()
+        descent.disconnect()
+        descent = null
     }
 
-    function withAudio(play) {
-        const AudioContext = window.AudioContext ?? window.webkitAudioContext
-        if (!AudioContext) return
+    function playDescent() {
+        if (!descending || descent) return
+        withAudio((context, output) => {
+            if (!descending || descent) return
+            buffer ??= descentBuffer(context)
+            const source = context.createBufferSource()
+            source.buffer = buffer
+            source.loop = true
+            source.connect(output)
+            source.start()
+            descent = source
+        })
+    }
 
-        try {
-            audio ??= new AudioContext()
-            const context = audio
-            if (context.state === 'running') {
-                play()
-            } else {
-                context.resume().then(() => {
-                    if (audio === context) play()
-                }).catch(() => {})
-            }
-        } catch {
-            // The game remains playable when the browser cannot open an audio output.
-        }
+    function setDescent(active) {
+        if (descending === active) return
+        descending = active
+        if (active) playDescent()
+        else stopDescent()
     }
 
     function shot() {
@@ -87,18 +107,8 @@ export function createGezeitenlaborAudio() {
         tone({ wave: 'sine', from: 783.99, to: 783.99, duration: 0.88, volume: 0.04, delay: 0.98 })
     }
 
-    function setPaused(paused) {
-        if (paused) {
-            audio?.suspend().catch(() => {})
-        } else {
-            withAudio(() => {})
-        }
+    return {
+        shot, pop, error, shatter, success, setDescent,
+        setPaused: channel.setPaused, reset: channel.reset, dispose: channel.dispose,
     }
-
-    function dispose() {
-        if (audio && audio.state !== 'closed') audio.close().catch(() => {})
-        audio = null
-    }
-
-    return { shot, pop, error, shatter, success, setPaused, dispose }
 }

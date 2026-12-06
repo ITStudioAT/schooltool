@@ -62,6 +62,20 @@ export const routes = [
         component: Games,
         meta: { capability: 'games' },
     },
+    {
+        path: '/admin/spiele/orbitwache',
+        name: 'admin-orbitwache',
+        component: Games,
+        props: { game: 'orbitwache' },
+        meta: { capability: 'games' },
+    },
+    {
+        path: '/admin/spiele/signalpfade',
+        name: 'admin-signalpfade',
+        component: Games,
+        props: { game: 'signalpfade' },
+        meta: { capability: 'games' },
+    },
     { path: '/admin/speicher', redirect: { name: 'admin-ovh-cloud' }, meta: { capability: 'storage' } },
     {
         path: '/admin/speicher/ovh-cloud',

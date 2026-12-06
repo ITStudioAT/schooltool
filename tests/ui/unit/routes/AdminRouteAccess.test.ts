@@ -63,6 +63,8 @@ describe('admin route access metadata', () => {
     it.each([
         ['/admin/spiele', 'games'],
         ['/admin/spiele/gezeitenlabor', 'games'],
+        ['/admin/spiele/orbitwache', 'games'],
+        ['/admin/spiele/signalpfade', 'games'],
         ['/admin/speicher', 'storage'],
         ['/admin/speicher/ovh-cloud', 'storage'],
     ])('protects %s with the %s capability', (path, capability) => {

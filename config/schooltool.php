@@ -24,6 +24,7 @@ return [
         'default_max_size_kb' => 102400,
         'expiry_hours' => 24,
         'profiles' => [
+
             'default' => [
                 'max_size_kb' => 102400,
                 'allowed_extensions' => [],

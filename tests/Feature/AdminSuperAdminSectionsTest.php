@@ -38,6 +38,8 @@ test('only super admins see games and storage in the shared menu and can open th
 
     $this->get(route('admin.games'))->assertStatus($allowed ? 200 : 403);
     $this->get(route('admin.games', ['any' => 'gezeitenlabor']))->assertStatus($allowed ? 200 : 403);
+    $this->get(route('admin.games', ['any' => 'orbitwache']))->assertStatus($allowed ? 200 : 403);
+    $this->get(route('admin.games', ['any' => 'signalpfade']))->assertStatus($allowed ? 200 : 403);
     $this->get(route('admin.storage'))->assertStatus($allowed ? 200 : 403);
     $this->get(route('admin.storage', ['any' => 'ovh-cloud']))->assertStatus($allowed ? 200 : 403);
 })->with([
@@ -50,6 +52,8 @@ test('only super admins see games and storage in the shared menu and can open th
 test('guests must sign in to open games and storage', function () {
     $this->get(route('admin.games'))->assertRedirect(route('login'));
     $this->get(route('admin.games', ['any' => 'gezeitenlabor']))->assertRedirect(route('login'));
+    $this->get(route('admin.games', ['any' => 'orbitwache']))->assertRedirect(route('login'));
+    $this->get(route('admin.games', ['any' => 'signalpfade']))->assertRedirect(route('login'));
     $this->get(route('admin.storage'))->assertRedirect(route('login'));
     $this->get(route('admin.storage', ['any' => 'ovh-cloud']))->assertRedirect(route('login'));
 });

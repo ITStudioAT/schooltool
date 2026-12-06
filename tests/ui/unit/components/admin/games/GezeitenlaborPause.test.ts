@@ -3,17 +3,19 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import Gezeitenlabor from '@/pages/admin/games/Gezeitenlabor.vue'
 
-const { playShot, playError, playShatter, playSuccess, shortGame } = vi.hoisted(() => ({
+const { playShot, playError, playShatter, playSuccess, setDescent, shortGame } = vi.hoisted(() => ({
     playShot: vi.fn(),
     playError: vi.fn(),
     playShatter: vi.fn(),
     playSuccess: vi.fn(),
+    setDescent: vi.fn(),
     shortGame: { row: '' },
 }))
 vi.mock('@/pages/admin/games/gezeitenlaborAudio.js', async (importOriginal) => ({
     ...await importOriginal<typeof import('@/pages/admin/games/gezeitenlaborAudio.js')>(),
     createGezeitenlaborAudio: () => ({
-        shot: playShot, pop() {}, error: playError, shatter: playShatter, success: playSuccess, setPaused() {}, dispose() {},
+        shot: playShot, pop() {}, error: playError, shatter: playShatter, success: playSuccess,
+        setDescent, setPaused() {}, reset() {}, dispose() {},
     }),
 }))
 
@@ -36,6 +38,7 @@ afterEach(() => {
     playError.mockClear()
     playShatter.mockClear()
     playSuccess.mockClear()
+    setDescent.mockClear()
     shortGame.row = ''
 })
 
@@ -129,6 +132,9 @@ it('holds the field for three error beats, breaks it in stages, and animates the
     for (let step = 0; step < 60 && !status.text().includes('untere Linie'); step++) await tick(16)
     expect(status.text()).toBe('Das Feld hat die untere Linie erreicht.')
     expect(playError).toHaveBeenCalledTimes(1)
+    const beforeError = setDescent.mock.invocationCallOrder.findLastIndex(order => order < playError.mock.invocationCallOrder[0])
+    expect(setDescent).toHaveBeenCalledWith(true)
+    expect(setDescent.mock.calls[beforeError]).toEqual([false])
     expect(count.text()).toBe('46')
     expect(view.find('.field p').exists()).toBe(false)
 
@@ -168,11 +174,15 @@ it('keeps the points during a pausable celebration and starts the next level wit
     const pause = view.get('[aria-keyshortcuts="P"]')
     const level = view.get('output.level')
     const score = view.get('output.score')
+    await tick(11_000)
     await board.trigger('keydown', { key: ' ' })
     await tick(660)
     expect(view.get('.field p').text()).toContain('Level 1 geräumt!')
     expect(score.text()).toBe('30')
     expect(playSuccess).toHaveBeenCalledTimes(1)
+    const beforeSuccess = setDescent.mock.invocationCallOrder.findLastIndex(order => order < playSuccess.mock.invocationCallOrder[0])
+    expect(setDescent).toHaveBeenCalledWith(true)
+    expect(setDescent.mock.calls[beforeSuccess]).toEqual([false])
 
     await pause.trigger('click')
     await tick(5000)

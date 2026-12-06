@@ -6,6 +6,7 @@
                 <h2 id="gezeitenlabor-title">Ball Bop</h2>
                 <p>Triff gleichfarbige Kugeln und räume das Feld.</p>
             </div>
+            <GameSoundToggle />
         </header>
 
         <div class="game">
@@ -84,6 +85,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, shallowRef, watchPostEffect } from 'vue'
 import BallBopIcon from './BallBopIcon.vue'
+import GameSoundToggle from './GameSoundToggle.vue'
 import { createGezeitenlabor } from './gezeitenlabor.js'
 import { drawBubble } from './gezeitenlaborBubbles.js'
 
@@ -150,7 +152,7 @@ function pauseFromKeyboard(event) {
 
 header {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 18px;
   margin-bottom: 22px;

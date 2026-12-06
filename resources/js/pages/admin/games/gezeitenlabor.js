@@ -198,6 +198,7 @@ export function createGezeitenlabor(canvas, onUpdate) {
     function finishRound(nextOutcome, at, nextMessage) {
         frozenOffset = offsetAt(at)
         outcome = nextOutcome
+        audio.setDescent(false)
         flight = null
         nextLevelAt = nextOutcome === 'clear' ? at + fireworksDuration : null
         updatePanel(nextMessage)
@@ -217,8 +218,8 @@ export function createGezeitenlabor(canvas, onUpdate) {
             start: waveAt + (lowestRow - cell.row) / rowSpan * lossWaveDuration,
         }))
         loss = { start: at, bursts, endsAt: waveAt + lossWaveDuration + lossParticleDuration }
-        audio.error()
         finishRound('losing', at, reason)
+        audio.error()
     }
 
     function advanceLoss() {
@@ -272,8 +273,8 @@ export function createGezeitenlabor(canvas, onUpdate) {
         }
 
         if (!board.size) {
-            audio.success()
             finishRound('clear', at, `Level ${level} geräumt! ${nextMessage}`)
+            audio.success()
             return
         }
         if (target.color && target.y + offset + radius >= dangerLine) {
@@ -468,6 +469,7 @@ export function createGezeitenlabor(canvas, onUpdate) {
             }
         }
         if (loss) advanceLoss()
+        audio.setDescent(!outcome && time > fallAt)
         if (reportedGrace !== graceSeconds()) updatePanel()
         render()
         if (canPause() || effects) frameId = requestAnimationFrame(animate)
@@ -532,6 +534,7 @@ export function createGezeitenlabor(canvas, onUpdate) {
 
         paused = !paused
         audio.setPaused(paused)
+        audio.setDescent(!paused && !outcome && time > fallAt)
         if (paused) {
             stopFrame()
             activePointer = null
@@ -545,7 +548,8 @@ export function createGezeitenlabor(canvas, onUpdate) {
 
     function reset() {
         stopFrame()
-        audio.dispose()
+        audio.setDescent(false)
+        audio.reset()
         paused = false
         level = 1
         score = 0
