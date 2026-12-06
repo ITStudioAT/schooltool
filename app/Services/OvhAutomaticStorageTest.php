@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Jobs\RunOvhStorageTest;
 use Aws\Exception\AwsException;
 use Aws\S3\S3Client;
+use Illuminate\Cache\Repository;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
@@ -20,9 +21,7 @@ class OvhAutomaticStorageTest
 
     private const BLOCK_BYTES = 1024 ** 2;
 
-    private const BUCKET = 'schooltool-s3-test-20261206';
-
-    private const ENDPOINT = 'https://s3.eu-west-par.io.cloud.ovh.net';
+    private const BUCKET = OvhStorageTest::BUCKET;
 
     private const LOCK = 'ovh-test-automatic-active';
 
@@ -36,11 +35,14 @@ class OvhAutomaticStorageTest
     {
         $this->checkConfiguration();
         $connection = config('queue.default');
-        abort_unless(in_array(config("queue.connections.{$connection}.driver"), ['database', 'redis'], true),
-            503, 'Für diesen Test muss der lokale Hintergrunddienst laufen.');
+        $online = app()->isProduction();
+        $queue = $online ? RunOvhStorageTest::ONLINE_QUEUE : 'maintenance';
+        $driver = config("queue.connections.{$connection}.driver");
+        abort_unless($online ? $connection === 'redis' && $driver === 'redis' : in_array($driver, ['database', 'redis'], true),
+            503, 'Der OVH-Test benötigt einen eingerichteten Hintergrunddienst.');
 
         $run = (string) Str::ulid();
-        $lock = Cache::store('file')->lock(self::LOCK, 1800, $run);
+        $lock = $this->cache()->lock(self::LOCK, 1800, $run);
         abort_unless($lock->get(), 409, 'Es läuft bereits ein OVH-Dateitest.');
 
         $state = [
@@ -59,12 +61,12 @@ class OvhAutomaticStorageTest
                 $this->save($phase);
             }
             $this->save($state);
-            Cache::store('file')->put(self::ACTIVE_RUN, $run, now()->addDay());
-            Bus::dispatch((new RunOvhStorageTest($owner, $run))->onQueue('maintenance'));
-            Cache::store('file')->put($this->latestKey($owner), $run, now()->addDay());
+            $this->cache()->put(self::ACTIVE_RUN, $run, now()->addDay());
+            Bus::dispatch((new RunOvhStorageTest($owner, $run))->onConnection($connection)->onQueue($queue));
+            $this->cache()->put($this->latestKey($owner), $run, now()->addDay());
         } catch (Throwable) {
             $lock->release();
-            Cache::store('file')->forget($this->cacheKey($run));
+            $this->cache()->forget($this->cacheKey($run));
             abort(503, 'Der Dateitest konnte nicht im Hintergrund gestartet werden.');
         }
 
@@ -73,8 +75,8 @@ class OvhAutomaticStorageTest
 
     public function status(int $owner, string $run): array
     {
-        abort_unless(app()->environment('local'), 404);
-        $state = Cache::store('file')->get($this->cacheKey($run));
+        $this->checkAvailability();
+        $state = $this->cache()->get($this->cacheKey($run));
         abort_if(($state['owner'] ?? null) !== $owner, 404);
 
         return $state['mode'] === 'suite' ? $this->suiteView($state) : $this->view($state);
@@ -82,8 +84,8 @@ class OvhAutomaticStorageTest
 
     public function overview(int $owner): array
     {
-        abort_unless(app()->environment('local'), 404);
-        $cache = Cache::store('file');
+        $this->checkAvailability();
+        $cache = $this->cache();
         $id = $cache->get(self::ACTIVE_RUN);
         $last = is_string($id) ? $cache->get($this->cacheKey($id)) : null;
         $active = $last && ! $last['done'] && $cache->restoreLock(self::LOCK, $id)->isOwnedByCurrentProcess() ? $last : null;
@@ -150,7 +152,7 @@ class OvhAutomaticStorageTest
 
     private function phase(array $suite, string $mode): array
     {
-        return Cache::store('file')->get($this->cacheKey($suite['phases'][$mode]));
+        return $this->cache()->get($this->cacheKey($suite['phases'][$mode]));
     }
 
     private function suiteView(array $state): array
@@ -207,11 +209,11 @@ class OvhAutomaticStorageTest
 
     public function execute(int $owner, string $run): void
     {
-        $state = Cache::store('file')->get($this->cacheKey($run));
+        $state = $this->cache()->get($this->cacheKey($run));
         if (($state['owner'] ?? null) !== $owner || $state['done']) {
             return;
         }
-        if (! Cache::store('file')->restoreLock(self::LOCK, $run)->isOwnedByCurrentProcess()) {
+        if (! $this->cache()->restoreLock(self::LOCK, $run)->isOwnedByCurrentProcess()) {
             $this->interrupted($owner, $run);
 
             return;
@@ -266,7 +268,7 @@ class OvhAutomaticStorageTest
         $owner = $state['owner'];
         $run = $state['id'];
         $s3 = null;
-        $prefix = OvhStorageTest::PREFIX."/large-test/{$owner}/{$run}/";
+        $prefix = $this->largePrefix($owner, $run);
         $object = $this->object($owner, $run);
         $messages = [
             'connection' => 'Der private OVH-Testbucket ist nicht erreichbar oder der Zugriff fehlt.',
@@ -320,7 +322,7 @@ class OvhAutomaticStorageTest
 
     public function interrupted(int $owner, string $run): void
     {
-        $state = Cache::store('file')->get($this->cacheKey($run));
+        $state = $this->cache()->get($this->cacheKey($run));
         if (($state['owner'] ?? null) !== $owner || $state['done']) {
             return;
         }
@@ -339,11 +341,11 @@ class OvhAutomaticStorageTest
 
         foreach ($state['steps'] as $name => $step) {
             if ($step['status'] === 'running') {
-                $this->error($state, $name, 'Der lokale Hintergrunddienst hat den Test unterbrochen.');
+                $this->error($state, $name, 'Der Hintergrunddienst hat den Test unterbrochen.');
             }
         }
         if ($state['steps']['connection']['status'] === 'pending') {
-            $this->error($state, 'connection', 'Der lokale Hintergrunddienst konnte den Test nicht ausführen.');
+            $this->error($state, 'connection', 'Der Hintergrunddienst konnte den Test nicht ausführen.');
         }
 
         if ($state['mode'] === 'standard') {
@@ -576,7 +578,7 @@ class OvhAutomaticStorageTest
 
     private function standardPrefix(array $state): string
     {
-        return OvhStorageTest::PREFIX."/standard-test/{$state['owner']}/{$state['id']}/";
+        return $this->storageTest->prefix('standard-test')."/{$state['owner']}/{$state['id']}/";
     }
 
     private function standardObject(string $prefix, array $file): array
@@ -604,7 +606,7 @@ class OvhAutomaticStorageTest
         $state['peak_php_bytes'] = memory_get_peak_usage(true);
         $this->save($state);
         if (! isset($state['suite'])) {
-            Cache::store('file')->restoreLock(self::LOCK, $state['id'])->release();
+            $this->cache()->restoreLock(self::LOCK, $state['id'])->release();
         }
     }
 
@@ -757,13 +759,23 @@ class OvhAutomaticStorageTest
 
     private function checkConfiguration(): void
     {
-        abort_unless(app()->environment('local'), 404);
+        $this->checkAvailability();
         abort_unless($this->storageTest->configured([
             'bucket' => self::BUCKET,
-            'endpoint' => self::ENDPOINT,
-            'region' => 'eu-west-par',
+            'endpoint' => OvhStorageTest::ENDPOINT,
+            'region' => OvhStorageTest::REGION,
         ]),
             503, 'Der private OVH-Testzugang in Paris fehlt.');
+    }
+
+    private function checkAvailability(): void
+    {
+        abort_unless(app()->environment('local') || $this->storageTest->onlineConfigured(), 404);
+    }
+
+    private function cache(): Repository
+    {
+        return Cache::store(app()->isProduction() ? 'ovh-tests' : 'file');
     }
 
     private function checkDeadline(float $deadline): void
@@ -775,7 +787,12 @@ class OvhAutomaticStorageTest
 
     private function object(int $owner, string $run): array
     {
-        return ['Bucket' => self::BUCKET, 'Key' => OvhStorageTest::PREFIX."/large-test/{$owner}/{$run}/synthetic-3-gib.bin"];
+        return ['Bucket' => self::BUCKET, 'Key' => $this->largePrefix($owner, $run).'synthetic-3-gib.bin'];
+    }
+
+    private function largePrefix(int $owner, string $run): string
+    {
+        return $this->storageTest->prefix('large-test')."/{$owner}/{$run}/";
     }
 
     private function begin(array &$state, string $step): float
@@ -814,6 +831,6 @@ class OvhAutomaticStorageTest
     private function save(array $state): void
     {
         $state['updated_at'] = time();
-        Cache::store('file')->put($this->cacheKey($state['id']), $state, now()->addDay());
+        $this->cache()->put($this->cacheKey($state['id']), $state, now()->addDay());
     }
 }

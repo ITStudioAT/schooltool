@@ -11,6 +11,7 @@ use Aws\Result;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -38,6 +39,57 @@ function configureOvhStorageTest(): void
         'filesystems.disks.ovh_test.region' => 'eu-west-par',
     ]);
 }
+
+test('production requires the private vault and queues the run on the isolated OVH worker', function () {
+    $owner = ovhStorageTestUser();
+    $normalAdmin = ovhStorageTestUser('admin');
+    $originalStorage = storage_path();
+    $testStorage = $originalStorage.'/framework/testing/ovh-'.Str::ulid();
+    app()->useStoragePath($testStorage);
+    $vault = storage_path(OvhStorageTest::ONLINE_VAULT);
+    mkdir(dirname($vault), 0700, true);
+    configureOvhStorageTest();
+    $originalDisk = config('filesystems.default');
+    config(['cache.stores.ovh-tests' => ['driver' => 'array'], 'queue.default' => 'redis']);
+    Cache::purge('ovh-tests');
+    Queue::fake();
+
+    app()->instance('env', 'production');
+    try {
+        $start = route('admin.ovh-storage-test.start-automatic');
+        $this->actingAs($owner)->postJson($start)->assertNotFound();
+        $this->getJson(route('admin.ovh-storage-test.index'))->assertOk()->assertJsonPath('configured', false);
+
+        $payload = ['version' => 1, 'bucket' => 'someone-elses-bucket', 'key' => 'fixture', 'secret' => 'fixture'];
+        file_put_contents($vault, Crypt::encryptString(json_encode($payload, JSON_THROW_ON_ERROR)));
+        chmod($vault, 0600);
+        $this->postJson($start)->assertNotFound();
+
+        $payload['bucket'] = OvhStorageTest::BUCKET;
+        file_put_contents($vault, Crypt::encryptString(json_encode($payload, JSON_THROW_ON_ERROR)));
+        $test = app(OvhStorageTest::class);
+        expect($test->configured(['bucket' => OvhStorageTest::BUCKET, 'endpoint' => OvhStorageTest::ENDPOINT]))->toBeTrue()
+            ->and($test->prefix('large-test'))->toBe('schooltool-ovh-test/v1/large-test/online')
+            ->and(config('filesystems.default'))->toBe($originalDisk);
+
+        $this->actingAs($normalAdmin)->postJson($start)->assertForbidden();
+        $this->actingAs($owner)->postJson($start)->assertAccepted()
+            ->assertJsonPath('suite.active_mode', 'standard')
+            ->assertJsonPath('suite.phases.large.status', 'waiting');
+        Queue::assertPushedOn(RunOvhStorageTest::ONLINE_QUEUE, RunOvhStorageTest::class,
+            fn (RunOvhStorageTest $job): bool => $job->owner === $owner->id && $job->connection === 'redis');
+    } finally {
+        app()->instance('env', 'testing');
+        Cache::purge('ovh-tests');
+        app()->useStoragePath($originalStorage);
+        if (is_file($vault)) {
+            unlink($vault);
+        }
+        rmdir(dirname($vault));
+        rmdir(dirname($vault, 2));
+        rmdir($testStorage);
+    }
+});
 
 test('only the owner can view a queued automatic test and a second run cannot start yet', function () {
     $owner = ovhStorageTestUser();

@@ -46,7 +46,7 @@ const suiteStatus = computed(() => {
     if (starting.value) return 'Test wird gestartet …'
     if (!ready.value && !refreshFailed.value) return 'Laufstatus wird geladen …'
     if (active.value && !active.value.mine) return 'Ein Test läuft bereits. Der aktuelle Fortschritt steht bei der laufenden Phase.'
-    if (suite.value?.status === 'queued') return 'Gesamt-Testlauf angenommen. Warte auf den lokalen Hintergrunddienst.'
+    if (suite.value?.status === 'queued') return 'Gesamt-Testlauf angenommen. Warte auf den Hintergrunddienst.'
     if (suite.value?.status === 'running') return suite.value.active_mode === 'standard'
         ? 'Gesamt-Testlauf läuft · Phase 1 von 2: Standardtest'
         : 'Gesamt-Testlauf läuft · Phase 2 von 2: Großdateitest'
@@ -83,7 +83,7 @@ async function refreshStatus() {
         if (error.response?.status === 404) {
             configured.value = false
             refreshFailed.value = false
-            connection.value = 'Der automatische OVH-Dateitest ist nur lokal verfügbar.'
+            connection.value = 'Der automatische OVH-Dateitest ist hier nicht freigeschaltet.'
             return
         }
         refreshFailed.value = true
@@ -132,7 +132,7 @@ onMounted(async () => {
     } catch (error) {
         if (request.signal.aborted) return
         connection.value = [401, 403, 419].includes(error.response?.status)
-            ? 'Die lokale Superadmin-Sitzung ist abgelaufen oder der Zugriff fehlt.'
+            ? 'Die Superadmin-Sitzung ist abgelaufen oder der Zugriff fehlt.'
             : 'Der private OVH-Testbucket ist derzeit nicht erreichbar.'
     }
 })

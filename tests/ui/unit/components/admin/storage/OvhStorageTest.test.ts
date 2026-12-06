@@ -7,7 +7,7 @@ vi.mock('axios', () => ({ default: { get: vi.fn() } }))
 
 it.each([
     [false, 'Der OVH-Testzugang ist noch nicht eingerichtet.', 1],
-    [true, 'Der automatische OVH-Dateitest ist nur lokal verfügbar.', 2],
+    [true, 'Der automatische OVH-Dateitest ist hier nicht freigeschaltet.', 2],
 ])('keeps the test disabled and stops polling when unavailable (configured: %s)', async (configured, message, calls) => {
     vi.useFakeTimers()
     vi.mocked(axios.get).mockReset()

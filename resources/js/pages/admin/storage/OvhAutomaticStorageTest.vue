@@ -85,7 +85,7 @@ const stepLabels = {
 const phase = computed(() => Object.keys(stepLabels).find(step => visibleRun.value?.steps[step]?.status === 'running'))
 const statusText = computed(() => {
     const state = visibleRun.value?.status
-    if (state === 'queued') return 'In der Warteschlange. Der lokale Hintergrunddienst hat den Lauf noch nicht übernommen.'
+    if (state === 'queued') return 'In der Warteschlange. Der Hintergrunddienst hat den Lauf noch nicht übernommen.'
     if (state === 'waiting') return 'Beginnt automatisch nach erfolgreichem Standardtest.'
     if (state === 'skipped') return 'Wegen eines Fehlers in der vorherigen Phase übersprungen.'
     if (state === 'running') return props.otherRun ? 'Ein anderer Lauf belegt diesen Testplatz.' : 'Der Test läuft.'

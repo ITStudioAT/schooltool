@@ -1,6 +1,8 @@
 <?php
 
 use App\Jobs\CreateTeachingAssessment;
+use App\Jobs\RunOvhStorageTest;
+use App\Services\OvhStorageTest;
 use Illuminate\Support\Str;
 
 return [
@@ -257,6 +259,18 @@ return [
             'timeout' => 1830,
             'nice' => 10,
         ],
+        'supervisor-ovh-storage-tests' => [
+            'connection' => 'redis',
+            'queue' => [RunOvhStorageTest::ONLINE_QUEUE],
+            'balance' => 'simple',
+            'maxProcesses' => 1,
+            'maxTime' => 3600,
+            'maxJobs' => 10,
+            'memory' => 128,
+            'tries' => 1,
+            'timeout' => 1770,
+            'nice' => 15,
+        ],
     ],
 
     'environments' => [
@@ -285,6 +299,7 @@ return [
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 5,
             ],
+            ...(is_file(storage_path(OvhStorageTest::ONLINE_VAULT)) ? ['supervisor-ovh-storage-tests' => ['maxProcesses' => 1]] : []),
         ],
 
         'local' => [

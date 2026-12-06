@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -16,15 +17,35 @@ class OvhStorageTest
 
     public const PREFIX = 'schooltool-ovh-test/v1';
 
+    public const ONLINE_VAULT = 'app/private/ovh-test-credentials.enc';
+
+    public const BUCKET = 'schooltool-s3-test-20261206';
+
+    public const REGION = 'eu-west-par';
+
+    public const ENDPOINT = 'https://s3.eu-west-par.io.cloud.ovh.net';
+
     public const MAX_BATCH_FILES = 120;
 
     public const MAX_BATCH_BYTES = 96 * 1024 * 1024;
 
     private const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
+    private ?array $onlineCredentials = null;
+
     private function settings(): array
     {
         $config = config('filesystems.disks.'.self::DISK, []);
+        if (app()->isProduction()) {
+            return array_replace($config, [
+                'key' => null,
+                'secret' => null,
+                'bucket' => self::BUCKET,
+                'region' => self::REGION,
+                'endpoint' => self::ENDPOINT,
+            ], $this->onlineCredentials());
+        }
+
         $workstation = 'schooltool.ovh-test.workstation';
         if (blank($config['key'] ?? null) && blank($config['secret'] ?? null)
             && app()->environment('local') && app()->bound($workstation)) {
@@ -32,6 +53,38 @@ class OvhStorageTest
         }
 
         return $config;
+    }
+
+    public function onlineConfigured(): bool
+    {
+        return app()->isProduction() && $this->onlineCredentials() !== [];
+    }
+
+    private function onlineCredentials(): array
+    {
+        if ($this->onlineCredentials !== null) {
+            return $this->onlineCredentials;
+        }
+
+        $this->onlineCredentials = [];
+        $vault = storage_path(self::ONLINE_VAULT);
+        if (! is_file($vault) || is_link($vault) || ! is_readable($vault)
+            || (PHP_OS_FAMILY !== 'Windows' && (fileperms($vault) & 0077) !== 0)) {
+            return [];
+        }
+
+        try {
+            $payload = json_decode(Crypt::decryptString(file_get_contents($vault)), true, flags: JSON_THROW_ON_ERROR);
+            if (($payload['version'] ?? null) === 1 && ($payload['bucket'] ?? null) === self::BUCKET
+                && is_string($payload['key'] ?? null) && trim($payload['key']) !== ''
+                && is_string($payload['secret'] ?? null) && trim($payload['secret']) !== '') {
+                $this->onlineCredentials = ['key' => $payload['key'], 'secret' => $payload['secret']];
+            }
+        } catch (Throwable) {
+            return [];
+        }
+
+        return $this->onlineCredentials;
     }
 
     public function configured(array $expected = []): bool
@@ -171,7 +224,14 @@ class OvhStorageTest
 
     private function ownerPrefix(int $userId): string
     {
-        return self::PREFIX.'/'.$userId;
+        return $this->prefix().'/'.$userId;
+    }
+
+    public function prefix(string $profile = ''): string
+    {
+        $prefix = self::PREFIX.($profile === '' ? '' : '/'.$profile);
+
+        return app()->isProduction() ? $prefix.'/online' : $prefix;
     }
 
     private function runPrefix(int $userId, string $run): string

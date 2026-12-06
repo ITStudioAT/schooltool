@@ -58,6 +58,11 @@ return [
             'lock_path' => storage_path('framework/cache/data'),
         ],
 
+        'ovh-tests' => [
+            'driver' => 'file',
+            'path' => storage_path('app/private/ovh-test-runs'),
+        ],
+
         'memcached' => [
             'driver' => 'memcached',
             'persistent_id' => env('MEMCACHED_PERSISTENT_ID'),

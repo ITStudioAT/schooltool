@@ -11,6 +11,8 @@ class RunOvhStorageTest implements ShouldQueue
 {
     use Queueable;
 
+    public const ONLINE_QUEUE = 'ovh-storage-tests';
+
     public int $tries = 1;
 
     public int $timeout = 1650;
