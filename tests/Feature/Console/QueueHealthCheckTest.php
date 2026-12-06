@@ -1,6 +1,8 @@
 <?php
 
 use App\Jobs\CreateTeachingAssessment;
+use App\Jobs\RunOvhStorageTest;
+use App\Services\OvhStorageTest;
 use Illuminate\Contracts\Queue\Queue as QueueContract;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -79,6 +81,37 @@ it('reports a running Horizon supervisor', function (): void {
         ->expectsOutputToContain('Horizon laeuft.')
         ->assertExitCode(0);
 });
+
+it('expects the dedicated OVH queue when the online test is configured', function (bool $hasOvhWorker, int $exitCode): void {
+    $storageTest = Mockery::mock(OvhStorageTest::class);
+    $storageTest->shouldReceive('onlineConfigured')->once()->andReturn(true);
+    app()->instance(OvhStorageTest::class, $storageTest);
+
+    $masters = Mockery::mock(MasterSupervisorRepository::class);
+    $masters->shouldReceive('all')->once()->andReturn([(object) ['status' => 'running']]);
+    app()->instance(MasterSupervisorRepository::class, $masters);
+
+    $running = [(object) [
+        'status' => 'running',
+        'options' => ['queue' => 'critical,notifications,default,imports,materials,maintenance,'.CreateTeachingAssessment::QUEUE],
+    ]];
+    if ($hasOvhWorker) {
+        $running[] = (object) [
+            'status' => 'running',
+            'options' => ['queue' => RunOvhStorageTest::ONLINE_QUEUE],
+        ];
+    }
+    $supervisors = Mockery::mock(SupervisorRepository::class);
+    $supervisors->shouldReceive('all')->once()->andReturn($running);
+    app()->instance(SupervisorRepository::class, $supervisors);
+
+    $this->artisan('queue:health-check')
+        ->expectsOutputToContain($hasOvhWorker ? 'Horizon laeuft.' : 'Fehlende Queues: '.RunOvhStorageTest::ONLINE_QUEUE)
+        ->assertExitCode($exitCode);
+})->with([
+    'OVH worker running' => [true, 0],
+    'OVH worker missing' => [false, 3],
+]);
 
 it('reports queues missing from running Horizon supervisors', function (): void {
     $repository = Mockery::mock(MasterSupervisorRepository::class);

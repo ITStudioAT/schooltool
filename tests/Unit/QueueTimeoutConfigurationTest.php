@@ -192,7 +192,8 @@ it('recovers Cloudways Horizon before and after deployment', function (): void {
         ->toMatch('/ensure_queue_runtime\(\).*?if \[ -n "\$excluded_process_ids" \]; then\s+start_horizon_directly "\$excluded_process_ids"\s+\s*return\s+fi\s+\s*if wait_for_queue_runtime/s')
         ->toMatch('/verify_queue_runtime\(\).*?php artisan queue:health-check.*?ensure_queue_runtime/s')
         ->toMatch('/verify_queue_runtime\s+.*?php artisan down.*?prune-unlisted.*?prepare_frontend_artifact/s')
-        ->toMatch('/install_frontend_artifact\s+php artisan app:update --no-interaction --skip-frontend\s+php artisan optimize.*?previous_horizon_process_ids=.*?php artisan horizon:terminate\s+ensure_queue_runtime "\$previous_horizon_process_ids"\s+\s*php artisan up/s')
+        ->toMatch('/install_frontend_artifact\s+php artisan app:update --no-interaction --skip-frontend\s+.*?chmod 0600 -- "\$ovh_test_vault"\s+fi\s+php artisan optimize/s')
+        ->toMatch('/php artisan optimize.*?previous_horizon_process_ids=.*?php artisan horizon:terminate\s+ensure_queue_runtime "\$previous_horizon_process_ids"\s+\s*php artisan up/s')
         ->not->toContain('wait_for_previous_horizon_to_exit')
         ->not->toContain('DEPLOY_HORIZON_RESTART_TIMEOUT')
         ->not->toContain('horizon_restart_timeout');
