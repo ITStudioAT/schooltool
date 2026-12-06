@@ -78,6 +78,13 @@ export const routes = [
     },
     { path: '/admin/speicher', redirect: { name: 'admin-ovh-cloud' }, meta: { capability: 'storage' } },
     {
+        path: '/admin/speicher/ovh-explorer',
+        name: 'admin-ovh-explorer',
+        component: Storage,
+        props: { section: 'ovh-explorer' },
+        meta: { capability: 'storage' },
+    },
+    {
         path: '/admin/speicher/ovh-cloud',
         name: 'admin-ovh-cloud',
         component: Storage,

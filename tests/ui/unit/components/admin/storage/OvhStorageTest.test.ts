@@ -29,3 +29,30 @@ it.each([
         vi.useRealTimers()
     }
 })
+
+it('shows cleanup before the first upload and the reason a run was blocked', async () => {
+    vi.useFakeTimers()
+    const active = { mine: true, mode: 'standard', preflight: { status: 'running', message: 'Reste beendeter Testläufe werden entfernt.' } }
+    const preflight = { status: 'error', message: 'OVH hat die Entfernung der alten Testobjekte oder Multipart-Teile nicht bestätigt.' }
+    vi.mocked(axios.get).mockReset()
+        .mockResolvedValueOnce({ data: { configured: true } })
+        .mockResolvedValueOnce({ data: { active, suite: { status: 'running' } } })
+        .mockResolvedValue({ data: { active: null, suite: { status: 'failed', preflight } } })
+    const wrapper = mount(OvhStorageTest, {
+        global: { stubs: { OvhAutomaticStorageTest: true, OvhBucketInventory: true } },
+    })
+    try {
+        await flushPromises()
+        expect(wrapper.text()).toContain('Vorprüfung läuft')
+        expect(wrapper.text()).toContain(active.preflight.message)
+        expect(wrapper.get('v-btn').attributes('disabled')).toBe('true')
+
+        await vi.advanceTimersByTimeAsync(2400)
+        expect(wrapper.text()).toContain('Testlauf vor dem Upload angehalten.')
+        expect(wrapper.get('[role="alert"]').text()).toBe(preflight.message)
+        expect(wrapper.get('v-btn').attributes('disabled')).toBe('false')
+    } finally {
+        wrapper.unmount()
+        vi.useRealTimers()
+    }
+})

@@ -87,7 +87,7 @@ const statusText = computed(() => {
     const state = visibleRun.value?.status
     if (state === 'queued') return 'In der Warteschlange. Der Hintergrunddienst hat den Lauf noch nicht übernommen.'
     if (state === 'waiting') return 'Beginnt automatisch nach erfolgreichem Standardtest.'
-    if (state === 'skipped') return 'Wegen eines Fehlers in der vorherigen Phase übersprungen.'
+    if (state === 'skipped') return 'Wegen eines Fehlers übersprungen.'
     if (state === 'running') return props.otherRun ? 'Ein anderer Lauf belegt diesen Testplatz.' : 'Der Test läuft.'
     if (state === 'finished') return props.otherRun
         ? 'Vorangegangener Hintergrundtest abgeschlossen. Das Testobjekt wurde geprüft und entfernt.'

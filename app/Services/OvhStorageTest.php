@@ -2,11 +2,14 @@
 
 namespace App\Services;
 
+use Aws\S3\S3Client;
+use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use League\Flysystem\FileAttributes;
 use RuntimeException;
 use Symfony\Component\Uid\Ulid;
 use Throwable;
@@ -109,8 +112,22 @@ class OvhStorageTest
     {
         $config = config('filesystems.disks.'.self::DISK, []);
         $settings = $this->settings();
+        $disk = $settings === $config ? Storage::disk(self::DISK) : Storage::build($settings);
+        if (! $disk instanceof FilesystemAdapter) {
+            throw new RuntimeException('Der private OVH-Testzugang ist nicht verfügbar.');
+        }
 
-        return $settings === $config ? Storage::disk(self::DISK) : Storage::build($settings);
+        return $disk;
+    }
+
+    public function s3Client(): S3Client
+    {
+        $disk = $this->disk();
+        if (! $disk instanceof AwsS3V3Adapter) {
+            throw new RuntimeException('Der OVH-Testzugang ist kein S3-Speicher.');
+        }
+
+        return $disk->getClient();
     }
 
     public function maxFileBytes(): int
@@ -142,7 +159,7 @@ class OvhStorageTest
         return $this->access(function (FilesystemAdapter $disk) use ($prefix): array {
             $files = [];
             foreach ($disk->getDriver()->listContents($prefix, true) as $entry) {
-                if (! $entry->isFile() || ! str_starts_with($entry->path(), "{$prefix}/")) {
+                if (! $entry instanceof FileAttributes || ! str_starts_with($entry->path(), "{$prefix}/")) {
                     continue;
                 }
 

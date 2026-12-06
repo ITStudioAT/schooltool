@@ -1,9 +1,12 @@
 <template>
     <section class="signalpfade" aria-labelledby="signalpfade-title" @keydown="handleKey">
         <header class="signal-header">
-            <div>
-                <h2 id="signalpfade-title">{{ gameTitle }}</h2>
-                <p>Sammle die gelben Signale und weiche den Scannern aus.</p>
+            <div class="signal-heading">
+                <GhostManIcon class="signal-game-logo" />
+                <div>
+                    <h2 id="signalpfade-title">{{ gameTitle }}</h2>
+                    <p>Sammle die gelben Signale und weiche den Scannern aus.</p>
+                </div>
             </div>
             <GameSoundToggle />
         </header>
@@ -23,8 +26,24 @@
                     <dd><output aria-live="off">{{ score }}</output></dd>
                 </div>
                 <div>
-                    <dt>Akku</dt>
-                    <dd><output aria-live="off">{{ display.energy }}</output></dd>
+                    <dt id="signal-energy-label">Akku</dt>
+                    <dd>
+                        <div
+                            class="signal-energy"
+                            role="meter"
+                            aria-labelledby="signal-energy-label"
+                            aria-valuemin="0"
+                            :aria-valuemax="maxEnergy"
+                            :aria-valuenow="display.energy"
+                            :aria-valuetext="`${display.energy} von ${maxEnergy}`">
+                            <span
+                                v-for="unit in maxEnergy"
+                                :key="unit"
+                                class="signal-energy__cell"
+                                :class="{ 'signal-energy__cell--charged': unit <= display.energy }"
+                                aria-hidden="true"></span>
+                        </div>
+                    </dd>
                 </div>
             </dl>
 
@@ -86,10 +105,12 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import GameSoundToggle from './GameSoundToggle.vue'
-import { createSignalpfade } from './signalpfade.js'
+import GhostManIcon from './GhostManIcon.vue'
+import { createSignalpfade, maxEnergy } from './signalpfade.js'
 import { createSignalpfadeAudio } from './signalpfadeAudio.js'
 import { maze } from './signalpfadeMaps.js'
 import { mazeTile, paintSignalpfade } from './signalpfadeRender.js'
+import { useGameActivity } from './useGameActivity.js'
 
 const gameTitle = 'Ghost Man'
 const controls = [
@@ -122,7 +143,6 @@ let frame = null
 let previousTime = 0
 let context
 let boardSize
-let previousTitle
 let reducedMotion
 let swipe
 
@@ -225,8 +245,6 @@ function clearSwipe() {
 }
 
 onMounted(() => {
-    previousTitle = document.title
-    document.title = gameTitle
     context = board.value.getContext('2d')
     reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     boardSize = new ResizeObserver(fitBoard)
@@ -235,8 +253,19 @@ onMounted(() => {
     fitBoard()
 })
 
+useGameActivity(active => {
+    if (!active) {
+        stop()
+        clearSwipe()
+        audio.setPaused(true)
+    } else if (canPause.value && !game.state.paused) {
+        fitBoard()
+        audio.setPaused(false)
+        run()
+    }
+})
+
 onBeforeUnmount(() => {
-    if (document.title === gameTitle) document.title = previousTitle
     boardSize.disconnect()
     window.removeEventListener('resize', fitBoard)
     stop()
@@ -269,6 +298,16 @@ onBeforeUnmount(() => {
     margin-bottom: 16px;
 }
 
+.signal-heading {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.signal-game-logo {
+    font-size: clamp(40px, 6vw, 56px);
+}
+
 .signal-header h2 {
     margin: 0;
     font: 730 clamp(2rem, 5vw, 3.2rem)/1.02 "Bahnschrift", "Segoe UI", sans-serif;
@@ -299,6 +338,33 @@ onBeforeUnmount(() => {
 .signal-hud dd { margin: 4px 0 0; font-size: clamp(1.05rem, 3vw, 1.48rem); }
 .signal-hud > div:nth-child(2) dd { color: var(--signal-copper); }
 
+.signal-energy {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 2px;
+    width: 36px;
+    height: 18px;
+    margin: 6px 5px 0 0;
+    padding: 2px;
+    border: 2px solid currentColor;
+    border-radius: 3px;
+}
+
+.signal-energy::after {
+    content: "";
+    position: absolute;
+    inset-inline-end: -5px;
+    top: 3px;
+    width: 3px;
+    height: 8px;
+    border-radius: 0 1px 1px 0;
+    background: currentColor;
+}
+
+.signal-energy__cell { border: 1px solid currentColor; border-radius: 1px; }
+.signal-energy__cell--charged { background: currentColor; }
+
 .signal-field {
     position: relative;
     overflow: hidden;
@@ -306,7 +372,7 @@ onBeforeUnmount(() => {
     border-radius: 6px;
 }
 
-.signal-field canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; touch-action: none; }
+.signal-field canvas { display: block; width: 100%; height: auto; touch-action: none; }
 .signal-field canvas:focus-visible { outline: 3px solid #c78034; outline-offset: -4px; }
 
 .signalpfade button {

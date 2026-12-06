@@ -41,7 +41,11 @@
                 :current-impersonated-user-label="currentImpersonatedUserLabel"
                 :impersonator-label="impersonatorLabel"
                 @stop="stopImpersonationAndReturn" />
-            <router-view></router-view>
+            <router-view v-slot="{ Component }">
+                <KeepAlive include="Games" :max="1">
+                    <component :is="Component" :key="Component?.type.name === 'Games' ? gamesSession : undefined" />
+                </KeepAlive>
+            </router-view>
             <its-notification />
         </v-main>
 
@@ -86,6 +90,7 @@ export default {
             adminStore: null,
             schoolStore: null,
             routeNavigation: null,
+            gamesSession: 0,
             admins: ['super_admin', 'admin', 'register_admin', 'teaching_admin', 'materials_admin', 'materials_moderator', 'teacher', 'lunch_admin', 'aba_teacher', 'studentstimetables_admin', 'studentstimetables_moderator'],
         }
     },
@@ -165,11 +170,18 @@ export default {
             this.adminStore.is_loading = Math.max(0, Number(this.adminStore.is_loading || 0) - 1)
         }
     },
+    mounted() {
+        window.addEventListener('pageshow', this.resetGamesAfterDocumentRestore)
+    },
     unmounted() {
+        window.removeEventListener('pageshow', this.resetGamesAfterDocumentRestore)
         this.routeNavigation?.unregisterRouteNavigationHooks()
     },
 
     methods: {
+        resetGamesAfterDocumentRestore(event) {
+            if (event.persisted) this.gamesSession++
+        },
         isAdminHomeRoute() {
             return (this.$route?.path || '').replace(/\/+$/, '') === '/admin'
         },

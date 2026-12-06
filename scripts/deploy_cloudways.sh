@@ -545,6 +545,14 @@ if [ -e "$ovh_migration_dir" ] || [ -L "$ovh_migration_dir" ]; then
         exit 1
     fi
     chmod 0700 -- "$ovh_migration_dir"
+    ovh_portal_manifest="${ovh_migration_dir}/portal-manifest.enc"
+    if [ -e "$ovh_portal_manifest" ] || [ -L "$ovh_portal_manifest" ]; then
+        if [ ! -f "$ovh_portal_manifest" ] || [ -L "$ovh_portal_manifest" ] || [ ! -O "$ovh_portal_manifest" ]; then
+            echo 'The OVH portal migration manifest must be a regular file owned by the application.' >&2
+            exit 1
+        fi
+        chmod 0600 -- "$ovh_portal_manifest"
+    fi
 fi
 
 composer install \

@@ -88,6 +88,7 @@ import BallBopIcon from './BallBopIcon.vue'
 import GameSoundToggle from './GameSoundToggle.vue'
 import { createGezeitenlabor } from './gezeitenlabor.js'
 import { drawBubble } from './gezeitenlaborBubbles.js'
+import { useGameActivity } from './useGameActivity.js'
 
 const board = ref(null)
 const nextBall = ref(null)
@@ -100,6 +101,7 @@ onMounted(() => {
     })
 })
 
+useGameActivity(active => game?.setActive(active))
 onBeforeUnmount(() => game?.dispose())
 
 watchPostEffect(() => {

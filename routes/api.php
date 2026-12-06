@@ -35,6 +35,7 @@ use App\Http\Controllers\Admin\NetworkTestController;
 use App\Http\Controllers\Admin\NetworkTestQuestionController;
 use App\Http\Controllers\Admin\NumberSystemGameController;
 use App\Http\Controllers\Admin\NumberSystemLocalProbeController;
+use App\Http\Controllers\Admin\OvhStorageExplorerController;
 use App\Http\Controllers\Admin\OvhStorageTestController;
 use App\Http\Controllers\Admin\RegisterDateBookingController;
 use App\Http\Controllers\Admin\RegisterDateController;
@@ -1222,12 +1223,16 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
     /* SANCTUM - super_admin */
     Route::middleware(['auth:sanctum', 'api-allowed:scope:super_admin_access'])->group(function () {
+        Route::get('/admin/speicher/ovh-explorer', [OvhStorageExplorerController::class, 'index'])
+            ->name('admin.ovh-storage-explorer.index');
+
         Route::prefix('/admin/speicher/ovh-test')->name('admin.ovh-storage-test.')
             ->withoutMiddleware('throttle:api')
             ->middleware('throttle:450,1,ovh-storage-test')
             ->controller(OvhStorageTestController::class)
             ->group(function (): void {
                 Route::get('/', 'index')->name('index');
+                Route::get('/inventory', 'inventory')->name('inventory');
                 Route::get('/automatic', 'automaticOverview')->name('automatic-overview');
                 Route::post('/automatic', 'startAutomatic')->name('start-automatic');
                 Route::get('/automatic/{run}', 'automaticStatus')->whereUlid('run')->name('automatic-status');

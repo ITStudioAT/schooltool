@@ -1,62 +1,9 @@
 import { directions, mazePosition } from './signalpfade.js'
 import { maze } from './signalpfadeMaps.js'
+import { paintGhostManCharacter } from './ghostManCharacters.js'
 
 export const mazeTile = 32
-const facing = {
-    [directions.up]: [1, 0, 0, 1],
-    [directions.right]: [0, 1, -1, 0],
-    [directions.down]: [-1, 0, 0, -1],
-    [directions.left]: [0, -1, 1, 0],
-}
-const scanners = [
-    {
-        path: '#f0776584',
-        colors: { e: '#8b2d49', b: '#ff6b54', v: '#512239', l: '#fff6db', a: '#ffae73' },
-        cells: [
-            '....ee.....', '...eaae....', '..eabbbe...', '.eabbbbbee.', 'eabvbbvbbbe',
-            'ebvlbbvlbbe', 'ebbbbbbbbbe', '.eebbvvbbe.', '...ebbbee..', '....ebbe...', '......ee...',
-        ],
-    },
-    {
-        path: '#c4a4fd75',
-        colors: { e: '#573f9c', b: '#ad89ff', v: '#32234f', l: '#e3fffb', a: '#dac6ff' },
-        cells: [
-            '....ee.....', '...eaee....', '..eaaabeee.', '.eabbbababe', 'eabvvbbbbbe',
-            'ebvlllvbbbe', 'ebbbvbbbbe.', '.ebbbbvvbe.', '..ebbbbbee.', '...ebbbe...', '....eee....',
-        ],
-    },
-]
-
-const rover = {
-    colors: { g: '#ffd041', e: '#a76722', t: '#664128', w: '#fff199', v: '#203d49', f: '#e1fff6' },
-    cells: [
-        '....eee....', '...ewwwe...', '..ewvvvwe..', '.ewvffvwe..', 'ewgvvvvwgge',
-        'ewggwwgggge', '.eggggggge.', '..eggggge..', '...eggge...', '....eee....', '.....t.....',
-    ],
-}
-
-function sprite(context, { cells, colors }, x, y, direction) {
-    const { a, d } = context.getTransform()
-    const size = 2.65 * Math.min(a, d)
-    const left = -cells[0].length * size / 2
-    const top = -cells.length * size / 2
-    context.save()
-    context.setTransform(...(facing[direction] ?? facing[directions.up]), Math.round(x * a), Math.round(y * d))
-    for (const [row, line] of cells.entries()) {
-        const topEdge = Math.round(top + row * size)
-        const bottomEdge = Math.round(top + (row + 1) * size)
-        for (let column = 0; column < line.length; column++) {
-            const color = colors[line[column]]
-            if (!color) continue
-            const leftEdge = Math.round(left + column * size)
-            const rightEdge = Math.round(left + (column + 1) * size)
-            context.fillStyle = color
-            context.fillRect(leftEdge, topEdge, rightEdge - leftEdge, bottomEdge - topEdge)
-        }
-    }
-    context.restore()
-}
-
+const scannerPaths = ['#f0776584', '#c4a4fd75']
 function board(context, map) {
     const width = maze.columns * mazeTile
     const height = maze.rows * mazeTile
@@ -90,7 +37,7 @@ function board(context, map) {
     context.stroke()
 
     for (const [index, circuit] of map.circuits.entries()) {
-        context.strokeStyle = scanners[index].path
+        context.strokeStyle = scannerPaths[index]
         context.lineWidth = 2
         context.beginPath()
         for (const [offset, tile] of circuit.entries()) {
@@ -127,7 +74,7 @@ function token(context, x, y) {
 
 function paintScanner(context, scanner) {
     const { x, y } = mazePosition(scanner)
-    sprite(context, scanners[scanner.tone], x * mazeTile, y * mazeTile)
+    paintGhostManCharacter(context, scanner.tone ? 'lilac' : 'coral', x * mazeTile, y * mazeTile, 1, scanner.tone ? -0.45 : 0.35)
 }
 
 function paintPlayer(context, player, shielded) {
@@ -139,9 +86,10 @@ function paintPlayer(context, player, shielded) {
         context.arc(x * mazeTile, y * mazeTile, 14, 0, Math.PI * 2)
         context.stroke()
     }
-    sprite(context, rover, x * mazeTile, y * mazeTile, player.direction)
+    const lookX = Number(player.direction === directions.right) - Number(player.direction === directions.left)
+    const lookY = Number(player.direction === directions.down) - Number(player.direction === directions.up)
+    paintGhostManCharacter(context, 'player', x * mazeTile, y * mazeTile, 1, lookX, lookY)
 }
-
 export function paintSignalpfade(context, state, shielded, reduced) {
     context.setTransform(context.canvas.width / (maze.columns * mazeTile), 0, 0,
         context.canvas.height / (maze.rows * mazeTile), 0, 0)

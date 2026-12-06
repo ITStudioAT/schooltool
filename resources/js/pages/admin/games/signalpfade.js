@@ -1,6 +1,7 @@
 import { maze, signalMaps } from './signalpfadeMaps.js'
 
 export const directions = { up: -maze.columns, right: 1, down: maze.columns, left: -1 }
+export const maxEnergy = 3
 
 const playerSpeed = 5.2
 const intermission = 1.65
@@ -41,7 +42,7 @@ function travel(mover, tiles, nextCell, onArrival = () => {}) {
 
 export function createSignalpfade(onEvent = () => {}) {
     const state = {
-        phase: 'ready', paused: false, round: 1, score: 0, energy: 3, age: 0,
+        phase: 'ready', paused: false, round: 1, score: 0, energy: maxEnergy, age: 0,
         map: null, player: null, signals: null, scanners: [], flashes: [],
     }
     let queued = 0
@@ -63,7 +64,7 @@ export function createSignalpfade(onEvent = () => {}) {
     }
 
     function reset() {
-        Object.assign(state, { paused: false, score: 0, energy: 3, age: 0 })
+        Object.assign(state, { paused: false, score: 0, energy: maxEnergy, age: 0 })
         loadRound(1)
     }
 

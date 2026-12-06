@@ -20,6 +20,7 @@ const emberProfiles = [
 const shipSpeed = 342
 const shotSpeed = 630
 const intermission = 1.65
+const travelPulseSpacing = 32
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
 
 function newShields() {
@@ -106,6 +107,7 @@ export function createOrbitwache(onEvent = () => {}) {
     let nextRow = 0
     let dropSinceArrival = 0
     let defeated = 0
+    let remainingPulseDistance = 0
 
     function addRow(y) {
         formationCenter = clamp(formationCenter, formationMargin, arena.width - formationMargin)
@@ -134,6 +136,7 @@ export function createOrbitwache(onEvent = () => {}) {
         nextRow = 0
         dropSinceArrival = 0
         defeated = 0
+        remainingPulseDistance = 0
         addRow(droneSize.halfHeight)
         addRow(droneSize.halfHeight + droneSpacing.y)
         nextAttack = state.age + Math.max(1.05, 2.45 - (wave - 1) * 0.18)
@@ -195,8 +198,9 @@ export function createOrbitwache(onEvent = () => {}) {
         const baseSpeed = 42 + Math.min((state.wave - 1) * 3, 27)
         const travel = (baseSpeed + defeated * 0.85) * seconds
         const { halfWidth } = droneSize
-        if (!state.drones.length) formationCenter = clamp(formationCenter, formationMargin, arena.width - formationMargin)
-        const positions = state.drones.length
+        const visible = state.drones.length > 0
+        if (!visible) formationCenter = clamp(formationCenter, formationMargin, arena.width - formationMargin)
+        const positions = visible
             ? state.drones.map(drone => drone.x)
             : [formationCenter - rowHalfWidth, formationCenter + rowHalfWidth]
         const room = flightDirection > 0
@@ -217,6 +221,7 @@ export function createOrbitwache(onEvent = () => {}) {
             addRow(droneSize.halfHeight)
             dropSinceArrival = 0
         }
+        return visible ? travel : 0
     }
 
     function moveShots(seconds) {
@@ -289,7 +294,7 @@ export function createOrbitwache(onEvent = () => {}) {
         }
 
         move(direction * shipSpeed * step)
-        flyDrones(step)
+        const traveled = flyDrones(step)
         moveShots(step)
         moveEmbers(step)
 
@@ -306,6 +311,14 @@ export function createOrbitwache(onEvent = () => {}) {
             fail('Die Drohnen haben die Verteidigungslinie erreicht.')
         } else if (state.drones.length && state.age >= nextAttack) {
             attack()
+        }
+
+        if (state.phase === 'running' && state.drones.length && traveled > 0) {
+            remainingPulseDistance -= traveled
+            if (remainingPulseDistance <= 0) {
+                remainingPulseDistance += travelPulseSpacing
+                onEvent('travel')
+            }
         }
     }
 

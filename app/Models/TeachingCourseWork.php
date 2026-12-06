@@ -55,6 +55,7 @@ class TeachingCourseWork extends Model
         'status' => 'array',
     ];
 
+    /** @return BelongsTo<TeachingCourse, $this> */
     public function teachingCourse(): BelongsTo
     {
         return $this->belongsTo(TeachingCourse::class);

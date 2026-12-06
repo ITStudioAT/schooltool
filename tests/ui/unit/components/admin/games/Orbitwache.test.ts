@@ -60,6 +60,25 @@ describe('Space Control', () => {
         expect((lead.x - afterHit) / 0.02).toBeCloseTo(baseSpeed + 0.85)
     })
 
+    it('sends one movement cue per stretch traveled and stays silent while paused', () => {
+        const pulses: number[] = []
+        const game = createOrbitwache(event => {
+            if (event === 'travel') pulses.push(game.state.age)
+        })
+        game.advance(0.05)
+        expect(pulses).toHaveLength(0)
+        game.reset()
+        for (let frame = 0; frame < 20; frame++) game.advance(0.05)
+        expect(pulses).toHaveLength(2)
+        expect(pulses[1] - pulses[0]).toBeCloseTo(32 / 42, 1)
+        game.togglePause()
+        for (let frame = 0; frame < 40; frame++) game.advance(0.05)
+        expect(pulses).toHaveLength(2)
+        game.togglePause()
+        for (let frame = 0; frame < 18; frame++) game.advance(0.05)
+        expect(pulses).toHaveLength(3)
+    })
+
     it('clears all four rows with aimed fire and dodges, then starts the next wave with two rows', () => {
         const events: string[] = []
         const game = createOrbitwache(event => events.push(event))

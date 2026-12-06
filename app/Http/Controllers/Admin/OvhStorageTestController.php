@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\OvhAutomaticStorageTest;
+use App\Services\OvhBucketInventory;
 use App\Services\OvhStorageTest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,7 +25,8 @@ class OvhStorageTestController extends Controller
             'max_file_bytes' => $this->storageTest->maxFileBytes(),
             'max_batch_files' => OvhStorageTest::MAX_BATCH_FILES,
             'max_batch_bytes' => OvhStorageTest::MAX_BATCH_BYTES,
-            'runs' => $configured ? $this->storageTest->runs($request->user()->id) : [],
+            'runs' => $configured && $request->boolean('include_runs', true)
+                ? $this->storageTest->runs($request->user()->id) : [],
         ]);
     }
 
@@ -51,7 +53,12 @@ class OvhStorageTestController extends Controller
 
     public function automaticOverview(Request $request, OvhAutomaticStorageTest $test): JsonResponse
     {
-        return response()->json($test->overview($request->user()->id));
+        return response()->json($test->overview($request->user()->id))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function inventory(OvhBucketInventory $inventory, OvhAutomaticStorageTest $test): JsonResponse
+    {
+        return response()->json($inventory->current($test->inventoryPhase()))->header('Cache-Control', 'private, no-store');
     }
 
     public function files(Request $request, string $run): JsonResponse

@@ -103,6 +103,7 @@ import GameSoundToggle from './GameSoundToggle.vue'
 import { arena, createOrbitwache } from './orbitwache.js'
 import { createOrbitwacheAudio } from './orbitwacheAudio.js'
 import { paintOrbitwache } from './orbitwacheRender.js'
+import { useGameActivity } from './useGameActivity.js'
 
 const gameTitle = 'Space Control'
 const actions = [
@@ -131,7 +132,6 @@ const announcement = computed(() => {
 
 let context
 let reducedMotion
-let previousTitle
 let previousTime = 0
 let frame = null
 
@@ -250,8 +250,6 @@ function clearKeys() {
 }
 
 onMounted(() => {
-    previousTitle = document.title
-    document.title = gameTitle
     context = board.value.getContext('2d')
     reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     window.addEventListener('keyup', handleKeyUp)
@@ -260,8 +258,18 @@ onMounted(() => {
     present()
 })
 
+useGameActivity(active => {
+    if (!active) {
+        stop()
+        clearControls()
+        audio.setPaused(true)
+    } else if (canPause.value && !game.state.paused) {
+        audio.setPaused(false)
+        run()
+    }
+})
+
 onBeforeUnmount(() => {
-    if (document.title === gameTitle) document.title = previousTitle
     stop()
     window.removeEventListener('keyup', handleKeyUp)
     window.removeEventListener('blur', clearControls)

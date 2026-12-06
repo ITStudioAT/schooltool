@@ -52,6 +52,7 @@ export function createGezeitenlabor(canvas, onUpdate) {
     let effects
     let frameId = null
     let paused = false
+    let active = true
     let activePointer = null
     let level
     let score
@@ -452,6 +453,7 @@ export function createGezeitenlabor(canvas, onUpdate) {
 
     function animate(timestamp) {
         frameId = null
+        if (!active || paused) return
         // A suspended background tab should not cause an abrupt loss when it resumes.
         time += Math.min(maxFrameDuration, Math.max(0, timestamp - lastFrameTime))
         lastFrameTime = Math.max(lastFrameTime, timestamp)
@@ -476,7 +478,7 @@ export function createGezeitenlabor(canvas, onUpdate) {
     }
 
     function shoot() {
-        if (paused || outcome || flight) return
+        if (!active || paused || outcome || flight) return
 
         const path = trace(angle, time)
         audio.shot()
@@ -485,7 +487,7 @@ export function createGezeitenlabor(canvas, onUpdate) {
     }
 
     function aim(direction) {
-        if (paused || outcome || flight) return
+        if (!active || paused || outcome || flight) return
         angle = Math.max(-maxAngle, Math.min(maxAngle, direction))
         render()
     }
@@ -529,20 +531,23 @@ export function createGezeitenlabor(canvas, onUpdate) {
         frameId = null
     }
 
-    function togglePause() {
-        if (!canPause()) return
-
-        paused = !paused
-        audio.setPaused(paused)
-        audio.setDescent(!paused && !outcome && time > fallAt)
-        if (paused) {
+    function syncPlayback() {
+        const stopped = !active || paused
+        audio.setPaused(stopped)
+        audio.setDescent(!stopped && !outcome && time > fallAt)
+        if (stopped) {
             stopFrame()
             activePointer = null
-        } else {
-            // Resume from the last rendered frame without counting the time spent paused.
+        } else if (frameId === null && (canPause() || effects)) {
             lastFrameTime = performance.now()
             frameId = requestAnimationFrame(animate)
         }
+    }
+
+    function togglePause() {
+        if (!active || !canPause()) return
+        paused = !paused
+        syncPlayback()
         updatePanel()
     }
 
@@ -557,7 +562,7 @@ export function createGezeitenlabor(canvas, onUpdate) {
         lastFrameTime = performance.now()
         startLevel()
         render()
-        frameId = requestAnimationFrame(animate)
+        if (active) frameId = requestAnimationFrame(animate)
     }
 
     canvas.addEventListener('pointermove', event => {
@@ -565,7 +570,7 @@ export function createGezeitenlabor(canvas, onUpdate) {
     }, { signal: listeners.signal })
 
     canvas.addEventListener('pointerdown', event => {
-        if (paused || event.button !== 0 || activePointer !== null || !aimAtPointer(event)) return
+        if (!active || paused || event.button !== 0 || activePointer !== null || !aimAtPointer(event)) return
         activePointer = event.pointerId
         canvas.setPointerCapture(event.pointerId)
     }, { signal: listeners.signal })
@@ -599,7 +604,12 @@ export function createGezeitenlabor(canvas, onUpdate) {
     return {
         reset() {
             reset()
-            audio.setPaused(false)
+            audio.setPaused(!active)
+        },
+        setActive(value) {
+            if (active === value) return
+            active = value
+            syncPlayback()
         },
         togglePause,
         dispose() {

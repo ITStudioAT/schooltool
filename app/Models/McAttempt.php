@@ -108,6 +108,7 @@ class McAttempt extends Model
             ? $this->fixedWorkDeadline($test) : $this->effectiveDeadline($test);
     }
 
+    /** @return BelongsTo<McTest, $this> */
     public function test(): BelongsTo
     {
         return $this->belongsTo(McTest::class, 'test_id');

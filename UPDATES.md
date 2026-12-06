@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.55.0
+
+### Speicher
+
+- Private Schooltool-Dateien und Schüler-Dateiabgaben liegen im verschlüsselten OVH-Objektspeicher in Paris, Frankreich.
+- Superadmins können den Produktionsbestand im OVH Explorer prüfen. Der separate Speichertest erfasst den Bestand vor Beginn und vor dem Aufräumen beider Prüfphasen.
+
 ## 3.54.14
 
 ### System

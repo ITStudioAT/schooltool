@@ -12,6 +12,7 @@ export function createOrbitwacheAudio() {
             case 'hit': tone(380, 189, 0.12, 0.052, 0, 'triangle'); break
             case 'damage': tone(203, 95, 0.24, 0.068, 0, 'triangle'); break
             case 'shield': tone(369, 244, 0.10, 0.036, 0, 'triangle'); break
+            case 'travel': tone(146, 108, 0.082, 0.052, 0, 'triangle'); break
             case 'lost': tone(217, 78, 0.44, 0.074, 0.12, 'triangle'); break
             case 'clear':
                 tone(392, 523, 0.19, 0.058)

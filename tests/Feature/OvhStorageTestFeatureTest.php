@@ -5,9 +5,14 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\OvhAutomaticStorageTest;
+use App\Services\OvhBucketInventory;
+use App\Services\OvhProductionStorage;
 use App\Services\OvhStorageTest;
+use Aws\Exception\AwsException;
 use Aws\MockHandler;
 use Aws\Result;
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
@@ -39,6 +44,537 @@ function configureOvhStorageTest(): void
         'filesystems.disks.ovh_test.region' => 'eu-west-par',
     ]);
 }
+
+function ovhInventoryFixture(array $responses): MockHandler
+{
+    configureOvhStorageTest();
+    config([
+        'cache.stores.file' => ['driver' => 'array'],
+        'filesystems.disks.ovh_test.bucket' => OvhStorageTest::BUCKET,
+        'filesystems.disks.ovh_test.endpoint' => OvhStorageTest::ENDPOINT,
+    ]);
+    Cache::purge('file');
+    $handler = new MockHandler($responses);
+    Storage::set(OvhStorageTest::DISK, Storage::build([...config('filesystems.disks.ovh_test'), 'handler' => $handler]));
+
+    return $handler;
+}
+
+test('only superadmins see the paginated production explorer and a failed refresh retains the last complete index', function () {
+    $superAdmin = ovhStorageTestUser();
+    $ordinaryAdmin = ovhStorageTestUser('admin');
+    config(['cache.stores.file' => ['driver' => 'array']]);
+    Cache::purge('file');
+    $root = OvhProductionStorage::BUCKET;
+    $handler = new MockHandler([
+        new Result([
+            'IsTruncated' => true,
+            'NextContinuationToken' => 'second-page',
+            'Contents' => [['Key' => 'Unterricht/Öbungen/Änderung.pdf', 'Size' => '123', 'LastModified' => new DateTimeImmutable('@1796566220')]],
+        ]),
+        function ($command) use ($root): Result {
+            expect($command->getName())->toBe('ListObjectsV2')->and($command['Bucket'])->toBe($root)
+                ->and($command['ContinuationToken'])->toBe('second-page');
+
+            return new Result(['Contents' => [['Key' => 'Leerer Ordner/', 'Size' => '0'], ['Key' => 'datei.txt', 'Size' => '5']]]);
+        },
+        new Result(['Contents' => [['Key' => 'neu.txt', 'Size' => '7']]]),
+        new RuntimeException('provider-error-contains-private-path'),
+        new Result(['Contents' => []]),
+    ]);
+    $disk = Storage::build([
+        'driver' => 's3', 'bucket' => $root, 'region' => 'eu-west-par',
+        'endpoint' => 'https://storage.example.test', 'key' => 'fixture', 'secret' => 'fixture',
+        'handler' => $handler,
+    ]);
+    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->times(4)->andReturn($disk);
+    $endpoint = route('admin.ovh-storage-explorer.index');
+    $this->getJson($endpoint)->assertUnauthorized();
+    $this->get('/admin/speicher/ovh-explorer')->assertRedirect(route('login'));
+    $this->actingAs($ordinaryAdmin)->getJson($endpoint)->assertForbidden();
+    $this->actingAs($superAdmin)->getJson($endpoint)->assertOk()
+        ->assertJsonPath('snapshot', null)->assertJsonPath('refreshing', true)->assertHeader('Cache-Control', 'no-store, private');
+    $old = $this->getJson($endpoint)->assertOk()
+        ->assertJsonPath('refreshing', false)
+        ->assertJsonPath('snapshot.folders', ['Unterricht', 'Unterricht/Öbungen', 'Leerer Ordner'])
+        ->assertJsonPath('snapshot.files.0.modified_at', 1796566220)
+        ->assertJsonPath('snapshot.files.0.bytes', 123)
+        ->assertJsonPath('snapshot.files.1.path', 'datei.txt')->json('snapshot');
+
+    $this->travel(30)->seconds();
+    $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot', $old)->assertJsonPath('refreshing', true);
+    $new = $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot.files.0.path', 'neu.txt')->json('snapshot');
+    $this->travel(30)->seconds();
+    $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot', $new)->assertJsonPath('refreshing', true);
+    $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot', $new)->assertJsonPath('failed_at', now()->timestamp)
+        ->assertJsonPath('refreshing', false)->assertDontSee('provider-error-contains-private-path');
+    $this->travel(30)->seconds();
+    $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot', $new)->assertJsonPath('refreshing', true);
+    $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot.folders', [])->assertJsonPath('snapshot.files', [])
+        ->assertJsonPath('failed_at', null);
+    expect(count($handler))->toBe(0);
+});
+
+test('reports the visible inventory across S3 pages without disclosing object names', function () {
+    $prefix = OvhStorageTest::PREFIX.'/';
+    $handler = ovhInventoryFixture([
+        new Result([
+            'IsTruncated' => true,
+            'NextContinuationToken' => 'page-two',
+            'Contents' => [
+                ['Key' => $prefix.'top.bin', 'Size' => 100],
+                ['Key' => $prefix.'group/sub/first.bin', 'Size' => 200],
+            ],
+        ]),
+        new Result([
+            'IsTruncated' => false,
+            'Contents' => [
+                ['Key' => $prefix.'group/sub/second.bin', 'Size' => 100],
+                ['Key' => $prefix.'group/', 'Size' => 0],
+                ['Key' => $prefix.'empty/', 'Size' => 0],
+                ['Key' => $prefix.'parent/empty/', 'Size' => 11],
+                ['Key' => $prefix, 'Size' => 0],
+            ],
+        ]),
+    ]);
+    $inventory = route('admin.ovh-storage-test.inventory');
+    $this->getJson($inventory)->assertUnauthorized();
+    $this->actingAs(ovhStorageTestUser('admin'))->getJson($inventory)->assertForbidden();
+    $this->actingAs(ovhStorageTestUser());
+
+    $this->getJson(route('admin.ovh-storage-test.index', ['include_runs' => 0]))->assertOk()
+        ->assertJsonPath('configured', true)->assertJsonPath('runs', []);
+    expect($handler->getLastCommand())->toBeNull();
+
+    $result = $this->getJson($inventory)->assertOk()
+        ->assertHeader('Cache-Control', 'no-store, private')
+        ->assertDontSee('second.bin')
+        ->assertDontSee('parent/empty')
+        ->assertDontSee('page-two')
+        ->assertJsonPath('status', 'current')
+        ->assertJsonPath('snapshot.folders', 5)
+        ->assertJsonPath('snapshot.files', 3)
+        ->assertJsonPath('snapshot.bytes', 411)
+        ->json('snapshot');
+    $command = $handler->getLastCommand();
+    expect($command->getName())->toBe('ListObjectsV2')
+        ->and($command['Prefix'])->toBe($prefix)
+        ->and($command['ContinuationToken'])->toBe('page-two');
+    $this->getJson($inventory)->assertJsonPath('snapshot', $result);
+    expect($handler->getLastCommand())->toBe($command);
+
+    $this->travel(46)->seconds();
+    $lock = Cache::store('file')->lock('ovh-test-inventory:scan', 120);
+    expect($lock->get())->toBeTrue();
+    try {
+        $this->getJson($inventory)->assertJsonPath('status', 'stale')->assertJsonPath('snapshot', $result);
+        expect($handler->getLastCommand())->toBe($command);
+    } finally {
+        $lock->release();
+    }
+
+    $handler->append(new Result(['IsTruncated' => true, 'NextContinuationToken' => 'failed-page']), new RuntimeException('fixture-only-provider-detail'));
+    $this->getJson($inventory)->assertJsonPath('status', 'stale')->assertJsonPath('snapshot', $result)
+        ->assertDontSee('fixture-only-provider-detail');
+});
+
+test('distinguishes an unavailable inventory from a successfully read empty test area', function () {
+    $handler = ovhInventoryFixture([new RuntimeException('fixture-only-provider-detail'), new Result(['IsTruncated' => false])]);
+    $this->actingAs(ovhStorageTestUser());
+    $inventory = route('admin.ovh-storage-test.inventory');
+    $this->getJson($inventory)->assertOk()
+        ->assertJsonPath('status', 'unavailable')->assertJsonPath('snapshot', null)->assertDontSee('fixture-only-provider-detail');
+
+    $this->travel(15)->seconds();
+    $this->getJson($inventory)->assertOk()
+        ->assertJsonPath('status', 'current')
+        ->assertJsonPath('snapshot.folders', 0)
+        ->assertJsonPath('snapshot.files', 0)
+        ->assertJsonPath('snapshot.bytes', 0);
+    expect($handler->getLastCommand()['Prefix'])->toBe(OvhStorageTest::PREFIX.'/');
+});
+
+test('reads new objects after the idle refresh interval without starting a test', function () {
+    $prefix = OvhStorageTest::PREFIX.'/';
+    $handler = ovhInventoryFixture([new Result, new Result([
+        'Contents' => [['Key' => $prefix.'external/item.bin', 'Size' => 80]],
+    ])]);
+    $this->actingAs(ovhStorageTestUser());
+    $inventory = route('admin.ovh-storage-test.inventory');
+    $this->getJson($inventory)->assertJsonPath('snapshot.files', 0);
+    $first = $handler->getLastCommand();
+    $this->travel(14)->seconds();
+    $this->getJson($inventory)->assertJsonPath('snapshot.files', 0);
+    expect($handler->getLastCommand())->toBe($first);
+    $this->travel(1)->second();
+    $this->getJson($inventory)->assertJsonPath('snapshot.files', 1)->assertJsonPath('snapshot.bytes', 80);
+});
+
+test('refreshes the visible inventory during a real run state and on phase changes with a shared minimum interval', function () {
+    $prefix = OvhStorageTest::PREFIX.'/';
+    $handler = ovhInventoryFixture([
+        new Result,
+        new Result(['Contents' => [['Key' => $prefix.'standard-test/a.bin', 'Size' => 80]]]),
+        new Result(['Contents' => [
+            ['Key' => $prefix.'standard-test/a.bin', 'Size' => 80],
+            ['Key' => $prefix.'standard-test/b.bin', 'Size' => 120],
+        ]]),
+        new Result,
+    ]);
+    $this->actingAs(ovhStorageTestUser());
+    config(['queue.default' => 'database']);
+    Queue::fake();
+    app()->instance('env', 'local');
+    try {
+        $run = $this->postJson(route('admin.ovh-storage-test.start-automatic'))->assertAccepted()->json('suite');
+        $inventory = route('admin.ovh-storage-test.inventory');
+        $this->getJson($inventory)->assertJsonPath('snapshot.files', 0);
+        $firstRequest = $handler->getLastCommand();
+        $cache = Cache::store('file');
+        $key = 'ovh-test-automatic-run:'.$run['phases']['standard']['id'];
+        $phase = $cache->get($key);
+        $phase['steps']['upload'] = ['status' => 'running'];
+        $cache->put($key, $phase);
+
+        $this->getJson($inventory)->assertJsonPath('snapshot.files', 0);
+        expect($handler->getLastCommand())->toBe($firstRequest);
+        $this->travel(3)->seconds();
+        $this->getJson($inventory)->assertJsonPath('snapshot.files', 1)->assertJsonPath('snapshot.bytes', 80);
+
+        $this->travel(7)->seconds();
+        $this->getJson($inventory)->assertJsonPath('snapshot.files', 1);
+        $this->travel(1)->second();
+        $this->getJson($inventory)->assertJsonPath('snapshot.files', 2)->assertJsonPath('snapshot.bytes', 200);
+
+        $phase['steps']['upload'] = ['status' => 'success'];
+        $phase['steps']['cleanup'] = ['status' => 'success'];
+        $cache->put($key, $phase);
+        $this->travel(3)->seconds();
+        $this->getJson($inventory)->assertJsonPath('snapshot.files', 0)->assertJsonPath('snapshot.bytes', 0);
+    } finally {
+        app()->instance('env', 'testing');
+    }
+});
+
+test('captures the completed standard objects before deletion and the next baseline afterwards', function () {
+    $prefix = OvhStorageTest::PREFIX.'/';
+    $objects = [];
+    $order = [];
+    $handler = function ($command) use ($prefix, &$objects, &$order): Result {
+        switch ($command->getName()) {
+            case 'PutObject':
+                $order[] = 'put';
+                $objects[$command['Key']] = stream_get_contents($command['Body']);
+
+                return new Result;
+            case 'GetObject':
+                return new Result(['Body' => Utils::streamFor($objects[$command['Key']])]);
+            case 'DeleteObjects':
+                $order[] = 'delete';
+                foreach ($command['Delete']['Objects'] as $object) {
+                    unset($objects[$object['Key']]);
+                }
+
+                return new Result;
+            case 'CreateMultipartUpload':
+                $order[] = 'multipart';
+                throw new AwsException('fixture rejects the large upload', $command, [
+                    'response' => new Response(403),
+                ]);
+            case 'ListObjectsV2':
+                if ($command['Prefix'] === $prefix) {
+                    $order[] = 'inventory';
+                    $this->travel(10)->seconds();
+                }
+                $listing = [];
+                foreach ($objects as $key => $body) {
+                    if (str_starts_with($key, $command['Prefix'])) {
+                        $listing[] = ['Key' => $key, 'Size' => strlen($body)];
+                    }
+                }
+
+                return new Result(['Contents' => $listing]);
+            default:
+                throw new RuntimeException('unexpected fixture operation');
+        }
+    };
+    ovhInventoryFixture(array_fill(0, 25, $handler));
+    $owner = ovhStorageTestUser();
+    $this->actingAs($owner);
+    config(['queue.default' => 'database']);
+    Queue::fake();
+    app()->instance('env', 'local');
+    try {
+        $overview = route('admin.ovh-storage-test.automatic-overview');
+        $suite = $this->postJson(route('admin.ovh-storage-test.start-automatic'))->assertAccepted()
+            ->assertJsonPath('inventory.standard_before', null)->assertJsonPath('inventory.large_before_cleanup', null)->json('suite');
+        $cache = Cache::store('file');
+        $key = 'ovh-test-automatic-run:'.$suite['phases']['standard']['id'];
+        $phase = $cache->get($key);
+        $phase['files'] = array_slice($phase['files'], 0, 2);
+        foreach ($phase['files'] as &$file) {
+            $file['bytes'] = 16;
+        }
+        unset($file);
+        $cache->put($key, $phase);
+        app(OvhAutomaticStorageTest::class)->execute($owner->id, $suite['id']);
+
+        $state = $this->getJson($overview)->assertOk()
+            ->assertJsonPath('suite.status', 'failed')
+            ->assertJsonPath('suite.preflight.status', 'success')
+            ->assertJsonPath('suite.phases.standard.steps.cleanup.status', 'success')
+            ->assertJsonPath('inventory.standard_before.snapshot.bytes', 0)
+            ->assertJsonPath('inventory.standard_before_cleanup.snapshot.bytes', 32)
+            ->assertJsonPath('inventory.standard_before_cleanup.snapshot.files', 2)
+            ->assertJsonPath('inventory.standard_before_cleanup.snapshot.folders', 7)
+            ->assertJsonPath('inventory.large_before.snapshot.files', 0)
+            ->assertJsonPath('inventory.large_before_cleanup.status', 'aborted')->json('inventory');
+        expect($order)->toBe(['inventory', 'put', 'put', 'inventory', 'delete', 'inventory', 'multipart']);
+        expect($state['large_before']['snapshot']['captured_at'])->toBeGreaterThan($state['standard_before_cleanup']['snapshot']['captured_at']);
+        $this->travel(2)->days();
+        $this->getJson($overview)->assertJsonPath('suite', null)->assertJsonPath('inventory', $state);
+    } finally {
+        app()->instance('env', 'testing');
+    }
+});
+
+test('only records a completed multipart object confirmed before cleanup and cleans up even if the listing fails', function (string $scenario) {
+    $bucketPrefix = OvhStorageTest::PREFIX.'/';
+    $object = '';
+    $present = false;
+    $operations = [];
+    $bytes = 3 * 1024 ** 3;
+    $handler = function ($command) use ($scenario, $bucketPrefix, $bytes, &$object, &$present, &$operations): Result {
+        if ($command->getName() === 'DeleteObject' && $command['Key'] === $object) {
+            $operations[] = 'delete';
+            $present = false;
+
+            return new Result;
+        }
+        if ($command->getName() !== 'ListObjectsV2') {
+            throw new RuntimeException('unexpected fixture operation');
+        }
+        if ($command['Prefix'] === $bucketPrefix) {
+            $operations[] = 'inventory';
+            $this->travel(10)->seconds();
+            if ($present && $scenario === 'unavailable') {
+                throw new RuntimeException('fixture-only-private-key-name');
+            }
+        }
+        if ($present && $scenario !== 'missing' && str_starts_with($object, $command['Prefix'])) {
+            return new Result(['Contents' => [['Key' => $object, 'Size' => $scenario === 'wrong-size' ? 100 : $bytes]]]);
+        }
+
+        return new Result;
+    };
+    ovhInventoryFixture(array_fill(0, 8, $handler));
+    $owner = ovhStorageTestUser();
+    $this->actingAs($owner);
+    config(['queue.default' => 'database']);
+    Queue::fake();
+    app()->instance('env', 'local');
+    try {
+        $suite = $this->postJson(route('admin.ovh-storage-test.start-automatic'))->assertAccepted()->json('suite');
+        $cache = Cache::store('file');
+        $key = 'ovh-test-automatic-run:'.$suite['id'];
+        $state = $cache->get($key);
+        $state['active_mode'] = 'large';
+        $state['preflight']['status'] = 'success';
+        $cache->put($key, $state);
+        $key = 'ovh-test-automatic-run:'.$suite['phases']['standard']['id'];
+        $standard = $cache->get($key);
+        $standard['done'] = true;
+        $cache->put($key, $standard);
+        $inventory = app(OvhBucketInventory::class);
+        $inventory->beginRun($suite['id']);
+        $inventory->beforePhase($suite['id'], 'large');
+
+        $phaseId = $suite['phases']['large']['id'];
+        $key = 'ovh-test-automatic-run:'.$phaseId;
+        $large = $cache->get($key);
+        $large['steps']['upload']['status'] = 'success';
+        $large['steps']['download']['status'] = 'running';
+        $large['object_touched'] = true;
+        $cache->put($key, $large);
+        $object = $bucketPrefix.'large-test/'.$owner->id.'/'.$phaseId.'/synthetic-3-gib.bin';
+        $present = true;
+        app(OvhAutomaticStorageTest::class)->interrupted($owner->id, $suite['id']);
+
+        $result = $this->getJson(route('admin.ovh-storage-test.automatic-overview'))->assertOk()
+            ->assertJsonPath('suite.phases.large.steps.cleanup.status', 'success')
+            ->assertJsonPath('inventory.large_before.snapshot.bytes', 0)
+            ->assertDontSee('fixture-only-private-key-name');
+        if ($scenario === 'visible') {
+            $result->assertJsonPath('inventory.large_before_cleanup.snapshot.bytes', $bytes)
+                ->assertJsonPath('inventory.large_before_cleanup.snapshot.files', 1)
+                ->assertJsonPath('inventory.large_before_cleanup.snapshot.folders', 3);
+        } else {
+            $result->assertJsonPath('inventory.large_before_cleanup.snapshot', null)
+                ->assertJsonPath('inventory.large_before_cleanup.status', $scenario === 'unavailable' ? 'unavailable' : 'incomplete');
+        }
+        expect($operations)->toBe(['inventory', 'inventory', 'delete'])->and($present)->toBeFalse();
+    } finally {
+        app()->instance('env', 'testing');
+    }
+})->with(['visible', 'missing', 'wrong-size', 'unavailable']);
+
+test('preserves the valid baseline from older runs without substituting the old post-cleanup reading', function () {
+    ovhInventoryFixture([]);
+    $owner = ovhStorageTestUser();
+    $this->actingAs($owner);
+    app()->instance('env', 'local');
+    try {
+        Cache::store('file')->forever('ovh-test-inventory:last-run', [
+            'run' => (string) Str::ulid(),
+            'before' => ['status' => 'current', 'snapshot' => ['folders' => 1, 'files' => 1, 'bytes' => 30, 'captured_at' => 123]],
+            'after' => ['status' => 'current', 'snapshot' => ['folders' => 0, 'files' => 0, 'bytes' => 0, 'captured_at' => 124]],
+        ]);
+        $result = $this->getJson(route('admin.ovh-storage-test.automatic-overview'))->assertOk()
+            ->assertJsonPath('inventory.standard_before.snapshot.bytes', 30);
+        foreach (['standard_before_cleanup', 'large_before', 'large_before_cleanup'] as $point) {
+            $result->assertJsonPath("inventory.{$point}.status", 'not_recorded')
+                ->assertJsonPath("inventory.{$point}.snapshot", null);
+        }
+        expect($result->json('inventory'))->toHaveCount(4);
+    } finally {
+        app()->instance('env', 'testing');
+    }
+});
+
+test('preflights earlier test remnants under the run lock before capturing the new inventory', function (string $scenario) {
+    $standard = OvhStorageTest::PREFIX.'/standard-test/';
+    $large = OvhStorageTest::PREFIX.'/large-test/';
+    $commands = [];
+    $oldObject = null;
+    $foreignObject = null;
+    $oldPrefix = null;
+    $uploadId = 'recorded-upload-id-fixture';
+    $remaining = ! str_starts_with($scenario, 'multipart');
+    $request = function ($command) use (&$commands, &$oldObject, &$oldPrefix, &$foreignObject, &$remaining, $standard, $large, $scenario): Result {
+        $action = $command->getName();
+        $prefix = $command['Prefix'];
+        $commands[] = [$action, $command->toArray()];
+        if ($action === 'AbortMultipartUpload' && $scenario === 'multipart-rejected') {
+            throw new RuntimeException('fixture-only abort error');
+        }
+        if ($action === 'AbortMultipartUpload' && $scenario === 'multipart-gone') {
+            throw new AwsException('fixture-only missing upload', $command, ['code' => 'NoSuchUpload']);
+        }
+        if (in_array($action, ['DeleteObjects', 'DeleteObject'], true) && $scenario !== 'delete-rejected') {
+            $remaining = false;
+        }
+        if ($action !== 'ListObjectsV2') {
+            return new Result;
+        }
+        if (! in_array($prefix, [$standard, $large, $oldPrefix, $oldObject, OvhStorageTest::PREFIX.'/'], true)) {
+            throw new RuntimeException('fixture stops the new test at its connection check');
+        }
+        $contents = [];
+        foreach (array_filter([$remaining ? $oldObject : null, $foreignObject]) as $key) {
+            if (str_starts_with($key, $prefix)) {
+                $contents[] = ['Key' => $key, 'Size' => $key === $foreignObject ? 7 : 100];
+            }
+        }
+
+        return new Result(['Contents' => $contents]);
+    };
+    ovhInventoryFixture(array_fill(0, 15, $request));
+    $owner = ovhStorageTestUser();
+    $this->actingAs($owner);
+    config(['queue.default' => 'database']);
+    Queue::fake();
+    app()->instance('env', 'local');
+    try {
+        $start = route('admin.ovh-storage-test.start-automatic');
+        $overview = route('admin.ovh-storage-test.automatic-overview');
+        $old = $this->postJson($start)->assertAccepted()->json('suite');
+        $cache = Cache::store('file');
+        $rootKey = 'ovh-test-automatic-run:'.$old['id'];
+        $oldSuite = $cache->get($rootKey);
+        $mode = str_starts_with($scenario, 'multipart') ? 'large' : 'standard';
+        $phaseId = $old['phases'][$mode]['id'];
+        $phaseKey = 'ovh-test-automatic-run:'.$phaseId;
+        $phase = $cache->get($phaseKey);
+        $oldPrefix = ($mode === 'large' ? $large : $standard).$owner->id.'/'.$phaseId.'/';
+        $foreignObject = $oldPrefix.'behalten.txt';
+        $oldObject = $oldPrefix.($mode === 'large' ? 'synthetic-3-gib.bin' : $phase['files'][0]['path']);
+        $oldSuite['done'] = ! in_array($scenario, ['active', 'possibly-working'], true);
+        $phase['done'] = $scenario !== 'active';
+        $phase['began_at'] = time();
+        if ($mode === 'large') {
+            $phase['object_touched'] = true;
+            if ($scenario === 'multipart-uncertain') {
+                $phase['multipart_uncertain'] = true;
+            } else {
+                $phase['multipart_id'] = $uploadId;
+            }
+        } elseif ($scenario !== 'unknown') {
+            $phase['files'][0]['touched'] = true;
+        }
+        $cache->put($rootKey, $oldSuite);
+        $cache->put($phaseKey, $phase);
+        $cache->forever('ovh-test-inventory:last-run', [
+            'run' => $old['id'],
+            'before' => ['snapshot' => ['folders' => 3, 'files' => 1, 'bytes' => 500, 'captured_at' => time()]],
+        ]);
+
+        if ($scenario === 'active') {
+            $this->postJson($start)->assertConflict();
+            expect($commands)->toBe([]);
+
+            return;
+        }
+
+        $cache->restoreLock('ovh-test-automatic-active', $old['id'])->release();
+        if ($scenario === 'multipart') {
+            $cache->forever($phaseKey, $phase);
+            $cache->forever('ovh-test-automatic-recovery', [$phaseId => true]);
+            $this->travel(2)->days();
+        }
+        $run = $this->postJson($start)->assertAccepted()->json('suite.id');
+        app(OvhAutomaticStorageTest::class)->execute($owner->id, $run);
+        $result = $this->getJson($overview)->assertOk()->assertJsonPath('suite.status', 'failed')
+            ->assertDontSee('behalten.txt')->assertDontSee($uploadId)->assertDontSee('fixture-only');
+        expect(array_column($commands, 0))->not->toContain('PutObject', 'CreateMultipartUpload', 'ListMultipartUploads', 'ListParts');
+        $writes = array_values(array_filter($commands, fn (array $entry) => $entry[0] !== 'ListObjectsV2'));
+        $scopes = array_column(array_column($commands, 1), 'Prefix');
+
+        if (in_array($scenario, ['standard', 'multipart', 'multipart-gone'], true)) {
+            $result->assertJsonPath('suite.preflight.status', 'success')
+                ->assertJsonPath('inventory.standard_before.snapshot.files', 1)->assertJsonPath('inventory.standard_before.snapshot.bytes', 7);
+            $cleanupScope = $mode === 'large' ? $oldObject : $oldPrefix;
+            expect(array_search($cleanupScope, $scopes, true))->toBeInt()->toBeLessThan(array_search(OvhStorageTest::PREFIX.'/', $scopes, true));
+        } else {
+            $result->assertJsonPath('suite.preflight.status', 'error')->assertJsonPath('inventory.standard_before.status', 'skipped')->assertJsonPath('inventory.large_before_cleanup.status', 'skipped')
+                ->assertJsonPath('suite.phases.standard.status', 'skipped')->assertJsonPath('suite.phases.large.status', 'skipped');
+            expect($scopes)->not->toContain(OvhStorageTest::PREFIX.'/');
+        }
+        if ($scenario === 'multipart-uncertain') {
+            expect($writes)->toBe([]);
+            $result->assertJsonPath('suite.preflight.message',
+                'Ein früherer Multipart-Vorgang hat keine bestätigte Upload-ID. Sein Ende kann nicht geprüft werden.');
+        } elseif ($mode === 'large') {
+            expect($writes[0][0])->toBe('AbortMultipartUpload')
+                ->and($writes[0][1]['Key'])->toBe($oldObject)->and($writes[0][1]['UploadId'])->toBe($uploadId);
+            expect(array_column($writes, 0))->toBe($scenario === 'multipart-rejected' ? ['AbortMultipartUpload'] : ['AbortMultipartUpload', 'DeleteObject']);
+        } elseif ($scenario === 'standard' || $scenario === 'delete-rejected') {
+            expect(array_column($writes, 0))->toBe($scenario === 'standard' ? ['DeleteObjects'] : ['DeleteObjects', 'DeleteObject'])
+                ->and($writes[0][1]['Delete']['Objects'])->toBe([['Key' => $oldObject]]);
+            if ($scenario === 'delete-rejected') {
+                expect($writes[1][1]['Key'])->toBe($oldObject);
+            }
+        } else {
+            expect($writes)->toBe([]);
+        }
+
+        if ($scenario === 'possibly-working') {
+            $result->assertJsonPath('suite.preflight.message', 'Ein früherer Test ist noch nicht sicher beendet. Sein Bestand bleibt erhalten.');
+            expect($commands)->toBe([]);
+        }
+    } finally {
+        app()->instance('env', 'testing');
+    }
+})->with(['standard', 'active', 'possibly-working', 'unknown', 'delete-rejected', 'multipart', 'multipart-rejected', 'multipart-gone', 'multipart-uncertain']);
 
 test('production requires the private vault and queues the run on the isolated OVH worker', function () {
     $owner = ovhStorageTestUser();
