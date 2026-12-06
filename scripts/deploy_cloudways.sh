@@ -536,6 +536,17 @@ composer install \
 
 install_frontend_artifact
 php artisan app:update --no-interaction --skip-frontend
+
+# Cloudways Pull can reset the mode on files under the application directory.
+ovh_test_vault='storage/app/private/ovh-test-credentials.enc'
+if [ -e "$ovh_test_vault" ] || [ -L "$ovh_test_vault" ]; then
+    if [ ! -f "$ovh_test_vault" ] || [ -L "$ovh_test_vault" ] || [ ! -O "$ovh_test_vault" ]; then
+        echo 'The OVH test credential vault must be a regular file owned by the application.' >&2
+        exit 1
+    fi
+    chmod 0600 -- "$ovh_test_vault"
+fi
+
 php artisan optimize
 
 previous_horizon_process_ids="$(horizon_master_process_ids)"
