@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use Illuminate\Filesystem\AwsS3V3Adapter;
+use Illuminate\Contracts\Filesystem\Cloud;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Support\Facades\Crypt;
 use RuntimeException;
@@ -18,7 +18,7 @@ class OvhProductionStorage
 
     public const ENDPOINT = 'https://s3.eu-west-par.io.cloud.ovh.net';
 
-    public function disk(FilesystemManager $manager, array $settings): AwsS3V3Adapter
+    public function disk(FilesystemManager $manager, array $settings): Cloud
     {
         $vault = storage_path('app/private/ovh-production-credentials.enc');
         if (! is_file($vault) || is_link($vault) || ! is_readable($vault)

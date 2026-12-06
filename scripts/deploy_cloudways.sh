@@ -528,6 +528,25 @@ prepare_frontend_artifact
 backend_update_started=true
 printf 'backend-started\n' > "$maintenance_marker"
 
+# Cloudways Pull can reset the mode on files under the application directory.
+ovh_production_vault='storage/app/private/ovh-production-credentials.enc'
+if [ -e "$ovh_production_vault" ] || [ -L "$ovh_production_vault" ]; then
+    if [ ! -f "$ovh_production_vault" ] || [ -L "$ovh_production_vault" ] || [ ! -O "$ovh_production_vault" ]; then
+        echo 'The OVH production credential vault must be a regular file owned by the application.' >&2
+        exit 1
+    fi
+    chmod 0600 -- "$ovh_production_vault"
+fi
+
+ovh_migration_dir='storage/app/private/.object-storage-migration'
+if [ -e "$ovh_migration_dir" ] || [ -L "$ovh_migration_dir" ]; then
+    if [ ! -d "$ovh_migration_dir" ] || [ -L "$ovh_migration_dir" ] || [ ! -O "$ovh_migration_dir" ]; then
+        echo 'The OVH migration directory must be owned by the application.' >&2
+        exit 1
+    fi
+    chmod 0700 -- "$ovh_migration_dir"
+fi
+
 composer install \
     --no-dev \
     --prefer-dist \
