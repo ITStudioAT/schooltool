@@ -7,6 +7,7 @@ use App\Listeners\TwoFactorSecuritySubscriber;
 use App\Models\McAttempt;
 use App\Models\User;
 use App\Services\EmailAliasResolver;
+use App\Services\OvhProductionStorage;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\SchoolUserLicenceAssignmentService;
 use App\Services\SchoolyearService;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -47,6 +49,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if (config('filesystems.disks.s3.driver') === OvhProductionStorage::DRIVER) {
+            Storage::extend(OvhProductionStorage::DRIVER, fn ($app, array $settings) => $app
+                ->make(OvhProductionStorage::class)
+                ->disk($app['filesystem'], $settings));
+        }
+
         View::addNamespace('spa', resource_path('views/vendor/spa'));
         Route::model('user', User::class);
         $this->app['router']->pushMiddlewareToGroup('web', StartSession::class);
