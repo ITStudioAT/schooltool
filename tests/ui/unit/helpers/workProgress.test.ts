@@ -120,7 +120,7 @@ it('retains actual collection evidence when manual collection completion is revo
 
 it('advances all manual steps without creating downstream evidence and reopens the revoked step', () => {
     const work = { id: 64, groups: [{ student_ids: [12] }], status: {} } as any
-    const nextActions = ['E-Mails versenden', 'Abgaben einsammeln', 'Bewerten', 'Ergebnisse übernehmen', 'Schüler:innen informieren', 'Abgeschlossen']
+    const nextActions = ['Bereitstellen', 'Abgaben einsammeln', 'Bewerten', 'Ergebnisse übernehmen', 'Schüler:innen informieren', 'Abgeschlossen']
     Object.values(workManualCompletionFields).forEach((field, index) => {
         work.status[field] = true
         expect(workProgressNextAction(work)).toBe(nextActions[index])

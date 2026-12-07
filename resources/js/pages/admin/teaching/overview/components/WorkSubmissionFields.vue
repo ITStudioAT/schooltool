@@ -1,7 +1,7 @@
 <template>
     <fieldset class="submission-methods" :disabled="disabled || !!lockReason">
         <legend>Wie sollen die Schüler:innen abgeben?</legend>
-        <label><input v-model="channel" type="radio" :name="group" value="portal" /> Datei unter „Meine Aufgaben“ hochladen</label>
+        <label><input v-model="channel" type="radio" :name="group" value="portal" /> Datei unter „Arbeiten“ hochladen</label>
         <p v-if="portalClosureNotice" class="text-body-2 text-error font-weight-bold mb-2" role="status">{{ portalClosureNotice }}</p>
         <label><input v-model="channel" type="radio" :name="group" value="email" /> Datei per E-Mail schicken</label>
         <v-text-field v-if="channel === 'email'" v-model.trim="email" type="email" maxlength="254"

@@ -53,7 +53,7 @@ const provision = computed(() => {
 })
 const submission = computed(() => {
     const method = props.work.status?.submission_method
-    if (method?.channel === 'portal') return props.compact ? 'Datei-Upload' : 'Datei-Upload unter „Meine Aufgaben“'
+    if (method?.channel === 'portal') return props.compact ? 'Datei-Upload' : 'Datei-Upload unter „Arbeiten“'
     if (method?.channel === 'email') return method.email ? `Datei per E-Mail an ${method.email}` : 'Datei per E-Mail · Adresse fehlt'
     return 'Noch nicht festgelegt'
 })

@@ -11,7 +11,7 @@
 
         <div v-if="error" class="mc-alert" role="alert">
             <p>{{ error }}</p>
-            <a :href="tasksReturnUrl" class="mc-button">Meine Aufgaben öffnen</a>
+            <a :href="tasksReturnUrl" class="mc-button">Arbeiten öffnen</a>
             <button class="mc-button mc-button-secondary" :disabled="retrySeconds > 0" @click="refresh(true)">{{ retrySeconds > 0 ? `Automatisch erneut verbinden in ${retrySeconds} Sekunden` : 'Erneut verbinden' }}</button>
             <a v-if="!isPublic && !attempt" href="/student" class="mc-login">Zur Schüleranmeldung</a>
         </div>

@@ -793,8 +793,6 @@ class CourseWorkController extends Controller
         abort_unless($actor, 403);
         $data = $request->validate(['purpose' => ['sometimes', 'in:exercise,email_preparation,email_dispatch,submission_collection,evaluation'],
             'include_mc' => ['nullable', 'boolean'],
-            'address_form' => ['required_if:purpose,email_preparation', 'nullable', Rule::in(['du', 'sie'])],
-            'delivery_mode' => ['required_if:purpose,email_dispatch', 'nullable', Rule::in(['live', 'test'])],
             'collection_mode' => ['required_if:purpose,submission_collection', 'nullable', Rule::in(['collect', 'repeat'])],
             'evaluation_mode' => ['required_if:purpose,evaluation', 'nullable', Rule::in(['grade', 'repeat'])],
             'date' => ['nullable', 'date_format:Y-m-d'],
@@ -805,6 +803,10 @@ class CourseWorkController extends Controller
             $work = TeachingCourseWork::query()->with('teachingCourse')->findOrFail($course_work->id);
             abort_unless($work->teachingCourse, 403);
             $this->authorizeTeachingCourseAccess($work->teachingCourse, $actor);
+
+            if (in_array($data['purpose'] ?? null, ['email_preparation', 'email_dispatch'], true)) {
+                throw ValidationException::withMessages(['purpose' => 'Aufgaben werden im Schülerportal unter „Arbeiten“ bereitgestellt.']);
+            }
 
             $exercise = ($data['purpose'] ?? null) === 'exercise';
             if ($exercise) {
@@ -829,20 +831,6 @@ class CourseWorkController extends Controller
 
             if (($data['purpose'] ?? null) === 'submission_collection') {
                 return response()->json(['data' => $export->buildSubmissionCollection($work, $actor, $data['collection_mode'] === 'repeat', $data['date'] ?? null)])
-                    ->header('Cache-Control', 'private, no-store');
-            }
-
-            if (($data['purpose'] ?? null) === 'email_preparation') {
-                $work->assertStudentReleaseOpen();
-
-                return response()->json(['data' => $export->buildEmailPreparation($work, $actor, $data['address_form'], $data['date'] ?? null)])
-                    ->header('Cache-Control', 'private, no-store');
-            }
-
-            if (($data['purpose'] ?? null) === 'email_dispatch') {
-                $work->assertStudentReleaseOpen();
-
-                return response()->json(['data' => $export->buildEmailDispatch($work, $actor, $data['delivery_mode'], $data['date'] ?? null)])
                     ->header('Cache-Control', 'private, no-store');
             }
 

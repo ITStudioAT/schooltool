@@ -1245,7 +1245,7 @@ test('ending a release finalizes only begun MC attempts and keeps tasks and subm
     $this->postJson($mcUrl.'/attempts/control', ['action' => 'reset', 'attempt_ids' => [$attempt->id], 'confirmed' => true,
         'expected' => [$attempt->id => $saved->controlRevision()]])->assertConflict();
     $this->postJson($mcUrl.'/folder/import', ['apply' => true, 'package' => [], 'hash' => str_repeat('0', 64)])->assertConflict();
-    $this->putJson('/api/admin/teaching/course_works/'.$this->work->id.'/provision-method', ['channel' => 'email', 'expected' => null])->assertConflict();
+    $this->putJson('/api/admin/teaching/course_works/'.$this->work->id.'/provision-method', ['channel' => 'portal', 'expected' => null])->assertConflict();
     $this->get(route('teaching.work-submissions.download', ['course_work' => $this->work, 'fileId' => $fileId]))->assertDownload('Abgabe.txt');
 
     Auth::forgetGuards();

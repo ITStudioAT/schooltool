@@ -67,7 +67,7 @@
                         </v-btn>
                         <v-btn class="course-tab-mobile-btn" :aria-pressed="currentTab === 'tasks'" :variant="currentTab === 'tasks' ? 'flat' : 'text'" :color="currentTab === 'tasks' ? '#4056d6' : undefined" @click="currentTab = 'tasks'">
                             <v-icon start>mdi-clipboard-text-outline</v-icon>
-                            Meine Aufgaben
+                            Arbeiten
                         </v-btn>
                         <v-btn class="course-tab-mobile-btn" :aria-pressed="currentTab === 'entries'" :variant="currentTab === 'entries' ? 'flat' : 'text'" :color="currentTab === 'entries' ? '#4056d6' : undefined" @click="currentTab = 'entries'">
                             <v-icon start>mdi-notebook-outline</v-icon>

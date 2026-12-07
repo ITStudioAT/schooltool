@@ -1579,9 +1579,9 @@ test('ordinary work saves preserve submission receipts and the independent relea
         ->assertJsonMissingPath('data.status.submission_method')->assertJsonMissingPath('data.status.provision_method');
 });
 
-test('a teacher selects a provision method independently of submission release and sending', function (): void {
+test('only portal provision can be saved, independently of existing submission and release records', function (): void {
     $work = prepareWorkDispatchImport($this);
-    $existing = ['submission_method' => ['channel' => 'portal', 'email' => null],
+    $existing = ['provision_method' => ['channel' => 'email'], 'submission_method' => ['channel' => 'portal', 'email' => null],
         'student_distribution' => ['published_at' => '2026-11-15T08:00:00+01:00', 'withdrawn_at' => '2026-11-17T15:00:00+01:00']];
     $work->update(['status' => $existing]);
     $url = "/api/admin/teaching/course_works/{$work->id}/provision-method";
@@ -1589,13 +1589,14 @@ test('a teacher selects a provision method independently of submission release a
     Queue::fake();
     Mail::fake();
     $this->putJson($url, ['channel' => 'other', 'expected' => null])->assertUnprocessable();
-    $choice = ['channel' => 'email', 'expected' => null];
-    $this->putJson($url, $choice)->assertOk()->assertJsonPath('data.status.provision_method.channel', 'email');
-    $this->putJson($url, $choice)->assertOk();
-    $this->putJson($url, ['channel' => 'portal', 'expected' => null])->assertConflict()->assertJsonPath('current', 'email');
-    $this->putJson($url, ['channel' => 'portal', 'expected' => 'email'])->assertOk()->assertJsonPath('data.status.provision_method.channel', 'portal');
-    $this->putJson($url, ['channel' => null, 'expected' => 'portal'])->assertOk()->assertJsonMissingPath('data.status.provision_method');
+    $this->putJson($url, ['channel' => 'email', 'expected' => 'email'])->assertUnprocessable();
+    $this->putJson($url, ['channel' => null, 'expected' => 'email'])->assertUnprocessable();
     expect($work->fresh()->status)->toEqual($existing);
+    $this->putJson($url, ['channel' => 'portal', 'expected' => null])->assertConflict()->assertJsonPath('current', 'email');
+    $choice = ['channel' => 'portal', 'expected' => 'email'];
+    $this->putJson($url, $choice)->assertOk()->assertJsonPath('data.status.provision_method.channel', 'portal');
+    $this->putJson($url, $choice)->assertOk();
+    expect($work->fresh()->status)->toEqual([...$existing, 'provision_method' => ['channel' => 'portal']]);
     $other = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id])->assignRole('teacher');
     $this->actingAs($other, 'sanctum')->putJson($url, $choice)->assertForbidden();
     Queue::assertNothingPushed();
@@ -1625,7 +1626,7 @@ test('preparation saves both independent channels without touching release or su
     Queue::assertNothingPushed();
     Mail::assertNothingOutgoing();
     Http::assertNothingSent();
-})->with([['portal', 'portal'], ['portal', 'email'], ['email', 'portal'], ['email', 'email']]);
+})->with([['portal', 'portal'], ['portal', 'email']]);
 
 test('invalid or conflicting preparation leaves both methods and existing submissions intact', function (): void {
     $work = prepareWorkDispatchImport($this);
@@ -1635,7 +1636,9 @@ test('invalid or conflicting preparation leaves both methods and existing submis
         'portal_submissions' => [['id' => 'already-submitted', 'name' => 'Datei.pdf']]];
     $work->update(['status' => $existing]);
     $url = "/api/admin/teaching/course_works/{$work->id}/provision-method";
-    $choice = ['channel' => 'email', 'expected' => 'portal', 'submission' => $email, 'expected_submission' => $portal];
+    $choice = ['channel' => 'portal', 'expected' => 'portal', 'submission' => $email, 'expected_submission' => $portal];
+    $this->putJson($url, array_replace($choice, ['channel' => 'email', 'expected' => null]))->assertUnprocessable()
+        ->assertJsonValidationErrors('channel');
     $this->putJson($url, array_replace($choice, ['submission' => ['channel' => 'email']]))
         ->assertUnprocessable()->assertJsonValidationErrors('submission.email');
     $this->putJson($url, array_replace($choice, ['submission' => ['channel' => 'email', 'email' => 'ungueltig']]))
@@ -1643,8 +1646,6 @@ test('invalid or conflicting preparation leaves both methods and existing submis
     $this->putJson($url, array_diff_key($choice, ['expected_submission' => true]))
         ->assertUnprocessable()->assertJsonValidationErrors('expected_submission');
     $this->putJson($url, array_replace($choice, ['expected_submission' => null]))->assertConflict()
-        ->assertJsonPath('current', 'portal')->assertJsonPath('current_submission', $portal);
-    $this->putJson($url, array_replace($choice, ['expected' => null]))->assertConflict()
         ->assertJsonPath('current', 'portal')->assertJsonPath('current_submission', $portal);
     $other = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id])->assignRole('teacher');
     $this->actingAs($other, 'sanctum')->putJson($url, $choice)->assertForbidden();

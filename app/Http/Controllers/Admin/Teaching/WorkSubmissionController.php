@@ -27,7 +27,7 @@ class WorkSubmissionController extends Controller
         $this->authorizeTeachingCourseAccess($course_work->teachingCourse, $actor);
         $combined = $request->hasAny(['submission', 'expected_submission']);
         $choice = $request->validate([
-            'channel' => [$combined ? 'required' : 'present', 'nullable', 'in:portal,email'],
+            'channel' => ['required', 'in:portal'],
             'expected' => ['present', 'nullable', 'in:portal,email'],
             'submission' => [$combined ? 'required' : 'sometimes', 'array:channel,email', 'required_array_keys:channel'],
             'submission.channel' => ['required_with:submission', 'in:portal,email'],
@@ -70,11 +70,7 @@ class WorkSubmissionController extends Controller
                 $work->networkTest?->assertWorkTestStarted();
                 $this->assertSubmissionChangeAllowed($work, $currentSubmission);
             }
-            if ($choice['channel'] === null) {
-                unset($status['provision_method']);
-            } else {
-                $status['provision_method'] = ['channel' => $choice['channel']];
-            }
+            $status['provision_method'] = ['channel' => 'portal'];
             if ($submissionChanged) {
                 $status['submission_method'] = $submission;
             }

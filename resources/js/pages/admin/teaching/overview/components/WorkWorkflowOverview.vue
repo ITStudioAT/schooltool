@@ -74,10 +74,15 @@
                             </v-btn>
                         </div>
                     </div>
-                    <WorkNetworkTest v-if="phase.key === 'provision'" :key="work.network_test.id" class="work-phase__body"
-                        :test="work.network_test" :now="now" :active="active" :disabled="mutationDisabled || phase.locked"
-                        :preparation-locked="phase.locked"
-                        @updated="emit('test-updated', $event)" />
+                    <div v-if="phase.key === 'provision'" class="work-phase__body">
+                        <WorkNetworkTest :key="work.network_test.id" :test="work.network_test" :now="now"
+                            :active="active" :disabled="mutationDisabled || phase.locked" :preparation-locked="phase.locked"
+                            @updated="emit('test-updated', $event)" />
+                        <v-btn v-if="noticeReleased || hasPortalNotices" variant="text" min-height="44" prepend-icon="mdi-email-outline"
+                            aria-haspopup="dialog" :disabled="!active || mutationDisabled" @click="assignmentMail?.open()">{{ noticeActionLabel }}</v-btn>
+                        <v-btn v-if="hasPastTaskMail" variant="text" min-height="44" prepend-icon="mdi-history"
+                            aria-haspopup="dialog" :disabled="!active" @click="assignmentMail?.open(true)">Frühere Aufgabenmails ansehen</v-btn>
+                    </div>
                     <div v-else-if="(phase.key === 'assessment' && !phase.locked) || (phase.key === 'preparation' && work.network_test.dropbox_folder)"
                         class="work-phase__body">
                         <NetworkTestDropboxStatus v-if="phase.key === 'preparation'" :test="work.network_test"
@@ -143,7 +148,7 @@
             :disabled="provisionDisabled" :workflow-assessment-locked="Boolean(phaseLockReason('assessment'))"
             @import="forwardImport" @saved="emit('saved', $event)" @portal-target="openPortalTarget">
             <template v-if="$slots['secondary-actions']" #notification-actions><slot name="secondary-actions" /></template>
-            <template #workflow="{ stages, openStage, release, releasePrepared, releasePaused, releaseAvailable, openRelease, dispatch, legacyMail, openLegacyMail }">
+            <template #workflow="{ stages, openStage, release, releasePrepared, releasePaused, releaseAvailable, openRelease, dispatch }">
                 <div v-if="openingStatusPending" class="work-workflow__phases work-workflow__loading text-body-2" role="status">
                     Arbeitsstatus wird geladen …
                 </div>
@@ -222,7 +227,7 @@
                                 </div>
                             </div>
                         </div>
-                        <div v-if="phase.key !== 'provision' || phase.provisionDetails.length || hasTaskLogs || (!phase.locked && !releaseEnded)"
+                        <div v-if="phase.key !== 'provision' || phase.provisionDetails.length || hasTaskLogs || hasPastTaskMail || hasPortalNotices || (!phase.locked && !releaseEnded)"
                             class="work-phase__body"
                             :class="{ 'work-phase__body--preparation': phase.key === 'preparation',
                                 'work-phase__body--closed-portal': phase.key === 'submission' && workflowProgress.portalSubmissionClosed }">
@@ -260,12 +265,14 @@
                                             </v-btn>
                                             <WorkProvisionMethod :work="work" :date="date" :disabled="mutationDisabled" :portal-available="releaseAvailable"
                                                 :hide-activator="showPortalAction(release, releasePrepared, releasePaused)"
-                                                @saved="emit('saved', $event)" @portal="openProvisionDialog(openRelease)"
-                                                @mail="openProvisionDialog(openAssignmentMail)" />
-                                            <v-btn v-if="(release || work.can_end_email_release) && provisionChannel === 'email' && submissionChannel" variant="text"
-                                                prepend-icon="mdi-email-outline" :disabled="mutationDisabled"
-                                                @click="openProvisionDialog(openAssignmentMail)">Aufgabenmail verwalten</v-btn>
+                                                @saved="emit('saved', $event)" @portal="openProvisionDialog(openRelease)" />
                                         </div>
+                                    </div>
+                                    <div v-if="(noticeReleased && !phase.locked) || hasPortalNotices || hasPastTaskMail" class="work-phase__actions">
+                                        <v-btn v-if="(noticeReleased && !phase.locked) || hasPortalNotices" variant="text" min-height="44" prepend-icon="mdi-email-outline"
+                                            aria-haspopup="dialog" :disabled="!active || mutationDisabled" @click="assignmentMail?.open()">{{ noticeActionLabel }}</v-btn>
+                                        <v-btn v-if="hasPastTaskMail" variant="text" min-height="44" prepend-icon="mdi-history"
+                                            aria-haspopup="dialog" :disabled="!active" @click="assignmentMail?.open(true)">Frühere Aufgabenmails ansehen</v-btn>
                                     </div>
                                     <details v-if="hasTaskLogs" class="work-phase__details">
                                         <summary>Bereitstellungsbelege der Arbeit</summary>
@@ -351,15 +358,10 @@
                         </div>
                     </article>
                 </div>
-                <WorkAssignmentMail v-if="!releaseEnded && !phaseLockReason('provision')" ref="assignmentMail" :work="work" :date="date" :disabled="mutationDisabled" hide-activator
-                    @saved="emit('saved', $event)">
-                    <template v-if="legacyMail" #secondary-actions="{ close }">
-                        <v-btn variant="text" min-height="44" prepend-icon="mdi-email-outline" :disabled="mutationDisabled"
-                            @click="close(); openProvisionDialog(openLegacyMail)">Früheren Versand ansehen</v-btn>
-                    </template>
-                </WorkAssignmentMail>
             </template>
         </WorkDeliveryStatus>
+        <WorkAssignmentMail ref="assignmentMail" :work="work" :date="date" :disabled="mutationDisabled || provisionDisabled"
+            :released="noticeReleased" @saved="emit('saved', $event)" />
         <footer class="work-workflow__footer">
             <div v-if="$slots['secondary-actions']" class="workflow-command"><slot name="secondary-actions" /></div>
         </footer>
@@ -381,7 +383,7 @@ import { personalWorkAssessment } from '@/helpers/workSubmission'
 import NetworkTestSubmissions from '@/pages/admin/teachingTools/NetworkTestSubmissions.vue'
 import NetworkTestTextPrompt from '@/pages/admin/teachingTools/NetworkTestTextPrompt.vue'
 import NetworkTestDropboxStatus from '@/pages/admin/teachingTools/NetworkTestDropboxStatus.vue'
-import { networkPreparationBlocked as preparationBlocked, networkReviewLocked as reviewLocked } from '@/pages/admin/teachingTools/networkTestDisplay'
+import { networkPreparationBlocked as preparationBlocked, networkReviewLocked as reviewLocked, networkTestStatusAt } from '@/pages/admin/teachingTools/networkTestDisplay'
 import NetworkTestOverview from '@/pages/admin/teachingTools/NetworkTestOverview.vue'
 import NetworkTestTimingSettings from '@/pages/admin/teachingTools/NetworkTestTimingSettings.vue'
 import NetworkTestReopening from '@/pages/admin/teachingTools/NetworkTestReopening.vue'
@@ -517,10 +519,6 @@ function assessmentCompleted(run) {
     }
 }
 
-function openAssignmentMail() {
-    assignmentMail.value?.open()
-}
-
 async function openProvisionDialog(open) {
     const workId = props.work.id
     const date = props.date
@@ -558,6 +556,12 @@ const hasTaskLogs = computed(() => (props.work.status?.dispatch_logs ?? []).some
     && ['dispatch_import', 'provision_import'].includes(log.origin) && ['tasks', 'provision'].includes(log.purpose)))
 const releaseEnded = computed(() => Boolean(props.work.status?.student_distribution?.ended_at))
 const provisionChannel = computed(() => props.work.status?.provision_method?.channel)
+const noticeReleased = computed(() => props.work.network_test
+    ? networkTestStatusAt(props.work.network_test, props.now) === 'running' && !networkPreparationBlocked.value
+    : !releaseEnded.value && Boolean(workStudentDistribution(props.work)))
+const hasPortalNotices = computed(() => Object.keys(props.work.status?.assignment_mail?.notifications || {}).length > 0)
+const hasPastTaskMail = computed(() => Object.keys(props.work.status?.assignment_mail?.batches || {}).length > 0)
+const noticeActionLabel = computed(() => noticeReleased.value ? 'Schüler:innen per E-Mail informieren' : 'Portal-Benachrichtigungen ansehen')
 const submissionChannel = computed(() => props.work.status?.submission_method?.channel)
 const workflowProgress = computed(() => workWorkflowProgress(props.work, props.date, props.now,
     props.assessment?.emailDispatch || checked.value?.data?.exercise?.email_dispatch || {}, props.course?.students_info || [],
@@ -721,7 +725,7 @@ function showPortalAction(release, releasePrepared, releasePaused) {
     const submissionChosen = method?.channel === 'portal'
         || (method?.channel === 'email' && typeof method.email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(method.email))
     return Boolean(release || props.work.can_end_email_release
-        || ((releasePrepared || releasePaused) && provisionChannel.value === 'portal' && submissionChosen))
+        || ((releasePrepared || releasePaused) && provisionChannel.value !== 'email' && submissionChosen))
 }
 
 const nextAction = computed(() => {
@@ -850,7 +854,7 @@ function provisionOverview(dispatch) {
             provisionDetails.push(entry)
         }
     }
-    const status = [...recordedMethods].join(' · ') || methodLabels[provisionChannel.value] || 'Bereitstellungsweg offen'
+    const status = [...recordedMethods].join(' · ') || 'Im Schülerportal unter „Arbeiten“'
     return { status, provisionDetails }
 }
 

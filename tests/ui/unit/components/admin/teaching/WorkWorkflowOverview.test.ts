@@ -22,8 +22,8 @@ function render(currentWork = work, active = true, onSaved = (_work: typeof work
             WorkStudentDistribution: { props: ['work', 'available'], setup: props => ({ openRelease: () => openRelease(props.work?.status?.provision_method) }),
                 template: '<slot name="activator" :active="false" :available="available || !!work.status.student_distribution" :open="openRelease" />' },
             WorkQueueProgress: { template: '<span />', methods: { restart: vi.fn() } },
-            WorkAssignmentMail: { name: 'WorkAssignmentMail', props: { work: Object, hideActivator: Boolean }, setup(props, { expose }) {
-                expose({ open: () => openMail(props.work?.status?.provision_method) })
+            WorkAssignmentMail: { name: 'WorkAssignmentMail', props: { work: Object, released: Boolean }, setup(props, { expose }) {
+                expose({ open: (historical = false) => openMail(historical, props.released) })
             }, template: '<span />' },
             'v-radio-group': true, 'v-radio': true, 'v-textarea': true,
         },
@@ -434,7 +434,7 @@ it('keeps an older paused release reachable and identifies a local mail receipt'
         expect(wrapper.text()).not.toContain('vom Versanddienst angenommen')
         const releaseRow = wrapper.get('[aria-label="Bereitstellung"]')
         expect(releaseRow.findComponent({ name: 'WorkProvisionMethod' }).props('hideActivator')).toBe(true)
-        expect(wrapper.getComponent({ name: 'WorkAssignmentMail' }).props('hideActivator')).toBe(true)
+        expect(wrapper.getComponent({ name: 'WorkAssignmentMail' }).props('released')).toBe(false)
         const editRelease = wrapper.get('[data-primary="true"] button')
         expect(editRelease.text()).toBe('Freigabe bearbeiten')
         expect(editRelease.attributes('prepend-icon')).toBe('mdi-pencil-outline')
@@ -904,32 +904,31 @@ it('keeps provision current until a partially processed batch has a confirmed re
     } finally { wrapper.unmount() }
 })
 
-it('opens the mail editor only after a successful provision choice without changing the submission channel', async () => {
-    const original = { ...work, status: { submission_method: { channel: 'portal' } } }
-    const saved = { ...original, status: { ...original.status, provision_method: { channel: 'email' } } }
+it('keeps the portal notice unavailable while saving the submission setting before release', async () => {
+    const submission = { channel: 'portal', email: null }
+    const original = { ...work, status: { submission_method: submission } }
+    const saved = { ...original, status: { ...original.status, provision_method: { channel: 'portal' } } }
     const put = vi.fn().mockRejectedValueOnce({ response: { data: { message: 'Die Auswahl ist nicht mehr aktuell.' } } })
         .mockResolvedValueOnce({ data: { data: saved } })
     const get = vi.fn().mockResolvedValue({ data: connection })
     const post = vi.fn()
     vi.stubGlobal('axios', { get, put, post })
     workDropboxStates.set('7:2:65', connection)
-    const { wrapper, action, phase, openMail } = render(original, true, updated => { void wrapper.setProps({ work: updated }) })
+    const { wrapper, action, openMail } = render(original, true, updated => { void wrapper.setProps({ work: updated }) })
     try {
         await wrapper.setProps({ assessment: { status: 'found' } })
         await flushPromises()
         expect(wrapper.getComponent({ name: 'WorkProvisionMethod' }).props('portalAvailable')).toBe(false)
-        expect(wrapper.findAll('button').filter(button => button.text() === 'Bereitstellungsweg vorbereiten')).toHaveLength(1)
+        expect(action('Schüler:innen per E-Mail informieren')).toBeUndefined()
         await action('Bereitstellungsweg vorbereiten')!.trigger('click')
-        await wrapper.get('.provision-choices input[value="email"]').setValue()
-        await action('Weiter')!.trigger('click')
+        await action('Auswahl speichern')!.trigger('click')
         await flushPromises()
         expect(wrapper.text()).toContain('Die Auswahl ist nicht mehr aktuell.')
-        expect(openMail).not.toHaveBeenCalled()
-        await action('Weiter')!.trigger('click')
+        await action('Auswahl speichern')!.trigger('click')
         await flushPromises()
-        expect(openMail).toHaveBeenCalledExactlyOnceWith({ channel: 'email' })
-        expect(wrapper.props('work').status.submission_method).toEqual({ channel: 'portal' })
-        expect(phase('Bereitstellen').get('h4 .work-phase__status').text()).toBe('Per E-Mail')
+        expect(openMail).not.toHaveBeenCalled()
+        expect(wrapper.props('work').status.submission_method).toEqual(submission)
+        expect(action('Schüler:innen per E-Mail informieren')).toBeUndefined()
         expect(post).not.toHaveBeenCalled()
     } finally { wrapper.unmount() }
 })
@@ -945,12 +944,11 @@ it('allows planning a portal provision once the folder is found, even if the rel
         await wrapper.setProps({ assessment: { status: 'found' } })
         await flushPromises()
         await action('Bereitstellungsweg vorbereiten')!.trigger('click')
-        await wrapper.get('.provision-choices input[value="portal"]').setValue()
         await wrapper.get('.submission-methods input[value="portal"]').setValue()
         await action('Auswahl speichern')!.trigger('click')
         await flushPromises()
         expect(put).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/provision-method'), { channel: 'portal', expected: null, submission, expected_submission: null })
-        expect(phase('Bereitstellen').get('h4 .work-phase__status').text()).toBe('Im Schülerbereich')
+        expect(phase('Bereitstellen').get('h4 .work-phase__status').text()).toBe('Im Schülerportal unter „Arbeiten“')
         expect(openRelease).not.toHaveBeenCalled()
         expect(openMail).not.toHaveBeenCalled()
     } finally { wrapper.unmount() }
@@ -967,7 +965,6 @@ it('routes an existing preparation with a missing submission method through the 
     try {
         expect(action('Jetzt freigeben')).toBeUndefined()
         await action('Bereitstellungsweg vorbereiten')!.trigger('click')
-        expect((wrapper.get('.provision-choices input[value="portal"]').element as HTMLInputElement).checked).toBe(true)
         await wrapper.get('.submission-methods input[value="portal"]').setValue()
         await action('Weiter')!.trigger('click')
         await flushPromises()
@@ -1066,7 +1063,7 @@ it('shows an active background job and leaves status and read-only module access
 })
 
 
-it('keeps the chosen mail preparation reachable beside an existing portal release', async () => {
+it('offers a portal notice after release even with a historical mail provision choice', async () => {
     const status = { provision_method: { channel: 'email' }, submission_method: { channel: 'portal' },
         student_distribution: { published_at: `${date}T08:00:00Z`, student_ids: [12] } }
     vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: false } }) })
@@ -1074,12 +1071,13 @@ it('keeps the chosen mail preparation reachable beside an existing portal releas
     try {
         await flushPromises()
         expect(action('Freigabe verwalten')).toBeDefined()
-        await action('Aufgabenmail verwalten')!.trigger('click')
+        await action('Schüler:innen per E-Mail informieren')!.trigger('click')
         await flushPromises()
-        expect(openMail).toHaveBeenCalledExactlyOnceWith({ channel: 'email' })
+        expect(openMail).toHaveBeenCalledExactlyOnceWith(false, true)
         expect(openRelease).not.toHaveBeenCalled()
-        await wrapper.setProps({ work: { ...work, status: { ...status, provision_method: { channel: 'portal' } } } })
-        expect(action('Aufgabenmail verwalten')).toBeUndefined()
+        await wrapper.setProps({ work: { ...work, status: { ...status,
+            student_distribution: { ...status.student_distribution, withdrawn_at: `${date}T10:00:00Z` } } } })
+        expect(action('Schüler:innen per E-Mail informieren')).toBeUndefined()
     } finally { wrapper.unmount() }
 })
 

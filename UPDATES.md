@@ -1,5 +1,15 @@
 # UPDATES
 
+## 3.55.2
+
+### Unterricht
+
+- Neue Arbeiten werden im Schülerportal unter „Arbeiten“ bereitgestellt. Lehrpersonen können nach der Freigabe per E-Mail mit dem Link „Arbeiten öffnen“ darauf hinweisen.
+
+### System
+
+- Aktualisierte PHP-Bibliotheken beheben die gemeldeten Sicherheitshinweise für CBOR und PKI.
+
 ## 3.55.1
 
 ### Speicher

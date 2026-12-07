@@ -26,10 +26,10 @@
                 </v-alert>
                 <v-alert v-else-if="confirmWithdrawal" type="warning" variant="tonal">
                     <strong class="d-block">Aufgabenfreigabe pausieren?</strong>
-                    Die Aufgabe wird unter „Meine Aufgaben“ als pausiert angezeigt. Laufende und startbare verknüpfte MC-Tests werden mitpausiert.
+                    Die Aufgabe wird unter „Arbeiten“ als pausiert angezeigt. Laufende und startbare verknüpfte MC-Tests werden mitpausiert.
                     Bei erneuter Aufgabenfreigabe bleiben die Tests pausiert.
                 </v-alert>
-                <v-alert v-else-if="confirmDelete" type="warning" variant="tonal">{{ removalLabel }}? Die Ankündigung verschwindet aus „Meine Aufgaben“.<template v-if="hasLinkedTests"> Neue Starts über persönliche MC-Links sind bis zur nächsten Freigabe gesperrt.</template></v-alert>
+                <v-alert v-else-if="confirmDelete" type="warning" variant="tonal">{{ removalLabel }}? Die Ankündigung verschwindet aus „Arbeiten“.<template v-if="hasLinkedTests"> Neue Starts über persönliche MC-Links sind bis zur nächsten Freigabe gesperrt.</template></v-alert>
                 <template v-else-if="ready && managing">
                     <section class="release-overview" aria-label="Freigabe und Aufgabenmaterial">
                         <div class="release-overview__status">
@@ -47,7 +47,7 @@
                             </div>
                             <div>
                                 <h3>{{ dialogEnded ? 'Bisheriger Abgabeweg' : 'Abgabeweg' }}</h3>
-                                <p v-if="submissionMethod?.channel === 'portal'">Datei-Upload unter „Meine Aufgaben“</p>
+                                <p v-if="submissionMethod?.channel === 'portal'">Datei-Upload unter „Arbeiten“</p>
                                 <p v-else-if="submissionMethod?.channel === 'email' && submissionMethod.email">{{ submissionMethod.email }}</p>
                                 <p v-else>Abgabeweg offen</p>
                             </div>
@@ -118,8 +118,8 @@
                     </div>
                 </template>
                 <template v-else-if="ready">
-                <p v-if="!dialogPaused && !dialogPublished" class="text-body-2 mb-3">Nach dem pausierten Speichern sehen die zugeordneten Schüler:innen den Titel unter „Meine Aufgaben“. Mit „Jetzt freigeben“ erhalten sie Zugriff auf die Aufgabe.</p>
-                <v-alert v-if="dialogPrepared" type="warning" variant="tonal" class="mb-3">Unter „Meine Aufgaben“ angekündigt. Aufgabentext, PDFs und neue MC-Starts sind gesperrt, bis du die Aufgabe freigibst.</v-alert>
+                <p v-if="!dialogPaused && !dialogPublished" class="text-body-2 mb-3">Nach dem pausierten Speichern sehen die zugeordneten Schüler:innen den Titel unter „Arbeiten“. Mit „Jetzt freigeben“ erhalten sie Zugriff auf die Aufgabe.</p>
+                <v-alert v-if="dialogPrepared" type="warning" variant="tonal" class="mb-3">Unter „Arbeiten“ angekündigt. Aufgabentext, PDFs und neue MC-Starts sind gesperrt, bis du die Aufgabe freigibst.</v-alert>
                 <v-alert v-else-if="dialogWithdrawn" type="info" variant="tonal" class="mb-3">Die Aufgabenfreigabe ist pausiert. Gespeicherte MC-Zeiten und vorhandene Versuche bleiben erhalten.</v-alert>
                 <div v-if="assignmentFile" class="d-flex flex-wrap align-center ga-2 mb-2">
                     <span class="text-caption">Aufgabenstellung aus „{{ assignmentSection }}“</span>

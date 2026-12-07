@@ -18,10 +18,11 @@ class WorkAssignmentMailController extends Controller
     public function show(Request $request, TeachingCourseWork $course_work): JsonResponse
     {
         $actor = $this->actor($course_work);
-        $data = $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
-        $slot = $this->mail->slot($course_work, $data['date'] ?? null);
+        $data = $request->validate(['date' => ['nullable', 'date_format:Y-m-d'], 'historical' => ['sometimes', 'boolean']]);
+        $historical = $data['historical'] ?? false;
+        $slot = $this->mail->slot($course_work, $data['date'] ?? null, $historical);
 
-        return $this->result($course_work, $slot, $actor);
+        return $this->result($course_work, $slot, $actor, $historical);
     }
 
     public function prepare(Request $request, TeachingCourseWork $course_work): JsonResponse
@@ -39,7 +40,7 @@ class WorkAssignmentMailController extends Controller
     {
         $this->actor($course_work);
         $data = $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
-        $file = $this->mail->attachment($course_work, $this->mail->slot($course_work, $data['date'] ?? null), $batch, $index);
+        $file = $this->mail->attachment($course_work, $this->mail->slot($course_work, $data['date'] ?? null, historical: true), $batch, $index);
 
         return response()->streamDownload(static function () use ($file): void {
             echo $file['bytes'];
@@ -51,23 +52,23 @@ class WorkAssignmentMailController extends Controller
         $actor = $this->actor($course_work);
         $data = $request->validate(['date' => ['nullable', 'date_format:Y-m-d'], 'batch_id' => ['required', 'uuid'],
             'action' => ['required', 'in:send,withdraw,restore,discard,reconcile'], 'confirmed' => ['required', 'accepted'],
-            'include_previously_sent' => ['sometimes', 'boolean'], 'release_mc_test_ids' => ['sometimes', 'array', 'list'],
-            'release_mc_test_ids.*' => ['required', 'integer', 'min:1', 'distinct']]);
-        $slot = $this->mail->slot($course_work, $data['date'] ?? null);
+            'historical' => ['sometimes', 'boolean']]);
+        $historical = $data['historical'] ?? false;
+        $slot = $this->mail->slot($course_work, $data['date'] ?? null, $historical);
+        abort_if($historical && $data['action'] !== 'reconcile', 409, 'Frühere Aufgabenmails können nur noch eingesehen und abgeglichen werden.');
         match ($data['action']) {
-            'send' => $this->mail->queue($course_work, $actor, $slot, $data['batch_id'], $data['include_previously_sent'] ?? false,
-                array_map('intval', $data['release_mc_test_ids'] ?? [])),
-            'reconcile' => $this->mail->reconcile($course_work, $slot, $data['batch_id']),
+            'send' => $this->mail->queue($course_work, $actor, $slot, $data['batch_id']),
+            'reconcile' => $this->mail->reconcile($course_work, $slot, $data['batch_id'], $historical),
             default => $this->mail->undo($course_work, $slot, $data['batch_id'], $data['action']),
         };
 
-        return $this->result($course_work->fresh(), $slot, $actor);
+        return $this->result($course_work->fresh(), $slot, $actor, $historical);
     }
 
-    private function result(TeachingCourseWork $work, string $slot, User $actor): JsonResponse
+    private function result(TeachingCourseWork $work, string $slot, User $actor, bool $historical = false): JsonResponse
     {
         return response()->json(['data' => app(TeachingCourseWorkEntrySyncService::class)->serializeWork($work),
-            'preview' => $this->mail->preview($work, $slot, $actor), 'local' => app()->environment('local', 'testing')])
+            'preview' => $this->mail->preview($work, $slot, $actor, $historical), 'local' => app()->environment('local', 'testing')])
             ->header('Cache-Control', 'private, no-store');
     }
 

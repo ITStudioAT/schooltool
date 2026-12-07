@@ -1,7 +1,7 @@
 <template>
-    <section aria-label="Meine Aufgaben">
+    <section aria-label="Arbeiten">
         <div class="task-list-heading">
-            <h2>Meine Aufgaben</h2>
+            <h2>Arbeiten</h2>
             <div class="task-heading-actions">
                 <span v-if="!loading && !error && tasks.length" class="task-count">{{ tasks.length }} {{ tasks.length === 1 ? 'Aufgabe' : 'Aufgaben' }}</span>
                 <v-btn variant="tonal" :disabled="loading || manualReloading || !active"

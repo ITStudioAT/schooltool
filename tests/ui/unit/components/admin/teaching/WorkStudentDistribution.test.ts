@@ -528,7 +528,7 @@ it('shows portal and confirmed mail under Bereitstellung and the student upload 
         expect(headings[0].element.parentElement?.textContent).toContain('Im Schülerbereich bereitgestellt')
         expect(headings[0].element.parentElement?.textContent).toContain('Per E-Mail versandt')
         expect(headings[0].element.parentElement?.textContent).toContain('Postmark hat 1 Nachricht angenommen. Zustellung nicht bestätigt.')
-        expect(headings[1].element.parentElement?.textContent).toContain('Datei-Upload unter „Meine Aufgaben“')
+        expect(headings[1].element.parentElement?.textContent).toContain('Datei-Upload unter „Arbeiten“')
     } finally { wrapper.unmount() }
 })
 

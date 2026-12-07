@@ -53,7 +53,7 @@ describe('New work overview and assessment mode', () => {
         } finally { wrapper.unmount() }
     })
 
-    it('shows email preparation after creation and refreshes the card to dispatch ready', async () => {
+    it('keeps new work pointed at the portal when a historical mail preparation is detected', async () => {
         const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Neue Arbeit', groups: [], status: {} }
         const status = { connected: true, module_link: { folder: { id: 'id:module' } },
             exercise: { status: 'found', folder: { id: 'id:exercise', name: 'LF' }, email_preparation: { status: 'missing' } } }
@@ -62,11 +62,12 @@ describe('New work overview and assessment mode', () => {
         const wrapper = mountOverview(work)
         try {
             await flushPromises()
-            expect(wrapper.get('.work-row').text()).toContain('E-Mails vorbereiten')
+            expect(wrapper.get('.work-row').text()).toContain('Im Schülerportal bereitstellen')
             get.mockResolvedValue({ data: { ...status, exercise: { ...status.exercise, email_preparation: { status: 'ready' } } } })
             await loadWorkExercise('7:2:65', work, '', true)
             await flushPromises()
-            expect(wrapper.get('.work-row').text()).toContain('Versandbereit')
+            expect(wrapper.get('.work-row').text()).toContain('Im Schülerportal bereitstellen')
+            expect(wrapper.get('.work-row').text()).not.toContain('Versandbereit')
             expect(wrapper.get('.work-row').text()).not.toContain('E-Mails vorbereiten')
         } finally { wrapper.unmount() }
     })

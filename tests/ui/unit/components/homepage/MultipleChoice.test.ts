@@ -862,7 +862,7 @@ it('offers return to the course tasks when a completed tab discovers the withdra
     await vi.advanceTimersByTimeAsync(5000)
     const error = wrapper.get('[role="alert"]')
     expect(error.text()).toContain('Dieser Zugang ist ungültig oder nicht mehr verfügbar')
-    expect(error.get('a').text()).toBe('Meine Aufgaben öffnen')
+    expect(error.get('a').text()).toBe('Arbeiten öffnen')
     expect(error.get('a').attributes('href')).toBe('/student/overview?panel=tasks&course=18')
     expect(wrapper.text()).not.toContain('Dein Test ist abgegeben')
     expect(axios.get).toHaveBeenCalledTimes(2)

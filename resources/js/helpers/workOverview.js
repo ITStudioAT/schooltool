@@ -65,9 +65,7 @@ export function workPreparationLabel(checked) {
         if (checked.data?.exercise?.preparation?.status === 'ready') return 'Bereitstellungsweg'
         if (checked.data?.exercise?.email_dispatch?.status === 'sent') return 'Abgaben einsammeln'
         if (checked.data?.exercise?.assignment_status === 'missing') return 'Aufgabenstellung fehlt'
-        const preparation = checked.data?.exercise?.email_preparation
-        return preparation?.status === 'ready' ? 'Versandbereit'
-            : preparation?.status === 'unknown' ? 'Vorbereitung prüfen' : 'E-Mails vorbereiten'
+        return 'Im Schülerportal bereitstellen'
     }
     return checked.status === 'missing' ? 'LF erstellen' : 'LF nicht bestätigt'
 }

@@ -57,7 +57,7 @@ describe('student subject navigation', () => {
     it.each([{}, { course: '99' }])('falls back to a choice of enrolled courses for an unknown course %j', async query => {
         const { wrapper, push, replace } = await mountCourses(undefined, { panel: 'tasks', ...query })
         expect(replace).not.toHaveBeenCalled()
-        expect(wrapper.get('h2').text()).toContain('Meine Aufgaben')
+        expect(wrapper.get('h2').text()).toContain('Arbeiten')
         await wrapper.get('button[aria-label="Aufgaben für Mathematik öffnen"]').trigger('click')
         expect(push).toHaveBeenCalledWith({ path: '/student/course/22', query: { panel: 'tasks' } })
     })

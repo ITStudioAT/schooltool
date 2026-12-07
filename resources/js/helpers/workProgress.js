@@ -223,7 +223,7 @@ export function workProgressNextAction(work, now = Date.now()) {
     const stages = workProgressStages(work, now)
     if (!workStudentDistribution(work) && work?.status?.email_preparation_completed === true && !workTaskDispatchCompleted(work)
         && !workDispatchNotifications(work, 'tasks').length
-        && !stages.some(stage => stage.complete || stage.count > 0)) return 'E-Mails versenden'
+        && !stages.some(stage => stage.complete || stage.count > 0)) return 'Bereitstellen'
     return stages.find(stage => !stage.complete)?.title || 'Abgeschlossen'
 }
 
@@ -369,7 +369,7 @@ export function workWorkflowProgress(work, date = '', now = Date.now(), dispatch
         next = collectionAvailable && !reopenedCount ? { phase: 'submission', label: collection.title, action: 'collect' }
             : { phase: 'submission', label: 'Abgeben', action: !channel ? 'submission' : null }
     } else if (status.email_preparation_completed === true) {
-        next = { phase: 'provision', label: 'E-Mails versenden', action: 'provision' }
+        next = { phase: 'provision', label: 'Bereitstellen', action: 'provision' }
     } else if (!manual && status.assignment_mail?.batches?.[scopedDate || 'all']?.state) {
         next = { phase: 'provision', label: 'Bereitstellen', compactLabel: 'Bereitstellungsweg', action: 'provision' }
     }

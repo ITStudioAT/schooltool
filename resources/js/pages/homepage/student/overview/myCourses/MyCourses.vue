@@ -2,7 +2,7 @@
     <div class="student-subjects">
         <div class="subjects-heading">
             <div>
-                <h2>{{ tasksSelection ? 'Meine Aufgaben' : 'Meine Fächer' }} <span v-if="!loading" class="subjects-count">{{ courses.length }}</span></h2>
+                <h2>{{ tasksSelection ? 'Arbeiten' : 'Meine Fächer' }} <span v-if="!loading" class="subjects-count">{{ courses.length }}</span></h2>
                 <p>{{ tasksSelection ? 'Wähle ein Fach, um deine Aufgaben zu öffnen.' : 'Öffne ein Fach für Termine, Lerninhalte und Leistungen.' }}</p>
             </div>
             <label v-if="courses.length > 1" class="subjects-search">

@@ -43,7 +43,7 @@
                             <p style="margin:0 0 15px;font-family:{{ $font }};font-size:16px;line-height:25px;color:#293544;text-align:left;white-space:pre-line">{{ $part }}</p>
                         @endforeach
                         @if (!empty($portalUrl))
-                            <p style="margin:0"><a style="color:#006B78" href="{{ $portalUrl }}">Meine Aufgaben öffnen</a></p>
+                            <p style="margin:0"><a style="color:#006B78" href="{{ $portalUrl }}">{{ $portalLabel ?? 'Meine Aufgaben öffnen' }}</a></p>
                         @endif
                         @foreach ($testLinks ?? [] as $testLink)
                             <p style="margin:0"><a style="color:#006B78" href="{{ $testLink['url'] }}">Multiple-Choice-Test öffnen · {{ $testLink['title'] }}</a></p>

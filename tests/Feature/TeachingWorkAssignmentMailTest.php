@@ -1,9 +1,9 @@
 <?php
 
-use App\Jobs\FinalizeMultipleChoiceTest;
 use App\Jobs\SendTeachingWorkAssignments;
 use App\Models\McCatalog;
 use App\Models\McTest;
+use App\Models\NetworkTest;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
@@ -21,6 +21,7 @@ use App\Services\TeachingWorkSubmissions;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Queue\Events\JobQueued;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -63,7 +64,8 @@ beforeEach(function () {
     Storage::disk('local')->put($path, $bytes);
     $this->work->update(['status' => ['student_task_files' => [['id' => 'A', 'name' => 'Angaben.pdf', 'file_path' => $path,
         'storage_disk' => 'local', 'sha256' => hash('sha256', $bytes)]],
-        'student_distribution' => ['file_ids' => ['A'], 'instructions' => 'Bitte das Blatt lesen.'],
+        'student_distribution' => ['file_ids' => ['A'], 'instructions' => 'Bitte das Blatt lesen.',
+            'published_at' => now()->toIso8601String(), 'student_ids' => $students->pluck('id')->all()],
         'submission_method' => ['channel' => 'email', 'email' => 'abgaben@example.test']]]);
     $this->url = '/api/admin/teaching/course_works/'.$this->work->id.'/assignment-mail';
     $this->actingAs($this->teacher, 'sanctum');
@@ -86,94 +88,62 @@ function assignmentMailTest(TeachingCourseWork $work, User $teacher, array $stud
     return $test;
 }
 
-test('sends reviewed drafts with explicit MC release or with an already published scheduled test', function (bool $pending): void {
-    $this->travelTo(Carbon::parse('2026-11-19 10:00', 'Europe/Vienna'));
-    $timing = $pending
-        ? ['start_mode' => 'individual', 'closes_at' => $this->work->finalDeadlineInstant()]
-        : ['start_mode' => 'common', 'starts_at' => now()->addDay(), 'ends_at' => now()->addDay()->addMinute()];
-    $test = assignmentMailTest($this->work, $this->teacher, $this->students->pluck('id')->all(), $timing);
-    if (! $pending) {
-        $test = app(McTestService::class)->publish($test, []);
-    }
-    $clock = $test->only(['start_mode', 'starts_at', 'ends_at', 'closes_at']);
-    $attempts = $test->attempts()->orderBy('id')->get()->map->getRawOriginal()->all();
-    $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
-    $this->getJson($this->url)->assertOk()->assertJsonPath('preview.mc_release',
-        $pending ? [['id' => $test->id, 'title' => $test->title]] : [])->assertJsonPath('preview.send_block', null);
-    expect($test->fresh()->status)->toBe($pending ? 'draft' : 'published');
-    Queue::assertNothingPushed();
-    Http::assertNothingSent();
-
-    $send = ['batch_id' => $draft['batch']['id'], 'action' => 'send', 'confirmed' => true];
-    if ($pending) {
-        $this->postJson($this->url.'/action', $send)->assertConflict();
-        $this->postJson($this->url.'/action', $send + ['release_mc_test_ids' => [$test->id + 1]])->assertConflict();
-        expect($test->fresh()->status)->toBe('draft');
-        Queue::assertNothingPushed();
-        $send['release_mc_test_ids'] = [$test->id];
-    }
-    $this->postJson($this->url.'/action', $send)->assertOk()
-        ->assertJsonPath('preview.batch.id', $draft['batch']['id'])->assertJsonPath('preview.mc_release', []);
-    $this->postJson($this->url.'/action', $send)->assertOk();
-    expect($test->fresh()->status)->toBe('published')
-        ->and($test->fresh()->only(array_keys($clock)))->toEqual($clock)
-        ->and($test->attempts()->orderBy('id')->get()->map->getRawOriginal()->all())->toBe($attempts);
-    Queue::assertPushed(SendTeachingWorkAssignments::class, 2);
-    Queue::assertPushed(FinalizeMultipleChoiceTest::class, $pending ? 1 : 0);
-    Http::assertNothingSent();
-
-    Http::fake(['*/email' => function ($request) use ($draft, $test) {
-        expect($test->fresh()->status)->toBe('published')
-            ->and($request['TextBody'])->toBe(collect($draft['messages'])->firstWhere('to', $request['To'])['text']);
-
-        return Http::response(['ErrorCode' => 0, 'MessageID' => (string) Str::uuid(),
-            'To' => $request['To'], 'SubmittedAt' => now()->toIso8601String()]);
-    }]);
-    foreach (Queue::pushed(SendTeachingWorkAssignments::class) as $job) {
-        $job->handle(app(TeachingWorkAssignmentMail::class));
-        $job->handle(app(TeachingWorkAssignmentMail::class));
-    }
-    Http::assertSentCount(2);
-    $this->getJson($this->url)->assertOk()->assertJsonPath('preview.batch.state', 'sent');
-})->with(['matching draft' => true, 'published with a future common start' => false]);
-
-test('leaves MC release and mail untouched when assignment, access, authorization or draft scope is invalid', function (string $problem): void {
+test('sends a portal notice without opening a linked MC test or exposing its details', function (): void {
     $this->travelTo(Carbon::parse('2026-11-19 10:00', 'Europe/Vienna'));
     $test = assignmentMailTest($this->work, $this->teacher, $this->students->pluck('id')->all(), [
         'start_mode' => 'individual', 'closes_at' => $this->work->finalDeadlineInstant(),
     ]);
-    $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview.batch');
-    $send = ['batch_id' => $draft['id'], 'action' => 'send', 'confirmed' => true, 'release_mc_test_ids' => [$test->id]];
+    $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
+    foreach ($draft['messages'] as $message) {
+        expect($message['text'])->not->toContain($test->title, '/student/multiple-choice/', 'Antwort A')
+            ->and($message['html'])->not->toContain($test->title, '/student/multiple-choice/', '#access=');
+    }
+    $this->postJson($this->url.'/action', ['batch_id' => $draft['batch']['id'], 'action' => 'send', 'confirmed' => true,
+        'release_mc_test_ids' => [$test->id]])->assertOk();
+
+    expect($test->fresh()->status)->toBe('draft');
+    Queue::assertPushed(SendTeachingWorkAssignments::class, 2);
+    Http::assertNothingSent();
+});
+
+test('rejects notices when portal access is missing, paused or deleted', function (string $problem): void {
     $status = $this->work->status;
     match ($problem) {
-        'disabled links' => McTest::query()->whereKey($test->id)->update(['access_links_disabled_at' => now()]),
-        'missing account link' => $test->attempts()->where('student_id', $this->students[0]->id)->delete(),
-        'wrong test' => $this->work->update(['status' => array_replace($status, ['multiple_choice_tests' => ['2026-11-20' => ['work_id' => $this->work->id, 'test_id' => $test->id + 1]]])]),
-        'expired deadline' => $this->travelTo(Carbon::parse('2026-11-27 10:00', 'Europe/Vienna')),
-        'stale draft' => $this->work->update(['status' => array_replace($status, ['submission_method' => ['channel' => 'portal']])]),
-        'no permission' => $this->actingAs($this->students[0], 'sanctum'),
+        'not released' => $status['student_distribution']['published_at'] = null,
+        'paused' => $status['student_distribution']['withdrawn_at'] = now()->toIso8601String(),
+        'deleted' => $status['student_distribution']['deleted_at'] = now()->toIso8601String(),
     };
-    $before = $this->work->fresh()->status;
-    $this->postJson($this->url.'/action', $send)->assertStatus($problem === 'no permission' ? 403 : 409);
-    expect($test->fresh()->status)->toBe('draft')->and($this->work->fresh()->status)->toBe($before);
+    $this->work->update(['status' => $status]);
+    $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertConflict();
+    expect($this->work->fresh()->status)->toEqual($status);
     Queue::assertNothingPushed();
     Http::assertNothingSent();
-})->with(['disabled links', 'missing account link', 'wrong test', 'expired deadline', 'stale draft', 'no permission']);
+})->with(['not released', 'paused', 'deleted']);
+
+test('a linked network test can notify only its portal participants while it is running', function (): void {
+    $start = now()->addMinute()->timestamp;
+    $network = NetworkTest::query()->create(['teaching_course_work_id' => $this->work->id,
+        'teaching_course_id' => $this->course->id, 'owner_id' => $this->teacher->id, 'title' => 'Fiktiver Netzwerktest',
+        'room_plan' => 1, 'question_pools' => [], 'question_counts' => [], 'points' => [], 'start_mode' => 'manual',
+        'duration_minutes' => 10, 'starts_at' => $start, 'ends_at' => $start + 600,
+        'work_student_ids' => [$this->students[0]->id]]);
+
+    $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertConflict();
+    $this->travelTo(Carbon::createFromTimestamp($start + 1));
+    $preview = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
+    expect(array_column($preview['messages'], 'to'))->toBe(['links@example.test'])
+        ->and($preview['attachments'])->toBe([]);
+    $network->forceFill(['paused_at' => now()->timestamp])->save();
+    $this->postJson($this->url.'/action', ['batch_id' => $preview['batch']['id'], 'action' => 'send', 'confirmed' => true])->assertConflict();
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
+});
 
 test('an ended release rejects mail preparation, sending and restoration while keeping its draft readable', function (): void {
     $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview.batch');
-    $state = $this->work->fresh()->status;
-    $state['student_distribution']['published_at'] = now()->subHour()->toIso8601String();
-    $state['student_distribution']['student_ids'] = $this->students->pluck('id')->all();
-    $this->work->update(['status' => $state]);
     $url = '/api/admin/teaching/course_works/'.$this->work->id.'/student-distribution';
-    $end = fn () => ['action' => 'end', 'confirmed' => true, 'expected_version' => app(TeachingWorkStudentDistribution::class)->version($this->work->fresh())];
-    $state['assignment_mail']['batches']['all']['recipients'][0]['state'] = 'sending';
-    $this->work->update(['status' => $state]);
-    $this->postJson($url, $end())->assertConflict();
-    $state['assignment_mail']['batches']['all']['recipients'][0]['state'] = 'draft';
-    $this->work->update(['status' => $state]);
-    $this->postJson($url, $end())->assertOk();
+    $this->postJson($url, ['action' => 'end', 'confirmed' => true,
+        'expected_version' => app(TeachingWorkStudentDistribution::class)->version($this->work->fresh())])->assertOk();
     $this->getJson($this->url)->assertOk()->assertJsonPath('preview.batch.id', $draft['id']);
     $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertConflict();
     foreach (['send', 'restore'] as $action) {
@@ -184,13 +154,16 @@ test('an ended release rejects mail preparation, sending and restoration while k
 });
 
 test('requires a separate send, preserves the reviewed messages, checks each receipt, and retries only rejected recipients', function () {
+    config(['app.url' => 'https://school.example.test']);
     $initial = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
-    expect($initial['attachments'])->toBe(['Angaben.pdf'])->and($initial['messages'])->toHaveCount(2);
-    $attachment = $this->get($this->url.'/'.$initial['batch']['id'].'/attachments/0')->assertOk()->assertDownload('Angaben.pdf');
-    expect($attachment->streamedContent())->toBe('%PDF-1.4 test');
+    expect($initial['attachments'])->toBe([])->and($initial['messages'])->toHaveCount(2);
+    $this->get($this->url.'/'.$initial['batch']['id'].'/attachments/0')->assertConflict();
     $message = array_values($initial['messages'])[0];
-    expect($message['html'])->toContain('data-school-email-layout', 'abgaben@example.test', 'Angaben.pdf')
-        ->and($message['text'])->toContain('26.11.2026', '15:20', 'Bitte das Blatt lesen.', 'Anhang: Angaben.pdf');
+    $url = 'https://school.example.test/student/overview?panel=tasks&course='.$this->course->id;
+    expect($message['html'])->toContain('data-school-email-layout', 'Arbeiten öffnen', e($url), 'keine')
+        ->not->toContain('abgaben@example.test', 'Angaben.pdf', 'Bitte das Blatt lesen.')
+        ->and($message['text'])->toContain($url, 'Anhänge: keine', 'steht Ihnen in Schooltool')
+        ->not->toContain('26.11.2026', '15:20', 'Bitte das Blatt lesen.', 'Angaben.pdf');
     Queue::assertNothingPushed();
     Http::assertNothingSent();
     $payload = ['batch_id' => $initial['batch']['id'], 'action' => 'send', 'confirmed' => true];
@@ -202,7 +175,8 @@ test('requires a separate send, preserves the reviewed messages, checks each rec
     Http::fake(['api.postmarkapp.com/email' => function ($request) use (&$sent) {
         $to = $request['To'];
         $sent[] = $to;
-        expect($request['Attachments'][0]['Name'])->toBe('Angaben.pdf')->and(base64_decode($request['Attachments'][0]['Content']))->toStartWith('%PDF-');
+        expect($request['Attachments'])->toBe([])
+            ->and($request['TextBody'])->not->toContain('Bitte das Blatt lesen.', 'Angaben.pdf');
         if (str_starts_with($to, 'rechts') && count($sent) < 3) {
             return Http::response(['ErrorCode' => 300], 422);
         }
@@ -231,18 +205,14 @@ test('requires a separate send, preserves the reviewed messages, checks each rec
         ->and(TeachingWorkSubmissions::acceptedMail($this->work->fresh(), $this->students[0]))->toBeFalse();
     $this->postJson($this->url.'/action', [...$payload, 'batch_id' => $next['id']])->assertOk()->assertJsonPath('preview.batch.state', 'sent');
     Queue::assertPushed(SendTeachingWorkAssignments::class, 3);
-    expect(TeachingWorkSubmissions::acceptedMail($this->work->fresh(), $this->students[0]))->toBeTrue();
+    expect(TeachingWorkSubmissions::acceptedMail($this->work->fresh(), $this->students[0]))->toBeFalse();
     $collection = app(TeachingWorkAiExport::class)->buildSubmissionCollection($this->work->fresh(), $this->teacher, false, '2026-11-20');
     expect($collection['context']['submission_method']['email'])->toBe('abgaben@example.test')
-        ->and($collection['context']['schooltool_assignment_mail'])->toHaveCount(2)
+        ->and($collection['context']['schooltool_assignment_mail'])->toBe([])
         ->and($collection['text'])->toContain('unter submission_method.email gespeicherten Abgabepostfach', 'zuständigen Office-/Outlook-Schulpostfächer');
 });
 
 test('the database rolls back both recipients and jobs on an interrupted second enqueue', function () {
-    $this->travelTo(Carbon::parse('2026-11-19 10:00', 'Europe/Vienna'));
-    $test = assignmentMailTest($this->work, $this->teacher, $this->students->pluck('id')->all(), [
-        'start_mode' => 'individual', 'closes_at' => $this->work->finalDeadlineInstant(),
-    ]);
     Queue::swap($this->realQueue);
     $mail = app(TeachingWorkAssignmentMail::class);
     $preview = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview.batch');
@@ -252,14 +222,13 @@ test('the database rolls back both recipients and jobs on an interrupted second 
             throw new RuntimeException('synthetic queue interruption');
         }
     });
-    $send = fn () => $mail->queue($this->work->fresh(), $this->teacher, '2026-11-20', $preview['id'], releaseMcTestIds: [$test->id]);
+    $send = fn () => $mail->queue($this->work->fresh(), $this->teacher, '2026-11-20', $preview['id']);
     expect($send)->toThrow(RuntimeException::class, 'synthetic queue interruption');
     expect(DB::table('jobs')->count())->toBe(0)
-        ->and($test->fresh()->status)->toBe('draft')
         ->and($mail->preview($this->work->fresh(), '2026-11-20', $this->teacher)['batch']['state'])->toBe('draft');
     $send();
     $send();
-    expect(DB::table('jobs')->where('queue', 'teaching-assessments')->count())->toBe(3);
+    expect(DB::table('jobs')->where('queue', 'teaching-assessments')->count())->toBe(2);
     Http::assertNothingSent();
 });
 
@@ -305,41 +274,28 @@ test('relays only new durable assignment mail jobs to Redis and preserves them t
     expect(array_count_values(array_column($states, 'state')))->toMatchArray(['accepted' => 1, 'rejected' => 1]);
 });
 
-test('protects recipient-specific MC account links and activates only the accepted recipient of a prepared assessment', function () {
-    config(['app.url' => 'https://school.example.test']);
-    $catalog = McCatalog::query()->create(['school_id' => $this->course->school_id, 'owner_id' => $this->teacher->id,
-        'title' => 'Katalog', 'questions' => [['id' => 'q1', 'prompt' => 'Frage?', 'type' => 'single', 'options' => [
-            ['id' => 'a', 'text' => 'Antwort A'], ['id' => 'b', 'text' => 'Antwort B']], 'correct_option_ids' => ['a'], 'active' => true, 'reviewed' => true]]]);
-    $test = McTest::query()->create(['school_id' => $this->course->school_id, 'schoolyear_id' => $this->course->schoolyear_id,
-        'owner_id' => $this->teacher->id, 'catalog_id' => $catalog->id, 'title' => 'Kurzer Test', 'question_count' => 1,
-        'total_points' => 2, 'duration_seconds' => 60, 'lead_seconds' => 10, 'balance_types' => false,
-        'shuffle_questions' => false, 'shuffle_options' => false]);
-    $test = app(McTestService::class)->publish($test, $this->students->pluck('id')->all());
+test('prepares only recipients already released in the selected group and rechecks access before delivery', function (): void {
     $status = $this->work->status;
-    $status['multiple_choice_tests'] = ['2026-11-20' => ['work_id' => $this->work->id, 'test_id' => $test->id]];
-    $status['student_distribution']['prepared_at'] = now()->toIso8601String();
+    $this->work->update(['groups' => [
+        ['name' => 'Links', 'date' => '2026-11-20', 'student_ids' => [$this->students[0]->id]],
+        ['name' => 'Rechts', 'date' => '2026-11-21', 'student_ids' => [$this->students[1]->id]],
+    ], 'date_for_all_groups' => null, 'status' => $status]);
+    $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertUnprocessable();
+    $this->postJson($this->url.'/prepare', ['transport' => 'postmark', 'date' => '2026-11-22'])->assertUnprocessable();
+
+    $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark', 'date' => '2026-11-20'])->assertOk()->json('preview');
+    expect(array_column($draft['messages'], 'to'))->toBe(['links@example.test']);
+    $params = ['batch_id' => $draft['batch']['id'], 'action' => 'send', 'confirmed' => true, 'date' => '2026-11-20'];
+    $this->postJson($this->url.'/action', $params)->assertOk();
+    $status = $this->work->fresh()->status;
+    $status['student_distribution']['withdrawn_at'] = now()->toIso8601String();
     $this->work->update(['status' => $status]);
-    $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
-    $attempts = $test->attempts()->orderBy('student_id')->get();
-    $contents = $draft['messages']['user:'.$this->students[0]->id];
-    expect($contents['text'])->toContain('/student/multiple-choice/'.$attempts[0]->id.'?course=')->not->toContain('/student/multiple-choice/'.$attempts[1]->id.'?course=')
-        ->and($contents['html'])->not->toContain('#access=', 'Antwort A')
-        ->and(app(TeachingWorkStudentDistribution::class)->mcAccessAllowed($attempts[0]))->toBeFalse();
-    $this->postJson($this->url.'/action', ['batch_id' => $draft['batch']['id'], 'action' => 'send', 'confirmed' => true])->assertOk();
-    Http::fake(['*/email' => fn ($request) => Http::response(['ErrorCode' => 0, 'MessageID' => (string) Str::uuid(),
-        'To' => $request['To'], 'SubmittedAt' => now()->toIso8601String()])]);
-    Queue::pushed(SendTeachingWorkAssignments::class)->first()->handle(app(TeachingWorkAssignmentMail::class));
-    expect(app(TeachingWorkStudentDistribution::class)->mcAccessAllowed($attempts[0]))->toBeTrue()
-        ->and(app(TeachingWorkStudentDistribution::class)->mcAccessAllowed($attempts[1]))->toBeFalse();
-    $this->actingAs($this->students[0], 'web')->getJson('/api/multiple-choice/attempts/'.$attempts[0]->id)
-        ->assertOk()->assertJsonPath('attempt.id', $attempts[0]->id);
-    $this->getJson('/api/multiple-choice/attempts/'.$attempts[1]->id)->assertNotFound();
-    $this->actingAs($this->teacher, 'sanctum');
-    $this->postJson($this->url.'/action', ['batch_id' => $draft['batch']['id'], 'action' => 'withdraw', 'confirmed' => true])->assertOk();
-    expect(app(TeachingWorkStudentDistribution::class)->mcAccessAllowed($attempts[0]))->toBeFalse();
+    Queue::pushed(SendTeachingWorkAssignments::class)->sole()->handle(app(TeachingWorkAssignmentMail::class));
+    $this->getJson($this->url.'?date=2026-11-20')->assertOk()->assertJsonPath('preview.batch.recipients.0.state', 'rejected');
+    Http::assertNothingSent();
 });
 
-test('an imported live task dispatch is held back until deliberately included', function () {
+test('a portal notice preserves imported live task receipts', function () {
     $status = $this->work->status;
     $hash = hash('sha256', 'Versandprotokoll');
     $status['dispatch_logs'] = [['sha256' => $hash, 'purpose' => 'tasks', 'origin' => 'dispatch_import']];
@@ -349,10 +305,10 @@ test('an imported live task dispatch is held back until deliberately included', 
     $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview.batch');
     $params = ['batch_id' => $draft['id'], 'action' => 'send', 'confirmed' => true];
     $this->postJson($this->url.'/action', $params)->assertOk();
-    Queue::assertPushed(SendTeachingWorkAssignments::class, 1);
-    expect(Queue::pushed(SendTeachingWorkAssignments::class)->first()->recipient)->toBe('user:'.$this->students[1]->id);
-    $this->postJson($this->url.'/action', [...$params, 'include_previously_sent' => true])->assertOk();
     Queue::assertPushed(SendTeachingWorkAssignments::class, 2);
+    $saved = $this->work->fresh()->status;
+    expect($saved['dispatch_logs'])->toEqual($status['dispatch_logs'])
+        ->and($saved['dispatch_notifications'])->toEqual($status['dispatch_notifications']);
     Http::assertNothingSent();
 });
 
@@ -365,7 +321,7 @@ test('keeps a matching local Mailpit message separate from actual student delive
 
         return 'local-mail-id';
     });
-    $mailpit->shouldReceive('message')->once()->with('local-mail-id')->andReturn(['To' => [['Address' => 'links@example.test']], 'Subject' => 'Aufgabe · Unsere Übung']);
+    $mailpit->shouldReceive('message')->once()->with('local-mail-id')->andReturn(['To' => [['Address' => 'links@example.test']], 'Subject' => 'Neue Arbeit im Schülerportal · Unsere Übung']);
     $batch = $this->postJson($this->url.'/prepare', ['transport' => 'mailpit'])->assertOk()->json('preview.batch');
     $this->postJson($this->url.'/action', ['batch_id' => $batch['id'], 'action' => 'send', 'confirmed' => true])->assertOk();
     $jobs = Queue::pushed(SendTeachingWorkAssignments::class);
@@ -378,13 +334,13 @@ test('keeps a matching local Mailpit message separate from actual student delive
     Http::assertNothingSent();
 });
 
-test('backs up the exact private envelopes and documents and restores an interrupted queue without sending', function () {
+test('backs up the exact private notices and restores an interrupted queue without sending', function () {
     $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
     $this->postJson($this->url.'/action', ['batch_id' => $draft['batch']['id'], 'action' => 'send', 'confirmed' => true])->assertOk();
     $backups = app(PersonalTeachingBackupService::class);
     $backup = $backups->create($this->teacher);
     $files = collect($backup->payload['files'])->filter(fn ($file) => str_starts_with($file['column'], 'status.assignment_mail.'));
-    expect($files)->toHaveCount(2);
+    expect($files)->toHaveCount(1);
     foreach ($files as $file) {
         expect(base64_decode($file['content']))->not->toContain('links@example.test');
     }
@@ -399,7 +355,7 @@ test('backs up the exact private envelopes and documents and restores an interru
 
 test('rejects stale previews, permits discarding a draft, and isolates the teacher', function () {
     $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview.batch');
-    $this->work->update(['finish_until_time' => '17:40']);
+    $this->work->update(['title' => 'Geänderter Titel']);
     $input = ['batch_id' => $draft['id'], 'action' => 'send', 'confirmed' => true];
     $this->postJson($this->url.'/action', $input)->assertStatus(409);
     $this->postJson($this->url.'/action', [...$input, 'action' => 'discard'])->assertOk()->assertJsonPath('preview', null);
@@ -417,7 +373,7 @@ test('retains an ambiguous delivery and only an exact provider receipt resolves 
     Http::fake(['*/email' => Http::response([], 503), '*/messages/outbound*' => function ($request) {
         $data = $request->data();
 
-        return Http::response(['Messages' => [['Tag' => $data['tag'], 'To' => [['Email' => $data['recipient']]], 'Subject' => 'Aufgabe · Unsere Übung',
+        return Http::response(['Messages' => [['Tag' => $data['tag'], 'To' => [['Email' => $data['recipient']]], 'Subject' => 'Neue Arbeit im Schülerportal · Unsere Übung',
             'MessageID' => (string) Str::uuid(), 'ReceivedAt' => now()->toIso8601String()]]]);
     }]);
     foreach (Queue::pushed(SendTeachingWorkAssignments::class) as $job) {
@@ -426,4 +382,39 @@ test('retains an ambiguous delivery and only an exact provider receipt resolves 
     $this->postJson($this->url.'/action', $input)->assertOk()->assertJsonPath('preview.batch.state', 'uncertain');
     Queue::assertPushed(SendTeachingWorkAssignments::class, 2);
     $this->postJson($this->url.'/action', [...$input, 'action' => 'reconcile'])->assertOk()->assertJsonPath('preview.batch.state', 'sent');
+});
+
+test('historical task mail and its files remain readable, while old queued jobs cannot send them', function (): void {
+    $status = $this->work->status;
+    $id = (string) Str::uuid();
+    $accepted = now()->subDay()->toIso8601String();
+    $directory = 'teaching/assignment-mail/'.$this->work->id.'/'.$id;
+    $pdf = '%PDF-1.4 historisch';
+    $draft = Crypt::encryptString(json_encode(['from' => 'schule@example.test', 'reply_to' => 'lehrer@example.test',
+        'messages' => ['user:'.$this->students[0]->id => ['subject' => 'Historische Aufgabe']],
+        'files' => [['name' => 'Historische-Angaben.pdf', 'sha256' => hash('sha256', $pdf)]]], JSON_THROW_ON_ERROR));
+    Storage::disk('local')->put($directory.'/draft.json', $draft);
+    Storage::disk('local')->put($directory.'/0.pdf', $pdf);
+    $status['assignment_mail']['batches']['all'] = ['id' => $id, 'state' => 'sending', 'transport' => 'postmark',
+        'withdrawn_at' => null, 'draft_hash' => hash('sha256', $draft), 'artifacts' => [
+            'draft' => ['file_path' => $directory.'/draft.json', 'storage_disk' => 'local'],
+            ['file_path' => $directory.'/0.pdf', 'storage_disk' => 'local'],
+        ], 'recipients' => [
+            ['key' => 'user:'.$this->students[0]->id, 'student_id' => $this->students[0]->id,
+                'state' => 'accepted', 'provider_id' => (string) Str::uuid(), 'accepted_at' => $accepted],
+            ['key' => 'user:'.$this->students[1]->id, 'student_id' => $this->students[1]->id, 'state' => 'queued'],
+        ],
+    ];
+    $this->work->update(['status' => $status]);
+    $this->getJson($this->url.'?historical=1')->assertOk()->assertJsonPath('preview.batch.recipients.0.accepted_at', $accepted);
+    expect($this->get($this->url.'/'.$id.'/attachments/0')->assertDownload('Historische-Angaben.pdf')->streamedContent())->toBe($pdf);
+    $this->postJson($this->url.'/action', ['action' => 'send', 'batch_id' => $id, 'confirmed' => true])->assertConflict();
+    (new SendTeachingWorkAssignments($this->work->id, 'all', $id, 'user:'.$this->students[1]->id))
+        ->handle(app(TeachingWorkAssignmentMail::class));
+    $this->getJson($this->url.'?historical=1')->assertOk()->assertJsonPath('preview.batch.recipients.1.state', 'rejected');
+    $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->assertJsonPath('preview.attachments', []);
+    $historical = $this->work->fresh()->status['assignment_mail']['batches']['all'];
+    expect($historical['recipients'][0])->toEqual($status['assignment_mail']['batches']['all']['recipients'][0]);
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
 });
