@@ -1285,6 +1285,7 @@ describe('routeCapabilities', function () {
             'teaching' => false,
             'materials' => false,
             'materials_v2' => false,
+            'materials_v2_cloud_copy' => false,
             'groups' => false,
             'restaurant' => false,
             'students_timetables' => false,

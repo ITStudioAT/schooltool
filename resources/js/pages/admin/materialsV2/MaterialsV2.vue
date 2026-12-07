@@ -74,17 +74,16 @@
                             :prepend-icon="panel.icon"
                             :aria-pressed="selectedAdministrationPanel === panel.id"
                             class="materials-v2-admin-panel-button">
-                            <span class="materials-v2-admin-panel-copy">
-                                <span>{{ panel.label }}</span>
-                                <span class="materials-v2-admin-panel-meta">{{ activeSchoolyearLabel }}</span>
-                            </span>
+                            {{ panel.label }}
                         </v-btn>
                     </v-btn-toggle>
                 </nav>
                 <div v-if="selectedAdministrationPanel === 'material_settings'" class="materials-v2-admin-settings">
                     <MaterialsSettingsView @menu-lock-change="administrationLocked = $event" />
                 </div>
-                <Groups v-else :embedded="true" embedded-filter="materials" />
+                <Groups v-else-if="selectedAdministrationPanel === 'material_groups'" :embedded="true" embedded-filter="materials" />
+                <MaterialCloudCopy v-else-if="canCopyFromCloudways" @copied="reloadAfterCloudCopy"
+                    @busy-change="administrationLocked = $event" />
             </section>
 
             <div
@@ -1504,19 +1503,19 @@ const notification = useNotificationStore()
 const route = useRoute()
 const router = useRouter()
 const administrationLocked = ref(false)
-const activeSchoolyearLabel = computed(() => adminStore.config?.selected_schoolyear?.name
-    || adminStore.config?.selected_schoolyear?.concerns
-    || 'Kein Schuljahr gewählt')
 const MaterialsSettingsView = defineAsyncComponent(() => import('@/pages/admin/materials/components/views/MaterialsSettingsView.vue'))
 const Groups = defineAsyncComponent(() => import('@/pages/admin/groups/Groups.vue'))
-const administrationPanels = [
+const MaterialCloudCopy = defineAsyncComponent(() => import('./components/MaterialCloudCopy.vue'))
+const canCopyFromCloudways = computed(() => adminStore.config?.capabilities?.materials_v2_cloud_copy === true)
+const administrationPanels = computed(() => [
     { id: 'material_settings', label: 'Einstellungen', icon: 'mdi-cog-outline' },
     { id: 'material_groups', label: 'Materialgruppen', icon: 'mdi-folder-multiple-outline' },
-]
+    ...(canCopyFromCloudways.value ? [{ id: 'cloud_copy', label: 'Von Cloudways übernehmen', icon: 'mdi-cloud-download-outline' }] : []),
+])
 const canManageAdministration = computed(() => ['super_admin', 'admin', 'materials_admin', 'materials_moderator']
     .some((role) => adminStore.config?.roles?.includes(role)))
 const isAdminView = computed(() => canManageAdministration.value && route.query.section === 'admin')
-const selectedAdministrationPanel = computed(() => administrationPanels.some((panel) => panel.id === route.query.panel)
+const selectedAdministrationPanel = computed(() => administrationPanels.value.some((panel) => panel.id === route.query.panel)
     ? route.query.panel : 'material_settings')
 const materialsWorkspace = ref(null)
 const categoryPanelWidth = ref(250)
@@ -2351,14 +2350,18 @@ function selectCategory(category) {
 }
 
 function openAdministration(panel = 'material_settings') {
-    if (administrationLocked.value || !canManageAdministration.value || !administrationPanels.some((item) => item.id === panel)) {
+    if (administrationLocked.value || !canManageAdministration.value || !administrationPanels.value.some((item) => item.id === panel)) {
         return
     }
 
     router.replace({ query: { ...route.query, section: 'admin', panel } }).catch(() => {})
 }
 
-watch([() => route.query.section, () => route.query.panel, canManageAdministration], ([section]) => {
+function reloadAfterCloudCopy() {
+    void Promise.all([loadConfig(), loadItems()])
+}
+
+watch([() => route.query.section, () => route.query.panel, canManageAdministration, canCopyFromCloudways], ([section]) => {
     if (section !== 'admin') {
         return
     }
@@ -3731,24 +3734,6 @@ function notify(message, type = 'success') {
     font-weight: 650;
     height: auto !important;
     min-height: 56px !important;
-}
-
-.materials-v2-admin-panel-copy {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    line-height: 1.15;
-    gap: 4px;
-}
-
-.materials-v2-admin-panel-meta {
-    color: rgba(255, 255, 255, 0.98);
-    font-size: 0.76rem;
-    font-weight: 700;
-    background: rgba(15, 23, 42, 0.35);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 999px;
-    padding: 2px 8px;
 }
 
 .materials-v2-admin-settings {

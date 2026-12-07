@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use App\Services\MaterialsV2\MaterialV2CloudCopy;
 use App\Traits\HasRoleTrait;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -223,6 +224,7 @@ class AdminNavigationService
             'teaching' => false,
             'materials' => false,
             'materials_v2' => false,
+            'materials_v2_cloud_copy' => false,
             'groups' => false,
             'restaurant' => false,
             'students_timetables' => false,
@@ -250,6 +252,7 @@ class AdminNavigationService
         $capabilities['teaching'] = $this->menuRouteCapability($user, $menuByPath, '/admin/teaching', self::TEACHING_DASHBOARD_ROLES);
         $capabilities['materials'] = $this->menuRouteCapability($user, $menuByPath, '/admin/materials', self::MATERIALS_DASHBOARD_ROLES);
         $capabilities['materials_v2'] = $this->menuRouteCapability($user, $menuByPath, '/admin/materials-v2', self::MATERIALS_DASHBOARD_ROLES);
+        $capabilities['materials_v2_cloud_copy'] = $capabilities['materials_v2'] && app(MaterialV2CloudCopy::class)->availableFor($user);
         $capabilities['groups'] = $user->hasRole('super_admin');
         $capabilities['restaurant'] = $this->menuRouteCapability($user, $menuByPath, '/admin/restaurant', self::RESTAURANT_DASHBOARD_ROLES);
         $capabilities['students_timetables'] = $this->menuRouteCapability($user, $menuByPath, '/admin/students-timetables', self::STUDENTS_TIMETABLES_DASHBOARD_ROLES);

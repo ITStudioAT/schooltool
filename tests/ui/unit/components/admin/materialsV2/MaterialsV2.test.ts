@@ -16,6 +16,7 @@ const { routeQuery, routerReplace, adminRoles } = vi.hoisted(() => ({
 const adminConfig = reactive({
     user: { id: 11 as number | null },
     roles: adminRoles,
+    capabilities: { materials_v2_cloud_copy: false },
     selected_schoolyear: { name: '2026/2027' },
     selected_school: {
         long_name: 'Christian-Doppler-Gymnasium Salzburg',
@@ -87,6 +88,7 @@ describe('MaterialsV2', () => {
         vi.clearAllMocks()
         Object.keys(routeQuery).forEach((key) => delete routeQuery[key])
         adminRoles.splice(0)
+        adminConfig.capabilities.materials_v2_cloud_copy = false
         adminConfig.user.id = 11
         Object.defineProperty(URL, 'createObjectURL', {
             configurable: true,
@@ -373,7 +375,7 @@ describe('MaterialsV2', () => {
 
         expect(wrapper.get('.materials-v2-admin-button').attributes('aria-pressed')).toBe('true')
         expect(wrapper.find('.materials-v2-workspace').exists()).toBe(false)
-        expect(wrapper.findAll('.materials-v2-admin-panel-meta').map((label) => label.text())).toEqual(['2026/2027', '2026/2027'])
+        expect(wrapper.findAll('.materials-v2-admin-panel-button').map((button) => button.text())).toEqual(['Einstellungen', 'Materialgruppen'])
         expect(wrapper.find('.settings-content-stub').exists()).toBe(panel === 'material_settings')
         expect(wrapper.find('.groups-content-stub').exists()).toBe(panel === 'material_groups')
         if (panel === 'material_groups') {
@@ -382,6 +384,25 @@ describe('MaterialsV2', () => {
 
         await wrapper.findAll('.materials-v2-system-tab')[0].trigger('click')
         expect(routerReplace).toHaveBeenCalledWith({ query: {} })
+        wrapper.unmount()
+    })
+
+    it.each([true, false])('opens the Cloudways panel only with the local capability (%s)', async (available) => {
+        adminRoles.push('super_admin')
+        adminConfig.capabilities.materials_v2_cloud_copy = available
+        Object.assign(routeQuery, { section: 'admin', panel: 'cloud_copy' })
+        const wrapper = shallowMount(MaterialsV2, {
+            global: {
+                renderStubDefaultSlot: true,
+                stubs: { MaterialCloudCopy: { template: '<div class="cloud-copy-content" />' } },
+            },
+        })
+        await flushPromises()
+
+        expect(wrapper.text().includes('Von Cloudways übernehmen')).toBe(available)
+        expect(wrapper.find('.cloud-copy-content').exists()).toBe(available)
+        expect(wrapper.get('nav[aria-label="Materialien Administration"]').text()).not.toContain('2026/2027')
+        if (!available) expect(routerReplace).toHaveBeenCalledWith({ query: { section: 'admin', panel: 'material_settings' } })
         wrapper.unmount()
     })
 

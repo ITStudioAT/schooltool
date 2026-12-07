@@ -27,6 +27,7 @@ use App\Http\Controllers\Admin\Materials\MaterialTypeController;
 use App\Http\Controllers\Admin\Materials\MaterialUserSettingsController;
 use App\Http\Controllers\Admin\Materials\MaterialWorkspaceController;
 use App\Http\Controllers\Admin\MaterialsV2\MaterialV2CategoryController;
+use App\Http\Controllers\Admin\MaterialsV2\MaterialV2CloudCopyController;
 use App\Http\Controllers\Admin\MaterialsV2\MaterialV2ItemController;
 use App\Http\Controllers\Admin\MaterialsV2\MaterialV2LinkPreviewController;
 use App\Http\Controllers\Admin\MultipleChoiceController;
@@ -961,6 +962,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
     Route::middleware(['auth:sanctum', 'api-allowed:scope:materials_access', 'tool-licensed:Materialientool,auto,scope:materials_access'])->group(function () {
         Route::get('/admin/materials-v2/config', [MaterialV2ItemController::class, 'config']);
+        Route::post('/admin/materials-v2/cloud-copy/preview', [MaterialV2CloudCopyController::class, 'preview']);
+        Route::post('/admin/materials-v2/cloud-copy/apply', [MaterialV2CloudCopyController::class, 'apply']);
         Route::post('/admin/materials-v2/categories', [MaterialV2CategoryController::class, 'store']);
         Route::put('/admin/materials-v2/categories', [MaterialV2CategoryController::class, 'update']);
         Route::delete('/admin/materials-v2/categories', [MaterialV2CategoryController::class, 'destroy']);

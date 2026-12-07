@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.55.3
+
+### Materialien V2
+
+- Synchronisation
+
 ## 3.55.2
 
 ### Unterricht
