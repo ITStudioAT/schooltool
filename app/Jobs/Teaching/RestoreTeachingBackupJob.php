@@ -55,7 +55,7 @@ class RestoreTeachingBackupJob implements ShouldQueue
         $run->update([
             'status' => 'running',
             'progress_current' => 1,
-            'progress_total' => 3,
+            'progress_total' => $run->type === TeachingBackupService::PORTAL_RECOVERY ? 1 : 3,
             'message' => 'Wiederherstellung wird geprüft.',
         ]);
 
@@ -69,6 +69,26 @@ class RestoreTeachingBackupJob implements ShouldQueue
         }
 
         try {
+            if ($run->type === TeachingBackupService::PORTAL_RECOVERY) {
+                if (! $user->hasAnyRole(['admin', 'teaching_admin', 'super_admin'])) {
+                    $this->markFailed($run, 'Keine Berechtigung für die Wiederherstellung.', 'forbidden');
+
+                    return;
+                }
+                $counts = $service->recoverMissingPortalSubmissions($backup, $user);
+                $failed = $counts['failed'] > 0;
+                $message = sprintf('%d OVH-Abgaben ergänzt, %d vorhanden, %d übersprungen.', $counts['recovered'], $counts['present'], $counts['skipped']);
+                $run->update([
+                    'status' => $failed ? 'failed' : 'completed',
+                    'progress_current' => $failed ? 0 : 1,
+                    'result' => ['portal_recovery' => $counts, 'failed' => $failed],
+                    'finished_at' => now(),
+                    'message' => $failed ? 'Wiederherstellung wegen eines Speicherfehlers angehalten. '.$message : $message,
+                ]);
+
+                return;
+            }
+
             $service->assertRestorable($backup);
             $preRestoreBackup = $service->createForUser($user, 'pre_restore');
             $service->pruneBackupRetention((int) $user->school_id, (int) $user->schoolyear_id);

@@ -76,7 +76,7 @@ export const routes = [
         props: { game: 'signalpfade' },
         meta: { capability: 'games' },
     },
-    { path: '/admin/speicher', redirect: { name: 'admin-ovh-cloud' }, meta: { capability: 'storage' } },
+    { path: '/admin/speicher', redirect: { name: 'admin-ovh-explorer' }, meta: { capability: 'storage' } },
     {
         path: '/admin/speicher/ovh-explorer',
         name: 'admin-ovh-explorer',

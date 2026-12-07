@@ -6,6 +6,7 @@ use DateTimeInterface;
 use Illuminate\Cache\Repository;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Filesystem\FilesystemManager;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -17,21 +18,21 @@ class OvhStorageExplorer
 
     public function __construct(private OvhProductionStorage $storage, private FilesystemManager $filesystems) {}
 
-    public function overview(): array
+    public function overview(bool $forceRefresh = false): array
     {
         $cache = $this->cache();
         $key = 'ovh-storage-explorer:'.app()->environment().':'.OvhProductionStorage::BUCKET;
+        $lock = OvhStorageCache::locks($cache)->lock($key.':refresh', 120);
+        $refreshing = $lock->isLocked();
         $record = $cache->get($key, []);
-        $refreshing = false;
-        if (now()->timestamp - ($record['attempted_at'] ?? 0) >= self::REFRESH_SECONDS) {
-            $lock = OvhStorageCache::locks($cache)->lock($key.':refresh', 120);
-            $refreshing = true;
+        if (! $refreshing && ($forceRefresh || now()->timestamp - ($record['attempted_at'] ?? 0) >= self::REFRESH_SECONDS)) {
             if ($lock->get()) {
+                $previousAttempt = $record['attempt_id'] ?? null;
                 $record = $cache->get($key, []);
-                if (now()->timestamp - ($record['attempted_at'] ?? 0) < self::REFRESH_SECONDS) {
+                if ($previousAttempt !== ($record['attempt_id'] ?? null)) {
                     $lock->release();
-                    $refreshing = false;
                 } else {
+                    $refreshing = true;
                     defer(function () use ($key, $lock): void {
                         try {
                             $this->refresh($key);
@@ -40,6 +41,9 @@ class OvhStorageExplorer
                         }
                     });
                 }
+            } else {
+                $refreshing = $lock->isLocked();
+                $record = $cache->get($key, []);
             }
         }
 
@@ -54,14 +58,17 @@ class OvhStorageExplorer
     {
         $cache = $this->cache();
         $snapshot = $cache->get($key)['snapshot'] ?? null;
+        $attempt = (string) Str::uuid();
         $failedAt = null;
         try {
             $snapshot = $this->listInventory();
+            $snapshot['revision'] = $attempt;
         } catch (Throwable) {
             $failedAt = now()->timestamp;
         }
         $cache->forever($key, [
             'snapshot' => $snapshot,
+            'attempt_id' => $attempt,
             'attempted_at' => now()->timestamp,
             'failed_at' => $failedAt,
         ]);

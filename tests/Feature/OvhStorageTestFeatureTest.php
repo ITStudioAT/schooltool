@@ -7,7 +7,9 @@ use App\Models\User;
 use App\Services\OvhAutomaticStorageTest;
 use App\Services\OvhBucketInventory;
 use App\Services\OvhProductionStorage;
+use App\Services\OvhStorageExplorer;
 use App\Services\OvhStorageTest;
+use App\Services\TeachingWorkSubmissions;
 use Aws\Exception\AwsException;
 use Aws\MockHandler;
 use Aws\Result;
@@ -60,7 +62,32 @@ function ovhInventoryFixture(array $responses): MockHandler
     return $handler;
 }
 
-test('only superadmins see the paginated production explorer and a failed refresh retains the last complete index', function () {
+test('an OVH recovery write is conditional and preserves a concurrently present object', function (bool $present): void {
+    configureOvhStorageTest();
+    $handler = new MockHandler([function ($command, $request) use ($present) {
+        expect($command->getName())->toBe('PutObject')
+            ->and($request->getHeaderLine('If-None-Match'))->toBe('*')
+            ->and($request->getHeaderLine('x-amz-server-side-encryption'))->toBe('AES256')
+            ->and($request->hasHeader('x-amz-acl'))->toBeFalse()
+            ->and((string) $request->getBody())->toBe('fixture');
+
+        return $present ? new AwsException('Precondition failed', $command, [
+            'response' => new Response(412),
+            'code' => 'PreconditionFailed',
+        ]) : new Result;
+    }]);
+    Storage::set(TeachingWorkSubmissions::OVH_DISK, Storage::build([...config('filesystems.disks.ovh_test'), 'handler' => $handler]));
+    $stream = fopen('php://temp', 'w+b');
+    fwrite($stream, 'fixture');
+    rewind($stream);
+    try {
+        expect(app(OvhProductionStorage::class)->restoreMissingSubmission('teaching/work_submissions/1/1/fixture', $stream, 7))->toBe(! $present);
+    } finally {
+        fclose($stream);
+    }
+})->with([false, true]);
+
+test('only superadmins can refresh the production explorer and a failed refresh retains the last complete index', function () {
     $superAdmin = ovhStorageTestUser();
     $ordinaryAdmin = ovhStorageTestUser('admin');
     config(['cache.stores.file' => ['driver' => 'array']]);
@@ -78,7 +105,13 @@ test('only superadmins see the paginated production explorer and a failed refres
 
             return new Result(['Contents' => [['Key' => 'Leerer Ordner/', 'Size' => '0'], ['Key' => 'datei.txt', 'Size' => '5']]]);
         },
-        new Result(['Contents' => [['Key' => 'neu.txt', 'Size' => '7']]]),
+        function () use (&$old): Result {
+            $explorer = app(OvhStorageExplorer::class);
+            expect($explorer->overview(true))->toMatchArray(['refreshing' => true, 'snapshot' => $old]);
+            expect($explorer->overview())->toMatchArray(['refreshing' => true, 'snapshot' => $old]);
+
+            return new Result(['Contents' => [['Key' => 'Unterricht/Neu/datei.txt', 'Size' => '7']]]);
+        },
         new RuntimeException('provider-error-contains-private-path'),
         new Result(['Contents' => []]),
     ]);
@@ -89,9 +122,13 @@ test('only superadmins see the paginated production explorer and a failed refres
     ]);
     $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->times(4)->andReturn($disk);
     $endpoint = route('admin.ovh-storage-explorer.index');
+    $forceRefresh = route('admin.ovh-storage-explorer.index', ['refresh' => 1]);
     $this->getJson($endpoint)->assertUnauthorized();
+    $this->getJson($forceRefresh)->assertUnauthorized();
     $this->get('/admin/speicher/ovh-explorer')->assertRedirect(route('login'));
     $this->actingAs($ordinaryAdmin)->getJson($endpoint)->assertForbidden();
+    $this->getJson($forceRefresh)->assertForbidden();
+    $this->travelTo(now()->startOfSecond());
     $this->actingAs($superAdmin)->getJson($endpoint)->assertOk()
         ->assertJsonPath('snapshot', null)->assertJsonPath('refreshing', true)->assertHeader('Cache-Control', 'no-store, private');
     $old = $this->getJson($endpoint)->assertOk()
@@ -101,11 +138,13 @@ test('only superadmins see the paginated production explorer and a failed refres
         ->assertJsonPath('snapshot.files.0.bytes', 123)
         ->assertJsonPath('snapshot.files.1.path', 'datei.txt')->json('snapshot');
 
-    $this->travel(30)->seconds();
-    $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot', $old)->assertJsonPath('refreshing', true);
-    $new = $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot.files.0.path', 'neu.txt')->json('snapshot');
-    $this->travel(30)->seconds();
-    $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot', $new)->assertJsonPath('refreshing', true);
+    $this->getJson($forceRefresh)->assertOk()->assertJsonPath('snapshot', $old)->assertJsonPath('refreshing', true);
+    $new = $this->getJson($endpoint)->assertOk()
+        ->assertJsonPath('snapshot.folders', ['Unterricht', 'Unterricht/Neu'])
+        ->assertJsonPath('snapshot.files.0.path', 'Unterricht/Neu/datei.txt')
+        ->assertJsonPath('snapshot.captured_at', $old['captured_at'])->json('snapshot');
+    expect($new['revision'])->not->toBe($old['revision']);
+    $this->getJson($forceRefresh)->assertOk()->assertJsonPath('snapshot', $new)->assertJsonPath('refreshing', true);
     $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot', $new)->assertJsonPath('failed_at', now()->timestamp)
         ->assertJsonPath('refreshing', false)->assertDontSee('provider-error-contains-private-path');
     $this->travel(30)->seconds();

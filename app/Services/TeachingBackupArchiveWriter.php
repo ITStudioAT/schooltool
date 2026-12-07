@@ -22,6 +22,8 @@ class TeachingBackupArchiveWriter
 
     public const FORMAT_VERSION = 3;
 
+    public const DISK_AWARE_FORMAT_VERSION = 4;
+
     public const LEGACY_TABLE_NAMES = [
         'schools',
         'schoolyears',
@@ -87,27 +89,29 @@ class TeachingBackupArchiveWriter
 
             $archiveIsOpen = true;
             $tableManifest = $this->addTables($archive, $payload['tables'] ?? [], $temporaryStreams);
-            $fileManifest = $this->addFiles($archive, $payload['files'] ?? [], $temporaryStreams);
-            $uniqueFileEntries = collect($fileManifest)->pluck('entry')->filter()->unique();
-            $totalUncompressedBytes = collect($tableManifest)->sum('size_bytes')
-                + $uniqueFileEntries->sum(function (string $entry) use ($fileManifest): int {
-                    return (int) (collect($fileManifest)->firstWhere('entry', $entry)['size_bytes'] ?? 0);
-                });
-
-            if (
-                count($tableManifest) + $uniqueFileEntries->count() + 1 > self::MAX_ENTRIES
-                || collect($tableManifest)->sum('size_bytes') > TeachingBackupArchiveReader::MAX_TOTAL_TABLE_BYTES
-                || $totalUncompressedBytes > self::MAX_TOTAL_UNCOMPRESSED_BYTES
-            ) {
+            $tableBytes = collect($tableManifest)->sum('size_bytes');
+            if ($tableBytes > TeachingBackupArchiveReader::MAX_TOTAL_TABLE_BYTES) {
                 throw new RuntimeException('The teaching backup archive exceeds the configured limits.');
+            }
+            $fileManifest = $this->addFiles(
+                $archive,
+                $payload['files'] ?? [],
+                $temporaryStreams,
+                self::MAX_TOTAL_UNCOMPRESSED_BYTES - $tableBytes,
+                self::MAX_ENTRIES - count($tableManifest) - 1,
+            );
+            $format = collect($fileManifest)->pluck('path')->duplicates()->isEmpty()
+                ? self::FORMAT_VERSION : self::DISK_AWARE_FORMAT_VERSION;
+            if ($format === self::FORMAT_VERSION) {
+                $fileManifest = array_map(fn (array $file): array => array_diff_key($file, ['portal_disk' => true]), $fileManifest);
             }
 
             $meta = is_array($payload['meta'] ?? null) ? $payload['meta'] : [];
-            $meta['format_version'] = self::FORMAT_VERSION;
+            $meta['format_version'] = $format;
 
             $manifest = [
                 'format' => 'schooltool-teaching-backup',
-                'format_version' => self::FORMAT_VERSION,
+                'format_version' => $format,
                 'meta' => $meta,
                 'tables' => $tableManifest,
                 'files' => $fileManifest,
@@ -117,10 +121,10 @@ class TeachingBackupArchiveWriter
                 json_encode($manifest, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
             );
 
-            $archive->addFromString(
-                'manifest.json',
-                json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
-            );
+            $manifestJson = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (strlen($manifestJson) > TeachingBackupArchiveReader::MAX_MANIFEST_BYTES || ! $archive->addFromString('manifest.json', $manifestJson)) {
+                throw new RuntimeException('The teaching backup manifest could not be stored within the archive limits.');
+            }
 
             $archiveClosed = $archive->close();
             $archiveIsOpen = false;
@@ -148,7 +152,7 @@ class TeachingBackupArchiveWriter
             }
 
             return [
-                'format_version' => self::FORMAT_VERSION,
+                'format_version' => $format,
                 'backup_created_at' => $meta['created_at'] ?? null,
                 'scope' => $meta['scope'] ?? null,
                 'content_hash' => $manifest['content_hash'],
@@ -243,14 +247,20 @@ class TeachingBackupArchiveWriter
      * @param  array<string, resource|null>  $temporaryStreams
      * @return array<int, array<string, mixed>>
      */
-    private function addFiles(ZipArchive $archive, array $files, array &$temporaryStreams): array
+    private function addFiles(ZipArchive $archive, array $files, array &$temporaryStreams, int $remainingBytes, int $remainingEntries): array
     {
         $manifest = [];
         $archiveEntries = [];
+        $logicalPaths = [];
 
         foreach ($files as $file) {
             $logicalPath = (string) ($file['path'] ?? '');
             $this->assertSafeLogicalPath($logicalPath);
+            $key = TeachingWorkSubmissions::archiveKey($file['portal_disk'] ?? null, $logicalPath);
+            if (isset($logicalPaths[$key])) {
+                throw new RuntimeException('The teaching backup contains duplicate file references.');
+            }
+            $logicalPaths[$key] = true;
             $entry = [
                 'path' => $logicalPath,
                 'exists' => (bool) ($file['exists'] ?? false),
@@ -259,6 +269,9 @@ class TeachingBackupArchiveWriter
                 'entry' => null,
                 'sha256' => null,
             ];
+            if (isset($file['portal_disk'])) {
+                $entry['portal_disk'] = $file['portal_disk'];
+            }
 
             if (! $entry['exists']) {
                 $manifest[] = $entry;
@@ -280,7 +293,7 @@ class TeachingBackupArchiveWriter
                 while (! feof($sourceStream)) {
                     $chunk = fread($sourceStream, 1024 * 1024);
 
-                    if ($chunk === false) {
+                    if ($chunk === false || ($chunk === '' && ! feof($sourceStream))) {
                         throw new RuntimeException("The backup file {$logicalPath} could not be read.");
                     }
 
@@ -315,11 +328,20 @@ class TeachingBackupArchiveWriter
             $temporaryPath = stream_get_meta_data($temporaryStream)['uri'] ?? null;
 
             if (! isset($archiveEntries[$archiveEntry])) {
+                $remainingBytes -= $sizeBytes;
+                $remainingEntries--;
+                if ($remainingBytes < 0 || $remainingEntries < 0) {
+                    throw new RuntimeException('The teaching backup archive exceeds the configured limits.');
+                }
                 if (! is_string($temporaryPath) || ! $archive->addFile($temporaryPath, $archiveEntry)) {
                     throw new RuntimeException("The backup file {$logicalPath} could not be added to the archive.");
                 }
 
                 $archiveEntries[$archiveEntry] = true;
+            } elseif (is_string($temporaryPath)) {
+                fclose($temporaryStream);
+                unset($temporaryStreams[$temporaryPath]);
+                @unlink($temporaryPath);
             }
 
             $entry['entry'] = $archiveEntry;

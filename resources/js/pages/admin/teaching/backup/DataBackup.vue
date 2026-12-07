@@ -316,6 +316,15 @@
                         JSON exportieren
                     </v-btn>
                     <v-btn
+                        v-if="selected_preview?.portal_recovery_available"
+                        color="warning"
+                        variant="tonal"
+                        min-height="44"
+                        :disabled="!canRestoreFull || restore_loading"
+                        @click="openFullRestoreDialog('portal_recovery')">
+                        Fehlende OVH-Abgaben ergänzen
+                    </v-btn>
+                    <v-btn
                         color="error"
                         variant="tonal"
                         prepend-icon="mdi-database-refresh-outline"
@@ -479,10 +488,14 @@
             <v-card rounded="lg">
                 <v-card-title class="text-subtitle-1 d-flex align-center ga-2 pt-4 px-4">
                     <v-icon size="20" color="error">mdi-alert-outline</v-icon>
-                    Vollständig wiederherstellen
+                    {{ full_restore_mode === 'portal_recovery' ? 'Fehlende OVH-Abgaben ergänzen' : 'Vollständig wiederherstellen' }}
                 </v-card-title>
                 <v-card-text class="px-4 pb-2">
-                    <div class="text-body-2">
+                    <div v-if="full_restore_mode === 'portal_recovery'" class="text-body-2">
+                        Fehlende OVH-Dateien werden aus dieser Datensicherung ergänzt, wenn sie zu einer aktuellen Abgabe mit derselben Prüfsumme gehören.
+                        Vorhandene Dateien, Unterrichtsdaten und Sicherungen bleiben erhalten.
+                    </div>
+                    <div v-else class="text-body-2">
                         Die aktuellen Unterrichtsdaten dieses Schuljahres werden durch die ausgewählte Datensicherung ersetzt.
                     </div>
                     <div class="text-body-2 text-medium-emphasis mt-2">
@@ -500,8 +513,9 @@
                         prepend-icon="mdi-database-refresh-outline"
                         :loading="full_restore_loading"
                         :disabled="!canRestoreFull"
+                        min-height="44"
                         @click="restoreFull">
-                        Vollständig wiederherstellen
+                        {{ full_restore_mode === 'portal_recovery' ? 'OVH-Abgaben ergänzen' : 'Vollständig wiederherstellen' }}
                     </v-btn>
                 </v-card-actions>
             </v-card>
@@ -536,6 +550,7 @@ export default {
             restore_loading: false,
             full_restore_loading: false,
             full_restore_confirm_open: false,
+            full_restore_mode: 'full',
             restore_error: '',
             restore_result: null,
             restore_report_open: false,
@@ -838,11 +853,12 @@ export default {
             }
         },
 
-        openFullRestoreDialog() {
+        openFullRestoreDialog(mode = 'full') {
             if (!this.selected_preview_backup?.id || !this.canRestoreFull) {
                 return
             }
 
+            this.full_restore_mode = mode === 'portal_recovery' ? mode : 'full'
             this.full_restore_confirm_open = true
         },
 
@@ -864,7 +880,10 @@ export default {
             this.restore_result = null
 
             try {
-                const response = await axios.post(`/api/admin/teaching/backups/${this.selected_preview_backup.id}/restore-full`)
+                const endpoint = '/api/admin/teaching/backups/' + this.selected_preview_backup.id
+                const response = this.full_restore_mode === 'portal_recovery'
+                    ? await axios.post(endpoint + '/recover-portal-files', { confirm_missing_only: true })
+                    : await axios.post(endpoint + '/restore-full')
                 this.restore_result = response.data?.data || null
                 this.closeRestorePreviewAfterSuccess()
 
@@ -874,7 +893,7 @@ export default {
                     this.restore_error = 'Wiederherstellung wurde gestartet, aber der Verlauf konnte nicht aktualisiert werden.'
                 }
             } catch (error) {
-                this.restore_error = error?.response?.data?.message || 'Vollständige Wiederherstellung konnte nicht durchgeführt werden.'
+                this.restore_error = error?.response?.data?.message || 'Wiederherstellung konnte nicht durchgeführt werden.'
             } finally {
                 this.full_restore_loading = false
                 this.full_restore_confirm_open = false
@@ -1370,7 +1389,7 @@ export default {
         },
 
         restoreRunTypeLabel(type) {
-            return type === 'full' ? 'Vollständig' : 'Teilweise'
+            return { full: 'Vollständig', portal_recovery: 'Fehlende OVH-Abgaben' }[type] || 'Teilweise'
         },
 
         restoreRunStatusLabel(status) {

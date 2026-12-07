@@ -791,6 +791,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/teaching/backups/{backup}/preview', [TeachingBackupController::class, 'preview']);
         Route::post('/admin/teaching/backups/{backup}/restore', [TeachingBackupController::class, 'restore']);
         Route::post('/admin/teaching/backups/{backup}/restore-full', [TeachingBackupController::class, 'restoreFull']);
+        Route::post('/admin/teaching/backups/{backup}/recover-portal-files', [TeachingBackupController::class, 'recoverPortalFiles']);
         Route::delete('/admin/teaching/backups/{backup}', [TeachingBackupController::class, 'destroy']);
         Route::get('/admin/teaching/backups/{backup}/download', [TeachingBackupController::class, 'download']);
         Route::get('/admin/teaching/courses/{course}/performances_pdf', [TeachingCourseController::class, 'coursePerformancesPdf']);

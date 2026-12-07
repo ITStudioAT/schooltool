@@ -756,6 +756,27 @@ describe('Teaching data backup page', () => {
         expect(ctx.full_restore_confirm_open).toBe(false)
     })
 
+    it('queues the missing-file recovery with an explicit confirmation', async () => {
+        const methods = (DataBackup as any).methods
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { data: { queued: true } } })
+        const ctx = {
+            selected_preview_backup: { id: 12 },
+            canRestoreFull: true,
+            full_restore_mode: 'full',
+            full_restore_confirm_open: false,
+            closeRestorePreviewAfterSuccess: vi.fn(),
+            loadBackups: vi.fn(),
+        }
+
+        methods.openFullRestoreDialog.call(ctx, 'portal_recovery')
+        expect(ctx.full_restore_confirm_open).toBe(true)
+        await methods.restoreFull.call(ctx)
+
+        expect(axios.post).toHaveBeenCalledWith('/api/admin/teaching/backups/12/recover-portal-files', { confirm_missing_only: true })
+        expect(ctx.full_restore_confirm_open).toBe(false)
+        expect(methods.restoreRunTypeLabel('portal_recovery')).toBe('Fehlende OVH-Abgaben')
+    })
+
     it('summarizes queued full restore results', () => {
         const methods = (DataBackup as any).methods
 

@@ -11,6 +11,7 @@ use App\Models\TeachingEntryDefinition;
 use App\Models\User;
 use App\Services\ParentStudentAccessService;
 use App\Services\TeachingCourseStudentEntryService;
+use App\Services\TeachingFileRollback;
 use App\Services\TeachingWorkMarkdownImport;
 use App\Services\TeachingWorkPortalReopening;
 use App\Services\TeachingWorkStudentDistribution;
@@ -19,7 +20,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Spatie\LaravelPdf\Facades\Pdf;
@@ -163,52 +163,66 @@ class CourseWorkTaskController extends Controller
 
     public function submit(Request $request, int $courseId, TeachingCourseWork $course_work, ParentStudentAccessService $access,
         TeachingWorkStudentDistribution $distribution, TeachingWorkSubmissions $submissions,
-        TeachingWorkPortalReopening $reopening, ?string $fileId = null): JsonResponse
+        TeachingWorkPortalReopening $reopening, TeachingFileRollback $fileRollback, ?string $fileId = null): JsonResponse
     {
         $student = $access->authenticatedStudent();
         abort_unless($student, 403);
         $course = $this->authorizedCourse($courseId, $student);
         abort_unless((int) $course_work->teaching_course_id === $courseId, 404);
-        $upload = $fileId === null ? $request->validate(['file' => ['required', 'file', 'max:'.TeachingWorkSubmissions::MAX_FILE_KIB]])['file'] : null;
-        $createdFile = null;
+        $prepared = null;
+        if ($fileId === null) {
+            $upload = $request->validate(['file' => ['required', 'file', 'max:'.TeachingWorkSubmissions::MAX_FILE_KIB]])['file'];
+            $work = $course->teachingCourseWorks()->findOrFail($course_work->id);
+            $work->setRelation('teachingCourse', $course);
+            $this->assertPortalSubmissionOpen($work, $student, $distribution, $reopening);
+            $prepared = $submissions->prepareUpload($work, $student, $upload);
+        }
+
+        $staged = $prepared['staged'] ?? null;
+        $tracked = false;
         try {
-            $receipts = DB::transaction(function () use ($course, $course_work, $student, $distribution, $submissions, $reopening, $fileId, $upload, &$createdFile): array {
+            [$receipts, $adopted] = $fileRollback->transaction(function () use ($course, $course_work, $student, $distribution, $submissions, $reopening, $fileId, $prepared, $staged, $fileRollback, &$tracked): array {
+                if ($staged !== null) {
+                    $fileRollback->track($staged['disk'], $staged['path']);
+                    $tracked = true;
+                }
                 $work = $course->teachingCourseWorks()->lockForUpdate()->findOrFail($course_work->id);
                 $work->setRelation('teachingCourse', $course);
-                $status = $distribution->studentTaskStatus($work, $student);
-                abort_unless($status !== null, 404);
-                $personal = $reopening->deadlineFor($work, $student, $status);
-                if ($personal === null) {
-                    $work->assertStudentReleaseOpen();
-                    abort_unless(in_array($status, ['released', 'email_delivery'], true), 409, 'Die Aufgabe ist derzeit nicht freigegeben.');
-                }
-                abort_unless((TeachingWorkSubmissions::method($work)['channel'] ?? null) === 'portal', 409, 'Für diese Aufgabe ist keine Abgabe im Schülerbereich vorgesehen.');
-                abort_if($personal?->isPast() ?? TeachingWorkSubmissions::expired($work), 409, 'Die Abgabefrist ist abgelaufen.');
-                if ($fileId === null) {
-                    $submissions->upload($work, $student, $upload, $createdFile);
-                } else {
+                $this->assertPortalSubmissionOpen($work, $student, $distribution, $reopening);
+                $adopted = false;
+                if ($prepared !== null) {
+                    $adopted = $submissions->recordUpload($work, $student, $prepared);
+                } elseif ($fileId !== null) {
                     $submissions->withdraw($work, $student, $fileId);
                 }
 
-                return TeachingWorkSubmissions::receipts($work, $student);
+                return [TeachingWorkSubmissions::receipts($work, $student), $adopted];
             });
         } catch (Throwable $exception) {
-            if ($createdFile !== null) {
-                try {
-                    $stored = $course_work->fresh()?->status['portal_submissions'] ?? [];
-                    if (! collect($stored)->contains(fn (array $file): bool => ($file['file_path'] ?? null) === $createdFile['path']
-                        && ($file['storage_disk'] ?? null) === $createdFile['disk'])) {
-                        TeachingWorkSubmissions::cleanupUncommittedFile($createdFile['disk'], $createdFile['path']);
-                    }
-                } catch (Throwable) {
-                    // If the commit outcome cannot be checked, retain the object rather than risk data loss.
-                    Log::warning('Portal submission cleanup deferred because its database reference could not be verified.', ['disk' => $createdFile['disk']]);
-                }
+            if ($staged !== null && ! $tracked) {
+                TeachingWorkSubmissions::cleanupUncommittedFile($staged['disk'], $staged['path']);
             }
             throw $exception;
         }
+        if ($staged !== null && ! $adopted) {
+            TeachingWorkSubmissions::cleanupUncommittedFile($staged['disk'], $staged['path']);
+        }
 
         return response()->json(['files' => $receipts])->header('Cache-Control', 'private, no-store');
+    }
+
+    private function assertPortalSubmissionOpen(TeachingCourseWork $work, User $student,
+        TeachingWorkStudentDistribution $distribution, TeachingWorkPortalReopening $reopening): void
+    {
+        $status = $distribution->studentTaskStatus($work, $student);
+        abort_unless($status !== null, 404);
+        $personal = $reopening->deadlineFor($work, $student, $status);
+        if ($personal === null) {
+            $work->assertStudentReleaseOpen();
+            abort_unless(in_array($status, ['released', 'email_delivery'], true), 409, 'Die Aufgabe ist derzeit nicht freigegeben.');
+        }
+        abort_unless((TeachingWorkSubmissions::method($work)['channel'] ?? null) === 'portal', 409, 'Für diese Aufgabe ist keine Abgabe im Schülerbereich vorgesehen.');
+        abort_if($personal?->isPast() ?? TeachingWorkSubmissions::expired($work), 409, 'Die Abgabefrist ist abgelaufen.');
     }
 
     public function download(int $courseId, TeachingCourseWork $course_work, string $fileId, ParentStudentAccessService $access, TeachingWorkStudentDistribution $distribution): StreamedResponse

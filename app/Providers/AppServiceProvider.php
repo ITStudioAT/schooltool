@@ -11,9 +11,12 @@ use App\Services\OvhProductionStorage;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\SchoolUserLicenceAssignmentService;
 use App\Services\SchoolyearService;
+use App\Services\TeachingFileRollback;
 use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Notifications\Events\NotificationSending;
@@ -42,6 +45,7 @@ class AppServiceProvider extends ServiceProvider
     {
         Fortify::ignoreRoutes();
         $this->app->singleton(SchoolUserLicenceAssignmentService::class);
+        $this->app->singleton(TeachingFileRollback::class);
     }
 
     /**
@@ -49,6 +53,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Event::listen(TransactionBeginning::class, [TeachingFileRollback::class, 'transactionBeginning']);
+        Event::listen(TransactionRolledBack::class, [TeachingFileRollback::class, 'rolledBack']);
+
         Storage::extend(OvhProductionStorage::DRIVER, fn ($app, array $settings) => $app
             ->make(OvhProductionStorage::class)
             ->disk($app['filesystem'], $settings));

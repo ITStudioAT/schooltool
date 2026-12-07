@@ -68,7 +68,10 @@ class PersonalTeachingBackupService
         'teaching_course_date_material_attachments' => ['source_teaching_curriculum_document_id' => 'teaching_curriculum_documents'],
     ];
 
-    public function __construct(private PersonalTeachingBackupRecoveryService $recovery) {}
+    public function __construct(
+        private PersonalTeachingBackupRecoveryService $recovery,
+        private TeachingFileRollback $fileRollback,
+    ) {}
 
     public function create(User $user): PersonalTeachingBackup
     {
@@ -158,7 +161,7 @@ class PersonalTeachingBackupService
     public function restore(User $user, PersonalTeachingBackup $backup): void
     {
         abort_unless((int) $backup->user_id === (int) $user->id && (int) $backup->school_id === (int) $user->school_id, 404);
-        DB::transaction(function () use ($user, $backup): void {
+        $this->fileRollback->transaction(function () use ($user, $backup): void {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
             abort_unless((int) $lockedUser->school_id === (int) $backup->school_id, 404);
             $freshBackup = $backup->fresh();
@@ -398,15 +401,16 @@ class PersonalTeachingBackupService
             }
             foreach (['evaluation_pdfs', 'dispatch_logs', 'student_task_files', 'portal_submissions'] as $key) {
                 foreach ($status[$key] ?? [] as $index => $file) {
-                    $this->assertSafeFilePath('teaching_course_works', $row + ['school_id' => $course['school_id']], $file['file_path'], $file['storage_disk']);
-                    if ($key === 'portal_submissions' && ! in_array($file['storage_disk'], ['local', TeachingWorkSubmissions::OVH_DISK], true)) {
-                        $this->invalid('Eine Portalabgabe hat einen ungültigen Speicherort.');
-                    }
-                    $disk = $key === 'portal_submissions' && $file['storage_disk'] === TeachingWorkSubmissions::OVH_DISK
-                        ? TeachingWorkSubmissions::OVH_DISK : 'local';
-                    $reference = ['table' => 'teaching_course_works', 'id' => (int) $row['id'], 'column' => "status.{$key}.{$index}.file_path", 'disk' => $disk, 'path' => $file['file_path']];
+                    $reference = ['table' => 'teaching_course_works', 'id' => (int) $row['id'], 'column' => "status.{$key}.{$index}.file_path"];
                     if ($key === 'portal_submissions') {
-                        $reference += ['_expected_sha256' => $file['sha256'] ?? null, '_expected_size' => $file['size'] ?? null];
+                        $portal = TeachingWorkSubmissions::storageReferenceFor((int) $course['school_id'], (int) $row['id'], $file);
+                        if ($portal === null) {
+                            $this->invalid('Eine Portalabgabe hat einen ungültigen Speicherort.');
+                        }
+                        $reference += $portal + ['_expected_sha256' => $file['sha256'] ?? null, '_expected_size' => $file['size'] ?? null];
+                    } else {
+                        $this->assertSafeFilePath('teaching_course_works', $row + ['school_id' => $course['school_id']], $file['file_path'], $file['storage_disk']);
+                        $reference += ['disk' => 'local', 'path' => $file['file_path']];
                     }
                     $files[] = $reference;
                 }
@@ -466,9 +470,11 @@ class PersonalTeachingBackupService
 
     private function assertPortalSubmissionIntegrity(array $file, string $content): void
     {
-        if ((($file['_expected_sha256'] ?? null) !== null
-                && (! is_string($file['_expected_sha256']) || ! hash_equals($file['_expected_sha256'], hash('sha256', $content))))
-            || (($file['_expected_size'] ?? null) !== null && $file['_expected_size'] !== strlen($content))) {
+        if (! TeachingWorkSubmissions::matchesIntegrity(
+            ['sha256' => $file['_expected_sha256'] ?? null, 'size' => $file['_expected_size'] ?? null],
+            strlen($content),
+            hash('sha256', $content),
+        )) {
             $this->invalid('Eine Portalabgabe ist beschädigt oder unvollständig.');
         }
     }
@@ -490,11 +496,19 @@ class PersonalTeachingBackupService
                     if ($fileBytes + Storage::disk($disk)->size($path) > self::MAX_FILE_BYTES) {
                         $this->invalid('Die Unterrichtsdateien überschreiten zusammen die Sicherungsgrenze von 25 MiB. Es wurde keine unvollständige Sicherung angelegt.');
                     }
-                    $content = Storage::disk($disk)->get($path);
+                    $stream = Storage::disk($disk)->readStream($path);
+                    if (! is_resource($stream)) {
+                        continue;
+                    }
+                    try {
+                        $content = stream_get_contents($stream, self::MAX_FILE_BYTES - $fileBytes + 1);
+                    } finally {
+                        fclose($stream);
+                    }
                     if (is_string($content)) {
                         $fileBytes += strlen($content);
                         if ($fileBytes > self::MAX_FILE_BYTES) {
-                            $this->invalid('Die Unterrichtsdateien überschreiten zusammen die Sicherungsgrenze von 25 MiB.');
+                            $this->invalid('Die Unterrichtsdateien überschreiten zusammen die Sicherungsgrenze von 25 MiB. Für größere Datenbestände steht die Schuldatensicherung zur Verfügung.');
                         }
 
                         return $content;
@@ -515,18 +529,16 @@ class PersonalTeachingBackupService
     private function restoreFiles(array &$tables, array $files): void
     {
         foreach ($files as $file) {
-            $disk = $file['table'] === 'teaching_course_works' && str_starts_with($file['column'], 'status.portal_submissions.')
-                ? TeachingWorkSubmissions::writeDisk() : 'local';
+            $isPortal = $file['table'] === 'teaching_course_works' && str_starts_with($file['column'], 'status.portal_submissions.');
+            $disk = $isPortal ? TeachingWorkSubmissions::writeDisk() : 'local';
             $directory = 'teaching/personal_restores/';
-            if ($disk === TeachingWorkSubmissions::OVH_DISK) {
+            if ($isPortal) {
                 $work = collect($tables['teaching_course_works'])->firstWhere('id', $file['id']);
                 $course = collect($tables['teaching_courses'])->firstWhere('id', $work['teaching_course_id']);
                 $directory = "teaching/work_submissions/{$course['school_id']}/restored/";
             }
             $path = $file['column'] === 'materials.archive_path' ? 'teaching/imported_curricula/'.Str::uuid().'.zip' : $directory.Str::uuid();
-            DB::afterRollBack(static function () use ($disk, $path): void {
-                TeachingWorkSubmissions::cleanupUncommittedFile($disk, $path);
-            });
+            $this->fileRollback->track($disk, $path);
             if (! Storage::disk($disk)->put($path, base64_decode($file['content'], true), ['visibility' => 'private'])) {
                 $this->invalid('Eine Datei konnte nicht wiederhergestellt werden.');
             }

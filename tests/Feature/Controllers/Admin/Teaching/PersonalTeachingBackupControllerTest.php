@@ -235,9 +235,15 @@ test('personal backup file limits reject the complete operation before reading o
         $disk->shouldReceive('size')->once()->with($path)->andReturn($size);
         $totalSize += $size;
         if ($totalSize > 25 * 1024 * 1024) {
-            $disk->shouldNotReceive('get')->with($path);
+            $disk->shouldNotReceive('readStream')->with($path);
         } else {
-            $disk->shouldReceive('get')->once()->with($path)->andReturn(str_repeat('x', $size));
+            $disk->shouldReceive('readStream')->once()->with($path)->andReturnUsing(function () use ($size) {
+                $stream = fopen('php://temp', 'w+b');
+                fwrite($stream, str_repeat('x', $size));
+                rewind($stream);
+
+                return $stream;
+            });
         }
     }
     Storage::shouldReceive('disk')->with('local')->andReturn($disk);

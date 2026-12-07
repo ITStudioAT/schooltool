@@ -1,18 +1,29 @@
 <template>
     <v-card tag="section" variant="outlined" aria-labelledby="ovh-explorer-title">
         <v-card-text>
-            <div class="d-flex flex-wrap justify-space-between align-center ga-2 mb-4">
+            <div class="d-flex flex-wrap justify-space-between align-center ga-2 mb-3">
                 <h2 id="ovh-explorer-title" class="text-h6">OVH Explorer</h2>
-                <p role="status" class="text-body-2 text-medium-emphasis">
+                <v-btn variant="tonal" prepend-icon="mdi-refresh" :disabled="manualRefresh" @click="refreshInventory">
+                    Aktualisieren
+                </v-btn>
+            </div>
+            <section class="mb-4" aria-labelledby="ovh-explorer-inventory-title">
+                <h3 id="ovh-explorer-inventory-title" class="text-subtitle-1 font-weight-bold mb-2">
+                    Aktueller Bestand im OVH-Produktionsbucket
+                </h3>
+                <OvhInventoryTotals :totals="statistics?.totals" :aria-busy="statisticsBusy" />
+                <p v-if="statisticsMessage" role="status" class="text-body-2 text-medium-emphasis mt-2">
+                    {{ statisticsMessage }}
+                </p>
+                <p role="status" class="text-body-2 text-medium-emphasis mt-2">
                     <template v-if="snapshot">
-                        Stand <time :datetime="isoDate(snapshot.captured_at)">{{ formatDate(snapshot.captured_at) }}</time>
-                        <span v-if="unavailable"> · Aktualisierung fehlgeschlagen</span>
-                        <span v-else-if="refreshing"> · Wird aktualisiert …</span>
+                        Stand <time :datetime="isoDate(snapshot.captured_at)">{{ formatInventoryDate(snapshot.captured_at) }}</time>
+                        <span v-if="unavailable && !manualRefresh"> · Aktualisierung fehlgeschlagen</span>
                     </template>
-                    <template v-else-if="unavailable">{{ errorMessage }}</template>
+                    <template v-else-if="unavailable && !manualRefresh">{{ errorMessage }}</template>
                     <template v-else>OVH-Bestand wird geladen …</template>
                 </p>
-            </div>
+            </section>
 
             <div v-if="snapshot" class="ovh-explorer__layout">
                 <nav aria-label="Ordner" class="ovh-explorer__sidebar">
@@ -59,18 +70,20 @@
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="path in currentFolders" :key="'folder:' + path">
+                            <tr v-for="{ path, bytes } in currentFolders" :key="'folder:' + path">
                                 <td>
                                     <button type="button" class="ovh-explorer__link" @click="selectFolder(path)">
                                         <v-icon icon="mdi-folder-outline" size="small" aria-hidden="true" /> {{ nameOf(path) }}
                                     </button>
                                 </td>
-                                <td class="text-end">–</td>
+                                <td class="text-end text-no-wrap" :title="bytes == null ? undefined : formatNumber(bytes) + ' Byte'">
+                                    {{ bytes == null ? '–' : formatBytes(bytes) }}
+                                </td>
                                 <td>–</td>
                             </tr>
                             <tr v-for="file in currentFiles" :key="'file:' + file.path">
                                 <td><v-icon icon="mdi-file-outline" size="small" aria-hidden="true" /> {{ nameOf(file.path) }}</td>
-                                <td class="text-end text-no-wrap" :title="number.format(file.bytes) + ' Byte'">{{ formatSize(file.bytes) }}</td>
+                                <td class="text-end text-no-wrap" :title="formatNumber(file.bytes) + ' Byte'">{{ formatBytes(file.bytes) }}</td>
                                 <td class="text-no-wrap">
                                     <time v-if="file.modified_at != null" :datetime="isoDate(file.modified_at)">{{ formatDate(file.modified_at) }}</time>
                                     <span v-else>–</span>
@@ -87,26 +100,39 @@
 
 <script setup>
 import axios from 'axios'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { index } from '@/actions/App/Http/Controllers/Admin/OvhStorageExplorerController'
+import OvhInventoryTotals from './OvhInventoryTotals.vue'
+import { calculateInventoryStatistics } from './ovhExplorerStatistics'
+import { formatBytes, formatInventoryDate, formatNumber, isoDate } from './ovhInventoryFormat'
 
-const snapshot = ref(null)
-const refreshing = ref(true)
+const snapshot = shallowRef(null)
+const statistics = shallowRef(null)
+const statisticsState = ref('idle')
+const manualRefresh = ref(false)
 const unavailable = ref(false)
 const errorMessage = ref('')
 const selected = ref('')
 const expanded = ref(new Set())
-const request = new AbortController()
 const collator = new Intl.Collator('de-AT', { numeric: true })
-const number = new Intl.NumberFormat('de-AT', { maximumFractionDigits: 2 })
 const date = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeStyle: 'short' })
 let timer
+let inventoryRequest
+let statisticsRequest
 
 const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 const nameOf = path => path.slice(path.lastIndexOf('/') + 1) || '(leerer Pfadabschnitt)'
-const isoDate = timestamp => new Date(timestamp * 1000).toISOString()
 const formatDate = timestamp => date.format(timestamp * 1000)
 const compareNames = (first, second) => collator.compare(nameOf(first), nameOf(second))
+const snapshotRevision = inventory => inventory?.revision ?? inventory?.captured_at
+
+const statisticsBusy = computed(() => manualRefresh.value || statisticsState.value === 'loading')
+const statisticsMessage = computed(() => {
+    if (manualRefresh.value) return 'Kennzahlen werden nach der Inventur aktualisiert …'
+    if (statisticsState.value === 'loading') return 'Kennzahlen werden berechnet …'
+    if (statisticsState.value === 'error') return 'Kennzahlen konnten nicht berechnet werden.'
+    return ''
+})
 
 const children = computed(() => {
     const folders = new Map()
@@ -124,7 +150,13 @@ const children = computed(() => {
     return { folders, files }
 })
 
-const currentFolders = computed(() => children.value.folders.get(selected.value) ?? [])
+const currentFolders = computed(() => {
+    const folderSizes = statistics.value?.folderSizes
+    return (children.value.folders.get(selected.value) ?? []).map(path => ({
+        path,
+        bytes: folderSizes ? folderSizes.get(path) ?? 0 : null,
+    }))
+})
 const currentFiles = computed(() => children.value.files.get(selected.value) ?? [])
 const breadcrumbs = computed(() => {
     const paths = []
@@ -153,40 +185,75 @@ function toggleFolder(path) {
     else expanded.value.add(path)
 }
 
-function formatSize(bytes) {
-    const units = ['Byte', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
-    const power = bytes < 1024 ? 0 : Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
-    return number.format(bytes / 1024 ** power) + ' ' + units[power]
+async function updateStatistics(inventory) {
+    statisticsRequest?.abort()
+    const currentRequest = new AbortController()
+    statisticsRequest = currentRequest
+    statistics.value = null
+    statisticsState.value = 'loading'
+
+    try {
+        const result = await calculateInventoryStatistics(inventory, currentRequest.signal)
+        if (currentRequest.signal.aborted) return
+        statistics.value = result
+        statisticsState.value = 'ready'
+    } catch {
+        if (!currentRequest.signal.aborted) statisticsState.value = 'error'
+    }
 }
 
-async function loadInventory() {
+function refreshInventory() {
+    if (manualRefresh.value) return
+    manualRefresh.value = true
+    void loadInventory(true)
+}
+
+async function loadInventory(force = false) {
+    window.clearTimeout(timer)
+    inventoryRequest?.abort()
+    const request = new AbortController()
+    inventoryRequest = request
     let retry = true
+    let delay = 30000
     try {
-        const { data } = await axios.get(index.url(), { signal: request.signal, timeout: 15000, headers: { Accept: 'application/json' } })
+        const url = force ? index.url({ query: { refresh: 1 } }) : index.url()
+        const { data } = await axios.get(url, { signal: request.signal, timeout: 15000, headers: { Accept: 'application/json' } })
         if (request.signal.aborted) return
-        snapshot.value = data.snapshot
-        refreshing.value = data.refreshing
+        if (data.refreshing) delay = 1800
+        else manualRefresh.value = false
         unavailable.value = data.failed_at != null
         errorMessage.value = 'Der OVH-Bestand konnte nicht gelesen werden.'
-        const existing = new Set(snapshot.value?.folders ?? [])
-        while (selected.value !== '' && !existing.has(selected.value)) selected.value = parentOf(selected.value)
-        for (const path of expanded.value) if (!existing.has(path)) expanded.value.delete(path)
+        if (data.snapshot && snapshotRevision(data.snapshot) !== snapshotRevision(snapshot.value)) {
+            snapshot.value = data.snapshot
+            const existing = new Set(data.snapshot.folders)
+            while (selected.value !== '' && !existing.has(selected.value)) selected.value = parentOf(selected.value)
+            for (const path of expanded.value) if (!existing.has(path)) expanded.value.delete(path)
+            void updateStatistics(data.snapshot)
+        } else if (snapshot.value && statisticsState.value === 'error') {
+            void updateStatistics(snapshot.value)
+        }
     } catch (error) {
         if (request.signal.aborted) return
-        refreshing.value = false
+        manualRefresh.value = false
         unavailable.value = true
         retry = ![401, 403, 419].includes(error.response?.status)
         errorMessage.value = retry ? 'Der OVH-Bestand konnte nicht gelesen werden.' : 'Die Superadmin-Sitzung ist abgelaufen oder der Zugriff fehlt.'
-        if (!retry) snapshot.value = null
+        if (!retry) {
+            snapshot.value = null
+            statisticsRequest?.abort()
+            statistics.value = null
+            statisticsState.value = 'idle'
+        }
     } finally {
-        if (retry && !request.signal.aborted) timer = window.setTimeout(loadInventory, refreshing.value ? 1800 : 30000)
+        if (retry && !request.signal.aborted) timer = window.setTimeout(loadInventory, delay)
     }
 }
 
 onMounted(loadInventory)
 onBeforeUnmount(() => {
     window.clearTimeout(timer)
-    request.abort()
+    inventoryRequest?.abort()
+    statisticsRequest?.abort()
 })
 </script>
 

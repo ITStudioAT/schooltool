@@ -4,12 +4,14 @@ namespace App\Http\Controllers\Admin\Teaching;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\Teaching\RestoreTeachingBackupJob;
+use App\Models\Schoolyear;
 use App\Models\TeachingBackup;
 use App\Models\TeachingBackupRestoreRun;
 use App\Models\User;
 use App\Services\TeachingBackupService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use JsonException;
@@ -178,7 +180,7 @@ class TeachingBackupController extends Controller
         ]);
     }
 
-    public function destroy(TeachingBackup $backup): JsonResponse
+    public function destroy(TeachingBackup $backup, TeachingBackupService $service): JsonResponse
     {
         if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -188,8 +190,12 @@ class TeachingBackupController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        Storage::disk($backup->disk)->delete($backup->path);
-        $backup->delete();
+        try {
+            $deleted = $service->deleteWhenIdle($backup);
+        } catch (RuntimeException) {
+            abort(503, 'Die Sicherungsdatei konnte nicht entfernt werden.');
+        }
+        abort_unless($deleted, 409, 'Die Datensicherung wird gerade für eine Wiederherstellung benötigt.');
 
         return response()->json([
             'data' => [
@@ -293,12 +299,26 @@ class TeachingBackupController extends Controller
 
     public function restoreFull(Request $request, TeachingBackup $backup, TeachingBackupService $service): JsonResponse
     {
+        return $this->queueRestore($request, $backup, $service, 'full');
+    }
+
+    public function recoverPortalFiles(Request $request, TeachingBackup $backup, TeachingBackupService $service): JsonResponse
+    {
+        return $this->queueRestore($request, $backup, $service, TeachingBackupService::PORTAL_RECOVERY);
+    }
+
+    private function queueRestore(Request $request, TeachingBackup $backup, TeachingBackupService $service, string $type): JsonResponse
+    {
         if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
         if ($backup->school_id !== $authUser->school_id || $backup->schoolyear_id !== $authUser->schoolyear_id) {
             abort(403, 'Sie haben keine Berechtigung');
+        }
+
+        if ($type === TeachingBackupService::PORTAL_RECOVERY) {
+            $request->validate(['confirm_missing_only' => ['accepted']]);
         }
 
         if (! Storage::disk($backup->disk)->exists($backup->path)) {
@@ -315,7 +335,7 @@ class TeachingBackupController extends Controller
             abort(422, 'Datensicherung kann nicht gelesen werden');
         }
 
-        $run = $this->startRestoreRun($backup, $authUser, 'full', [], 'pending', $this->restoreAuditMetadata($request, $backup, $authUser, 'full', []));
+        $run = $this->startRestoreRun($backup, $authUser, $type, [], 'pending', $this->restoreAuditMetadata($request, $backup, $authUser, $type, []));
         $run->update([
             'message' => 'Wiederherstellung wurde in die Warteschlange gestellt.',
         ]);
@@ -331,7 +351,9 @@ class TeachingBackupController extends Controller
         return response()->json([
             'data' => [
                 'queued' => true,
-                'message' => 'Vollständige Wiederherstellung wurde gestartet. Der Verlauf zeigt den Fortschritt.',
+                'message' => $type === TeachingBackupService::PORTAL_RECOVERY
+                    ? 'Wiederherstellung fehlender OVH-Abgaben wurde gestartet. Der Verlauf zeigt den Fortschritt.'
+                    : 'Vollständige Wiederherstellung wurde gestartet. Der Verlauf zeigt den Fortschritt.',
                 'restore_run' => $this->restoreRunPayload($run->refresh()),
             ],
         ], 202);
@@ -380,20 +402,29 @@ class TeachingBackupController extends Controller
      */
     private function startRestoreRun(TeachingBackup $backup, User $authUser, string $type, array $selection, string $status = 'running', array $auditMetadata = []): TeachingBackupRestoreRun
     {
-        return TeachingBackupRestoreRun::query()->create([
-            'teaching_backup_id' => $backup->id,
-            'school_id' => $backup->school_id,
-            'schoolyear_id' => $backup->schoolyear_id,
-            'user_id' => $authUser->id,
-            'type' => $type,
-            'status' => $status,
-            'progress_current' => 0,
-            'progress_total' => $type === 'full' ? 3 : 1,
-            'selection' => $selection,
-            'audit_metadata' => $auditMetadata,
-            'started_at' => now(),
-            'message' => 'Wiederherstellung gestartet.',
-        ]);
+        return DB::transaction(function () use ($backup, $authUser, $type, $selection, $status, $auditMetadata): TeachingBackupRestoreRun {
+            Schoolyear::query()->lockForUpdate()->findOrFail($backup->schoolyear_id);
+            TeachingBackup::query()->lockForUpdate()->findOrFail($backup->id);
+            abort_if(TeachingBackupRestoreRun::query()
+                ->where('school_id', $backup->school_id)->where('schoolyear_id', $backup->schoolyear_id)
+                ->whereIn('status', TeachingBackupService::ACTIVE_RESTORE_STATUSES)->exists(),
+                409, 'Eine Wiederherstellung läuft bereits.');
+
+            return TeachingBackupRestoreRun::query()->create([
+                'teaching_backup_id' => $backup->id,
+                'school_id' => $backup->school_id,
+                'schoolyear_id' => $backup->schoolyear_id,
+                'user_id' => $authUser->id,
+                'type' => $type,
+                'status' => $status,
+                'progress_current' => 0,
+                'progress_total' => $type === 'full' ? 3 : 1,
+                'selection' => $selection,
+                'audit_metadata' => $auditMetadata,
+                'started_at' => now(),
+                'message' => 'Wiederherstellung gestartet.',
+            ]);
+        });
     }
 
     /**

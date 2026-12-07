@@ -1,17 +1,10 @@
 <template>
     <section class="ovh-inventory mb-4" aria-labelledby="ovh-inventory-heading">
         <h3 id="ovh-inventory-heading" class="text-subtitle-1 font-weight-bold mb-2">Aktueller Bestand im OVH-Testbucket</h3>
-        <dl class="ovh-inventory__totals" aria-label="Aktueller Bestand">
-            <div v-for="({ key, label }) in metrics" :key="key" class="ovh-inventory__metric">
-                <dt>{{ label }}</dt>
-                <dd :title="key === 'bytes' && current?.snapshot ? formatNumber(current.snapshot.bytes) + ' Byte' : undefined">
-                    {{ current?.snapshot ? (key === 'bytes' ? formatBytes(current.snapshot.bytes) : formatNumber(current.snapshot[key])) : '–' }}
-                </dd>
-            </div>
-        </dl>
+        <OvhInventoryTotals :totals="current?.snapshot" />
         <p class="text-body-2 text-medium-emphasis mt-2">
             <template v-if="current?.snapshot">
-                Stand <time :datetime="isoDate(current.snapshot.captured_at)">{{ formatDate(current.snapshot.captured_at) }}</time>
+                Stand <time :datetime="isoDate(current.snapshot.captured_at)">{{ formatInventoryDate(current.snapshot.captured_at) }}</time>
                 <span v-if="current.status === 'stale'"> · Älterer Stand</span>
             </template>
             <template v-else>
@@ -37,7 +30,7 @@
                         <th scope="row">
                             {{ label }}
                             <span v-if="measurement?.snapshot" class="d-block text-medium-emphasis">
-                                <time :datetime="isoDate(measurement.snapshot.captured_at)">{{ formatDate(measurement.snapshot.captured_at) }}</time>
+                                <time :datetime="isoDate(measurement.snapshot.captured_at)">{{ formatInventoryDate(measurement.snapshot.captured_at) }}</time>
                                 <span v-if="measurement.status === 'stale'"> · Älterer Stand</span>
                             </span>
                         </th>
@@ -49,7 +42,7 @@
                         <td v-else colspan="3" class="text-medium-emphasis">
                             {{ missingText(measurement, 'Noch nicht erfasst') }}
                             <time v-if="measurement?.attempted_at" :datetime="isoDate(measurement.attempted_at)">
-                                · {{ formatDate(measurement.attempted_at) }}
+                                · {{ formatInventoryDate(measurement.attempted_at) }}
                             </time>
                         </td>
                     </tr>
@@ -67,6 +60,8 @@
 import axios from 'axios'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { inventory } from '@/actions/App/Http/Controllers/Admin/OvhStorageTestController'
+import OvhInventoryTotals from './OvhInventoryTotals.vue'
+import { formatBytes, formatInventoryDate, formatNumber, isoDate } from './ovhInventoryFormat'
 
 const props = defineProps({
     enabled: Boolean,
@@ -76,17 +71,10 @@ const props = defineProps({
 
 const current = ref(null)
 const request = new AbortController()
-const numberFormatter = new Intl.NumberFormat('de-AT', { maximumFractionDigits: 2 })
-const dateFormatter = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeStyle: 'medium' })
 let timer
 let refreshing = false
 let refreshQueued = false
 
-const metrics = [
-    { key: 'folders', label: 'Ordner' },
-    { key: 'files', label: 'Dateien' },
-    { key: 'bytes', label: 'Belegter Speicher' },
-]
 const measurementsRows = computed(() => [
     { label: 'Vor dem Standardtest', measurement: props.measurements.standard_before },
     { label: 'Standardtest · Vor Bereinigung', measurement: props.measurements.standard_before_cleanup },
@@ -104,25 +92,6 @@ const multipart = computed(() => {
     if (active?.mode !== 'large' || upload?.status !== 'running') return null
     return { bytes: upload.bytes ?? 0, parts: active.counts?.upload ?? 0, total: active.counts?.total }
 })
-
-function formatNumber(number) {
-    return numberFormatter.format(number)
-}
-
-function formatBytes(bytes) {
-    if (bytes < 1024) return formatNumber(bytes) + ' Byte'
-    const units = ['KiB', 'MiB', 'GiB', 'TiB', 'PiB']
-    const level = Math.min(units.length, Math.floor(Math.log(bytes) / Math.log(1024)))
-    return formatNumber(bytes / 1024 ** level) + ' ' + units[level - 1]
-}
-
-function formatDate(timestamp) {
-    return dateFormatter.format(timestamp * 1000)
-}
-
-function isoDate(timestamp) {
-    return new Date(timestamp * 1000).toISOString()
-}
 
 function missingText(measurement, fallback) {
     if (measurement?.status === 'unavailable') return 'Bestand nicht verfügbar'
@@ -196,30 +165,6 @@ onBeforeUnmount(() => {
 }
 
 .ovh-inventory__table td {
-    font-variant-numeric: tabular-nums;
-}
-
-.ovh-inventory__totals {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-    gap: 8px;
-}
-
-.ovh-inventory__metric {
-    padding: 8px 12px;
-    border: 1px solid rgba(var(--v-theme-on-surface), 0.18);
-    border-radius: 6px;
-}
-
-.ovh-inventory__metric dt {
-    font-weight: 500;
-}
-
-.ovh-inventory__metric dd {
-    margin: 0;
-    font-size: clamp(1.75rem, 3vw, 2.4rem);
-    font-weight: 700;
-    line-height: 1.15;
     font-variant-numeric: tabular-nums;
 }
 </style>

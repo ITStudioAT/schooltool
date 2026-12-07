@@ -9,11 +9,13 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class TeachingWorkSubmissions
@@ -242,14 +244,20 @@ class TeachingWorkSubmissions
     /** @return ?array{disk: string, path: string} */
     public static function storageReference(TeachingCourseWork $work, array $file): ?array
     {
+        return self::storageReferenceFor((int) $work->teachingCourse->school_id, (int) $work->id, $file);
+    }
+
+    /** @return ?array{disk: string, path: string} */
+    public static function storageReferenceFor(int $schoolId, int $workId, array $file): ?array
+    {
         $path = $file['file_path'] ?? null;
-        $disk = $file['storage_disk'] ?? null;
+        $disk = $file['storage_disk'] ?? 'local';
         if (! in_array($disk, ['local', self::OVH_DISK], true) || ! is_string($path)
-            || str_contains($path, '..') || str_contains($path, '\\') || preg_match('/[\x00-\x1f\x7f]/', $path)) {
+            || str_contains($path, '..') || str_contains($path, '\\') || preg_match('/[\x00-\x1f\x7f:]/', $path)
+            || str_contains($path, '//') || str_contains($path, '/./') || str_ends_with($path, '/') || str_ends_with($path, '/.')) {
             return null;
         }
-        $schoolId = $work->teachingCourse->school_id;
-        $folders = ["teaching/work_submissions/{$schoolId}/{$work->id}/", "teaching/work_submissions/{$schoolId}/restored/"];
+        $folders = ["teaching/work_submissions/{$schoolId}/{$workId}/", "teaching/work_submissions/{$schoolId}/restored/"];
         if ($disk === 'local') {
             $folders = [...$folders, "teaching/synchronisation/{$schoolId}/", 'teaching/personal_restores/'];
         }
@@ -257,66 +265,195 @@ class TeachingWorkSubmissions
         return Str::startsWith($path, $folders) ? ['disk' => $disk, 'path' => $path] : null;
     }
 
-    /**
-     * Save after checking the student's submission window under the caller's work row lock.
-     *
-     * @param  ?array{disk: string, path: string}  $createdFile
-     */
-    public function upload(TeachingCourseWork $work, User $student, UploadedFile $upload, ?array &$createdFile): void
+    public static function archiveKey(?string $disk, string $path): string
     {
-        if (! $upload->getSize()) {
+        return $disk === null ? $path : $disk."\0".$path;
+    }
+
+    public static function matchesIntegrity(array $file, int $size, string $hash): bool
+    {
+        $expectedHash = $file['sha256'] ?? null;
+        $expectedSize = $file['size'] ?? null;
+
+        return ($expectedSize === null || $expectedSize === $size)
+            && ($expectedHash === null || (is_string($expectedHash) && hash_equals($expectedHash, $hash)));
+    }
+
+    /**
+     * Verify the same bytes that will be sent, before committing to a successful response.
+     *
+     * @param  array{disk: string, path: string}  $reference
+     * @return array{stream: resource, size: int}
+     */
+    public static function verifiedContents(
+        array $reference,
+        array $file,
+        int $missingStatus = 404,
+        string $corruptMessage = 'Die gespeicherte Abgabe ist unvollständig oder beschädigt.',
+    ): array {
+        abort_unless(self::submissionExists($reference['disk'], $reference['path']), $missingStatus, 'Die gespeicherte Abgabe fehlt.');
+        $source = null;
+        $verified = null;
+        $ready = false;
+        try {
+            $source = Storage::disk($reference['disk'])->readStream($reference['path']);
+            $verified = fopen('php://temp/maxmemory:2097152', 'w+b');
+            abort_unless(is_resource($source) && is_resource($verified), 503, 'Die Abgabe kann derzeit nicht gelesen werden.');
+            $size = 0;
+            $hash = hash_init('sha256');
+
+            while (! feof($source)) {
+                $chunk = fread($source, 1024 * 1024);
+                abort_if($chunk === false || ($chunk === '' && ! feof($source)), 503, 'Die Abgabe kann derzeit nicht vollständig gelesen werden.');
+                $size += strlen($chunk);
+                abort_if($size > TeachingBackupArchiveReader::MAX_FILE_BYTES
+                    || (is_int($file['size'] ?? null) && $size > $file['size']), 409, 'Die gespeicherte Abgabe ist unvollständig oder beschädigt.');
+                abort_unless(fwrite($verified, $chunk) === strlen($chunk), 503, 'Die Abgabe kann derzeit nicht gelesen werden.');
+                hash_update($hash, $chunk);
+            }
+
+            abort_unless(self::matchesIntegrity($file, $size, hash_final($hash)), 409, $corruptMessage);
+            abort_unless(rewind($verified), 503, 'Die Abgabe kann derzeit nicht gelesen werden.');
+            $ready = true;
+
+            return ['stream' => $verified, 'size' => $size];
+        } catch (HttpExceptionInterface $exception) {
+            throw $exception;
+        } catch (Throwable) {
+            Log::warning('Portal submission storage read failed.', ['disk' => $reference['disk']]);
+            abort(503, 'Die Abgabe kann derzeit nicht gelesen werden.');
+        } finally {
+            if (is_resource($source)) {
+                fclose($source);
+            }
+            if (! $ready && is_resource($verified)) {
+                fclose($verified);
+            }
+        }
+    }
+
+    /** Prepare and store a private object outside the work row lock. */
+    public function prepareUpload(TeachingCourseWork $work, User $student, UploadedFile $upload): array
+    {
+        $size = $upload->getSize();
+        if (! $size) {
             throw ValidationException::withMessages(['file' => 'Die ausgewählte Datei ist leer.']);
         }
-        $files = $work->status['portal_submissions'] ?? [];
         $name = mb_substr(trim(preg_replace('/[\x00-\x1f\x7f]/u', '', basename(str_replace('\\', '/', $upload->getClientOriginalName()))) ?? ''), 0, 220);
         $name = $name === '' || in_array($name, ['.', '..'], true) ? 'Abgabe' : $name;
         $digest = hash_file('sha256', $upload->getRealPath());
         if (! is_string($digest)) {
             throw ValidationException::withMessages(['file' => 'Die ausgewählte Datei konnte nicht gelesen werden.']);
         }
+        $personal = collect($work->status['portal_submissions'] ?? [])->where('student_id', $student->id);
+        $prepared = ['name' => $name, 'size' => $size, 'sha256' => $digest, 'missing' => [], 'staged' => null];
+        $available = false;
+        foreach ($personal as $previous) {
+            if (($previous['sha256'] ?? null) !== $digest || ($previous['name'] ?? null) !== $name) {
+                continue;
+            }
+            $reference = self::storageReference($work, $previous);
+            if ($reference !== null) {
+                try {
+                    ['stream' => $stream] = self::verifiedContents($reference, $previous);
+                    fclose($stream);
+                    $available = true;
+
+                    continue;
+                } catch (HttpExceptionInterface $exception) {
+                    if (! in_array($exception->getStatusCode(), [404, 409], true)) {
+                        throw $exception;
+                    }
+                }
+            }
+            $prepared['missing'][$previous['id']] = $reference;
+        }
+        if ($available) {
+            return $prepared;
+        }
+        if ($prepared['missing'] === []) {
+            $this->assertUploadQuota($personal, $size);
+        }
+        $id = (string) Str::uuid();
+        $directory = 'teaching/work_submissions/'.$work->teachingCourse->school_id.'/'.$work->id;
+        $disk = self::writeDisk();
+        $path = $directory.'/'.$id;
+        try {
+            $stored = Storage::disk($disk)->putFileAs($directory, $upload, $id, ['visibility' => 'private']);
+        } catch (Throwable) {
+            $stored = false;
+        }
+        if ($stored !== $path) {
+            self::cleanupUncommittedFile($disk, $path);
+            Log::warning('Portal submission storage write failed.', ['disk' => $disk]);
+            abort(503, 'Die Abgabe konnte nicht gespeichert werden. Bitte versuche es erneut.');
+        }
+        $prepared['staged'] = ['id' => $id, 'disk' => $disk, 'path' => $path];
+
+        return $prepared;
+    }
+
+    /** Save the receipt after repeating the authorization checks under the work row lock. */
+    public function recordUpload(TeachingCourseWork $work, User $student, array $prepared): bool
+    {
+        $files = $work->status['portal_submissions'] ?? [];
         $personal = collect($files)->where('student_id', $student->id);
+        $repairIndex = null;
         foreach ($personal as $index => $previous) {
-            if (($previous['sha256'] ?? null) === $digest && ($previous['name'] ?? null) === $name
-                && ($reference = self::storageReference($work, $previous)) !== null
-                && self::submissionExists($reference['disk'], $reference['path'])) {
+            if (($previous['sha256'] ?? null) !== $prepared['sha256'] || ($previous['name'] ?? null) !== $prepared['name']) {
+                continue;
+            }
+            $reference = self::storageReference($work, $previous);
+            if ($reference !== null && $reference !== ($prepared['missing'][$previous['id']] ?? null)) {
                 if (! empty($previous['withdrawn_at'])) {
                     $files[$index]['withdrawn_at'] = null;
                     $files[$index]['submitted_at'] = now()->toIso8601String();
                     $work->update(['status' => [...$work->status, 'portal_submissions' => $files]]);
                 }
 
-                return;
+                return false;
             }
+            $repairIndex ??= $index;
         }
-        if ($personal->sum('size') + $upload->getSize() > 100 * 1024 * 1024) {
+
+        $staged = $prepared['staged'];
+        abort_unless($staged !== null, 409, 'Die Abgabe wurde gleichzeitig geändert. Bitte versuche es erneut.');
+        if ($repairIndex !== null) {
+            $files[$repairIndex]['storage_disk'] = $staged['disk'];
+            $files[$repairIndex]['file_path'] = $staged['path'];
+            $files[$repairIndex]['size'] = $prepared['size'];
+            if (! empty($files[$repairIndex]['withdrawn_at'])) {
+                $files[$repairIndex]['withdrawn_at'] = null;
+                $files[$repairIndex]['submitted_at'] = now()->toIso8601String();
+            }
+            $work->update(['status' => [...$work->status, 'portal_submissions' => $files]]);
+
+            return true;
+        }
+
+        $this->assertUploadQuota($personal, $prepared['size']);
+        $files[] = ['id' => $staged['id'], 'student_id' => (int) $student->id, 'student_name' => trim($student->first_name.' '.$student->last_name),
+            'name' => $prepared['name'], 'size' => $prepared['size'], 'sha256' => $prepared['sha256'], 'storage_disk' => $staged['disk'],
+            'file_path' => $staged['path'], 'submitted_at' => now()->toIso8601String(), 'withdrawn_at' => null];
+        $work->update(['status' => [...$work->status, 'portal_submissions' => $files]]);
+
+        return true;
+    }
+
+    private function assertUploadQuota(Collection $personal, int $size): void
+    {
+        if ($personal->sum('size') + $size > 100 * 1024 * 1024) {
             throw ValidationException::withMessages(['file' => 'Deine Dateien für diese Aufgabe überschreiten zusammen 100 MB.']);
         }
         if ($personal->count() >= 100) {
             throw ValidationException::withMessages(['file' => 'Für diese Aufgabe sind bereits 100 verschiedene Dateien von dir gespeichert.']);
         }
-        $id = (string) Str::uuid();
-        $directory = 'teaching/work_submissions/'.$work->teachingCourse->school_id.'/'.$work->id;
-        $disk = self::writeDisk();
-        $createdFile = ['disk' => $disk, 'path' => $directory.'/'.$id];
-        try {
-            $stored = Storage::disk($disk)->putFileAs($directory, $upload, $id, ['visibility' => 'private']);
-        } catch (Throwable) {
-            $stored = false;
-        }
-        if ($stored !== $createdFile['path']) {
-            Log::warning('Portal submission storage write failed.', ['disk' => $disk]);
-            abort(503, 'Die Abgabe konnte nicht gespeichert werden. Bitte versuche es erneut.');
-        }
-        $files[] = ['id' => $id, 'student_id' => (int) $student->id, 'student_name' => trim($student->first_name.' '.$student->last_name),
-            'name' => $name, 'size' => $upload->getSize(), 'sha256' => $digest, 'storage_disk' => $disk,
-            'file_path' => $createdFile['path'], 'submitted_at' => now()->toIso8601String(), 'withdrawn_at' => null];
-        $work->update(['status' => [...$work->status, 'portal_submissions' => $files]]);
     }
 
     public static function submissionExists(string $disk, string $path): bool
     {
         try {
-            return Storage::disk($disk)->exists($path);
+            return Storage::disk($disk)->fileExists($path);
         } catch (Throwable) {
             Log::warning('Portal submission storage lookup failed.', ['disk' => $disk]);
             abort(503, 'Der Dateispeicher ist vorübergehend nicht verfügbar.');

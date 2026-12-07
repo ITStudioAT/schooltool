@@ -127,8 +127,24 @@ test('portal submissions retain files and enforce the saved method, release, ide
     $otherTeacher = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id])->assignRole('teacher');
     $as($otherTeacher)->get($download)->assertForbidden();
     config(['filesystems.teaching_work_submissions' => $submissionDisk === 'local' ? TeachingWorkSubmissions::OVH_DISK : 'local']);
-    $response = $as($this->teacher)->get($download)->assertOk()->assertDownload('Mein Dokument.txt');
+    $response = $as($this->teacher)->get($download)->assertOk()->assertDownload('Mein Dokument.txt')
+        ->assertHeader('Content-Length', (string) strlen('Meine Übung'));
     expect($response->streamedContent())->toBe('Meine Übung');
+    $storage = Storage::disk($submissionDisk);
+    $corruptPath = $record['file_path'];
+    $corrupt = str_repeat('x', strlen('Meine Übung'));
+    $storage->put($corruptPath, $corrupt);
+    $as($this->teacher)->get($download)->assertConflict();
+    $as($this->student)->postJson($uploadUrl, ['file' => $file()])->assertOk()
+        ->assertJsonCount(1, 'files')->assertJsonPath('files.0.id', $receipt['id']);
+    $record = $this->work->fresh()->status['portal_submissions'][0];
+    $storage = Storage::disk($record['storage_disk']);
+    expect($record['file_path'])->not->toBe($corruptPath)
+        ->and(Storage::disk($submissionDisk)->get($corruptPath))->toBe($corrupt);
+    expect($as($this->teacher)->get($download)->assertOk()->streamedContent())->toBe('Meine Übung');
+    $storage->delete($record['file_path']);
+    $as($this->teacher)->get($download)->assertNotFound();
+    $storage->put($record['file_path'], 'Meine Übung');
     $this->putJson($settings, $email + ['expected' => $portal])->assertConflict()->assertJsonPath('submission_lock_reason', 'started');
     $as($this->student)->getJson($this->tasksUrl)->assertJsonPath('tasks.0.submission_method', $portal)
         ->assertJsonPath('tasks.0.submission_files.0.id', $receipt['id'])->assertJsonPath('tasks.0.can_submit', true);
@@ -150,6 +166,33 @@ test('portal submissions retain files and enforce the saved method, release, ide
     Storage::disk($submissionDisk)->put('private/unrelated-document.txt', 'Nicht zugeordnet');
     $as($this->teacher)->get($download)->assertNotFound();
 })->with(['local', TeachingWorkSubmissions::OVH_DISK]);
+
+test('a deadline reached during upload removes the staged object without recording a receipt', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-11-05 09:00', 'Europe/Vienna'));
+    $this->actingAs($this->teacher, 'web')->putJson(route('teaching.work-submission-method.update', $this->work), [
+        'channel' => 'portal', 'expected' => null,
+    ])->assertOk();
+    $this->postJson($this->publishUrl, ($this->payload)())->assertOk();
+
+    $disk = Storage::fake(TeachingWorkSubmissions::OVH_DISK);
+    config(['filesystems.teaching_work_submissions' => TeachingWorkSubmissions::OVH_DISK]);
+    $adapter = Mockery::mock($disk);
+    $initialLevel = DB::transactionLevel();
+    $adapter->shouldReceive('putFileAs')->once()->andReturnUsing(function (...$arguments) use ($disk, $initialLevel) {
+        expect(DB::transactionLevel())->toBe($initialLevel);
+        $this->travelTo(CarbonImmutable::parse('2026-11-05 12:01', 'Europe/Vienna'));
+
+        return $disk->putFileAs(...$arguments);
+    });
+    Storage::set(TeachingWorkSubmissions::OVH_DISK, $adapter);
+    Auth::guard('sanctum')->forgetUser();
+    $this->actingAs($this->student, 'web')->postJson(route('student.course-work.submissions.store', [
+        'courseId' => $this->course->id, 'course_work' => $this->work,
+    ]), ['file' => UploadedFile::fake()->createWithContent('Versuch.txt', 'Fiktive Abgabe')])->assertConflict();
+
+    expect($disk->allFiles())->toBe([])
+        ->and($this->work->fresh()->status['portal_submissions'] ?? [])->toBe([]);
+});
 
 test('portal upload uses the same Vienna deadline for different work dates without ending the release', function (): void {
     $this->work->update([

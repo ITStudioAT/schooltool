@@ -4,12 +4,15 @@ namespace App\Services;
 
 use App\Models\TeachingBackup;
 use App\Models\TeachingBackupRestoreRun;
+use App\Models\TeachingCourseWork;
 use App\Models\TeachingCurriculumDocument;
 use App\Models\User;
 use App\Services\Teaching\CurriculumUnitFileService;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\LazyCollection;
@@ -27,9 +30,12 @@ class TeachingBackupService
         self::LEGACY_FORMAT_VERSION,
         2,
         TeachingBackupArchiveWriter::FORMAT_VERSION,
+        TeachingBackupArchiveWriter::DISK_AWARE_FORMAT_VERSION,
     ];
 
     public const ACTIVE_RESTORE_STATUSES = ['pending', 'running'];
+
+    public const PORTAL_RECOVERY = 'portal_recovery';
 
     public const STALE_RESTORE_RUN_MINUTES = 30;
 
@@ -38,6 +44,7 @@ class TeachingBackupService
     public function __construct(
         private TeachingBackupArchiveWriter $archiveWriter,
         private TeachingBackupArchiveReader $archiveReader,
+        private TeachingFileRollback $fileRollback,
     ) {}
 
     /**
@@ -248,6 +255,9 @@ class TeachingBackupService
                 'scope' => $payload['meta']['scope'] ?? null,
             ],
             'validation' => $this->validationForPayload($payload),
+            'portal_recovery_available' => ($payload['meta']['format_version'] ?? 0) >= 2
+                && collect($tables['teaching_course_works'] ?? [])->contains(fn (array $row): bool => collect($this->arrayValue($row['status'] ?? [])['portal_submissions'] ?? [])
+                    ->contains('storage_disk', TeachingWorkSubmissions::OVH_DISK)),
             'totals' => [
                 'rows' => $backup->summary['total_rows'] ?? collect($tables)->sum(fn (array $rows): int => count($rows)),
                 'files' => $backup->summary['file_count'] ?? count($payload['files'] ?? []),
@@ -299,12 +309,9 @@ class TeachingBackupService
         $payload = $this->validatedRestorePayload($backup);
 
         $tables = $payload['tables'] ?? [];
-        $files = collect($payload['files'] ?? [])
-            ->filter(fn (mixed $file): bool => is_array($file) && is_string($file['path'] ?? null))
-            ->keyBy('path')
-            ->all();
+        $files = $this->archiveFiles($payload)->map(fn ($entries) => $entries->first())->all();
 
-        return DB::transaction(function () use ($backup, $files, $selection, $tables, $user): array {
+        return $this->fileRollback->transaction(function () use ($backup, $files, $selection, $tables, $user): array {
             $overwriteExisting = (bool) ($selection['overwrite_existing'] ?? false);
             $coursePreviewRows = collect($this->coursePreviewRows($tables, $backup))->keyBy('id');
             $curriculumPreviewRows = collect($this->curriculumPreviewRows($tables, $backup))->keyBy('id');
@@ -405,6 +412,99 @@ class TeachingBackupService
         $this->validatedRestorePayload($backup);
     }
 
+    public function deleteWhenIdle(TeachingBackup $backup): bool
+    {
+        return DB::transaction(function () use ($backup): bool {
+            $stored = TeachingBackup::query()->lockForUpdate()->find($backup->id);
+            if ($stored === null) {
+                return true;
+            }
+            if (TeachingBackupRestoreRun::query()->whereIn('status', self::ACTIVE_RESTORE_STATUSES)
+                ->where(fn ($query) => $query->where('teaching_backup_id', $stored->id)->orWhere('pre_restore_backup_id', $stored->id))
+                ->exists()) {
+                return false;
+            }
+
+            if (! Storage::disk($stored->disk)->delete($stored->path)) {
+                throw new RuntimeException('Die Sicherungsdatei konnte nicht entfernt werden.');
+            }
+            $stored->delete();
+
+            return true;
+        });
+    }
+
+    /** @return array{recovered: int, present: int, skipped: int, failed: int} */
+    public function recoverMissingPortalSubmissions(TeachingBackup $backup, User $user): array
+    {
+        $payload = $this->validatedRestorePayload($backup);
+        $schoolId = (int) $backup->school_id;
+        $schoolyearId = (int) $backup->schoolyear_id;
+        if ($schoolId !== (int) $user->school_id || $schoolyearId !== (int) $user->schoolyear_id
+            || $schoolId !== (int) ($payload['meta']['school_id'] ?? 0)
+            || $schoolyearId !== (int) ($payload['meta']['schoolyear_id'] ?? 0)) {
+            throw ValidationException::withMessages(['backup' => 'Das Archiv gehört nicht zum aktuellen Schuljahr dieser Schule.']);
+        }
+
+        $counts = ['recovered' => 0, 'present' => 0, 'skipped' => 0, 'failed' => 0];
+        $files = $this->archiveFiles($payload)->map(fn ($entries) => $entries->last());
+        $legacy = ($payload['meta']['format_version'] ?? 0) < TeachingBackupArchiveWriter::DISK_AWARE_FORMAT_VERSION;
+        foreach ($payload['tables']['teaching_course_works'] ?? [] as $row) {
+            $workId = (int) $row['id'];
+            foreach ($this->arrayValue($row['status'] ?? [])['portal_submissions'] ?? [] as $submission) {
+                if (($submission['storage_disk'] ?? null) !== TeachingWorkSubmissions::OVH_DISK) {
+                    continue;
+                }
+                $reference = TeachingWorkSubmissions::storageReferenceFor($schoolId, $workId, $submission);
+                $file = $reference === null ? null : $files->get(TeachingWorkSubmissions::archiveKey($legacy ? null : $reference['disk'], $reference['path']));
+                if (! Str::isUuid($submission['id'] ?? '') || ! is_string($submission['sha256'] ?? null)
+                    || ! is_int($submission['size'] ?? null) || ! isset($file['_archive_entry'])) {
+                    $counts['skipped']++;
+
+                    continue;
+                }
+
+                try {
+                    $outcome = $this->recoverPortalFile($schoolId, $schoolyearId, $workId, $submission, $reference, $file);
+                    $counts[$outcome]++;
+                } catch (Throwable $exception) {
+                    Log::warning('Missing OVH submissions recovery stopped.', ['exception_type' => $exception::class]);
+                    $counts['failed']++;
+
+                    return $counts;
+                }
+            }
+        }
+
+        return $counts;
+    }
+
+    /** @return 'recovered'|'present'|'skipped' */
+    private function recoverPortalFile(int $schoolId, int $schoolyearId, int $workId, array $submission, array $reference, array $file): string
+    {
+        return DB::transaction(function () use ($schoolId, $schoolyearId, $workId, $submission, $reference, $file): string {
+            $work = TeachingCourseWork::query()->whereHas('teachingCourse', fn ($query) => $query
+                ->where('school_id', $schoolId)->where('schoolyear_id', $schoolyearId))
+                ->lockForUpdate()->find($workId);
+            $matches = collect($work?->status['portal_submissions'] ?? [])->whereStrict('id', $submission['id']);
+            $current = $matches->first();
+            if ($matches->count() !== 1 || (int) ($current['student_id'] ?? 0) < 1
+                || (int) $current['student_id'] !== (int) ($submission['student_id'] ?? 0)
+                || ($current['sha256'] ?? null) !== $submission['sha256'] || ($current['size'] ?? null) !== $submission['size']
+                || TeachingWorkSubmissions::storageReferenceFor($schoolId, $workId, $current) !== $reference) {
+                return 'skipped';
+            }
+
+            if (TeachingWorkSubmissions::submissionExists($reference['disk'], $reference['path'])) {
+                return 'present';
+            }
+
+            return $this->archiveReader->copyFileToStorage($file, $reference['disk'], $reference['path'], createOnly: true)
+                ? 'recovered'
+                : 'skipped';
+        });
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -428,12 +528,9 @@ class TeachingBackupService
         $payload = $this->validatedRestorePayload($backup);
 
         $tables = $payload['tables'] ?? [];
-        $files = collect($payload['files'] ?? [])
-            ->filter(fn (mixed $file): bool => is_array($file) && is_string($file['path'] ?? null))
-            ->keyBy('path')
-            ->all();
+        $files = $this->archiveFiles($payload)->map(fn ($entries) => $entries->first())->all();
 
-        return DB::transaction(function () use ($backup, $files, $tables, $user): array {
+        return $this->fileRollback->transaction(function () use ($backup, $files, $tables, $user): array {
             $this->deleteScopedTeachingData($backup);
 
             $result = [
@@ -635,9 +732,9 @@ class TeachingBackupService
         $deleted = 0;
 
         foreach ($backups as $backup) {
-            Storage::disk($backup->disk)->delete($backup->path);
-            $backup->delete();
-            $deleted++;
+            if ($this->deleteWhenIdle($backup)) {
+                $deleted++;
+            }
         }
 
         return $deleted;
@@ -2419,7 +2516,7 @@ class TeachingBackupService
                 'scope' => 'active_school_and_active_schoolyear',
             ],
             'tables' => $tables,
-            'files' => $this->filesForTables($tables),
+            'files' => $this->filesForTables($tables, $schoolId),
         ];
     }
 
@@ -2602,7 +2699,7 @@ class TeachingBackupService
      * @param  array<string, array<int, array<string, mixed>>>  $tables
      * @return array<int, array<string, mixed>>
      */
-    private function filesForTables(array $tables): array
+    private function filesForTables(array $tables, int $schoolId): array
     {
         $curriculumFiles = collect($tables['teaching_curriculum_documents'] ?? [])
             ->filter(fn (array $row): bool => ($row['source_type'] ?? null) === 'upload')
@@ -2622,7 +2719,7 @@ class TeachingBackupService
 
         return $curriculumFiles
             ->merge(collect($tables['teaching_course_works'] ?? [])
-                ->flatMap(function (array $row): array {
+                ->flatMap(function (array $row) use ($schoolId): array {
                     $status = $this->arrayValue($row['status'] ?? []);
 
                     $local = array_merge($status['evaluation_pdfs'] ?? [], $status['dispatch_logs'] ?? [], $status['student_task_files'] ?? [],
@@ -2630,14 +2727,14 @@ class TeachingBackupService
 
                     return array_merge(
                         array_map(fn (array $file): array => $this->filePayload($file['file_path'], 'local', true), $local),
-                        array_map(fn (array $file): array => $this->portalSubmissionFilePayload($file), $status['portal_submissions'] ?? []),
+                        array_map(fn (array $file): array => $this->portalSubmissionFilePayload($schoolId, (int) $row['id'], $file), $status['portal_submissions'] ?? []),
                     );
                 }))
             ->merge(collect($tables['teaching_course_date_material_attachments'] ?? [])
                 ->pluck('file_path')
                 ->filter(fn (mixed $path): bool => is_string($path) && trim($path) !== '')
                 ->map(fn (string $path): array => $this->filePayload($path, 'local')))
-            ->groupBy('path')
+            ->groupBy(fn (array $file): string => TeachingWorkSubmissions::archiveKey($file['portal_disk'] ?? null, $file['path']))
             ->map(function ($entries): array {
                 $portal = $entries->firstWhere('_required_portal_submission', true);
                 if ($portal === null) {
@@ -2657,15 +2754,14 @@ class TeachingBackupService
             ->all();
     }
 
-    private function portalSubmissionFilePayload(array $file): array
+    private function portalSubmissionFilePayload(int $schoolId, int $workId, array $file): array
     {
-        $disk = $file['storage_disk'] ?? 'local';
-        if (! in_array($disk, ['local', TeachingWorkSubmissions::OVH_DISK], true)
-            || ! is_string($file['file_path'] ?? null) || trim($file['file_path']) === '') {
+        $reference = TeachingWorkSubmissions::storageReferenceFor($schoolId, $workId, $file);
+        if ($reference === null) {
             throw new RuntimeException('Ungültige Dateireferenz einer Portalabgabe.');
         }
         try {
-            $payload = $this->filePayload($file['file_path'], $disk, true);
+            $payload = $this->filePayload($reference['path'], $reference['disk'], true);
         } catch (Throwable) {
             throw new RuntimeException('Eine Portalabgabe konnte nicht aus dem Dateispeicher gelesen werden.');
         }
@@ -2674,6 +2770,7 @@ class TeachingBackupService
         }
 
         return $payload + [
+            'portal_disk' => $reference['disk'],
             '_required_portal_submission' => true,
             '_expected_sha256' => $file['sha256'] ?? null,
             '_expected_size' => $file['size'] ?? null,
@@ -2768,7 +2865,7 @@ class TeachingBackupService
             'total_rows' => $tables->sum(fn (array $rows): int => count($rows)),
             'file_count' => $files->count(),
             'missing_file_count' => $files->where('exists', false)->count(),
-            'container_format' => in_array((int) ($payload['meta']['format_version'] ?? 0), [2, TeachingBackupArchiveWriter::FORMAT_VERSION], true)
+            'container_format' => in_array((int) ($payload['meta']['format_version'] ?? 0), [2, TeachingBackupArchiveWriter::FORMAT_VERSION, TeachingBackupArchiveWriter::DISK_AWARE_FORMAT_VERSION], true)
                 ? 'zip'
                 : 'json',
         ];
@@ -2838,10 +2935,20 @@ class TeachingBackupService
         ];
     }
 
+    private function archiveFiles(array $payload): Collection
+    {
+        $diskAware = ($payload['meta']['format_version'] ?? 0) >= TeachingBackupArchiveWriter::DISK_AWARE_FORMAT_VERSION;
+
+        return collect($payload['files'] ?? [])->filter(fn (mixed $file): bool => is_array($file) && is_string($file['path'] ?? null))
+            ->groupBy(fn (array $file): string => TeachingWorkSubmissions::archiveKey($diskAware ? ($file['portal_disk'] ?? null) : null, $file['path']));
+    }
+
     /** @return list<string> */
     private function portalSubmissionValidationIssues(array $payload): array
     {
-        $files = collect($payload['files'] ?? [])->filter(fn (mixed $file): bool => is_array($file) && is_string($file['path'] ?? null))->groupBy('path');
+        $files = $this->archiveFiles($payload);
+        $legacy = ($payload['meta']['format_version'] ?? 0) < TeachingBackupArchiveWriter::DISK_AWARE_FORMAT_VERSION;
+        $schoolId = (int) ($payload['meta']['school_id'] ?? 0);
         $disks = [];
         foreach ($payload['tables']['teaching_course_works'] ?? [] as $row) {
             $status = $this->arrayValue($row['status'] ?? []);
@@ -2849,11 +2956,14 @@ class TeachingBackupService
                 $path = $submission['file_path'] ?? null;
                 $disk = $submission['storage_disk'] ?? 'local';
                 if (! is_string($path) || trim($path) === '' || ! in_array($disk, ['local', TeachingWorkSubmissions::OVH_DISK], true)
-                    || (isset($disks[$path]) && $disks[$path] !== $disk)) {
+                    || (! $legacy && TeachingWorkSubmissions::storageReferenceFor($schoolId, (int) $row['id'], $submission) === null)) {
+                    return ['Eine Portalabgabe hat eine ungültige oder mehrdeutige Dateireferenz.'];
+                }
+                if ($legacy && isset($disks[$path]) && $disks[$path] !== $disk) {
                     return ['Eine Portalabgabe hat eine ungültige oder mehrdeutige Dateireferenz.'];
                 }
                 $disks[$path] = $disk;
-                $entries = $files->get($path, collect());
+                $entries = $files->get(TeachingWorkSubmissions::archiveKey($legacy ? null : $disk, $path), collect());
                 $file = $entries->first();
                 if ($entries->count() !== 1 || ($file['exists'] ?? false) !== true) {
                     return ['Eine Portalabgabe fehlt im Backup oder ist nicht eindeutig.'];
@@ -2866,9 +2976,7 @@ class TeachingBackupService
                     $hash = is_string($bytes) ? hash('sha256', $bytes) : null;
                     $size = is_string($bytes) ? strlen($bytes) : null;
                 }
-                if (! is_string($hash) || ! is_int($size)
-                    || (($submission['sha256'] ?? null) !== null && (! is_string($submission['sha256']) || ! hash_equals($submission['sha256'], $hash)))
-                    || (($submission['size'] ?? null) !== null && $submission['size'] !== $size)) {
+                if (! is_string($hash) || ! is_int($size) || ! TeachingWorkSubmissions::matchesIntegrity($submission, $size, $hash)) {
                     return ['Eine Portalabgabe im Backup ist beschädigt oder unvollständig.'];
                 }
             }
@@ -3983,12 +4091,12 @@ class TeachingBackupService
             return null;
         }
 
-        $file = $files[$path] ?? null;
-        $basename = basename($path);
-        $targetPath = trim($targetDirectory, '/').'/'.Str::uuid().'-'.$basename;
-        DB::afterRollBack(static function () use ($targetDisk, $targetPath): void {
-            TeachingWorkSubmissions::cleanupUncommittedFile($targetDisk, $targetPath);
-        });
+        $file = $requireArchive ? ($files[TeachingWorkSubmissions::archiveKey($sourceDisk, $path)] ?? $files[$path] ?? null) : ($files[$path] ?? null);
+        $targetPath = trim($targetDirectory, '/').'/'.Str::uuid();
+        if (! $requireArchive) {
+            $targetPath .= '-'.basename($path);
+        }
+        $this->fileRollback->track($targetDisk, $targetPath);
 
         if (is_array($file) && ($file['exists'] ?? false) === true && is_string($file['_archive_entry'] ?? null)) {
             $this->archiveReader->copyFileToStorage($file, $targetDisk, $targetPath);

@@ -13,7 +13,6 @@ use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use League\Flysystem\UnableToReadFile;
@@ -288,12 +287,14 @@ class TeachingWorkPortalSubmissionCopy
         $size = $file['size'] ?? null;
         abort_unless($reference !== null && is_int($size) && $size > 0 && $size <= TeachingWorkSubmissions::MAX_FILE_KIB * 1024,
             409, 'Das gespeicherte Portaloriginal fehlt oder ist unvollständig.');
-        $disk = Storage::disk($reference['disk']);
-        abort_unless($disk->exists($reference['path']) && $disk->size($reference['path']) === $size,
-            409, 'Das gespeicherte Portaloriginal fehlt oder ist unvollständig.');
-        $bytes = $disk->get($reference['path']);
-        abort_unless(is_string($bytes) && strlen($bytes) === $size && is_string($file['sha256'] ?? null)
-            && hash_equals($file['sha256'], hash('sha256', $bytes)), 409, 'Die Prüfsumme des Portaloriginals stimmt nicht.');
+        abort_unless(is_string($file['sha256'] ?? null), 409, 'Die Prüfsumme des Portaloriginals fehlt.');
+        ['stream' => $stream] = TeachingWorkSubmissions::verifiedContents($reference, $file, 409, 'Die Prüfsumme des Portaloriginals stimmt nicht.');
+        try {
+            $bytes = stream_get_contents($stream);
+            abort_unless(is_string($bytes) && strlen($bytes) === $size, 503, 'Das geprüfte Portaloriginal kann derzeit nicht gelesen werden.');
+        } finally {
+            fclose($stream);
+        }
 
         return $bytes;
     }

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Support\Facades\Storage;
 use JsonException;
+use League\Flysystem\Local\LocalFilesystemAdapter;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
@@ -22,6 +23,8 @@ class TeachingBackupArchiveReader
 
     public const MAX_TOTAL_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
 
+    private const MAX_CONTAINER_BYTES = self::MAX_TOTAL_UNCOMPRESSED_BYTES + 4 * 1024 * 1024;
+
     public const MAX_JSON_LINE_BYTES = 1024 * 1024;
 
     /**
@@ -33,7 +36,7 @@ class TeachingBackupArchiveReader
     {
         $stream = Storage::disk($diskName)->readStream($path);
 
-        if ($stream === false) {
+        if (! is_resource($stream)) {
             throw new JsonException('Backup file could not be read.');
         }
 
@@ -117,7 +120,7 @@ class TeachingBackupArchiveReader
      *
      * @throws JsonException
      */
-    public function copyFileToStorage(array $file, string $targetDisk, string $targetPath): void
+    public function copyFileToStorage(array $file, string $targetDisk, string $targetPath, bool $createOnly = false): bool
     {
         $archivePath = null;
         $deleteArchivePath = false;
@@ -125,17 +128,20 @@ class TeachingBackupArchiveReader
         if (is_string($file['_archive_source_path'] ?? null)) {
             $archivePath = $file['_archive_source_path'];
         } elseif (is_string($file['_archive_disk'] ?? null) && is_string($file['_archive_path'] ?? null)) {
-            $archiveStream = Storage::disk($file['_archive_disk'])->readStream($file['_archive_path']);
-
-            if ($archiveStream === false) {
-                throw new JsonException('Backup archive could not be read while restoring a file.');
-            }
-
-            try {
-                $archivePath = $this->copyToTemporaryPath($archiveStream);
-                $deleteArchivePath = true;
-            } finally {
-                fclose($archiveStream);
+            $disk = Storage::disk($file['_archive_disk']);
+            if ($disk->getAdapter() instanceof LocalFilesystemAdapter) {
+                $archivePath = $disk->path($file['_archive_path']);
+            } else {
+                $archiveStream = $disk->readStream($file['_archive_path']);
+                if (! is_resource($archiveStream)) {
+                    throw new JsonException('Backup archive could not be read while restoring a file.');
+                }
+                try {
+                    $archivePath = $this->copyToTemporaryPath($archiveStream);
+                    $deleteArchivePath = true;
+                } finally {
+                    fclose($archiveStream);
+                }
             }
         }
 
@@ -144,13 +150,14 @@ class TeachingBackupArchiveReader
         }
 
         try {
-            $this->copyVerifiedArchiveEntry(
+            return $this->copyVerifiedArchiveEntry(
                 $archivePath,
                 $file['_archive_entry'],
                 (string) ($file['_archive_sha256'] ?? ''),
                 (int) ($file['size_bytes'] ?? -1),
                 $targetDisk,
                 $targetPath,
+                $createOnly,
             );
         } finally {
             if ($deleteArchivePath) {
@@ -292,7 +299,7 @@ class TeachingBackupArchiveReader
         if (
             ! is_array($manifest)
             || ($manifest['format'] ?? null) !== 'schooltool-teaching-backup'
-            || ! in_array($manifest['format_version'] ?? null, [2, TeachingBackupArchiveWriter::FORMAT_VERSION], true)
+            || ! in_array($manifest['format_version'] ?? null, [2, TeachingBackupArchiveWriter::FORMAT_VERSION, TeachingBackupArchiveWriter::DISK_AWARE_FORMAT_VERSION], true)
             || ! is_array($manifest['meta'] ?? null)
             || ! is_array($manifest['tables'] ?? null)
             || ! is_array($manifest['files'] ?? null)
@@ -429,11 +436,18 @@ class TeachingBackupArchiveReader
 
             $this->assertSafeLogicalPath($descriptor['path']);
 
-            if (isset($logicalPaths[$descriptor['path']])) {
+            $portalDisk = $descriptor['portal_disk'] ?? null;
+            if ($portalDisk !== null && ($manifest['format_version'] < TeachingBackupArchiveWriter::DISK_AWARE_FORMAT_VERSION
+                || ! in_array($portalDisk, ['local', TeachingWorkSubmissions::OVH_DISK], true))) {
+                throw new JsonException('Backup portal file disk is invalid.');
+            }
+            $key = TeachingWorkSubmissions::archiveKey($portalDisk, $descriptor['path']);
+            if (isset($logicalPaths[$key])) {
                 throw new JsonException('Backup archive contains duplicate logical file paths.');
             }
 
-            $logicalPaths[$descriptor['path']] = true;
+            $logicalPaths[$key] = true;
+            $portalReference = $portalDisk === null ? [] : ['portal_disk' => $portalDisk];
             $exists = ($descriptor['exists'] ?? false) === true;
 
             if (! $exists) {
@@ -447,7 +461,7 @@ class TeachingBackupArchiveReader
                     'exists' => false,
                     'mime_type' => $descriptor['mime_type'] ?? null,
                     'size_bytes' => null,
-                ];
+                ] + $portalReference;
 
                 continue;
             }
@@ -484,7 +498,7 @@ class TeachingBackupArchiveReader
                 '_archive_disk' => $source['disk'] ?? null,
                 '_archive_path' => $source['path'] ?? null,
                 '_archive_source_path' => $source['source_path'] ?? null,
-            ];
+            ] + $portalReference;
         }
 
         return $files;
@@ -539,7 +553,8 @@ class TeachingBackupArchiveReader
         int $expectedSize,
         string $targetDisk,
         string $targetPath,
-    ): void {
+        bool $createOnly,
+    ): bool {
         if (
             preg_match('/\Afiles\/[a-f0-9]{64}\z/', $entry) !== 1
             || preg_match('/\A[a-f0-9]{64}\z/', $expectedHash) !== 1
@@ -584,7 +599,7 @@ class TeachingBackupArchiveReader
                 while (! feof($entryStream)) {
                     $chunk = fread($entryStream, 1024 * 1024);
 
-                    if ($chunk === false) {
+                    if ($chunk === false || ($chunk === '' && ! feof($entryStream))) {
                         throw new JsonException('Backup file entry could not be streamed.');
                     }
 
@@ -610,11 +625,14 @@ class TeachingBackupArchiveReader
 
             // The OVH restore target is a fresh UUID object. A single private PUT avoids a second S3 copy and its ACL requirements.
             if ($targetDisk === TeachingWorkSubmissions::OVH_DISK) {
+                if ($createOnly) {
+                    return app(OvhProductionStorage::class)->restoreMissingSubmission($targetPath, $temporaryStream, $size);
+                }
                 if (! Storage::disk($targetDisk)->put($targetPath, $temporaryStream, ['visibility' => 'private'])) {
                     throw new JsonException('Restored backup file could not be stored.');
                 }
 
-                return;
+                return true;
             }
 
             $partPath = "{$targetPath}.part-".bin2hex(random_bytes(8));
@@ -629,6 +647,8 @@ class TeachingBackupArchiveReader
             } finally {
                 TeachingWorkSubmissions::cleanupUncommittedFile($targetDisk, $partPath);
             }
+
+            return true;
         } finally {
             if (is_resource($temporaryStream)) {
                 fclose($temporaryStream);
@@ -697,7 +717,8 @@ class TeachingBackupArchiveReader
         }
 
         try {
-            if (stream_copy_to_stream($source, $target) === false) {
+            $bytes = stream_copy_to_stream($source, $target, self::MAX_CONTAINER_BYTES + 1);
+            if ($bytes === false || $bytes > self::MAX_CONTAINER_BYTES) {
                 throw new RuntimeException('The backup stream could not be copied.');
             }
         } catch (Throwable $exception) {

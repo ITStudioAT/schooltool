@@ -29,9 +29,12 @@ use App\Models\TeachingSchoolHour;
 use App\Models\User;
 use App\Models\UserGroup;
 use App\Models\UserGroupMember;
+use App\Services\OvhProductionStorage;
 use App\Services\TeachingBackupArchiveReader;
 use App\Services\TeachingBackupArchiveWriter;
 use App\Services\TeachingBackupService;
+use App\Services\TeachingFileRollback;
+use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -120,7 +123,7 @@ test('school backup contains local and OVH portal submissions and restores them 
     $work = TeachingCourseWork::query()->create(['teaching_course_id' => $course->id, 'title' => 'OVH backup', 'type' => 'M', 'groups' => []]);
     $submissions = [];
     foreach (['local', 'ovh_submissions'] as $disk) {
-        $path = "teaching/work_submissions/{$this->school->id}/{$work->id}/{$disk}";
+        $path = "teaching/work_submissions/{$this->school->id}/{$work->id}/shared-key";
         $bytes = 'original-'.$disk;
         Storage::disk($disk)->put($path, $bytes);
         $submissions[] = ['id' => (string) Str::uuid(), 'student_id' => $this->regularUser->id, 'file_path' => $path,
@@ -129,7 +132,8 @@ test('school backup contains local and OVH portal submissions and restores them 
     $work->update(['status' => ['portal_submissions' => $submissions]]);
     $service = app(TeachingBackupService::class);
     $backup = $service->createForUser($this->admin);
-    expect($backup->summary['missing_file_count'])->toBe(0);
+    expect($backup->summary['missing_file_count'])->toBe(0)
+        ->and($backup->summary['format_version'])->toBe(4);
     foreach ($submissions as $submission) {
         Storage::disk($submission['storage_disk'])->delete($submission['file_path']);
     }
@@ -175,6 +179,94 @@ test('school backup rejects missing or corrupted portal submissions without crea
     expect(TeachingBackup::query()->count())->toBe(0)
         ->and(Storage::disk('local')->allFiles('teaching-backups'))->toBe([]);
 })->with(['missing', 'corrupt']);
+
+test('emergency portal recovery adds only missing current objects from a verified school backup', function (): void {
+    Queue::fake();
+    $local = Storage::fake('local');
+    $ovh = Storage::fake('ovh_submissions');
+    $course = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id,
+    ]);
+    $work = TeachingCourseWork::query()->create(['teaching_course_id' => $course->id, 'title' => 'Portalabgaben', 'type' => 'M', 'groups' => []]);
+    $submissions = [];
+    foreach (['missing', 'present', 'changed'] as $name) {
+        $path = "teaching/work_submissions/{$this->school->id}/{$work->id}/{$name}";
+        $ovh->put($path, $name);
+        $submissions[] = ['id' => (string) Str::uuid(), 'student_id' => $this->regularUser->id, 'file_path' => $path,
+            'storage_disk' => 'ovh_submissions', 'name' => "{$name}.txt", 'size' => strlen($name), 'sha256' => hash('sha256', $name)];
+    }
+
+    $work->update(['status' => ['portal_submissions' => $submissions]]);
+    $service = app(TeachingBackupService::class);
+    $backup = $service->createForUser($this->admin);
+    $safety = $service->createForUser($this->admin, 'pre_restore');
+    $originalSafety = $local->get($safety->path);
+    $ovh->delete([$submissions[0]['file_path'], $submissions[2]['file_path']]);
+    $submissions[2]['sha256'] = hash('sha256', 'changed since backup');
+    $work->update(['status' => ['portal_submissions' => $submissions]]);
+    $this->mock(OvhProductionStorage::class)
+        ->shouldReceive('restoreMissingSubmission')->once()
+        ->with($submissions[0]['file_path'], Mockery::type('resource'), 7)
+        ->andReturnUsing(fn ($path, $stream) => $ovh->put($path, $stream));
+
+    $url = "/api/admin/teaching/backups/{$backup->id}/recover-portal-files";
+    $this->actingAs($this->admin, 'sanctum')->postJson($url)->assertUnprocessable();
+    $this->actingAs($this->teacher, 'sanctum')->postJson($url, ['confirm_missing_only' => true])->assertForbidden();
+    $response = $this->actingAs($this->admin, 'sanctum')->postJson($url, ['confirm_missing_only' => true])
+        ->assertAccepted()->assertJsonPath('data.restore_run.type', TeachingBackupService::PORTAL_RECOVERY);
+    $runId = $response->json('data.restore_run.id');
+    $this->deleteJson("/api/admin/teaching/backups/{$backup->id}")->assertConflict();
+    $local->assertExists($backup->path);
+    Queue::assertPushed(RestoreTeachingBackupJob::class, fn ($job) => $job->restoreRunId === $runId);
+    (new RestoreTeachingBackupJob($runId, $this->school->id, $this->schoolyear->id))->handle($service);
+
+    expect(TeachingBackupRestoreRun::query()->findOrFail($runId)->result['portal_recovery'])
+        ->toEqual(['recovered' => 1, 'present' => 1, 'skipped' => 1, 'failed' => 0])
+        ->and($work->fresh()->status['portal_submissions'])->toEqual($submissions)
+        ->and($ovh->get($submissions[1]['file_path']))->toBe('present')
+        ->and($local->get($safety->path))->toBe($originalSafety)
+        ->and(TeachingBackup::query()->count())->toBe(2);
+    $ovh->assertMissing($submissions[2]['file_path']);
+    $download = $this->actingAs($this->teacher, 'sanctum')->get(route('teaching.work-submissions.download', [
+        'course_work' => $work, 'fileId' => $submissions[0]['id'],
+    ]))->assertOk()->assertDownload('missing.txt');
+    expect($download->streamedContent())->toBe('missing');
+});
+
+test('an unacknowledged commit retains staged files and only a confirmed rollback deletes its files', function (): void {
+    $local = Storage::fake('local');
+    $files = app(TeachingFileRollback::class);
+    $originalConnection = DB::getDefaultConnection();
+    config(['database.connections.teaching_commit_fixture' => ['driver' => 'mysql', 'database' => 'unused_fixture']]);
+    $connection = DB::connection('teaching_commit_fixture');
+    $pdo = Mockery::mock(PDO::class);
+    $pdo->shouldReceive('inTransaction')->andReturnTrue();
+    $pdo->shouldReceive('beginTransaction')->twice()->andReturnTrue();
+    $pdo->shouldReceive('commit')->once()->andThrow(new PDOException('Lost connection to MySQL server during query'));
+    $pdo->shouldReceive('rollBack')->once()->andReturnTrue();
+    $connection->setPdo($pdo);
+    $connection->setTransactionManager(new DatabaseTransactionsManager);
+    DB::setDefaultConnection('teaching_commit_fixture');
+    try {
+        expect(fn () => $files->transaction(function () use ($files, $local): void {
+            $files->track('local', 'ambiguous');
+            $local->put('ambiguous', 'possibly referenced');
+        }))->toThrow(PDOException::class);
+
+        $connection->setPdo($pdo);
+        expect(fn () => $files->transaction(function () use ($files, $local): never {
+            $files->track('local', 'rolled-back');
+            $local->put('rolled-back', 'unreferenced');
+
+            throw new RuntimeException('Confirmed rollback');
+        }))->toThrow(RuntimeException::class, 'Confirmed rollback');
+    } finally {
+        DB::setDefaultConnection($originalConnection);
+        DB::purge('teaching_commit_fixture');
+    }
+    $local->assertExists('ambiguous');
+    $local->assertMissing('rolled-back');
+});
 
 test('only school teaching admins may access backups', function () {
     $this->getJson('/api/admin/teaching/backups')->assertUnauthorized();
@@ -1574,7 +1666,7 @@ test('restore run is marked failed when partial restore throws unexpectedly', fu
         'summary' => ['total_rows' => 0],
     ]);
 
-    $this->app->instance(TeachingBackupService::class, new class(app(TeachingBackupArchiveWriter::class), app(TeachingBackupArchiveReader::class)) extends TeachingBackupService
+    $this->app->instance(TeachingBackupService::class, new class(app(TeachingBackupArchiveWriter::class), app(TeachingBackupArchiveReader::class), app(TeachingFileRollback::class)) extends TeachingBackupService
     {
         public function restoreSelection(TeachingBackup $backup, User $user, array $selection): array
         {

@@ -9,6 +9,7 @@
 ### System
 
 - Aktualisierte PHP-Bibliotheken beheben die gemeldeten Sicherheitshinweise für CBOR und PKI.
+- OVH Explorer verbessert
 
 ## 3.55.1
 
