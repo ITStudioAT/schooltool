@@ -2630,18 +2630,54 @@ class TeachingBackupService
 
                     return array_merge(
                         array_map(fn (array $file): array => $this->filePayload($file['file_path'], 'local', true), $local),
-                        array_map(fn (array $file): array => $this->filePayload($file['file_path'],
-                            ($file['storage_disk'] ?? null) === TeachingWorkSubmissions::OVH_DISK ? TeachingWorkSubmissions::OVH_DISK : 'local', true),
-                            $status['portal_submissions'] ?? []),
+                        array_map(fn (array $file): array => $this->portalSubmissionFilePayload($file), $status['portal_submissions'] ?? []),
                     );
                 }))
             ->merge(collect($tables['teaching_course_date_material_attachments'] ?? [])
                 ->pluck('file_path')
                 ->filter(fn (mixed $path): bool => is_string($path) && trim($path) !== '')
                 ->map(fn (string $path): array => $this->filePayload($path, 'local')))
-            ->unique('path')
+            ->groupBy('path')
+            ->map(function ($entries): array {
+                $portal = $entries->firstWhere('_required_portal_submission', true);
+                if ($portal === null) {
+                    return $entries->first();
+                }
+                foreach ($entries as $entry) {
+                    if (($entry['_source_disk'] ?? null) !== $portal['_source_disk']
+                        || (($entry['_expected_sha256'] ?? null) !== null && $entry['_expected_sha256'] !== ($portal['_expected_sha256'] ?? null))
+                        || (($entry['_expected_size'] ?? null) !== null && $entry['_expected_size'] !== ($portal['_expected_size'] ?? null))) {
+                        throw new RuntimeException('Mehrdeutige Dateireferenz einer Portalabgabe. Es wurde keine Sicherung erstellt.');
+                    }
+                }
+
+                return $portal;
+            })
             ->values()
             ->all();
+    }
+
+    private function portalSubmissionFilePayload(array $file): array
+    {
+        $disk = $file['storage_disk'] ?? 'local';
+        if (! in_array($disk, ['local', TeachingWorkSubmissions::OVH_DISK], true)
+            || ! is_string($file['file_path'] ?? null) || trim($file['file_path']) === '') {
+            throw new RuntimeException('Ungültige Dateireferenz einer Portalabgabe.');
+        }
+        try {
+            $payload = $this->filePayload($file['file_path'], $disk, true);
+        } catch (Throwable) {
+            throw new RuntimeException('Eine Portalabgabe konnte nicht aus dem Dateispeicher gelesen werden.');
+        }
+        if (! $payload['exists']) {
+            throw new RuntimeException('Eine Portalabgabe fehlt. Es wurde keine unvollständige Sicherung erstellt.');
+        }
+
+        return $payload + [
+            '_required_portal_submission' => true,
+            '_expected_sha256' => $file['sha256'] ?? null,
+            '_expected_size' => $file['size'] ?? null,
+        ];
     }
 
     /**
@@ -2792,7 +2828,7 @@ class TeachingBackupService
             $warnings[] = "{$missingFileCount} referenzierte Datei(en) konnten nicht eingebettet werden.";
         }
 
-        $issues = array_merge($issues, $this->entryAreaValidationIssues($payload));
+        $issues = array_merge($issues, $this->entryAreaValidationIssues($payload), $this->portalSubmissionValidationIssues($payload));
 
         return [
             'status' => $issues !== [] ? 'invalid' : ($warnings !== [] ? 'warning' : 'valid'),
@@ -2800,6 +2836,45 @@ class TeachingBackupService
             'issues' => $issues,
             'warnings' => $warnings,
         ];
+    }
+
+    /** @return list<string> */
+    private function portalSubmissionValidationIssues(array $payload): array
+    {
+        $files = collect($payload['files'] ?? [])->filter(fn (mixed $file): bool => is_array($file) && is_string($file['path'] ?? null))->groupBy('path');
+        $disks = [];
+        foreach ($payload['tables']['teaching_course_works'] ?? [] as $row) {
+            $status = $this->arrayValue($row['status'] ?? []);
+            foreach ($status['portal_submissions'] ?? [] as $submission) {
+                $path = $submission['file_path'] ?? null;
+                $disk = $submission['storage_disk'] ?? 'local';
+                if (! is_string($path) || trim($path) === '' || ! in_array($disk, ['local', TeachingWorkSubmissions::OVH_DISK], true)
+                    || (isset($disks[$path]) && $disks[$path] !== $disk)) {
+                    return ['Eine Portalabgabe hat eine ungültige oder mehrdeutige Dateireferenz.'];
+                }
+                $disks[$path] = $disk;
+                $entries = $files->get($path, collect());
+                $file = $entries->first();
+                if ($entries->count() !== 1 || ($file['exists'] ?? false) !== true) {
+                    return ['Eine Portalabgabe fehlt im Backup oder ist nicht eindeutig.'];
+                }
+                if (is_string($file['_archive_entry'] ?? null)) {
+                    $hash = $file['_archive_sha256'] ?? null;
+                    $size = $file['size_bytes'] ?? null;
+                } else {
+                    $bytes = is_string($file['base64'] ?? null) ? base64_decode($file['base64'], true) : false;
+                    $hash = is_string($bytes) ? hash('sha256', $bytes) : null;
+                    $size = is_string($bytes) ? strlen($bytes) : null;
+                }
+                if (! is_string($hash) || ! is_int($size)
+                    || (($submission['sha256'] ?? null) !== null && (! is_string($submission['sha256']) || ! hash_equals($submission['sha256'], $hash)))
+                    || (($submission['size'] ?? null) !== null && $submission['size'] !== $size)) {
+                    return ['Eine Portalabgabe im Backup ist beschädigt oder unvollständig.'];
+                }
+            }
+        }
+
+        return [];
     }
 
     /**
@@ -3860,9 +3935,9 @@ class TeachingBackupService
         foreach ($status['portal_submissions'] ?? [] as $index => $file) {
             $sourceDisk = ($file['storage_disk'] ?? null) === TeachingWorkSubmissions::OVH_DISK ? TeachingWorkSubmissions::OVH_DISK : 'local';
             $targetDisk = TeachingWorkSubmissions::writeDisk();
-            $restoredPath = $this->restoreFilePath($file['file_path'], $files, "teaching/work_submissions/{$schoolId}/restored", $targetDisk, $sourceDisk);
+            $restoredPath = $this->restoreFilePath($file['file_path'], $files, "teaching/work_submissions/{$schoolId}/restored", $targetDisk, $sourceDisk, requireArchive: true);
             $status['portal_submissions'][$index]['file_path'] = $restoredPath;
-            $status['portal_submissions'][$index]['storage_disk'] = $restoredPath === $file['file_path'] ? $sourceDisk : $targetDisk;
+            $status['portal_submissions'][$index]['storage_disk'] = $targetDisk;
             if ($userIdMap !== []) {
                 $status['portal_submissions'][$index]['student_id'] = $userIdMap[$file['student_id']] ?? throw new RuntimeException('Schülerzuordnung der Aufgabenabgabe fehlt.');
             }
@@ -3898,20 +3973,22 @@ class TeachingBackupService
         return json_encode($status, JSON_THROW_ON_ERROR);
     }
 
-    private function restoreFilePath(mixed $path, array $files, string $targetDirectory, string $targetDisk = 'local', string $sourceDisk = 'local'): ?string
+    private function restoreFilePath(mixed $path, array $files, string $targetDirectory, string $targetDisk = 'local', string $sourceDisk = 'local', bool $requireArchive = false): ?string
     {
         if (! is_string($path) || trim($path) === '') {
+            if ($requireArchive) {
+                throw new RuntimeException('Eine Portalabgabe hat keine gültige Dateireferenz.');
+            }
+
             return null;
         }
 
         $file = $files[$path] ?? null;
         $basename = basename($path);
         $targetPath = trim($targetDirectory, '/').'/'.Str::uuid().'-'.$basename;
-        if ($targetDisk === TeachingWorkSubmissions::OVH_DISK) {
-            DB::afterRollBack(static function () use ($targetDisk, $targetPath): void {
-                rescue(fn () => Storage::disk($targetDisk)->delete($targetPath), report: false);
-            });
-        }
+        DB::afterRollBack(static function () use ($targetDisk, $targetPath): void {
+            TeachingWorkSubmissions::cleanupUncommittedFile($targetDisk, $targetPath);
+        });
 
         if (is_array($file) && ($file['exists'] ?? false) === true && is_string($file['_archive_entry'] ?? null)) {
             $this->archiveReader->copyFileToStorage($file, $targetDisk, $targetPath);
@@ -3931,6 +4008,10 @@ class TeachingBackupService
             }
 
             return $targetPath;
+        }
+
+        if ($requireArchive) {
+            throw new RuntimeException('Eine Portalabgabe fehlt im Backup. Die Wiederherstellung wurde abgebrochen.');
         }
 
         $source = Storage::disk($sourceDisk);

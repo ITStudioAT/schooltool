@@ -108,6 +108,74 @@ beforeEach(function () {
     $this->regularUser->assignRole('user');
 });
 
+test('school backup contains local and OVH portal submissions and restores them without the source objects', function (string $targetDisk, bool $rollBack) {
+    Storage::fake('local');
+    Storage::fake('ovh_submissions');
+    config(['filesystems.teaching_work_submissions' => $targetDisk]);
+    $course = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id,
+    ]);
+    $work = TeachingCourseWork::query()->create(['teaching_course_id' => $course->id, 'title' => 'OVH backup', 'type' => 'M', 'groups' => []]);
+    $submissions = [];
+    foreach (['local', 'ovh_submissions'] as $disk) {
+        $path = "teaching/work_submissions/{$this->school->id}/{$work->id}/{$disk}";
+        $bytes = 'original-'.$disk;
+        Storage::disk($disk)->put($path, $bytes);
+        $submissions[] = ['id' => (string) Str::uuid(), 'student_id' => $this->regularUser->id, 'file_path' => $path,
+            'storage_disk' => $disk, 'name' => $disk.'.txt', 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+    }
+    $work->update(['status' => ['portal_submissions' => $submissions]]);
+    $service = app(TeachingBackupService::class);
+    $backup = $service->createForUser($this->admin);
+    expect($backup->summary['missing_file_count'])->toBe(0);
+    foreach ($submissions as $submission) {
+        Storage::disk($submission['storage_disk'])->delete($submission['file_path']);
+    }
+
+    if ($rollBack) {
+        $before = Storage::disk($targetDisk)->allFiles();
+        $submissionsBefore = $work->fresh()->status['portal_submissions'];
+        expect(fn () => DB::transaction(function () use ($service, $backup): void {
+            $service->restoreFull($backup, $this->admin);
+            throw new RuntimeException('Deliberate rollback');
+        }))->toThrow(RuntimeException::class, 'Deliberate rollback');
+        expect(Storage::disk($targetDisk)->allFiles())->toEqualCanonicalizing($before);
+        expect($work->fresh()->status['portal_submissions'])->toBe($submissionsBefore);
+
+        return;
+    }
+
+    $service->restoreFull($backup, $this->admin);
+    $restored = TeachingCourseWork::query()->where('title', 'OVH backup')->sole();
+    foreach ($restored->status['portal_submissions'] as $index => $submission) {
+        expect($submission['storage_disk'])->toBe($targetDisk)
+            ->and(Storage::disk($targetDisk)->get($submission['file_path']))->toBe('original-'.$submissions[$index]['storage_disk']);
+    }
+})->with([['local', false], ['local', true], ['ovh_submissions', false], ['ovh_submissions', true]]);
+
+test('school backup rejects missing or corrupted portal submissions without creating a backup', function (string $failure) {
+    Storage::fake('local');
+    Storage::fake('ovh_submissions');
+    $course = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id,
+    ]);
+    $work = TeachingCourseWork::query()->create(['teaching_course_id' => $course->id, 'title' => 'OVH failure', 'type' => 'M', 'groups' => []]);
+    $path = "teaching/work_submissions/{$this->school->id}/{$work->id}/original";
+    if ($failure === 'corrupt') {
+        Storage::disk('ovh_submissions')->put($path, 'corrupt!');
+    }
+    $work->update(['status' => ['portal_submissions' => [['id' => (string) Str::uuid(), 'student_id' => $this->regularUser->id,
+        'file_path' => $path, 'storage_disk' => 'ovh_submissions', 'name' => 'original.txt', 'size' => 8, 'sha256' => hash('sha256', 'original')]]]]);
+
+    expect(fn () => app(TeachingBackupService::class)->createForUser($this->admin))->toThrow(RuntimeException::class);
+    expect(TeachingBackup::query()->count())->toBe(0)
+        ->and(Storage::disk('local')->allFiles('teaching-backups'))->toBe([]);
+})->with(['missing', 'corrupt']);
+
 test('only school teaching admins may access backups', function () {
     $this->getJson('/api/admin/teaching/backups')->assertUnauthorized();
 

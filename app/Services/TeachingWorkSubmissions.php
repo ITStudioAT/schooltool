@@ -9,10 +9,12 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class TeachingWorkSubmissions
 {
@@ -269,11 +271,14 @@ class TeachingWorkSubmissions
         $name = mb_substr(trim(preg_replace('/[\x00-\x1f\x7f]/u', '', basename(str_replace('\\', '/', $upload->getClientOriginalName()))) ?? ''), 0, 220);
         $name = $name === '' || in_array($name, ['.', '..'], true) ? 'Abgabe' : $name;
         $digest = hash_file('sha256', $upload->getRealPath());
+        if (! is_string($digest)) {
+            throw ValidationException::withMessages(['file' => 'Die ausgewählte Datei konnte nicht gelesen werden.']);
+        }
         $personal = collect($files)->where('student_id', $student->id);
         foreach ($personal as $index => $previous) {
             if (($previous['sha256'] ?? null) === $digest && ($previous['name'] ?? null) === $name
                 && ($reference = self::storageReference($work, $previous)) !== null
-                && Storage::disk($reference['disk'])->exists($reference['path'])) {
+                && self::submissionExists($reference['disk'], $reference['path'])) {
                 if (! empty($previous['withdrawn_at'])) {
                     $files[$index]['withdrawn_at'] = null;
                     $files[$index]['submitted_at'] = now()->toIso8601String();
@@ -293,11 +298,42 @@ class TeachingWorkSubmissions
         $directory = 'teaching/work_submissions/'.$work->teachingCourse->school_id.'/'.$work->id;
         $disk = self::writeDisk();
         $createdFile = ['disk' => $disk, 'path' => $directory.'/'.$id];
-        abort_unless(Storage::disk($disk)->putFileAs($directory, $upload, $id, ['visibility' => 'private']), 500, 'Die Abgabe konnte nicht gespeichert werden.');
+        try {
+            $stored = Storage::disk($disk)->putFileAs($directory, $upload, $id, ['visibility' => 'private']);
+        } catch (Throwable) {
+            $stored = false;
+        }
+        if ($stored !== $createdFile['path']) {
+            Log::warning('Portal submission storage write failed.', ['disk' => $disk]);
+            abort(503, 'Die Abgabe konnte nicht gespeichert werden. Bitte versuche es erneut.');
+        }
         $files[] = ['id' => $id, 'student_id' => (int) $student->id, 'student_name' => trim($student->first_name.' '.$student->last_name),
             'name' => $name, 'size' => $upload->getSize(), 'sha256' => $digest, 'storage_disk' => $disk,
             'file_path' => $createdFile['path'], 'submitted_at' => now()->toIso8601String(), 'withdrawn_at' => null];
         $work->update(['status' => [...$work->status, 'portal_submissions' => $files]]);
+    }
+
+    public static function submissionExists(string $disk, string $path): bool
+    {
+        try {
+            return Storage::disk($disk)->exists($path);
+        } catch (Throwable) {
+            Log::warning('Portal submission storage lookup failed.', ['disk' => $disk]);
+            abort(503, 'Der Dateispeicher ist vorübergehend nicht verfügbar.');
+        }
+    }
+
+    /** Only delete paths newly allocated by the current failed operation. */
+    public static function cleanupUncommittedFile(string $disk, string $path): void
+    {
+        try {
+            if (Storage::disk($disk)->delete($path)) {
+                return;
+            }
+        } catch (Throwable) {
+            // Avoid exposing credentials or signed request details in application logs.
+        }
+        Log::warning('Uncommitted teaching file cleanup failed.', ['disk' => $disk]);
     }
 
     /** Save after checking the student's submission window under the caller's work row lock. */

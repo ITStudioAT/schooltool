@@ -304,6 +304,13 @@ class TeachingBackupArchiveWriter
             }
 
             $sha256 = hash_final($hash);
+            if (($file['_expected_sha256'] ?? null) !== null
+                && (! is_string($file['_expected_sha256']) || ! hash_equals($file['_expected_sha256'], $sha256))) {
+                throw new RuntimeException('Eine Portalabgabe stimmt nicht mit ihrer gespeicherten Prüfsumme überein.');
+            }
+            if (($file['_expected_size'] ?? null) !== null && $file['_expected_size'] !== $sizeBytes) {
+                throw new RuntimeException('Eine Portalabgabe stimmt nicht mit ihrer gespeicherten Dateigröße überein.');
+            }
             $archiveEntry = "files/{$sha256}";
             $temporaryPath = stream_get_meta_data($temporaryStream)['uri'] ?? null;
 

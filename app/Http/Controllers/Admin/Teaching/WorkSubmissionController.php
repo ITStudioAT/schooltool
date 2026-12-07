@@ -13,8 +13,10 @@ use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 class WorkSubmissionController extends Controller
 {
@@ -221,11 +223,37 @@ class WorkSubmissionController extends Controller
         $file = collect($course_work->status['portal_submissions'] ?? [])->firstWhere('id', $fileId);
         $reference = TeachingWorkSubmissions::storageReference($course_work, $file ?? []);
         abort_unless($reference !== null && empty($file['withdrawn_at']), 404);
-        $disk = Storage::disk($reference['disk']);
-        abort_unless($disk->exists($reference['path']), 404);
+        abort_unless(TeachingWorkSubmissions::submissionExists($reference['disk'], $reference['path']), 404);
+        try {
+            $disk = Storage::disk($reference['disk']);
+            $actualSize = $disk->size($reference['path']);
+            $stream = $disk->readStream($reference['path']);
+        } catch (Throwable) {
+            $stream = null;
+        }
+        if (! is_resource($stream)) {
+            Log::warning('Portal submission storage read failed.', ['disk' => $reference['disk']]);
+            abort(503, 'Die Abgabe kann derzeit nicht gelesen werden.');
+        }
 
-        return $disk->download($reference['path'], $file['name'], [
-            'Content-Type' => 'application/octet-stream', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
-        ]);
+        if (is_int($file['size'] ?? null) && $file['size'] !== $actualSize) {
+            fclose($stream);
+            abort(409, 'Die gespeicherte Abgabe ist unvollständig.');
+        }
+
+        $headers = ['Content-Type' => 'application/octet-stream', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff'];
+        if (is_int($file['size'] ?? null) && $file['size'] >= 0) {
+            $headers['Content-Length'] = (string) $file['size'];
+        }
+
+        return response()->streamDownload(static function () use ($stream, $reference): void {
+            try {
+                if (fpassthru($stream) === false) {
+                    Log::warning('Portal submission streaming failed.', ['disk' => $reference['disk']]);
+                }
+            } finally {
+                fclose($stream);
+            }
+        }, $file['name'], $headers);
     }
 }

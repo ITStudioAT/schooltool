@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Spatie\LaravelPdf\Facades\Pdf;
@@ -193,12 +194,16 @@ class CourseWorkTaskController extends Controller
             });
         } catch (Throwable $exception) {
             if ($createdFile !== null) {
-                rescue(function () use ($course_work, $createdFile): void {
+                try {
                     $stored = $course_work->fresh()?->status['portal_submissions'] ?? [];
-                    if (! collect($stored)->contains(fn (array $file): bool => ($file['file_path'] ?? null) === $createdFile['path'])) {
-                        Storage::disk($createdFile['disk'])->delete($createdFile['path']);
+                    if (! collect($stored)->contains(fn (array $file): bool => ($file['file_path'] ?? null) === $createdFile['path']
+                        && ($file['storage_disk'] ?? null) === $createdFile['disk'])) {
+                        TeachingWorkSubmissions::cleanupUncommittedFile($createdFile['disk'], $createdFile['path']);
                     }
-                }, report: false);
+                } catch (Throwable) {
+                    // If the commit outcome cannot be checked, retain the object rather than risk data loss.
+                    Log::warning('Portal submission cleanup deferred because its database reference could not be verified.', ['disk' => $createdFile['disk']]);
+                }
             }
             throw $exception;
         }

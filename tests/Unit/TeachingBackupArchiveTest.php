@@ -89,6 +89,33 @@ PHP,
         ]);
 });
 
+test('portal submission archive refuses bytes that do not match the original receipt', function (string $hash, int $size) {
+    Storage::fake('local');
+    Storage::fake('ovh_submissions');
+    Storage::disk('ovh_submissions')->put('submission.txt', 'original');
+
+    $payload = [
+        'meta' => ['school_id' => 10, 'schoolyear_id' => 20],
+        'tables' => array_fill_keys(TeachingBackupArchiveWriter::TABLE_NAMES, []),
+        'files' => [[
+            'path' => 'submission.txt',
+            'exists' => true,
+            '_source_disk' => 'ovh_submissions',
+            '_source_path' => 'submission.txt',
+            '_expected_sha256' => $hash,
+            '_expected_size' => $size,
+        ]],
+    ];
+
+    expect(fn () => app(TeachingBackupArchiveWriter::class)->write($payload, 'local', 'backup.zip'))
+        ->toThrow(RuntimeException::class, 'Eine Portalabgabe stimmt nicht');
+    Storage::disk('local')->assertMissing('backup.zip');
+    Storage::disk('ovh_submissions')->assertExists('submission.txt');
+})->with([
+    [str_repeat('0', 64), 8],
+    [hash('sha256', 'original'), 9],
+]);
+
 test('version three teaching archives round trip JSONL tables and raw files', function () {
     Storage::fake('local');
     Storage::disk('local')->put('teaching/source/demo.txt', 'Dateiinhalt');

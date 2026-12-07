@@ -58,7 +58,7 @@ function recoveryResolveUrl(PersonalTeachingBackup $backup): string
     return '/api/admin/teaching/personal-backup-recovery/'.$backup->id.'/resolve';
 }
 
-test('admin can approve a deleted student and restore grades attendance work groups without changing accounts', function (string $submissionDisk) {
+test('admin can approve a deleted student and restore grades attendance work groups without changing accounts', function (string $submissionDisk, string $targetDisk) {
     config(['filesystems.teaching_work_submissions' => $submissionDisk]);
     Storage::fake(TeachingWorkSubmissions::OVH_DISK);
     $id = $this->student->id;
@@ -88,7 +88,7 @@ test('admin can approve a deleted student and restore grades attendance work gro
     Storage::disk('local')->put($taskPath, '%PDF-1.4 task original');
     $work->update(['status' => ['evaluation_pdfs' => $pdfs,
         'submission_method' => ['channel' => 'portal', 'email' => null],
-        'portal_submissions' => [['id' => 'receipt', 'student_id' => $id, 'file_path' => $submissionPath, 'storage_disk' => $submissionDisk, 'name' => 'Lösung.txt']],
+        'portal_submissions' => [['id' => 'receipt', 'student_id' => $id, 'file_path' => $submissionPath, 'storage_disk' => $submissionDisk, 'name' => 'Lösung.txt', 'size' => strlen('Eingereichte Lösung'), 'sha256' => hash('sha256', 'Eingereichte Lösung')]],
         'student_task_files' => [['id' => 'task-1', 'file_path' => $taskPath, 'storage_disk' => 'local', 'name' => 'Aufgabe.pdf']],
         'student_distribution' => ['student_ids' => [$id], 'file_ids' => ['task-1'], 'published_at' => '2026-09-10T10:00:00Z', 'instructions' => 'Aufgabe'],
         'provision_events' => [$provision + ['method' => 'download_release', 'available_at' => '2026-09-10T10:00:00Z']], 'provision_imports' => [$provision],
@@ -98,6 +98,8 @@ test('admin can approve a deleted student and restore grades attendance work gro
     $group = UserGroup::query()->create(['school_id' => $this->school->id, 'type' => 'own', 'name' => 'Kurs', 'created_by_user_id' => $this->owner->id, 'teaching_course_id' => $this->course->id, 'teaching_course_group_type' => 'students']);
     $member = UserGroupMember::query()->create(['user_group_id' => $group->id, 'school_id' => $this->school->id, 'member_provider' => 'user', 'member_ref' => 'user:'.$id, 'linked_user_id' => $id, 'added_by_user_id' => $this->owner->id, 'meta' => ['user_id' => $id]]);
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    Storage::disk($submissionDisk)->delete($submissionPath);
+    config(['filesystems.teaching_work_submissions' => $targetDisk]);
     DB::table('users')->where('id', $id)->delete();
     $before = DB::table('users')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
 
@@ -120,8 +122,8 @@ test('admin can approve a deleted student and restore grades attendance work gro
         ->and($work->fresh()->status['student_distribution']['student_ids'])->toBe([$this->target->id])
         ->and($work->fresh()->status['submission_method']['channel'])->toBe('portal')
         ->and($work->fresh()->status['portal_submissions'][0]['student_id'])->toBe($this->target->id)
-        ->and($work->fresh()->status['portal_submissions'][0]['storage_disk'])->toBe($submissionDisk)
-        ->and(Storage::disk($submissionDisk)->get($work->fresh()->status['portal_submissions'][0]['file_path']))->toBe('Eingereichte Lösung')
+        ->and($work->fresh()->status['portal_submissions'][0]['storage_disk'])->toBe($targetDisk)
+        ->and(Storage::disk($targetDisk)->get($work->fresh()->status['portal_submissions'][0]['file_path']))->toBe('Eingereichte Lösung')
         ->and(Storage::disk('local')->get($work->fresh()->status['student_task_files'][0]['file_path']))->toBe('%PDF-1.4 task original')
         ->and(array_column($work->fresh()->status['dispatch_notifications'], 'student_id'))->toBe([$this->target->id, $this->target->id])
         ->and(array_column($work->fresh()->status['dispatch_notifications'], 'purpose'))->toBe(['tasks', 'results'])
@@ -137,7 +139,12 @@ test('admin can approve a deleted student and restore grades attendance work gro
         ->and($backup->fresh()->recovery_requested_at)->toBeNull()
         ->and(DB::table('users')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all())->toBe($before);
     Mail::assertNothingSent();
-})->with(['local', TeachingWorkSubmissions::OVH_DISK]);
+})->with([
+    ['local', 'local'],
+    ['local', TeachingWorkSubmissions::OVH_DISK],
+    [TeachingWorkSubmissions::OVH_DISK, 'local'],
+    [TeachingWorkSubmissions::OVH_DISK, TeachingWorkSubmissions::OVH_DISK],
+]);
 
 test('teachers and teaching admins cannot inspect or approve recovery mappings', function (string $role) {
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);

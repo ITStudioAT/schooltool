@@ -68,6 +68,8 @@ return [
 
         'ovh_submissions' => [
             'driver' => OvhProductionStorage::DRIVER,
+            'http' => ['connect_timeout' => 4, 'timeout' => 60],
+            'retries' => 1,
             'throw' => false,
             'report' => false,
         ],

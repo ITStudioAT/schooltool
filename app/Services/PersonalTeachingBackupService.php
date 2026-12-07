@@ -101,7 +101,8 @@ class PersonalTeachingBackupService
         $fileBytes = 0;
         foreach ($this->fileReferences($tables) as $file) {
             $content = $this->readFile($file, $fileBytes);
-            $files[] = array_diff_key($file, ['path' => true]) + [
+            $this->assertPortalSubmissionIntegrity($file, $content);
+            $files[] = array_diff_key($file, ['path' => true, '_expected_sha256' => true, '_expected_size' => true]) + [
                 'content' => base64_encode($content),
                 'sha256' => hash('sha256', $content),
             ];
@@ -157,42 +158,34 @@ class PersonalTeachingBackupService
     public function restore(User $user, PersonalTeachingBackup $backup): void
     {
         abort_unless((int) $backup->user_id === (int) $user->id && (int) $backup->school_id === (int) $user->school_id, 404);
-        $createdPaths = [];
-        try {
-            DB::transaction(function () use ($user, $backup, &$createdPaths): void {
-                $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
-                abort_unless((int) $lockedUser->school_id === (int) $backup->school_id, 404);
-                $freshBackup = $backup->fresh();
-                $payload = $this->recovery->applyMappings($lockedUser, $freshBackup, $freshBackup->payload);
-                $current = $this->currentTables($lockedUser, lock: true);
-                $current = $this->includeOrphanedSnapshotRows($lockedUser, $payload, $current);
-                $this->validatePayload($lockedUser, $payload, $current);
-                $tables = $payload['tables'];
-                $this->assertNoExternalDependents($current, $tables);
-                $this->restoreFiles($tables, $payload['files'], $createdPaths);
-                $exportKeys = DB::table('teaching_curricula')->whereIn('id', array_column($current['teaching_curricula'], 'id'))->pluck('export_key', 'id');
-                foreach (array_reverse(array_keys($current)) as $table) {
-                    DB::table($table)->whereIn('id', array_column($current[$table], 'id'))->delete();
-                }
-                foreach ($tables as $table => $rows) {
-                    foreach ($rows as $row) {
-                        if ($table === 'teaching_curricula') {
-                            $row['export_key'] = $exportKeys[$row['id']] ?? (string) Str::uuid();
-                        }
-                        DB::table($table)->insert($row);
-                    }
-                }
-                DB::table('users')->where('id', $lockedUser->id)->update(
-                    array_intersect_key($payload['settings'], array_flip(Schema::getColumnListing('users'))),
-                );
-                PersonalTeachingBackup::query()->whereKey($freshBackup->id)->update(['recovery_requested_at' => null]);
-            });
-        } catch (Throwable $exception) {
-            foreach ($createdPaths as $disk => $paths) {
-                rescue(fn () => Storage::disk($disk)->delete($paths), report: false);
+        DB::transaction(function () use ($user, $backup): void {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            abort_unless((int) $lockedUser->school_id === (int) $backup->school_id, 404);
+            $freshBackup = $backup->fresh();
+            $payload = $this->recovery->applyMappings($lockedUser, $freshBackup, $freshBackup->payload);
+            $current = $this->currentTables($lockedUser, lock: true);
+            $current = $this->includeOrphanedSnapshotRows($lockedUser, $payload, $current);
+            $this->validatePayload($lockedUser, $payload, $current);
+            $tables = $payload['tables'];
+            $this->assertNoExternalDependents($current, $tables);
+            $this->restoreFiles($tables, $payload['files']);
+            $exportKeys = DB::table('teaching_curricula')->whereIn('id', array_column($current['teaching_curricula'], 'id'))->pluck('export_key', 'id');
+            foreach (array_reverse(array_keys($current)) as $table) {
+                DB::table($table)->whereIn('id', array_column($current[$table], 'id'))->delete();
             }
-            throw $exception;
-        }
+            foreach ($tables as $table => $rows) {
+                foreach ($rows as $row) {
+                    if ($table === 'teaching_curricula') {
+                        $row['export_key'] = $exportKeys[$row['id']] ?? (string) Str::uuid();
+                    }
+                    DB::table($table)->insert($row);
+                }
+            }
+            DB::table('users')->where('id', $lockedUser->id)->update(
+                array_intersect_key($payload['settings'], array_flip(Schema::getColumnListing('users'))),
+            );
+            PersonalTeachingBackup::query()->whereKey($freshBackup->id)->update(['recovery_requested_at' => null]);
+        });
     }
 
     /** @return array<string, array<int, array<string, mixed>>> */
@@ -328,9 +321,10 @@ class PersonalTeachingBackupService
             $file = $payload['files'][$index] ?? [];
             $content = is_string($file['content'] ?? null) ? base64_decode($file['content'], true) : false;
             if ($content === false || ! hash_equals(hash('sha256', $content), (string) ($file['sha256'] ?? ''))
-                || array_intersect_key($file, array_flip(['table', 'id', 'column', 'disk'])) !== array_diff_key($expected, ['path' => true])) {
+                || array_intersect_key($file, array_flip(['table', 'id', 'column', 'disk'])) !== array_diff_key($expected, ['path' => true, '_expected_sha256' => true, '_expected_size' => true])) {
                 $this->invalid('Die Sicherung enthält eine unvollständige oder beschädigte Datei.');
             }
+            $this->assertPortalSubmissionIntegrity($expected, $content);
         }
     }
 
@@ -405,9 +399,16 @@ class PersonalTeachingBackupService
             foreach (['evaluation_pdfs', 'dispatch_logs', 'student_task_files', 'portal_submissions'] as $key) {
                 foreach ($status[$key] ?? [] as $index => $file) {
                     $this->assertSafeFilePath('teaching_course_works', $row + ['school_id' => $course['school_id']], $file['file_path'], $file['storage_disk']);
+                    if ($key === 'portal_submissions' && ! in_array($file['storage_disk'], ['local', TeachingWorkSubmissions::OVH_DISK], true)) {
+                        $this->invalid('Eine Portalabgabe hat einen ungültigen Speicherort.');
+                    }
                     $disk = $key === 'portal_submissions' && $file['storage_disk'] === TeachingWorkSubmissions::OVH_DISK
                         ? TeachingWorkSubmissions::OVH_DISK : 'local';
-                    $files[] = ['table' => 'teaching_course_works', 'id' => (int) $row['id'], 'column' => "status.{$key}.{$index}.file_path", 'disk' => $disk, 'path' => $file['file_path']];
+                    $reference = ['table' => 'teaching_course_works', 'id' => (int) $row['id'], 'column' => "status.{$key}.{$index}.file_path", 'disk' => $disk, 'path' => $file['file_path']];
+                    if ($key === 'portal_submissions') {
+                        $reference += ['_expected_sha256' => $file['sha256'] ?? null, '_expected_size' => $file['size'] ?? null];
+                    }
+                    $files[] = $reference;
                 }
             }
         }
@@ -463,6 +464,15 @@ class PersonalTeachingBackupService
         }
     }
 
+    private function assertPortalSubmissionIntegrity(array $file, string $content): void
+    {
+        if ((($file['_expected_sha256'] ?? null) !== null
+                && (! is_string($file['_expected_sha256']) || ! hash_equals($file['_expected_sha256'], hash('sha256', $content))))
+            || (($file['_expected_size'] ?? null) !== null && $file['_expected_size'] !== strlen($content))) {
+            $this->invalid('Eine Portalabgabe ist beschädigt oder unvollständig.');
+        }
+    }
+
     /** @param array{table:string,id:int,column:string,disk:string,path:string} $file */
     private function readFile(array $file, int &$fileBytes): string
     {
@@ -501,9 +511,8 @@ class PersonalTeachingBackupService
 
     /** @param array<string, array<int, array<string, mixed>>> $tables
      * @param  array<int, array<string, mixed>>  $files
-     * @param  array<string, list<string>>  $createdPaths
      */
-    private function restoreFiles(array &$tables, array $files, array &$createdPaths): void
+    private function restoreFiles(array &$tables, array $files): void
     {
         foreach ($files as $file) {
             $disk = $file['table'] === 'teaching_course_works' && str_starts_with($file['column'], 'status.portal_submissions.')
@@ -515,7 +524,9 @@ class PersonalTeachingBackupService
                 $directory = "teaching/work_submissions/{$course['school_id']}/restored/";
             }
             $path = $file['column'] === 'materials.archive_path' ? 'teaching/imported_curricula/'.Str::uuid().'.zip' : $directory.Str::uuid();
-            $createdPaths[$disk][] = $path;
+            DB::afterRollBack(static function () use ($disk, $path): void {
+                TeachingWorkSubmissions::cleanupUncommittedFile($disk, $path);
+            });
             if (! Storage::disk($disk)->put($path, base64_decode($file['content'], true), ['visibility' => 'private'])) {
                 $this->invalid('Eine Datei konnte nicht wiederhergestellt werden.');
             }

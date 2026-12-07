@@ -1,5 +1,13 @@
 # UPDATES
 
+## 3.55.1
+
+### Speicher
+
+- Sicherungen prüfen Dateigröße und Prüfsumme von Portalabgaben, sofern diese Angaben vorliegen. Fehlende oder beschädigte Abgaben brechen die Sicherung oder Wiederherstellung ab.
+- Wiederhergestellte Abgaben werden im konfigurierten privaten Speicher abgelegt. Bei einem Rollback werden die neu angelegten Dateien bereinigt.
+- Schooltool meldet vorübergehende Speicherfehler beim Upload und Download von Portalabgaben.
+
 ## 3.55.0
 
 ### Speicher

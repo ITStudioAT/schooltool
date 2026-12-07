@@ -608,17 +608,26 @@ class TeachingBackupArchiveReader
                 throw new JsonException('Backup file entry integrity check failed.');
             }
 
+            // The OVH restore target is a fresh UUID object. A single private PUT avoids a second S3 copy and its ACL requirements.
+            if ($targetDisk === TeachingWorkSubmissions::OVH_DISK) {
+                if (! Storage::disk($targetDisk)->put($targetPath, $temporaryStream, ['visibility' => 'private'])) {
+                    throw new JsonException('Restored backup file could not be stored.');
+                }
+
+                return;
+            }
+
             $partPath = "{$targetPath}.part-".bin2hex(random_bytes(8));
 
             try {
                 if (
-                    ! Storage::disk($targetDisk)->put($partPath, $temporaryStream)
+                    ! Storage::disk($targetDisk)->put($partPath, $temporaryStream, ['visibility' => 'private'])
                     || ! Storage::disk($targetDisk)->move($partPath, $targetPath)
                 ) {
                     throw new JsonException('Restored backup file could not be stored.');
                 }
             } finally {
-                Storage::disk($targetDisk)->delete($partPath);
+                TeachingWorkSubmissions::cleanupUncommittedFile($targetDisk, $partPath);
             }
         } finally {
             if (is_resource($temporaryStream)) {
