@@ -205,6 +205,38 @@ it('keeps the cached tree usable during a slow calculation and recovers from a s
     }
 })
 
+it('updates the displayed time without rebuilding the same inventory or resetting the totals', async () => {
+    vi.useFakeTimers()
+    const snapshot = {
+        captured_at: capturedAt,
+        revision: 'initial',
+        folders: ['Kurs'],
+        files: [{ path: 'Kurs/Datei.txt', bytes: 42, modified_at: null }],
+    }
+    const refreshed = { ...structuredClone(snapshot), captured_at: capturedAt + 30, revision: 'next' }
+    const calculate = vi.spyOn(statistics, 'calculateInventoryStatistics')
+    vi.mocked(axios.get)
+        .mockResolvedValueOnce({ data: { snapshot, refreshing: false } })
+        .mockResolvedValueOnce({ data: { snapshot: refreshed, refreshing: false } })
+
+    const wrapper = mount(OvhStorageExplorer)
+    try {
+        await flushPromises()
+        await vi.advanceTimersByTimeAsync(1)
+        await selectFolder(wrapper, 'Kurs')
+        const fileRow = wrapper.get('tbody tr').element
+        expect(totals(wrapper)).toEqual(['1', '1', '42 Byte'])
+
+        await vi.advanceTimersByTimeAsync(30000)
+        expect(calculate).toHaveBeenCalledTimes(1)
+        expect(wrapper.get('[role="status"] time').attributes('datetime')).toBe(new Date((capturedAt + 30) * 1000).toISOString())
+        expect(wrapper.get('tbody tr').element).toBe(fileRow)
+        expect(totals(wrapper)).toEqual(['1', '1', '42 Byte'])
+    } finally {
+        wrapper.unmount()
+    }
+})
+
 it('requests a fresh inventory on click and keeps the selected folder and last successful tree on failure', async () => {
     vi.useFakeTimers()
     const snapshot = {

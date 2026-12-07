@@ -12,16 +12,16 @@
                     Aktueller Bestand im OVH-Produktionsbucket
                 </h3>
                 <OvhInventoryTotals :totals="statistics?.totals" :aria-busy="statisticsBusy" />
-                <p v-if="statisticsMessage" role="status" class="text-body-2 text-medium-emphasis mt-2">
-                    {{ statisticsMessage }}
-                </p>
                 <p role="status" class="text-body-2 text-medium-emphasis mt-2">
                     <template v-if="snapshot">
-                        Stand <time :datetime="isoDate(snapshot.captured_at)">{{ formatInventoryDate(snapshot.captured_at) }}</time>
+                        Stand <time :datetime="isoDate(capturedAt)">{{ formatInventoryDate(capturedAt) }}</time>
                         <span v-if="unavailable && !manualRefresh"> · Aktualisierung fehlgeschlagen</span>
                     </template>
                     <template v-else-if="unavailable && !manualRefresh">{{ errorMessage }}</template>
                     <template v-else>OVH-Bestand wird geladen …</template>
+                </p>
+                <p role="status" class="ovh-explorer__statistics-status text-body-2 text-medium-emphasis">
+                    {{ statisticsMessage }}
                 </p>
             </section>
 
@@ -107,6 +107,7 @@ import { calculateInventoryStatistics } from './ovhExplorerStatistics'
 import { formatBytes, formatInventoryDate, formatNumber, isoDate } from './ovhInventoryFormat'
 
 const snapshot = shallowRef(null)
+const capturedAt = ref(null)
 const statistics = shallowRef(null)
 const statisticsState = ref('idle')
 const manualRefresh = ref(false)
@@ -124,7 +125,18 @@ const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 const nameOf = path => path.slice(path.lastIndexOf('/') + 1) || '(leerer Pfadabschnitt)'
 const formatDate = timestamp => date.format(timestamp * 1000)
 const compareNames = (first, second) => collator.compare(nameOf(first), nameOf(second))
-const snapshotRevision = inventory => inventory?.revision ?? inventory?.captured_at
+
+function hasSameContents(current, previous) {
+    if (!previous) return false
+    if (current.revision && current.revision === previous.revision) return true
+    if (current.folders.length !== previous.folders.length || current.files.length !== previous.files.length) return false
+
+    return current.folders.every((path, index) => path === previous.folders[index])
+        && current.files.every((file, index) => {
+            const previousFile = previous.files[index]
+            return file.path === previousFile.path && file.bytes === previousFile.bytes && file.modified_at === previousFile.modified_at
+        })
+}
 
 const statisticsBusy = computed(() => manualRefresh.value || statisticsState.value === 'loading')
 const statisticsMessage = computed(() => {
@@ -154,7 +166,7 @@ const currentFolders = computed(() => {
     const folderSizes = statistics.value?.folderSizes
     return (children.value.folders.get(selected.value) ?? []).map(path => ({
         path,
-        bytes: folderSizes ? folderSizes.get(path) ?? 0 : null,
+        bytes: folderSizes?.get(path) ?? (statisticsState.value === 'ready' ? 0 : null),
     }))
 })
 const currentFiles = computed(() => children.value.files.get(selected.value) ?? [])
@@ -189,7 +201,6 @@ async function updateStatistics(inventory) {
     statisticsRequest?.abort()
     const currentRequest = new AbortController()
     statisticsRequest = currentRequest
-    statistics.value = null
     statisticsState.value = 'loading'
 
     try {
@@ -223,7 +234,8 @@ async function loadInventory(force = false) {
         else manualRefresh.value = false
         unavailable.value = data.failed_at != null
         errorMessage.value = 'Der OVH-Bestand konnte nicht gelesen werden.'
-        if (data.snapshot && snapshotRevision(data.snapshot) !== snapshotRevision(snapshot.value)) {
+        if (data.snapshot) capturedAt.value = data.snapshot.captured_at
+        if (data.snapshot && !hasSameContents(data.snapshot, snapshot.value)) {
             snapshot.value = data.snapshot
             const existing = new Set(data.snapshot.folders)
             while (selected.value !== '' && !existing.has(selected.value)) selected.value = parentOf(selected.value)
@@ -258,6 +270,10 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.ovh-explorer__statistics-status {
+    min-block-size: 1lh;
+}
+
 .ovh-explorer__layout {
     display: grid;
     grid-template-columns: minmax(12rem, 19rem) minmax(0, 1fr);
@@ -315,6 +331,10 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 720px) {
+    .ovh-explorer__statistics-status {
+        min-block-size: 2lh;
+    }
+
     .ovh-explorer__layout {
         grid-template-columns: minmax(0, 1fr);
     }

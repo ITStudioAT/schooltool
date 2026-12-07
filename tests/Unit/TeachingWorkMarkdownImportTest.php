@@ -204,7 +204,7 @@ test('work evaluation PDFs and dispatch logs survive both backups and synchronis
         ->and($remapped['dispatch_notifications'][0]['student_id'])->toBe(11)
         ->and($remapped['dispatch_attempts'][0]['student_id'])->toBe(11);
     $backup = app(TeachingBackupService::class);
-    $backedUp = (new ReflectionMethod($backup, 'filesForTables'))->invoke($backup, $tables);
+    $backedUp = (new ReflectionMethod($backup, 'filesForTables'))->invoke($backup, $tables, $tables['teaching_courses'][0]['school_id']);
     expect($backedUp)->toHaveCount(3)->and($backedUp[0]['exists'])->toBeTrue();
     $archiveFiles = [];
     foreach ($attachments as $pdf) {
