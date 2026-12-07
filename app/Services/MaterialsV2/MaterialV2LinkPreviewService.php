@@ -14,7 +14,6 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use LengthException;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Throwable;
@@ -120,22 +119,18 @@ class MaterialV2LinkPreviewService
                 );
             }
 
-            try {
-                $html = $this->readHtml($response);
-            } catch (LengthException) {
-                return $this->warning(
-                    $remoteUrl['url'],
-                    'Die Webseite ist für eine sichere Titelprüfung zu groß.',
-                    $response->status(),
-                    true,
-                );
-            }
-
-            $title = $this->extractTitle($html);
+            $preview = $this->readPreview($response);
+            $truncated = strlen($preview) > self::MaxHtmlBytes;
+            $html = substr($preview, 0, self::MaxHtmlBytes);
+            // A parser can treat an unfinished title at the cut-off as complete.
+            $title = $truncated && ! preg_match('/<\/title\s*>/i', $html) ? null : $this->extractTitle($html);
+            $title ??= $this->fetchYouTubeTitle($remoteUrl['url']);
             if ($title === null) {
                 return $this->warning(
                     $remoteUrl['url'],
-                    'Die Zieladresse ist erreichbar, enthält aber keinen Seitentitel.',
+                    $truncated
+                        ? 'Die Zieladresse ist erreichbar. Im geprüften Seitenanfang wurde kein vollständiger Titel gefunden.'
+                        : 'Die Zieladresse ist erreichbar, enthält aber keinen Seitentitel.',
                     $response->status(),
                     true,
                 );
@@ -146,7 +141,7 @@ class MaterialV2LinkPreviewService
                 'status' => 'success',
                 'url' => $remoteUrl['url'],
                 'title' => $title,
-                'message' => 'Zieladresse erreichbar. Der Seitentitel wurde übernommen.',
+                'message' => 'Zieladresse erreichbar. Der Seitentitel wurde gefunden.',
                 'http_status' => $response->status(),
             ];
         }
@@ -157,7 +152,7 @@ class MaterialV2LinkPreviewService
     /**
      * @param  array{url:string,host:string,port:int,ip:string}  $remoteUrl
      */
-    private function request(array $remoteUrl): Response
+    private function request(array $remoteUrl, bool $html = true): Response
     {
         $resolvedIp = str_contains($remoteUrl['ip'], ':')
             ? "[{$remoteUrl['ip']}]"
@@ -166,14 +161,14 @@ class MaterialV2LinkPreviewService
         $body = Utils::streamFor('');
         $responseHeaders = null;
         $previewComplete = false;
-        $html = '';
+        $preview = '';
         $sink = FnStream::decorate($body, [
-            'write' => function (string $chunk) use ($body, &$html, &$previewComplete): int {
-                $previewChunk = substr($chunk, 0, self::MaxHtmlBytes + 1 - strlen($html));
-                $html .= $previewChunk;
+            'write' => function (string $chunk) use ($body, $html, &$preview, &$previewComplete): int {
+                $previewChunk = substr($chunk, 0, self::MaxHtmlBytes + 1 - strlen($preview));
+                $preview .= $previewChunk;
                 $body->write($previewChunk);
 
-                if (strlen($html) > self::MaxHtmlBytes || stripos($html, '</head>') !== false) {
+                if (strlen($preview) > self::MaxHtmlBytes || ($html && stripos($preview, '</head>') !== false)) {
                     $previewComplete = true;
 
                     // Abort the transfer after the bounded preview; recover only this intentional stop below.
@@ -192,7 +187,7 @@ class MaterialV2LinkPreviewService
                     ['sink' => $sink] + $options,
                 ))
                 ->withHeaders([
-                    'Accept' => 'text/html,application/xhtml+xml;q=0.9',
+                    'Accept' => $html ? 'text/html,application/xhtml+xml;q=0.9' : 'application/json',
                     'User-Agent' => 'Schooltool-Link-Pruefung/1.0',
                 ])
                 ->withOptions([
@@ -213,8 +208,53 @@ class MaterialV2LinkPreviewService
                 throw $exception;
             }
 
-            return new Response($responseHeaders->withBody(Utils::streamFor($html)));
+            return new Response($responseHeaders->withBody(Utils::streamFor($preview)));
         }
+    }
+
+    private function fetchYouTubeTitle(string $url): ?string
+    {
+        $uri = new Uri($url);
+        if (! in_array($uri->getHost(), ['youtube.com', 'www.youtube.com', 'm.youtube.com'], true)) {
+            return null;
+        }
+
+        if ($uri->getPath() === '/watch') {
+            parse_str($uri->getQuery(), $query);
+            $videoId = $query['v'] ?? null;
+        } else {
+            preg_match('~^/(?:shorts|live|embed)/([^/]+)/?$~D', $uri->getPath(), $matches);
+            $videoId = $matches[1] ?? null;
+        }
+
+        if (! is_string($videoId) || ! preg_match('/^[A-Za-z0-9_-]{11}$/D', $videoId)) {
+            return null;
+        }
+
+        $metadataUrl = 'https://www.youtube.com/oembed?'.http_build_query([
+            'url' => "https://www.youtube.com/watch?v={$videoId}",
+            'format' => 'json',
+        ]);
+
+        try {
+            $response = $this->request($this->remoteUrlGuard->resolve($metadataUrl), html: false);
+        } catch (Throwable) {
+            return null;
+        }
+
+        if (! $response->successful()) {
+            return null;
+        }
+
+        $preview = $this->readPreview($response);
+        if (strlen($preview) > self::MaxHtmlBytes) {
+            return null;
+        }
+
+        $title = json_decode($preview, true)['title'] ?? null;
+        $title = is_string($title) ? Str::squish($title) : '';
+
+        return $title === '' ? null : Str::limit($title, 255, '');
     }
 
     private function resolveRedirectUrl(string $baseUrl, string $location): string
@@ -225,27 +265,19 @@ class MaterialV2LinkPreviewService
         )->withFragment('');
     }
 
-    private function readHtml(Response $response): string
+    private function readPreview(Response $response): string
     {
-        $contentLength = (int) $response->header('Content-Length');
-        if ($contentLength > self::MaxHtmlBytes) {
-            throw new LengthException('HTML response exceeds preview limit.');
-        }
-
         $body = $response->toPsrResponse()->getBody();
         $html = '';
 
-        while (! $body->eof()) {
-            $chunk = $body->read(8192);
+        // The extra byte signals that the response did not fit in the preview.
+        while (! $body->eof() && strlen($html) <= self::MaxHtmlBytes) {
+            $chunk = $body->read(min(8192, self::MaxHtmlBytes + 1 - strlen($html)));
             if ($chunk === '') {
                 break;
             }
 
             $html .= $chunk;
-
-            if (strlen($html) > self::MaxHtmlBytes) {
-                throw new LengthException('HTML response exceeds preview limit.');
-            }
 
             if (stripos($html, '</head>') !== false) {
                 break;

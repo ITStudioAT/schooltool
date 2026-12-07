@@ -12,12 +12,10 @@
             @clear="clearSearch" />
 
         <div class="materials-v2-content">
-            <nav class="materials-v2-system-navigation" aria-label="Systemkategorien">
+            <nav class="materials-v2-system-navigation" aria-label="Bereiche">
                 <v-tabs
                     :model-value="isAdminView ? null : selectedCategory"
                     class="materials-v2-system-tabs"
-                    color="#ff7a32"
-                    slider-color="#ff7a32"
                     height="56"
                     :mandatory="false"
                     :disabled="administrationLocked"
@@ -25,16 +23,19 @@
                     <template v-for="category in systemCategoryDetails" :key="category.name">
                         <v-tab
                             class="materials-v2-system-tab"
+                            :style="{ '--materials-v2-area-color': category.color }"
                             :value="category.name"
-                            :prepend-icon="category.icon"
                             @click="selectCategory(category.name)">
+                            <span class="materials-v2-area-icon" aria-hidden="true">
+                                <v-icon :icon="category.icon" size="18" />
+                            </span>
                             <span>{{ category.label }}</span>
                             <span class="materials-v2-system-tab-count">{{ category.items_count }}</span>
                         </v-tab>
                         <v-btn
                             v-if="isDefaultCategory(category.name)"
                             class="materials-v2-system-tab-create-button"
-                            color="#ff7a32"
+                            :style="{ '--materials-v2-area-color': category.color }"
                             icon="mdi-plus"
                             size="x-small"
                             variant="text"
@@ -253,23 +254,7 @@
                             </v-btn>
 
                             <v-btn-toggle
-                                v-if="isCustomCategorySelected"
-                                v-model="displayMode"
-                                class="materials-v2-display-toggle"
-                                color="primary"
-                                variant="outlined"
-                                density="compact"
-                                rounded="lg"
-                                divided
-                                mandatory
-                                aria-label="Darstellungsgröße der Materialien">
-                                <v-btn value="large" size="small">Groß</v-btn>
-                                <v-btn value="standard" size="small">Standard</v-btn>
-                                <v-btn value="compact" size="small">Kompakt</v-btn>
-                            </v-btn-toggle>
-
-                            <v-btn-toggle
-                                v-else-if="isReminderCategorySelected"
+                                v-if="isReminderCategorySelected"
                                 v-model="reminderViewSelection"
                                 class="materials-v2-display-toggle materials-v2-reminder-display-toggle"
                                 color="primary"
@@ -279,7 +264,7 @@
                                 divided
                                 mandatory
                                 aria-label="Darstellung der Termine">
-                                <v-btn value="standard" size="small">Standard</v-btn>
+                                <v-btn value="standard" size="small">Karten</v-btn>
                                 <v-btn value="month" size="small">Monat</v-btn>
                                 <v-btn value="week" size="small">Woche</v-btn>
                             </v-btn-toggle>
@@ -320,158 +305,93 @@
                 @jump-adjacent="jumpToAdjacentReminder"
                 @edit="openEditDialog" />
 
-            <v-row v-else-if="loading && !items.length" dense>
-                <v-col v-for="index in 6" :key="index" v-bind="materialColumnProps">
-                    <v-skeleton-loader
-                        :class="['materials-v2-card', `materials-v2-card--${activeCardDisplayMode}`]"
-                        type="article, actions" />
-                </v-col>
-            </v-row>
+            <div
+                v-else-if="loading && !items.length"
+                class="materials-v2-card-grid"
+                aria-hidden="true">
+                <v-skeleton-loader v-for="index in 6" :key="index" type="heading" />
+            </div>
 
-            <v-row v-else-if="items.length" dense>
-                <v-col v-for="item in items" :key="item.id" v-bind="materialColumnProps">
+            <div
+                v-else-if="items.length"
+                class="materials-v2-card-grid materials-v2-card-grid--packed">
+                <section
+                    v-for="{ area, items: areaItems } in materialGroups"
+                    :key="area.key"
+                    v-pack-area="area.key"
+                    class="materials-v2-area-column"
+                    :aria-label="area.label">
                     <v-card
-                        :class="[
-                            'materials-v2-card',
-                            `materials-v2-card--${activeCardDisplayMode}`,
-                            { 'materials-v2-card--reminder': isReminderCategory(itemSystemCategory(item)) },
-                            { 'materials-v2-card--screenshot': isScreenshotCategory(itemSystemCategory(item)) },
-                            { 'materials-v2-card--link': usesLinkUrl(itemSystemCategory(item)) },
-                            { 'materials-v2-card--file': isFileCategory(itemSystemCategory(item)) },
-                            { 'materials-v2-card--note': isNoteCategory(itemSystemCategory(item)) },
-                            'h-100',
-                        ]"
-                        :rounded="activeCardDisplayMode === 'large' ? 'xl' : 'lg'"
+                        v-for="item in areaItems"
+                        :key="item.id"
+                        class="materials-v2-card"
+                        :class="`materials-v2-card--${area.key}`"
+                        :style="{ '--materials-v2-area-color': area.color }"
+                        rounded="lg"
                         elevation="0"
                         role="button"
                         tabindex="0"
                         :aria-label="`Details zu ${item.title} öffnen`"
-                        :aria-describedby="`materials-v2-source-school-${item.id}`"
+                        :aria-describedby="[
+                            `materials-v2-area-${item.id}`,
+                            `materials-v2-source-school-${item.id}`,
+                            itemCustomCategory(item) ? `materials-v2-card-category-${item.id}` : '',
+                            item.attachments?.length ? `materials-v2-card-files-${item.id}` : '',
+                        ].filter(Boolean).join(' ')"
                         @click="openMaterialCard(item, $event)"
-                        @keydown.enter="openMaterialCard(item, $event)"
-                        @keydown.space.prevent="openMaterialCard(item, $event)">
+                        @keydown.enter.self="openMaterialCard(item, $event)"
+                        @keydown.space.self.prevent="openMaterialCard(item, $event)">
                         <div :id="`materials-v2-source-school-${item.id}`" class="materials-v2-source-school">
                             <v-icon icon="mdi-school-outline" size="16" aria-hidden="true" />
-                            <span>{{ sourceSchoolName(item.school_id) }}</span>
+                            <span :title="sourceSchoolName(item.school_id)">{{ sourceSchoolName(item.school_id) }}</span>
                         </div>
-                        <v-card-text :class="materialCardPaddingClass">
-                            <div class="d-flex align-start justify-space-between ga-3">
-                                <div class="min-width-0">
-                                    <div class="d-flex align-center flex-wrap ga-2 mb-2">
-                                        <v-chip
-                                            v-if="search.trim() && item.search_score"
-                                            size="x-small"
-                                            color="primary"
-                                            variant="flat">
-                                            {{ Math.round(item.search_score) }} Punkte
-                                        </v-chip>
-                                        <v-chip
-                                            v-if="supportsDocumentProcessing(itemSystemCategory(item))"
-                                            size="x-small"
-                                            :color="statusMeta(item.processing_status).color"
-                                            variant="tonal"
-                                            :prepend-icon="statusMeta(item.processing_status).icon">
-                                            {{ statusMeta(item.processing_status).label }}
-                                        </v-chip>
-                                    </div>
-
-                                    <div class="d-flex align-center flex-wrap ga-2">
-                                        <h2 class="materials-v2-card-title">{{ item.title }}</h2>
-                                        <v-chip
-                                            v-if="itemSystemCategory(item)"
-                                            size="x-small"
-                                            color="secondary"
-                                            variant="tonal"
-                                            :prepend-icon="categoryIcon(itemSystemCategory(item))">
-                                            {{ itemSystemCategory(item) }}
-                                        </v-chip>
-                                        <v-chip
-                                            v-if="itemCustomCategory(item)"
-                                            size="x-small"
-                                            color="secondary"
-                                            variant="outlined"
-                                            prepend-icon="mdi-tag-outline">
-                                            {{ itemCustomCategory(item) }}
-                                        </v-chip>
-                                        <v-chip
-                                            v-if="isVideoCategory(itemSystemCategory(item)) && item.duration_seconds"
-                                            size="x-small"
-                                            variant="tonal"
-                                            prepend-icon="mdi-timer-outline"
-                                            :aria-label="`Dauer ${formatVideoDuration(item.duration_seconds)}`">
-                                            {{ formatVideoDuration(item.duration_seconds) }}
-                                        </v-chip>
-                                        <v-chip
-                                            v-if="item.cluster"
-                                            size="x-small"
-                                            color="primary"
-                                            variant="tonal"
-                                            prepend-icon="mdi-folder-outline">
-                                            {{ item.cluster.name }}
-                                        </v-chip>
-                                    </div>
-                                </div>
-
-                                <v-menu v-if="item.can_edit !== false">
-                                    <template #activator="{ props }">
-                                        <v-btn
-                                            v-bind="props"
-                                            icon="mdi-dots-horizontal"
-                                            size="small"
-                                            variant="text"
-                                            @click.stop />
-                                    </template>
-                                    <v-list density="compact">
-                                        <v-list-item
-                                            prepend-icon="mdi-pencil-outline"
-                                            title="Bearbeiten"
-                                            @click.stop="openEditDialog(item)" />
-                                        <v-list-item
-                                            v-if="supportsDocumentProcessing(itemSystemCategory(item))"
-                                            prepend-icon="mdi-paperclip-plus"
-                                            title="Anlagen hinzufügen"
-                                            @click.stop="openAttachmentDialog(item)" />
-                                        <v-list-item
-                                            v-if="supportsDocumentProcessing(itemSystemCategory(item))"
-                                            prepend-icon="mdi-refresh"
-                                            title="Automatische Tags neu berechnen"
-                                            @click.stop="recalculateAutomaticTags(item)" />
-                                        <v-list-item
-                                            v-if="
-                                                supportsDocumentProcessing(itemSystemCategory(item))
-                                                && ['failed', 'partial'].includes(item.processing_status)
-                                            "
-                                            prepend-icon="mdi-file-refresh-outline"
-                                            title="Dateiverarbeitung wiederholen"
-                                            @click.stop="retryProcessing(item)" />
-                                        <v-divider />
-                                        <v-list-item
-                                            prepend-icon="mdi-delete-outline"
-                                            title="Löschen"
-                                            base-color="error"
-                                            @click.stop="openDeleteDialog(item)" />
-                                    </v-list>
-                                </v-menu>
-                            </div>
-
-                            <button
-                                v-if="isScreenshotCategory(itemSystemCategory(item)) && item.attachments?.[0]?.preview_url"
-                                type="button"
-                                class="materials-v2-screenshot-thumbnail-button"
-                                :aria-label="`${item.title} in der Vorschau öffnen`"
-                                @click="previewAttachment(item.attachments[0])">
-                                <span class="materials-v2-screenshot-frame-bar" aria-hidden="true">
-                                    <i />
-                                    <i />
-                                    <i />
-                                    <span>Screenshot</span>
+                        <v-card-text class="materials-v2-card-content pa-2">
+                            <div class="materials-v2-card-heading">
+                                <span class="materials-v2-area-icon" aria-hidden="true">
+                                    <v-icon :icon="area.icon" size="20" />
                                 </span>
-                                <img
-                                    class="materials-v2-screenshot-thumbnail"
-                                    :src="item.attachments[0].preview_url"
-                                    :alt="`Screenshot: ${item.title}`"
-                                    loading="lazy" />
-                            </button>
+                                <span :id="`materials-v2-area-${item.id}`" class="materials-v2-card-area">
+                                    {{ area.label }}
+                                </span>
+                                <span
+                                    v-if="itemCustomCategory(item)"
+                                    :id="`materials-v2-card-category-${item.id}`"
+                                    class="materials-v2-card-chip materials-v2-card-category"
+                                    :title="itemCustomCategory(item)">
+                                    {{ itemCustomCategory(item) }}
+                                </span>
+                                <h2 class="materials-v2-card-title" :title="item.title">{{ item.title }}</h2>
+                            </div>
+                            <div class="materials-v2-card-metadata d-flex align-center flex-wrap ga-1">
+                                <v-chip
+                                    v-if="search.trim() && item.search_score"
+                                    class="materials-v2-card-chip"
+                                    size="x-small"
+                                    variant="outlined">
+                                    {{ Math.round(item.search_score) }} Punkte
+                                </v-chip>
+                                <v-chip
+                                    v-if="item.processing_status !== 'ready'
+                                        && supportsDocumentProcessing(itemSystemCategory(item))"
+                                    class="materials-v2-card-chip"
+                                    size="x-small"
+                                    :style="{
+                                        '--materials-v2-chip-accent':
+                                            `rgb(var(--v-theme-${statusMeta(item.processing_status).color}, 97, 116, 130))`,
+                                    }"
+                                    variant="outlined"
+                                    :prepend-icon="statusMeta(item.processing_status).icon">
+                                    {{ statusMeta(item.processing_status).label }}
+                                </v-chip>
+                                <v-chip
+                                    v-if="item.cluster"
+                                    class="materials-v2-card-chip"
+                                    size="x-small"
+                                    variant="outlined"
+                                    prepend-icon="mdi-folder-outline">
+                                    {{ item.cluster.name }}
+                                </v-chip>
+                            </div>
 
                             <div
                                 v-if="isReminderCategory(itemSystemCategory(item)) && item.reminder_date"
@@ -482,162 +402,72 @@
                                 </div>
                                 <div class="materials-v2-reminder-date-copy">
                                     <strong>{{ formatReminderDate(item.reminder_date) }}</strong>
-                                    <span v-if="item.reminder_time">{{ item.reminder_time }} Uhr</span>
-                                    <span v-else>Ganztägig</span>
+                                    <div class="materials-v2-reminder-meta">
+                                        <span>{{ item.reminder_time ? `${item.reminder_time} Uhr` : 'Ganztägig' }}</span>
+                                        <v-chip
+                                            v-if="reminderBadge(item.reminder_date)"
+                                            class="materials-v2-card-chip"
+                                            size="x-small"
+                                            :style="{
+                                                '--materials-v2-chip-accent':
+                                                    `rgb(var(--v-theme-${reminderBadge(item.reminder_date).color}, 97, 116, 130))`,
+                                            }"
+                                            variant="outlined">
+                                            {{ reminderBadge(item.reminder_date).label }}
+                                        </v-chip>
+                                    </div>
                                 </div>
-                                <v-chip
-                                    v-if="reminderBadge(item.reminder_date)"
-                                    size="x-small"
-                                    :color="reminderBadge(item.reminder_date).color"
-                                    variant="tonal">
-                                    {{ reminderBadge(item.reminder_date).label }}
-                                </v-chip>
                             </div>
+
+                            <div
+                                v-if="isNoteCategory(itemSystemCategory(item))"
+                                class="materials-v2-note-sheet">
+                                <p class="materials-v2-note-preview">{{ item.description || 'Leere Notiz' }}</p>
+                            </div>
+                            <p
+                                v-else-if="item.description"
+                                class="materials-v2-description"
+                                :class="{ 'materials-v2-note-preview': usesNoteField(item) }">
+                                {{ item.description }}
+                            </p>
 
                             <a
                                 v-if="isHttpUrl(item.link_url)"
                                 class="materials-v2-link-target"
                                 :href="normalizedHttpUrl(item.link_url)"
                                 target="_blank"
-                                rel="noopener noreferrer"
-                                :title="item.link_url">
-                                <span class="materials-v2-link-icon" aria-hidden="true">
-                                    <v-icon
-                                        :icon="isVideoCategory(itemSystemCategory(item)) ? 'mdi-play-circle-outline' : 'mdi-web'"
-                                        size="22" />
-                                </span>
-                                <span class="materials-v2-link-copy">
-                                    <small>{{ isVideoCategory(itemSystemCategory(item)) ? 'Video-Link' : 'Web-Link' }}</small>
-                                    <strong>{{ linkDisplay(item.link_url) }}</strong>
-                                </span>
-                                <v-icon class="materials-v2-link-open-icon" size="18">mdi-arrow-top-right</v-icon>
+                                rel="noopener noreferrer">
+                                <v-icon
+                                    :icon="isVideoCategory(itemSystemCategory(item)) ? 'mdi-play-circle-outline' : 'mdi-open-in-new'"
+                                    size="16"
+                                    aria-hidden="true" />
+                                {{ isVideoCategory(itemSystemCategory(item)) ? 'Video öffnen' : 'Link öffnen' }}
                             </a>
-
-                            <div
-                                v-if="isNoteCategory(itemSystemCategory(item)) && activeCardDisplayMode !== 'compact'"
-                                class="materials-v2-note-sheet">
-                                <div class="materials-v2-note-sheet-label">
-                                    <v-icon size="16">mdi-note-text-outline</v-icon>
-                                    Notiz
-                                </div>
-                                <p>{{ item.description || 'Leere Notiz' }}</p>
-                            </div>
-                            <p
-                                v-else-if="activeCardDisplayMode !== 'compact' && item.description"
-                                class="materials-v2-description">
-                                {{ item.description }}
-                            </p>
-                            <p
-                                v-else-if="activeCardDisplayMode === 'large'"
-                                class="materials-v2-description materials-v2-description--empty">
-                                {{ isReminderCategory(itemSystemCategory(item)) || usesLinkUrl(itemSystemCategory(item)) ? 'Keine Notiz' : 'Keine Beschreibung' }}
-                            </p>
 
                             <v-alert
                                 v-if="supportsDocumentProcessing(itemSystemCategory(item)) && item.processing_error"
                                 class="mb-4"
                                 density="compact"
                                 type="warning"
+                                color="#663809"
                                 variant="tonal">
                                 {{ item.processing_error }}
                             </v-alert>
 
-                            <div
-                                v-if="
-                                    activeCardDisplayMode !== 'compact'
-                                    && item.user_keywords?.length
-                                "
-                                class="materials-v2-keyword-block">
-                                <div class="d-flex flex-wrap ga-1">
-                                    <v-chip
-                                        v-for="keyword in visibleUserKeywords(item)"
-                                        :key="`user-${item.id}-${keyword}`"
-                                        size="small"
-                                        color="secondary"
-                                        variant="outlined">
-                                        {{ keyword }}
-                                    </v-chip>
-                                    <v-chip
-                                        v-if="activeCardDisplayMode === 'standard' && item.user_keywords.length > 4"
-                                        size="small"
-                                        color="secondary"
-                                        variant="text">
-                                        +{{ item.user_keywords.length - 4 }}
-                                    </v-chip>
-                                </div>
-                            </div>
-
-                            <div
-                                v-if="
-                                    !isReminderCategory(itemSystemCategory(item))
-                                    && (!usesLinkUrl(itemSystemCategory(item)) || item.attachments?.length)
-                                    && !isNoteCategory(itemSystemCategory(item))
-                                "
-                                :class="[
-                                    'materials-v2-attachments',
-                                    { 'materials-v2-file-browser': isFileCategory(itemSystemCategory(item)) },
-                                ]">
-                                <div class="materials-v2-attachment-heading">
-                                    <v-icon size="18">
-                                        {{ isFileCategory(itemSystemCategory(item)) ? 'mdi-folder-open-outline' : 'mdi-paperclip' }}
-                                    </v-icon>
-                                    {{ item.attachments?.length || 0 }}
-                                    {{
-                                        isFileCategory(itemSystemCategory(item))
-                                            ? item.attachments?.length === 1 ? 'Datei' : 'Dateien'
-                                            : item.attachments?.length === 1 ? 'Anlage' : 'Anlagen'
-                                    }}
-                                </div>
-
-                                <div
-                                    v-if="
-                                        (activeCardDisplayMode === 'large' || isFileCategory(itemSystemCategory(item)))
-                                        && item.attachments?.length
-                                    "
-                                    class="d-flex flex-column ga-2 mt-2">
-                                    <div
-                                        v-for="attachment in item.attachments"
-                                        :key="attachment.id"
-                                        class="materials-v2-attachment-row">
-                                        <span class="materials-v2-attachment-icon" aria-hidden="true">
-                                            <v-icon size="22" color="primary">{{ attachmentIcon(attachment) }}</v-icon>
-                                        </span>
-                                        <button type="button" class="materials-v2-attachment-name" @click="previewAttachment(attachment)">
-                                            {{ attachment.original_name }}
-                                        </button>
-                                        <span v-if="isFileCategory(itemSystemCategory(item))" class="materials-v2-file-kind">
-                                            {{ fileExtension(attachment.original_name) }}
-                                        </span>
-                                        <span class="materials-v2-file-size">{{ formatFileSize(attachment.size_bytes) }}</span>
-                                        <v-btn
-                                            icon="mdi-eye-outline"
-                                            size="x-small"
-                                            variant="text"
-                                            title="Vorschau"
-                                            :aria-label="`${attachment.original_name} in der Vorschau öffnen`"
-                                            @click="previewAttachment(attachment)" />
-                                        <v-btn
-                                            :href="attachment.download_url"
-                                            target="_blank"
-                                            icon="mdi-download"
-                                            size="x-small"
-                                            variant="text"
-                                            title="Herunterladen" />
-                                        <v-btn
-                                            v-if="item.can_edit !== false"
-                                            icon="mdi-close"
-                                            size="x-small"
-                                            variant="text"
-                                            color="error"
-                                            title="Anlage entfernen"
-                                            @click="removeAttachment(item, attachment)" />
-                                    </div>
-                                </div>
-                            </div>
+                            <p
+                                v-if="item.attachments?.length"
+                                :id="`materials-v2-card-files-${item.id}`"
+                                class="materials-v2-file-summary">
+                                <v-icon icon="mdi-folder-outline" size="14" aria-hidden="true" />
+                                <span>
+                                    {{ item.attachments.length }}
+                                    <span class="d-sr-only">{{ item.attachments.length === 1 ? 'Datei' : 'Dateien' }}</span>
+                                </span>
+                            </p>
                         </v-card-text>
                     </v-card>
-                </v-col>
-            </v-row>
+                </section>
+            </div>
 
             <v-card v-else class="materials-v2-empty" rounded="xl" elevation="0">
                 <v-icon size="54" color="primary">
@@ -753,6 +583,7 @@
                                 @click="previewAttachment(attachment)">
                                 {{ attachment.original_name }}
                             </button>
+                            <span class="materials-v2-file-size">{{ formatFileSize(attachment.size_bytes) }}</span>
                             <v-btn
                                 :href="attachment.download_url"
                                 icon="mdi-download"
@@ -790,7 +621,7 @@
                             <v-select
                                 v-model="materialForm.category"
                                 class="materials-v2-system-chooser"
-                                label="Zuordnung"
+                                label="Bereich"
                                 :items="systemCategoryOptions"
                                 item-title="name"
                                 item-value="value"
@@ -1015,7 +846,7 @@
                         <div class="materials-v2-edit-attachments-heading">
                             <div class="materials-v2-attachment-heading">
                                 <v-icon size="18">mdi-paperclip</v-icon>
-                                Anlagen
+                                Dateien
                                 <span>({{ materialDialog.item?.attachments?.length || 0 }})</span>
                             </div>
                             <v-btn
@@ -1023,11 +854,20 @@
                                 icon="mdi-paperclip-plus"
                                 size="x-small"
                                 variant="plain"
-                                title="Anlagen hinzufügen"
-                                aria-label="Anlagen hinzufügen"
+                                title="Dateien hinzufügen"
+                                aria-label="Dateien hinzufügen"
                                 @click="openAttachmentDialog(materialDialog.item)" />
                         </div>
 
+                        <v-btn
+                            v-if="supportsDocumentProcessing(itemSystemCategory(materialDialog.item))
+                                && ['failed', 'partial'].includes(materialDialog.item.processing_status)"
+                            prepend-icon="mdi-file-refresh-outline"
+                            size="small"
+                            variant="text"
+                            @click="retryProcessing(materialDialog.item)">
+                            Verarbeitung erneut starten
+                        </v-btn>
                         <div
                             v-if="materialDialog.item?.attachments?.length"
                             class="materials-v2-edit-attachment-list">
@@ -1062,11 +902,11 @@
                                     size="x-small"
                                     variant="text"
                                     color="error"
-                                    title="Anlage entfernen"
+                                    title="Datei entfernen"
                                     @click="removeAttachment(materialDialog.item, attachment)" />
                             </div>
                         </div>
-                        <p v-else class="materials-v2-edit-attachments-empty">Keine Anlagen vorhanden.</p>
+                        <p v-else class="materials-v2-edit-attachments-empty">Keine Dateien vorhanden.</p>
                     </section>
                     <section
                         v-if="materialDialog.mode === 'edit' && (!isDefaultForm || isFileForm)"
@@ -1176,7 +1016,7 @@
                         v-if="materialDialog.mode === 'create' && !isDefaultForm"
                         v-model="materialForm.attachments"
                         class="mt-5"
-                        label="Anlagen (optional)"
+                        label="Dateien (optional)"
                         variant="outlined"
                         multiple
                         chips
@@ -1187,7 +1027,17 @@
                         :error-messages="formErrors.attachments"
                         :disabled="materialDialog.saving" />
                 </v-card-text>
-                <v-card-actions v-if="materialDialog.mode !== 'view'" class="px-6 pb-5">
+                <v-card-actions v-if="materialDialog.mode !== 'view'" class="px-6 pb-5 flex-wrap ga-1">
+                    <v-btn
+                        v-if="materialDialog.mode === 'edit' && materialDialog.item?.can_edit !== false"
+                        class="materials-v2-material-delete"
+                        color="error"
+                        variant="text"
+                        prepend-icon="mdi-delete-outline"
+                        :disabled="materialDialog.saving"
+                        @click="openDeleteDialog(materialDialog.item)">
+                        Löschen
+                    </v-btn>
                     <v-spacer />
                     <v-btn variant="text" :disabled="materialDialog.saving" @click="closeMaterialDialog">Abbrechen</v-btn>
                     <v-btn
@@ -1345,7 +1195,7 @@
                 <v-card-title class="materials-v2-dialog-title materials-v2-preview-title">
                     <v-icon color="primary" class="mr-2">{{ attachmentIcon(previewDialog.attachment || {}) }}</v-icon>
                     <span class="materials-v2-preview-name">
-                        {{ previewDialog.attachment?.original_name || 'Anlage' }}
+                        {{ previewDialog.attachment?.original_name || 'Datei' }}
                     </span>
                     <v-spacer />
                     <v-btn
@@ -1392,7 +1242,7 @@
             <v-card rounded="xl">
                 <v-card-title class="materials-v2-dialog-title">
                     <v-icon color="primary" class="mr-2">mdi-paperclip-plus</v-icon>
-                    Anlagen hinzufügen
+                    Dateien hinzufügen
                 </v-card-title>
                 <v-card-text class="pa-6 pt-3">
                     <div class="text-body-2 text-medium-emphasis mb-4">{{ attachmentDialog.item?.title }}</div>
@@ -1423,7 +1273,7 @@
             </v-card>
         </v-dialog>
 
-        <v-dialog v-model="deleteDialog.open" persistent max-width="500">
+        <v-dialog v-model="deleteDialog.open" class="materials-v2-delete-confirmation" persistent max-width="500">
             <v-card rounded="xl">
                 <v-card-title>Material löschen?</v-card-title>
                 <v-card-text>
@@ -1667,8 +1517,6 @@ const {
 
 const screenshotMimeTypes = ['image/gif', 'image/jpeg', 'image/png', 'image/webp']
 const fileInputAccept = '.csv,.doc,.docx,.gif,.htm,.html,.jpeg,.jpg,.md,.odp,.ods,.odt,.pdf,.png,.ppt,.pptx,.rtf,.txt,.webp,.xls,.xlsx'
-const displayModeStorageKey = 'materials-v2-display-mode'
-const displayModeOptions = ['large', 'standard', 'compact']
 const reminderDisplayModeOptions = ['standard', 'calendar']
 const calendarDisplayModeOptions = ['month', 'week']
 const calendarWeekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
@@ -1678,7 +1526,6 @@ const search = ref('')
 const selectedSchoolId = ref(0)
 const selectedCategory = ref(categoryFromRoute(route.query.category, route.query.section))
 const selectedClusterId = ref(clusterIdFromQuery(route.query.cluster))
-const displayMode = ref(displayModeFromQuery(route.query.view) || loadStoredDisplayMode())
 const reminderDisplayMode = ref(reminderDisplayModeFromQuery(route.query.view))
 const calendarDisplayMode = ref(calendarDisplayModeFromQuery(route.query.calendar))
 const calendarFocusDate = ref(calendarDateFromQuery(route.query.date))
@@ -1796,62 +1643,88 @@ const { configurePolling } = useMaterialsV2Polling(() => {
 const hasProcessingItems = computed(() =>
     items.value.some((item) => ['pending', 'processing'].includes(item.processing_status)),
 )
+const materialAreas = [
+    { name: reminderCategoryName, key: 'reminder', color: '#ff9048' },
+    { name: screenshotCategoryName, key: 'screenshot', color: '#ba8bff' },
+    { name: linkCategoryName, key: 'link', color: '#27e1b5' },
+    { name: videoCategoryName, key: 'video', color: '#ff78b6' },
+    { name: fileCategoryName, key: 'file', color: '#57b7ff' },
+    { name: noteCategoryName, key: 'note', color: '#ffd731' },
+].map((area) => ({ ...area, label: area.name, icon: categoryIcon(area.name) }))
+const unassignedMaterialArea = {
+    key: 'unassigned',
+    label: 'Ohne Bereich',
+    color: '#b9c9de',
+    icon: categoryIcon(null),
+}
+const materialAreaByName = new Map(materialAreas.map((area) => [area.name.toLocaleLowerCase('de-AT'), area]))
+const packedAreaHeights = reactive({})
+const materialGroups = computed(() => {
+    const groups = new Map([...materialAreas, unassignedMaterialArea].map((area) => [area.key, { area, items: [] }]))
+
+    for (const item of items.value) {
+        const areaName = String(itemSystemCategory(item) || '').trim().toLocaleLowerCase('de-AT')
+        const area = materialAreaByName.get(areaName) ?? unassignedMaterialArea
+        groups.get(area.key).items.push(item)
+    }
+
+    const visibleGroups = [...groups.values()].filter((group) => group.items.length > 0)
+    const allMeasured = visibleGroups.every(({ area }) => packedAreaHeights[area.key] !== undefined)
+
+    // Starting with taller groups leaves shorter groups available to fill the shorter columns.
+    return visibleGroups.sort((first, second) => allMeasured
+        ? packedAreaHeights[second.area.key] - packedAreaHeights[first.area.key]
+        : second.items.length - first.items.length)
+})
+const packedAreaObservers = new WeakMap()
+const vPackArea = {
+    mounted(element, { value: areaKey }) {
+        const updateSpan = () => {
+            const height = Math.ceil(element.getBoundingClientRect().height)
+            if (height <= 0) {
+                return
+            }
+
+            element.style.gridRowEnd = `span ${height}`
+            packedAreaHeights[areaKey] = height
+        }
+
+        updateSpan()
+        if (typeof ResizeObserver !== 'undefined') {
+            const observer = new ResizeObserver(updateSpan)
+            observer.observe(element)
+            packedAreaObservers.set(element, observer)
+        }
+    },
+    beforeUnmount(element, { value: areaKey }) {
+        packedAreaObservers.get(element)?.disconnect()
+        packedAreaObservers.delete(element)
+        delete packedAreaHeights[areaKey]
+    },
+}
 const categoryOptions = computed(() => ownCategoryDetails.value.map((category) => category.name))
 const systemCategoryOptions = [
-    { name: 'Keine Zuordnung', value: '' },
-    ...[reminderCategoryName, screenshotCategoryName, linkCategoryName, videoCategoryName, fileCategoryName, noteCategoryName]
-        .map((name) => ({ name, value: name })),
+    { name: unassignedMaterialArea.label, value: '' },
+    ...materialAreas.map(({ name }) => ({ name, value: name })),
 ]
 const clusterOptions = computed(() => ownClusterDetails.value.map((cluster) => cluster.name))
 const schoolOptions = computed(() => [{ id: 0, name: 'Alle Schulen' }, ...sourceSchools.value])
+const allAreasLabel = 'Alle Bereiche'
 const systemCategoryDetails = computed(() => [
     {
         name: allCategoriesValue,
-        label: 'Alle Materialien',
+        label: allAreasLabel,
         icon: 'mdi-view-grid-outline',
+        color: '#9ab7f2',
         items_count: itemsCount.value
             ?? [...categoryDetails.value, ...customCategoryDetails.value].reduce((total, category) => total + Number(category.items_count || 0), 0),
     },
-    {
-        name: reminderCategoryName,
-        label: reminderCategoryName,
-        icon: categoryIcon(reminderCategoryName),
-        items_count: categoryItemCount(reminderCategoryName),
-    },
-    {
-        name: screenshotCategoryName,
-        label: screenshotCategoryName,
-        icon: categoryIcon(screenshotCategoryName),
-        items_count: categoryItemCount(screenshotCategoryName),
-    },
-    {
-        name: linkCategoryName,
-        label: linkCategoryName,
-        icon: categoryIcon(linkCategoryName),
-        items_count: categoryItemCount(linkCategoryName),
-    },
-    {
-        name: videoCategoryName,
-        label: videoCategoryName,
-        icon: categoryIcon(videoCategoryName),
-        items_count: categoryItemCount(videoCategoryName),
-    },
-    {
-        name: fileCategoryName,
-        label: fileCategoryName,
-        icon: categoryIcon(fileCategoryName),
-        items_count: categoryItemCount(fileCategoryName),
-    },
-    {
-        name: noteCategoryName,
-        label: noteCategoryName,
-        icon: categoryIcon(noteCategoryName),
-        items_count: categoryItemCount(noteCategoryName),
-    },
+    ...materialAreas.map((area) => ({ ...area, items_count: categoryItemCount(area.name) })),
     {
         name: clustersViewValue,
         label: 'Clusters',
         icon: 'mdi-folder-multiple-outline',
+        color: '#88db5c',
         items_count: clusterDetails.value.length,
     },
 ])
@@ -1864,7 +1737,7 @@ const selectedCategoryLabel = computed(() => {
         return selectedCluster.value ? `Clusters · ${selectedCluster.value.name}` : 'Clusters'
     }
 
-    return selectedCategory.value === allCategoriesValue ? 'Alle Materialien' : customCategoryName(selectedCategory.value)
+    return selectedCategory.value === allCategoriesValue ? allAreasLabel : customCategoryName(selectedCategory.value)
 })
 const isCustomCategorySelected = computed(
     () =>
@@ -1895,7 +1768,6 @@ const reminderViewSelection = computed({
         reminderDisplayMode.value = 'calendar'
     },
 })
-const activeCardDisplayMode = computed(() => (isCustomCategorySelected.value ? displayMode.value : 'standard'))
 const calendarVisibleRange = computed(() => {
     const focusDate = parseCalendarDate(calendarFocusDate.value)
 
@@ -1973,7 +1845,7 @@ const linkPreviewAlertType = computed(() => ({
 const linkPreviewAlertTitle = computed(() => ({
     checking: 'Zieladresse wird geprüft',
     success: 'Zieladresse bestätigt',
-    warning: 'Zieladresse nicht bestätigt',
+    warning: 'Hinweis zur Linkprüfung',
 }[linkPreview.state] || ''))
 const materialDialogIcon = computed(() => {
     if (materialDialog.mode === 'view') {
@@ -2045,16 +1917,6 @@ const hasActiveFilters = computed(
             && !isClusterView.value
         ),
 )
-const materialColumnProps = computed(() => ({
-    large: { cols: 12, md: 6, xl: 4 },
-    standard: { cols: 12, sm: 6, lg: 4, xl: 3 },
-    compact: { cols: 12, sm: 6, md: 4, lg: 3, xl: 2 },
-}[activeCardDisplayMode.value]))
-const materialCardPaddingClass = computed(() => ({
-    large: 'pa-5',
-    standard: 'pa-4',
-    compact: 'pa-3',
-}[activeCardDisplayMode.value]))
 const automaticTagNames = computed(() =>
     (materialDialog.item?.automatic_tag_suggestions || []).map(({ name }) => name).join(', '),
 )
@@ -2078,6 +1940,12 @@ function itemSystemCategory(item) {
     return item && Object.hasOwn(item, 'system_category')
         ? item.system_category
         : (isDefaultCategory(item?.category) ? item.category : null)
+}
+
+function usesNoteField(item) {
+    const category = itemSystemCategory(item)
+
+    return isNoteCategory(category) || isReminderCategory(category) || usesLinkUrl(category)
 }
 
 function itemCustomCategory(item) {
@@ -2202,14 +2070,6 @@ watch(selectedClusterId, () => {
     loadItems()
 })
 
-watch(displayMode, (mode) => {
-    persistDisplayMode(mode)
-
-    if (isCustomCategorySelected.value) {
-        syncRouteQuery(selectedCategory.value)
-    }
-})
-
 watch(reminderDisplayMode, () => {
     if (!isReminderCategorySelected.value) {
         return
@@ -2231,13 +2091,8 @@ watch([calendarDisplayMode, calendarFocusDate], () => {
 })
 
 watch(
-    () => route.query.view,
-    (view) => {
-        const routeDisplayMode = displayModeFromQuery(view)
-        if (routeDisplayMode && routeDisplayMode !== displayMode.value) {
-            displayMode.value = routeDisplayMode
-        }
-
+    [() => route.query.view, () => route.query.category],
+    ([view]) => {
         const routeReminderDisplayMode = reminderDisplayModeFromQuery(view)
         if (routeReminderDisplayMode !== reminderDisplayMode.value) {
             reminderDisplayMode.value = routeReminderDisplayMode
@@ -2445,11 +2300,7 @@ function syncRouteQuery(category, leaveAdministration = false) {
     delete query.calendar
     delete query.date
 
-    if (category === clustersViewValue) {
-        delete query.view
-    } else if (category !== allCategoriesValue && !isDefaultCategory(category)) {
-        query.view = displayMode.value
-    } else if (isReminderCategory(category)) {
+    if (isReminderCategory(category)) {
         query.view = reminderDisplayMode.value
 
         if (reminderDisplayMode.value === 'calendar') {
@@ -2471,12 +2322,6 @@ function queryString(value) {
     const queryValue = Array.isArray(value) ? value[0] : value
 
     return String(queryValue || '').trim()
-}
-
-function displayModeFromQuery(view) {
-    const mode = queryString(view)
-
-    return displayModeOptions.includes(mode) ? mode : ''
 }
 
 function reminderDisplayModeFromQuery(view) {
@@ -2550,34 +2395,6 @@ async function jumpToAdjacentReminder(direction) {
 
 function categoryItemCount(categoryName) {
     return categoryDetails.value.find((category) => category.name === categoryName)?.items_count || 0
-}
-
-function loadStoredDisplayMode() {
-    try {
-        const storedMode = window.localStorage.getItem(displayModeStorageKey)
-
-        return displayModeOptions.includes(storedMode) ? storedMode : 'compact'
-    } catch {
-        return 'compact'
-    }
-}
-
-function persistDisplayMode(mode) {
-    if (!displayModeOptions.includes(mode)) {
-        return
-    }
-
-    try {
-        window.localStorage.setItem(displayModeStorageKey, mode)
-    } catch {
-        return
-    }
-}
-
-function visibleUserKeywords(item) {
-    const keywords = item.user_keywords || []
-
-    return activeCardDisplayMode.value === 'large' ? keywords : keywords.slice(0, 4)
 }
 
 function openCategoryDialog(category = '') {
@@ -3031,12 +2848,6 @@ function reminderMonthLabel(value) {
         : ''
 }
 
-function fileExtension(value) {
-    const match = String(value || '').trim().match(/\.([^.]+)$/u)
-
-    return match ? match[1].slice(0, 5).toLocaleUpperCase('de-AT') : 'DATEI'
-}
-
 function setScreenshotFiles(files) {
     const file = normalizedFiles(files)[0] || null
     revokeScreenshotPreview()
@@ -3392,15 +3203,16 @@ async function saveAttachments() {
         const payload = new FormData()
         const attachments = attachmentDialog.files || []
         attachments.forEach((file) => payload.append('attachments[]', file))
-        await axios.post(materialsV2Api.storeAttachments(attachmentDialog.item), payload)
+        const response = await axios.post(materialsV2Api.storeAttachments(attachmentDialog.item), payload)
+        applyUpdatedMaterial(response.data?.data)
 
         attachmentDialog.open = false
         await loadItems()
-        notify('Anlagen hinzugefügt.')
+        notify('Dateien hinzugefügt.')
     } catch (error) {
         attachmentDialog.error = validationMessages(error, 'attachments')
         if (!attachmentDialog.error.length) {
-            notify(apiErrorMessage(error, 'Die Anlagen konnten nicht gespeichert werden.'), 'error')
+            notify(apiErrorMessage(error, 'Die Dateien konnten nicht gespeichert werden.'), 'error')
         }
     } finally {
         attachmentDialog.saving = false
@@ -3410,10 +3222,11 @@ async function saveAttachments() {
 async function removeAttachment(item, attachment) {
     try {
         await axios.delete(materialsV2Api.destroyAttachment(attachment))
+        item.attachments = item.attachments.filter((entry) => entry.id !== attachment.id)
         await loadItems()
-        notify('Anlage entfernt.')
+        notify('Datei entfernt.')
     } catch (error) {
-        notify(apiErrorMessage(error, 'Die Anlage konnte nicht entfernt werden.'), 'error')
+        notify(apiErrorMessage(error, 'Die Datei konnte nicht entfernt werden.'), 'error')
     }
 }
 
@@ -3426,9 +3239,17 @@ async function deleteMaterial() {
     deleteDialog.saving = true
 
     try {
-        await axios.delete(materialsV2Api.destroyItem(deleteDialog.item))
+        const item = deleteDialog.item
+        await axios.delete(materialsV2Api.destroyItem(item))
         deleteDialog.open = false
+        if (materialDialog.open && materialDialog.item?.id === item.id) {
+            closeMaterialDialog()
+        }
         await loadItems()
+        if (page.value > meta.value.last_page) {
+            page.value = meta.value.last_page
+            await loadItems()
+        }
         notify('Material gelöscht.')
     } catch (error) {
         notify(apiErrorMessage(error, 'Das Material konnte nicht gelöscht werden.'), 'error')
@@ -3440,6 +3261,8 @@ async function deleteMaterial() {
 async function retryProcessing(item) {
     try {
         await axios.post(materialsV2Api.retryProcessing(item))
+        item.processing_status = 'pending'
+        item.processing_error = null
         await loadItems()
         notify('Verarbeitung neu gestartet.', 'info')
     } catch (error) {
@@ -3755,9 +3578,27 @@ function notify(message, type = 'success') {
     gap: 0.35rem;
 }
 
+.materials-v2-system-tab,
+.materials-v2-system-tab-create-button,
+.materials-v2-card {
+    --materials-v2-area-ink: color-mix(in srgb, #112035 84%, var(--materials-v2-area-color, #b9c9de));
+}
+
 .materials-v2-system-tab.v-tab--selected {
-    color: var(--materials-v2-accent);
+    color: var(--materials-v2-area-ink);
+    background-color: color-mix(in srgb, var(--materials-v2-area-color) 32%, transparent);
     font-weight: 800;
+}
+
+.materials-v2-area-icon {
+    display: inline-grid;
+    width: 1.65rem;
+    aspect-ratio: 1;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 0.4rem;
+    background-color: var(--materials-v2-area-color);
+    color: var(--materials-v2-area-ink);
 }
 
 .materials-v2-system-tab-count {
@@ -3769,6 +3610,7 @@ function notify(message, type = 'success') {
 .materials-v2-system-tab-create-button {
     align-self: center;
     margin-inline: -0.45rem 0.15rem;
+    color: var(--materials-v2-area-ink);
 }
 
 .materials-v2-workspace {
@@ -3897,225 +3739,168 @@ function notify(message, type = 'success') {
     text-transform: none;
 }
 
+.materials-v2-card-grid {
+    --materials-v2-column-width: 12.5rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--materials-v2-column-width)), 1fr));
+    align-items: start;
+    column-gap: 0.5rem;
+}
+
+.materials-v2-card-grid--packed {
+    grid-auto-flow: row dense;
+    grid-auto-rows: 1px;
+}
+
+.materials-v2-area-column {
+    display: grid;
+    min-width: 0;
+    padding-bottom: 0.4rem;
+    gap: 0.4rem;
+}
+
 .materials-v2-card {
     position: relative;
     overflow: hidden;
     border: 1px solid rgba(23, 45, 59, 0.08);
-    border-top: 3px solid rgba(97, 116, 130, 0.3);
-    background: rgba(255, 255, 255, 0.92);
+    border-top: 4px solid var(--materials-v2-area-color, #b8c2c9);
+    background: color-mix(in srgb, var(--materials-v2-area-color, #fff) 48%, #fff);
+    color: var(--materials-v2-area-ink);
     box-shadow: 0 12px 40px rgba(23, 45, 59, 0.07);
     cursor: pointer;
     transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
 
 .materials-v2-card:focus-visible {
-    outline: 3px solid rgba(255, 122, 50, 0.55);
+    outline: 3px solid var(--materials-v2-area-ink);
     outline-offset: 3px;
 }
 
 .materials-v2-card:hover {
     transform: translateY(-3px);
-    border-color: rgba(255, 122, 50, 0.3);
+    border-color: color-mix(in srgb, var(--materials-v2-area-color) 35%, transparent);
+    border-top-color: var(--materials-v2-area-color);
     box-shadow: 0 18px 50px rgba(23, 45, 59, 0.12);
 }
 
 .materials-v2-source-school {
+    position: relative;
     display: flex;
-    align-items: flex-start;
-    gap: 0.4rem;
-    padding: 0.45rem 0.75rem;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.15rem 0.5rem;
     border-bottom: 1px solid #ead79b;
     background-color: #fff2c6;
     color: #4f3b11;
-    font-size: 0.8125rem;
-    font-weight: 700;
+    font-size: 0.68rem;
+    font-weight: 550;
     line-height: 1.35;
-    white-space: normal;
-    overflow-wrap: anywhere;
 }
 
-.materials-v2-card--standard {
-    box-shadow: 0 9px 28px rgba(23, 45, 59, 0.065);
-}
-
-.materials-v2-card--compact {
-    box-shadow: 0 6px 20px rgba(23, 45, 59, 0.055);
-}
-
-.materials-v2-card--compact:hover {
-    transform: translateY(-1px);
-}
-
-.materials-v2-card--reminder {
-    border-color: rgba(255, 122, 50, 0.22);
-    border-top-color: #ff7a32;
-    background: linear-gradient(145deg, rgba(255, 248, 242, 0.96), rgba(255, 255, 255, 0.96));
-}
-
-.materials-v2-card--screenshot {
-    border-color: rgba(115, 90, 171, 0.22);
-    border-top-color: #735aab;
-    background: linear-gradient(145deg, rgba(248, 246, 253, 0.98), rgba(255, 255, 255, 0.96));
-}
-
-.materials-v2-card--link {
-    border-color: rgba(0, 137, 123, 0.2);
-    border-top-color: #00897b;
-    background: linear-gradient(145deg, rgba(241, 253, 251, 0.96), rgba(255, 255, 255, 0.96));
-}
-
-.materials-v2-card--file {
-    border-color: rgba(49, 105, 171, 0.2);
-    border-top-color: #3169ab;
-    background: linear-gradient(145deg, rgba(244, 249, 255, 0.98), rgba(255, 255, 255, 0.96));
-}
-
-.materials-v2-card--note {
-    border-color: rgba(206, 155, 30, 0.24);
-    border-top-color: #ce9b1e;
-    background: linear-gradient(145deg, rgba(255, 251, 235, 0.98), rgba(255, 255, 255, 0.96));
-}
-
-.materials-v2-screenshot-thumbnail-button {
-    display: flex;
-    width: 100%;
-    height: 176px;
-    margin-top: 0.9rem;
-    padding: 0;
-    flex-direction: column;
+.materials-v2-source-school span {
     overflow: hidden;
-    border: 1px solid rgba(73, 57, 110, 0.2);
-    border-radius: 12px;
-    background: #eef0f3;
-    cursor: zoom-in;
-}
-
-.materials-v2-screenshot-thumbnail-button:focus-visible {
-    border-color: rgb(var(--v-theme-primary));
-    outline: 2px solid rgba(var(--v-theme-primary), 0.25);
-    outline-offset: 2px;
-}
-
-.materials-v2-screenshot-frame-bar {
-    display: flex;
-    width: 100%;
-    height: 28px;
-    padding: 0 0.65rem;
-    align-items: center;
-    flex: 0 0 28px;
-    gap: 0.3rem;
-    border-bottom: 1px solid rgba(73, 57, 110, 0.14);
-    background: rgba(73, 57, 110, 0.08);
-}
-
-.materials-v2-screenshot-frame-bar i {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: rgba(73, 57, 110, 0.38);
-}
-
-.materials-v2-screenshot-frame-bar span {
-    margin-left: auto;
-    color: rgba(73, 57, 110, 0.8);
-    font-size: 0.62rem;
-    font-style: normal;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-}
-
-.materials-v2-screenshot-thumbnail {
-    display: block;
-    width: 100%;
-    min-height: 0;
-    flex: 1 1 auto;
-    object-fit: contain;
-}
-
-.materials-v2-link-target {
-    display: flex;
-    min-width: 0;
-    margin-top: 0.9rem;
-    padding: 0.7rem;
-    align-items: center;
-    gap: 0.7rem;
-    overflow: hidden;
-    border: 1px solid rgba(0, 137, 123, 0.16);
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.74);
-    color: var(--materials-v2-ink);
-    text-decoration: none;
-    transition: border-color 160ms ease, background 160ms ease;
-}
-
-.materials-v2-link-icon {
-    display: grid;
-    width: 40px;
-    height: 40px;
-    flex: 0 0 40px;
-    place-items: center;
-    border-radius: 10px;
-    background: rgba(0, 137, 123, 0.11);
-    color: #00897b;
-}
-
-.materials-v2-link-copy {
-    display: flex;
-    min-width: 0;
-    flex: 1 1 auto;
-    flex-direction: column;
-}
-
-.materials-v2-link-copy small {
-    color: rgba(0, 105, 92, 0.78);
-    font-size: 0.62rem;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-}
-
-.materials-v2-link-copy strong {
-    overflow: hidden;
-    margin-top: 0.08rem;
-    font-size: 0.84rem;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.materials-v2-link-open-icon {
-    flex: 0 0 auto;
-    color: #00897b;
+.materials-v2-card-content {
+    position: relative;
+}
+
+.materials-v2-card-heading {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) fit-content(42%);
+    align-items: center;
+    gap: 0.1rem 0.35rem;
+}
+
+.materials-v2-card-heading .materials-v2-area-icon {
+    grid-row: 1 / 3;
+    width: 1.75rem;
+    border-radius: 0.5rem;
+}
+
+.materials-v2-card-area {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    overflow: hidden;
+    color: var(--materials-v2-area-ink);
+    font-size: 0.69rem;
+    font-weight: 550;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.materials-v2-card-category {
+    grid-column: 3;
+    grid-row: 1;
+    min-width: 0;
+    padding: 0.1rem 0.3rem;
+    overflow: hidden;
+    border: 1px solid;
+    border-radius: 1rem;
+    font-size: 0.64rem;
+    line-height: 1.1;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.materials-v2-card-metadata:not(:empty) {
+    margin-top: 0.35rem;
+}
+
+.materials-v2-card-chip {
+    --materials-v2-chip-accent: var(--materials-v2-area-color);
+    border-color: color-mix(in srgb, currentColor 50%, transparent);
+    background-color: color-mix(in srgb, var(--materials-v2-chip-accent) 17%, #fff);
+    color: color-mix(in srgb, var(--materials-v2-chip-accent) 24%, #112035);
+    font-size: 0.65rem;
+    font-weight: 550;
+}
+
+.materials-v2-link-target {
+    display: inline-flex;
+    min-height: 24px;
+    margin-top: 0.25rem;
+    padding: 0.1rem 0.4rem;
+    align-items: center;
+    gap: 0.25rem;
+    border: 1px solid color-mix(in srgb, var(--materials-v2-area-ink) 35%, transparent);
+    border-radius: 0.4rem;
+    background: rgba(255, 255, 255, 0.74);
+    color: var(--materials-v2-area-ink);
+    font-size: 0.68rem;
+    font-weight: 550;
+    line-height: 1.2;
+    text-decoration: none;
 }
 
 .materials-v2-link-target:hover {
-    border-color: rgba(0, 137, 123, 0.38);
-    background: rgba(255, 255, 255, 0.94);
-}
-
-.materials-v2-link-target:hover .materials-v2-link-copy strong {
+    background: #fff;
     text-decoration: underline;
 }
 
 .materials-v2-reminder-date {
     display: flex;
     align-items: center;
-    gap: 0.7rem;
-    margin-top: 0.9rem;
-    padding: 0.7rem 0.8rem;
-    border: 1px solid rgba(255, 122, 50, 0.14);
+    gap: 0.4rem;
+    margin-top: 0.35rem;
+    padding: 0.3rem 0.4rem;
+    border: 1px solid color-mix(in srgb, var(--materials-v2-area-color) 16%, transparent);
     border-radius: 12px;
-    background: rgba(255, 122, 50, 0.075);
+    background: color-mix(in srgb, var(--materials-v2-area-color) 7%, transparent);
 }
 
 .materials-v2-reminder-calendar-sheet {
     display: flex;
-    width: 48px;
-    height: 51px;
-    flex: 0 0 48px;
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
     flex-direction: column;
     overflow: hidden;
-    border: 1px solid rgba(255, 122, 50, 0.2);
+    border: 1px solid color-mix(in srgb, var(--materials-v2-area-color) 20%, transparent);
     border-radius: 9px;
     background: rgba(255, 255, 255, 0.9);
     text-align: center;
@@ -4123,8 +3908,8 @@ function notify(message, type = 'success') {
 
 .materials-v2-reminder-calendar-sheet span {
     padding: 0.18rem 0.2rem;
-    background: #ff7a32;
-    color: #fff;
+    background: var(--materials-v2-area-color);
+    color: var(--materials-v2-area-ink);
     font-size: 0.56rem;
     font-weight: 850;
     letter-spacing: 0.08em;
@@ -4136,7 +3921,8 @@ function notify(message, type = 'success') {
     flex: 1 1 auto;
     place-items: center;
     color: #b74d14;
-    font-size: 1.15rem;
+    font-size: 0.9rem;
+    font-weight: 550;
     line-height: 1;
 }
 
@@ -4149,71 +3935,66 @@ function notify(message, type = 'success') {
 }
 
 .materials-v2-reminder-date-copy strong {
-    font-size: 0.86rem;
+    font-size: 0.75rem;
+    font-weight: 550;
 }
 
-.materials-v2-reminder-date-copy span {
-    margin-top: 0.12rem;
-    color: var(--materials-v2-muted);
-    font-size: 0.74rem;
+.materials-v2-reminder-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem;
+    color: var(--materials-v2-area-ink);
+    font-size: 0.7rem;
 }
 
 .materials-v2-card-title {
+    grid-column: 2 / -1;
+    grid-row: 2;
     overflow: hidden;
     margin: 0;
-    font-size: 1.2rem;
-    font-weight: 780;
-    letter-spacing: -0.02em;
+    font-size: 0.88rem;
+    font-weight: 550;
     line-height: 1.3;
     text-overflow: ellipsis;
-}
-
-.materials-v2-card:not(.materials-v2-card--reminder) .materials-v2-card-title {
-    font-weight: 500;
-    text-wrap: pretty;
-}
-
-.materials-v2-card--standard .materials-v2-card-title {
-    font-size: 1.05rem;
-}
-
-.materials-v2-card--compact .materials-v2-card-title {
-    display: -webkit-box;
-    font-size: 0.95rem;
-    line-height: 1.25;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    white-space: nowrap;
 }
 
 .materials-v2-description {
-    display: -webkit-box;
-    min-height: 3.1rem;
     margin: 1rem 0;
-    overflow: hidden;
-    color: var(--materials-v2-muted);
+    color: var(--materials-v2-area-ink, var(--materials-v2-muted));
     font-size: 0.92rem;
     line-height: 1.55;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-card .materials-v2-description,
+.materials-v2-note-preview {
+    display: -webkit-box;
+    overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
 }
 
-.materials-v2-card--standard .materials-v2-description {
-    min-height: 2.6rem;
-    margin: 0.75rem 0;
-    font-size: 0.86rem;
+.materials-v2-card .materials-v2-description {
+    margin: 0.3rem 0 0;
+    font-size: 0.78rem;
     line-height: 1.45;
 }
 
-.materials-v2-description--empty {
-    font-style: italic;
-    opacity: 0.65;
+.materials-v2-card .materials-v2-note-preview {
+    font-size: 0.73rem;
+}
+
+.materials-v2-card .materials-v2-description:not(.materials-v2-note-preview) {
+    -webkit-line-clamp: 1;
 }
 
 .materials-v2-note-sheet {
     position: relative;
-    min-height: 108px;
-    margin-top: 0.9rem;
-    padding: 0.75rem 0.85rem 0.75rem 1.25rem;
+    margin-top: 0.35rem;
+    padding: 0.4rem 0.6rem 0.4rem 1.25rem;
     overflow: hidden;
     border: 1px solid rgba(206, 155, 30, 0.19);
     border-radius: 12px;
@@ -4239,42 +4020,12 @@ function notify(message, type = 'success') {
     content: '';
 }
 
-.materials-v2-note-sheet-label {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    color: #946b08;
-    font-size: 0.64rem;
-    font-weight: 850;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-}
-
-.materials-v2-note-sheet p {
-    display: -webkit-box;
-    margin: 0.55rem 0 0;
-    overflow: hidden;
+.materials-v2-note-sheet .materials-v2-note-preview {
+    margin: 0;
     color: var(--materials-v2-ink);
-    font-size: 0.88rem;
     line-height: 1.6;
     white-space: pre-line;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-}
-
-.materials-v2-keyword-block + .materials-v2-keyword-block {
-    margin-top: 0.85rem;
-}
-
-.materials-v2-keyword-label {
-    display: flex;
-    align-items: center;
-    margin-bottom: 0.4rem;
-    color: var(--materials-v2-muted);
-    font-size: 0.72rem;
-    font-weight: 750;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    overflow-wrap: anywhere;
 }
 
 .materials-v2-automatic-tag-review {
@@ -4501,44 +4252,25 @@ function notify(message, type = 'success') {
     font-size: 0.72rem;
 }
 
-.materials-v2-attachments {
-    margin-top: 1.15rem;
-    padding-top: 1rem;
-    border-top: 1px solid rgba(23, 45, 59, 0.08);
+.materials-v2-file-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin: 0.25rem 0 0;
+    color: var(--materials-v2-area-ink);
+    font-size: 0.7rem;
+    line-height: 1.2;
 }
 
-.materials-v2-card--standard .materials-v2-attachments {
-    margin-top: 0.85rem;
-    padding-top: 0.75rem;
-}
-
-.materials-v2-card--compact .materials-v2-attachments {
-    margin-top: 0.65rem;
-    padding-top: 0.6rem;
-}
-
-.materials-v2-file-browser {
-    margin-top: 0.9rem;
-    padding: 0.75rem;
-    border: 1px solid rgba(49, 105, 171, 0.14);
-    border-radius: 14px;
-    background: rgba(49, 105, 171, 0.045);
-}
-
-.materials-v2-card--standard .materials-v2-file-browser,
-.materials-v2-card--compact .materials-v2-file-browser {
-    padding: 0.7rem;
-}
-
-.materials-v2-file-browser .materials-v2-attachment-heading {
-    color: #315f94;
+.materials-v2-attachment-heading {
+    color: var(--materials-v2-area-ink);
 }
 
 .materials-v2-attachment-heading {
     display: flex;
     align-items: center;
     gap: 0.35rem;
-    color: var(--materials-v2-muted);
+    color: var(--materials-v2-area-ink, var(--materials-v2-muted));
     font-size: 0.78rem;
     font-weight: 700;
 }
@@ -4552,23 +4284,6 @@ function notify(message, type = 'success') {
     border: 1px solid rgba(23, 45, 59, 0.055);
     border-radius: 12px;
     background: rgba(246, 248, 248, 0.9);
-}
-
-.materials-v2-file-browser .materials-v2-attachment-row {
-    padding: 0.55rem;
-    border-color: rgba(49, 105, 171, 0.11);
-    background: rgba(255, 255, 255, 0.9);
-    box-shadow: 0 3px 10px rgba(49, 105, 171, 0.055);
-}
-
-.materials-v2-attachment-icon {
-    display: grid;
-    width: 34px;
-    height: 34px;
-    flex: 0 0 34px;
-    place-items: center;
-    border-radius: 9px;
-    background: rgba(var(--v-theme-primary), 0.08);
 }
 
 .materials-v2-attachment-name {
@@ -4589,19 +4304,8 @@ function notify(message, type = 'success') {
 }
 
 .materials-v2-file-size {
-    color: var(--materials-v2-muted);
+    color: var(--materials-v2-area-ink, var(--materials-v2-muted));
     font-size: 0.7rem;
-    white-space: nowrap;
-}
-
-.materials-v2-file-kind {
-    padding: 0.12rem 0.35rem;
-    border-radius: 5px;
-    background: rgba(49, 105, 171, 0.09);
-    color: #315f94;
-    font-size: 0.58rem;
-    font-weight: 850;
-    letter-spacing: 0.04em;
     white-space: nowrap;
 }
 

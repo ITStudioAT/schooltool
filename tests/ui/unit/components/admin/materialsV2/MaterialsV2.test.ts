@@ -318,8 +318,16 @@ describe('MaterialsV2', () => {
         const observe = vi.fn()
         const disconnect = vi.fn()
         vi.stubGlobal('ResizeObserver', class {
-            constructor(callback: () => void) { resizeWorkspace = callback }
-            observe = observe
+            readonly callback: () => void
+            constructor(callback: () => void) {
+                this.callback = callback
+            }
+            observe(element: Element) {
+                observe(element)
+                if (element.classList.contains('materials-v2-workspace')) {
+                    resizeWorkspace = this.callback
+                }
+            }
             disconnect = disconnect
         })
         const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
@@ -545,7 +553,7 @@ describe('MaterialsV2', () => {
         expect(materialsStore.loadError).toBe('')
     })
 
-    it('shows a small screenshot preview in the overview', async () => {
+    it('shows the screenshot file count and opens the preview from the detail dialog', async () => {
         const wrapper = shallowMount(MaterialsV2, {
             global: {
                 renderStubDefaultSlot: true,
@@ -598,14 +606,16 @@ describe('MaterialsV2', () => {
         }
         await wrapper.vm.$nextTick()
 
-        const thumbnail = wrapper.find('.materials-v2-screenshot-thumbnail')
-        expect(thumbnail.exists()).toBe(true)
-        expect(thumbnail.attributes('src')).toBe('/api/admin/materials-v2/attachments/42/preview')
-        expect(thumbnail.attributes('alt')).toBe('Screenshot: Tafelbild')
-        expect(wrapper.find('.materials-v2-card--screenshot').exists()).toBe(true)
-        expect(wrapper.find('.materials-v2-screenshot-frame-bar').text()).toContain('Screenshot')
+        const card = wrapper.get('.materials-v2-card--screenshot')
+        expect(card.get('.materials-v2-file-summary').text()).toMatch(/1\s+Datei/)
+        expect(card.find('img').exists()).toBe(false)
+        expect(card.find('[title="Vorschau"]').exists()).toBe(false)
+        expect(card.find('[title="Herunterladen"]').exists()).toBe(false)
 
-        await wrapper.find('.materials-v2-screenshot-thumbnail-button').trigger('click')
+        await card.trigger('click')
+        const details = wrapper.get('.materials-v2-edit-attachments')
+        expect(details.get('[title="Herunterladen"]').attributes('href')).toBe('/api/admin/materials-v2/attachments/42/download')
+        await details.get('[title="Vorschau"]').trigger('click')
 
         expect(component.previewDialog.attachment.id).toBe(42)
         expect(component.previewDialog.open).toBe(true)
@@ -678,6 +688,7 @@ describe('MaterialsV2', () => {
                 title: 'Schulwebsite',
                 category: 'Links',
                 link_url: 'https://schooltool.at/hilfe',
+                description: 'Erste Notizzeile\nZweite Notizzeile',
                 attachments: [],
             },
             {
@@ -687,20 +698,36 @@ describe('MaterialsV2', () => {
                 description: 'Arbeitsauftrag vereinfachen',
                 attachments: [],
             },
+            {
+                id: 15,
+                title: 'Zweite Datei',
+                system_category: 'dateien',
+                custom_category: 'Mathematik',
+                user_keywords: ['Lichtreaktion'],
+                attachments: [],
+            },
         ]
         await wrapper.vm.$nextTick()
 
-        expect(wrapper.find('.materials-v2-card--file').exists()).toBe(true)
-        expect(wrapper.find('.materials-v2-file-browser').exists()).toBe(true)
-        expect(wrapper.find('.materials-v2-file-kind').text()).toBe('PDF')
+        expect(wrapper.findAll('.materials-v2-area-column').map((area) => area.attributes('aria-label'))).toEqual([
+            'Dateien', 'Termine', 'Links', 'Notizen',
+        ])
+        const files = wrapper.get('.materials-v2-area-column[aria-label="Dateien"]')
+        expect(files.findAll('.materials-v2-card-title').map((title) => title.text())).toEqual(['Elternbrief', 'Zweite Datei'])
+        expect(files.get('.materials-v2-card-category').text()).toBe('Mathematik')
+        expect(files.get('.materials-v2-file-summary').text()).toMatch(/1\s+Datei/)
+        expect(files.get('.materials-v2-file-summary v-icon-stub').attributes('icon')).toBe('mdi-folder-outline')
+        expect(files.findAll('.materials-v2-file-summary')).toHaveLength(1)
+        expect(wrapper.get('.materials-v2-card--note').text()).toContain('Arbeitsauftrag vereinfachen')
+        expect(wrapper.get('.materials-v2-card--link').text()).toContain('Zweite Notizzeile')
 
         expect(wrapper.find('.materials-v2-card--reminder').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-reminder-calendar-sheet').text()).toContain('SEP')
         expect(wrapper.find('.materials-v2-reminder-calendar-sheet').text()).toContain('15')
 
         expect(wrapper.find('.materials-v2-card--link').exists()).toBe(true)
-        expect(wrapper.find('.materials-v2-link-copy').text()).toContain('Web-Link')
-        expect(wrapper.find('.materials-v2-link-copy').text()).toContain('schooltool.at/hilfe')
+        expect(wrapper.get('.materials-v2-link-target').text()).toBe('Link öffnen')
+        expect(wrapper.get('.materials-v2-link-target').attributes('href')).toBe('https://schooltool.at/hilfe')
 
         expect(wrapper.find('.materials-v2-card--note').exists()).toBe(true)
         expect(wrapper.find('.materials-v2-note-sheet').text()).toContain('Arbeitsauftrag vereinfachen')
@@ -767,7 +794,7 @@ describe('MaterialsV2', () => {
             Videos: { category: 'Videos' },
             Dateien: { category: 'Dateien' },
             Notizen: { category: 'Notizen' },
-            Mathematik: { category: 'Mathematik', view: 'compact' },
+            Mathematik: { category: 'Mathematik' },
         }
 
         for (const [category, query] of Object.entries(expectedQueries)) {
@@ -897,7 +924,8 @@ describe('MaterialsV2', () => {
         expect(wrapper.find('.materials-v2-calendar-next-item').attributes('title')).toBe('Nächster Termin')
         expect(wrapper.findAll('.materials-v2-reminder-display-toggle')).toHaveLength(1)
         expect(wrapper.find('.materials-v2-calendar-display-toggle').exists()).toBe(false)
-        expect(wrapper.find('.materials-v2-reminder-display-toggle').text()).toContain('Standard')
+        expect(wrapper.find('.materials-v2-reminder-display-toggle').text()).toContain('Karten')
+        expect(wrapper.find('[aria-label="Darstellungsgröße der Materialien"]').exists()).toBe(false)
         expect(wrapper.find('.materials-v2-reminder-display-toggle').text()).toContain('Monat')
         expect(wrapper.find('.materials-v2-reminder-display-toggle').text()).toContain('Woche')
         expect(component.calendarDays).toHaveLength(7)
@@ -1018,7 +1046,7 @@ describe('MaterialsV2', () => {
 
         expect(component.reminderViewSelection).toBe('standard')
         expect(wrapper.find('.materials-v2-calendar').exists()).toBe(false)
-        expect(component.activeCardDisplayMode).toBe('standard')
+        expect(wrapper.find('[aria-label="Darstellungsgröße der Materialien"]').exists()).toBe(false)
         expect(routerReplace).toHaveBeenLastCalledWith({
             query: {
                 category: 'Termine',
@@ -1070,7 +1098,6 @@ describe('MaterialsV2', () => {
         expect(component.reminderDisplayMode).toBe('standard')
         expect(component.calendarDisplayMode).toBe('month')
         expect(component.reminderViewSelection).toBe('standard')
-        expect(component.activeCardDisplayMode).toBe('standard')
         expect(wrapper.find('.materials-v2-calendar').exists()).toBe(false)
     })
 
@@ -1487,7 +1514,7 @@ describe('MaterialsV2', () => {
         expect(linkTarget.attributes('href')).toBe('https://schooltool.at/admin/materials-v2')
         expect(linkTarget.attributes('target')).toBe('_blank')
         expect(linkTarget.attributes('rel')).toBe('noopener noreferrer')
-        expect(linkTarget.get('.materials-v2-link-icon v-icon-stub').attributes('icon')).toBe('mdi-web')
+        expect(linkTarget.get('v-icon-stub').attributes('icon')).toBe('mdi-open-in-new')
 
         component.openLinkDialog()
         await wrapper.vm.$nextTick()
@@ -1721,129 +1748,48 @@ describe('MaterialsV2', () => {
         })
     })
 
-    it('defaults to compact and switches between persisted material layouts', async () => {
+    it('shows a single card layout even when an old layout preference is present', async () => {
         routeQuery.category = 'Biologie'
-
-        const wrapper = shallowMount(MaterialsV2, {
-            global: {
-                renderStubDefaultSlot: true,
-                stubs: {
-                    'v-alert': true,
-                    'v-btn': true,
-                    'v-btn-toggle': true,
-                    'v-card': true,
-                    'v-card-actions': true,
-                    'v-card-text': true,
-                    'v-card-title': true,
-                    'v-chip': true,
-                    'v-col': true,
-                    'v-combobox': true,
-                    'v-container': true,
-                    'v-dialog': true,
-                    'v-divider': true,
-                    'v-file-input': true,
-                    'v-icon': true,
-                    'v-list': true,
-                    'v-list-item': true,
-                    'v-list-item-title': true,
-                    'v-menu': true,
-                    'v-pagination': true,
-                    'v-row': true,
-                    'v-sheet': true,
-                    'v-skeleton-loader': true,
-                    'v-spacer': true,
-                    'v-text-field': true,
-                    'v-textarea': true,
-                },
-            },
-        })
+        routeQuery.view = 'large'
+        window.localStorage.setItem('materials-v2-display-mode', 'standard')
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
         await flushPromises()
 
+        const card = wrapper.get('.materials-v2-card')
+        expect(card.attributes('aria-label')).toBe('Details zu Photosynthese öffnen')
+        expect(card.attributes('tabindex')).toBe('0')
+        expect(wrapper.find('[aria-label="Darstellungsgröße der Materialien"]').exists()).toBe(false)
+        expect(card.get('.materials-v2-file-summary').text()).toMatch(/1\s+Datei/)
+        expect(card.find('[title="Vorschau"]').exists()).toBe(false)
+
+        await card.trigger('click')
         const component = wrapper.vm as any
-        expect(component.displayMode).toBe('compact')
-        expect(component.materialColumnProps).toEqual({ cols: 12, sm: 6, md: 4, lg: 3, xl: 2 })
-        expect(wrapper.find('.materials-v2-card--compact').exists()).toBe(true)
-        expect(wrapper.find('.materials-v2-card').attributes('role')).toBe('button')
-        expect(wrapper.find('.materials-v2-card').attributes('tabindex')).toBe('0')
-        expect(wrapper.find('.materials-v2-card').attributes('aria-label')).toBe('Details zu Photosynthese öffnen')
-        expect(wrapper.text()).toContain('Groß')
-        expect(wrapper.text()).toContain('Standard')
-        expect(wrapper.text()).toContain('Kompakt')
-
-        component.items[0].description = null
-        component.items[0].user_keywords = ['Lichtreaktion']
-        component.displayMode = 'large'
-        await wrapper.vm.$nextTick()
-
-        expect(component.materialColumnProps).toEqual({ cols: 12, md: 6, xl: 4 })
-        expect(wrapper.find('.materials-v2-card--large').exists()).toBe(true)
-        expect(wrapper.text()).toContain('Keine Beschreibung')
-        expect(wrapper.text()).not.toContain('Deine Suchwörter')
-        expect(wrapper.text()).toContain('Lichtreaktion')
-
-        component.displayMode = 'standard'
-        await wrapper.vm.$nextTick()
-
-        expect(component.materialColumnProps).toEqual({ cols: 12, sm: 6, lg: 4, xl: 3 })
-        expect(wrapper.find('.materials-v2-card--standard').exists()).toBe(true)
-        expect(wrapper.text()).not.toContain('Keine Beschreibung')
-        expect(wrapper.text()).not.toContain('Deine Suchwörter')
-        expect(wrapper.text()).toContain('Lichtreaktion')
-        expect(window.localStorage.getItem('materials-v2-display-mode')).toBe('standard')
-
-        component.displayMode = 'compact'
-        await wrapper.vm.$nextTick()
-
-        expect(component.materialColumnProps).toEqual({ cols: 12, sm: 6, md: 4, lg: 3, xl: 2 })
-        expect(wrapper.find('.materials-v2-card--compact').exists()).toBe(true)
-        expect(wrapper.find('.materials-v2-description').exists()).toBe(false)
-        expect(wrapper.find('.materials-v2-attachment-row').exists()).toBe(false)
-        expect(window.localStorage.getItem('materials-v2-display-mode')).toBe('compact')
-
-        await wrapper.find('.materials-v2-card').trigger('click')
-
         expect(component.materialDialog.open).toBe(true)
-        expect(component.materialDialog.mode).toBe('edit')
         expect(component.materialDialog.item.id).toBe(1)
-
         wrapper.unmount()
+    })
 
-        const persistedWrapper = shallowMount(MaterialsV2, {
-            global: {
-                renderStubDefaultSlot: true,
-                stubs: {
-                    'v-alert': true,
-                    'v-btn': true,
-                    'v-btn-toggle': true,
-                    'v-card': true,
-                    'v-card-actions': true,
-                    'v-card-text': true,
-                    'v-card-title': true,
-                    'v-chip': true,
-                    'v-col': true,
-                    'v-combobox': true,
-                    'v-container': true,
-                    'v-dialog': true,
-                    'v-divider': true,
-                    'v-file-input': true,
-                    'v-icon': true,
-                    'v-list': true,
-                    'v-list-item': true,
-                    'v-list-item-title': true,
-                    'v-menu': true,
-                    'v-pagination': true,
-                    'v-row': true,
-                    'v-sheet': true,
-                    'v-skeleton-loader': true,
-                    'v-spacer': true,
-                    'v-text-field': true,
-                    'v-textarea': true,
-                },
-            },
-        })
+    it('deletes an editable material after confirmation from its edit dialog', async () => {
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
         await flushPromises()
 
-        expect((persistedWrapper.vm as any).displayMode).toBe('compact')
+        const card = wrapper.get('.materials-v2-card')
+        expect(card.find('[aria-label="Weitere Aktionen"]').exists()).toBe(false)
+        expect(wrapper.find('.materials-v2-material-delete').exists()).toBe(false)
+
+        await card.trigger('click')
+        await wrapper.get('.materials-v2-material-delete').trigger('click')
+        expect(axios.delete).not.toHaveBeenCalled()
+
+        vi.mocked(axios.delete).mockResolvedValueOnce({ status: 204 })
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: { data: [], meta: { total: 0, last_page: 1 } } })
+        const confirmation = wrapper.get('.materials-v2-delete-confirmation')
+        await confirmation.get('v-btn-stub[color="error"]').trigger('click')
+        await flushPromises()
+
+        expect(axios.delete).toHaveBeenCalledWith('/api/admin/materials-v2/items/1')
+        expect((wrapper.vm as any).materialDialog.open).toBe(false)
+        expect(wrapper.find('.materials-v2-card').exists()).toBe(false)
     })
 
     it('shows a category selection list and combines the selected category with the search', async () => {
@@ -1887,7 +1833,7 @@ describe('MaterialsV2', () => {
         const systemTabs = wrapper.findAll('.materials-v2-system-tab')
         const categoryItems = wrapper.findAll('.materials-v2-category-item')
         expect(systemTabs).toHaveLength(8)
-        expect(systemTabs[0].text()).toContain('Alle Materialien')
+        expect(systemTabs[0].text()).toContain('Alle Bereiche')
         expect(systemTabs[1].text()).toContain('Termine')
         expect(systemTabs[2].text()).toContain('Screenshots')
         expect(systemTabs[3].text()).toContain('Links')
@@ -2492,8 +2438,8 @@ describe('MaterialsV2', () => {
         expect(wrapper.get('.materials-v2-source-school').text()).toContain('Zweite Testschule')
         const videoTarget = wrapper.get('.materials-v2-link-target')
         expect(videoTarget.attributes('href')).toBe(item.link_url)
-        expect(videoTarget.text()).toContain('Video-Link')
-        expect(videoTarget.get('.materials-v2-link-icon v-icon-stub').attributes('icon')).toBe('mdi-play-circle-outline')
+        expect(videoTarget.text()).toBe('Video öffnen')
+        expect(videoTarget.get('v-icon-stub').attributes('icon')).toBe('mdi-play-circle-outline')
         expect(wrapper.get('[aria-label="Details zu Verknüpfter Lehrfilm öffnen"]').find('v-menu-stub').exists()).toBe(false)
 
         vi.mocked(axios.get).mockResolvedValueOnce({ data: { data: item } })
@@ -2502,6 +2448,7 @@ describe('MaterialsV2', () => {
         expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items/29')
         expect(wrapper.text()).toContain('Zum Bearbeiten in das Quellkonto wechseln.')
         expect(wrapper.text()).toContain('Dauer 4:05')
+        expect(wrapper.find('.materials-v2-material-delete').exists()).toBe(false)
         expect(wrapper.find('.materials-v2-category-chooser').exists()).toBe(false)
         wrapper.unmount()
     })
@@ -2564,7 +2511,6 @@ describe('MaterialsV2', () => {
 
     it('opens attachments in an embedded browser preview', async () => {
         routeQuery.category = 'Biologie'
-        window.localStorage.setItem('materials-v2-display-mode', 'large')
 
         const wrapper = shallowMount(MaterialsV2, {
             global: {
@@ -2602,7 +2548,10 @@ describe('MaterialsV2', () => {
 
         await flushPromises()
 
-        expect(wrapper.find('[title="Vorschau"]').exists()).toBe(true)
+        const card = wrapper.get('.materials-v2-card')
+        expect(card.find('[title="Vorschau"]').exists()).toBe(false)
+        await card.trigger('click')
+        expect(wrapper.get('.materials-v2-edit-attachments').find('[title="Vorschau"]').exists()).toBe(true)
 
         await wrapper.find('.materials-v2-attachment-name').trigger('click')
 
@@ -2947,7 +2896,6 @@ describe('MaterialsV2', () => {
 
     it('hides ranked local tags from the overview and supports review actions', async () => {
         routeQuery.category = 'Biologie'
-        window.localStorage.setItem('materials-v2-display-mode', 'large')
 
         const wrapper = shallowMount(MaterialsV2, {
             global: {
@@ -3013,7 +2961,7 @@ describe('MaterialsV2', () => {
         const editAttachments = wrapper.find('.materials-v2-edit-attachments')
         expect(editAttachments.exists()).toBe(true)
         expect(editAttachments.text()).toContain('arbeitsblatt.docx')
-        expect(editAttachments.find('[title="Anlagen hinzufügen"]').exists()).toBe(true)
+        expect(editAttachments.find('[title="Dateien hinzufügen"]').exists()).toBe(true)
         expect(editAttachments.find('[title="Vorschau"]').exists()).toBe(true)
         expect(editAttachments.find('[title="Herunterladen"]').exists()).toBe(true)
         await editAttachments.find('[title="Vorschau"]').trigger('click')
