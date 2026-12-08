@@ -12,6 +12,8 @@ use Throwable;
 
 class TeachingSokratesPdf
 {
+    public function __construct(private TeachingFileRollback $rollback) {}
+
     public function hasPdfStructure(UploadedFile $pdf): bool
     {
         $stream = fopen($pdf->getPathname(), 'rb');
@@ -39,50 +41,52 @@ class TeachingSokratesPdf
 
     public function save(TeachingCourseStudentEntry $entry, array $attributes, UploadedFile $pdf): TeachingCourseStudentEntry
     {
-        $newPath = null;
-        $previousPath = null;
-
-        try {
-            $saved = DB::transaction(function () use ($entry, $attributes, $pdf, &$newPath, &$previousPath): TeachingCourseStudentEntry {
-                if ($entry->exists) {
-                    $entry = TeachingCourseStudentEntry::query()->lockForUpdate()->findOrFail($entry->id);
-                }
-
-                $entry->fill($attributes);
-                if (! $entry->exists) {
-                    $entry->save();
-                }
-
-                $previousPath = $this->entryPath($entry);
-                $directory = $this->directory($entry);
-                $filename = Str::uuid().'.pdf';
-                $newPath = "$directory/$filename";
-                abort_unless(Storage::disk('local')->putFileAs($directory, $pdf, $filename, 'private'), 503, 'Die Original-PDF konnte nicht gespeichert werden.');
-
-                $entry->sokrates_pdf_path = $newPath;
+        return $this->rollback->transaction(function () use ($entry, $attributes, $pdf): TeachingCourseStudentEntry {
+            if ($entry->exists) {
+                $entry = TeachingCourseStudentEntry::query()->lockForUpdate()->findOrFail($entry->id);
+            }
+            $previous = $this->storageReference($entry);
+            $entry->fill($attributes);
+            if (! $entry->exists) {
                 $entry->save();
+            }
 
-                return $entry;
-            });
-        } catch (Throwable $exception) {
-            $this->deletePath($newPath);
+            $directory = $this->directory($entry, (int) $entry->teachingCourse->school_id);
+            $filename = Str::uuid().'.pdf';
+            $newPath = "$directory/$filename";
+            $disk = TeachingWorkSubmissions::writeDisk();
+            $this->rollback->track($disk, $newPath);
+            try {
+                $stored = Storage::disk($disk)->putFileAs($directory, $pdf, $filename, 'private');
+            } catch (Throwable) {
+                $stored = false;
+            }
+            abort_unless($stored === $newPath, 503, 'Die Original-PDF konnte nicht gespeichert werden.');
 
-            throw $exception;
-        }
+            $entry->sokrates_pdf_path = $newPath;
+            $entry->sokrates_pdf_disk = $disk;
+            $entry->save();
+            DB::afterCommit(fn () => $this->deleteReference($previous));
 
-        $this->deletePath($previousPath);
-
-        return $saved;
+            return $entry;
+        });
     }
 
     public function download(TeachingCourseStudentEntry $entry): StreamedResponse
     {
-        $path = $this->entryPath($entry);
-        $disk = Storage::disk('local');
-        abort_unless($path && $disk->exists($path), 404);
+        $reference = $this->storageReference($entry);
+        abort_unless($reference, 404);
+        ['stream' => $stream, 'size' => $size] = TeachingWorkSubmissions::verifiedContents($reference, [], subject: 'Original-PDF');
 
-        return $disk->download($path, 'Sokrates-Fruehwarnung.pdf', [
+        return response()->streamDownload(static function () use ($stream): void {
+            try {
+                fpassthru($stream);
+            } finally {
+                fclose($stream);
+            }
+        }, 'Sokrates-Fruehwarnung.pdf', [
             'Content-Type' => 'application/pdf',
+            'Content-Length' => (string) $size,
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
@@ -90,30 +94,37 @@ class TeachingSokratesPdf
 
     public function remove(TeachingCourseStudentEntry $entry): void
     {
-        $this->deletePath($this->entryPath($entry));
+        $this->deleteReference($this->storageReference($entry));
     }
 
-    private function entryPath(TeachingCourseStudentEntry $entry): ?string
+    /** @return ?array{disk: string, path: string} */
+    public function storageReference(TeachingCourseStudentEntry $entry): ?array
     {
         $path = $entry->sokrates_pdf_path;
 
-        return is_string($path)
-            && dirname($path) === $this->directory($entry)
-            && Str::isUuid(basename($path, '.pdf'))
-            && str_ends_with($path, '.pdf')
-            ? $path
-            : null;
+        if (! is_string($path) || ! str_ends_with($path, '.pdf') || ! Str::isUuid(basename($path, '.pdf'))) {
+            return null;
+        }
+        if ($entry->sokrates_pdf_disk === null && dirname($path) === "teaching/sokrates/{$entry->teaching_course_id}/{$entry->id}") {
+            return ['disk' => 'local', 'path' => $path];
+        }
+        if (in_array($entry->sokrates_pdf_disk, ['local', TeachingWorkSubmissions::OVH_DISK], true)
+            && dirname($path) === $this->directory($entry, (int) $entry->teachingCourse?->school_id)) {
+            return ['disk' => $entry->sokrates_pdf_disk, 'path' => $path];
+        }
+
+        return null;
     }
 
-    private function directory(TeachingCourseStudentEntry $entry): string
+    public function directory(TeachingCourseStudentEntry $entry, int $schoolId): string
     {
-        return "teaching/sokrates/{$entry->teaching_course_id}/{$entry->id}";
+        return "teaching/students/{$schoolId}/user-{$entry->user_id}/documents/sokrates/{$entry->id}";
     }
 
-    private function deletePath(?string $path): void
+    private function deleteReference(?array $reference): void
     {
-        if ($path && ! Storage::disk('local')->delete($path)) {
-            report(new \RuntimeException('A private Sokrates PDF could not be removed.'));
+        if ($reference) {
+            TeachingWorkSubmissions::cleanupUncommittedFile($reference['disk'], $reference['path']);
         }
     }
 }

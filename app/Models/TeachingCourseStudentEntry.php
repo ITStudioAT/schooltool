@@ -11,7 +11,7 @@ class TeachingCourseStudentEntry extends Model
 {
     use HasFactory;
 
-    protected $hidden = ['sokrates_pdf_path'];
+    protected $hidden = ['sokrates_pdf_path', 'sokrates_pdf_disk'];
 
     protected $appends = ['has_sokrates_pdf'];
 

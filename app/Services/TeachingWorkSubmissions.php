@@ -257,6 +257,13 @@ class TeachingWorkSubmissions
             || str_contains($path, '//') || str_contains($path, '/./') || str_ends_with($path, '/') || str_ends_with($path, '/.')) {
             return null;
         }
+        $studentId = filter_var($file['student_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($studentId !== false) {
+            $directory = TeachingStudentFiles::submissionDirectory($schoolId, $studentId, $workId);
+            if (str_starts_with($path, $directory.'/') && Str::isUuid(substr($path, strlen($directory) + 1))) {
+                return ['disk' => $disk, 'path' => $path];
+            }
+        }
         $folders = ["teaching/work_submissions/{$schoolId}/{$workId}/", "teaching/work_submissions/{$schoolId}/restored/"];
         if ($disk === 'local') {
             $folders = [...$folders, "teaching/synchronisation/{$schoolId}/", 'teaching/personal_restores/'];
@@ -283,45 +290,47 @@ class TeachingWorkSubmissions
      * Verify the same bytes that will be sent, before committing to a successful response.
      *
      * @param  array{disk: string, path: string}  $reference
-     * @return array{stream: resource, size: int}
+     * @return array{stream: resource, size: int, sha256: string}
      */
     public static function verifiedContents(
         array $reference,
         array $file,
         int $missingStatus = 404,
         string $corruptMessage = 'Die gespeicherte Abgabe ist unvollständig oder beschädigt.',
+        string $subject = 'Abgabe',
     ): array {
-        abort_unless(self::submissionExists($reference['disk'], $reference['path']), $missingStatus, 'Die gespeicherte Abgabe fehlt.');
+        abort_unless(self::submissionExists($reference['disk'], $reference['path']), $missingStatus, "Die gespeicherte {$subject} fehlt.");
         $source = null;
         $verified = null;
         $ready = false;
         try {
             $source = Storage::disk($reference['disk'])->readStream($reference['path']);
             $verified = fopen('php://temp/maxmemory:2097152', 'w+b');
-            abort_unless(is_resource($source) && is_resource($verified), 503, 'Die Abgabe kann derzeit nicht gelesen werden.');
+            abort_unless(is_resource($source) && is_resource($verified), 503, "Die {$subject} kann derzeit nicht gelesen werden.");
             $size = 0;
             $hash = hash_init('sha256');
 
             while (! feof($source)) {
                 $chunk = fread($source, 1024 * 1024);
-                abort_if($chunk === false || ($chunk === '' && ! feof($source)), 503, 'Die Abgabe kann derzeit nicht vollständig gelesen werden.');
+                abort_if($chunk === false || ($chunk === '' && ! feof($source)), 503, "Die {$subject} kann derzeit nicht vollständig gelesen werden.");
                 $size += strlen($chunk);
                 abort_if($size > TeachingBackupArchiveReader::MAX_FILE_BYTES
-                    || (is_int($file['size'] ?? null) && $size > $file['size']), 409, 'Die gespeicherte Abgabe ist unvollständig oder beschädigt.');
-                abort_unless(fwrite($verified, $chunk) === strlen($chunk), 503, 'Die Abgabe kann derzeit nicht gelesen werden.');
+                    || (is_int($file['size'] ?? null) && $size > $file['size']), 409, $corruptMessage);
+                abort_unless(fwrite($verified, $chunk) === strlen($chunk), 503, "Die {$subject} kann derzeit nicht gelesen werden.");
                 hash_update($hash, $chunk);
             }
 
-            abort_unless(self::matchesIntegrity($file, $size, hash_final($hash)), 409, $corruptMessage);
-            abort_unless(rewind($verified), 503, 'Die Abgabe kann derzeit nicht gelesen werden.');
+            $digest = hash_final($hash);
+            abort_unless(self::matchesIntegrity($file, $size, $digest), 409, $corruptMessage);
+            abort_unless(rewind($verified), 503, "Die {$subject} kann derzeit nicht gelesen werden.");
             $ready = true;
 
-            return ['stream' => $verified, 'size' => $size];
+            return ['stream' => $verified, 'size' => $size, 'sha256' => $digest];
         } catch (HttpExceptionInterface $exception) {
             throw $exception;
         } catch (Throwable) {
-            Log::warning('Portal submission storage read failed.', ['disk' => $reference['disk']]);
-            abort(503, 'Die Abgabe kann derzeit nicht gelesen werden.');
+            Log::warning('Private teaching file read failed.', ['disk' => $reference['disk']]);
+            abort(503, "Die {$subject} kann derzeit nicht gelesen werden.");
         } finally {
             if (is_resource($source)) {
                 fclose($source);
@@ -339,8 +348,7 @@ class TeachingWorkSubmissions
         if (! $size) {
             throw ValidationException::withMessages(['file' => 'Die ausgewählte Datei ist leer.']);
         }
-        $name = mb_substr(trim(preg_replace('/[\x00-\x1f\x7f]/u', '', basename(str_replace('\\', '/', $upload->getClientOriginalName()))) ?? ''), 0, 220);
-        $name = $name === '' || in_array($name, ['.', '..'], true) ? 'Abgabe' : $name;
+        $name = TeachingStudentFiles::originalName($upload, 'Abgabe');
         $digest = hash_file('sha256', $upload->getRealPath());
         if (! is_string($digest)) {
             throw ValidationException::withMessages(['file' => 'Die ausgewählte Datei konnte nicht gelesen werden.']);
@@ -375,7 +383,7 @@ class TeachingWorkSubmissions
             $this->assertUploadQuota($personal, $size);
         }
         $id = (string) Str::uuid();
-        $directory = 'teaching/work_submissions/'.$work->teachingCourse->school_id.'/'.$work->id;
+        $directory = TeachingStudentFiles::submissionDirectory($work->teachingCourse->school_id, $student->id, $work->id);
         $disk = self::writeDisk();
         $path = $directory.'/'.$id;
         try {

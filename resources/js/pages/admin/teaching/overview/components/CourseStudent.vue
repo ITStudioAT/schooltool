@@ -12,6 +12,8 @@
                     <v-list-item prepend-icon="mdi-pencil" title="Bemerkung" @click="editComment" />
                     <v-list-item prepend-icon="mdi-shield-alert-outline" title="Besondere Informationen"
                         @click="$refs.studentNotes.open(selected_course_student, 'special')" />
+                    <v-list-item v-if="selected_course_student.course_student_id" prepend-icon="mdi-folder-lock-outline"
+                        title="Zugehörige Dateien" @click="showStudentFiles = true" />
                     <v-list-item v-if="showBehaviourEnabled" prepend-icon="mdi-account-alert" title="Verhalten" @click="newBehaviourEntry" />
                     <v-list-item prepend-icon="mdi-star" title="Sterne" @click="newStarEntry" />
                     <v-list-item v-if="showBehaviourEnabled" prepend-icon="mdi-message-text" title="Verständigung" @click="newNotificationEntry" />
@@ -889,6 +891,9 @@
             </v-card-text>
         </v-card>
         <CourseStudentNotes ref="studentNotes" :course="selected_course" />
+        <CourseStudentFiles v-if="showStudentFiles && selected_course && selected_course_student?.course_student_id"
+            :key="`${selected_course.id}:${selected_course_student.course_student_id}`"
+            :course-id="selected_course.id" :student="selected_course_student" @close="showStudentFiles = false" />
     </ItsGridBox>
 </template>
 
@@ -896,6 +901,7 @@
 import { comparePersonNames } from '@/helpers/personNames'
 import { teachingSemesterCount } from '@/helpers/teachingSemester'
 import CourseStudentNotes from './CourseStudentNotes.vue'
+import CourseStudentFiles from './CourseStudentFiles.vue'
 import CourseStudentIndicators from './CourseStudentIndicators.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import { defineAsyncComponent } from 'vue'
@@ -914,7 +920,7 @@ const entryTypeBackgroundClassCount = 8
 const ItsRichTextEditor = defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue'))
 
 export default {
-    components: { ItsGridBox, ItsRichTextEditor, CourseStudentNotes, CourseStudentIndicators, WorkEvaluationPdf },
+    components: { ItsGridBox, ItsRichTextEditor, CourseStudentNotes, CourseStudentFiles, CourseStudentIndicators, WorkEvaluationPdf },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -936,6 +942,7 @@ export default {
 
     data() {
         return {
+            showStudentFiles: false,
             adminStore: null,
             courseStore: null,
             courseWorkStore: null,

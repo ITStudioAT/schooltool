@@ -1,89 +1,92 @@
 <template>
     <section class="student-performance" :aria-label="`Leistungen von ${student.first_name} ${student.last_name}`">
-        <template v-if="!compactAssignments">
+        <template v-if="showPerformances && !compactAssignments">
             <div v-if="!courseMatchesSchoolyear" class="text-caption" role="status">Kurse für das ausgewählte Schuljahr werden geladen …</div>
             <div v-else-if="loading" class="text-caption" role="status">Leistungen werden geladen …</div>
             <div v-else-if="loadFailed" class="text-caption text-error" role="alert">
                 Leistungen konnten nicht vollständig geladen werden.
             </div>
         </template>
-        <template v-if="performancesReady && !compactAssignments">
-            <div v-if="gradingPartSummaries.length" class="grading-part-cards" role="group" aria-label="Benotungsteile"
-                :style="{ '--grading-part-columns': gradingPartColumns.length, '--grading-mobile-columns': Math.min(gradingPartColumns.length, 2) }">
-                <div v-for="part in gradingPartSummaries" :key="part.key" class="grading-part-card"
-                    :title="part.hint"
-                    :style="{ ...gradingPartCardPosition(part), '--calculated-grade-color': part.gradeColor,
-                        '--assignment-color': assignmentCardColors[part.id],
-                        '--balance-fill': `${Math.min(Math.abs(part.trace?.balance ?? 0), 4) * 25}%` }"
-                    :class="[{ 'grading-part-card--incomplete': part.incomplete && !part.balanceTone, 'grading-part-card--note': part.id === 'calculated-semester-grade', 'grading-part-card--calculated-note': part.calculatedGrade,
-                        'grading-part-card--points': ['sum_percent', 'overall_points'].includes(part.trace?.method),
-                        'grading-part-card--full-balance': part.balanceTone && Math.abs(part.trace?.balance ?? 0) >= 4 }, part.balanceTone ? `grading-part-card--${part.balanceTone}` : null]">
-                    <span class="grading-part-card-title">{{ part.label }}:</span>
-                    <strong class="grading-part-card-value">{{ part.value }}</strong>
-                    <span v-if="part.detail" class="text-caption">{{ part.detail }}</span>
-                </div>
+        <div v-if="performancesReady && !compactAssignments && gradingPartSummaries.length" class="grading-part-cards" role="group" aria-label="Benotungsteile"
+            :style="{ '--grading-part-columns': gradingPartColumns.length, '--grading-mobile-columns': Math.min(gradingPartColumns.length, 2) }">
+            <div v-for="part in gradingPartSummaries" :key="part.key" class="grading-part-card"
+                :title="part.hint"
+                :style="{ ...gradingPartCardPosition(part), '--calculated-grade-color': part.gradeColor,
+                    '--assignment-color': assignmentCardColors[part.id],
+                    '--balance-fill': `${Math.min(Math.abs(part.trace?.balance ?? 0), 4) * 25}%` }"
+                :class="[{ 'grading-part-card--incomplete': part.incomplete && !part.balanceTone, 'grading-part-card--note': part.id === 'calculated-semester-grade', 'grading-part-card--calculated-note': part.calculatedGrade,
+                    'grading-part-card--points': ['sum_percent', 'overall_points'].includes(part.trace?.method),
+                    'grading-part-card--full-balance': part.balanceTone && Math.abs(part.trace?.balance ?? 0) >= 4 }, part.balanceTone ? `grading-part-card--${part.balanceTone}` : null]">
+                <span class="grading-part-card-title">{{ part.label }}:</span>
+                <strong class="grading-part-card-value">{{ part.value }}</strong>
+                <span v-if="part.detail" class="text-caption">{{ part.detail }}</span>
             </div>
-            <div class="performance-details">
-            <span v-if="!hasYearBounds" class="text-caption text-warning">Schuljahresgrenzen fehlen: keine datierten Summen.</span>
-            <v-chip v-if="summaryData.unassignedCount" size="x-small" color="warning" variant="outlined">
+        </div>
+        <div v-if="!compactAssignments && (performancesReady || $slots['entry-action'])" class="performance-details">
+            <span v-if="performancesReady && !hasYearBounds" class="text-caption text-warning">Schuljahresgrenzen fehlen: keine datierten Summen.</span>
+            <v-chip v-if="performancesReady && summaryData.unassignedCount" size="x-small" color="warning" variant="outlined">
                 Ohne Zeitraumzuordnung: {{ summaryData.unassignedCount }} (nicht mitgezählt)
             </v-chip>
-            <template v-for="(groups, rowIndex) in performanceRows" :key="rowIndex">
-                <div v-if="groups.length || (rowIndex === 0 && (assignedGrades.length || studentEvaluations.length))" class="performance-row">
-                    <div v-if="rowIndex === 0 && (assignedGrades.length || studentEvaluations.length)" class="performance-group" role="group" aria-label="Noten und Beurteilungen">
-                        <CourseStudentHoverDetails v-for="grade in assignedGrades" :key="grade.label" :title="grade.label" content-class="student-performance-tooltip">
-                            <template #activator="{ props: activatorProps }">
-                                <v-chip v-bind="activatorProps" size="x-small" color="success" variant="tonal" tabindex="0">
-                                    {{ grade.label }}: {{ grade.value }}
-                                </v-chip>
-                            </template>
-                            <div>Bewertung: {{ grade.value }}</div>
-                        </CourseStudentHoverDetails>
-                        <CourseStudentHoverDetails v-for="evaluation in studentEvaluations" :key="evaluation.id" :title="evaluation.category_name" content-class="student-performance-tooltip">
-                            <template #activator="{ props: activatorProps }">
-                                <v-chip v-bind="activatorProps" size="x-small" color="success" variant="tonal" tabindex="0">
-                                    {{ evaluation.category_name }} · {{ Number(evaluation.semester) === 3 ? 'Gesamtjahr' : `Sem ${evaluation.semester}` }}: {{ evaluation.value }}
-                                </v-chip>
-                            </template>
-                            <div>Bewertung: {{ evaluation.value }}</div>
-                        </CourseStudentHoverDetails>
-                    </div>
-                    <div v-for="group in groups" :key="group.category" class="performance-group" role="group" :aria-label="group.category">
-                        <CourseStudentHoverDetails v-for="summary in group.summaries" :key="summary.key" :title="summary.label"
-                            :subtitle="`${group.category} · ${formatDate(summary.details[0].date)}`"
-                            :details-label="`Eintrag: ${summary.label}`"
-                            content-class="student-performance-tooltip">
-                            <template #activator="{ props: activatorProps }">
-                                <v-chip v-bind="activatorProps" size="x-small" tabindex="0"
-                                    :color="summary.values === 'Offen' && group.category !== 'Erinnerungen' ? 'error' : group.category === 'Benotung' ? 'primary' : 'warning'" variant="tonal"
-                                    :aria-label="summary.label + ': ' + (summary.values || 'Eintrag') + ', ' + formatDate(summary.details[0].date)">
-                                    {{ summary.type }}{{ summary.values ? `: ${summary.values}` : '' }}
-                                </v-chip>
-                            </template>
-                            <div class="performance-detail-list">
-                                <div v-for="(detail, index) in summary.details" :key="index" class="performance-detail-item">
-                                    <div class="d-flex flex-wrap ga-2">
-                                        <strong>{{ formatDate(detail.date) }}</strong>
-                                        <span v-if="detail.grade">Ergebnis: {{ detail.grade }}</span>
-                                        <span v-if="detail.status">{{ detail.status }}</span>
-                                    </div>
-                                    <div v-if="detail.title" class="font-weight-bold">{{ detail.title }}</div>
-                                    <div v-if="detail.description" class="performance-detail-text">Aufgabe: {{ detail.description }}</div>
-                                    <div v-if="detail.comment" class="performance-detail-text">Kommentar: {{ detail.comment }}</div>
-                                    <WorkEvaluationPdf :work="detail.work" :student-id="student.user_id || student.id || ''" />
-                                    <div v-if="detail.dueDate">Fällig: {{ formatDate(detail.dueDate) }} {{ detail.dueTime }}</div>
-                                    <div v-if="detail.doneDate">Erledigt: {{ formatDate(detail.doneDate) }}</div>
-                                </div>
+            <div class="performance-entries">
+                <div v-if="performancesReady" class="performance-entry-list">
+                    <template v-for="(groups, rowIndex) in performanceRows" :key="rowIndex">
+                        <div v-if="groups.length || (rowIndex === 0 && (assignedGrades.length || studentEvaluations.length))" class="performance-row">
+                            <div v-if="rowIndex === 0 && (assignedGrades.length || studentEvaluations.length)" class="performance-group" role="group" aria-label="Noten und Beurteilungen">
+                                <CourseStudentHoverDetails v-for="grade in assignedGrades" :key="grade.label" :title="grade.label" content-class="student-performance-tooltip">
+                                    <template #activator="{ props: activatorProps }">
+                                        <v-chip v-bind="activatorProps" size="x-small" color="success" variant="tonal" tabindex="0">
+                                            {{ grade.label }}: {{ grade.value }}
+                                        </v-chip>
+                                    </template>
+                                    <div>Bewertung: {{ grade.value }}</div>
+                                </CourseStudentHoverDetails>
+                                <CourseStudentHoverDetails v-for="evaluation in studentEvaluations" :key="evaluation.id" :title="evaluation.category_name" content-class="student-performance-tooltip">
+                                    <template #activator="{ props: activatorProps }">
+                                        <v-chip v-bind="activatorProps" size="x-small" color="success" variant="tonal" tabindex="0">
+                                            {{ evaluation.category_name }} · {{ Number(evaluation.semester) === 3 ? 'Gesamtjahr' : `Sem ${evaluation.semester}` }}: {{ evaluation.value }}
+                                        </v-chip>
+                                    </template>
+                                    <div>Bewertung: {{ evaluation.value }}</div>
+                                </CourseStudentHoverDetails>
                             </div>
-                        </CourseStudentHoverDetails>
+                            <div v-for="group in groups" :key="group.category" class="performance-group" role="group" :aria-label="group.category">
+                                <CourseStudentHoverDetails v-for="summary in group.summaries" :key="summary.key" :title="summary.label"
+                                    :subtitle="`${group.category} · ${formatDate(summary.details[0].date)}`"
+                                    :details-label="`Eintrag: ${summary.label}`"
+                                    content-class="student-performance-tooltip">
+                                    <template #activator="{ props: activatorProps }">
+                                        <v-chip v-bind="activatorProps" size="x-small" tabindex="0"
+                                            :color="summary.values === 'Offen' && group.category !== 'Erinnerungen' ? 'error' : group.category === 'Benotung' ? 'primary' : 'warning'" variant="tonal"
+                                            :aria-label="summary.label + ': ' + (summary.values || 'Eintrag') + ', ' + formatDate(summary.details[0].date)">
+                                            {{ summary.type }}{{ summary.values ? `: ${summary.values}` : '' }}
+                                        </v-chip>
+                                    </template>
+                                    <div class="performance-detail-list">
+                                        <div v-for="(detail, index) in summary.details" :key="index" class="performance-detail-item">
+                                            <div class="d-flex flex-wrap ga-2">
+                                                <strong>{{ formatDate(detail.date) }}</strong>
+                                                <span v-if="detail.grade">Ergebnis: {{ detail.grade }}</span>
+                                                <span v-if="detail.status">{{ detail.status }}</span>
+                                            </div>
+                                            <div v-if="detail.title" class="font-weight-bold">{{ detail.title }}</div>
+                                            <div v-if="detail.description" class="performance-detail-text">Aufgabe: {{ detail.description }}</div>
+                                            <div v-if="detail.comment" class="performance-detail-text">Kommentar: {{ detail.comment }}</div>
+                                            <WorkEvaluationPdf :work="detail.work" :student-id="student.user_id || student.id || ''" />
+                                            <div v-if="detail.dueDate">Fällig: {{ formatDate(detail.dueDate) }} {{ detail.dueTime }}</div>
+                                            <div v-if="detail.doneDate">Erledigt: {{ formatDate(detail.doneDate) }}</div>
+                                        </div>
+                                    </div>
+                                </CourseStudentHoverDetails>
+                            </div>
+                        </div>
+                    </template>
+                    <div v-if="!summaryData.groups.length && !summaryData.unassignedCount && !studentEvaluations.length && !assignedGrades.length && !hasStars && hasYearBounds" class="text-caption text-medium-emphasis">
+                        Keine Leistungen im Zeitraum.
                     </div>
                 </div>
-            </template>
-            <div v-if="!summaryData.groups.length && !summaryData.unassignedCount && !studentEvaluations.length && !assignedGrades.length && !hasStars && hasYearBounds" class="text-caption text-medium-emphasis">
-                Keine Leistungen im Zeitraum.
+                <slot name="entry-action" />
             </div>
-            </div>
-        </template>
+        </div>
         <div v-for="progress in visibleAssignmentsProgress" :key="progress.id" class="assignment-progress"
             :class="{ 'assignment-progress--compact': compactAssignments }"
             :title="compactAssignments ? `${progress.label}: ${progress.text}` : undefined">
@@ -136,6 +139,7 @@ const props = defineProps({
     schoolyear: { type: Object, default: null },
     loading: { type: Boolean, default: false },
     loadFailed: { type: Boolean, default: false },
+    showPerformances: { type: Boolean, default: true },
     compactAssignments: { type: Boolean, default: false },
 })
 
@@ -149,7 +153,7 @@ function belongsToStudent(entry) {
 }
 
 const courseMatchesSchoolyear = computed(() => teachingCourseMatchesSchoolyear(props.course, props.schoolyear))
-const performancesReady = computed(() => courseMatchesSchoolyear.value && !props.loading && !props.loadFailed)
+const performancesReady = computed(() => props.showPerformances && courseMatchesSchoolyear.value && !props.loading && !props.loadFailed)
 const gradingPartSummaries = computed(() => {
     const report = props.gradingReport
     if (!report || !sameId(report.course_id, props.course.id) || !sameId(report.schoolyear_id, props.schoolyear?.id)) return []
@@ -531,6 +535,21 @@ const performanceRows = computed(() => [
     flex-direction: column;
     gap: 4px;
     flex: 1 1 160px;
+    min-width: 0;
+}
+
+.performance-entries {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 4px 8px;
+}
+
+.performance-entry-list {
+    display: flex;
+    flex: 1 1 6rem;
+    flex-direction: column;
+    gap: 4px;
     min-width: 0;
 }
 

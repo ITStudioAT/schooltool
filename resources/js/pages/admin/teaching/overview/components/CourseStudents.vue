@@ -191,16 +191,6 @@
                                                     {{ student.last_name }}, {{ student.first_name }}
                                                 </span>
                                                 <v-btn
-                                                    v-if="student.user_id && !isStudentCanceled(student) && !hasInactiveAccount(student) && !show_bulk_entry"
-                                                    size="x-small"
-                                                    color="primary"
-                                                    prepend-icon="mdi-plus"
-                                                    variant="tonal"
-                                                    :aria-label="`Eintrag hinzufügen für ${student.first_name} ${student.last_name}`"
-                                                    @click="openEntryCreation(student, $event)">
-                                                    Eintrag hinzufügen
-                                                </v-btn>
-                                                <v-btn
                                                     v-if="canImpersonateStudents && !hasInactiveAccount(student)"
                                                     size="x-small"
                                                     variant="tonal"
@@ -264,7 +254,8 @@
                                         </v-chip>
                                     </div>
                                     <CourseStudentPerformance
-                                        v-if="showPerformances && !show_bulk_entry"
+                                        v-if="!show_bulk_entry && (showPerformances || canCreateEntry(student))"
+                                        :show-performances="showPerformances"
                                         :student="student"
                                         :course="selected_course"
                                         :entries="performanceData.entries"
@@ -280,7 +271,20 @@
                                         :semester-count="semesterCount"
                                         :schoolyear="config.selected_schoolyear"
                                         :loading="performanceLoading"
-                                        :load-failed="performanceLoadFailed" />
+                                        :load-failed="performanceLoadFailed">
+                                        <template v-if="canCreateEntry(student)" #entry-action>
+                                            <v-btn
+                                                class="student-entry-action"
+                                                size="x-small"
+                                                color="primary"
+                                                prepend-icon="mdi-plus"
+                                                variant="tonal"
+                                                :aria-label="`Eintrag hinzufügen für ${student.first_name} ${student.last_name}`"
+                                                @click="openEntryCreation(student, $event)">
+                                                Eintrag hinzufügen
+                                            </v-btn>
+                                        </template>
+                                    </CourseStudentPerformance>
                                 </div>
                             </v-list-item>
                             <v-list-item v-if="!visibleStudentsCount">
@@ -1039,6 +1043,9 @@ export default {
                 user_id: matchesSchoolyear ? student.user_id : null,
                 stars: matchesSchoolyear ? (student.stars || []).filter((star) => teachingStarDateScope(star.date, this.semesterCount === 1 ? 3 : this.activeSemester, this.countSem2StartDate) === 'included') : [],
             }
+        },
+        canCreateEntry(student) {
+            return Boolean(student.user_id) && !this.isStudentCanceled(student) && !this.hasInactiveAccount(student)
         },
         openEntryCreation(student, event) {
             this.entryCreationStudent = student
@@ -1948,6 +1955,18 @@ export default {
     flex: 0 1 290px;
     min-width: 0;
     max-width: 100%;
+}
+
+.student-entry-action {
+    height: auto;
+    min-height: var(--v-btn-height);
+    max-width: 100%;
+    margin-inline-start: auto;
+}
+
+.student-entry-action :deep(.v-btn__content) {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .student-meta-line {

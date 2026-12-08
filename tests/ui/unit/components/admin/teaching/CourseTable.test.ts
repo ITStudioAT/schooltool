@@ -417,6 +417,43 @@ describe('CourseTable manual work completion', () => {
             expect(label.attributes('aria-description')).toBe(description)
             expect(label.attributes('title')).toBe(description)
             expect(label.text()).toBe('Arbeiten')
+            const dateHeader = wrapper.get('thead .course-table-date-col')
+            expect(dateHeader.attributes('aria-description')).toBe(expected || undefined)
+            expect(dateHeader.classes().includes('course-table-date-col--warning')).toBe(Boolean(expected))
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('marks each affected date and leaves a documented date with open manual work unmarked', async () => {
+        const { wrapper, courses, works, first, date } = mountCompletionTable()
+        const missingContent = { ...date, hours: [2], attendance_checked: true }
+        const openAttendance = { id: 2, date: '2026-10-19', hours: [2], content: 'Teststoff' }
+        const documented = { id: 3, date: '2026-10-26', hours: [2], content: 'Teststoff', attendance_checked: true }
+        const next = { id: 4, date: '2026-11-09', hours: [2] }
+        courses.selected_course = {
+            ...courses.selected_course, students_info: [{ id: 10, last_name: 'Beispiel' }],
+            course_dates: [missingContent, openAttendance, documented, next],
+        } as never
+        works.courseWorks = [{ ...first, date_for_all_groups: documented.date,
+            automation_enabled: false, status: { completion_override: false } }] as never
+
+        try {
+            await wrapper.setData({ deadlineNow: Date.parse('2026-11-02T10:00:00Z') })
+            const dateHeaders = () => wrapper.findAll('thead .course-table-date-col')
+            expect(wrapper.get('[aria-label="Status: Manuell offen"]').text()).toBe('Manuell offen')
+            expect(wrapper.get('.course-table-work-label').attributes('aria-description'))
+                .toBe('Vergangene Unterrichtstermine: Stoff fehlt und Anwesenheit ist offen')
+            expect(dateHeaders().map(header => header.attributes('aria-description')))
+                .toEqual(['Stoff fehlt', 'Anwesenheit ist offen', undefined, undefined])
+            expect(dateHeaders().map(header => header.classes().includes('course-table-date-col--warning')))
+                .toEqual([true, true, false, false])
+            expect(dateHeaders()[3].attributes('aria-current')).toBe('date')
+            expect(dateHeaders()[3].get('.course-table-date-current-label').text()).toContain('Nächster')
+
+            await wrapper.setProps({ view: 'attendance' })
+            expect(wrapper.find('.course-table-work-label').exists()).toBe(false)
+            expect(wrapper.find('thead .course-table-date-col--warning').exists()).toBe(false)
         } finally {
             wrapper.unmount()
         }
@@ -447,16 +484,21 @@ describe('CourseTable manual work completion', () => {
             await wrapper.setData({ deadlineNow: Date.parse('2026-11-02T09:30:00Z') })
 
             const warning = () => wrapper.get('th.course-table-work-label').attributes('aria-description')
+            const markedDates = () => wrapper.findAll('thead .course-table-date-col--warning')
             expect(warning()).toBeUndefined()
+            expect(markedDates()).toHaveLength(0)
 
             await wrapper.setProps({ activeSemester: 2 })
             expect(warning()).toBeUndefined()
 
             await wrapper.setData({ deadlineNow: Date.parse('2026-11-02T09:50:00Z') })
             expect(warning()).toContain('Stoff fehlt und Anwesenheit ist offen')
+            expect(markedDates()).toHaveLength(1)
+            expect(markedDates()[0].get('.course-table-date-title').text()).toContain('2.11.')
 
             await wrapper.setProps({ activeSemester: 1 })
             expect(warning()).toBeUndefined()
+            expect(markedDates()).toHaveLength(0)
         } finally {
             wrapper.unmount()
         }

@@ -84,6 +84,7 @@ use App\Http\Controllers\Admin\Teaching\CourseDateController;
 use App\Http\Controllers\Admin\Teaching\CourseEvaluationController;
 use App\Http\Controllers\Admin\Teaching\CourseStudentCategoryEvaluationController;
 use App\Http\Controllers\Admin\Teaching\CourseStudentEntryNotificationController;
+use App\Http\Controllers\Admin\Teaching\CourseStudentFileController;
 use App\Http\Controllers\Admin\Teaching\CourseStudentSpecialInformationController;
 use App\Http\Controllers\Admin\Teaching\CourseWorkController;
 use App\Http\Controllers\Admin\Teaching\CurriculumController;
@@ -952,13 +953,20 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/course_student_entries/{courseStudentEntry}/notifications', [CourseStudentEntryNotificationController::class, 'store']);
         Route::patch('/admin/teaching/course_student_entries/{courseStudentEntry}/notifications/{notification}', [CourseStudentEntryNotificationController::class, 'update']);
         Route::post('/admin/teaching/course_student_entries/{course_student_entry}/transfer', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'transfer']);
-        Route::get('/admin/teaching/course_student_entries/{course_student_entry}/sokrates-pdf', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'downloadSokratesPdf']);
+        Route::get('/admin/teaching/course_student_entries/{course_student_entry}/sokrates-pdf', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'downloadSokratesPdf'])
+            ->name('teaching.course-student-entries.sokrates-pdf');
         Route::apiResource('/admin/teaching/course_student_entries', App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class)->only(['index', 'store', 'update', 'destroy']);
         Route::apiResource('/admin/teaching/course_student_category_evaluations', CourseStudentCategoryEvaluationController::class)->only(['index', 'store']);
         Route::post('/admin/teaching/course_behaviour_entries/{course_behaviour_entry}/transfer', [CourseBehaviourEntryController::class, 'transfer']);
         Route::apiResource('/admin/teaching/course_behaviour_entries', CourseBehaviourEntryController::class)->only(['index', 'store', 'update', 'destroy']);
         Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/special-information', [CourseStudentSpecialInformationController::class, 'show']);
         Route::put('/admin/teaching/courses/{course}/students/{courseStudent}/special-information', [CourseStudentSpecialInformationController::class, 'update']);
+        Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/files', [CourseStudentFileController::class, 'index'])
+            ->name('teaching.course-student-files.index');
+        Route::post('/admin/teaching/courses/{course}/students/{courseStudent}/files', [CourseStudentFileController::class, 'store'])
+            ->middleware('throttle:30,1')->name('teaching.course-student-files.store');
+        Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/files/{documentId}', [CourseStudentFileController::class, 'download'])
+            ->whereUuid('documentId')->name('teaching.course-student-files.download');
     });
 
     Route::middleware(['auth:sanctum', 'api-allowed:scope:materials_access', 'tool-licensed:Materialientool,auto,scope:materials_access'])->group(function () {

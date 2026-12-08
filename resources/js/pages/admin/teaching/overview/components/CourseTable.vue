@@ -101,11 +101,13 @@
                                     :key="`date-head-${courseDate.id || courseDate.date}`"
                                     :data-course-date-key="courseDateScrollKey(courseDate)"
                                     :aria-current="outlinedCourseDateKey && normalizeDateKey(courseDate.date) === outlinedCourseDateKey ? 'date' : undefined"
+                                    :aria-description="pastCourseDateWarnings.get(courseDate)?.description"
                                     class="course-table-date-col"
                                     :class="[
                                         {
                                             'course-table-date-col--free': isFreeCourseDate(courseDate),
                                             'course-table-date-col--completed': courseDateHeaderStatus.get(courseDate)?.completionLabel,
+                                            'course-table-date-col--warning': pastCourseDateWarnings.has(courseDate),
                                         },
                                         courseDateColumnMarkingClass(courseDate),
                                     ]">
@@ -3390,20 +3392,29 @@ export default {
 
             return summaries
         },
-        pastCourseDateWarning() {
-            if (this.view !== 'entries' || this.tableView !== 'entries') return ''
+        pastCourseDateWarnings() {
+            const warnings = new Map()
+            if (this.view !== 'entries' || this.tableView !== 'entries') return warnings
 
-            let missingContent = false
-            let openAttendance = false
             for (const courseDate of this.sortedCourseDates) {
                 if (!this.isPastRegularCourseDate(courseDate)) continue
-                missingContent ||= !this.courseDateContentPreview(courseDate)
-                openAttendance ||= this.courseDateHeaderStatus.get(courseDate)?.hasOpenAttendance === true
-                if (missingContent && openAttendance) return 'Vergangene Unterrichtstermine: Stoff fehlt und Anwesenheit ist offen'
+
+                const missingContent = !this.courseDateContentPreview(courseDate)
+                const openAttendance = this.courseDateHeaderStatus.get(courseDate)?.hasOpenAttendance === true
+                if (missingContent || openAttendance) {
+                    warnings.set(courseDate, { missingContent, openAttendance, description: this.courseDateWarningDescription(missingContent, openAttendance) })
+                }
             }
-            if (missingContent) return 'Vergangene Unterrichtstermine: Stoff fehlt'
-            if (openAttendance) return 'Vergangene Unterrichtstermine: Anwesenheit ist offen'
-            return ''
+            return warnings
+        },
+        pastCourseDateWarning() {
+            const warnings = [...this.pastCourseDateWarnings.values()]
+            const description = this.courseDateWarningDescription(
+                warnings.some((warning) => warning.missingContent),
+                warnings.some((warning) => warning.openAttendance),
+            )
+
+            return description ? `Vergangene Unterrichtstermine: ${description}` : ''
         },
         tableColumnCount() {
             return this.sortedCourseDates.length + 1
@@ -4377,6 +4388,12 @@ export default {
             const schoolHour = useSchoolHourStore().school_hours.find((entry) => Number(entry.hour) === lastHour)
             const endTime = (schoolHour?.until || '').slice(0, 5)
             return /^\d{2}:\d{2}$/.test(endTime) && viennaDateTime(this.deadlineNow).slice(11) >= endTime
+        },
+        courseDateWarningDescription(missingContent, openAttendance) {
+            if (missingContent && openAttendance) return 'Stoff fehlt und Anwesenheit ist offen'
+            if (missingContent) return 'Stoff fehlt'
+            if (openAttendance) return 'Anwesenheit ist offen'
+            return ''
         },
         freeCourseDateReason(courseDate) {
             const reason = String(courseDate?.free_reason || '').trim()
@@ -7819,8 +7836,16 @@ export default {
     gap: 6px;
 }
 
+.course-table-work-label--warning,
+.course-table thead th.course-table-date-col--warning {
+    background: var(--teaching-overview-accent) !important;
+}
+
+.course-table-date-col--warning :is(.course-table-date-hours, .course-table-date-time, .course-table-date-attendance-summary) {
+    color: #172033;
+}
+
 .course-table-work-label--warning {
-    background: var(--teaching-overview-accent);
     color: #fff;
     font-size: var(--teaching-course-button-font-size);
     font-weight: var(--teaching-overview-accent-font-weight);

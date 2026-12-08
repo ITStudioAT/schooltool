@@ -119,7 +119,8 @@ test('portal submissions retain files and enforce the saved method, release, ide
     expect(array_keys($receipt))->toEqualCanonicalizing(['id', 'name', 'submitted_at', 'withdrawn_at']);
     $record = $this->work->fresh()->status['portal_submissions'][0];
     expect($record['sha256'])->toBe(hash('sha256', 'Meine Übung'))
-        ->and($record['storage_disk'])->toBe($submissionDisk);
+        ->and($record['storage_disk'])->toBe($submissionDisk)
+        ->and($record['file_path'])->toStartWith("teaching/students/{$this->school->id}/user-{$this->student->id}/submissions/{$this->work->id}/");
     Storage::disk($submissionDisk)->assertExists($record['file_path']);
     $this->postJson($uploadUrl, ['file' => $file()])->assertOk()->assertJsonCount(1, 'files')->assertJsonPath('files.0.id', $receipt['id']);
     $download = route('teaching.work-submissions.download', ['course_work' => $this->work, 'fileId' => $receipt['id']]);
