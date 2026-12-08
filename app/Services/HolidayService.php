@@ -170,6 +170,12 @@ class HolidayService
         return $this->upsertRange($authUser, $validated, 'teacher', $authUser->id);
     }
 
+    public function updateReason(TeachingHoliday $holiday, ?string $reason): void
+    {
+        $holiday->reason = $this->normalizeReason($reason);
+        $holiday->save();
+    }
+
     public function deleteForUser(User $authUser, TeachingHoliday $holiday): void
     {
         $holiday->delete();
@@ -197,8 +203,7 @@ class HolidayService
             ? Carbon::parse($validated['date_until'])->startOfDay()
             : $from->copy();
 
-        $reason = isset($validated['reason']) ? trim((string) $validated['reason']) : null;
-        $reason = $reason !== '' ? $reason : null;
+        $reason = $this->normalizeReason($validated['reason'] ?? null);
 
         $created = 0;
         $updated = 0;
@@ -248,5 +253,12 @@ class HolidayService
             'created' => $created,
             'updated' => $updated,
         ];
+    }
+
+    private function normalizeReason(?string $reason): ?string
+    {
+        $reason = trim($reason ?? '');
+
+        return $reason !== '' ? $reason : null;
     }
 }

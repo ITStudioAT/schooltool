@@ -48,6 +48,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
@@ -75,8 +76,27 @@ class CourseWorkController extends Controller
         $disk = Storage::disk('local');
         abort_unless(($file['storage_disk'] ?? null) === 'local' && $disk->exists($file['file_path']), 404);
 
-        return $disk->download($file['file_path'], $file['name'], [
-            'Content-Type' => 'application/pdf', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
+        $stream = $disk->readStream($file['file_path']);
+        abort_unless(is_resource($stream), 404);
+
+        // The hosted PHP runtime disables fpassthru(), which the filesystem download uses.
+        return response()->streamDownload(static function () use ($stream): void {
+            try {
+                while (! feof($stream)) {
+                    $chunk = fread($stream, 8192);
+                    if ($chunk === false) {
+                        throw new RuntimeException('Das Aufgaben-PDF konnte nicht gelesen werden.');
+                    }
+                    echo $chunk;
+                }
+            } finally {
+                fclose($stream);
+            }
+        }, $file['name'], [
+            'Content-Type' => 'application/pdf',
+            'Content-Length' => fstat($stream)['size'] ?? null,
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 

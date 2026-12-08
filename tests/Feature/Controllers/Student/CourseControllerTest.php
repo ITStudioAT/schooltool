@@ -761,12 +761,23 @@ test('show returns active course end timestamp when selected course is currently
             'status' => [],
         ]);
 
+        TeachingCourseDate::create([
+            'teaching_course_id' => $course->id,
+            'date' => '2026-03-03',
+            'hours' => [2],
+            'status' => [],
+        ]);
+
         $response = $this->actingAs($this->studentA)
             ->getJson("/api/homepage/student/courses/{$course->id}");
 
         $response->assertOk()
             ->assertJsonPath('course.id', $course->id)
-            ->assertJsonPath('course.next_course_date', null);
+            ->assertJsonPath('course.next_course_date', null)
+            ->assertJsonPath('course.course_dates.0.starts_at', '2026-03-02T09:00:00+01:00')
+            ->assertJsonPath('course.course_dates.0.ends_at', '2026-03-02T09:45:00+01:00')
+            ->assertJsonPath('course.course_dates.1.starts_at', null)
+            ->assertJsonPath('course.course_dates.1.ends_at', null);
 
         $activeCourseEndAt = data_get($response->json(), 'course.active_course_end_at');
 

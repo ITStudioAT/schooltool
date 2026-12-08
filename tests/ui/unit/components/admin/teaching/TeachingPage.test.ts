@@ -174,8 +174,8 @@ describe('Teaching page navigation', () => {
         expect(items.find((item: { key: string }) => item.key === 'settings')).toMatchObject({
             icon: 'mdi-cog-outline',
             label: 'Einstellungen',
-            meta: 'Schemas & Einträge',
         })
+        expect(items.every((item: object) => !('meta' in item))).toBe(true)
     })
 
     it('shows the teaching settings in admin navigation', () => {
@@ -427,7 +427,7 @@ describe('Teaching page navigation', () => {
         const label = (Teaching as any).computed.currentSemesterProgressLabel.call({ currentSemesterStats })
 
         expect(currentSemesterStats).toEqual({ semester: 1, progress: 50 })
-        expect(label).toBe('1. Semester: 50% abgeschlossen')
+        expect(label).toBe('1. Sem. 50% abgeschlossen')
     })
 
     it('shows progress for the current second semester', () => {
@@ -446,7 +446,7 @@ describe('Teaching page navigation', () => {
         const label = (Teaching as any).computed.currentSemesterProgressLabel.call({ currentSemesterStats })
 
         expect(currentSemesterStats).toEqual({ semester: 2, progress: 28 })
-        expect(label).toBe('2. Semester: 28% abgeschlossen')
+        expect(label).toBe('2. Sem. 28% abgeschlossen')
     })
 
     it('opens settings through handleNavigation', () => {
@@ -909,5 +909,120 @@ describe('Teaching page navigation', () => {
         expect(source).toContain('.teaching-overview-toolbar-btn :deep(.v-btn__content)')
         expect(source).toContain('.teaching-overview-toolbar-btn.v-btn--selected {')
         expect(source).toContain('.teaching-overview-toolbar-btn:hover {')
+    })
+})
+
+describe('Course lesson counts', () => {
+    it('counts each appointment once and skips free, cancelled and running appointments', () => {
+        const { computed, methods } = Teaching as any
+        const schoolyear = { id: 3, from: '2026-09-07', until: '2027-07-02', sem_2_start: '2026-10-21' }
+        const lesson = (date: string, hours: number[], extra = {}) => ({ date, hours, ...extra })
+        const context = {
+            ...methods,
+            config: { selected_schoolyear: schoolyear },
+            selected_course: {
+                schoolyear_id: 3,
+                details_loaded: false,
+                course_dates: [
+                    lesson('2026-09-01', [1]),
+                    lesson('2026-10-19', [1, 2]),
+                    lesson('2026-10-19', [3]),
+                    lesson('2026-10-19', [4], { cancelled_hours: [4] }),
+                    lesson('2026-10-20', [1, 2, 3], { cancelled_hours: [1] }),
+                    lesson('2026-10-20', [5]),
+                    lesson('2026-10-21', [1]),
+                    lesson('2026-10-22', [1], { status: ['free'], free_reason: 'Eigener freier Tag' }),
+                    lesson('2026-10-23', [2], { status: ['entfaellt'] }),
+                    lesson('2026-10-26', [1, 2], { status: ['free'], free_reason: 'Feiertag' }),
+                    lesson('2026-10-27', [1], { status: ['free'], free_reason: 'Ferien' }),
+                    lesson('2026-10-28', [4]),
+                    lesson('2026-10-29', [1, 2], { cancelled_hours: [1, 2] }),
+                ],
+            },
+            schoolHoursByHour: {
+                1: { from: '09:00:00', until: '09:50:00' },
+                2: { from: '10:00:00', until: '10:50:00' },
+                3: { from: '11:00:00', until: '11:50:00' },
+                5: { from: '14:00:00', until: '14:50:00' },
+            },
+            nowTs: Date.parse('2026-10-20T08:15:00Z'),
+        }
+
+        const selectedCourseUnits = computed.selectedCourseUnits.call(context)
+        expect(selectedCourseUnits.filter((unit: { date: string }) => unit.date === '2026-10-19')).toHaveLength(2)
+        const counts = computed.courseUnitCounts.call({ ...context, selectedCourseUnits })
+        expect(counts).toEqual({
+            periods: [
+                { label: '1. Sem', past: 2, future: 1, unknown: 0 },
+                { label: '2. Sem', past: 0, future: 2, unknown: 0 },
+            ],
+            note: '',
+        })
+
+        const overall = computed.courseUnitCounts.call({
+            ...context, selectedCourseUnits, config: { selected_schoolyear: { ...schoolyear, sem_2_start: null } },
+        })
+        expect(overall).toEqual({
+            periods: [{ label: 'Gesamt', past: 2, future: 3, unknown: 0 }],
+            note: 'Semestergrenze nicht verfügbar',
+        })
+
+        context.nowTs = Date.parse('2026-10-20T08:50:00Z')
+        expect(computed.courseUnitCounts.call({ ...context, selectedCourseUnits }).periods[0].past).toBe(2)
+        context.nowTs = Date.parse('2026-10-20T09:50:00Z')
+        expect(computed.courseUnitCounts.call({ ...context, selectedCourseUnits }).periods[0].past).toBe(3)
+
+        context.nowTs = Date.parse('2026-10-21T07:50:00Z')
+        expect(computed.courseUnitCounts.call({ ...context, selectedCourseUnits }).periods[1].past).toBe(1)
+    })
+
+    it('uses the active schoolyear boundary even for a course with single-semester grading', () => {
+        const { courseUnitCounts } = (Teaching as any).computed
+        const context = {
+            config: {
+                selected_schoolyear: { id: 3 },
+                schoolwide_active_schoolyear: { id: '3', sem_2_start: '2026-10-21' },
+                user: { teaching_count_for_semester_2_date: '2026-11-01' },
+            },
+            selected_course: { semester_count: 1 },
+            selectedCourseUnits: [{
+                date: '2026-10-21',
+                start: new Date('2026-10-21T07:00:00Z'),
+                end: new Date('2026-10-21T07:50:00Z'),
+            }],
+            nowTs: Date.parse('2026-10-20T12:00:00Z'),
+        }
+
+        expect(courseUnitCounts.call(context).periods.map((period: { future: number }) => period.future)).toEqual([0, 1])
+        context.config.schoolwide_active_schoolyear.id = '4'
+        expect(courseUnitCounts.call(context)).toEqual({
+            periods: [{ label: 'Gesamt', past: 0, future: 1, unknown: 0 }],
+            note: 'Semestergrenze nicht verfügbar',
+        })
+    })
+
+    it('never counts a date before today in Vienna as upcoming when its times are missing', () => {
+        const { courseUnitCounts } = (Teaching as any).computed
+        const dateOnly = (date: string) => ({ date, start: null, end: null })
+        const timedToday = (start: string, end: string) => ({
+            date: '2026-10-21', start: new Date(start), end: new Date(end),
+        })
+        const counts = courseUnitCounts.call({
+            config: { selected_schoolyear: { id: 3, sem_2_start: '2026-10-21' } },
+            nowTs: Date.parse('2026-10-20T22:30:00Z'),
+            selectedCourseUnits: [
+                dateOnly('2026-10-20'),
+                dateOnly('2026-10-21'),
+                dateOnly('2026-10-22'),
+                timedToday('2026-10-20T22:00:00Z', '2026-10-20T22:20:00Z'),
+                timedToday('2026-10-20T22:20:00Z', '2026-10-20T23:00:00Z'),
+                timedToday('2026-10-20T23:05:00Z', '2026-10-20T23:50:00Z'),
+            ],
+        })
+
+        expect(counts.periods).toEqual([
+            { label: '1. Sem', past: 0, future: 0, unknown: 1 },
+            { label: '2. Sem', past: 1, future: 3, unknown: 0 },
+        ])
     })
 })

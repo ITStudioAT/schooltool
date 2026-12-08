@@ -43,24 +43,55 @@
                         </div>
                     </div>
 
-                    <v-btn
-                        v-if="holiday.scope !== 'school'"
-                        class="holiday-delete"
-                        icon="mdi-delete-outline"
-                        size="small"
-                        color="error"
-                        variant="tonal"
-                        aria-label="Eigenen freien Tag löschen"
-                        title="Eigenen freien Tag löschen"
-                        :loading="my_holidays_save_action === `delete:${holiday.id}`"
-                        :disabled="isSavingMyHolidays"
-                        @click="deleteHoliday(holiday)" />
+                    <div v-if="holiday.scope === 'teacher'" class="holiday-actions d-flex ga-2">
+                        <v-btn
+                            icon="mdi-pencil-outline"
+                            size="small"
+                            color="primary"
+                            variant="tonal"
+                            aria-label="Grund bearbeiten"
+                            title="Grund bearbeiten"
+                            aria-haspopup="dialog"
+                            :disabled="isSavingMyHolidays"
+                            @click="editHoliday(holiday)" />
+                        <v-btn
+                            icon="mdi-delete-outline"
+                            size="small"
+                            color="error"
+                            variant="tonal"
+                            aria-label="Eigenen freien Tag löschen"
+                            title="Eigenen freien Tag löschen"
+                            :loading="my_holidays_save_action === `delete:${holiday.id}`"
+                            :disabled="isSavingMyHolidays"
+                            @click="deleteHoliday(holiday)" />
+                    </div>
                 </div>
             </v-list-item>
             <v-list-item v-if="!my_holidays?.length">
                 <v-list-item-title class="text-caption text-medium-emphasis">Keine eigenen freien Tage erfasst.</v-list-item-title>
             </v-list-item>
         </v-list>
+
+        <v-dialog :model-value="!!holidayEdit" persistent max-width="480" aria-label="Grund bearbeiten">
+            <v-card v-if="holidayEdit">
+                <v-form @submit.prevent="saveHolidayReason">
+                    <v-card-title>Grund bearbeiten</v-card-title>
+                    <v-card-text>
+                        <div class="mb-3">{{ formatDate(holidayEdit.date) }}</div>
+                        <v-text-field v-model="holidayEdit.reason" label="Grund" autofocus
+                            :rules="[maxLength(255)]" hide-details="auto" :disabled="isSavingMyHolidays" />
+                    </v-card-text>
+                    <v-card-actions>
+                        <v-btn min-height="44" :disabled="isSavingMyHolidays" @click="holidayEdit = null">Abbrechen</v-btn>
+                        <v-spacer />
+                        <v-btn min-height="44" color="primary" variant="flat" type="submit"
+                            :loading="isSavingMyHolidays" :disabled="isSavingMyHolidays || holidayEdit.reason.length > 255">
+                            Speichern
+                        </v-btn>
+                    </v-card-actions>
+                </v-form>
+            </v-card>
+        </v-dialog>
     </ItsGridBox>
 </template>
 
@@ -96,6 +127,7 @@ export default {
                 reason: '',
             },
             my_holidays_save_action: null,
+            holidayEdit: null,
         }
     },
 
@@ -186,6 +218,21 @@ export default {
                 await this.courseStore.index()
             })
         },
+        editHoliday(holiday) {
+            this.holidayEdit = { id: holiday.id, date: holiday.date, reason: holiday.reason || '' }
+        },
+        async saveHolidayReason() {
+            const edit = this.holidayEdit
+            if (!edit || edit.reason.length > 255) return
+
+            await this.runMyHolidayMutation(`edit:${edit.id}`, async () => {
+                const saved = await this.holidayStore.updateMineReason(edit.id, edit.reason.trim() || null)
+                if (!saved) return
+
+                this.holidayEdit = null
+                await this.courseStore.index()
+            })
+        },
     },
 }
 </script>
@@ -254,7 +301,7 @@ export default {
         flex-wrap: wrap;
     }
 
-    .holiday-delete {
+    .holiday-actions {
         grid-column: 2;
         grid-row: 1;
     }

@@ -343,7 +343,7 @@
 <script>
 import { comparePersonNames } from '@/helpers/personNames'
 import axios from 'axios'
-import { show as showCourseEvaluation } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseEvaluationController'
+import { loadCourseGradingReport } from '@/helpers/courseGradingReport'
 import { studentLoginDates } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { parseLocalDate } from '@/helpers/date'
@@ -1032,10 +1032,7 @@ export default {
                 this.courseWorkStore.index(courseId).then((success) => ({ success, data: this.courseWorkStore.courseWorks || [] })),
                 this.categoryEvaluationStore.indexByCourse(courseId).then((success) => ({ success, data: this.categoryEvaluationStore.evaluations || [] })),
                 this.usesNewBulkEntryDefinitions && this.calculationsEnabled !== false
-                    ? axios.get(showCourseEvaluation.url(courseId, { query: { semester: 3 } })).then(({ data }) => ({
-                        success: String(data.data?.course_id) === String(courseId) && String(data.data?.schoolyear_id) === String(schoolyearId),
-                        data: data.data,
-                    }))
+                    ? loadCourseGradingReport(courseId, schoolyearId).then((report) => ({ success: Boolean(report), data: report }))
                     : Promise.resolve({ success: true, data: null }),
             ])
             if (requestId !== this.performanceRequestId) return

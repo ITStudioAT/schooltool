@@ -112,8 +112,8 @@ describe('Teaching header lesson status', () => {
     it('renders the next lesson beside the clock and updates into the active lesson', async () => {
         mountTeaching()
         await flushPromises()
-        expect(statusTexts()[0]).toContain('14.09.2026')
-        expect(statusTexts()[1]).toMatch(/^Nächster Unterricht in /)
+        expect(statusTexts()[0]).toMatch(/^MO, 14\.09\.2026/)
+        expect(statusTexts()[1]).toMatch(/^Unterricht in /)
         expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date(2026, 8, 14, 9))
         expect(statusTexts()[1]).not.toMatch(/\d+\s*(s|Sekunden?)\b/)
 
@@ -130,7 +130,7 @@ describe('Teaching header lesson status', () => {
         await flushPromises()
         expect((wrapper!.vm as any).activeLessonEndAt).toBeNull()
         expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date(2026, 8, 14, 10))
-        expect(statusTexts()[1]).toMatch(/^Nächster Unterricht in /)
+        expect(statusTexts()[1]).toMatch(/^Unterricht in /)
     })
 
     it('ignores free lessons and a selected canceled date while counting down to another lesson', async () => {
@@ -144,7 +144,7 @@ describe('Teaching header lesson status', () => {
         useCourseDateStore().selected_courseDate = canceled as any
         await flushPromises()
         expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date(2026, 8, 14, 10))
-        expect(statusTexts()[1]).toMatch(/^Nächster Unterricht in /)
+        expect(statusTexts()[1]).toMatch(/^Unterricht in /)
     })
 
     it.each([
@@ -179,7 +179,7 @@ describe('Teaching header lesson status', () => {
         expect(statusTexts()).toHaveLength(1)
         useCourseStore().courses = [course()] as any
         await nextTick()
-        expect(statusTexts()[1]).toMatch(/^Nächster Unterricht in /)
+        expect(statusTexts()[1]).toMatch(/^Unterricht in /)
     })
 
     it.each([
@@ -193,7 +193,7 @@ describe('Teaching header lesson status', () => {
         vi.setSystemTime(now)
         mountTeaching()
         await flushPromises()
-        expect(statusTexts()[1]).toBe(`Nächster Unterricht in ${expected}`)
+        expect(statusTexts()[1]).toBe(`Unterricht in ${expected}`)
     })
 
     it('updates the clock and countdown across local midnight', async () => {
@@ -201,10 +201,10 @@ describe('Teaching header lesson status', () => {
         mountTeaching()
         await flushPromises()
         expect(statusTexts()[0]).toContain('13.09.2026')
-        expect(statusTexts()[1]).toBe('Nächster Unterricht in 9 Std. 0 Min.')
+        expect(statusTexts()[1]).toBe('Unterricht in 9 Std. 0 Min.')
         await vi.advanceTimersByTimeAsync(2000)
         expect(statusTexts()[0]).toContain('14.09.2026')
-        expect(statusTexts()[1]).toBe('Nächster Unterricht in 8 Std. 59 Min.')
+        expect(statusTexts()[1]).toBe('Unterricht in 8 Std. 59 Min.')
     })
 
     it('ignores dates outside the selected year and invalid school-hour times', async () => {
@@ -222,7 +222,7 @@ describe('Teaching header lesson status', () => {
     it('waits for both new-context data sources and never displays old-year lessons during refresh', async () => {
         mountTeaching()
         await flushPromises()
-        expect(statusTexts()[1]).toBe('Nächster Unterricht in 30 Min.')
+        expect(statusTexts()[1]).toBe('Unterricht in 30 Min.')
         let finishCourses = () => {}
         let finishHours = () => {}
         vi.mocked(useCourseStore().index).mockImplementationOnce(() => new Promise<boolean>((resolve) => {
@@ -247,7 +247,7 @@ describe('Teaching header lesson status', () => {
         expect(statusTexts()).toHaveLength(1)
         finishHours()
         await flushPromises()
-        expect(statusTexts()[1]).toBe('Nächster Unterricht in 1 Std. 30 Min.')
+        expect(statusTexts()[1]).toBe('Unterricht in 1 Std. 30 Min.')
     })
 
     it('refreshes only the newest context after an older request finishes', async () => {
@@ -269,7 +269,7 @@ describe('Teaching header lesson status', () => {
         await flushPromises()
         expect(useCourseStore().index).toHaveBeenCalledOnce()
         expect(useSchoolHourStore().index).toHaveBeenCalledOnce()
-        expect(statusTexts()[1]).toBe('Nächster Unterricht in 30 Min.')
+        expect(statusTexts()[1]).toBe('Unterricht in 30 Min.')
     })
 
     it('keeps the countdown hidden when refreshing the context fails', async () => {
@@ -298,7 +298,7 @@ describe('Teaching header lesson status', () => {
         expect(statusTexts()).toHaveLength(1)
         finishCourses()
         await flushPromises()
-        expect(statusTexts()[1]).toBe('Nächster Unterricht in 30 Min.')
+        expect(statusTexts()[1]).toBe('Unterricht in 30 Min.')
         expect((wrapper!.vm as any).lessonContextLoading).toBe(false)
     })
 })

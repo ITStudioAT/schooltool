@@ -179,7 +179,7 @@ test('store creates teacher scoped holidays and syncs only own course dates as f
         ->and($dateB->status)->not->toContain('free');
 });
 
-test('destroy forbids deleting school holidays and other teachers holidays', function () {
+test('forbids deleting and editing school holidays and other teachers holidays', function () {
     $this->actingAs($this->teacherA, 'sanctum');
 
     $schoolHoliday = TeachingHoliday::create([
@@ -205,6 +205,47 @@ test('destroy forbids deleting school holidays and other teachers holidays', fun
 
     $this->deleteJson("/api/admin/teaching/my_holidays/{$otherTeacherHoliday->id}")
         ->assertStatus(403);
+
+    $this->patchJson("/api/admin/teaching/my_holidays/{$schoolHoliday->id}", ['reason' => 'Changed'])
+        ->assertForbidden();
+
+    $this->patchJson("/api/admin/teaching/my_holidays/{$otherTeacherHoliday->id}", ['reason' => 'Changed'])
+        ->assertForbidden();
+
+    expect($schoolHoliday->fresh()->reason)->toBe('School day off')
+        ->and($otherTeacherHoliday->fresh()->reason)->toBe('Other teacher');
+});
+
+test('updates only the reason of the chosen own day and returns it on reload', function () {
+    $this->actingAs($this->teacherA, 'sanctum');
+    $this->postJson('/api/admin/teaching/my_holidays', [
+        'date_from' => '2026-06-08',
+        'date_until' => '2026-06-09',
+        'reason' => 'Vorher',
+    ])->assertCreated();
+    $holiday = TeachingHoliday::query()->where('user_id', $this->teacherA->id)->orderBy('date')->firstOrFail();
+    $url = "/api/admin/teaching/my_holidays/{$holiday->id}";
+
+    $this->patchJson($url, ['reason' => str_repeat('a', 256)])->assertUnprocessable()->assertJsonValidationErrors('reason');
+    $this->patchJson($url, ['date' => '2026-06-10'])->assertUnprocessable()->assertJsonValidationErrors('reason');
+    $this->patchJson($url, [
+        'reason' => '  Geänderter Grund  ',
+        'date' => '2026-06-10',
+        'scope' => 'school',
+        'user_id' => $this->teacherB->id,
+    ])->assertOk()
+        ->assertJsonPath('data.reason', 'Geänderter Grund')
+        ->assertJsonPath('data.date', '2026-06-08')
+        ->assertJsonPath('data.scope', 'teacher')
+        ->assertJsonPath('data.user_id', $this->teacherA->id);
+
+    $this->getJson('/api/admin/teaching/my_holidays')->assertOk()
+        ->assertJsonCount(2, 'data')
+        ->assertJsonPath('data.0.reason', 'Geänderter Grund')
+        ->assertJsonPath('data.1.reason', 'Vorher')
+        ->assertJsonPath('data.1.date', '2026-06-09');
+
+    $this->patchJson($url, ['reason' => null])->assertOk()->assertJsonPath('data.reason', null);
 });
 
 test('destroy removes own holiday and free status from own course date', function () {

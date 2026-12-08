@@ -77,7 +77,7 @@
                             <v-icon start>mdi-information-variant-circle-outline</v-icon>
                             Weitere
                         </v-btn>
-                        <v-btn class="course-tab-mobile-btn" :aria-pressed="currentTab === 'dates'" :variant="currentTab === 'dates' ? 'flat' : 'text'" :color="currentTab === 'dates' ? '#4056d6' : undefined" @click="currentTab = 'dates'">
+                        <v-btn class="course-tab-mobile-btn" :aria-pressed="currentTab === 'dates'" :variant="currentTab === 'dates' ? 'flat' : 'text'" :color="currentTab === 'dates' ? '#4056d6' : undefined" @click="openDates">
                             <v-icon start>mdi-calendar-month</v-icon>
                             Termine
                         </v-btn>
@@ -430,67 +430,69 @@
                                 </div>
 
                                 <v-card v-if="filteredDates.length > 0" variant="outlined">
-                                    <v-card-text class="pa-0">
-                                        <v-list density="comfortable">
-                                            <v-list-item v-for="(dateEntry, index) in filteredDates" :key="dateEntry.id || index">
-                                                <div
-                                                    class="date-row"
-                                                    :class="[
-                                                        index % 2 === 1 ? 'date-row--alt' : 'date-row--base',
-                                                        getDateStatusClass(dateEntry.status),
-                                                        { 'date-row--today': isDateToday(dateEntry.date) },
-                                                    ]">
+                                    <ul ref="dateList" class="date-list" role="list">
+                                        <li v-for="(dateEntry, index) in filteredDates" :key="dateEntry.id || index"
+                                            class="date-row"
+                                            :class="[getDateStatusClass(dateEntry.status), { 'date-row--today': isDateToday(dateEntry.date) }]">
+                                            <div class="date-header">
+                                                <div class="date-meta">
                                                     <v-icon size="22" :color="getDateIconColor(dateEntry.date, dateEntry.status)">{{ getDateLeadingIcon(dateEntry.date) }}</v-icon>
                                                     <v-chip v-if="isDateToday(dateEntry.date)" size="small" color="warning" variant="flat">
-                                                        Heute
+                                                        <time :datetime="normalizeDateKey(dateEntry.date)">Heute</time>
                                                     </v-chip>
-                                                    <v-chip v-if="dateEntry.date && !isDateToday(dateEntry.date)" size="small" variant="tonal" color="primary">
-                                                        {{ formatDate(dateEntry.date) }}
+                                                    <v-chip v-else-if="dateEntry.date" size="small" variant="tonal" color="primary">
+                                                        <time :datetime="normalizeDateKey(dateEntry.date)">{{ formatDate(dateEntry.date) }}</time>
                                                     </v-chip>
-                                                    <v-chip v-if="dateEntry.hours && dateEntry.hours.length" size="small" variant="outlined">
+                                                    <v-chip v-if="dateEntry.hours?.length" size="small" variant="outlined">
                                                         {{ dateEntry.hours.join(', ') }}. Std
                                                     </v-chip>
                                                     <v-chip v-if="hasFreeStatus(dateEntry.status) && dateEntry.free_reason" size="small" color="success" variant="tonal">
                                                         {{ dateEntry.free_reason }}
                                                     </v-chip>
-                                                    <div class="date-main text-caption">
-                                                        <div v-if="dateEntry.content" class="date-content" v-html="dateEntry.content"></div>
-                                                        <div v-if="dateEntry.adopted_materials && dateEntry.adopted_materials.length" class="date-adopted-materials">
-                                                            <div v-for="mat in dateEntry.adopted_materials" :key="mat.id" class="date-adopted-material">
-                                                                <div class="date-adopted-item">
-                                                                    <v-icon size="14" color="#4caf50" class="mr-1">mdi-check-circle-outline</v-icon>
-                                                                    <span>{{ mat.title }}</span>
-                                                                    <v-chip v-if="mat.type" size="x-small" variant="tonal" color="primary" class="ml-1">{{ mat.type }}</v-chip>
-                                                                </div>
-                                                                <div v-if="mat.attachments?.length" class="date-adopted-attachment-groups">
-                                                                    <div v-for="group in dateMaterialAttachmentGroups(mat.attachments)" :key="group.id"
-                                                                        :class="{ 'date-adopted-attachment-group--interactive': group.id === 'interactive' }"
-                                                                        :role="group.label ? 'group' : undefined" :aria-label="group.label">
-                                                                        <div v-if="group.label" class="date-adopted-attachment-label" aria-hidden="true">
-                                                                            {{ group.label }}
-                                                                        </div>
-                                                                        <div class="date-adopted-attachments">
-                                                                            <a v-for="att in group.attachments" :key="att.id" :href="att.preview_url"
-                                                                                target="_blank" class="date-adopted-attachment" :title="att.name">
-                                                                                <v-icon size="14">{{ att.explanation_key ? 'mdi-presentation-play' : 'mdi-paperclip' }}</v-icon>
-                                                                                <span class="text-caption">{{ att.name }}</span>
-                                                                            </a>
-                                                                        </div>
-                                                                    </div>
-                                                                </div>
+                                                </div>
+                                                <v-chip v-if="dateAttendanceIndicator(dateEntry)" size="small" variant="tonal"
+                                                    :color="dateAttendanceIndicator(dateEntry).color"
+                                                    :prepend-icon="dateAttendanceIndicator(dateEntry).icon">
+                                                    {{ dateAttendanceIndicator(dateEntry).label }}
+                                                </v-chip>
+                                            </div>
+
+                                            <div v-if="dateEntry.content" class="date-content" v-html="dateEntry.content"></div>
+                                            <ul v-if="dateEntry.adopted_materials?.length" class="date-adopted-materials" role="list">
+                                                <li v-for="material in dateEntry.adopted_materials" :key="material.id"
+                                                    class="date-adopted-material">
+                                                    <div class="date-adopted-item">
+                                                        <v-icon size="16" color="#4caf50">mdi-check-circle-outline</v-icon>
+                                                        <div>
+                                                            {{ material.title }}
+                                                            <v-chip v-if="material.type" size="x-small" variant="tonal" color="primary" class="ml-1">
+                                                                {{ material.type }}
+                                                            </v-chip>
+                                                        </div>
+                                                    </div>
+                                                    <div v-if="material.attachments?.length" class="date-adopted-attachment-groups">
+                                                        <div v-for="group in dateMaterialAttachmentGroups(material.attachments)" :key="group.id"
+                                                            :class="{ 'date-adopted-attachment-group--interactive': group.id === 'interactive' }"
+                                                            :role="group.label ? 'group' : undefined" :aria-label="group.label">
+                                                            <div v-if="group.label" class="date-adopted-attachment-label" aria-hidden="true">
+                                                                {{ group.label }}
+                                                            </div>
+                                                            <div class="date-adopted-attachments">
+                                                                <a v-for="attachment in group.attachments" :key="attachment.id"
+                                                                    :href="attachment.preview_url" target="_blank" rel="noopener"
+                                                                    class="date-adopted-attachment">
+                                                                    <v-icon size="18">
+                                                                        {{ attachment.explanation_key ? 'mdi-presentation-play' : attachment.mime_type === 'application/pdf' ? 'mdi-file-pdf-box' : 'mdi-paperclip' }}
+                                                                    </v-icon>
+                                                                    <span>{{ attachment.name }}</span>
+                                                                </a>
                                                             </div>
                                                         </div>
                                                     </div>
-                                                    <v-chip v-if="dateAttendanceIndicator(dateEntry)" size="small" variant="tonal"
-                                                        class="date-attendance"
-                                                        :color="dateAttendanceIndicator(dateEntry).color"
-                                                        :prepend-icon="dateAttendanceIndicator(dateEntry).icon">
-                                                        {{ dateAttendanceIndicator(dateEntry).label }}
-                                                    </v-chip>
-                                                </div>
-                                            </v-list-item>
-                                        </v-list>
-                                    </v-card-text>
+                                                </li>
+                                            </ul>
+                                        </li>
+                                    </ul>
                                 </v-card>
                                 <div v-else class="profile-info-box" style="margin-top: 16px">
                                     <v-icon color="#999" size="24">mdi-calendar-blank</v-icon>
@@ -517,7 +519,7 @@ import { teachingSemesterCount } from '@/helpers/teachingSemester'
 import { mapWritableState } from 'pinia'
 import { useStudentStore } from '@/stores/student/StudentStore'
 import { useCourseStore } from '@/stores/student/CourseStore'
-import { parseLocalDate } from '@/helpers/date'
+import { applicationDate, parseLocalDate } from '@/helpers/date'
 import { percentageProgressGradient } from '@/helpers/gradeCalculation'
 import {
     normalizeTeachingCategoryEvaluationValueItems,
@@ -588,6 +590,7 @@ export default {
             loadingEntries: false,
             selectedSemester: 3, // 1 = Semester 1, 2 = Semester 2, 3 = Both (for entries)
             selectedSemesterDates: 3, // 1 = Semester 1, 2 = Semester 2, 3 = Both (for dates)
+            dateScrollRequest: null,
             sortByType: false,
             expandedEntries: {}, // Track which work entries are expanded
             nowTs: Date.now(),
@@ -598,6 +601,10 @@ export default {
 
     computed: {
         ...mapWritableState(useStudentStore, ['user']),
+
+        schoolToday() {
+            return applicationDate(new Date(this.nowTs))
+        },
 
         studentPointsProgress() {
             const progress = this.courseStore?.pointsProgress
@@ -633,17 +640,7 @@ export default {
                 return ['overview', 'notifications', 'tasks', 'entries', 'additional', 'dates'].includes(panel) ? panel : 'overview'
             },
             set(panel) {
-                const selectedPanel = panel === 'behaviour' ? 'entries' : panel
-
-                if (!['overview', 'notifications', 'tasks', 'entries', 'additional', 'dates'].includes(selectedPanel)
-                    || this.$route.query.panel === selectedPanel) {
-                    return
-                }
-
-                this.$router.replace({
-                    query: { ...this.$route.query, panel: selectedPanel },
-                    hash: this.$route.hash,
-                })
+                this.changeCoursePanel(panel)
             },
         },
 
@@ -1036,6 +1033,9 @@ export default {
             },
         },
         currentTab(newTab) {
+            if (newTab !== 'dates') {
+                this.dateScrollRequest = null
+            }
             if (newTab === 'behaviour') {
                 this.currentTab = 'entries'
                 return
@@ -1055,6 +1055,83 @@ export default {
     },
 
     methods: {
+        changeCoursePanel(panel) {
+            const selectedPanel = panel === 'behaviour' ? 'entries' : panel
+
+            if (!['overview', 'notifications', 'tasks', 'entries', 'additional', 'dates'].includes(selectedPanel)
+                || this.$route.query.panel === selectedPanel) {
+                return
+            }
+
+            return this.$router.replace({
+                query: { ...this.$route.query, panel: selectedPanel },
+                hash: this.$route.hash,
+            })
+        },
+
+        async openDates() {
+            if (this.currentTab === 'dates') return
+
+            const request = Symbol()
+            this.dateScrollRequest = request
+            if (await this.changeCoursePanel('dates')) return
+            await this.$nextTick()
+
+            const index = this.dateScrollTargetIndex()
+            const row = this.$refs.dateList?.children[index]
+            if (!row) return
+
+            // Vuetify applies the entering panel and its container transitions on the next frames.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+            const animations = row.closest('.v-window')?.getAnimations({ subtree: true }) ?? []
+            await Promise.allSettled(animations
+                .filter(animation => animation.effect?.target instanceof Element && animation.effect.target.contains(row))
+                .map(animation => animation.finished))
+            await new Promise(resolve => requestAnimationFrame(resolve))
+
+            if (this.dateScrollRequest !== request || this.currentTab !== 'dates'
+                || this.$refs.dateList?.children[index] !== row) return
+
+            const styles = getComputedStyle(row)
+            const viewport = window.visualViewport
+            const viewportTop = viewport?.offsetTop ?? 0
+            const visibleTop = viewportTop + (parseFloat(styles.getPropertyValue('--v-layout-top')) || 0)
+            const visibleBottom = viewportTop + (viewport?.height ?? document.documentElement.clientHeight)
+                - (parseFloat(styles.getPropertyValue('--v-layout-bottom')) || 0)
+            const rowBounds = row.getBoundingClientRect()
+            const availableHeight = visibleBottom - visibleTop
+            const targetTop = rowBounds.height <= availableHeight
+                ? visibleTop + (availableHeight - rowBounds.height) / 2
+                : visibleTop + 12
+
+            window.scrollBy({ top: rowBounds.top - targetTop, behavior: 'instant' })
+        },
+
+        dateScrollTargetIndex(now = new Date()) {
+            const today = applicationDate(now)
+            const timestamp = now.getTime()
+            let firstTodayIndex = -1
+            let latestPastIndex = -1
+            let latestPastDate = ''
+
+            for (const [index, entry] of this.filteredDates.entries()) {
+                const date = this.normalizeDateKey(entry.date)
+                if (!date || date > today || this.hasFreeStatus(entry.status)) continue
+
+                if (date === today) {
+                    if (Date.parse(entry.starts_at) <= timestamp && timestamp < Date.parse(entry.ends_at)) {
+                        return index
+                    }
+                    if (firstTodayIndex === -1) firstTodayIndex = index
+                } else if (date > latestPastDate) {
+                    latestPastDate = date
+                    latestPastIndex = index
+                }
+            }
+
+            return firstTodayIndex === -1 ? latestPastIndex : firstTodayIndex
+        },
+
         progressValueText(part) {
             const value = `${this.formatEntryValue(part.sum)} von ${this.formatEntryValue(part.maximum)} Punkten, ${part.percentLabel} Prozent`
             if (!part.adjustmentRange) return value
@@ -1402,15 +1479,12 @@ export default {
         isDateToday(dateValue) {
             const targetKey = this.normalizeDateKey(dateValue)
             if (!targetKey) return false
-            return targetKey === this.normalizeDateKey(new Date())
+            return targetKey === this.schoolToday
         },
         isDatePast(dateValue) {
             const targetKey = this.normalizeDateKey(dateValue)
             if (!targetKey) return false
-            const todayKey = this.normalizeDateKey(new Date())
-            if (!todayKey) return false
-
-            return targetKey < todayKey
+            return targetKey < this.schoolToday
         },
         getDateLeadingIcon(dateValue) {
             return this.isDatePast(dateValue) ? 'mdi-check-circle' : 'mdi-calendar'
@@ -2134,7 +2208,12 @@ export default {
 }
 
 /* Dates Styles */
+.content-card {
+    min-width: 0;
+}
+
 .dates-section {
+    container: course-dates / inline-size;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -2162,118 +2241,158 @@ export default {
     width: 100%;
 }
 
-.date-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
+.date-list {
+    display: grid;
     gap: 10px;
-    width: 100%;
+    padding: 12px;
+    list-style: none;
+}
+
+.date-row {
+    display: grid;
+    gap: 12px;
     padding: 12px;
     border-radius: 8px;
-}
-
-.date-row--base {
     background-color: #ffffff;
+    color: #314d5d;
+    overflow-wrap: anywhere;
 }
 
-.date-row--alt {
+.date-row:where(:nth-child(even)) {
     background-color: #e3f2fd;
 }
 
 .date-row--exam {
-    background-color: #ffebee !important;
-    border-left: 4px solid #ff5722;
+    background-color: #ffebee;
+    border-inline-start: 4px solid #ff5722;
 }
 
 .date-row--free {
-    background-color: #c8e6c9 !important;
-    border-left: 4px solid #4caf50;
+    background-color: #c8e6c9;
+    border-inline-start: 4px solid #4caf50;
 }
 
 .date-row--today {
     box-shadow: inset 0 0 0 2px rgba(255, 152, 0, 0.55);
 }
 
-.date-main {
-    min-width: 120px;
-    flex: 1 1 260px;
-    color: #314d5d;
+.date-header,
+.date-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
 }
 
-.date-attendance {
-    margin-inline-start: auto;
-    flex-shrink: 0;
+.date-header {
+    justify-content: space-between;
+}
+
+.date-row :deep(.v-chip) {
+    max-width: 100%;
+    height: auto;
+    min-height: var(--v-chip-height);
+    white-space: normal;
+}
+
+.date-row :deep(.v-chip__content) {
+    min-width: 0;
 }
 
 .date-content {
+    min-width: 0;
     font-size: 0.9rem;
     font-weight: 400;
     line-height: 1.5;
     white-space: pre-wrap;
 }
 
+.date-content :deep(img) {
+    max-width: 100%;
+    height: auto;
+}
+
 .date-adopted-materials {
-    margin-top: 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    display: grid;
+    padding: 0;
+    list-style: none;
+}
+
+.date-adopted-material {
+    display: grid;
+    gap: 10px;
+    padding-block: 12px;
+    border-block-start: 1px solid rgba(49, 77, 93, 0.18);
+}
+
+.date-adopted-material:last-child {
+    padding-block-end: 0;
 }
 
 .date-adopted-item {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px;
-    font-size: 0.88rem;
-    color: #314d5d;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 6px;
+    font-size: 0.9rem;
+    font-weight: 600;
     line-height: 1.4;
+}
+
+.date-adopted-item > .v-icon {
+    margin-block-start: 2px;
 }
 
 .date-adopted-attachment-groups {
     display: grid;
-    gap: 8px;
-    margin-top: 7px;
-    padding-inline-start: 22px;
+    gap: 12px;
+    min-width: 0;
 }
 
 .date-adopted-attachment-label {
     color: #314d5d;
-    font-size: 0.8rem;
+    font-size: 0.875rem;
     font-weight: 700;
-    margin-bottom: 4px;
+    margin-bottom: 6px;
 }
 
 .date-adopted-attachments {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+    gap: 8px;
 }
 
 .date-adopted-attachment {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 7px;
-    width: fit-content;
-    max-width: 100%;
-    padding: 6px 11px;
+    gap: 8px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px 10px;
     border: 1px solid #dce4f4;
-    border-radius: 10px;
+    border-radius: 8px;
     background: #f3f6fc;
     color: #3155a6;
     text-decoration: none;
-    font-size: 0.84rem;
-    transition: background-color 150ms ease, border-color 150ms ease;
+    font-size: 0.9rem;
+    font-weight: 500;
+    line-height: 1.4;
 }
 
 .date-adopted-attachment > span {
     min-width: 0;
-    overflow-wrap: anywhere;
 }
 
-.date-adopted-attachment:hover {
+.date-adopted-attachment:not([href]) {
+    background: transparent;
+    color: inherit;
+}
+
+.date-adopted-attachment[href]:hover {
     background: #e8eefb;
     border-color: #b5c5e8;
+    text-decoration: underline;
 }
 
 .date-adopted-attachment-group--interactive .date-adopted-attachment {
@@ -2282,7 +2401,7 @@ export default {
     color: #215d58;
 }
 
-.date-adopted-attachment-group--interactive .date-adopted-attachment:hover {
+.date-adopted-attachment-group--interactive .date-adopted-attachment[href]:hover {
     background: #e0f0ee;
     border-color: #a4cdc5;
 }
@@ -2290,6 +2409,25 @@ export default {
 .student-workspace .date-adopted-attachment:focus-visible {
     outline: 2px solid #4056d6;
     outline-offset: 2px;
+}
+
+@container course-dates (min-width: 680px) {
+    .date-row,
+    .date-adopted-material:has(.date-adopted-attachment-groups) {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        column-gap: 16px;
+    }
+
+    .date-header,
+    .date-adopted-materials,
+    .date-content:last-child {
+        grid-column: 1 / -1;
+    }
+
+    .date-adopted-attachment-groups {
+        padding-inline-start: 16px;
+        border-inline-start: 1px solid rgba(49, 77, 93, 0.18);
+    }
 }
 
 .hero-badge.grade {
@@ -2595,6 +2733,16 @@ export default {
     }
 }
 
+@media (700px < width <= 900px) {
+    .student-course-nav {
+        flex-wrap: wrap;
+    }
+
+    .student-course-nav > .course-tab-mobile-btn {
+        flex-basis: calc((100% - 16px) / 3);
+    }
+}
+
 @media (max-width: 700px) {
     .student-course-page .feedback-panel--assessment :deep(.v-list-item) {
         padding-inline: 10px;
@@ -2682,12 +2830,12 @@ export default {
     }
 
     .entry-row,
-    .date-row {
+    .date-row,
+    .date-list {
         padding: 10px;
     }
 
-    .entry-main,
-    .date-main {
+    .entry-main {
         flex-basis: 100%;
     }
 
@@ -2724,8 +2872,7 @@ export default {
         max-width: 100%;
     }
 
-    .entry-row :deep(.v-chip),
-    .date-row :deep(.v-chip) {
+    .entry-row :deep(.v-chip) {
         max-width: 100%;
         width: fit-content;
         white-space: normal;

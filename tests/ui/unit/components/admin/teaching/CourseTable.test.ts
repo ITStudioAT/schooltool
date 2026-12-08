@@ -20,6 +20,7 @@ import { VTooltip } from 'vuetify/components/VTooltip'
 import { VList, VListItem } from 'vuetify/components/VList'
 import axios from 'axios'
 import CourseTable from '@/pages/admin/teaching/overview/components/CourseTable.vue'
+import CourseStudentPerformance from '@/pages/admin/teaching/overview/components/CourseStudentPerformance.vue'
 import WorkExerciseExport from '@/pages/admin/teaching/overview/components/WorkExerciseExport.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
@@ -27,6 +28,7 @@ import { useCurriculumStore } from '@/stores/admin/teaching/CurriculumStore'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStudentEntryStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
+import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { clearWorkDropboxStates, confirmCreatedWorkExercise, loadWorkExercise, workDropboxBinding, workDropboxStates } from '@/helpers/workDropbox'
 
@@ -270,6 +272,141 @@ describe('CourseTable manual work completion', () => {
         } })
         return { wrapper, works, courses, date, first, second }
     }
+
+    it('shows only the shared assessment progress in each student cell for the selected semester', async () => {
+        const { wrapper, courses } = mountCompletionTable()
+        const studentRows = [
+            { id: 21, user_id: 51, last_name: 'Beispiel A' },
+            { id: 22, user_id: 52, last_name: 'Beispiel B' },
+            { id: 23, user_id: 53, last_name: 'Beispiel C' },
+        ]
+        const part = (sum: number | null) => ({
+            id: 7, name: 'Leistungsfeststellungen', status: sum === null ? 'empty' : 'complete',
+            trace: { method: 'sum_percent', sum, maximum: 100 },
+        })
+        const gradingReport = {
+            course_id: 18, schoolyear_id: 3, semester_count: 2,
+            students: studentRows.map((student, index) => ({
+                user_id: student.user_id,
+                semesters: [
+                    { semester: 1, parts: [part([35, 92, null][index]), { ...part(12), id: 8, name: 'Andere Punkte' }] },
+                    { semester: 2, parts: [part(75)] },
+                ],
+            })),
+        }
+        const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: { data: gradingReport } })
+        const schoolyear = { id: 3 }
+        useAdminStore().config = { selected_schoolyear: schoolyear } as never
+        vi.mocked(useCourseStudentEntryStore().indexTableData).mockResolvedValue({ data: [] } as never)
+        const course = { ...courses.selected_course, schoolyear_id: 3, students_info: studentRows }
+        courses.uses_entry_areas_for_grading_schema = true
+        courses.selected_course = course as never
+        try {
+            await wrapper.setProps({ activeSemester: 1 })
+            await flushPromises()
+
+            expect(get).toHaveBeenCalledWith(expect.stringMatching(/18.*semester=3/), expect.any(Object))
+            const studentCells = () => wrapper.findAll('.course-table-student-cell')
+            const progress = studentCells().map(cell => cell.findAll('.assignment-progress'))
+            expect(progress.map(bars => bars.map(bar => bar.attributes('title')))).toEqual([
+                ['Leistungsfeststellungen: 35 %'], ['Leistungsfeststellungen: 92 %'], ['Leistungsfeststellungen: Keine Bewertung'],
+            ])
+            expect(progress[0][0].get('.assignment-progress-label').text()).toBe('35 %')
+            expect(progress[0][0].get('v-progress-linear').attributes('aria-label')).toBe('Leistungsfeststellungen')
+            expect(progress[2][0].find('.assignment-progress-fill').exists()).toBe(false)
+            expect(progress[2][0].get('v-progress-linear').attributes('aria-hidden')).toBe('true')
+            const fillStyle = progress[0][0].get('.assignment-progress-fill').attributes('style')
+            const boundaryStyles = progress[0][0].findAll('.assignment-grade-boundary').map(marker => marker.attributes('style'))
+
+            await wrapper.setProps({ activeSemester: 2 })
+            expect(studentCells().map(cell => cell.get('.assignment-progress').attributes('title')))
+                .toEqual(Array(3).fill('Leistungsfeststellungen: 75 %'))
+            expect(get.mock.calls.filter(([url]) => url.endsWith('/evaluations?semester=3'))).toHaveLength(1)
+
+            useTeachingStore().settings = { teaching_calculations_enabled: false } as never
+            await flushPromises()
+            expect(wrapper.find('.assignment-progress').exists()).toBe(false)
+
+            const card = mount(CourseStudentPerformance, {
+                props: { course, schoolyear, student: studentRows[0], activeSemester: 1, gradingReport },
+            })
+            try {
+                expect(fillStyle).toBe(card.get('.assignment-progress-fill').attributes('style'))
+                const cardProgress = card.get('.assignment-progress')
+                expect(boundaryStyles).toEqual(cardProgress.findAll('.assignment-grade-boundary').map(marker => marker.attributes('style')))
+            } finally {
+                card.unmount()
+            }
+        } finally {
+            wrapper.unmount()
+            get.mockRestore()
+        }
+    })
+
+    it.each([
+        { content: '<p><br></p>', attendance: { s_10: false }, expected: 'Stoff fehlt' },
+        { content: '<p>Teststoff</p>', attendance: {}, expected: 'Anwesenheit ist offen' },
+        { content: '', attendance: {}, expected: 'Stoff fehlt und Anwesenheit ist offen' },
+        { content: '<p>Teststoff</p>', attendance: { s_10: false }, expected: '' },
+    ])('flags only the open parts of a past lesson: $expected', async ({ content, attendance, expected }) => {
+        const { wrapper, courses, date } = mountCompletionTable()
+        courses.selected_course = {
+            ...courses.selected_course, students_info: [{ id: 10, last_name: 'Beispiel' }],
+            course_dates: [{ ...date, hours: [2], content, attendance_checked: false, attendance }],
+        } as never
+
+        try {
+            await wrapper.setData({ deadlineNow: Date.parse('2026-10-13T10:00:00Z') })
+
+            const label = wrapper.get('th.course-table-work-label')
+            const description = expected ? `Vergangene Unterrichtstermine: ${expected}` : undefined
+            expect(label.attributes('aria-description')).toBe(description)
+            expect(label.attributes('title')).toBe(description)
+            expect(label.text()).toBe('Arbeiten')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
+    it('ignores future, running, free and fully cancelled dates and uses the visible semester', async () => {
+        const { wrapper, courses } = mountCompletionTable()
+        useSchoolHourStore().school_hours = [
+            { hour: 2, from: '09:00:00', until: '09:50:00' },
+            { hour: 3, from: '10:00:00', until: '10:50:00' },
+            { hour: 4, from: '11:00:00', until: '11:50:00' },
+        ] as never
+        courses.selected_course = {
+            ...courses.selected_course, students_info: [{ id: 10, last_name: 'Beispiel' }],
+            course_dates: [
+                { id: 1, date: '2026-10-26', hours: [2], status: ['free'], free_reason: 'Feiertag' },
+                { id: 2, date: '2026-10-27', hours: [2], status: ['free'], free_reason: 'Ferien' },
+                { id: 3, date: '2026-10-28', hours: [2], cancelled_hours: [2] },
+                { id: 4, date: '2026-10-29', hours: [2], status: ['entfaellt'] },
+                { id: 5, date: '2026-10-30', hours: [2], content: 'Teststoff', attendance_checked: true },
+                { id: 6, date: '2026-11-02', hours: [2, 3, 4], cancelled_hours: [4] },
+                { id: 7, date: '2026-11-03', hours: [2] },
+            ],
+        } as never
+
+        try {
+            await wrapper.setProps({ activeSemester: 1, semesterTwoStartDate: '2026-11-01' })
+            await wrapper.setData({ deadlineNow: Date.parse('2026-11-02T09:30:00Z') })
+
+            const warning = () => wrapper.get('th.course-table-work-label').attributes('aria-description')
+            expect(warning()).toBeUndefined()
+
+            await wrapper.setProps({ activeSemester: 2 })
+            expect(warning()).toBeUndefined()
+
+            await wrapper.setData({ deadlineNow: Date.parse('2026-11-02T09:50:00Z') })
+            expect(warning()).toContain('Stoff fehlt und Anwesenheit ist offen')
+
+            await wrapper.setProps({ activeSemester: 1 })
+            expect(warning()).toBeUndefined()
+        } finally {
+            wrapper.unmount()
+        }
+    })
 
     function gradingGear(workflow: DOMWrapper<Element>) {
         return workflow.get<HTMLButtonElement>('button[aria-label^="Bewertung verwalten"], button[aria-label^="Bewertung ansehen"]')
@@ -3105,6 +3242,8 @@ describe('CourseTable', () => {
             download_url: `/protected/unit-files/${id}/download`,
         })
         const files = [makeFile(1, 'Übung.pdf', 'application/pdf'), makeFile(2, 'Bild.png', 'image/png')]
+        const availableFile = makeFile(3, 'Aufgabe.docx', 'application/msword')
+        const downloadOnlyFile = { ...makeFile(4, 'Archiv.zip', 'application/zip'), preview_url: null }
         const show = vi.mocked(useCurriculumStore(pinia).show).mockResolvedValue({
             id: 3, title: 'Curriculum',
             topics: [{ id: 'topic', title: 'Grundlagen', units: [
@@ -3112,19 +3251,20 @@ describe('CourseTable', () => {
                 { id: 'available', title: 'Verfügbar', is_exam: true },
                 { id: 'empty', title: 'Ohne Dateien' },
             ] }],
-            unit_files: { topic: { linked: files, available: [makeFile(3, 'Aufgabe.docx', 'application/msword')] } },
+            unit_files: { topic: { linked: files, available: [availableFile, downloadOnlyFile] } },
         } as never)
         const wrapper = mount(CourseTable, {
             attachTo: document.body,
             props: { view: 'attendance' },
             global: {
                 plugins: [pinia, createVuetify({ components: { VBtn, VIcon, VDialog, VList, VListItem } })],
-                components: { 'v-btn': VBtn, 'v-icon': VIcon, 'v-dialog': VDialog, 'v-list': VList, 'v-list-item': VListItem },
+                components: { 'v-btn': VBtn, 'v-icon': VIcon, 'v-dialog': VDialog, 'v-list': VList, 'v-list-item': VListItem, 'v-tooltip': VTooltip },
                 stubs: {
                     WorkEvaluationImport: true,
                     'v-btn': false, VBtn: false, 'v-icon': false, VIcon: false,
                     'v-dialog': false, VDialog: false, 'v-list': false, VList: false,
                     'v-list-item': false, VListItem: false,
+                    'v-tooltip': false, VTooltip: false,
                     'v-autocomplete': true, 'v-checkbox': true, 'v-date-input': true,
                     'v-divider': true, 'v-list-subheader': true, 'v-tab': true,
                     'v-tabs': true, 'v-textarea': true, CourseStudentNotes: true,
@@ -3140,22 +3280,31 @@ describe('CourseTable', () => {
             const dialog = new DOMWrapper(document.querySelector('.v-overlay--active')!)
             const rows = dialog.findAll('.v-list-item')
             expect(rows).toHaveLength(3)
-            const visibilitySwitch = rows[1].get('[data-testid="curriculum-file-visibility-3"]')
+            const visibilitySwitch = rows[0].get('[data-testid="curriculum-file-visibility-1"]')
             expect(visibilitySwitch.attributes('role')).toBe('switch')
             expect(visibilitySwitch.attributes('aria-checked')).toBe('false')
             expect(visibilitySwitch.attributes('disabled')).toBeUndefined()
             expect(visibilitySwitch.text()).toBe('Verborgen')
             const setVisibility = vi.spyOn(wrapper.vm as any, 'setCurriculumFileVisibility').mockResolvedValue(undefined)
             await visibilitySwitch.trigger('click')
-            expect(setVisibility).toHaveBeenCalledWith(expect.objectContaining({ id: 3 }), true)
+            expect(setVisibility).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), true)
             setVisibility.mockRestore()
-            expect(rows[0].get('[data-testid="curriculum-unit-planning"]').text()).toContain('Im Kurs geplant:')
+            expect(rows[1].find('[role="switch"]').exists()).toBe(false)
+            expect(rows[1].find('button[title="Aufgabe.docx herunterladen"]').exists()).toBe(false)
+            const archive = rows[1].get('button[title="Archiv.zip – Herunterladen"]')
+            expect(archive.text()).toBe('Archiv.zip')
+            expect(rows[0].get('[data-testid="curriculum-unit-planning"]').text()).toContain('An diesem Termin verknüpft')
+            expect(rows[1].get('[data-testid="curriculum-unit-planning"]').text()).toContain('Bereits im Kurs zugeordnet')
+            for (const row of rows.slice(0, 2)) {
+                expect(row.classes()).toContain('course-table-curriculum-dialog-unit--planned')
+            }
             expect(rows[0].get('.course-table-curriculum-planned-date--current').text()).toContain('dieser Termin')
             expect(rows[1].findAll('.course-table-curriculum-planned-date')).toHaveLength(1)
             expect(rows[1].get('.course-table-curriculum-planned-date').text()).toContain('12.04.')
             expect(rows[1].get('.course-table-curriculum-planned-date').text()).toContain('2. Std')
             expect(rows[1].find('.course-table-curriculum-planned-date--current').exists()).toBe(false)
             expect(rows[2].text()).toContain('Noch nicht geplant')
+            expect(rows[2].classes()).not.toContain('course-table-curriculum-dialog-unit--planned')
             expect(dialog.text()).not.toContain('Anhänge')
             expect(dialog.find('.mdi-circle-small').exists()).toBe(false)
             for (const row of rows.slice(0, 2)) {
@@ -3174,9 +3323,12 @@ describe('CourseTable', () => {
             expect(rows[0].get('.v-list-item__append .v-btn').classes()).toContain('v-btn--size-x-small')
             expect(rows[0].get('.v-list-item__append .v-btn').classes()).toContain('course-table-curriculum-unit-action')
             expect(rows[1].text()).toContain('Aufgabe.docx')
-            expect(rows[1].text()).toContain('Verknüpfen')
-            expect(rows[1].get('.v-list-item__append .v-btn').classes()).toContain('v-btn--size-x-small')
-            expect(rows[1].get('.v-list-item__append .v-btn').classes()).toContain('course-table-curriculum-unit-action')
+            expect(rows[0].find('button[aria-label="Verknüpfen"]').exists()).toBe(false)
+            for (const row of rows.slice(1)) {
+                const link = row.get('button[aria-label="Verknüpfen"]')
+                expect(link.text()).toBe('')
+                expect(link.find('.mdi-link-variant').exists()).toBe(true)
+            }
             expect(dialog.findAll('.course-table-curriculum-dialog-unit + .course-table-curriculum-dialog-unit')).toHaveLength(2)
             expect(rows[2].find('.course-table-curriculum-files').exists()).toBe(false)
             expect(rows[2].find('a').exists()).toBe(false)
@@ -3191,6 +3343,24 @@ describe('CourseTable', () => {
             expect(openFile).toHaveBeenLastCalledWith(files[0], true)
             await rows[0].get('button[title="Übung.pdf herunterladen"]').trigger('click')
             expect(openFile).toHaveBeenLastCalledWith(files[0])
+            await rows[1].get('button[title="Aufgabe.docx – Vorschau"]').trigger('click')
+            expect(openFile).toHaveBeenLastCalledWith(availableFile, true)
+            await archive.trigger('click')
+            expect(openFile).toHaveBeenLastCalledWith(downloadOnlyFile, false)
+
+            ;(wrapper.vm as any).curriculumFilePreview = { file: availableFile, isPdf: false, url: 'about:blank' }
+            await flushPromises()
+            const previewFrame = new DOMWrapper(document.querySelector('iframe.course-table-file-preview')!)
+            expect(previewFrame.attributes()).toMatchObject({ sandbox: '', referrerpolicy: 'no-referrer', src: 'about:blank' })
+            const preview = new DOMWrapper(previewFrame.element.closest('[role="dialog"]')!)
+            const downloadButton = () => preview.findAll('button').find(button => button.text() === 'Herunterladen')
+            expect(downloadButton()).toBeDefined()
+            await downloadButton()!.trigger('click')
+            expect(openFile).toHaveBeenLastCalledWith(availableFile)
+            ;(wrapper.vm as any).curriculumFilePreview.file = { ...availableFile, download_url: null }
+            await flushPromises()
+            expect(downloadButton()).toBeUndefined()
+            ;(wrapper.vm as any).closeCurriculumFilePreview()
             openFile.mockRestore()
             expect(show).toHaveBeenCalledExactlyOnceWith(3)
             expect(axios.post).not.toHaveBeenCalled()
@@ -3203,18 +3373,25 @@ describe('CourseTable', () => {
             await flushPromises()
             expect(rows[1].text()).toContain('Noch nicht geplant')
             expect(rows[1].find('.course-table-curriculum-planned-date').exists()).toBe(false)
+            expect(rows[1].classes()).not.toContain('course-table-curriculum-dialog-unit--planned')
             plannedCourseDate.adopted_materials = [{ id: 10, title: 'Grundlagen: Verfügbar' }]
             await flushPromises()
             expect(rows[1].findAll('.course-table-curriculum-planned-date')).toHaveLength(1)
-            ;(wrapper.vm as any).curriculumDialog.courseDate = { id: 2, date: '2026-09-21' }
+            expect(rows[1].classes()).toContain('course-table-curriculum-dialog-unit--planned')
+            ;(wrapper.vm as any).curriculumDialog.courseDate = { ...plannedCourseDate, date: '2026-09-21' }
             ;(wrapper.vm as any).curriculumDialog.curriculum.topics.push({ id: 'next', title: 'Nächstes Kapitel', units: [] })
             await flushPromises()
             expect(dialog.get('[data-testid="curriculum-dialog-date"]').text()).toMatch(/Montag.*21\.9\.2026/)
+            expect(rows[0].find('[role="switch"]').exists()).toBe(false)
+            expect(rows[0].find('button[title="Übung.pdf herunterladen"]').exists()).toBe(false)
+            expect(rows[1].get('[data-testid="curriculum-file-visibility-3"]').text()).toBe('Verborgen')
+            expect(rows[1].find('button[title="Aufgabe.docx herunterladen"]').exists()).toBe(true)
+            expect(rows[1].find('button[title="Archiv.zip – Herunterladen"]').exists()).toBe(true)
             const chapters = dialog.findAll('section.course-table-curriculum-chapter')
             expect(chapters).toHaveLength(2)
             expect(chapters[0].attributes('aria-label')).toBe('Grundlagen')
             expect(chapters[0].findAll('.course-table-curriculum-dialog-unit')).toHaveLength(3)
-            expect(chapters[0].findAll('.course-table-curriculum-file')).toHaveLength(3)
+            expect(chapters[0].findAll('.course-table-curriculum-file')).toHaveLength(4)
             expect(chapters[1].attributes('aria-label')).toBe('Nächstes Kapitel')
             expect(chapters[1].text()).toContain('Keine Einheiten')
             expect(chapters[1].find('.course-table-curriculum-dialog-unit').exists()).toBe(false)
@@ -3224,11 +3401,6 @@ describe('CourseTable', () => {
             expect(legacyChapter.classes()).toContain('course-table-curriculum-chapter')
             expect(legacyChapter.text()).toContain('Alter Inhalt')
             expect(chapters[0].text()).not.toContain('Alter Inhalt')
-            ;(wrapper.vm as any).curriculumFilePreview = { file: { id: 3, name: 'Aufgabe.docx' }, isPdf: false, url: 'about:blank' }
-            await flushPromises()
-            const previewFrame = new DOMWrapper(document.querySelector('iframe.course-table-file-preview')!)
-            expect(previewFrame.attributes()).toMatchObject({ sandbox: '', referrerpolicy: 'no-referrer', src: 'about:blank' })
-            ;(wrapper.vm as any).curriculumFilePreview = null
         } finally {
             wrapper.unmount()
             vi.unstubAllGlobals()
@@ -3331,9 +3503,16 @@ describe('CourseTable', () => {
 
     it('opens existing links even when the course has no assigned curriculum', async () => {
         const courseDate = { id: 318, adopted_materials: [{ id: 7, title: 'Old: Unit' }] }
-        const context = { assignedCurriculumId: null, curriculumDialogRequestId: 0, curriculumDialog: {} }
+        const scrollCurriculumDialogToLinkedUnit = vi.fn()
+        const context = {
+            assignedCurriculumId: null,
+            curriculumDialogRequestId: 0,
+            curriculumDialog: {},
+            scrollCurriculumDialogToLinkedUnit,
+        }
         await (CourseTable as any).methods.openCurriculumDialog.call(context, courseDate)
         expect(context.curriculumDialog).toEqual({ courseDate, curriculum: null, loading: false, open: true })
+        expect(scrollCurriculumDialogToLinkedUnit).toHaveBeenCalledExactlyOnceWith(1)
     })
 
     it('unlinks an old curriculum entry without a matching current unit', async () => {
@@ -3367,22 +3546,61 @@ describe('CourseTable', () => {
             adopted_materials: [{ title: 'Grundlagen: Office 365' }],
         }
         const show = vi.fn().mockResolvedValue(curriculum)
+        const scrollCurriculumDialogToLinkedUnit = vi.fn()
         const context = {
             assignedCurriculumId: 3,
             curriculumDialog: { courseDate: null, curriculum: null, loading: false, open: false },
             curriculumDialogRequestId: 0,
             curriculumStore: { show },
+            scrollCurriculumDialogToLinkedUnit,
         }
 
         await methods.openCurriculumDialog.call(context, courseDate)
 
         expect(show).toHaveBeenCalledWith(3)
+        expect(scrollCurriculumDialogToLinkedUnit).toHaveBeenCalledExactlyOnceWith(1)
         expect(context.curriculumDialog).toEqual({
             courseDate,
             curriculum,
             loading: false,
             open: true,
         })
+    })
+
+    it('scrolls to the first linked curriculum row after rendering and ignores an obsolete opening', async () => {
+        const scroll = (CourseTable as any).methods.scrollCurriculumDialogToLinkedUnit
+        const content = document.createElement('div')
+        const list = document.createElement('div')
+        const earlierPlan = document.createElement('div')
+        const firstLink = document.createElement('div')
+        const secondLink = document.createElement('div')
+        earlierPlan.className = 'course-table-curriculum-dialog-unit--planned'
+        firstLink.className = secondLink.className = 'course-table-curriculum-dialog-unit--linked'
+        Object.defineProperties(list, { offsetTop: { value: 16 }, offsetParent: { value: content } })
+        Object.defineProperties(firstLink, { offsetTop: { value: 200 }, offsetParent: { value: list } })
+        Object.defineProperties(secondLink, { offsetTop: { value: 300 }, offsetParent: { value: list } })
+        const context = {
+            $nextTick: async () => {},
+            $refs: { curriculumDialogContent: { $el: content } },
+            curriculumDialogRequestId: 1,
+            curriculumDialog: { open: true },
+        }
+
+        const opening = scroll.call(context, 1)
+        list.append(earlierPlan, firstLink, secondLink)
+        content.append(list)
+        await opening
+        expect(content.scrollTop).toBe(216)
+
+        const obsoleteOpening = scroll.call(context, 1)
+        context.curriculumDialogRequestId++
+        content.scrollTop = 100
+        await obsoleteOpening
+        expect(content.scrollTop).toBe(100)
+
+        list.replaceChildren(earlierPlan)
+        await scroll.call(context, 2)
+        expect(content.scrollTop).toBe(0)
     })
 
     it('closes and clears the Curriculum dialog', () => {
@@ -7304,7 +7522,7 @@ describe('CourseTable', () => {
         expect(source).toContain('Lösen')
         expect(source).toContain('Verknüpfen')
         expect(source).toContain(':deep(.course-table-curriculum-dialog-unit)')
-        expect(source).toContain('min-height: 32px !important;')
+        expect(source).toMatch(/:deep\(\.course-table-curriculum-dialog-unit \.course-table-curriculum-unit-action\)\s*\{\s*min-height: 44px;/u)
         expect(source).toContain('@click="closeCurriculumDialog"')
         expect(source).toContain('class="course-table-content-row"')
         expect(source).toContain('class="course-table-content-label-content"')

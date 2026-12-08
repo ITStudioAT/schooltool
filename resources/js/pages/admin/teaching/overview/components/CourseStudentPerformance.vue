@@ -1,11 +1,13 @@
 <template>
     <section class="student-performance" :aria-label="`Leistungen von ${student.first_name} ${student.last_name}`">
-        <div v-if="!courseMatchesSchoolyear" class="text-caption" role="status">Kurse für das ausgewählte Schuljahr werden geladen …</div>
-        <div v-else-if="loading" class="text-caption" role="status">Leistungen werden geladen …</div>
-        <div v-else-if="loadFailed" class="text-caption text-error" role="alert">
-            Leistungen konnten nicht vollständig geladen werden.
-        </div>
-        <template v-else>
+        <template v-if="!compactAssignments">
+            <div v-if="!courseMatchesSchoolyear" class="text-caption" role="status">Kurse für das ausgewählte Schuljahr werden geladen …</div>
+            <div v-else-if="loading" class="text-caption" role="status">Leistungen werden geladen …</div>
+            <div v-else-if="loadFailed" class="text-caption text-error" role="alert">
+                Leistungen konnten nicht vollständig geladen werden.
+            </div>
+        </template>
+        <template v-if="performancesReady && !compactAssignments">
             <div v-if="gradingPartSummaries.length" class="grading-part-cards" role="group" aria-label="Benotungsteile"
                 :style="{ '--grading-part-columns': gradingPartColumns.length, '--grading-mobile-columns': Math.min(gradingPartColumns.length, 2) }">
                 <div v-for="part in gradingPartSummaries" :key="part.key" class="grading-part-card"
@@ -81,13 +83,21 @@
                 Keine Leistungen im Zeitraum.
             </div>
             </div>
-            <div v-for="progress in assignmentsProgress" :key="progress.id" class="assignment-progress">
-                <div class="assignment-progress-label">
-                    <span>{{ progress.label }}</span>
-                    <span :class="{ 'text-warning': progress.warning }">{{ progress.text }}</span>
-                </div>
-                <div class="assignment-progress-track">
-                <v-progress-linear :model-value="progress.fill" :max="100" height="6" rounded
+        </template>
+        <div v-for="progress in visibleAssignmentsProgress" :key="progress.id" class="assignment-progress"
+            :class="{ 'assignment-progress--compact': compactAssignments }"
+            :title="compactAssignments ? `${progress.label}: ${progress.text}` : undefined">
+            <div class="assignment-progress-label">
+                <span v-if="!compactAssignments">{{ progress.label }}</span>
+                <span :class="{ 'text-warning': progress.warning }">
+                    {{ compactAssignments ? progress.percentageText ?? '–' : progress.text }}
+                </span>
+                <span v-if="compactAssignments && progress.percent === null" class="d-sr-only">
+                    {{ progress.label }}: {{ progress.text }}
+                </span>
+            </div>
+            <div class="assignment-progress-track">
+                <v-progress-linear :model-value="progress.fill" :max="100" :height="compactAssignments ? 4 : 6" rounded
                     color="transparent" bg-color="grey-lighten-2" :bg-opacity="1"
                     :title="progress.bandLabel"
                     :aria-label="progress.label" :aria-valuetext="progress.text"
@@ -97,9 +107,8 @@
                         :style="{ backgroundImage: percentageProgressGradient, clipPath: `inset(0 ${100 - progress.fill}% 0 0)` }" />
                     <span v-for="band in assignmentGradeBoundaries" :key="band.grade" class="assignment-grade-boundary"
                         :style="{ left: `${band.min}%` }" :title="`Ab ${formatResult(band.min)} %: ${band.label}`" aria-hidden="true" />
-                </div>
             </div>
-        </template>
+        </div>
     </section>
 </template>
 
@@ -127,6 +136,7 @@ const props = defineProps({
     schoolyear: { type: Object, default: null },
     loading: { type: Boolean, default: false },
     loadFailed: { type: Boolean, default: false },
+    compactAssignments: { type: Boolean, default: false },
 })
 
 function sameId(left, right) {
@@ -139,6 +149,7 @@ function belongsToStudent(entry) {
 }
 
 const courseMatchesSchoolyear = computed(() => teachingCourseMatchesSchoolyear(props.course, props.schoolyear))
+const performancesReady = computed(() => courseMatchesSchoolyear.value && !props.loading && !props.loadFailed)
 const gradingPartSummaries = computed(() => {
     const report = props.gradingReport
     if (!report || !sameId(report.course_id, props.course.id) || !sameId(report.schoolyear_id, props.schoolyear?.id)) return []
@@ -301,9 +312,17 @@ const assignmentsProgress = computed(() => {
         const percent = sum / maximum * 100
         const band = percentageGradeBand(percent)
         const warning = percent < 0 || percent > 100
-        const text = `${percent.toLocaleString('de-AT', { maximumFractionDigits: 2 })} %${warning ? ' · außerhalb 0–100 %' : ''}`
-        return { id: parts[0].id, label: parts[0].name, percent, fill: Math.max(0, Math.min(100, percent)), text, warning, bandLabel: band?.label }
+        const percentageText = `${percent.toLocaleString('de-AT', { maximumFractionDigits: 2 })} %`
+        const text = warning ? `${percentageText} · außerhalb 0–100 %` : percentageText
+        return { id: parts[0].id, label: parts[0].name, percent, fill: Math.max(0, Math.min(100, percent)), text, percentageText, warning, bandLabel: band?.label }
     })
+})
+
+const visibleAssignmentsProgress = computed(() => {
+    if (!performancesReady.value) return []
+    return props.compactAssignments
+        ? assignmentsProgress.value.filter((progress) => progress.label === 'Leistungsfeststellungen')
+        : assignmentsProgress.value
 })
 
 const assignmentCardColors = computed(() => Object.fromEntries(assignmentsProgress.value
@@ -476,6 +495,19 @@ const performanceRows = computed(() => [
     margin-bottom: 3px;
     font-size: 0.7rem;
     line-height: 1.3;
+}
+
+.assignment-progress--compact {
+    contain: inline-size;
+    margin-top: 4px;
+    width: 100%;
+}
+
+.assignment-progress--compact .assignment-progress-label {
+    flex-wrap: nowrap;
+    font-size: 0.65rem;
+    justify-content: flex-end;
+    margin-bottom: 2px;
 }
 
 .assignment-progress-track { position: relative; }

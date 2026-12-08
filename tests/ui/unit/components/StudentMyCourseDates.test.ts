@@ -26,6 +26,58 @@ describe('Student MyCourse date materials', () => {
     })
 })
 
+describe('Student MyCourse date scroll target', () => {
+    const methods = (MyCourse as any).methods
+    const today = '2026-12-08'
+    const now = new Date('2026-12-08T09:10:00+01:00')
+
+    function targetIndex(filteredDates: { date: string; status?: string[]; starts_at?: string; ends_at?: string }[], at = now) {
+        return methods.dateScrollTargetIndex.call({
+            filteredDates,
+            normalizeDateKey: methods.normalizeDateKey,
+            hasFreeStatus: methods.hasFreeStatus,
+        }, at)
+    }
+
+    it('prefers the running lesson to an earlier displayed lesson and skips cancelled ones', () => {
+        const running = {
+            date: today,
+            starts_at: '2026-12-08T09:00:00+01:00',
+            ends_at: '2026-12-08T09:45:00+01:00',
+        }
+
+        expect(targetIndex([{ date: today }, { ...running, status: ['entfaellt'] }, running])).toBe(2)
+    })
+
+    it('uses the first eligible lesson today when none is running', () => {
+        expect(targetIndex([
+            { date: today, status: ['free'] },
+            { date: today },
+            { date: today, starts_at: '2026-12-08T08:00:00+01:00', ends_at: now.toISOString() },
+        ])).toBe(1)
+    })
+
+    it('chooses the most recent past lesson from the filtered list without reordering it', () => {
+        expect(targetIndex([
+            { date: '2026-12-04' },
+            { date: '2026-12-02' },
+            { date: '2026-12-04' },
+            { date: '2026-12-07', status: ['free'] },
+            { date: today, status: ['entfällt'] },
+            { date: '2026-12-09' },
+        ])).toBe(0)
+    })
+
+    it('uses the school day at midnight in Vienna', () => {
+        expect(targetIndex([{ date: '2026-12-07' }, { date: today }], new Date('2026-12-07T23:10:00Z'))).toBe(1)
+    })
+
+    it('leaves future-only and empty lists at their normal starting position', () => {
+        expect(targetIndex([{ date: '2026-12-09' }])).toBe(-1)
+        expect(targetIndex([])).toBe(-1)
+    })
+})
+
 describe('Student MyCourse date status display', () => {
     it.each([
         ['present', 'Anwesend', 'success'],
@@ -118,9 +170,9 @@ describe('Student MyCourse date status display', () => {
         const methods = (MyCourse as any).methods
         const ctx = {
             normalizeDateKey: methods.normalizeDateKey,
+            schoolToday: '2026-12-08',
         }
-        const todayKey = methods.normalizeDateKey.call(ctx, new Date())
-        const isToday = methods.isDateToday.call(ctx, todayKey)
+        const isToday = methods.isDateToday.call(ctx, '2026-12-08')
 
         expect(isToday).toBe(true)
     })
@@ -129,11 +181,9 @@ describe('Student MyCourse date status display', () => {
         const methods = (MyCourse as any).methods
         const ctx = {
             normalizeDateKey: methods.normalizeDateKey,
+            schoolToday: '2026-12-08',
         }
-        const yesterday = new Date()
-        yesterday.setDate(yesterday.getDate() - 1)
-        const yesterdayKey = methods.normalizeDateKey.call(ctx, yesterday)
-        const isToday = methods.isDateToday.call(ctx, yesterdayKey)
+        const isToday = methods.isDateToday.call(ctx, '2026-12-07')
 
         expect(isToday).toBe(false)
     })
@@ -142,12 +192,9 @@ describe('Student MyCourse date status display', () => {
         const methods = (MyCourse as any).methods
         const ctx = {
             normalizeDateKey: methods.normalizeDateKey,
+            schoolToday: '2026-12-08',
         }
-        const yesterday = new Date()
-        yesterday.setDate(yesterday.getDate() - 1)
-        const yesterdayKey = methods.normalizeDateKey.call(ctx, yesterday)
-
-        const isPast = methods.isDatePast.call(ctx, yesterdayKey)
+        const isPast = methods.isDatePast.call(ctx, '2026-12-07')
 
         expect(isPast).toBe(true)
     })

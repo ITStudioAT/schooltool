@@ -870,7 +870,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/entry-area-imports', [TeachingEntryAreaImportsController::class, 'store']);
         Route::post('/admin/teaching/entry_areas/{entryArea}/entry-copies', [TeachingEntryAreaEntryCopiesController::class, 'store']);
         Route::apiResource('/admin/teaching/my_holidays', MyHolidayController::class)
-            ->only(['index', 'store', 'destroy'])
+            ->only(['index', 'store', 'update', 'destroy'])
             ->parameters(['my_holidays' => 'my_holiday']);
         Route::apiResource('/admin/teaching/personal_appointments', PersonalAppointmentController::class)
             ->only(['index', 'store', 'update', 'destroy'])

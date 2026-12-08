@@ -21,9 +21,18 @@
             <div class="teaching-context__progress">
                 <div class="teaching-context__progress-heading">
                     <v-icon icon="mdi-chart-timeline-variant-shimmer" size="19" />
-                    <div>
+                    <div class="teaching-context__metrics">
                         <div class="teaching-context__progress-label">{{ schoolyearProgressLabel }}</div>
                         <div class="teaching-context__semester">{{ currentSemesterProgressLabel || 'Semesterfortschritt nicht verfügbar' }}</div>
+                        <div v-for="period in courseUnitCounts?.periods" :key="period.label" class="teaching-context__course-period"
+                            :title="[
+                                `${period.past} beendet · ${period.future} bevorstehend`,
+                                `Unterrichtseinheiten laut Kursplan · ${selectedSchoolyearLabel}`,
+                                period.unknown ? `${period.unknown} ohne vollständige Uhrzeit` : '',
+                                courseUnitCounts.note,
+                            ].filter(Boolean).join(' · ')">
+                            {{ period.label }}: <strong>{{ period.past }}/{{ period.future }}</strong>
+                        </div>
                     </div>
                 </div>
                 <div v-if="schoolyearStats" class="teaching-context__progress-track">
@@ -66,10 +75,7 @@
                     class="teaching-nav__button"
                     :class="{ 'teaching-nav__button--admin': item.key === 'administration' }"
                     :disabled="isNavigationLocked">
-                    <span class="teaching-nav__button-copy">
-                        <span class="teaching-nav__button-title">{{ item.label }}</span>
-                        <span class="teaching-nav__button-meta">{{ item.meta }}</span>
-                    </span>
+                    <span class="teaching-nav__button-title">{{ item.label }}</span>
                 </v-btn>
             </v-btn-toggle>
         </v-sheet>
@@ -135,7 +141,6 @@
                     <v-btn
                         v-if="selected_course"
                         size="small"
-                        rounded="xl"
                         variant="tonal"
                         class="teaching-subnav__course-btn teaching-subnav__course-btn--overview"
                         prepend-icon="mdi-arrow-left"
@@ -147,7 +152,6 @@
                         v-for="course in courses"
                         :key="course.id"
                         size="small"
-                        rounded="xl"
                         :variant="selected_course?.id === course.id ? 'flat' : 'tonal'"
                         :class="selected_course?.id === course.id ? 'teaching-subnav__course-btn--active' : 'teaching-subnav__course-btn--idle'"
                         class="teaching-subnav__course-btn"
@@ -227,7 +231,9 @@ import { useSchoolStore } from '@/stores/admin/SchoolStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
-import { parseLocalDate } from '@/helpers/date'
+import { applicationDate, parseLocalDate, viennaDateTimeIso } from '@/helpers/date'
+import { activeCourseDateHours } from '@/helpers/courseDateHours'
+import { isInTeachingSemester, teachingCourseMatchesSchoolyear, teachingDateKey } from '@/helpers/teachingSemester'
 import { administration as teachingAdministration } from '@/routes/admin/teaching'
 import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
 import TeachingDueReminders from './overview/components/TeachingDueReminders.vue'
@@ -413,15 +419,19 @@ export default {
             return ids.size
         },
         nowLabel() {
-            return new Date(this.nowTs).toLocaleString('de-DE', {
-                weekday: 'long',
+            const parts = new Intl.DateTimeFormat('de-DE', {
+                weekday: 'short',
                 day: '2-digit',
                 month: '2-digit',
                 year: 'numeric',
                 hour: '2-digit',
                 minute: '2-digit',
                 second: '2-digit',
-            })
+                timeZone: 'Europe/Vienna',
+            }).formatToParts(new Date(this.nowTs))
+            return parts.map(part => part.type === 'weekday'
+                ? part.value.replace(/\.$/, '').toLocaleUpperCase('de-DE')
+                : part.value).join('')
         },
         schoolHoursByHour() {
             return (Array.isArray(this.school_hours) ? this.school_hours : []).reduce((carry, item) => {
@@ -449,17 +459,47 @@ export default {
                 .filter((course) => Number(course.user_id) === Number(user.id)
                     && Number(course.school_id) === Number(school.id)
                     && Number(course.schoolyear_id) === Number(schoolyear.id))
-                .flatMap((course) => (Array.isArray(course.course_dates) ? course.course_dates : []).flatMap((courseDate) => {
-                    if (this.isFreeCourseDate(courseDate)) return []
-                    const date = String(courseDate.date || '').slice(0, 10)
-                    if (!date || (schoolyear.from && date < schoolyear.from.slice(0, 10))
-                        || (schoolyear.until && date > schoolyear.until.slice(0, 10))) return []
-                    // Inspect actual hours so breaks and non-consecutive hours are not treated as teaching.
-                    return (Array.isArray(courseDate.hours) ? courseDate.hours : []).map((hour) => ({
-                        start: this.lessonStartFromHour(date, hour),
-                        end: this.lessonEndFromHour(date, hour),
-                    })).filter((slot) => slot.start && (!slot.end || slot.end > slot.start))
-                }))
+                .flatMap((course) => this.plannedCourseDates(course, schoolyear))
+                .flatMap(({ date, hours }) => hours.map((hour) => ({
+                    start: this.lessonStartFromHour(date, hour),
+                    end: this.lessonEndFromHour(date, hour),
+                })))
+                .filter((slot) => slot.start && (!slot.end || slot.end > slot.start))
+        },
+        selectedCourseUnits() {
+            const course = this.selected_course
+            const schoolyear = this.config?.selected_schoolyear
+            if (!teachingCourseMatchesSchoolyear(course, schoolyear)
+                || !Array.isArray(course.course_dates)) return null
+
+            return this.plannedCourseDates(course, schoolyear).map(({ date, hours }) => ({
+                date,
+                start: this.lessonStartFromHour(date, hours[0]),
+                end: this.lessonEndFromHour(date, hours.at(-1)),
+            }))
+        },
+        courseUnitCounts() {
+            if (!this.selectedCourseUnits) return null
+
+            const schoolyear = this.config.selected_schoolyear
+            const activeSchoolyear = this.config.schoolwide_active_schoolyear
+            const matchingActiveYear = activeSchoolyear && String(activeSchoolyear.id) === String(schoolyear.id)
+            const boundary = teachingDateKey(schoolyear.sem_2_start || (matchingActiveYear ? activeSchoolyear.sem_2_start : null))
+            const labels = boundary ? ['1. Sem', '2. Sem'] : ['Gesamt']
+            const periods = labels.map(label => ({ label, past: 0, future: 0, unknown: 0 }))
+            const today = applicationDate(new Date(this.nowTs))
+
+            for (const { date, start, end } of this.selectedCourseUnits) {
+                const inSecondSemester = boundary && isInTeachingSemester(date, 2, boundary)
+                const counts = periods[inSecondSemester ? 1 : 0]
+                if (date > today) counts.future++
+                else if (start && end && end <= start) counts.unknown++
+                else if (date === today && ((!start && !end) || start?.getTime() > this.nowTs)) counts.future++
+                else if (!start || !end) counts.unknown++
+                else if (end.getTime() <= this.nowTs) counts.past++
+            }
+
+            return { periods, note: boundary ? '' : 'Semestergrenze nicht verfügbar' }
         },
         nextLessonStartAt() {
             const starts = this.lessonSlots.filter((slot) => slot.start.getTime() > this.nowTs)
@@ -476,7 +516,7 @@ export default {
                 return `Unterricht läuft – noch ${this.formatLessonDuration(this.activeLessonEndAt)}`
             }
             if (this.nextLessonStartAt) {
-                return `Nächster Unterricht in ${this.formatLessonDuration(this.nextLessonStartAt)}`
+                return `Unterricht in ${this.formatLessonDuration(this.nextLessonStartAt)}`
             }
             return null
         },
@@ -577,7 +617,7 @@ export default {
         },
         currentSemesterProgressLabel() {
             return this.currentSemesterStats !== null
-                ? `${this.currentSemesterStats.semester}. Semester: ${this.currentSemesterStats.progress}% abgeschlossen`
+                ? `${this.currentSemesterStats.semester}. Sem. ${this.currentSemesterStats.progress}% abgeschlossen`
                 : ''
         },
         activeSection() {
@@ -637,42 +677,36 @@ export default {
                 {
                     key: 'overview',
                     label: 'Unterricht',
-                    meta: 'Stundenplan & Kurse',
                     icon: 'mdi-school-outline',
                     visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
                 },
                 {
                     key: 'search',
                     label: 'Suche',
-                    meta: 'Personen & Klassen',
                     icon: 'mdi-magnify',
                     visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
                 },
                 {
                     key: 'curricula',
                     label: 'Curricula',
-                    meta: 'Lehrpläne & Raster',
                     icon: 'mdi-book-education-outline',
                     visible: this.curriculaEnabled !== false && this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
                 },
                 {
                     key: 'datensicherung',
                     label: 'Datensicherung',
-                    meta: 'Export & Sicherung',
                     icon: 'mdi-database-arrow-down-outline',
                     visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin']),
                 },
                 {
                     key: 'settings',
                     label: 'Einstellungen',
-                    meta: 'Schemas & Einträge',
                     icon: 'mdi-cog-outline',
                     visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
                 },
                 {
                     key: 'administration',
                     label: 'Admin',
-                    meta: 'Lehrer, Import & Schulzeiten',
                     icon: 'mdi-shield-account-outline',
                     visible: this.canManageTeachingAdministration,
                 },
@@ -857,23 +891,28 @@ export default {
         lessonEndFromHour(dateStr, hour) {
             return this.lessonTimeFromHour(dateStr, hour, 'until')
         },
+        plannedCourseDates(course, schoolyear) {
+            const from = schoolyear.from?.slice(0, 10)
+            const until = schoolyear.until?.slice(0, 10)
+            return (course.course_dates || []).flatMap((courseDate) => {
+                if (this.isFreeCourseDate(courseDate) || courseDate.free_reason || !Array.isArray(courseDate.hours)) return []
+                const date = teachingDateKey(String(courseDate.date || '').slice(0, 10))
+                if (!date || (from && date < from) || (until && date > until)) return []
+                const hours = activeCourseDateHours(courseDate)
+                return hours.length ? [{ date, hours }] : []
+            })
+        },
         lessonTimeFromHour(dateStr, hour, field) {
             const schoolHour = this.schoolHoursByHour[Number(hour)]
             const time = String(schoolHour?.[field] || '').trim()
             if (!dateStr || !/^\d{1,2}:\d{2}(:\d{2})?$/.test(time)) return null
-            const date = parseLocalDate(dateStr)
-            if (isNaN(date.getTime())) return null
             const [hours, minutes, seconds = 0] = time.split(':').map(Number)
             if (hours > 23 || minutes > 59 || seconds > 59) return null
-            date.setHours(hours, minutes, seconds, 0)
-            return date
-        },
-        padTwo(v) {
-            return String(v).padStart(2, '0')
+            const timestamp = viennaDateTimeIso(`${dateStr}T${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`)
+            return timestamp ? new Date(Date.parse(timestamp) + seconds * 1000) : null
         },
         todayDateKey() {
-            const today = new Date(this.nowTs)
-            return `${today.getFullYear()}-${this.padTwo(today.getMonth() + 1)}-${this.padTwo(today.getDate())}`
+            return applicationDate(new Date(this.nowTs))
         },
         isCourseDateToday(courseDate, todayKey = null) {
             const date = (courseDate?.date || '').toString().slice(0, 10)
@@ -975,6 +1014,10 @@ export default {
 
 <style scoped>
 .teaching-page {
+    --teaching-overview-accent: linear-gradient(135deg, #ea580c, #f97316);
+    --teaching-course-button-font-size: 0.82rem;
+    --teaching-overview-accent-font-weight: 650;
+
     background: linear-gradient(180deg, #f1f6fd 0%, #e8f1fb 100%);
     min-height: 100vh;
 }
@@ -991,7 +1034,13 @@ export default {
     color: #25332c;
 }
 
-.teaching-context__items { flex: 1 1 320px; min-width: 0; }
+.teaching-context__items {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    gap: 3px 16px;
+    min-width: 0;
+}
 .teaching-context__item,
 .teaching-context__empty {
     display: flex;
@@ -1001,14 +1050,29 @@ export default {
     line-height: 1.6;
     font-variant-numeric: tabular-nums;
 }
-.teaching-context__item + .teaching-context__item,
-.teaching-context__empty { margin-top: 5px; }
 .teaching-context__empty { color: #65716c; }
-.teaching-context__progress { flex: 1 1 420px; min-width: 0; }
-.teaching-context__progress-heading { display: flex; align-items: center; gap: 9px; }
+.teaching-context__progress {
+    --teaching-progress-heading-inset: 28px;
+
+    flex: 1 1 420px;
+    min-width: 0;
+}
+.teaching-context__progress-heading { display: flex; align-items: flex-start; gap: 9px; }
+.teaching-context__metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px 16px;
+    min-width: 0;
+}
 .teaching-context__progress-label { font-size: 0.78rem; font-weight: 700; }
-.teaching-context__semester { margin-top: 3px; font-size: 0.72rem; color: #65716c; }
-.teaching-context__progress-track { position: relative; margin-top: 10px; }
+.teaching-context__semester { font-size: 0.72rem; color: #65716c; }
+.teaching-context__course-period { font-size: 0.78rem; line-height: 1.4; white-space: nowrap; }
+.teaching-context__progress-track {
+    position: relative;
+    margin-top: 10px;
+    margin-inline-start: var(--teaching-progress-heading-inset);
+}
 .teaching-context__progress-marker {
     position: absolute;
     top: -3px;
@@ -1018,9 +1082,21 @@ export default {
     background: #25332c;
 }
 
+@media (min-width: 960px) {
+    .teaching-context__progress {
+        flex: 0 1 min(100%, calc(50vw + var(--teaching-progress-heading-inset)));
+        margin-inline-start: auto;
+    }
+}
+
 @media (max-width: 599px) {
     .teaching-context { padding: 14px; }
     .teaching-context__progress { flex-basis: 100%; }
+    .teaching-context__metrics {
+        display: grid;
+        flex: 1;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 .teaching-nav {
@@ -1127,7 +1203,7 @@ export default {
     letter-spacing: 0;
     font-weight: 600;
     height: 30px !important;
-    font-size: 0.82rem;
+    font-size: var(--teaching-course-button-font-size);
 }
 
 .teaching-subnav__course-btn--idle {
@@ -1148,10 +1224,10 @@ export default {
 }
 
 .teaching-subnav__course-btn--overview {
-    background: linear-gradient(135deg, #ea580c, #f97316) !important;
+    background: var(--teaching-overview-accent) !important;
     color: #fff !important;
     border: 1px solid rgba(234, 88, 12, 0.5) !important;
-    font-weight: 650;
+    font-weight: var(--teaching-overview-accent-font-weight);
 }
 
 .teaching-subnav__add-btn {

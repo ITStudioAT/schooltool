@@ -190,9 +190,11 @@
                         </thead>
                         <tbody>
                             <tr v-if="tableView === 'entries'" class="course-table-work-row">
-                                <th scope="row" class="course-table-work-label">
+                                <th scope="row" class="course-table-work-label"
+                                    :class="{ 'course-table-work-label--warning': pastCourseDateWarning }"
+                                    :aria-description="pastCourseDateWarning || undefined"
+                                    :title="pastCourseDateWarning || undefined">
                                     <div class="course-table-work-label-content">
-                                        <v-icon color="#1e3a8a" size="18">mdi-brain</v-icon>
                                         <span>Arbeiten</span>
                                     </div>
                                 </th>
@@ -528,6 +530,12 @@
                                             Keine weiteren Angaben.
                                         </div>
                                     </v-tooltip>
+                                    <CourseStudentPerformance v-if="assignmentGradingReport" compact-assignments
+                                        :student="student"
+                                        :course="selected_course"
+                                        :schoolyear="config.selected_schoolyear"
+                                        :active-semester="activeSemester"
+                                        :grading-report="assignmentGradingReport" />
                                 </th>
                                 <template
                                     v-for="courseDate in sortedCourseDates"
@@ -696,8 +704,8 @@
                     </div>
                 </v-card-title>
                 <v-divider />
-                <v-card-text class="course-table-curriculum-dialog-content pa-0">
-                    <div v-if="curriculumFileError" role="alert" class="text-error text-body-2 pa-3">
+                <v-card-text ref="curriculumDialogContent" class="course-table-curriculum-dialog-content pa-0">
+                    <div v-if="curriculumFileError && !curriculumFilePreview" role="alert" class="text-error text-body-2 pa-3">
                         {{ curriculumFileError }}
                     </div>
                     <div v-if="curriculumDialog.loading" class="course-table-curriculum-dialog-loading">
@@ -716,6 +724,7 @@
                                 :key="unit.key"
                                 class="course-table-curriculum-dialog-unit"
                                 :class="{
+                                    'course-table-curriculum-dialog-unit--planned': curriculumUnitPlannedDates(topic, unit).length > 0,
                                     'course-table-curriculum-dialog-unit--linked': isCurriculumUnitLinkedToDialogDate(topic, unit),
                                 }"
                                 :title="unit.title">
@@ -727,7 +736,10 @@
                                 </template>
                                 <div v-if="curriculumUnitPlannedDates(topic, unit).length"
                                     class="course-table-curriculum-planning" data-testid="curriculum-unit-planning">
-                                    <span>Im Kurs geplant:</span>
+                                    <span class="course-table-curriculum-planning-status">
+                                        <v-icon color="success" size="15" aria-hidden="true">mdi-check-circle-outline</v-icon>
+                                        {{ isCurriculumUnitLinkedToDialogDate(topic, unit) ? 'An diesem Termin verknüpft' : 'Bereits im Kurs zugeordnet' }}
+                                    </span>
                                     <span v-for="plannedDate in curriculumUnitPlannedDates(topic, unit)" :key="plannedDate.id"
                                         class="course-table-curriculum-planned-date"
                                         :class="{ 'course-table-curriculum-planned-date--current': Number(plannedDate.id) === Number(curriculumDialog.courseDate?.id) }">
@@ -748,7 +760,7 @@
                                             :title="file.preview_url ? `${file.name} – Vorschau` : `${file.name} – Herunterladen`"
                                             @click.stop="openCurriculumFile(file, Boolean(file.preview_url))">{{ file.name }}</button>
                                         <span v-else class="course-table-curriculum-file-name">{{ file.name }}</span>
-                                        <div class="course-table-curriculum-file-actions">
+                                        <div v-if="isCurriculumUnitLinkedToDialogDate(topic, unit)" class="course-table-curriculum-file-actions">
                                             <v-btn
                                                 v-if="file.download_url"
                                                 icon="mdi-download-outline"
@@ -789,19 +801,21 @@
                                         @click.stop="unlinkCurriculumUnit(topic, unit)">
                                         Lösen
                                     </v-btn>
-                                    <v-btn
-                                        v-else
-                                        color="success"
-                                        density="compact"
-                                        prepend-icon="mdi-link-variant"
-                                        size="x-small"
-                                        variant="tonal"
-                                        class="course-table-curriculum-unit-action"
-                                        :disabled="Boolean(curriculumUnitActionKey)"
-                                        :loading="isCurriculumUnitActionPending(topic, unit)"
-                                        @click.stop="linkCurriculumUnit(topic, unit)">
-                                        Verknüpfen
-                                    </v-btn>
+                                    <v-tooltip v-else location="top" text="Verknüpfen" :open-delay="250" open-on-focus>
+                                        <template #activator="{ props }">
+                                            <v-btn
+                                                v-bind="props"
+                                                aria-label="Verknüpfen"
+                                                color="success"
+                                                icon="mdi-link-variant"
+                                                size="small"
+                                                variant="tonal"
+                                                class="ms-2"
+                                                :disabled="Boolean(curriculumUnitActionKey)"
+                                                :loading="isCurriculumUnitActionPending(topic, unit)"
+                                                @click.stop="linkCurriculumUnit(topic, unit)" />
+                                        </template>
+                                    </v-tooltip>
                                 </template>
                             </v-list-item>
                             <div v-if="!topic.units.length" class="course-table-curriculum-dialog-empty-topic">
@@ -818,7 +832,7 @@
                         <section class="course-table-curriculum-chapter" aria-label="Weitere verknüpfte Inhalte">
                             <v-list-subheader title="Weitere verknüpfte Inhalte" />
                             <v-list-item v-for="title in unmatchedCurriculumTitles" :key="title" :title="title"
-                                class="course-table-curriculum-dialog-unit">
+                                class="course-table-curriculum-dialog-unit course-table-curriculum-dialog-unit--planned course-table-curriculum-dialog-unit--linked">
                                 <template #append>
                                     <v-btn color="error" density="compact" prepend-icon="mdi-link-variant-off"
                                         size="x-small" variant="tonal" class="course-table-curriculum-unit-action"
@@ -845,9 +859,13 @@
             </v-card>
         </v-dialog>
 
-        <v-dialog :model-value="Boolean(curriculumFilePreview)" max-width="1000" @update:model-value="closeCurriculumFilePreview">
+        <v-dialog :model-value="Boolean(curriculumFilePreview)" :aria-label="curriculumFilePreview?.file.name"
+            max-width="1000" scrollable @update:model-value="closeCurriculumFilePreview">
             <v-card v-if="curriculumFilePreview">
                 <v-card-title class="text-subtitle-1 text-wrap">{{ curriculumFilePreview.file.name }}</v-card-title>
+                <div v-if="curriculumFileError" role="alert" class="text-error text-body-2 pa-3">
+                    {{ curriculumFileError }}
+                </div>
                 <v-card-text class="pa-0">
                     <CurriculumPdfPreview
                         v-if="curriculumFilePreview.isPdf"
@@ -857,9 +875,19 @@
                     <iframe v-else :src="curriculumFilePreview.url" :title="curriculumFilePreview.file.name"
                         sandbox="" referrerpolicy="no-referrer" class="course-table-file-preview" />
                 </v-card-text>
-                <v-card-actions>
-                    <v-spacer />
-                    <v-btn variant="text" @click="closeCurriculumFilePreview">Schließen</v-btn>
+                <v-card-actions class="flex-wrap justify-end">
+                    <v-btn
+                        v-if="curriculumFilePreview.file.download_url"
+                        color="primary"
+                        min-height="44"
+                        prepend-icon="mdi-download-outline"
+                        variant="tonal"
+                        :disabled="Boolean(curriculumFilePending)"
+                        :loading="curriculumFilePending === curriculumFilePreview.file.id"
+                        @click="openCurriculumFile(curriculumFilePreview.file)">
+                        Herunterladen
+                    </v-btn>
+                    <v-btn variant="text" min-height="44" @click="closeCurriculumFilePreview">Schließen</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -2616,27 +2644,30 @@
 import { comparePersonNames } from '@/helpers/personNames'
 import { defineAsyncComponent } from 'vue'
 import { assessmentDeductionComment, assessmentWrongQuestions } from '@/helpers/assessmentDeductions'
+import { loadCourseGradingReport } from '@/helpers/courseGradingReport'
 import { downloadEvaluation, update as updateCourseWork } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseWorkController'
 import CourseStudentNotes from './CourseStudentNotes.vue'
 import CourseGamesRow from './CourseGamesRow.vue'
 import CourseStudentIndicators from './CourseStudentIndicators.vue'
+import CourseStudentPerformance from './CourseStudentPerformance.vue'
 import axios from 'axios'
 import { mapWritableState } from 'pinia'
 import { courseOverviewPdf } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
 import { setCurriculumFileVisibility as curriculumFileVisibility } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseDateController'
-import { applicationDate, parseLocalDate, formatViennaDateTime, scheduledWorkIconColor, workDeadlineExpired, workDeadlineColor } from '@/helpers/date'
+import { applicationDate, parseLocalDate, formatViennaDateTime, scheduledWorkIconColor, viennaDateTime, workDeadlineExpired, workDeadlineColor } from '@/helpers/date'
 import { currentAssessmentRecord } from '@/helpers/workAssessmentTimes'
-import { isInTeachingSemester } from '@/helpers/teachingSemester'
+import { isInTeachingSemester, teachingCourseMatchesSchoolyear } from '@/helpers/teachingSemester'
 import { requiresWorkMaximumPlus, workMaximumPlusError } from '@/helpers/teachingWorkMaximum'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBehaviourEntryStore'
 import { useCourseDateStore } from '@/stores/admin/teaching/CourseDateStore'
 import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
-import { courseDateHours, cancelledCourseDateHours, isCourseDateHourCancelled } from '@/helpers/courseDateHours'
+import { activeCourseDateHours, courseDateHours, cancelledCourseDateHours, isCourseDateHourCancelled } from '@/helpers/courseDateHours'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStudentEntryStore'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCurriculumStore } from '@/stores/admin/teaching/CurriculumStore'
+import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import WorkEvaluationImport from './WorkEvaluationImport.vue'
 import WorkImportActions from './WorkImportActions.vue'
 import WorkExerciseExport from './WorkExerciseExport.vue'
@@ -2683,7 +2714,7 @@ const courseContentBlockedTags = new Set([
 ])
 
 export default {
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkFolderPreparationRetry, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline },
+    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkFolderPreparationRetry, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline },
 
     emits: ['update:activeSemester', 'manage-curriculum'],
 
@@ -2706,6 +2737,7 @@ export default {
 
     data() {
         return {
+            assignmentGradingReport: null,
             courseTableDrag: null,
             courseTableDragClickPending: false,
             deadlineNow: Date.now(),
@@ -2889,6 +2921,22 @@ export default {
     },
 
     watch: {
+        assignmentGradingInputs: {
+            immediate: true,
+            async handler(inputs, _previous, onCleanup) {
+                this.assignmentGradingReport = null
+                if (!inputs) return
+
+                const controller = new AbortController()
+                onCleanup(() => controller.abort())
+                try {
+                    const report = await loadCourseGradingReport(inputs.courseId, inputs.schoolyearId, controller.signal)
+                    if (!controller.signal.aborted) this.assignmentGradingReport = report
+                } catch {
+                    // The table stays usable when the optional report cannot be loaded.
+                }
+            },
+        },
         attendanceVisible(visible) {
             if (!visible) this.tableView = 'entries'
         },
@@ -2992,6 +3040,24 @@ export default {
         ...mapWritableState(useCourseDateStore, ['selected_courseDate']),
         ...mapWritableState(useCourseStore, ['selected_course', 'students_sort_mode', 'uses_entry_areas_for_grading_schema']),
         ...mapWritableState(useCourseWorkStore, ['courseWorks', 'completionSavingId']),
+        assignmentGradingInputs() {
+            const course = this.selected_course
+            const schoolyear = this.config?.selected_schoolyear
+            if (this.view !== 'entries' || this.tableView !== 'entries'
+                || !teachingCourseMatchesSchoolyear(course, schoolyear)
+                || String(this.courseTableDataCourseId) !== String(course.id)
+                || !this.uses_entry_areas_for_grading_schema || !course.teaching_entry_area?.id
+                || useTeachingStore().settings?.teaching_calculations_enabled === false) return null
+
+            // Saved entry and work updates invalidate the displayed report.
+            return {
+                courseId: course.id,
+                schoolyearId: schoolyear.id,
+                entries: this.entryStore?.courseEntries,
+                behaviourEntries: this.behaviourEntryStore?.courseEntries,
+                works: this.courseWorks,
+            }
+        },
         selectedSemester: {
             get() {
                 return this.activeSemester
@@ -3180,6 +3246,7 @@ export default {
                 const present = states.filter(state => state === true).length
                 const documented = date && date < today && !hasOpenAttendance && this.courseDateContentPreview(courseDate)
                 summaries.set(courseDate, {
+                    hasOpenAttendance,
                     label: hasOpenAttendance ? 'Anw. offen' : `${present}/${students.length}`,
                     accessibleLabel: hasOpenAttendance ? 'Anwesenheit offen' : `${present} von ${students.length} anwesend`,
                     completionLabel: documented ? 'Unterricht dokumentiert, Anwesenheit geprüft' : '',
@@ -3187,6 +3254,21 @@ export default {
             }
 
             return summaries
+        },
+        pastCourseDateWarning() {
+            if (this.view !== 'entries' || this.tableView !== 'entries') return ''
+
+            let missingContent = false
+            let openAttendance = false
+            for (const courseDate of this.sortedCourseDates) {
+                if (!this.isPastRegularCourseDate(courseDate)) continue
+                missingContent ||= !this.courseDateContentPreview(courseDate)
+                openAttendance ||= this.courseDateHeaderStatus.get(courseDate)?.hasOpenAttendance === true
+                if (missingContent && openAttendance) return 'Vergangene Unterrichtstermine: Stoff fehlt und Anwesenheit ist offen'
+            }
+            if (missingContent) return 'Vergangene Unterrichtstermine: Stoff fehlt'
+            if (openAttendance) return 'Vergangene Unterrichtstermine: Anwesenheit ist offen'
+            return ''
         },
         tableColumnCount() {
             return this.sortedCourseDates.length + 1
@@ -3773,8 +3855,24 @@ export default {
             } finally {
                 if (requestId === this.curriculumDialogRequestId) {
                     this.curriculumDialog.loading = false
+                    await this.scrollCurriculumDialogToLinkedUnit(requestId)
                 }
             }
+        },
+        async scrollCurriculumDialogToLinkedUnit(requestId) {
+            await this.$nextTick()
+            if (requestId !== this.curriculumDialogRequestId || !this.curriculumDialog.open) return
+
+            const content = this.$refs.curriculumDialogContent?.$el
+            if (!content) return
+
+            // Layout offsets stay correct while the opening transition scales the dialog.
+            let offset = 0
+            const linkedUnit = content.querySelector('.course-table-curriculum-dialog-unit--linked')
+            for (let element = linkedUnit; element && element !== content; element = element.offsetParent) {
+                offset += element.offsetTop
+            }
+            content.scrollTop = offset
         },
         closeCurriculumDialog() {
             if (this.curriculumUnitActionKey) return
@@ -3862,7 +3960,10 @@ export default {
             }
         },
         closeCurriculumFilePreview() {
-            if (this.curriculumFilePreview) URL.revokeObjectURL(this.curriculumFilePreview.url)
+            if (this.curriculumFilePreview) {
+                URL.revokeObjectURL(this.curriculumFilePreview.url)
+                this.curriculumFileError = ''
+            }
             this.curriculumFilePreview = null
         },
         curriculumDialogUnitActionKey(topic, unit) {
@@ -4059,6 +4160,20 @@ export default {
             const statuses = Array.isArray(courseDate?.status) ? courseDate.status : []
 
             return statuses.some((status) => ['free', 'entfaellt'].includes(status))
+        },
+        isPastRegularCourseDate(courseDate) {
+            if (!this.isAttendanceToggleable(courseDate) || String(courseDate.free_reason || '').trim()) return false
+
+            const date = this.normalizeDateKey(courseDate.date)
+            if (!date || date > this.todayDateKey) return false
+
+            const lastHour = activeCourseDateHours(courseDate).at(-1)
+            if (lastHour === undefined) return false
+            if (date < this.todayDateKey) return true
+
+            const schoolHour = useSchoolHourStore().school_hours.find((entry) => Number(entry.hour) === lastHour)
+            const endTime = (schoolHour?.until || '').slice(0, 5)
+            return /^\d{2}:\d{2}$/.test(endTime) && viennaDateTime(this.deadlineNow).slice(11) >= endTime
         },
         freeCourseDateReason(courseDate) {
             const reason = String(courseDate?.free_reason || '').trim()
@@ -7463,6 +7578,15 @@ export default {
     gap: 6px;
 }
 
+.course-table-work-label--warning {
+    background: var(--teaching-overview-accent);
+    color: #fff;
+    font-size: var(--teaching-course-button-font-size);
+    font-weight: var(--teaching-overview-accent-font-weight);
+    letter-spacing: normal;
+    line-height: normal;
+}
+
 .course-table-work-cell--free {
     background: var(--course-table-free-cell-background);
 }
@@ -7609,6 +7733,7 @@ export default {
 
 .course-table-curriculum-dialog-content {
     overflow-y: auto;
+    position: relative;
 }
 
 .course-table-curriculum-date {
@@ -7619,24 +7744,24 @@ export default {
 }
 
 .course-table-curriculum-dialog-list {
-    padding: 12px;
+    padding: 16px;
 }
 
 .course-table-curriculum-chapter {
-    background: rgba(var(--v-theme-on-surface), 0.025);
+    background: rgb(var(--v-theme-surface));
     border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-    border-radius: 10px;
-    padding: 4px 0;
+    border-radius: 12px;
     overflow: hidden;
 }
 
 .course-table-curriculum-chapter > .v-list-subheader {
-    background: rgba(var(--v-theme-on-surface), 0.04);
+    background: rgba(var(--v-theme-on-surface), 0.035);
+    border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
     font-weight: 650;
 }
 
 .course-table-curriculum-chapter + .course-table-curriculum-chapter {
-    margin-top: 38px;
+    margin-top: 16px;
 }
 
 .course-table-curriculum-unit-heading {
@@ -7647,30 +7772,39 @@ export default {
 
 .course-table-curriculum-unit-title {
     min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 650;
 }
 
 .course-table-curriculum-planning {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 6px;
-    margin: 6px 0;
+    gap: 4px 8px;
+    margin-top: 5px;
     font-size: 0.75rem;
+    line-height: 1.4;
     font-weight: 400;
+}
+
+.course-table-curriculum-planning-status {
+    align-items: center;
+    display: inline-flex;
+    gap: 4px;
+    font-weight: 650;
 }
 
 .course-table-curriculum-planned-date {
     padding: 2px 7px;
-    border-radius: 8px;
-    background: rgba(var(--v-theme-primary), 0.1);
-    color: rgb(var(--v-theme-primary));
+    border-radius: 5px;
+    background: rgba(var(--v-theme-on-surface), 0.055);
+    color: rgb(var(--v-theme-on-surface));
     overflow-wrap: anywhere;
 }
 
 .course-table-curriculum-planned-date--current {
-    background: rgba(var(--v-theme-success), 0.14);
-    color: rgb(var(--v-theme-success));
-    font-weight: 700;
+    background: rgba(var(--v-theme-success), 0.12);
+    font-weight: 650;
 }
 
 .course-table-curriculum-dialog-unit + .course-table-curriculum-dialog-unit {
@@ -7678,10 +7812,9 @@ export default {
 }
 
 .course-table-curriculum-unit-action {
-    width: 104px;
-    min-width: 104px;
-    height: 30px;
-    margin-left: 12px;
+    margin-inline-start: 16px;
+    text-transform: none;
+    letter-spacing: normal;
 }
 
 .course-table-file-preview {
@@ -7711,7 +7844,7 @@ export default {
 }
 
 :deep(.course-table-curriculum-dialog-list .v-list-subheader) {
-    min-height: 30px;
+    min-height: 36px;
     padding-inline: 16px;
 }
 
@@ -7727,9 +7860,42 @@ export default {
 }
 
 :deep(.course-table-curriculum-dialog-unit) {
-    min-height: 32px !important;
-    padding-bottom: 1px;
-    padding-top: 1px;
+    --curriculum-text-accent-weight: 52%;
+    --curriculum-primary-ink: color-mix(
+        in srgb, rgb(var(--v-theme-primary)) var(--curriculum-text-accent-weight), rgb(var(--v-theme-on-surface))
+    );
+    --curriculum-success-ink: color-mix(
+        in srgb, rgb(var(--v-theme-success)) var(--curriculum-text-accent-weight), rgb(var(--v-theme-on-surface))
+    );
+    --curriculum-error-ink: color-mix(
+        in srgb, rgb(var(--v-theme-error)) var(--curriculum-text-accent-weight), rgb(var(--v-theme-on-surface))
+    );
+    background: rgb(var(--v-theme-surface));
+    padding-block: 12px;
+}
+
+:deep(.course-table-curriculum-dialog-unit.v-theme--dark) {
+    --curriculum-text-accent-weight: 20%;
+}
+
+:deep(.course-table-curriculum-dialog-unit .text-error) {
+    color: var(--curriculum-error-ink) !important;
+}
+
+:deep(.course-table-curriculum-dialog-unit .text-success) {
+    color: var(--curriculum-success-ink) !important;
+}
+
+.course-table-curriculum-file > .text-primary {
+    color: var(--curriculum-primary-ink) !important;
+}
+
+:deep(.course-table-curriculum-dialog-unit .v-btn--variant-tonal) {
+    background: rgb(var(--v-theme-surface));
+}
+
+:deep(.course-table-curriculum-dialog-unit .v-list-item__append) {
+    align-self: start;
 }
 
 :deep(.course-table-curriculum-dialog-unit .v-list-item__prepend > .v-icon) {
@@ -7737,19 +7903,22 @@ export default {
 }
 
 :deep(.course-table-curriculum-dialog-unit .v-list-item-title) {
-    font-size: 0.84rem;
-    line-height: 1.2;
+    font-size: 0.9rem;
+    line-height: 1.35;
 }
 
-:deep(.course-table-curriculum-dialog-unit .v-btn) {
-    min-height: 30px;
+:deep(.course-table-curriculum-dialog-unit .course-table-curriculum-unit-action) {
+    min-height: 44px;
+}
+
+:deep(.course-table-curriculum-dialog-unit--planned) {
+    background: rgba(var(--v-theme-primary), 0.28);
+    box-shadow: inset 2px 0 0 rgb(var(--v-theme-primary));
 }
 
 :deep(.course-table-curriculum-dialog-unit--linked) {
-    background: rgba(34, 197, 94, 0.12);
-    box-shadow: inset 3px 0 0 #22c55e;
-    color: #166534;
-    font-weight: 750;
+    background: rgba(var(--v-theme-success), 0.34);
+    box-shadow: inset 2px 0 0 rgb(var(--v-theme-success));
 }
 
 .course-table-curriculum-dialog-actions .v-btn {
@@ -7771,6 +7940,20 @@ export default {
 
     .course-table-curriculum-dialog-actions .v-btn {
         width: 100%;
+    }
+
+    :deep(.course-table-curriculum-dialog-unit--linked) {
+        grid-template-areas: 'content' 'append';
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 8px;
+    }
+
+    :deep(.course-table-curriculum-dialog-unit--linked .v-list-item__append) {
+        justify-self: start;
+    }
+
+    .course-table-curriculum-unit-action {
+        margin-inline-start: 0;
     }
 }
 
@@ -8052,7 +8235,8 @@ export default {
     top: 5px;
     transition: opacity 0.15s ease, scale 0.15s ease;
     translate: -50% 0;
-    z-index: 2;
+    /* Date actions scroll underneath the sticky row label. */
+    z-index: 1;
 }
 
 .course-table-work-list--has-work {
@@ -9087,7 +9271,9 @@ export default {
 }
 
 .course-table-curriculum-files {
-    margin-top: 4px;
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+    margin-top: 8px;
+    padding-top: 5px;
 }
 
 .course-table-curriculum-file {
@@ -9095,7 +9281,7 @@ export default {
     display: grid;
     gap: 6px;
     grid-template-columns: 18px minmax(0, 1fr) auto;
-    margin-top: 3px;
+    min-height: 26px;
 }
 
 .course-table-curriculum-file-actions {
@@ -9124,17 +9310,17 @@ export default {
 
 .course-table-curriculum-file-visibility--active {
     border-color: rgba(var(--v-theme-success), 0.3);
-    background: rgba(var(--v-theme-success), 0.12);
-    color: rgb(var(--v-theme-success));
+    background: color-mix(in srgb, rgb(var(--v-theme-success)) 12%, rgb(var(--v-theme-surface)));
+    color: var(--curriculum-success-ink);
 }
 
 .course-table-curriculum-file-visibility:hover:not(:disabled) {
     border-color: currentColor;
-    background: rgba(var(--v-theme-primary), 0.08);
+    background: color-mix(in srgb, rgb(var(--v-theme-primary)) 8%, rgb(var(--v-theme-surface)));
 }
 
 .course-table-curriculum-file-visibility:focus-visible {
-    outline: 2px solid rgb(var(--v-theme-primary));
+    outline: 2px solid var(--curriculum-primary-ink);
     outline-offset: 2px;
 }
 
@@ -9150,12 +9336,17 @@ export default {
 }
 
 .course-table-curriculum-file-name {
-    color: rgb(var(--v-theme-primary));
+    color: rgba(var(--v-theme-on-surface), 0.8);
     font-size: 0.78rem;
     overflow-wrap: anywhere;
     white-space: normal;
     text-align: left;
+}
+
+button.course-table-curriculum-file-name {
+    color: var(--curriculum-primary-ink);
     text-decoration: underline;
+    text-underline-offset: 2px;
 }
 
 button.course-table-curriculum-file-name:disabled {

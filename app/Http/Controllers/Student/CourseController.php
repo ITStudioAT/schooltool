@@ -131,20 +131,12 @@ class CourseController extends Controller
             }
 
             $hours = $this->sortedHoursForCourseDate($courseDate);
-            if (! $hours) {
+            $timing = $this->courseDateTiming($date, $hours, $schoolHoursByHour);
+            if ($timing === null) {
                 continue;
             }
 
-            $firstHour = $hours[0];
-            $lastHour = $hours[count($hours) - 1];
-            $fromRaw = (string) ($schoolHoursByHour->get($firstHour)?->from ?? '');
-            $untilRaw = (string) ($schoolHoursByHour->get($lastHour)?->until ?? '');
-            $startTimestamp = $this->timestampFromDateAndTime($date, $fromRaw);
-            $endTimestamp = $this->timestampFromDateAndTime($date, $untilRaw);
-
-            if ($startTimestamp === null || $endTimestamp === null || $endTimestamp <= $startTimestamp) {
-                continue;
-            }
+            ['start' => $startTimestamp, 'end' => $endTimestamp, 'label' => $timeLabel] = $timing;
 
             if ($nowTimestamp >= $startTimestamp && $nowTimestamp < $endTimestamp) {
                 if ($activeEndTimestamp === null || $endTimestamp < $activeEndTimestamp) {
@@ -154,13 +146,10 @@ class CourseController extends Controller
 
             if ($startTimestamp > $nowTimestamp && ($nearestStartTimestamp === null || $startTimestamp < $nearestStartTimestamp)) {
                 $nearestStartTimestamp = $startTimestamp;
-                $from = $this->formatTimeValue($fromRaw);
-                $until = $this->formatTimeValue($untilRaw);
-
                 $nextCourseDate = [
                     'date' => $date,
                     'hours' => $hours,
-                    'time_label' => $from && $until ? "{$from} - {$until}" : null,
+                    'time_label' => $timeLabel,
                 ];
             }
         }
@@ -170,6 +159,32 @@ class CourseController extends Controller
             'active_course_end_at' => $activeEndTimestamp !== null
                 ? now()->setTimestamp($activeEndTimestamp)->toIso8601String()
                 : null,
+        ];
+    }
+
+    /**
+     * @param  int[]  $hours
+     * @return array{start: int, end: int, label: string}|null
+     */
+    private function courseDateTiming(string $date, array $hours, Collection $schoolHoursByHour): ?array
+    {
+        if ($hours === []) {
+            return null;
+        }
+
+        $from = (string) ($schoolHoursByHour->get($hours[0])?->from ?? '');
+        $until = (string) ($schoolHoursByHour->get($hours[count($hours) - 1])?->until ?? '');
+        $start = $this->timestampFromDateAndTime($date, $from);
+        $end = $this->timestampFromDateAndTime($date, $until);
+
+        if ($start === null || $end === null || $end <= $start) {
+            return null;
+        }
+
+        return [
+            'start' => $start,
+            'end' => $end,
+            'label' => $this->formatTimeValue($from).' - '.$this->formatTimeValue($until),
         ];
     }
 
@@ -273,9 +288,12 @@ class CourseController extends Controller
             ->orderBy('date', 'asc')
             ->get();
         $courseDates = $courseDateModels
-            ->map(function ($courseDate) use ($course, $holidaySync, $courseDateService, $auth_user) {
+            ->map(function ($courseDate) use ($course, $holidaySync, $courseDateService, $schoolHoursByHour, $auth_user) {
                 $date = $courseDate->date?->format('Y-m-d');
                 $status = $courseDateService->stripAttendanceMetaFromStatus($courseDate->status);
+                $timing = $date && ! in_array('free', $status, true)
+                    ? $this->courseDateTiming($date, $this->sortedHoursForCourseDate($courseDate), $schoolHoursByHour)
+                    : null;
                 $freeReason = in_array('free', $status, true)
                     ? $holidaySync->resolveFreeReason(
                         (int) $course->school_id,
@@ -306,6 +324,8 @@ class CourseController extends Controller
                     'id' => $courseDate->id,
                     'date' => $date,
                     'hours' => $courseDate->hours,
+                    'starts_at' => $timing === null ? null : now()->setTimestamp($timing['start'])->toIso8601String(),
+                    'ends_at' => $timing === null ? null : now()->setTimestamp($timing['end'])->toIso8601String(),
                     'content' => $courseDate->content,
                     'status' => $status,
                     'attendance_status' => $this->studentAttendanceStatus($courseDate, $auth_user, $courseDateService),

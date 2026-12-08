@@ -712,17 +712,24 @@ test('portal reopening lists participants alphabetically by last name and displa
         ->assertJsonPath('data.students.1.name', 'Winter, Anna Maria');
 });
 
-test('the course teacher can download retained task material after the release ends', function (): void {
-    $pdf = '%PDF-1.4 Aufgabe';
+test('the course teacher can download retained task material while paused or after the release ends', function (bool $releaseEnded): void {
+    $pdf = '%PDF-1.4 '.str_repeat('Aufgabe ', 1200);
     $status = $this->actingAs($this->teacher, 'web')->postJson($this->publishUrl, ($this->payload)([
+        'release_now' => $releaseEnded,
         'files' => [UploadedFile::fake()->createWithContent('Aufgabe.pdf', $pdf)],
     ]))->assertOk()->json('data.status');
     $file = $status['student_task_files'][0];
-    $status['student_distribution']['ended_at'] = now()->toIso8601String();
-    $this->work->update(['status' => $status]);
+    if ($releaseEnded) {
+        $status['student_distribution']['ended_at'] = now()->toIso8601String();
+        $this->work->update(['status' => $status]);
+    }
     $beforeDownload = $this->work->fresh()->getRawOriginal('status');
     $download = route('teaching.work-student-distribution.files.download', ['course_work' => $this->work, 'fileId' => $file['id']]);
-    $response = $this->get($download)->assertOk()->assertDownload('Aufgabe.pdf')->assertHeader('Content-Type', 'application/pdf');
+    $response = $this->get($download)->assertOk()->assertDownload('Aufgabe.pdf')
+        ->assertHeader('Content-Type', 'application/pdf')
+        ->assertHeader('Content-Length', (string) strlen($pdf))
+        ->assertHeader('Cache-Control', 'no-store, private')
+        ->assertHeader('X-Content-Type-Options', 'nosniff');
     expect($response->streamedContent())->toBe($pdf);
     expect($this->work->fresh()->getRawOriginal('status'))->toBe($beforeDownload);
 
@@ -736,7 +743,7 @@ test('the course teacher can download retained task material after the release e
     $this->work->update(['status' => $status]);
     Auth::guard('sanctum')->forgetUser();
     $this->actingAs($this->teacher, 'web')->getJson($download)->assertNotFound();
-});
+})->with(['paused' => [false], 'ended' => [true]]);
 
 test('the task list shows only the personal released result and removes it again after withdrawal', function (string $mode, string $grade): void {
     $this->year->update(['concerns' => '2026/27']);

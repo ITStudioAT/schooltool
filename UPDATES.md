@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.55.4
+
+### Curriculum
+
+- UI-Design verbessert
+
 ## 3.55.3
 
 ### Materialien V2

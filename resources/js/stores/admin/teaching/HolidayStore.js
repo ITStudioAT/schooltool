@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { exportFile, importFile } from '@/actions/App/Http/Controllers/Admin/Teaching/HolidayController'
+import { update as updateMyHoliday } from '@/actions/App/Http/Controllers/Admin/Teaching/MyHolidayController'
 
 export const useHolidayStore = defineStore('AdminHolidayStore', {
     state: () => {
@@ -199,6 +200,28 @@ export const useHolidayStore = defineStore('AdminHolidayStore', {
                 notification.notify({
                     status: error.response?.status,
                     message: error.response?.data?.message || 'Fehler passiert.',
+                    type: 'error',
+                    timeout: 3000,
+                })
+                return false
+            } finally {
+                adminStore.is_loading--
+            }
+        },
+
+        async updateMineReason(id, reason) {
+            const notification = useNotificationStore()
+            const adminStore = useAdminStore()
+            adminStore.is_loading++
+            try {
+                const { data } = await axios.patch(updateMyHoliday.url(id), { reason })
+                this.my_holidays = this.my_holidays.map(holiday => holiday.id === id ? data.data : holiday)
+                notification.notify({ message: 'Der Grund wurde gespeichert.', type: 'success', timeout: 2200 })
+                return true
+            } catch (error) {
+                notification.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Der Grund konnte nicht gespeichert werden.',
                     type: 'error',
                     timeout: 3000,
                 })

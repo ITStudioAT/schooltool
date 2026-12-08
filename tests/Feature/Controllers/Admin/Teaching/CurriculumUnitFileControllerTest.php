@@ -124,9 +124,10 @@ test('unit file preview and download stream from the recorded disk with private 
     Config::set('filesystems.default', 's3');
 
     $endpoint = "/api/admin/teaching/curricula/{$this->curriculum->id}/topics/topic-1/units/unit-1/files";
+    $fileName = 'Übungsplan.pdf';
 
     $upload = $this->actingAs($this->teacher, 'sanctum')->post($endpoint, [
-        'files' => [UploadedFile::fake()->create('Plan.pdf', 3, 'application/pdf')],
+        'files' => [UploadedFile::fake()->create($fileName, 3, 'application/pdf')],
     ])->assertCreated();
 
     $fileId = $upload->json('data.0.id');
@@ -135,10 +136,14 @@ test('unit file preview and download stream from the recorded disk with private 
         $response = $this->actingAs($this->teacher, 'sanctum')->get("{$endpoint}/{$fileId}/{$action}");
 
         $response->assertOk();
+        if ($action === 'download') {
+            $response->assertDownload()->assertHeaderContains('content-disposition', "filename*=utf-8''".rawurlencode($fileName));
+        }
         expect($response->headers->get('cache-control'))->toContain('private')
             ->and($response->headers->get('x-content-type-options'))->toBe('nosniff')
             ->and($response->headers->get('content-type'))->toContain('application/pdf');
     }
+    $this->assertDatabaseCount('teaching_course_date_materials', 0);
 });
 
 test('word unit files render as a protected html browser preview', function () {
@@ -200,6 +205,18 @@ test('unit files are scoped to the curriculum owner and an existing unit', funct
             'files' => [UploadedFile::fake()->create('Plan.pdf', 2, 'application/pdf')],
         ])
         ->assertNotFound();
+
+    $upload = $this->post($validEndpoint, [
+        'files' => [UploadedFile::fake()->create('Plan.pdf', 2, 'application/pdf')],
+    ])->assertCreated();
+    $fileId = $upload->json('data.0.id');
+    $downloadUrl = $upload->json('data.0.download_url');
+    $this->getJson("{$missingUnitEndpoint}/{$fileId}/download")->assertNotFound();
+
+    $this->actingAs($otherTeacher, 'sanctum')->getJson($downloadUrl)->assertForbidden();
+
+    $this->app['auth']->forgetGuards();
+    $this->getJson($downloadUrl)->assertUnauthorized();
 });
 
 test('teacher renames a unit file without moving the stored object', function () {

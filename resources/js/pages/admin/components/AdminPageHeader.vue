@@ -19,8 +19,10 @@
             </div>
             <div v-if="schoolName || userName || userEmail" class="admin-page-header__identity">
                 <span v-if="schoolName" class="admin-page-header__school">{{ schoolName }}</span>
-                <span v-if="userName" class="admin-page-header__user">{{ userName }}</span>
-                <span v-if="userEmail" class="admin-page-header__user">{{ userEmail }}</span>
+                <div v-if="userName || userEmail" class="admin-page-header__person">
+                    <span v-if="userName" class="admin-page-header__user">{{ userName }}</span>
+                    <span v-if="userEmail" class="admin-page-header__user">{{ userEmail }}</span>
+                </div>
             </div>
         </header>
         <div v-if="$slots.actions" class="admin-page-header-actions">
@@ -76,9 +78,12 @@ export default {
 
 <style scoped>
 .admin-page-header--branded {
+    --admin-page-header-min-height: 56px;
+    --admin-page-header-block-padding: 8px;
+
     display: flex;
     align-items: center;
-    gap: 20px 36px;
+    gap: 8px 28px;
 }
 
 .admin-page-header__brand {
@@ -101,12 +106,13 @@ export default {
 }
 
 .admin-page-header__copy { min-width: 0; }
-.admin-page-header__brand-name { font-size: 0.95rem; font-weight: 800; }
+.admin-page-header__brand-name { font-size: 0.95rem; font-weight: 800; line-height: 1.2; }
 .admin-page-header__location {
-    margin: 3px 0 0;
+    margin: 2px 0 0;
     color: #65716c;
     font-size: 0.65rem;
     font-weight: 600;
+    line-height: 1.25;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     overflow-wrap: anywhere;
@@ -114,12 +120,15 @@ export default {
 
 .admin-page-header__status {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding-left: 24px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px 12px;
+    padding-left: 18px;
     border-left: 1px solid #e7e9ef;
     font-size: 0.75rem;
+    line-height: 1.3;
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .admin-page-header__schoolyear { font-weight: 700; }
@@ -134,7 +143,7 @@ export default {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 4px;
+    gap: 3px;
     margin-left: auto;
     max-width: 420px;
     min-width: 0;
@@ -142,18 +151,27 @@ export default {
     overflow-wrap: anywhere;
 }
 .admin-page-header__school {
-    padding: 5px 10px;
+    padding: 3px 8px;
     border: 1px solid #e7e9ef;
     border-radius: 7px;
     background: #fafbfc;
     font-size: 0.7rem;
     font-weight: 600;
+    line-height: 1.25;
+    max-width: 100%;
 }
-.admin-page-header__user { color: #65716c; font-size: 0.7rem; }
+.admin-page-header__person {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 3px 12px;
+    max-width: 100%;
+}
+.admin-page-header__user { color: #65716c; font-size: 0.7rem; line-height: 1.25; min-width: 0; }
 .admin-page-header-actions { margin-top: 12px; }
 
 @media (max-width: 1099px) {
-    .admin-page-header--branded { flex-wrap: wrap; gap: 14px 24px; }
+    .admin-page-header--branded { flex-wrap: wrap; gap: 8px 18px; }
     .admin-page-header__brand { flex: 1 1 180px; }
     .admin-page-header__identity { flex: 1 0 100%; max-width: none; }
 }
@@ -161,5 +179,6 @@ export default {
 @media (max-width: 599px) {
     .admin-page-header__status { flex: 1 0 100%; padding-left: 0; border-left: 0; }
     .admin-page-header__identity { align-items: flex-start; text-align: left; }
+    .admin-page-header__person { justify-content: flex-start; }
 }
 </style>

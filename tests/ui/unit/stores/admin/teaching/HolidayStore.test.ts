@@ -19,6 +19,7 @@ describe('HolidayStore', () => {
     const axiosMock = {
         get: vi.fn(),
         post: vi.fn(),
+        patch: vi.fn(),
         delete: vi.fn(),
     }
 
@@ -29,6 +30,7 @@ describe('HolidayStore', () => {
         notifyMock.mockReset()
         axiosMock.get.mockReset()
         axiosMock.post.mockReset()
+        axiosMock.patch.mockReset()
         axiosMock.delete.mockReset()
 
         vi.mocked(useAdminStore).mockReturnValue(adminStoreMock as never)
@@ -92,6 +94,21 @@ describe('HolidayStore', () => {
 
         expect(result).toBe(true)
         expect(store.my_holidays).toEqual([{ id: 10, scope: 'teacher' }, { id: 11, scope: 'school' }])
+        expect(adminStoreMock.is_loading).toBe(0)
+    })
+
+    it('sends and replaces only the selected own holiday reason', async () => {
+        const store = useHolidayStore()
+        const original = { id: 10, date: '2026-10-12', scope: 'teacher', reason: 'Vorher' }
+        const adjacent = { ...original, id: 11, date: '2026-10-13' }
+        const updated = { ...original, reason: 'Neuer Grund' }
+        store.my_holidays = [original, adjacent] as never
+        axiosMock.patch.mockResolvedValue({ data: { data: updated } })
+
+        expect(await store.updateMineReason(10, updated.reason)).toBe(true)
+
+        expect(axiosMock.patch).toHaveBeenCalledWith('/api/admin/teaching/my_holidays/10', { reason: updated.reason })
+        expect(store.my_holidays).toEqual([updated, adjacent])
         expect(adminStoreMock.is_loading).toBe(0)
     })
 
