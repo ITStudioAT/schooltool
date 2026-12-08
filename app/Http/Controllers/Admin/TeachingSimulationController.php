@@ -87,7 +87,7 @@ class TeachingSimulationController extends Controller
     private function actor(): User
     {
         abort_unless(app()->isLocal(), 403);
-        $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
+        $actor = $this->userHasRole(['super_admin']);
         abort_unless($actor && $actor->is_active, 403);
 
         return $actor;

@@ -13,12 +13,14 @@ use RuntimeException;
 
 class TeachingSynchronisationGraph
 {
-    /** Installation-bound access links, journals and mail state. */
+    /** Installation-bound access links, documents, journals and mail state. */
     private const array LOCAL_TABLES = [
         'teaching_work_dropbox_folders',
         'teaching_work_module_links',
         'teaching_explanation_shares',
         'teaching_work_action_events',
+        'teaching_student_documents',
+        'teaching_student_file_moves',
         TeachingWorkResultMail::DRAFTS,
         TeachingWorkResultMail::DELIVERIES,
     ];

@@ -1994,7 +1994,7 @@ describe('CourseTable manual work completion', () => {
             expect(put).toHaveBeenCalledTimes(1)
             rejectSave({ response: { data: { message: 'Markierung konnte nicht gespeichert werden.' } } })
             await flushPromises()
-            expect(wrapper.get('[role="alert"]').text()).toBe('Markierung konnte nicht gespeichert werden.')
+            expect(wrapper.findAll('[role="alert"]').map(alert => alert.text())).toContain('Markierung konnte nicht gespeichert werden.')
             expect((works.courseWorks as any[]).find(work => work.id === 65).status).toEqual(first.status)
             expect(wrapper.get('[data-testid="work-completion-toggle-65"]').attributes('aria-pressed')).toBe('false')
             expect(wrapper.get('[data-testid="work-completion-toggle-65"]').attributes('disabled')).toBeUndefined()

@@ -41,10 +41,8 @@
                     <span v-if="config?.selected_school?.long_name || config?.selected_school?.name" class="admin-dashboard-page__meta-chip">
                         {{ config?.selected_school?.long_name || config?.selected_school?.name }}
                     </span>
-                    <span v-if="config?.user?.last_name || config?.user?.first_name" class="admin-dashboard-page__meta-user">
-                        {{ config?.user?.last_name }} {{ config?.user?.first_name }}
-                    </span>
-                    <span v-if="config?.user?.email" class="admin-dashboard-page__meta-user">{{ config.user.email }}</span>
+                    <span v-if="dashboardAccountLabel" class="admin-dashboard-page__meta-user"
+                        :title="dashboardAccountLabel">{{ dashboardAccountLabel }}</span>
                 </div>
 
                 <v-btn
@@ -573,6 +571,11 @@ export default {
     },
 
     computed: {
+        dashboardAccountLabel() {
+            const user = this.config?.user
+            const name = [user?.last_name, user?.first_name].map(value => String(value || '').trim()).filter(Boolean).join(' ')
+            return [name, String(user?.email || '').trim()].filter(Boolean).join(' · ')
+        },
         ...mapWritableState(useAdminStore, ['config', 'health']),
         ...mapWritableState(useSchoolStore, ['school_licences', 'school_admins']),
         dashboardStatus() {
@@ -1357,6 +1360,10 @@ export default {
     color: #65716c;
     font-size: 0.75rem;
     line-height: 1.3;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .admin-dashboard-page__meta-chip,

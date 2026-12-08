@@ -1,6 +1,6 @@
 <template>
     <v-container fluid class="teaching-page ma-0 w-100 pa-2">
-        <AdminPageHeader class="mb-3" location="Unterricht Tools" />
+        <AdminPageHeader class="mb-3" location="Unterricht Tools" single-line-account />
 
         <v-sheet class="teaching-nav mb-2" aria-label="Unterricht Tools">
             <v-btn-toggle :model-value="section" mandatory divided color="primary" class="teaching-nav__buttons">
@@ -65,7 +65,8 @@
             <TeachingExplanations v-else-if="section === 'explanations'" :key="accountKey" :category="category" :explanation="explanation" />
             <template v-else-if="section === 'simulator'">
                 <TeachingSimulation v-if="simulatorAvailable" />
-                <v-alert v-else type="info" variant="tonal">Der Aufgaben-Simulator ist nur in der lokalen Testumgebung verfügbar.</v-alert>
+                <v-alert v-else-if="isSuperAdmin" type="info" variant="tonal">Der Aufgaben-Simulator ist nur in der lokalen Testumgebung verfügbar.</v-alert>
+                <v-alert v-else type="warning" variant="tonal">Für den Aufgaben-Simulator ist die Superadmin-Rolle erforderlich.</v-alert>
             </template>
             <MultipleChoiceWorkspace v-else :key="accountKey" />
         </template>
@@ -87,7 +88,8 @@ import { teachingToolsSchoolsKey } from './teachingToolsSchools'
 
 const admin = useAdminStore()
 const route = useRoute()
-const simulatorAvailable = computed(() => admin.config?.teaching_email_delivery?.mode === 'mailpit')
+const isSuperAdmin = computed(() => admin.config?.roles?.includes('super_admin'))
+const simulatorAvailable = computed(() => isSuperAdmin.value && admin.config?.teaching_email_delivery?.mode === 'mailpit')
 
 const props = defineProps({
     section: { type: String, default: 'multiple-choice' },

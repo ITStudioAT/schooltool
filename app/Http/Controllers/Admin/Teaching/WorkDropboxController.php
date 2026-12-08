@@ -743,6 +743,7 @@ class WorkDropboxController extends Controller
             'results_only' => ['sometimes', 'boolean'], 'simulation' => ['sometimes', 'boolean'], 'date' => ['nullable', 'date_format:Y-m-d']]);
         $resultsOnly = (bool) ($data['results_only'] ?? false);
         $simulation = (bool) ($data['simulation'] ?? false);
+        abort_if($simulation && (! app()->isLocal() || ! $actor->hasRole('super_admin')), 403);
         abort_if($simulation && ! $resultsOnly, 422);
         abort_if($networkTest && (! $resultsOnly || $simulation), 422, 'Für Netzwerktests ist nur der Ergebnisimport verfügbar.');
 

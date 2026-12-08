@@ -25,6 +25,14 @@
         </div>
     </v-col>
 
+    <v-col v-if="courseDetailsPending && action !== 'teaching_course_new_or_edit'" cols="12">
+        <div v-if="courseDetailsErrorId === selected_course.id" role="alert" class="pa-4">
+            Kursdaten konnten nicht geladen werden.
+            <v-btn variant="text" color="primary" min-height="44" @click="loadSelectedCourseDetails">Erneut versuchen</v-btn>
+        </div>
+        <div v-else role="status" class="pa-4">Kursdaten werden geladen …</div>
+    </v-col>
+
     <v-col
         cols="12"
         :md="selected_course && show_students ? 12 : 8"
@@ -38,13 +46,13 @@
             </v-col>
         </v-row>
 
-        <v-row v-if="selected_course && action != 'teaching_course_new_or_edit' && show_students && action_2 != 'course_student_view'">
+        <v-row v-if="selected_course && !courseDetailsPending && action != 'teaching_course_new_or_edit' && show_students && action_2 != 'course_student_view'">
             <v-col>
                 <CourseStudents />
             </v-col>
         </v-row>
 
-        <v-row v-if="action_2 == 'course_student_view' && action != 'teaching_course_new_or_edit'">
+        <v-row v-if="!courseDetailsPending && action_2 == 'course_student_view' && action != 'teaching_course_new_or_edit'">
             <v-col>
                 <CourseStudent />
             </v-col>
@@ -58,7 +66,7 @@
         :lg="['attendance', 'dates', 'table'].includes(secondaryOverviewPanelSelection) ? 12 : 7"
         :xl="['attendance', 'dates', 'table'].includes(secondaryOverviewPanelSelection) ? 12 : 6"
         class="teaching-overview-card-col"
-        v-if="selected_course && secondaryOverviewPanelSelection && action != 'teaching_course_new_or_edit'"
+        v-if="selected_course && !courseDetailsPending && secondaryOverviewPanelSelection && action != 'teaching_course_new_or_edit'"
         :style="contentLockStyle">
         <v-row v-if="secondaryOverviewPanelSelection === 'infos'">
             <v-col>
@@ -249,6 +257,7 @@ export default {
             curriculumStore: null,
             schoolHourStore: null,
             teachingStore: null,
+            courseDetailsErrorId: null,
             activeSemester: 1,
             _urlPanelRestored: false,
             curriculumSelectionId: null,
@@ -265,6 +274,9 @@ export default {
     },
 
     computed: {
+        courseDetailsPending() {
+            return Boolean(this.selected_course && !this.selected_course.details_loaded)
+        },
         calculationsEnabled() {
             return this.teachingStore?.settings?.teaching_calculations_enabled !== false
         },
@@ -531,7 +543,7 @@ export default {
         },
         selected_course: {
             immediate: true,
-            async handler(newCourse, oldCourse) {
+            async handler(newCourse) {
             if (!newCourse) {
                 this._lastCourseId = null
                 this.curriculumSelectionId = null
@@ -539,8 +551,7 @@ export default {
                 return
             }
             if (!newCourse.details_loaded) {
-                const courseStore = this.courseStore || useCourseStore()
-                await courseStore.loadCourseDetails(newCourse.id)
+                await this.loadSelectedCourseDetails()
                 return
             }
             this.curriculumSelectionId = this.selectedCourseCurriculumId
@@ -674,6 +685,20 @@ export default {
     },
 
     methods: {
+        async loadSelectedCourseDetails() {
+            const courseId = this.selected_course?.id
+            if (!courseId || !this.courseDetailsPending) return
+
+            this.courseDetailsErrorId = null
+            try {
+                const courseStore = this.courseStore || useCourseStore()
+                await courseStore.loadCourseDetails(courseId)
+            } finally {
+                if (this.selected_course?.id === courseId && this.courseDetailsPending) {
+                    this.courseDetailsErrorId = courseId
+                }
+            }
+        },
         async refreshOverviewData() {
             await Promise.all([this.courseStore.index(), this.schoolHourStore.index()])
         },

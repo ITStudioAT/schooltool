@@ -19,7 +19,7 @@
 
         <ul v-if="page === 'overview'" class="teaching-tool-card-grid">
             <li>
-                <TeachingToolCard title="Netzwerke" heading-tag="h2" :to="networkTestsPath" />
+                <TeachingToolCard title="Netzwerke" heading-tag="h2" :to="networkTasksPath" />
             </li>
         </ul>
         <NetworkTests v-else-if="page === 'networks'" :key="schoolId" />

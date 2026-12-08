@@ -244,8 +244,8 @@ export const useCourseStore = defineStore('AdminCourseStore', {
             const requestPromise = (async () => {
                 adminStore.is_loading++
                 try {
-                    const selectedId = this.selected_course?.id
                     const response = await axios.get(coursesIndex.url(), {})
+                    const selectedId = this.selected_course?.id
                     this.courses = Array.isArray(response.data.data) ? response.data.data : []
                     this.courses.forEach((course) => this.ensureCourseStudentCollections(course))
                     this.classes = response.data.classes
@@ -260,8 +260,8 @@ export const useCourseStore = defineStore('AdminCourseStore', {
                     return true
                 } catch (error) {
                     notification.notify({
-                        status: error.response.status,
-                        message: error.response.data.message || 'Fehler passiert.',
+                        status: error.response?.status || 500,
+                        message: error.response?.data?.message || 'Kurse konnten nicht geladen werden.',
                         type: 'error',
                         timeout: 3000,
                     })
@@ -288,6 +288,10 @@ export const useCourseStore = defineStore('AdminCourseStore', {
 
             const existingCourse = this.courses.find((course) => Number(course?.id) === normalizedCourseId) || null
             if (!force && existingCourse?.details_loaded) {
+                if (Number(this.selected_course?.id) === normalizedCourseId && this.selected_course !== existingCourse) {
+                    this.selected_course = existingCourse
+                    this.selected_course_id = existingCourse.id
+                }
                 return existingCourse
             }
 

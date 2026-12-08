@@ -549,6 +549,7 @@ describe('Teaching page navigation', () => {
                 return courseStore
             },
             resetTeachingOverviewSelection: (Teaching as any).methods.resetTeachingOverviewSelection,
+            restoreCourseFromRoute: (Teaching as any).methods.restoreCourseFromRoute,
         }
 
         ;(Teaching as any).watch.courses.handler.call(ctx, [{ id: 9, title: 'Mathematik' }])
@@ -587,6 +588,7 @@ describe('Teaching page navigation', () => {
             $route: { query: {} },
             ensureCourseStore: (Teaching as any).methods.ensureCourseStore,
             resetTeachingOverviewSelection: (Teaching as any).methods.resetTeachingOverviewSelection,
+            restoreCourseFromRoute: (Teaching as any).methods.restoreCourseFromRoute,
         }
 
         vi.mocked(useCourseStore).mockReturnValue(courseStore as never)
@@ -759,7 +761,7 @@ describe('Teaching page navigation', () => {
         const validPanels = source.match(/const validPanels = \[([\s\S]*?)\]/)?.[1] || ''
         expect(validPanels).toContain("'table'")
         expect(validPanels).toContain("'attendance'")
-        expect(source).toContain('v-if="selected_course && secondaryOverviewPanelSelection && action != \'teaching_course_new_or_edit\'"')
+        expect(source).toContain('v-if="selected_course && !courseDetailsPending && secondaryOverviewPanelSelection && action != \'teaching_course_new_or_edit\'"')
         expect(source).toContain('v-if="secondaryOverviewPanelSelection === \'table\'" class="mt-n6"')
         expect(source).not.toContain('v-if="secondaryOverviewPanelSelection === \'curriculum\'" class="mt-n6"')
         expect(source).not.toContain('data-testid="teaching-curriculum-card"')

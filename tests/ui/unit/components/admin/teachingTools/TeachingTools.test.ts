@@ -17,10 +17,15 @@ vi.mock('@/pages/admin/teachingTools/NumberSystemsGame.vue', () => ({
 
 const wrappers = []
 const examsEndpoint = '/api/admin/teaching-tools/tests/networks/exams'
+const simulatorEndpoint = '/api/admin/teaching-simulator'
 const networkExamSettings = { courses: [], room_plans: [], pool_sizes: { device: 5, additional: 0 }, timezone: 'Europe/Vienna', tests: [] }
 beforeEach(() => {
     vi.stubGlobal('axios', {
-        get: vi.fn(async (url: string) => ({ data: url === examsEndpoint ? networkExamSettings : {} })),
+        get: vi.fn(async (url: string) => {
+            if (url === examsEndpoint) return { data: networkExamSettings }
+            if (url === simulatorEndpoint) return { data: { works: [], runs: [] } }
+            return { data: {} }
+        }),
         post: vi.fn(), delete: vi.fn(),
     })
 })
@@ -58,14 +63,14 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
-async function renderTools(path, deliveryMode = 'mailpit', userId?: number) {
+async function renderTools(path, deliveryMode = 'mailpit', userId?: number, roles = ['teacher']) {
     const router = createRouter({ history: createMemoryHistory(), routes: routes.filter(route => route.path.startsWith('/admin/teaching-tools')) })
     await router.push(path)
     await router.isReady()
     const wrapper = mount(RouterView, {
         attachTo: document.body,
         global: { plugins: [router, createTestingPinia({ createSpy: vi.fn, initialState: {
-            AdminAdminStore: { config: { teaching_email_delivery: { mode: deliveryMode }, user: { id: userId, school_id: 21 } } },
+            AdminAdminStore: { config: { roles, teaching_email_delivery: { mode: deliveryMode }, user: { id: userId, school_id: 21 } } },
         } })], stubs: { AdminPageHeader: true, 'v-btn': navigationButton, 'v-card': navigationCard,
             'v-overlay': { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
             'v-sheet': { template: '<div><slot /></div>' }, 'v-container': { template: '<div><slot /></div>' },
@@ -756,10 +761,28 @@ describe('Teaching tools navigation', () => {
     })
 
     it('keeps the local-only simulator out of Office navigation and explains direct links without contacting Mailpit', async () => {
-        const { wrapper } = await renderTools('/admin/teaching-tools/simulator', 'office_outlook')
+        const { wrapper } = await renderTools('/admin/teaching-tools/simulator', 'office_outlook', 1, ['super_admin'])
         expect(wrapper.find('a[href="/admin/teaching-tools/simulator"]').exists()).toBe(false)
         expect(wrapper.text()).toContain('nur in der lokalen Testumgebung verfügbar')
-        expect(axios.get).not.toHaveBeenCalled()
+        expect(axios.get).not.toHaveBeenCalledWith(simulatorEndpoint)
+    })
+
+    it('shows and opens the simulator only for superadmins in the local test environment', async () => {
+        const path = '/admin/teaching-tools/simulator'
+        const localTeacher = await renderTools('/admin/teaching-tools/tests', 'mailpit', 1, ['teacher'])
+        expect(localTeacher.wrapper.find(`a[href="${path}"]`).exists()).toBe(false)
+        expect(localTeacher.wrapper.find('a[href="/admin/teaching-tools/games"]').exists()).toBe(true)
+        await localTeacher.router.push(path)
+        await flushPromises()
+        expect(localTeacher.wrapper.text()).toContain('Superadmin-Rolle erforderlich')
+        expect(axios.get).not.toHaveBeenCalledWith(simulatorEndpoint)
+
+        const localAdmin = await renderTools('/admin/teaching-tools/tests', 'mailpit', 2, ['super_admin'])
+        await localAdmin.wrapper.get(`a[href="${path}"]`).trigger('click')
+        await flushPromises()
+        expect(localAdmin.router.currentRoute.value.path).toBe(path)
+        expect(localAdmin.wrapper.get('h1').text()).toBe('Aufgaben-Simulator')
+        expect(axios.get).toHaveBeenCalledWith(simulatorEndpoint)
     })
     it('keeps Multiple Choice as the default and opens the existing workspace', async () => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools')
@@ -933,7 +956,12 @@ describe('Teaching tools navigation', () => {
         const buildPath = `${networksPath}/build-network`
         const { wrapper, router } = await renderTools(testsPath)
 
-        await wrapper.get(`li a[href="${networksPath}"]`).trigger('click')
+        await wrapper.get(`li a[href="${tasksPath}"]`).trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe(tasksPath)
+        expect(wrapper.get('h1').text()).toBe('Aufgabenbereiche')
+        expect(axios.get).not.toHaveBeenCalled()
+        await wrapper.get(`nav a[href="${networksPath}"]`).trigger('click')
         await flushPromises()
 
         expect(router.currentRoute.value.path).toBe(networksPath)

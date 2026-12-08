@@ -253,7 +253,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::get('/admin/config', [AdminController::class, 'config']);
 
     Route::prefix('/admin/teaching-simulator')->middleware([
-        'auth:sanctum', 'api-allowed:scope:teaching_access',
+        'auth:sanctum', 'api-allowed:super_admin',
         'tool-licensed:Lehrertool,auto,scope:teaching_access',
     ])->name('admin.teaching-simulator.')->group(function (): void {
         Route::post('/mailpit/start', [TeachingSimulationController::class, 'startMailpit'])->name('start-mailpit');

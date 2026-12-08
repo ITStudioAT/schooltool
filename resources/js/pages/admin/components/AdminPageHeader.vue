@@ -19,7 +19,9 @@
             </div>
             <div v-if="schoolName || userName || userEmail" class="admin-page-header__identity">
                 <span v-if="schoolName" class="admin-page-header__school">{{ schoolName }}</span>
-                <div v-if="userName || userEmail" class="admin-page-header__person">
+                <span v-if="singleLineAccount && accountLabel" class="admin-page-header__user admin-page-header__account-line"
+                    :title="accountLabel">{{ accountLabel }}</span>
+                <div v-else-if="userName || userEmail" class="admin-page-header__person">
                     <span v-if="userName" class="admin-page-header__user">{{ userName }}</span>
                     <span v-if="userEmail" class="admin-page-header__user">{{ userEmail }}</span>
                 </div>
@@ -43,6 +45,7 @@ export default {
         statusLabel: { type: String, default: '' },
         isOpen: { type: Boolean, default: false },
         statusIcon: { type: String, default: '' },
+        singleLineAccount: Boolean,
     },
     computed: {
         ...mapState(useAdminStore, ['config']),
@@ -71,6 +74,9 @@ export default {
         },
         userEmail() {
             return String(this.config?.user?.email || '').trim()
+        },
+        accountLabel() {
+            return [this.userName, this.userEmail].filter(Boolean).join(' · ')
         },
     },
 }
@@ -168,6 +174,7 @@ export default {
     max-width: 100%;
 }
 .admin-page-header__user { color: #65716c; font-size: 0.7rem; line-height: 1.25; min-width: 0; }
+.admin-page-header__account-line { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .admin-page-header-actions { margin-top: 12px; }
 
 @media (max-width: 1099px) {

@@ -90,8 +90,13 @@ it('records a deliberate opening before showing the released task instructions',
 })
 
 it('opens the tasks tab through the course navigation and preserves existing route state', () => {
-    const context = { $route: { query: { panel: 'overview', keep: 'value' }, hash: '#course' }, $router: { replace: vi.fn() } }
-    const tab = (MyCourse as any).computed.currentTab
+    const { computed, methods } = MyCourse as any
+    const context = {
+        $route: { query: { panel: 'overview', keep: 'value' }, hash: '#course' },
+        $router: { replace: vi.fn() },
+        changeCoursePanel: methods.changeCoursePanel,
+    }
+    const tab = computed.currentTab
     tab.set.call(context, 'tasks')
     expect(context.$router.replace).toHaveBeenCalledWith({ query: { panel: 'tasks', keep: 'value' }, hash: '#course' })
     context.$route.query.panel = 'tasks'

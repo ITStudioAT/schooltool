@@ -166,7 +166,7 @@
                                             </div>
                                         </td>
                                         <template v-for="day in tableWeekDays" :key="normalizeDateToString(day)">
-                                        <td v-if="!isTableCellContinuation(day, hour)" v-fill-cell :rowspan="tableRowSpan(day, hour)"
+                                        <td v-if="!isTableCellContinuation(day, hour)" :rowspan="tableRowSpan(day, hour)"
                                             :data-date="normalizeDateToString(day)" :data-hour="hour"
                                             :class="['timetable-grid-cell', { 'day-highlighted': isHighlightedTeachingDay(day), 'day-free': isFreeTeachingDay(day), 'day-holiday': isRecordedHoliday(day) }]">
                                             <div class="timetable-cell-content">
@@ -276,7 +276,6 @@ const RANGE_NEXT_WEEK = 'next_week'
 const RANGE_MONTH = 'month'
 const RANGE_CURRENT_SEMESTER = 'current_semester'
 
-const timetableCellObservers = new WeakMap()
 const timetableDurationObservers = new WeakMap()
 
 const scaleAppointments = {
@@ -309,27 +308,8 @@ const scaleAppointments = {
     },
 }
 
-const fillCell = {
-    mounted(cell) {
-        if (typeof ResizeObserver === 'undefined') return
-        const content = cell.querySelector('.timetable-cell-content')
-        if (!content) return
-        const observer = new ResizeObserver(() => {
-            const height = cell.getBoundingClientRect().height - 2
-            const value = `${Math.max(0, height)}px`
-            if (content.style.getPropertyValue('--timetable-cell-height') !== value) content.style.setProperty('--timetable-cell-height', value)
-        })
-        timetableCellObservers.set(cell, observer)
-        observer.observe(cell)
-    },
-    unmounted(cell) {
-        timetableCellObservers.get(cell)?.disconnect()
-        timetableCellObservers.delete(cell)
-    },
-}
-
 export default {
-    directives: { fillCell, scaleAppointments },
+    directives: { scaleAppointments },
     components: { ItsGridBox, PersonalAppointments, PersonalAppointmentCard },
 
     beforeMount() {
@@ -1293,7 +1273,7 @@ export default {
     padding: 4px;
 }
 
-.timetable-cell-content { display: flex; gap: 2px; align-items: stretch; height: var(--timetable-cell-height, auto); min-height: min-content; }
+.timetable-cell-content { display: flex; gap: 2px; align-items: stretch; height: 100%; }
 .timetable-cell-courses, .timetable-cell-appointments { flex: 1; min-width: 84px; }
 .timetable-cell-courses { display: flex; flex-direction: column; gap: 2px; }
 .timetable-cell-courses > .timetable-grid-item { flex: 1 0 52px; min-height: max-content; margin-bottom: 0; }

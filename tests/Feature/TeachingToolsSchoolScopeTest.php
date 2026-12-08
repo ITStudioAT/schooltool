@@ -9,6 +9,7 @@ use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
+use App\Models\TeachingCourseWork;
 use App\Models\TeachingExplanationShare;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -52,6 +53,54 @@ function teachingToolsCatalog(User $owner, string $title): McCatalog
         'school_id' => $owner->school_id, 'owner_id' => $owner->id, 'title' => $title, 'questions' => [],
     ]);
 }
+
+test('the task simulator accepts only active superadmins in the local environment', function (): void {
+    $superAdmin = teachingToolsSchoolAccount('Simulatorschule', role: Role::findOrCreate('super_admin', 'web')->name);
+    $path = '/admin/teaching-tools/simulator';
+    $api = '/api/admin/teaching-simulator';
+    $this->actingAs($superAdmin)->withoutVite();
+
+    $this->app->instance('env', 'local');
+    $this->get($path)->assertOk();
+    $this->getJson($api)->assertOk()->assertJsonPath('works', []);
+
+    $this->app->instance('env', 'testing');
+    $this->get($path)->assertForbidden();
+    $this->getJson($api)->assertForbidden();
+});
+
+test('non superadmins cannot open the task simulator or call its actions directly', function (string $role): void {
+    Role::findOrCreate($role, 'web');
+    $actor = teachingToolsSchoolAccount('Simulatorschule', role: $role);
+    $course = TeachingCourse::factory()->create([
+        'user_id' => $actor->id, 'school_id' => $actor->school_id, 'schoolyear_id' => $actor->schoolyear_id,
+    ]);
+    $work = TeachingCourseWork::factory()->create(['teaching_course_id' => $course->id]);
+    $this->app->instance('env', 'local');
+    $this->actingAs($actor)->withoutVite();
+    $this->get('/admin/teaching-tools/tests')->assertOk();
+    $this->get('/admin/teaching-tools/simulator')->assertForbidden();
+
+    $api = '/api/admin/teaching-simulator';
+    $run = 'test-run';
+    foreach ([
+        ['GET', $api],
+        ['POST', "$api/mailpit/start"],
+        ['POST', "$api/works/{$work->id}/runs"],
+        ['GET', "$api/runs/$run"],
+        ['POST', "$api/runs/$run/send"],
+        ['POST', "$api/runs/$run/collect"],
+        ['POST', "$api/runs/$run/revise"],
+        ['GET', "$api/runs/$run/file"],
+        ['GET', "$api/runs/$run/download"],
+    ] as [$method, $url]) {
+        $this->json($method, $url)->assertForbidden();
+    }
+
+    $this->postJson("/api/admin/teaching/course_works/{$work->id}/dropbox/import", [
+        'simulation' => true, 'results_only' => true,
+    ])->assertForbidden();
+})->with(['teacher', 'teaching_admin', 'admin']);
 
 test('lists only authorized school accounts and filters owned catalogs in single, selected and all-school views', function (): void {
     $active = teachingToolsSchoolAccount('A Schule Nord');

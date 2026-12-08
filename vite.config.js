@@ -25,6 +25,10 @@ export default defineConfig({
         },
         dedupe: ['vuetify'],
     },
+    optimizeDeps: {
+        // Vuetify's template auto-imports are otherwise discovered when a lazy page opens.
+        include: ['vuetify/components/!(VOverflowBtn)', 'vuetify/labs/VDateInput'],
+    },
 
     plugins: [
         {

@@ -28,6 +28,92 @@ beforeAll(async () => {
     })
 }, 30_000)
 
+it('keeps the cancelled lesson inside its row when the timetable becomes narrower', async () => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 8, 18, 12))
+    useAdminStore().config = { user: { id: 7 } } as any
+    useSchoolHourStore().school_hours = [
+        { hour: 1, from: '08:00:00', until: '08:50:00' },
+        { hour: 2, from: '09:00:00', until: '09:50:00' },
+    ] as any
+    const date = '2026-09-16'
+    const courseStore = useCourseStore()
+    courseStore.timetable_view_mode = 'table'
+    courseStore.courses = [
+        { id: 1, user_id: 7, title: 'Daten und Gesellschaft', classes: ['5L1', '5L2', '5L3', '5L4', '5L5', '5L6'],
+            course_dates: [{ id: 11, date, hours: [1], cancelled_hours: [1] }] },
+        { id: 2, user_id: 7, title: 'Beispielkurs', classes: ['5L2'],
+            course_dates: [{ id: 12, date, hours: [2] }] },
+        { id: 3, user_id: 7, title: 'Parallelkurs', classes: ['5L2'],
+            course_dates: [{ id: 13, date: '2026-09-17', hours: [1] }] },
+    ] as any
+    const wrapper = mount(MyTimetable, { global: {
+        plugins: [createVuetify()],
+        stubs: { ItsGridBox: { template: '<div><slot /></div>' }, VDivider: true, VListItemTitle: true, 'v-checkbox': true },
+    } })
+    const page = await browser.newPage()
+
+    try {
+        await wrapper.setData({ range: 'week' })
+        const { descriptor } = parse(readFileSync(resolve('resources/js/pages/admin/teaching/overview/components/MyTimetable.vue'), 'utf8'))
+        const styles = descriptor.styles.map(style => compileStyle({
+            source: style.content, filename: descriptor.filename, id: (MyTimetable as any).__scopeId, scoped: style.scoped,
+        }).code).join('\n')
+        const vuetifyStyles = readFileSync(resolve('node_modules/vuetify/lib/styles/main.css'), 'utf8')
+        await page.setViewport({ width: 1440, height: 600 })
+        await page.setContent(`<style>${vuetifyStyles}\n${styles}</style>${wrapper.get('.timetable-table-wrapper').html()}`)
+        const cancelledCard = '[data-date="2026-09-16"][data-hour="1"] .timetable-item--free'
+        const heightAtFullWidth = await page.evaluate(selector => {
+            // Simulate the height measured at the wide viewport by the former cell observer.
+            for (const cell of document.querySelectorAll('.timetable-grid-cell[data-hour]')) {
+                cell.querySelector<HTMLElement>('.timetable-cell-content')!.style
+                    .setProperty('--timetable-cell-height', `${cell.getBoundingClientRect().height - 2}px`)
+            }
+            return document.querySelector(selector)!.getBoundingClientRect().height
+        }, cancelledCard)
+
+        for (const width of [400, 900, 1440]) {
+            await page.setViewport({ width, height: 600 })
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+            const result = await page.evaluate(selector => {
+                const card = document.querySelector(selector)!
+                const row = card.closest('tr')!
+                const followingLesson = document.querySelector('[data-date="2026-09-16"][data-hour="2"] .timetable-grid-item')!
+                const parallelLesson = document.querySelector('[data-date="2026-09-17"][data-hour="1"] .timetable-grid-item')!
+
+                return {
+                    status: card.querySelector('.timetable-cancelled-label')?.textContent,
+                    course: card.querySelector('.timetable-grid-course')?.textContent,
+                    classLabel: card.querySelector('.timetable-grid-class')?.textContent,
+                    classBottom: card.querySelector('.timetable-grid-class')!.getBoundingClientRect().bottom,
+                    cardHeight: card.getBoundingClientRect().height,
+                    cardBottom: card.getBoundingClientRect().bottom,
+                    parallelBottom: parallelLesson.getBoundingClientRect().bottom,
+                    rowBottom: row.getBoundingClientRect().bottom,
+                    nextTop: followingLesson.getBoundingClientRect().top,
+                }
+            }, cancelledCard)
+            if (width === 400 && process.env.TIMETABLE_CANCELLED_LAYOUT_SCREENSHOT) {
+                await page.evaluate(selector => document.querySelector(selector)?.scrollIntoView({ inline: 'center' }), cancelledCard)
+                await page.screenshot({ path: process.env.TIMETABLE_CANCELLED_LAYOUT_SCREENSHOT })
+            }
+            expect(result.status).toBe('Entfallen')
+            expect(result.course).toBe('Daten und Gesellschaft')
+            expect(result.classLabel).toContain('5L6')
+            expect(result.classBottom, `viewport ${width}`).toBeLessThanOrEqual(result.rowBottom)
+            expect(result.classBottom, `viewport ${width}`).toBeLessThanOrEqual(result.nextTop)
+            expect(Math.abs(result.parallelBottom - result.cardBottom), `viewport ${width}`).toBeLessThanOrEqual(2)
+            if (width === 400) expect(result.cardHeight).toBeGreaterThan(heightAtFullWidth)
+            if (width === 1440) expect(result.cardHeight).toBeCloseTo(heightAtFullWidth)
+        }
+    } finally {
+        wrapper.unmount()
+        vi.useRealTimers()
+        await page.close()
+    }
+}, 30_000)
+
 afterAll(async () => {
     await browser?.close()
 })

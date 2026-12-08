@@ -44,7 +44,7 @@ describe('Teaching header lesson status', () => {
     beforeEach(() => {
         setActivePinia(createPinia())
         vi.useFakeTimers()
-        vi.setSystemTime(new Date(2026, 8, 14, 8, 30))
+        vi.setSystemTime(new Date('2026-09-14T08:30:00+02:00'))
         useAdminStore().config = {
             user: { id: 7 }, roles: ['teacher'], selected_school: { id: 3, name: 'Testschule' },
             selected_schoolyear: { id: 4, from: '2026-09-01', until: '2027-08-31' },
@@ -114,22 +114,22 @@ describe('Teaching header lesson status', () => {
         await flushPromises()
         expect(statusTexts()[0]).toMatch(/^MO, 14\.09\.2026/)
         expect(statusTexts()[1]).toMatch(/^Unterricht in /)
-        expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date(2026, 8, 14, 9))
+        expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date('2026-09-14T09:00:00+02:00'))
         expect(statusTexts()[1]).not.toMatch(/\d+\s*(s|Sekunden?)\b/)
 
         await vi.advanceTimersByTimeAsync(30 * 60 * 1000)
         expect(statusTexts()[1]).toMatch(/^Unterricht läuft – noch /)
-        expect((wrapper!.vm as any).activeLessonEndAt).toEqual(new Date(2026, 8, 14, 9, 45))
+        expect((wrapper!.vm as any).activeLessonEndAt).toEqual(new Date('2026-09-14T09:45:00+02:00'))
         expect(statusTexts()[1]).not.toMatch(/\d+\s*(s|Sekunden?)\b/)
     })
 
     it('uses actual single hours so a gap is not considered an active lesson', async () => {
-        vi.setSystemTime(new Date(2026, 8, 14, 9))
+        vi.setSystemTime(new Date('2026-09-14T09:00:00+02:00'))
         useCourseStore().courses = [course({ course_dates: [{ id: 1, date: '2026-09-14', hours: [3, 1] }] })] as any
         mountTeaching()
         await flushPromises()
         expect((wrapper!.vm as any).activeLessonEndAt).toBeNull()
-        expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date(2026, 8, 14, 10))
+        expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date('2026-09-14T10:00:00+02:00'))
         expect(statusTexts()[1]).toMatch(/^Unterricht in /)
     })
 
@@ -143,7 +143,7 @@ describe('Teaching header lesson status', () => {
         mountTeaching()
         useCourseDateStore().selected_courseDate = canceled as any
         await flushPromises()
-        expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date(2026, 8, 14, 10))
+        expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date('2026-09-14T10:00:00+02:00'))
         expect(statusTexts()[1]).toMatch(/^Unterricht in /)
     })
 
@@ -158,7 +158,7 @@ describe('Teaching header lesson status', () => {
         ] as any
         mountTeaching()
         await flushPromises()
-        expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date(2026, 8, 14, 10))
+        expect((wrapper!.vm as any).nextLessonStartAt).toEqual(new Date('2026-09-14T10:00:00+02:00'))
     })
 
     it.each(['user', 'selected_school', 'selected_schoolyear'])('does not show a countdown without %s context', async (field) => {
@@ -183,12 +183,12 @@ describe('Teaching header lesson status', () => {
     })
 
     it.each([
-        { now: new Date(2026, 8, 12, 5, 45), expected: '2 Tagen 3 Std. 15 Min.' },
-        { now: new Date(2026, 8, 13, 8, 59), expected: '1 Tag 1 Min.' },
-        { now: new Date(2026, 8, 13, 9), expected: '24 Std. 0 Min.' },
-        { now: new Date(2026, 8, 13, 10), expected: '23 Std. 0 Min.' },
-        { now: new Date(2026, 8, 14, 8, 59), expected: '1 Min.' },
-        { now: new Date(2026, 8, 14, 8, 59, 30), expected: 'weniger als 1 Minute' },
+        { now: new Date('2026-09-12T05:45:00+02:00'), expected: '2 Tagen 3 Std. 15 Min.' },
+        { now: new Date('2026-09-13T08:59:00+02:00'), expected: '1 Tag 1 Min.' },
+        { now: new Date('2026-09-13T09:00:00+02:00'), expected: '24 Std. 0 Min.' },
+        { now: new Date('2026-09-13T10:00:00+02:00'), expected: '23 Std. 0 Min.' },
+        { now: new Date('2026-09-14T08:59:00+02:00'), expected: '1 Min.' },
+        { now: new Date('2026-09-14T08:59:30+02:00'), expected: 'weniger als 1 Minute' },
     ])('formats the visible countdown as $expected', async ({ now, expected }) => {
         vi.setSystemTime(now)
         mountTeaching()
@@ -197,7 +197,7 @@ describe('Teaching header lesson status', () => {
     })
 
     it('updates the clock and countdown across local midnight', async () => {
-        vi.setSystemTime(new Date(2026, 8, 13, 23, 59, 59))
+        vi.setSystemTime(new Date('2026-09-13T23:59:59+02:00'))
         mountTeaching()
         await flushPromises()
         expect(statusTexts()[0]).toContain('13.09.2026')

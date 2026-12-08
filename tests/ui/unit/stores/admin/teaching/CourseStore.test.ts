@@ -161,6 +161,33 @@ describe('Admin Teaching CourseStore', () => {
         expect(store.course_detail_request_promises).toEqual({})
     })
 
+    it('replaces a selected summary with the already loaded details on warm navigation', async () => {
+        const store = useCourseStore()
+        const summary = { id: 8, title: 'Synthetischer Kurs', details_loaded: false }
+        const loaded = { ...summary, details_loaded: true, course_dates: [{ id: 14 }] }
+        store.courses = [loaded] as never
+        store.selected_course = summary as never
+        store.selected_course_id = summary.id
+
+        await expect(store.loadCourseDetails(summary.id)).resolves.toMatchObject(loaded)
+        expect(store.selected_course).toMatchObject(loaded)
+        expect(axiosMock.get).not.toHaveBeenCalled()
+    })
+
+    it('keeps the selection made while the course list is loading', async () => {
+        const store = useCourseStore()
+        const response = Promise.withResolvers()
+        axiosMock.get.mockReturnValueOnce(response.promise)
+        store.selected_course = { id: 8 } as never
+        const loading = store.index()
+        store.selected_course = { id: 9 } as never
+        store.selected_course_id = 9
+        response.resolve({ data: { data: [{ id: 8 }, { id: 9 }] } })
+
+        expect(await loading).toBe(true)
+        expect(store.selected_course?.id).toBe(9)
+    })
+
     it('forced participant refresh waits for an older request and then fetches the post-import roster', async () => {
         let resolveOlder: (value: unknown) => void = () => {}
         axiosMock.get.mockReturnValueOnce(new Promise(resolve => { resolveOlder = resolve }))

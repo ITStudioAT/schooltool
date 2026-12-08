@@ -20,6 +20,14 @@
             </div>
         </template>
 
+        <div v-if="tableView === 'entries' && courseTableDataLoading" role="status" class="py-2">
+            Tabellendaten werden geladen …
+        </div>
+        <div v-else-if="tableView === 'entries' && courseTableDataErrorId === selected_course.id" role="alert" class="py-2">
+            Tabellendaten konnten nicht geladen werden.
+            <v-btn variant="text" color="primary" min-height="44" @click="loadCourseTableData(selected_course.id, true)">Erneut versuchen</v-btn>
+        </div>
+
         <v-card
             class="mt-3 mb-3"
             color="primary"
@@ -2895,6 +2903,7 @@ export default {
             curriculumUnitActionKey: null,
             courseEntriesRequestPromise: null,
             courseTableDataCourseId: null,
+            courseTableDataErrorId: null,
             courseTableDataRequestCourseId: null,
             courseTableDataRequestPromise: null,
             courseWorkStore: null,
@@ -3145,6 +3154,10 @@ export default {
     },
 
     computed: {
+        courseTableDataLoading() {
+            return Boolean(this.courseTableDataRequestPromise && this.selected_course?.id
+                && String(this.courseTableDataRequestCourseId) === String(this.selected_course.id))
+        },
         workDialogShowsWorkflow() {
             return Boolean(this.savedWorkDialogWork) && !this.dateWorkCreating && !this.dateHandshakeAwaitingLink
                 && (Boolean(this.savedWorkDialogWork.network_test)
@@ -4506,12 +4519,17 @@ export default {
             }
 
             const requestPromise = this.entryStore.indexTableData(courseId)
+            this.courseTableDataErrorId = null
             this.courseTableDataRequestCourseId = courseId
             this.courseTableDataRequestPromise = requestPromise
 
             try {
                 const response = await requestPromise
-                if (!response || String(this.selected_course?.id || '') !== String(courseId)) return false
+                if (String(this.selected_course?.id || '') !== String(courseId)) return false
+                if (!response) {
+                    this.courseTableDataErrorId = this.selected_course.id
+                    return false
+                }
 
                 this.entryStore.courseEntries = Array.isArray(response.data) ? response.data : []
                 this.behaviourEntryStore.courseEntries = Array.isArray(response.behaviour_entries)

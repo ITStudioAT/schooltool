@@ -1,5 +1,32 @@
 # UPDATES
 
+## 3.55.5
+
+### Unterricht
+
+- Entfallene Stunden bleiben in der kompakten Stundenplanübersicht vollständig lesbar.
+- Die Unterrichtstabelle stellt den gewählten Kurs nach der Navigation wieder her und bietet bei einem Ladefehler eine Wiederholung direkt in der Ansicht an.
+- Die Kurstabelle zeigt zusätzliche Angaben zu Verständigungen und bereitet Frühwarnungen für Sokrates auf. Die Schüleransicht bietet die kursbezogene Dateiablage.
+
+### Unterrichtstools
+
+- Netzwerke-Tests öffnen standardmäßig „Aufgabenbereiche“. Die Testübersicht bleibt als eigener Reiter verfügbar.
+- Der Aufgaben-Simulator ist in der lokalen Testumgebung aktiven Superadmins vorbehalten.
+
+### Materialien V2
+
+- Einträge können als Aufgaben markiert, priorisiert und über die entsprechenden Filter gefunden werden.
+
+### Oberfläche
+
+- Home, Unterricht und Unterrichtstools zeigen Name und E-Mail-Adresse in einer Zeile.
+
+### Entwicklung
+
+- Vite bereitet die Vuetify-Komponenten vor dem ersten Seitenwechsel auf, damit später geöffnete Ansichten keine veralteten Modul-URLs anfordern.
+
+- Die Unterrichtssynchronisation behandelt Schülerdokumente und deren Verschiebeaufträge als installationsgebundene Daten. Die zugehörigen CI-Prüfungen sind korrigiert.
+
 ## 3.55.4
 
 ### Curriculum

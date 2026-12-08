@@ -123,7 +123,7 @@ class TeachingCourseWorkEntrySyncService
         $payload['multiple_choice_test_titles'] = array_map(fn (array $test): string => $test['title'], $payload['multiple_choice_test_details']);
         $payload['submission_check_status'] = app(TeachingWorkJsonImport::class)->submissionCheckStatus($work);
         $payload['collection_run'] = app(TeachingWorkCollectionStatus::class)->cached($work);
-        $payload['simulation_collection'] = app()->isLocal() && Auth::id()
+        $payload['simulation_collection'] = app()->isLocal() && Auth::user()?->hasRole('super_admin')
             ? app(TeachingSimulation::class)->collectionStatus($work, (int) Auth::id(),
                 array_merge([], ...array_map(fn (array $group): array => $group['student_ids'] ?? [], $payload['groups'])))
             : null;

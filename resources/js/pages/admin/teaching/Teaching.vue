@@ -1,6 +1,7 @@
 <template>
     <v-container fluid class="teaching-page ma-0 w-100 pa-2">
         <AdminPageHeader
+            single-line-account
             class="mb-3"
             :location="teachingHeaderTitle"
             :context-label="teacherCoursesLabel"
@@ -737,29 +738,12 @@ export default {
         courses: {
             immediate: true,
             handler(courses) {
-                const courseList = Array.isArray(courses) ? courses : []
-                if (this._urlRestored || !courseList.length) return
-
-                const courseStore = this.ensureCourseStore()
-                const query = this.$route?.query || {}
-                const courseId = Number(query.course)
-                if (!courseId) {
-                    this.resetTeachingOverviewSelection()
-                    this._urlRestored = true
-                    return
-                }
-                const course = courseList.find((c) => c.id === courseId)
-                if (!course) return
-                this._urlRestored = true
-                courseStore.selected_course = course
-                courseStore.selected_course_id = course.id
-                const dateId = Number(query.date)
-                if (dateId) {
-                    const courseDateStore = useCourseDateStore()
-                    const date = (course.course_dates || []).find((d) => d.id === dateId) || null
-                    if (date) courseDateStore.selected_courseDate = date
-                }
+                this.restoreCourseFromRoute(courses)
             },
+        },
+        '$route.query.course'() {
+            this._urlRestored = false
+            this.restoreCourseFromRoute(this.courses)
         },
         selected_course(course) {
             if (!course?.details_loaded || !this.selected_courseDate?.id) {
@@ -772,6 +756,29 @@ export default {
     },
 
     methods: {
+        restoreCourseFromRoute(courses) {
+            if (this._urlRestored || !Array.isArray(courses) || !courses.length) return
+
+            const courseStore = this.ensureCourseStore()
+            const query = this.$route?.query || {}
+            const courseId = Number(query.course)
+            if (!courseId) {
+                this.resetTeachingOverviewSelection()
+                this._urlRestored = true
+                return
+            }
+            const course = courses.find((item) => Number(item.id) === courseId)
+            if (!course) return
+
+            this._urlRestored = true
+            if (Number(courseStore.selected_course?.id) !== courseId) {
+                courseStore.selected_course = course
+                courseStore.selected_course_id = course.id
+            }
+            const dateId = Number(query.date)
+            const courseDateStore = useCourseDateStore()
+            courseDateStore.selected_courseDate = (course.course_dates || []).find((date) => Number(date.id) === dateId) || null
+        },
         async reloadLessonContext(contextKey) {
             this.lessonContextLoading = true
             this.teacherMetricsStatus = 'loading'
