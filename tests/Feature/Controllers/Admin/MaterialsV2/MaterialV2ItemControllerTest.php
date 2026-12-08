@@ -14,6 +14,7 @@ use App\Services\MaterialsV2\MaterialV2DocumentTextExtractor;
 use App\Services\MaterialsV2\MaterialV2KeywordService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
@@ -786,6 +787,15 @@ it('creates and updates reminders without tag processing', function () {
         ->assertJsonPath('data.reminder_time', null)
         ->assertJsonPath('data.user_keywords', ['Kollegium']);
 
+    $this->postJson('/api/admin/materials-v2/items', [
+        'title' => 'Ganztägiger Termin',
+        'system_category' => 'Termine',
+        'reminder_date' => '2026-09-17',
+    ])->assertCreated()
+        ->assertJsonPath('data.reminder_date', '2026-09-17')
+        ->assertJsonPath('data.reminder_time', null)
+        ->assertJsonPath('data.todo_priority', null);
+
     Queue::assertNothingPushed();
 });
 
@@ -886,6 +896,153 @@ it('returns the nearest reminder before or after a calendar date', function () {
     )
         ->assertSuccessful()
         ->assertJsonPath('data.0.reminder_date', '2026-09-10');
+});
+
+it('stores undated to-dos, keeps their status and priority on reload, and leaves saved tags intact', function () {
+    Queue::fake();
+    $this->actingAs($this->user, 'sanctum');
+    $url = '/api/admin/materials-v2/items';
+    $input = ['title' => 'Unterlagen prüfen', 'system_category' => 'Termine', 'reminder_kind' => 'todo'];
+
+    $id = $this->postJson($url, $input)->assertCreated()
+        ->assertJsonPath('data.reminder_date', null)
+        ->assertJsonPath('data.reminder_time', null)
+        ->assertJsonPath('data.todo_priority', 'normal')
+        ->assertJsonPath('data.todo_completed_at', null)
+        ->json('data.id');
+    $item = MaterialV2Item::query()->findOrFail($id);
+    $item->updateQuietly(['user_keywords' => ['Bestehendes Stichwort']]);
+    $itemUrl = "$url/$id";
+
+    $this->patchJson("$itemUrl/todo", ['todo_priority' => 'high', 'completed' => true])->assertOk()
+        ->assertJsonPath('data.todo_priority', 'high');
+    expect($item->fresh()->todo_completed_at)->not->toBeNull();
+    $this->getJson("$url?system_category=Termine&reminder_kind=todo")->assertOk()
+        ->assertJsonPath('data.0.todo_completed_at', $item->fresh()->todo_completed_at->toIso8601String());
+
+    $this->patchJson("$itemUrl/todo", ['completed' => false])->assertOk();
+    $this->putJson($itemUrl, ['title' => 'Kopien prüfen', 'system_category' => 'Termine'])->assertOk();
+    $this->getJson($itemUrl)->assertOk()
+        ->assertJsonPath('data.title', 'Kopien prüfen')
+        ->assertJsonPath('data.todo_priority', 'high')
+        ->assertJsonPath('data.todo_completed_at', null)
+        ->assertJsonPath('data.user_keywords', ['Bestehendes Stichwort']);
+    $this->getJson("$url?system_category=Termine&reminder_from=2026-09-01&reminder_to=2026-09-30")
+        ->assertOk()->assertJsonCount(0, 'data');
+    $this->postJson($url, $input + ['reminder_date' => '2026-09-15'])->assertUnprocessable()
+        ->assertJsonValidationErrors('reminder_date');
+    $this->postJson($url, $input + ['reminder_time' => '09:30'])->assertUnprocessable()
+        ->assertJsonValidationErrors('reminder_time');
+    $this->patchJson("$itemUrl/todo", ['todo_priority' => 'urgent'])->assertUnprocessable()
+        ->assertJsonValidationErrors('todo_priority');
+
+    $otherSchoolTodo = MaterialV2Item::factory()->create([
+        'school_id' => School::factory(),
+        'user_id' => $this->user->id,
+        'system_category' => 'Termine',
+        'todo_priority' => 'normal',
+    ]);
+    $this->patchJson("$url/{$otherSchoolTodo->id}/todo", ['completed' => true])->assertForbidden();
+    $this->getJson("$url?system_category=Termine&reminder_kind=todo")->assertOk()
+        ->assertJsonPath('data.*.id', [$id]);
+
+    $this->actingAs($this->otherUser, 'sanctum');
+    $this->patchJson("$itemUrl/todo", ['completed' => true])->assertForbidden();
+    $this->getJson("$url?system_category=Termine&reminder_kind=todo")->assertOk()
+        ->assertJsonCount(0, 'data');
+    Queue::assertNothingPushed();
+});
+
+it('separates to-dos and appointments and orders both before pagination in school time', function () {
+    $this->travelTo(Carbon::parse('2026-09-14T22:30:00Z'));
+    $this->actingAs($this->user, 'sanctum');
+    $owner = [
+        'school_id' => $this->school->id,
+        'user_id' => $this->user->id,
+        'system_category' => 'Termine',
+        'category' => 'Probe',
+    ];
+
+    [$allDay, $timed, $future, $pastToday, $yesterday] = collect([
+        ['2026-09-15', null],
+        ['2026-09-15', '01:00'],
+        ['2026-09-16', null],
+        ['2026-09-15', '00:15'],
+        ['2026-09-14', null],
+    ])->map(fn (array $appointment) => MaterialV2Item::factory()->create($owner + [
+        'title' => 'Probe Termin',
+        'reminder_date' => $appointment[0],
+        'reminder_time' => $appointment[1],
+    ])->id)->all();
+    [$normal, $done, $high, $legacy, $veryHigh] = collect([
+        ['normal', null], ['high', now()], ['high', null], ['low', null], ['very_high', null],
+    ])->map(fn (array $todo) => MaterialV2Item::factory()->create($owner + [
+        'title' => 'Probe To-do',
+        'todo_priority' => $todo[0],
+        'todo_completed_at' => $todo[1],
+    ])->id)->all();
+
+    $url = '/api/admin/materials-v2/items?system_category=Termine';
+    foreach (['database', 'collection', 'null'] as $driver) {
+        config()->set('scout.driver', $driver);
+        $search = '&search=Probe';
+        $this->getJson("$url&reminder_kind=appointment$search")->assertOk()
+            ->assertJsonPath('data.*.id', [$allDay, $timed, $future, $pastToday, $yesterday]);
+        $this->getJson("$url&reminder_kind=todo$search")->assertOk()
+            ->assertJsonPath('data.*.id', [$veryHigh, $high, $legacy, $normal, $done])
+            ->assertJsonPath('data.2.todo_priority', 'normal');
+    }
+
+    $this->getJson("$url&reminder_kind=appointment")->assertOk()
+        ->assertJsonPath('data.*.id', [$allDay, $timed, $future, $pastToday, $yesterday]);
+    $this->getJson("$url&reminder_kind=todo")->assertOk()
+        ->assertJsonPath('data.*.id', [$veryHigh, $high, $legacy, $normal, $done]);
+    $this->patchJson("/api/admin/materials-v2/items/$legacy/todo", ['todo_priority' => 'low'])
+        ->assertUnprocessable()->assertJsonValidationErrors('todo_priority');
+    $this->putJson("/api/admin/materials-v2/items/$legacy", ['title' => 'Älteres To-do', 'completed' => true])
+        ->assertOk()->assertJsonPath('data.todo_priority', 'normal');
+    expect(MaterialV2Item::query()->findOrFail($legacy)->todo_priority)->toBe('low');
+
+    $this->patchJson("/api/admin/materials-v2/items/$allDay/todo", ['completed' => true])->assertUnprocessable();
+});
+
+it('saves priority through the detail editor without changing completion or converting appointments', function () {
+    Queue::fake();
+    $this->travelTo(now()->startOfSecond());
+    $this->actingAs($this->user, 'sanctum');
+    $owner = ['school_id' => $this->school->id, 'user_id' => $this->user->id, 'system_category' => 'Termine'];
+    $todo = MaterialV2Item::factory()->create($owner + [
+        'category' => 'Organisation',
+        'todo_priority' => 'high',
+        'todo_completed_at' => now()->startOfSecond(),
+    ]);
+    $appointment = MaterialV2Item::factory()->create($owner + ['reminder_date' => '2026-09-17']);
+    $url = '/api/admin/materials-v2/items';
+    $input = ['title' => 'Material prüfen', 'system_category' => 'Termine', 'todo_priority' => 'normal'];
+
+    $this->putJson("$url/{$todo->id}", $input)->assertOk()
+        ->assertJsonPath('data.todo_priority', 'normal')
+        ->assertJsonPath('data.custom_category', 'Organisation')
+        ->assertJsonPath('data.todo_completed_at', $todo->todo_completed_at->toIso8601String());
+    $this->getJson("$url/{$todo->id}")->assertOk()
+        ->assertJsonPath('data.todo_priority', 'normal')
+        ->assertJsonPath('data.reminder_date', null);
+
+    $this->putJson("$url/{$todo->id}", [...$input, 'todo_priority' => 'unknown'])->assertUnprocessable()
+        ->assertJsonValidationErrors('todo_priority');
+    $this->putJson("$url/{$appointment->id}", $input)->assertUnprocessable()
+        ->assertJsonValidationErrors('todo_priority');
+    $this->putJson("$url/{$appointment->id}", ['title' => 'Termin', 'completed' => true])->assertUnprocessable()
+        ->assertJsonValidationErrors('completed');
+    $this->putJson("$url/{$todo->id}", [...$input, 'completed' => false, 'todo_priority' => 'very_high'])->assertOk()
+        ->assertJsonPath('data.title', 'Material prüfen')
+        ->assertJsonPath('data.todo_priority', 'very_high')
+        ->assertJsonPath('data.todo_completed_at', null);
+    $this->putJson("$url/{$todo->id}", ['title' => 'Material erneut geprüft', 'completed' => true])->assertOk()
+        ->assertJsonPath('data.todo_priority', 'very_high')
+        ->assertJsonPath('data.todo_completed_at', now()->toIso8601String());
+    expect($appointment->fresh()->todo_priority)->toBeNull();
+    Queue::assertNothingPushed();
 });
 
 it('creates a screenshot from exactly one image without tag processing', function () {

@@ -1273,8 +1273,8 @@
                             </div>
                             <v-switch v-model="entryForm.has_notifications" color="primary" hide-details inset aria-label="Verständigungen aktivieren" />
                         </div>
-                        <v-expand-transition>
-                            <div v-if="entryForm.has_notifications" class="notification-options mt-4">
+                        <div class="notification-options mt-4">
+                            <template v-if="entryForm.has_notifications">
                                 <v-checkbox
                                     v-model="entryForm.notification_recipients"
                                     value="class_teacher"
@@ -1299,8 +1299,16 @@
                                     density="compact"
                                     hide-details
                                     multiple />
-                            </div>
-                        </v-expand-transition>
+                            </template>
+                            <v-checkbox
+                                v-model="entryForm.eduflow_info"
+                                label="edu.FLOW"
+                                color="primary"
+                                density="compact"
+                                :disabled="isSaving"
+                                :error-messages="formErrors.eduflow_info"
+                                hide-details="auto" />
+                        </div>
                     </section>
                 </v-card-text>
                 <v-card-actions class="dialog-actions">
@@ -1713,6 +1721,7 @@ export default {
                 enabled_special_properties: specialPropertyOptions.map((option) => option.value),
                 has_notifications: false,
                 notification_recipients: [],
+                eduflow_info: false,
                 has_table_marking: false,
                 table_marking_color: null,
             },
@@ -2780,6 +2789,7 @@ export default {
                 enabled_special_properties: specialPropertyOptions.map((option) => option.value),
                 has_notifications: false,
                 notification_recipients: [],
+                eduflow_info: false,
                 has_table_marking: false,
                 table_marking_color: null,
             }
@@ -2802,6 +2812,7 @@ export default {
                 fixed_properties: [...entryCalculationProperties({ ...entry, has_properties: entry.category === 'Benotung' })],
                 property_evaluations: (entry.property_evaluations || []).map((item) => ({ ...item, evaluation: normalizePropertyEvaluation(item.evaluation) })),
                 notification_recipients: [...(entry.notification_recipients || [])],
+                eduflow_info: Boolean(entry.eduflow_info),
                 has_table_marking: Boolean(entry.has_table_marking),
                 table_marking_color: entry.table_marking_color || null,
             }
@@ -2842,6 +2853,7 @@ export default {
                 notification_recipients: hasNotifications
                     ? [...new Set(this.entryForm.notification_recipients.filter((recipient) => allowedNotificationRecipients.includes(recipient)))]
                     : [],
+                eduflow_info: !hasProperties && Boolean(this.entryForm.eduflow_info),
                 has_table_marking: hasTableMarking,
                 table_marking_color:
                     hasTableMarking && allowedTableMarkingColors.includes(this.entryForm.table_marking_color)
@@ -4498,7 +4510,7 @@ export default {
 }
 .notification-options {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(max-content, 1fr));
     gap: 8px;
 }
 .choice-card {

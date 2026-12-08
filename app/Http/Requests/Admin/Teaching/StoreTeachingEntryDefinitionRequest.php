@@ -108,6 +108,7 @@ class StoreTeachingEntryDefinitionRequest extends FormRequest
             ],
             'fixed_properties.*' => ['required', 'string', 'max:50', 'distinct:strict'],
             'has_notifications' => ['required', 'boolean'],
+            'eduflow_info' => ['sometimes', 'boolean'],
             'notification_recipients' => ['array', 'max:3'],
             'notification_recipients.*' => [
                 'required',

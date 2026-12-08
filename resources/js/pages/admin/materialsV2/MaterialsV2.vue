@@ -43,7 +43,8 @@
                             variant="text"
                             rounded="0"
                             height="56"
-                            @click="toggleArea(category.name, $event)">
+                            @click="toggleArea(category.name, $event)"
+                            @dblclick="selectOnlyArea(category.name)">
                             <span class="materials-v2-area-icon" aria-hidden="true">
                                 <v-icon :icon="category.icon" size="18" />
                             </span>
@@ -140,7 +141,7 @@
                         hide-details
                         class="materials-v2-school-filter mb-4" />
                     <div v-if="!isClusterView" class="materials-v2-category-panel-heading">
-                        <span>Eigene Kategorien</span>
+                        <span>Kategorien</span>
                         <v-btn
                             class="materials-v2-category-create-button"
                             color="primary"
@@ -270,7 +271,7 @@
                         <div class="materials-v2-result-heading">
                             <span>{{ selectedCategoryLabel }}</span>
                             <span v-if="!loading">
-                                · {{ meta.total }} {{ meta.total === 1 ? 'Material' : 'Materialien' }}
+                                · {{ visibleResultCount }} {{ visibleResultCount === 1 ? 'Material' : 'Materialien' }}
                             </span>
                         </div>
 
@@ -338,8 +339,13 @@
                 @jump-adjacent="jumpToAdjacentReminder"
                 @edit="openEditDialog" />
 
+            <div v-else :class="{ 'materials-v2-reminders-split': isReminderListView }">
+            <section :aria-labelledby="isReminderListView ? 'materials-v2-appointments-heading' : undefined">
+            <h2 v-if="isReminderListView" id="materials-v2-appointments-heading" class="materials-v2-reminder-heading">
+                Termine
+            </h2>
             <div
-                v-else-if="loading && !items.length"
+                v-if="loading && !items.length"
                 class="materials-v2-card-grid"
                 aria-hidden="true">
                 <v-skeleton-loader v-for="index in 6" :key="index" type="heading" />
@@ -347,31 +353,33 @@
 
             <div
                 v-else-if="items.length"
-                class="materials-v2-card-grid materials-v2-card-grid--packed">
+                class="materials-v2-card-grid"
+                :class="{ 'materials-v2-card-grid--packed': !isReminderListView }">
                 <section
-                    v-for="{ area, items: areaItems } in materialGroups"
-                    :key="area.key"
-                    v-pack-area="area.key"
+                    v-for="{ area, columns } in materialGroups"
+                    :key="isReminderListView ? `${area.key}-list` : area.key"
+                    v-pack-area="isReminderListView ? null : area.key"
                     class="materials-v2-area-column"
-                    :aria-label="area.label">
+                    :class="{ 'materials-v2-area-column--split-reminders': columns.length === 2 }"
+                    :aria-label="isReminderListView ? undefined : area.label">
+                    <div
+                        v-for="column in columns"
+                        :key="column.label || area.key"
+                        class="materials-v2-area-cards"
+                        :role="column.label ? 'group' : undefined"
+                        :aria-label="column.label">
                     <v-card
-                        v-for="item in areaItems"
+                        v-for="item in column.items"
                         :key="item.id"
                         class="materials-v2-card"
-                        :class="`materials-v2-card--${area.key}`"
-                        :style="{ '--materials-v2-area-color': area.color }"
+                        :class="`materials-v2-card--${item.todo_priority ? 'todo' : area.key}`"
+                        :style="{ '--materials-v2-area-color': item.todo_priority ? todoAppearance.color : area.color }"
                         rounded="lg"
                         elevation="0"
-                        role="button"
-                        tabindex="0"
-                        :aria-label="`Details zu ${item.title} öffnen`"
-                        :aria-describedby="cardPreviewId === item.id ? `materials-v2-card-preview-${item.id}` : [
-                            `materials-v2-area-${item.id}`,
-                            `materials-v2-source-school-${item.id}`,
-                            itemCustomCategory(item) ? `materials-v2-card-category-${item.id}` : '',
-                            item.description ? `materials-v2-card-description-${item.id}` : '',
-                            item.attachments?.length ? `materials-v2-card-files-${item.id}` : '',
-                        ].filter(Boolean).join(' ')"
+                        :role="canUseOverviewAction(item) ? undefined : 'button'"
+                        :tabindex="canUseOverviewAction(item) ? undefined : 0"
+                        :aria-label="canUseOverviewAction(item) ? undefined : `Details zu ${item.title} öffnen`"
+                        :aria-describedby="canUseOverviewAction(item) ? undefined : cardDetailsDescription(item)"
                         @click="openMaterialCard(item, $event)"
                         @keydown.enter.self="openMaterialCard(item, $event)"
                         @keydown.space.self.prevent="openMaterialCard(item, $event)">
@@ -382,10 +390,10 @@
                         <v-card-text class="materials-v2-card-content pa-2">
                             <div class="materials-v2-card-heading">
                                 <span class="materials-v2-area-icon" aria-hidden="true">
-                                    <v-icon :icon="area.icon" size="20" />
+                                    <v-icon :icon="item.todo_priority ? todoAppearance.icon : area.icon" size="20" />
                                 </span>
                                 <span :id="`materials-v2-area-${item.id}`" class="materials-v2-card-area">
-                                    {{ area.label }}
+                                    {{ item.todo_priority ? 'To-do' : area.label }}
                                 </span>
                                 <span
                                     v-if="itemCustomCategory(item)"
@@ -393,9 +401,42 @@
                                     class="materials-v2-card-chip materials-v2-card-category">
                                     {{ itemCustomCategory(item) }}
                                 </span>
-                                <h2 class="materials-v2-card-title">{{ item.title }}</h2>
+                                <h2 class="materials-v2-card-title">
+                                    <button
+                                        v-if="canUseOverviewAction(item)"
+                                        type="button"
+                                        class="materials-v2-card-title-button"
+                                        :aria-label="`Details zu ${item.title} öffnen`"
+                                        :aria-describedby="cardDetailsDescription(item)"
+                                        @click.stop="openEditDialog(item)">
+                                        {{ item.title }}
+                                    </button>
+                                    <template v-else>{{ item.title }}</template>
+                                </h2>
                             </div>
-                            <div class="materials-v2-card-metadata d-flex align-center flex-wrap ga-1">
+                            <div
+                                :id="item.todo_priority ? `materials-v2-card-todo-${item.id}` : undefined"
+                                class="materials-v2-card-metadata d-flex align-center flex-wrap ga-1">
+                                <span v-if="item.todo_priority" class="materials-v2-todo-meta">
+                                    {{ item.todo_completed_at ? 'Erledigt' : 'Offen' }}
+                                </span>
+                                <span
+                                    v-if="item.todo_priority && item.todo_priority !== 'normal'"
+                                    class="materials-v2-card-chip materials-v2-todo-card-priority"
+                                    :aria-label="`Priorität ${todoPriorityLabel(item.todo_priority)}`">
+                                    <v-icon icon="mdi-flag-outline" size="13" aria-hidden="true" />
+                                    {{ todoPriorityLabel(item.todo_priority) }}
+                                </span>
+                                <v-btn
+                                    v-if="item.todo_priority && canUseOverviewAction(item)"
+                                    class="materials-v2-card-complete"
+                                    :icon="item.todo_completed_at ? 'mdi-checkbox-marked-outline' : 'mdi-checkbox-blank-outline'"
+                                    variant="text"
+                                    size="x-small"
+                                    :title="item.todo_completed_at ? 'Wieder öffnen' : 'Als erledigt markieren'"
+                                    :aria-label="todoCompletionAction(item)"
+                                    :disabled="updatingTodoIds.has(item.id)"
+                                    @click.stop="updateTodo(item, { completed: !item.todo_completed_at })" />
                                 <v-chip
                                     v-if="search.trim() && item.search_score"
                                     class="materials-v2-card-chip"
@@ -438,15 +479,15 @@
                                     <div class="materials-v2-reminder-meta">
                                         <span>{{ item.reminder_time ? `${item.reminder_time} Uhr` : 'Ganztägig' }}</span>
                                         <v-chip
-                                            v-if="reminderBadge(item.reminder_date)"
+                                            v-if="reminderBadge(item.reminder_date, schoolToday)"
                                             class="materials-v2-card-chip"
                                             size="x-small"
                                             :style="{
                                                 '--materials-v2-chip-accent':
-                                                    `rgb(var(--v-theme-${reminderBadge(item.reminder_date).color}, 97, 116, 130))`,
+                                                    `rgb(var(--v-theme-${reminderBadge(item.reminder_date, schoolToday).color}, 97, 116, 130))`,
                                             }"
                                             variant="outlined">
-                                            {{ reminderBadge(item.reminder_date).label }}
+                                            {{ reminderBadge(item.reminder_date, schoolToday).label }}
                                         </v-chip>
                                     </div>
                                 </div>
@@ -500,6 +541,17 @@
                                     <span class="d-sr-only">{{ item.attachments.length === 1 ? 'Datei' : 'Dateien' }}</span>
                                 </span>
                             </p>
+                            <div v-if="item.reminder_date && !item.todo_priority && canUseOverviewAction(item)"
+                                class="materials-v2-appointment-actions">
+                                <v-btn
+                                    class="materials-v2-appointment-delete"
+                                    icon="mdi-trash-can-outline"
+                                    variant="text"
+                                    size="small"
+                                    title="Termin löschen"
+                                    :aria-label="`Termin ${item.title} löschen`"
+                                    @click.stop="openDeleteDialog(item)" />
+                            </div>
                         </v-card-text>
                         <v-overlay
                             :model-value="cardPreviewId === item.id"
@@ -521,15 +573,17 @@
                             :max-height="400"
                             transition="materials-v2-card-unfold"
                             class="materials-v2-card-preview-overlay"
-                            content-class="materials-v2-card-preview"
+                            :content-class="item.todo_priority
+                                ? 'materials-v2-card-preview materials-v2-card-preview--todo'
+                                : 'materials-v2-card-preview'"
                             :content-props="{ id: `materials-v2-card-preview-${item.id}`, role: 'tooltip' }"
-                            :style="{ '--materials-v2-area-color': area.color }"
+                            :style="{ '--materials-v2-area-color': item.todo_priority ? todoAppearance.color : area.color }"
                             @update:model-value="updateCardPreview(item.id, $event)">
                             <div class="materials-v2-card-preview-heading">
                                 <span class="materials-v2-area-icon" aria-hidden="true">
-                                    <v-icon :icon="area.icon" size="18" />
+                                    <v-icon :icon="item.todo_priority ? todoAppearance.icon : area.icon" size="18" />
                                 </span>
-                                <span>{{ area.label }}</span>
+                                <span>{{ item.todo_priority ? 'To-do' : area.label }}</span>
                                 <span class="materials-v2-card-preview-school">{{ sourceSchoolName(item.school_id) }}</span>
                             </div>
                             <h2 class="materials-v2-card-preview-title">{{ item.title }}</h2>
@@ -561,8 +615,11 @@
                             </dl>
                         </v-overlay>
                     </v-card>
+                    </div>
                 </section>
             </div>
+
+            <p v-else-if="isReminderListView" class="materials-v2-reminder-empty">Keine Termine gefunden.</p>
 
             <v-card v-else-if="isAreaSelectionEmpty" class="materials-v2-empty" rounded="xl" elevation="0">
                 <p>Wähle oben einen oder mehrere Materialbereiche aus.</p>
@@ -610,13 +667,66 @@
                 </v-btn>
             </v-card>
 
-            <div v-if="!isReminderCalendarView && meta.last_page > 1" class="d-flex justify-center mt-7">
+            <div v-if="meta.last_page > 1" class="d-flex justify-center mt-7">
                 <v-pagination
                     v-model="page"
                     :length="meta.last_page"
                     :total-visible="7"
                     rounded="circle"
                     @update:model-value="loadItems" />
+            </div>
+            </section>
+            <section v-if="isReminderListView" aria-labelledby="materials-v2-todos-heading">
+                <h2 id="materials-v2-todos-heading" class="materials-v2-reminder-heading">To-dos</h2>
+                <v-skeleton-loader v-if="loading && !todos.length" type="heading" aria-hidden="true" />
+                <p v-else-if="!todos.length" class="materials-v2-reminder-empty">Keine To-dos gefunden.</p>
+                <ul v-else class="materials-v2-todo-list" :style="{ '--materials-v2-area-color': todoAppearance.color }">
+                    <li
+                        v-for="todo in todos"
+                        :key="todo.id"
+                        class="materials-v2-todo"
+                        :class="{ 'materials-v2-todo--completed': todo.todo_completed_at }">
+                        <label class="materials-v2-todo-checkbox">
+                            <input
+                                type="checkbox"
+                                :checked="Boolean(todo.todo_completed_at)"
+                                :disabled="todo.can_edit === false || updatingTodoIds.has(todo.id)"
+                                :aria-label="todoCompletionAction(todo)"
+                                @change="changeTodoCompletion(todo, $event)" />
+                        </label>
+                        <div class="materials-v2-todo-copy">
+                            <button type="button" class="materials-v2-todo-title" @click="openEditDialog(todo)">
+                                {{ todo.title }}
+                            </button>
+                            <div class="materials-v2-todo-actions">
+                                <MaterialsV2TodoPriority
+                                    v-if="todo.can_edit !== false"
+                                    :model-value="todo.todo_priority"
+                                    :options="todoPriorities"
+                                    :label="`Priorität für ${todo.title}`"
+                                    :disabled="updatingTodoIds.has(todo.id)"
+                                    @update:model-value="updateTodo(todo, { todo_priority: $event })" />
+                                <span v-else class="materials-v2-todo-meta">
+                                    Priorität {{ todoPriorityLabel(todo.todo_priority) }}
+                                </span>
+                                <span v-if="todo.todo_completed_at || todo.can_edit === false" class="materials-v2-todo-meta">
+                                    {{ todo.todo_completed_at ? 'Erledigt' : 'Offen' }}
+                                    <span v-if="todo.can_edit === false"> · {{ sourceSchoolName(todo.school_id) }}</span>
+                                </span>
+                            </div>
+                        </div>
+                    </li>
+                </ul>
+                <div v-if="todoMeta.last_page > 1" class="d-flex justify-center mt-7">
+                    <v-pagination
+                        v-model="todoPage"
+                        aria-label="To-do-Seiten"
+                        :length="todoMeta.last_page"
+                        :total-visible="5"
+                        rounded="circle"
+                        @update:model-value="loadItems" />
+                </div>
+            </section>
             </div>
                 </main>
             </div>
@@ -628,7 +738,16 @@
             aria-labelledby="materials-v2-material-dialog-title"
             persistent
             :max-width="isPlainLinkForm ? 940 : 744">
-            <v-card rounded="xl" class="materials-v2-material-dialog" @paste="handleSpecializedPaste">
+            <v-card
+                rounded="xl"
+                class="materials-v2-material-dialog"
+                :class="{ 'materials-v2-material-dialog--stored': materialDialog.item }"
+                :style="materialDialog.item
+                    ? { '--materials-v2-area-color': materialDialog.item.todo_priority
+                        ? todoAppearance.color
+                        : areaForItem(materialDialog.item).color }
+                    : undefined"
+                @paste="handleSpecializedPaste">
                 <v-card-title class="materials-v2-material-header">
                     <span class="materials-v2-material-header-icon" aria-hidden="true">
                         <v-icon :icon="materialDialogIcon" size="24" />
@@ -653,7 +772,7 @@
                         :disabled="materialDialog.saving"
                         @click="closeMaterialDialog" />
                 </v-card-title>
-                <v-card-text v-if="materialDialog.mode === 'view'" class="pa-6 pt-3">
+                <v-card-text v-if="materialDialog.mode === 'view'" class="materials-v2-material-view pa-6 pt-3">
                     <p class="text-body-2 text-medium-emphasis mb-3">
                         {{ sourceSchoolName(materialDialog.item.school_id) }} · Zum Bearbeiten in das Quellkonto wechseln.
                     </p>
@@ -663,6 +782,12 @@
                             {{ itemCustomCategory(materialDialog.item) }}
                         </v-chip>
                         <v-chip v-if="materialDialog.item.cluster" size="small">{{ materialDialog.item.cluster.name }}</v-chip>
+                        <v-chip v-if="materialDialog.item.todo_priority" size="small">
+                            To-do · {{ materialDialog.item.todo_completed_at ? 'Erledigt' : 'Offen' }}
+                        </v-chip>
+                        <v-chip v-if="materialDialog.item.todo_priority" size="small" variant="outlined">
+                            Priorität {{ todoPriorityLabel(materialDialog.item.todo_priority) }}
+                        </v-chip>
                         <span v-if="isVideoCategory(itemSystemCategory(materialDialog.item)) && materialDialog.item.duration_seconds">
                             Dauer {{ formatVideoDuration(materialDialog.item.duration_seconds) }}
                         </span>
@@ -723,12 +848,86 @@
                             hide-details="auto"
                             maxlength="255"
                             counter
+                            :persistent-counter="isReminderForm && (materialDialog.mode === 'create' || isTodoForm)"
                             autofocus
                             :error-messages="materialErrorMessages('title')"
                             :disabled="materialDialog.saving"
                             @update:model-value="hasEditedMaterialTitle = Boolean($event?.trim())"
                             @blur="validateMaterialField('title')" />
-                        <div v-if="isReminderForm" class="materials-v2-reminder-fields">
+                        <fieldset
+                            v-if="isReminderForm && materialDialog.mode === 'create'"
+                            class="materials-v2-reminder-kind"
+                            :disabled="materialDialog.saving">
+                            <legend>Art des Eintrags</legend>
+                            <div class="materials-v2-reminder-options">
+                                <label
+                                    class="materials-v2-reminder-option"
+                                    :style="{ '--reminder-option-accent': reminderArea.color }">
+                                    <input
+                                        v-model="materialForm.reminderKind"
+                                        type="radio"
+                                        name="reminder-kind"
+                                        value="appointment"
+                                        aria-labelledby="materials-v2-appointment-label"
+                                        aria-describedby="materials-v2-appointment-description" />
+                                    <span class="materials-v2-reminder-option-surface">
+                                        <span class="materials-v2-reminder-option-icon">
+                                            <v-icon :icon="reminderArea.icon" size="21" aria-hidden="true" />
+                                        </span>
+                                        <span>
+                                            <strong id="materials-v2-appointment-label">Termin</strong>
+                                            <small id="materials-v2-appointment-description">Mit Datum</small>
+                                        </span>
+                                        <v-icon class="materials-v2-reminder-option-check" icon="mdi-check" size="18" aria-hidden="true" />
+                                    </span>
+                                </label>
+                                <label class="materials-v2-reminder-option">
+                                    <input
+                                        v-model="materialForm.reminderKind"
+                                        type="radio"
+                                        name="reminder-kind"
+                                        value="todo"
+                                        aria-labelledby="materials-v2-todo-label"
+                                        aria-describedby="materials-v2-todo-description" />
+                                    <span class="materials-v2-reminder-option-surface">
+                                        <span class="materials-v2-reminder-option-icon">
+                                            <v-icon :icon="todoAppearance.icon" size="21" aria-hidden="true" />
+                                        </span>
+                                        <span>
+                                            <strong id="materials-v2-todo-label">To-do</strong>
+                                            <small id="materials-v2-todo-description">Ohne Datum</small>
+                                        </span>
+                                        <v-icon class="materials-v2-reminder-option-check" icon="mdi-check" size="18" aria-hidden="true" />
+                                    </span>
+                                </label>
+                            </div>
+                        </fieldset>
+                        <div v-if="isTodoForm && materialDialog.mode === 'edit'" class="materials-v2-todo-edit-options">
+                            <div>
+                                <div class="materials-v2-todo-edit-label">Priorität</div>
+                                <MaterialsV2TodoPriority
+                                    :model-value="materialForm.todoPriority ?? materialDialog.item.todo_priority"
+                                    :options="todoPriorities"
+                                    label="Priorität"
+                                    :disabled="materialDialog.saving"
+                                    @update:model-value="materialForm.todoPriority = $event" />
+                                <p v-if="formErrors.todo_priority.length" class="text-error text-caption" role="alert">
+                                    {{ formErrors.todo_priority.join(' ') }}
+                                </p>
+                            </div>
+                            <label class="materials-v2-todo-edit-completion">
+                                <input
+                                    type="checkbox"
+                                    :checked="materialForm.todoCompleted ?? Boolean(materialDialog.item.todo_completed_at)"
+                                    :disabled="materialDialog.saving"
+                                    @change="materialForm.todoCompleted = $event.target.checked" />
+                                Erledigt
+                            </label>
+                            <p v-if="formErrors.completed.length" class="text-error text-caption" role="alert">
+                                {{ formErrors.completed.join(' ') }}
+                            </p>
+                        </div>
+                        <div v-if="isReminderForm && !isTodoForm" class="materials-v2-reminder-fields">
                             <v-text-field
                                 v-model="materialForm.reminderDate"
                                 type="date"
@@ -990,7 +1189,9 @@
                     <div class="materials-v2-material-meta">
                         <section class="materials-v2-material-assignment" aria-labelledby="materials-v2-material-assignment-title">
                             <h3 id="materials-v2-material-assignment-title">Zuordnung</h3>
-                            <div class="materials-v2-material-assignment-fields">
+                            <div
+                                class="materials-v2-material-assignment-fields"
+                                :class="{ 'materials-v2-material-assignment-fields--reminder': isReminderForm }">
                                 <v-select
                                     v-model="materialForm.category"
                                     class="materials-v2-system-chooser"
@@ -1002,11 +1203,11 @@
                                     variant="outlined"
                                     hide-details="auto"
                                     :error-messages="materialErrorMessages('system_category')"
-                                    :disabled="materialDialog.saving" />
+                                    :disabled="materialDialog.saving || (materialDialog.mode === 'edit' && isTodoForm)" />
                                 <v-combobox
                                     v-model="materialForm.personalCategory"
                                     class="materials-v2-category-chooser"
-                                    label="Eigene Kategorie (optional)"
+                                    label="Kategorien"
                                     density="comfortable"
                                     variant="outlined"
                                     hide-details="auto"
@@ -1017,10 +1218,10 @@
                                     :error-messages="materialErrorMessages('custom_category')"
                                     :disabled="materialDialog.saving"
                                     hint="Bestehende Kategorie wählen oder eine neue eingeben"
-                                    persistent-hint
+                                    :persistent-hint="!isReminderForm"
                                     @blur="validateMaterialField('custom_category')" />
                                 <v-text-field
-                                    v-if="materialDialog.mode === 'edit' || isDocumentForm"
+                                    v-if="!isReminderForm && (materialDialog.mode === 'edit' || isDocumentForm)"
                                     v-model="materialForm.keywords"
                                     class="materials-v2-keywords-field"
                                     label="Eigene Stichworte (optional)"
@@ -1033,13 +1234,11 @@
                                     :error-messages="materialErrorMessages('user_keywords')"
                                     :disabled="materialDialog.saving"
                                     @blur="validateMaterialField('user_keywords')" />
-                            </div>
-                        </section>
                         <section
                             v-if="isClusterableForm"
-                            class="materials-v2-material-assignment"
-                            aria-labelledby="materials-v2-material-cluster-title">
-                            <h3 id="materials-v2-material-cluster-title">Cluster-Zuordnung</h3>
+                            class="materials-v2-material-assignment materials-v2-material-cluster"
+                            :aria-labelledby="isReminderForm ? undefined : 'materials-v2-material-cluster-title'">
+                            <h3 v-if="!isReminderForm" id="materials-v2-material-cluster-title">Cluster-Zuordnung</h3>
                             <v-combobox
                                 v-model="materialForm.clusterName"
                                 class="materials-v2-cluster-chooser"
@@ -1059,8 +1258,10 @@
                                 no-data-text="Kein ähnlicher Cluster gefunden"
                                 :hide-no-data="false"
                                 hint="Tippen, um Cluster auch über Wortteile oder kleine Tippfehler zu finden"
-                                persistent-hint
+                                :persistent-hint="!isReminderForm"
                                 @blur="validateMaterialField('cluster_name')" />
+                        </section>
+                            </div>
                         </section>
                         <section
                             v-if="materialDialog.mode === 'edit' && (!isDefaultForm || isFileForm)"
@@ -1195,7 +1396,7 @@
                             :loading="materialDialog.saving"
                             :disabled="
                                 !materialForm.title.trim()
-                                || (isReminderForm && !materialForm.reminderDate)
+                                || (isReminderForm && !isTodoForm && !materialForm.reminderDate)
                                 || (isScreenshotForm && materialDialog.mode === 'create' && !screenshotFile)
                                 || (isFileForm && materialDialog.mode === 'create' && !materialFiles.length)
                                 || (isLinkForm && !materialForm.linkUrl.trim() && !canKeepLegacyVideoWithoutLink)
@@ -1490,8 +1691,10 @@ import {
 import { useMaterialV2Precognition } from '@/domains/materialsV2/useMaterialV2Precognition'
 import { useMaterialsV2Polling } from '@/domains/materialsV2/useMaterialsV2Polling'
 import { resolveSelectedSchoolLogoSrc } from '@/helpers/adminSchoolLogo'
+import { applicationDate } from '@/helpers/date'
 import MaterialsV2Calendar from '@/pages/admin/materialsV2/components/MaterialsV2Calendar.vue'
 import MaterialsV2Header from '@/pages/admin/materialsV2/components/MaterialsV2Header.vue'
+import MaterialsV2TodoPriority from '@/pages/admin/materialsV2/components/MaterialsV2TodoPriority.vue'
 import CurriculumPdfPreview from '@/pages/admin/teaching/curricula/CurriculumPdfPreview.vue'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useMaterialsV2Store } from '@/stores/admin/materialsV2/MaterialsV2Store'
@@ -1663,6 +1866,8 @@ const {
     loading,
     loadError,
     meta,
+    todos,
+    todoMeta,
 } = storeToRefs(materialsStore)
 
 const screenshotMimeTypes = ['image/gif', 'image/jpeg', 'image/png', 'image/webp']
@@ -1670,6 +1875,12 @@ const fileInputAccept = '.csv,.doc,.docx,.gif,.htm,.html,.jpeg,.jpg,.md,.odp,.od
 const reminderDisplayModeOptions = ['standard', 'calendar']
 const calendarDisplayModeOptions = ['month', 'week']
 const calendarWeekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
+const todoPriorities = [
+    { title: 'Normal', value: 'normal' },
+    { title: 'Hoch', value: 'high' },
+    { title: 'Sehr hoch', value: 'very_high' },
+]
+const todoPriorityOrder = new Map(todoPriorities.map(({ value }, index) => [value, index]))
 const clustersViewValue = '__clusters__'
 const customCategoryPrefix = 'custom:'
 const materialAreas = [
@@ -1681,6 +1892,8 @@ const materialAreas = [
     { name: noteCategoryName, key: 'note', color: '#ffd731' },
 ].map((area) => ({ ...area, label: area.name, icon: categoryIcon(area.name) }))
 const materialAreaNames = materialAreas.map((area) => area.name)
+const reminderArea = materialAreas.find((area) => area.name === reminderCategoryName)
+const todoAppearance = { icon: 'mdi-checkbox-marked-outline', color: reminderArea.color }
 const search = ref('')
 const cardPreviewId = ref(null)
 const selectedSchoolId = ref(0)
@@ -1689,7 +1902,10 @@ const selectedClusterId = ref(clusterIdFromQuery(route.query.cluster))
 const reminderDisplayMode = ref(reminderDisplayModeFromQuery(route.query.view))
 const calendarDisplayMode = ref(calendarDisplayModeFromQuery(route.query.calendar))
 const calendarFocusDate = ref(calendarDateFromQuery(route.query.date))
+const schoolToday = ref(parseCalendarDate(applicationDate()))
 const page = ref(1)
+const todoPage = ref(1)
+const updatingTodoIds = reactive(new Set())
 const isAutomaticTagEditing = ref(false)
 const hasEditedMaterialTitle = ref(false)
 const screenshotPreviewUrl = ref('')
@@ -1706,6 +1922,9 @@ const materialForm = reactive({
     personalCategory: '',
     clusterName: '',
     description: '',
+    reminderKind: 'appointment',
+    todoPriority: null,
+    todoCompleted: null,
     reminderDate: '',
     reminderTime: '',
     linkUrl: '',
@@ -1721,6 +1940,8 @@ const formErrors = reactive({
     description: [],
     reminder_date: [],
     reminder_time: [],
+    todo_priority: [],
+    completed: [],
     link_url: [],
     duration_seconds: [],
     user_keywords: [],
@@ -1793,6 +2014,7 @@ let searchTimer = null
 let linkPreviewTimer = null
 let linkPreviewRequestId = 0
 let isResettingFiltersAfterCreate = false
+let pendingFilterNavigation = null
 let isInitialLoad = true
 const { configurePolling } = useMaterialsV2Polling(() => {
     if (!loading.value) {
@@ -1815,12 +2037,13 @@ const materialGroups = computed(() => {
     const groups = new Map([...materialAreas, unassignedMaterialArea].map((area) => [area.key, { area, items: [] }]))
 
     for (const item of items.value) {
-        const areaName = String(itemSystemCategory(item) || '').trim().toLocaleLowerCase('de-AT')
-        const area = materialAreaByName.get(areaName) ?? unassignedMaterialArea
+        const area = areaForItem(item)
         groups.get(area.key).items.push(item)
     }
 
-    const visibleGroups = [...groups.values()].filter((group) => group.items.length > 0)
+    const visibleGroups = [...groups.values()]
+        .filter((group) => group.items.length > 0)
+        .map((group) => ({ ...group, columns: materialColumns(group) }))
     const allMeasured = visibleGroups.every(({ area }) => packedAreaHeights[area.key] !== undefined)
 
     // Starting with taller groups leaves shorter groups available to fill the shorter columns.
@@ -1828,9 +2051,40 @@ const materialGroups = computed(() => {
         ? packedAreaHeights[second.area.key] - packedAreaHeights[first.area.key]
         : second.items.length - first.items.length)
 })
+
+function materialColumns({ area, items: areaItems }) {
+    if (area.key !== reminderArea.key) {
+        return [{ items: areaItems }]
+    }
+
+    const appointments = areaItems.filter((item) => !item.todo_priority)
+    const tasks = areaItems.filter((item) => item.todo_priority).sort(compareOverviewTodos)
+    if (!appointments.length || !tasks.length) {
+        return [{ items: appointments.length ? appointments : tasks }]
+    }
+
+    return [{ label: 'Termine', items: appointments }, { label: 'To-dos', items: tasks }]
+}
+
+function compareOverviewTodos(first, second) {
+    const completedOrder = Number(Boolean(first.todo_completed_at)) - Number(Boolean(second.todo_completed_at))
+    if (completedOrder !== 0) {
+        return completedOrder
+    }
+
+    if (first.todo_completed_at) {
+        return Date.parse(second.todo_completed_at) - Date.parse(first.todo_completed_at)
+    }
+
+    return (todoPriorityOrder.get(second.todo_priority) ?? 0) - (todoPriorityOrder.get(first.todo_priority) ?? 0)
+}
 const packedAreaObservers = new WeakMap()
 const vPackArea = {
     mounted(element, { value: areaKey }) {
+        if (!areaKey) {
+            return
+        }
+
         const updateSpan = () => {
             const height = Math.ceil(element.getBoundingClientRect().height)
             if (height <= 0) {
@@ -1849,6 +2103,10 @@ const vPackArea = {
         }
     },
     beforeUnmount(element, { value: areaKey }) {
+        if (!areaKey) {
+            return
+        }
+
         packedAreaObservers.get(element)?.disconnect()
         packedAreaObservers.delete(element)
         delete packedAreaHeights[areaKey]
@@ -1911,6 +2169,8 @@ const isReminderCategorySelected = computed(() => isReminderCategory(selectedCat
 const isReminderCalendarView = computed(
     () => isReminderCategorySelected.value && reminderDisplayMode.value === 'calendar',
 )
+const isReminderListView = computed(() => isReminderCategorySelected.value && !isReminderCalendarView.value)
+const visibleResultCount = computed(() => meta.value.total + (isReminderListView.value ? todoMeta.value.total : 0))
 const reminderViewSelection = computed({
     get() {
         return reminderDisplayMode.value === 'calendar' ? calendarDisplayMode.value : 'standard'
@@ -1941,6 +2201,7 @@ const calendarDays = computed(() => {
     return buildCalendarDays({
         focusDate,
         range: calendarVisibleRange.value,
+        today: schoolToday.value,
         items: items.value.map((item) => ({ ...item, source_school_name: sourceSchoolName(item.school_id) })),
     })
 })
@@ -1964,6 +2225,7 @@ const schoolLogoSrc = computed(() =>
     resolveSelectedSchoolLogoSrc(adminStore.config?.selected_school?.logo),
 )
 const isReminderForm = computed(() => isReminderCategory(materialForm.category))
+const isTodoForm = computed(() => isReminderForm.value && materialForm.reminderKind === 'todo')
 const isScreenshotForm = computed(() => isScreenshotCategory(materialForm.category))
 const isLinkForm = computed(() => usesLinkUrl(materialForm.category))
 const isVideoForm = computed(() => isVideoCategory(materialForm.category))
@@ -2012,7 +2274,11 @@ const linkPreviewAlertTitle = computed(() => ({
 }[linkPreview.state] || ''))
 const materialDialogIcon = computed(() => {
     if (materialDialog.mode === 'view') {
-        return categoryIcon(itemSystemCategory(materialDialog.item))
+        return materialDialog.item.todo_priority ? todoAppearance.icon : categoryIcon(itemSystemCategory(materialDialog.item))
+    }
+
+    if (isTodoForm.value) {
+        return todoAppearance.icon
     }
 
     if (isReminderForm.value) {
@@ -2044,6 +2310,10 @@ const materialDialogIcon = computed(() => {
 const materialDialogTitle = computed(() => {
     if (materialDialog.mode === 'view') {
         return materialDialog.item.title
+    }
+
+    if (isTodoForm.value) {
+        return materialDialog.mode === 'create' ? 'To-do hinzufügen' : 'To-do bearbeiten'
     }
 
     if (isReminderForm.value) {
@@ -2105,6 +2375,39 @@ function itemSystemCategory(item) {
         : (isDefaultCategory(item?.category) ? item.category : null)
 }
 
+function areaForItem(item) {
+    const areaName = String(itemSystemCategory(item) || '').trim().toLocaleLowerCase('de-AT')
+
+    return materialAreaByName.get(areaName) ?? unassignedMaterialArea
+}
+
+function todoPriorityLabel(value) {
+    return todoPriorities.find((priority) => priority.value === value)?.title ?? ''
+}
+
+function todoCompletionAction(todo) {
+    return todo.todo_completed_at ? `${todo.title} wieder öffnen` : `${todo.title} als erledigt markieren`
+}
+
+function canUseOverviewAction(item) {
+    return item.can_edit === true && Boolean(item.todo_priority || item.reminder_date)
+}
+
+function cardDetailsDescription(item) {
+    if (cardPreviewId.value === item.id) {
+        return `materials-v2-card-preview-${item.id}`
+    }
+
+    return [
+        `materials-v2-area-${item.id}`,
+        `materials-v2-source-school-${item.id}`,
+        itemCustomCategory(item) ? `materials-v2-card-category-${item.id}` : '',
+        item.todo_priority ? `materials-v2-card-todo-${item.id}` : '',
+        item.description ? `materials-v2-card-description-${item.id}` : '',
+        item.attachments?.length ? `materials-v2-card-files-${item.id}` : '',
+    ].filter(Boolean).join(' ')
+}
+
 function usesNoteField(item) {
     const category = itemSystemCategory(item)
 
@@ -2142,6 +2445,7 @@ watch(search, () => {
 
     searchTimer = window.setTimeout(() => {
         page.value = 1
+        todoPage.value = 1
         loadItems()
     }, 350)
 })
@@ -2152,6 +2456,7 @@ watch(selectedSchoolId, async (schoolId) => {
     }
 
     page.value = 1
+    todoPage.value = 1
     if (!isClusterView.value) {
         await Promise.all([loadConfig(), loadItems()])
 
@@ -2162,6 +2467,12 @@ watch(selectedSchoolId, async (schoolId) => {
     const previousClusterId = selectedClusterId.value
     if (await loadConfig() && selectedSchoolId.value === schoolId && selectedClusterId.value === previousClusterId) {
         await loadItems()
+    }
+})
+
+watch([() => materialDialog.open, isReminderForm, isTodoForm], ([open, reminder, todo]) => {
+    if (open && reminder && !todo && materialDialog.mode === 'create' && !materialForm.reminderDate) {
+        materialForm.reminderDate = applicationDate()
     }
 })
 
@@ -2204,6 +2515,7 @@ watch(selectedCategory, (category) => {
     }
 
     page.value = 1
+    todoPage.value = 1
     loadItems()
 })
 
@@ -2249,8 +2561,11 @@ watch(reminderDisplayMode, () => {
     }
 
     page.value = 1
+    todoPage.value = 1
     syncRouteQuery(selectedCategory.value)
-    loadItems()
+    if (!isResettingFiltersAfterCreate) {
+        loadItems()
+    }
 })
 
 watch([calendarDisplayMode, calendarFocusDate], () => {
@@ -2323,6 +2638,7 @@ async function loadItems() {
         return
     }
 
+    schoolToday.value = parseCalendarDate(applicationDate())
     const range = isReminderCalendarView.value
         ? {
             start: formatCalendarDate(calendarVisibleRange.value.start),
@@ -2340,16 +2656,41 @@ async function loadItems() {
         clusterId: isClusterView.value ? selectedClusterId.value : undefined,
         sourceSchoolId: selectedSchoolId.value,
         page: page.value,
+        splitReminders: isReminderListView.value,
+        todoPage: todoPage.value,
         calendarRange: range,
         reminderCategory: reminderCategoryName,
     })
 
     if (materialDialog.open && materialDialog.mode === 'edit' && materialDialog.item) {
-        const refreshedItem = items.value.find((item) => item.id === materialDialog.item.id)
+        const refreshedItem = [...items.value, ...todos.value].find((item) => item.id === materialDialog.item.id)
         if (refreshedItem) {
             materialDialog.item = refreshedItem
         }
     }
+}
+
+async function updateTodo(todo, changes) {
+    if (todo.can_edit === false || updatingTodoIds.has(todo.id)) {
+        return
+    }
+
+    updatingTodoIds.add(todo.id)
+    try {
+        const response = await axios.patch(materialsV2Api.updateTodo(todo), changes)
+        applyUpdatedMaterial(response.data?.data)
+        await loadItems()
+    } catch (error) {
+        notify(apiErrorMessage(error, 'Das To-do konnte nicht aktualisiert werden.'), 'error')
+    } finally {
+        updatingTodoIds.delete(todo.id)
+    }
+}
+
+function changeTodoCompletion(todo, event) {
+    const completed = event.target.checked
+    event.target.checked = Boolean(todo.todo_completed_at)
+    void updateTodo(todo, { completed })
 }
 
 async function loadConfig() {
@@ -2406,6 +2747,12 @@ function toggleArea(category, event) {
     selectCategory(normalizeAreaSelection(
         selected.includes(category) ? selected.filter((name) => name !== category) : [...selected, category],
     ))
+}
+
+function selectOnlyArea(category) {
+    if (isDefaultCategory(category)) {
+        selectCategory(category)
+    }
 }
 
 function reloadAfterCloudCopy() {
@@ -2521,11 +2868,20 @@ function syncRouteQuery(category, leaveAdministration = false) {
         delete query.view
     }
 
-    if (JSON.stringify(query) === JSON.stringify(route.query)) {
+    const queryKey = JSON.stringify(query)
+    if (pendingFilterNavigation?.queryKey === queryKey
+        || (!pendingFilterNavigation && queryKey === JSON.stringify(route.query))) {
         return
     }
 
-    router.replace({ query }).catch(() => {})
+    // A replacement for the current URL also cancels a pending, intermediate toggle.
+    const navigation = { queryKey }
+    pendingFilterNavigation = navigation
+    router.replace({ query }).catch(() => {}).finally(() => {
+        if (pendingFilterNavigation === navigation) {
+            pendingFilterNavigation = null
+        }
+    })
 }
 
 function queryString(value) {
@@ -2549,7 +2905,7 @@ function calendarDisplayModeFromQuery(calendar) {
 function calendarDateFromQuery(date) {
     const normalizedDate = queryString(date)
 
-    return isCalendarDate(normalizedDate) ? normalizedDate : formatCalendarDate(new Date())
+    return isCalendarDate(normalizedDate) ? normalizedDate : applicationDate()
 }
 
 function moveCalendar(direction) {
@@ -2557,7 +2913,7 @@ function moveCalendar(direction) {
 }
 
 function showToday() {
-    calendarFocusDate.value = formatCalendarDate(new Date())
+    calendarFocusDate.value = applicationDate()
 }
 
 async function jumpToAdjacentReminder(direction) {
@@ -3126,6 +3482,7 @@ async function openEditDialog(item) {
     materialForm.personalCategory = itemCustomCategory(item) || ''
     materialForm.clusterName = item.cluster?.name || ''
     materialForm.description = item.description || ''
+    materialForm.reminderKind = item.todo_priority ? 'todo' : 'appointment'
     materialForm.reminderDate = item.reminder_date || ''
     materialForm.reminderTime = item.reminder_time || ''
     materialForm.linkUrl = item.link_url || ''
@@ -3174,6 +3531,7 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
     materialDialog.saving = true
     const isCreating = materialDialog.mode === 'create'
     const isSavingReminder = isReminderForm.value
+    const isSavingTodo = isTodoForm.value
     const isSavingScreenshot = isScreenshotForm.value
     const isSavingLink = isLinkForm.value
     const isSavingVideo = isVideoForm.value
@@ -3215,7 +3573,9 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
                 payload.append('description', materialForm.description.trim())
             }
 
-            if (isSavingReminder) {
+            if (isSavingTodo) {
+                payload.append('reminder_kind', 'todo')
+            } else if (isSavingReminder) {
                 payload.append('reminder_date', materialForm.reminderDate)
                 if (materialForm.reminderTime) {
                     payload.append('reminder_time', materialForm.reminderTime)
@@ -3245,13 +3605,19 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
                 ...(materialForm.description !== (editedItem.description || '')
                     ? { description: materialForm.description.trim() || null }
                     : {}),
-                reminder_date: isSavingReminder ? materialForm.reminderDate : null,
-                reminder_time: isSavingReminder ? materialForm.reminderTime || null : null,
+                reminder_date: isSavingReminder && !isSavingTodo ? materialForm.reminderDate : null,
+                reminder_time: isSavingReminder && !isSavingTodo ? materialForm.reminderTime || null : null,
+                ...(isSavingTodo && materialForm.todoPriority !== null
+                    ? { todo_priority: materialForm.todoPriority }
+                    : {}),
+                ...(isSavingTodo && materialForm.todoCompleted !== null
+                    ? { completed: materialForm.todoCompleted }
+                    : {}),
                 ...(isSavingLink && !hasUnchangedLink() ? { link_url: linkUrl } : {}),
                 ...(isSavingVideo && videoDurationSeconds.value !== (editedItem.duration_seconds ?? null)
                     ? { duration_seconds: videoDurationSeconds.value }
                     : {}),
-                ...(materialForm.keywords !== (editedItem.user_keywords || []).join(', ')
+                ...(!isSavingReminder && materialForm.keywords !== (editedItem.user_keywords || []).join(', ')
                     ? { user_keywords: normalizedKeywords() }
                     : {}),
             })
@@ -3289,15 +3655,19 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
                           ? fileCategoryName
                         : isSavingNote
                           ? noteCategoryName
-                        : null,
+                          : null,
+                isSavingTodo,
             )
         } else {
             page.value = 1
+            todoPage.value = 1
         }
 
         await Promise.all([loadItems(), loadConfig()])
         notify(
-            isSavingReminder
+            isSavingTodo
+                ? 'To-do gespeichert.'
+                : isSavingReminder
                 ? 'Termin gespeichert.'
                 : isSavingScreenshot
                   ? 'Screenshot gespeichert.'
@@ -3327,7 +3697,7 @@ async function saveMaterial({ forceNewCategory = false, forceNewCluster = false 
     }
 }
 
-async function resetFiltersAfterCreate(category = null) {
+async function resetFiltersAfterCreate(category = null, isTodo = false) {
     window.clearTimeout(searchTimer)
     isResettingFiltersAfterCreate = true
     search.value = ''
@@ -3335,10 +3705,14 @@ async function resetFiltersAfterCreate(category = null) {
         selectedSchoolId.value = 0
     }
     const current = selectedCategory.value
-    selectedCategory.value = Array.isArray(current) && current.length > 1 && category
+    if (isTodo) {
+        reminderDisplayMode.value = 'standard'
+    }
+    selectedCategory.value = !isTodo && Array.isArray(current) && current.length > 1 && category
         ? normalizeAreaSelection([...current, category])
         : (category || allCategoriesValue)
     page.value = 1
+    todoPage.value = 1
 
     await nextTick()
 
@@ -3555,6 +3929,11 @@ function applyUpdatedMaterial(updatedItem) {
         items.value[index] = updatedItem
     }
 
+    const todoIndex = todos.value.findIndex((item) => item.id === updatedItem.id)
+    if (todoIndex !== -1) {
+        todos.value[todoIndex] = updatedItem
+    }
+
     if (materialDialog.item?.id === updatedItem.id) {
         materialDialog.item = updatedItem
     }
@@ -3588,6 +3967,9 @@ function resetForm() {
     materialForm.personalCategory = ''
     materialForm.clusterName = ''
     materialForm.description = ''
+    materialForm.reminderKind = 'appointment'
+    materialForm.todoPriority = null
+    materialForm.todoCompleted = null
     materialForm.reminderDate = ''
     materialForm.reminderTime = ''
     materialForm.linkUrl = ''
@@ -3620,6 +4002,8 @@ function applyValidationErrors(error) {
     formErrors.description = validationMessages(error, 'description')
     formErrors.reminder_date = validationMessages(error, 'reminder_date')
     formErrors.reminder_time = validationMessages(error, 'reminder_time')
+    formErrors.todo_priority = validationMessages(error, 'todo_priority')
+    formErrors.completed = validationMessages(error, 'completed')
     formErrors.link_url = validationMessages(error, 'link_url')
     formErrors.duration_seconds = validationMessages(error, 'duration_seconds')
     formErrors.user_keywords = validationMessages(error, 'user_keywords')
@@ -3982,8 +4366,97 @@ function notify(message, type = 'success') {
 }
 
 .materials-v2-card-grid--packed {
+    container: materials-card-grid / inline-size;
     grid-auto-flow: row dense;
     grid-auto-rows: 1px;
+}
+
+.materials-v2-reminders-split {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    align-items: start;
+    gap: 1.5rem;
+}
+
+.materials-v2-reminders-split > section,
+.materials-v2-todo-copy {
+    min-width: 0;
+}
+
+.materials-v2-reminders-split .materials-v2-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.materials-v2-reminder-heading {
+    margin-bottom: 0.6rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+.materials-v2-reminder-empty {
+    padding-block: 0.7rem;
+}
+
+.materials-v2-todo-list {
+    display: grid;
+    gap: 0.4rem;
+    padding: 0;
+    list-style: none;
+}
+
+.materials-v2-todo {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    column-gap: 0.35rem;
+    padding: 0.45rem 0.6rem 0.45rem 0.25rem;
+    border: 1px solid rgba(var(--v-theme-on-surface), 0.13);
+    border-inline-start: 4px solid var(--materials-v2-area-color);
+    border-radius: 0.55rem;
+    background: rgb(var(--v-theme-surface));
+}
+
+.materials-v2-todo-checkbox {
+    display: grid;
+    width: 44px;
+    min-height: 44px;
+    place-items: center;
+}
+
+.materials-v2-todo-checkbox input {
+    width: 1.15rem;
+    height: 1.15rem;
+    accent-color: rgb(var(--v-theme-primary));
+}
+
+.materials-v2-todo-title {
+    min-height: 38px;
+    max-width: 100%;
+    padding-block: 0.25rem;
+    text-align: start;
+    font-weight: 650;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-todo-title:hover {
+    text-decoration: underline;
+}
+
+.materials-v2-todo--completed .materials-v2-todo-title {
+    text-decoration: line-through;
+}
+
+.materials-v2-todo-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.65rem;
+}
+
+.materials-v2-todo-meta {
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
 }
 
 .materials-v2-area-column {
@@ -3991,6 +4464,26 @@ function notify(message, type = 'success') {
     min-width: 0;
     padding-bottom: 0.4rem;
     gap: 0.4rem;
+}
+
+.materials-v2-area-cards {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: 0.4rem;
+}
+
+.materials-v2-area-column--split-reminders {
+    align-items: start;
+    gap: 0.75rem;
+}
+
+@container materials-card-grid (min-width: 25.5rem) {
+    .materials-v2-area-column--split-reminders {
+        grid-column: span 2;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 0.5rem;
+    }
 }
 
 .materials-v2-card {
@@ -4017,6 +4510,65 @@ function notify(message, type = 'success') {
     box-shadow: 0 18px 50px rgba(23, 45, 59, 0.12);
 }
 
+.materials-v2-card--todo,
+.materials-v2-card--todo:hover {
+    --materials-v2-area-ink: #172d3b;
+    border: 1px solid rgba(var(--v-theme-on-surface), 0.13);
+    border-inline-start: 4px solid var(--materials-v2-area-color);
+    background: rgb(var(--v-theme-surface));
+}
+
+.materials-v2-card--todo .materials-v2-source-school {
+    border-bottom-color: rgba(var(--v-theme-on-surface), 0.13);
+    background: transparent;
+    color: var(--materials-v2-muted);
+}
+
+.materials-v2-card--todo .materials-v2-area-icon,
+.materials-v2-card-preview-overlay :deep(.materials-v2-card-preview--todo .materials-v2-area-icon) {
+    background: #f0f2f4;
+    color: #172d3b;
+}
+
+.materials-v2-card--todo .materials-v2-card-chip {
+    border-color: rgba(var(--v-theme-on-surface), 0.18);
+    background: #f0f2f4;
+    color: #172d3b;
+}
+
+.materials-v2-card--todo .materials-v2-card-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-todo-card-priority {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.1rem 0.35rem;
+    border: 1px solid;
+    border-radius: 0.4rem;
+    font-size: 0.73rem;
+    line-height: 1.2;
+}
+
+.materials-v2-card-complete {
+    min-width: 34px;
+    min-height: 34px;
+    margin-inline-start: auto;
+}
+
+.materials-v2-appointment-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.15rem;
+}
+
+.materials-v2-appointment-delete:hover,
+.materials-v2-appointment-delete:focus-visible {
+    color: rgb(var(--v-theme-error));
+}
+
 .materials-v2-card-preview-overlay :deep(.materials-v2-card-preview) {
     padding: 1.15rem 1.3rem 1.3rem;
     overflow: auto;
@@ -4027,6 +4579,12 @@ function notify(message, type = 'success') {
     color: #172d3b;
     box-shadow: 0 16px 42px rgba(23, 45, 59, 0.22);
     overflow-wrap: anywhere;
+}
+
+.materials-v2-card-preview-overlay :deep(.materials-v2-card-preview--todo) {
+    border: 1px solid rgba(var(--v-theme-on-surface), 0.13);
+    border-inline-start: 4px solid var(--materials-v2-area-color);
+    background: rgb(var(--v-theme-surface));
 }
 
 .materials-v2-card-preview-heading {
@@ -4280,6 +4838,22 @@ function notify(message, type = 'success') {
     line-height: 1.3;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.materials-v2-card-title-button {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    font: inherit;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: inherit;
+}
+
+.materials-v2-card-title-button:focus-visible {
+    border-radius: 0.2rem;
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: -2px;
 }
 
 .materials-v2-card--note .materials-v2-card-title,
@@ -4710,6 +5284,16 @@ function notify(message, type = 'success') {
     --materials-v2-dialog-line: rgba(var(--v-theme-on-surface), 0.11);
 }
 
+.materials-v2-material-dialog--stored .materials-v2-material-header,
+.materials-v2-material-dialog--stored .materials-v2-material-body,
+.materials-v2-material-dialog--stored .materials-v2-material-view {
+    background: color-mix(in srgb, var(--materials-v2-area-color) 13%, rgb(var(--v-theme-surface)));
+}
+
+.materials-v2-material-dialog--stored .materials-v2-material-header {
+    box-shadow: inset 0 4px var(--materials-v2-area-color);
+}
+
 .materials-v2-material-header {
     display: flex;
     align-items: center;
@@ -4776,7 +5360,7 @@ function notify(message, type = 'success') {
     display: contents;
 }
 
-.materials-v2-material-dialog > .materials-v2-material-body--link {
+.materials-v2-material-dialog:not(.materials-v2-material-dialog--stored) > .materials-v2-material-body--link {
     background: rgba(var(--v-theme-primary), 0.045);
 }
 
@@ -4828,6 +5412,118 @@ function notify(message, type = 'success') {
     gap: 0.75rem;
 }
 
+.materials-v2-reminder-kind {
+    min-width: 0;
+    border: 0;
+}
+
+.materials-v2-reminder-kind legend {
+    margin-bottom: 0.4rem;
+    font-weight: 650;
+}
+
+.materials-v2-reminder-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+    gap: 0.55rem;
+}
+
+.materials-v2-reminder-option {
+    --reminder-option-accent: rgb(var(--v-theme-primary));
+    position: relative;
+    cursor: pointer;
+}
+
+.materials-v2-reminder-option input {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    appearance: none;
+    opacity: 0;
+    cursor: inherit;
+}
+
+.materials-v2-reminder-option-surface {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    min-height: 3.5rem;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.4rem 0.65rem;
+    border: 1px solid rgba(var(--v-theme-on-surface), 0.28);
+    border-radius: 0.5rem;
+    background: rgb(var(--v-theme-surface));
+    line-height: 1.25;
+}
+
+.materials-v2-reminder-option-surface small {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.75rem;
+}
+
+.materials-v2-reminder-option-icon {
+    display: grid;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    border-radius: 0.35rem;
+    background: color-mix(in srgb, var(--reminder-option-accent) 24%, rgb(var(--v-theme-surface)));
+}
+
+.materials-v2-reminder-option-check {
+    visibility: hidden;
+}
+
+.materials-v2-reminder-option:hover input:enabled + .materials-v2-reminder-option-surface,
+.materials-v2-reminder-option input:checked + .materials-v2-reminder-option-surface {
+    border-color: color-mix(in srgb, var(--reminder-option-accent) 66%, rgb(var(--v-theme-on-surface)));
+    background: color-mix(in srgb, var(--reminder-option-accent) 9%, rgb(var(--v-theme-surface)));
+}
+
+.materials-v2-reminder-option input:checked + .materials-v2-reminder-option-surface .materials-v2-reminder-option-check {
+    visibility: visible;
+}
+
+.materials-v2-reminder-option input:focus-visible + .materials-v2-reminder-option-surface {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 2px;
+}
+
+.materials-v2-reminder-kind:disabled .materials-v2-reminder-option {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.materials-v2-todo-edit-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.5rem 1rem;
+}
+
+.materials-v2-todo-edit-label {
+    margin-bottom: 0.3rem;
+    font-weight: 650;
+}
+
+.materials-v2-todo-edit-completion {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    gap: 0.45rem;
+    cursor: pointer;
+}
+
+.materials-v2-todo-edit-completion input {
+    width: 1.15rem;
+    height: 1.15rem;
+    accent-color: rgb(var(--v-theme-primary));
+}
+
 .materials-v2-material-assignment {
     padding-top: 0.8rem;
     border-top: 1px solid var(--materials-v2-dialog-line);
@@ -4841,6 +5537,20 @@ function notify(message, type = 'success') {
 
 .materials-v2-material-assignment-fields .materials-v2-keywords-field {
     grid-column: 1 / -1;
+}
+
+.materials-v2-material-cluster {
+    grid-column: 1 / -1;
+}
+
+.materials-v2-material-assignment-fields--reminder {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.materials-v2-material-assignment-fields--reminder .materials-v2-material-cluster {
+    grid-column: auto;
+    padding-top: 0;
+    border-top: 0;
 }
 
 .materials-v2-material-footer {

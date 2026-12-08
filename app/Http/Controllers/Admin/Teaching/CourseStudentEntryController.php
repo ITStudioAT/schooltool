@@ -11,6 +11,7 @@ use App\Services\TeachingCourseEntryTransferService;
 use App\Services\TeachingCourseStudentEntryService;
 use App\Services\TeachingCourseWorkEntrySyncService;
 use App\Services\TeachingService;
+use App\Services\TeachingSokratesPdf;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -18,6 +19,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CourseStudentEntryController extends Controller
 {
@@ -80,7 +82,7 @@ class CourseStudentEntryController extends Controller
         return response()->json($response);
     }
 
-    public function store(Request $request, TeachingCourseStudentEntryService $entryService)
+    public function store(Request $request, TeachingCourseStudentEntryService $entryService, TeachingSokratesPdf $pdfs)
     {
         if (! $auth_user = $this->userHasRole(['admin', 'teaching_admin', 'teacher'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -101,6 +103,8 @@ class CourseStudentEntryController extends Controller
             'grade' => $entryService->gradeRulesForCourse($this->teachingCourseActor($auth_user, $course), $course, $request->input('type')),
             'date' => 'nullable|date',
             'description' => 'nullable|string|max:1024',
+            'eduflow_info' => 'sometimes|boolean',
+            'sokrates_pdf' => 'sometimes|file|mimes:pdf|extensions:pdf|max:8192',
             'teaching_course_work_id' => 'nullable|integer|exists:teaching_course_works,id',
             'status' => 'nullable|array',
         ]);
@@ -113,8 +117,10 @@ class CourseStudentEntryController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $this->validateLinkedWorkMaximumPlus($validated, $course, $this->teachingCourseActor($auth_user, $course), $entryService);
-        $entry = TeachingCourseStudentEntry::create($validated);
+        $actor = $this->teachingCourseActor($auth_user, $course);
+        $this->validateEduflowInfo($validated, $course, $actor, $entryService);
+        $this->validateLinkedWorkMaximumPlus($validated, $course, $actor, $entryService);
+        $entry = $this->saveEntry(new TeachingCourseStudentEntry, $validated, $student, $course, $actor, $entryService, $pdfs);
         $this->loadPendingNotificationConfirmationState($entry);
         $this->attachEffectiveGrade($entry, $this->defaultGradesByType($course, $auth_user));
 
@@ -152,6 +158,7 @@ class CourseStudentEntryController extends Controller
                     'teaching_course_id' => $course->id,
                     'user_id' => $userId,
                     'date' => $source->date,
+                    'eduflow_info' => $source->eduflow_info,
                     'source' => 'manual',
                 ]);
                 $this->loadPendingNotificationConfirmationState($entry);
@@ -164,7 +171,7 @@ class CourseStudentEntryController extends Controller
         return response()->json(['data' => $entries], 201);
     }
 
-    public function update(Request $request, TeachingCourseStudentEntry $course_student_entry, TeachingCourseStudentEntryService $entryService)
+    public function update(Request $request, TeachingCourseStudentEntry $course_student_entry, TeachingCourseStudentEntryService $entryService, TeachingSokratesPdf $pdfs)
     {
         if (! $auth_user = $this->userHasRole(['admin', 'teaching_admin', 'teacher'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -191,6 +198,8 @@ class CourseStudentEntryController extends Controller
             'grade' => $entryService->gradeRulesForCourse($this->teachingCourseActor($auth_user, $course), $course, $request->input('type')),
             'date' => 'nullable|date',
             'description' => 'nullable|string|max:1024',
+            'eduflow_info' => 'sometimes|boolean',
+            'sokrates_pdf' => 'sometimes|file|mimes:pdf|extensions:pdf|max:8192',
             'teaching_course_work_id' => 'nullable|integer|exists:teaching_course_works,id',
             'status' => 'nullable|array',
         ]);
@@ -206,16 +215,74 @@ class CourseStudentEntryController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
+        $actor = $this->teachingCourseActor($auth_user, $course);
+        $this->validateEduflowInfo($validated, $course, $actor, $entryService);
+        if ($validated['type'] !== $course_student_entry->type && ! array_key_exists('eduflow_info', $validated)) {
+            $validated['eduflow_info'] = null;
+        }
+
         $this->validateLinkedWorkMaximumPlus([
             'teaching_course_work_id' => $course_student_entry->teaching_course_work_id,
             'grade' => $course_student_entry->grade,
             ...$validated,
-        ], $course, $this->teachingCourseActor($auth_user, $course), $entryService);
-        $course_student_entry->update($validated);
+        ], $course, $actor, $entryService);
+        $course_student_entry = $this->saveEntry($course_student_entry, $validated, $student, $course, $actor, $entryService, $pdfs);
         $this->loadPendingNotificationConfirmationState($course_student_entry);
         $this->attachEffectiveGrade($course_student_entry, $this->defaultGradesByType($course, $auth_user));
 
         return response()->json(['data' => $course_student_entry]);
+    }
+
+    private function saveEntry(
+        TeachingCourseStudentEntry $entry,
+        array $validated,
+        User $student,
+        TeachingCourse $course,
+        User $actor,
+        TeachingCourseStudentEntryService $entryService,
+        TeachingSokratesPdf $pdfs,
+    ): TeachingCourseStudentEntry {
+        $pdf = $validated['sokrates_pdf'] ?? null;
+        if (! $pdf) {
+            $entry->fill($validated)->save();
+
+            return $entry;
+        }
+
+        $definition = $entryService->entryDefinitionsForCourse($actor, $course)->firstWhere('short_name', $validated['type']);
+        if (! $definition?->sokratesEarlyWarning() || ! $course->teachingCourseStudents()
+            ->withTrashed()->forStudentAccount($student, (int) $course->schoolyear_id)->exists()) {
+            throw ValidationException::withMessages(['sokrates_pdf' => 'Die PDF kann nur einer Sokrates-Frühwarnung für eine Person in diesem Kurs zugeordnet werden.']);
+        }
+        if (! $pdfs->hasPdfStructure($pdf)) {
+            throw ValidationException::withMessages(['sokrates_pdf' => 'Bitte eine vollständige PDF-Datei auswählen.']);
+        }
+
+        unset($validated['sokrates_pdf']);
+
+        return $pdfs->save($entry, $validated, $pdf);
+    }
+
+    public function downloadSokratesPdf(TeachingCourseStudentEntry $course_student_entry, TeachingSokratesPdf $pdfs): StreamedResponse
+    {
+        $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
+        $course = $course_student_entry->teachingCourse;
+        abort_unless($actor && $course && $course_student_entry->user?->school_id === $actor->school_id, 403, 'Sie haben keine Berechtigung');
+        $this->authorizeTeachingCourseAccess($course, $actor);
+
+        return $pdfs->download($course_student_entry);
+    }
+
+    private function validateEduflowInfo(array $validated, TeachingCourse $course, User $actor, TeachingCourseStudentEntryService $entryService): void
+    {
+        if (! array_key_exists('eduflow_info', $validated)) {
+            return;
+        }
+
+        $definition = $entryService->entryDefinitionsForCourse($actor, $course)->firstWhere('short_name', $validated['type']);
+        if (! $definition?->eduflow_info) {
+            throw ValidationException::withMessages(['eduflow_info' => 'edu.FLOW ist für diesen Eintragstyp nicht vorgesehen.']);
+        }
     }
 
     private function validateLinkedWorkMaximumPlus(array $validated, TeachingCourse $course, User $actor, TeachingCourseStudentEntryService $entryService): void
@@ -246,7 +313,7 @@ class CourseStudentEntryController extends Controller
         }
     }
 
-    public function destroy(TeachingCourseStudentEntry $course_student_entry)
+    public function destroy(TeachingCourseStudentEntry $course_student_entry, TeachingSokratesPdf $pdfs)
     {
         if (! $auth_user = $this->userHasRole(['admin', 'teaching_admin', 'teacher'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -268,7 +335,13 @@ class CourseStudentEntryController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $course_student_entry->delete();
+        $deleted = DB::transaction(function () use ($course_student_entry): TeachingCourseStudentEntry {
+            $entry = TeachingCourseStudentEntry::query()->lockForUpdate()->findOrFail($course_student_entry->id);
+            $entry->delete();
+
+            return $entry;
+        });
+        $pdfs->remove($deleted);
 
         return response()->json(null, 204);
     }

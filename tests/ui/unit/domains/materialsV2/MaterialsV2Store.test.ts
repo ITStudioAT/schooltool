@@ -118,6 +118,28 @@ describe('MaterialsV2Store', () => {
         expect(store.meta).toEqual({ total: 2, current_page: 1, last_page: 1 })
     })
 
+    it('paginates appointments and to-dos independently under the same source scope', async () => {
+        vi.mocked(axios.get)
+            .mockResolvedValueOnce({ data: { data: [{ id: 21 }], meta: { current_page: 2, last_page: 3 } } })
+            .mockResolvedValueOnce({ data: { data: [{ id: 32 }], meta: { current_page: 3, last_page: 4 } } })
+        const store = useMaterialsV2Store()
+
+        await store.loadItems({
+            splitReminders: true, systemCategory: 'Termine', sourceSchoolId: 7, search: 'Probe', page: 2, todoPage: 3,
+        })
+
+        expect(axios.get).toHaveBeenNthCalledWith(1, '/api/admin/materials-v2/items', {
+            params: expect.objectContaining({ reminder_kind: 'appointment', page: 2, search: 'Probe', source_school_id: 7 }),
+        })
+        expect(axios.get).toHaveBeenNthCalledWith(2, '/api/admin/materials-v2/items', {
+            params: expect.objectContaining({ reminder_kind: 'todo', page: 3, search: 'Probe', source_school_id: 7 }),
+        })
+        expect(store.items).toEqual([{ id: 21 }])
+        expect(store.meta.current_page).toBe(2)
+        expect(store.todos).toEqual([{ id: 32 }])
+        expect(store.todoMeta.current_page).toBe(3)
+    })
+
     it('keeps the latest item response when concurrent requests resolve out of order', async () => {
         const olderResponse = deferredResponse()
         const newerResponse = deferredResponse()

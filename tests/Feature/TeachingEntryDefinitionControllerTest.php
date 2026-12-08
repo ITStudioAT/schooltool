@@ -687,6 +687,35 @@ test('notification recipients are validated', function () {
     )->assertUnprocessable()->assertJsonValidationErrors('notification_recipients.1');
 });
 
+test('edu.FLOW information persists independently of notification delivery', function () {
+    $this->actingAs($this->teacher, 'sanctum');
+    $url = '/api/admin/teaching/entry_definitions';
+    $payload = validEntryPayload($this->area, [
+        'category' => 'Verhalten',
+        'has_notifications' => false,
+    ]);
+
+    $id = $this->postJson($url, $payload)->assertCreated()
+        ->assertJsonPath('data.eduflow_info', false)
+        ->json('data.id');
+
+    $this->putJson("$url/$id", [...$payload, 'eduflow_info' => true])->assertOk()
+        ->assertJsonPath('data.eduflow_info', true)
+        ->assertJsonPath('data.has_notifications', false)
+        ->assertJsonPath('data.notification_recipients', []);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.0.eduflow_info', true);
+
+    $this->putJson("$url/$id", $payload)->assertOk()->assertJsonPath('data.eduflow_info', true);
+    $this->putJson("$url/$id", [...$payload, 'eduflow_info' => false])->assertOk()
+        ->assertJsonPath('data.eduflow_info', false);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.0.eduflow_info', false);
+
+    $this->putJson("$url/$id", [...$payload, 'eduflow_info' => 'invalid'])->assertUnprocessable()
+        ->assertJsonValidationErrors('eduflow_info');
+    $this->putJson("$url/$id", validEntryPayload($this->area, ['eduflow_info' => true]))->assertOk()
+        ->assertJsonPath('data.eduflow_info', false);
+});
+
 test('grading entries and disabled notifications clear recipients', function () {
     $entry = teachingEntryFor($this->teacher, $this->schoolyear, $this->area, [
         'category' => 'Verhalten',

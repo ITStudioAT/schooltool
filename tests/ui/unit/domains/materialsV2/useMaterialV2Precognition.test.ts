@@ -49,6 +49,7 @@ describe('useMaterialV2Precognition', () => {
             custom_category: 'Mathematik',
             cluster_name: 'Wochenplan',
             description: null,
+            reminder_kind: null,
             reminder_date: null,
             reminder_time: null,
             link_url: null,

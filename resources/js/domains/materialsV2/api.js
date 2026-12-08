@@ -11,6 +11,7 @@ import {
     store,
     storeAttachments,
     update,
+    updateTodo,
 } from '@/actions/App/Http/Controllers/Admin/MaterialsV2/MaterialV2ItemController'
 import {
     destroy as destroyCategory,
@@ -25,6 +26,7 @@ export const materialsV2Api = Object.freeze({
     item: (item) => show.url(item),
     storeItem: () => store.url(),
     updateItem: (item) => update.url(item),
+    updateTodo: (item) => updateTodo.url(item),
     destroyItem: (item) => destroy.url(item),
     storeAttachments: (item) => storeAttachments.url(item),
     destroyAttachment: (attachment) => destroyAttachment.url(attachment),

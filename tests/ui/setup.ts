@@ -17,6 +17,7 @@ const unresolvedVuetifyComponentNames = [
     'v-col',
     'v-dialog',
     'v-expand-transition',
+    'v-file-input',
     'v-form',
     'v-icon',
     'v-list',

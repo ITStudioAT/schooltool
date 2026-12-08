@@ -2921,6 +2921,7 @@ describe('Teaching entries settings', () => {
                     category,
                     has_notifications: true,
                     notification_recipients: ['class_teacher', 'parents'],
+                    eduflow_info: true,
                     has_table_marking: false,
                     table_marking_color: null,
                 }),
@@ -2946,6 +2947,7 @@ describe('Teaching entries settings', () => {
                     fixed_properties: [],
                     has_notifications: true,
                     notification_recipients: ['class_teacher', 'parents'],
+                    eduflow_info: true,
                 }),
             )
         }
@@ -2963,6 +2965,7 @@ describe('Teaching entries settings', () => {
                 description: '  Für Wiederholungen.  ',
                 has_notifications: true,
                 notification_recipients: ['student'],
+                eduflow_info: true,
                 has_table_marking: true,
                 table_marking_color: 'purple',
             }),
@@ -2985,6 +2988,7 @@ describe('Teaching entries settings', () => {
             expect.objectContaining({
                 has_notifications: false,
                 notification_recipients: [],
+                eduflow_info: false,
                 has_table_marking: true,
                 table_marking_color: 'purple',
                 description: 'Für Wiederholungen.',

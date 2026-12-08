@@ -6,6 +6,10 @@
 
 - UI-Design verbessert
 
+## Schüler:innen
+
+- Eintrag möglich in der Schüler-Übersicht
+
 ## 3.55.3
 
 ### Materialien V2

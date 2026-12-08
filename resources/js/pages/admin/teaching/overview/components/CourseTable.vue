@@ -1,6 +1,6 @@
 <template>
     <ItsGridBox
-        v-if="selected_course"
+        v-if="selected_course && !entryCreationStudent"
         variant="overview"
         color="primary"
         :icon="tableView === 'attendance' ? 'mdi-account-check' : 'mdi-table-large'"
@@ -475,6 +475,17 @@
                                                 @click.stop="$refs.studentNotes.open(student)">{{ studentLastName(student) }}</button>
                                             <CourseStudentIndicators :student="student" :course-id="selected_course.id" stars-only
                                                 @select="$refs.studentNotes.open(student, $event)" />
+                                            <button
+                                                v-if="entriesWithoutColumnByStudent.has(String(registeredStudentUserId(student)))"
+                                                type="button"
+                                                class="course-table-entries-without-column"
+                                                :class="{ 'course-table-entries-without-column--warning': entriesWithoutColumnByStudent.get(String(registeredStudentUserId(student))).hasEarlyWarning }"
+                                                :title="`Einträge ohne Unterrichtsspalte für ${studentName(student)} öffnen`"
+                                                aria-haspopup="dialog"
+                                                :disabled="Boolean(entryTransfer)"
+                                                @click.stop="openEntryDialog(student, null, $event.currentTarget)">
+                                                {{ entriesWithoutColumnByStudent.get(String(registeredStudentUserId(student))).label }}
+                                            </button>
                                         </span>
                                         <span
                                             v-if="studentHasPendingNotificationConfirmation(student)"
@@ -582,7 +593,7 @@
                                                     <v-chip
                                                         v-for="entry in supplementaryEntriesForCell(student, courseDate)"
                                                         :key="entry.uid"
-                                                        class="course-table-entry-cell-badge"
+                                                        class="course-table-entry-cell-badge course-table-entry-cell-badge--supplementary"
                                                         size="x-small"
                                                         :color="cellEntryColor(entry)"
                                                         variant="tonal">
@@ -1893,18 +1904,22 @@
             </v-card>
         </v-dialog>
 
-        <v-dialog v-model="entryDialog.open" persistent max-width="860">
+    </ItsGridBox>
+
+    <template v-if="selected_course">
+        <v-dialog v-model="entryDialog.open" persistent max-width="860"
+            @after-leave="restoreEntryDialogFocus">
             <v-card>
                 <v-card-title class="text-subtitle-1 font-weight-bold d-flex align-center ga-2">
                     <v-icon size="20">mdi-format-list-bulleted</v-icon>
-                    Einträge
-                    <v-chip size="x-small" color="primary" variant="tonal">{{ cellEntries.length }}</v-chip>
+                    {{ entryDialog.withoutColumn ? 'Einträge ohne Unterrichtsspalte' : 'Einträge' }}
+                    <v-chip v-if="!entryCreationStudent" size="x-small" color="primary" variant="tonal">{{ cellEntries.length }}</v-chip>
                 </v-card-title>
                 <v-divider />
                 <v-card-text class="d-flex flex-column ga-3">
                     <div class="d-flex flex-wrap align-center ga-3 text-body-2" data-testid="course-table-entry-dialog-meta">
                         <div><strong>Schüler:in:</strong> {{ studentName(entryDialog.student) }}</div>
-                        <div><strong>Termin:</strong> {{ compactCourseDateTitle(entryDialog.courseDate) }}</div>
+                        <div v-if="!entryCreationStudent && !entryDialog.withoutColumn"><strong>Termin:</strong> {{ compactCourseDateTitle(entryDialog.courseDate) }}</div>
                         <div
                             v-if="attendanceVisible && isAttendanceToggleable(entryDialog.courseDate)"
                             class="d-flex flex-wrap align-center ga-1"
@@ -1959,8 +1974,8 @@
                         </div>
                     </div>
 
-                    <section>
-                        <div class="text-caption font-weight-bold text-medium-emphasis mb-2">Vorhandene Einträge</div>
+                    <section v-if="!entryCreationStudent">
+                        <div v-if="!entryDialog.withoutColumn" class="text-caption font-weight-bold text-medium-emphasis mb-2">Vorhandene Einträge</div>
                         <div v-if="cellEntries.length" class="course-table-cell-entry-list" data-testid="course-table-cell-entry-list">
                             <div
                                 v-for="entry in visibleCellEntries"
@@ -1970,9 +1985,9 @@
                                     'course-table-cell-entry--selected': selectedCellEntryUid === entry.uid,
                                 }"
                                 :data-testid="`course-table-cell-entry-card-${entry.uid}`"
-                                :aria-expanded="isCellEntryExpanded(entry)"
-                                :role="isCellEntryExpanded(entry) ? undefined : 'button'"
-                                :tabindex="isCellEntryExpanded(entry) ? undefined : 0"
+                                :aria-expanded="entryDialog.withoutColumn ? undefined : isCellEntryExpanded(entry)"
+                                :role="entryDialog.withoutColumn || isCellEntryExpanded(entry) ? undefined : 'button'"
+                                :tabindex="entryDialog.withoutColumn || isCellEntryExpanded(entry) ? undefined : 0"
                                 @click="toggleCellEntry(entry)"
                                 @keydown.enter.self.prevent="toggleCellEntry(entry)"
                                 @keydown.space.self.prevent="toggleCellEntry(entry)">
@@ -1982,6 +1997,12 @@
                                         {{ cellEntryKindLabel(entry) }}
                                     </v-chip>
                                     <strong class="text-body-2">{{ cellEntryTypeLabel(entry) }}</strong>
+                                    <v-chip v-if="entryShowsEduflow(entry)" size="x-small" variant="outlined">
+                                        edu.FLOW
+                                    </v-chip>
+                                    <span v-if="entryDialog.withoutColumn" class="text-caption text-medium-emphasis">
+                                        {{ formatDateShort(entry.date, { year: 'numeric' }) || 'Ohne Datum' }}
+                                    </span>
                                     <v-chip
                                         v-if="entryExpectsProperty(entry)"
                                         class="course-table-cell-entry-main-grade"
@@ -2002,6 +2023,17 @@
                                         {{ courseWorkEntryModeTitle(entry) }}
                                     </v-chip>
                                     <span class="ml-auto" @click.stop @keydown.stop>
+                                        <v-btn
+                                            v-if="entryDialog.withoutColumn && canModifyCellEntry(entry) && !isCellEntryExpanded(entry)"
+                                            aria-label="Eintrag bearbeiten"
+                                            title="Eintrag bearbeiten"
+                                            color="primary"
+                                            density="compact"
+                                            icon="mdi-pencil"
+                                            size="small"
+                                            variant="text"
+                                            :disabled="entrySaving || entryDeleting"
+                                            @click.stop="selectCellEntry(entry)" />
                                         <v-btn
                                             v-if="canTransferCellEntry(entry)"
                                             color="primary"
@@ -2052,6 +2084,15 @@
                                     <v-icon icon="mdi-comment-text-outline" size="14" class="mt-1" />
                                     <span>{{ cellEntryListComment(entry) }}</span>
                                 </div>
+                                <v-btn
+                                    v-if="entry.has_sokrates_pdf"
+                                    :href="sokratesPdfUrl(entry.id)"
+                                    size="small"
+                                    variant="text"
+                                    prepend-icon="mdi-file-pdf-box"
+                                    @click.stop>
+                                    Original-PDF herunterladen
+                                </v-btn>
                                 <WorkEvaluationPdf
                                     v-if="entry.source === 'course_work'"
                                     :work="courseWorkForCellEntry(entry)"
@@ -2244,6 +2285,23 @@
                                         </v-chip>
                                     </div>
 
+                                    <v-checkbox
+                                        v-if="entryFormEduflowAvailable"
+                                        :model-value="entryForm.eduflowInfo ?? true"
+                                        label="edu.FLOW"
+                                        color="primary"
+                                        density="compact"
+                                        hide-details
+                                        :disabled="entrySaving"
+                                        @update:model-value="entryForm.eduflowInfo = $event" />
+
+                                    <v-text-field
+                                        v-if="entryDialog.withoutColumn"
+                                        v-model="entryForm.date"
+                                        label="Datum"
+                                        type="date"
+                                        :disabled="entrySaving" />
+
                                     <template v-if="selectedEntryTypeCategory === 'Benotung'">
                                         <div class="text-caption text-medium-emphasis mb-1">Note</div>
                                         <div v-if="availableEntryGrades.length" class="d-flex flex-wrap ga-1 mb-3">
@@ -2299,6 +2357,13 @@
                                         rows="2"
                                         :counter="1024"
                                         :maxlength="1024" />
+
+                                    <v-file-input
+                                        v-if="sokratesEntryKind"
+                                        v-model="entryForm.sokratesPdf"
+                                        :label="entry.has_sokrates_pdf ? 'Neue Original-PDF (optional)' : 'Original-PDF (optional)'"
+                                        accept=".pdf,application/pdf"
+                                        :disabled="entrySaving" />
 
                                     <section
                                         v-if="entryHasNotificationWorkflow(entry)"
@@ -2426,7 +2491,7 @@
                                             color="success"
                                             variant="flat"
                                             :loading="entrySaving"
-                                            :disabled="!canSaveCellEntry"
+                                            :disabled="!canSaveCellEntry || entryNotificationLoading"
                                             @click="saveCellEntry">
                                             Speichern
                                         </v-btn>
@@ -2435,14 +2500,14 @@
                             </div>
                         </div>
                         <v-alert v-else type="info" variant="tonal" density="compact">
-                            In dieser Zelle sind noch keine Einträge vorhanden.
+                            {{ entryDialog.withoutColumn ? 'Keine Einträge ohne Unterrichtsspalte.' : 'In dieser Zelle sind noch keine Einträge vorhanden.' }}
                         </v-alert>
                     </section>
 
-                    <v-divider v-if="!entryForm.id" />
+                    <v-divider v-if="!entryCreationStudent && !entryDialog.withoutColumn && !entryForm.id" />
 
-                    <section v-if="!entryForm.id">
-                        <div class="text-caption font-weight-bold text-medium-emphasis mb-2">Mögliche Aktionen</div>
+                    <section v-if="!entryDialog.withoutColumn && !entryForm.id">
+                        <div v-if="!entryCreationStudent" class="text-caption font-weight-bold text-medium-emphasis mb-2">Mögliche Aktionen</div>
                         <v-btn
                             v-if="!entryFormOpen && !selectedCellEntryUid"
                             data-testid="course-table-cell-add-entry"
@@ -2465,6 +2530,13 @@
                             <div class="text-subtitle-2 font-weight-bold mb-3">
                                 Neuen Eintrag anlegen
                             </div>
+                            <v-text-field
+                                v-if="entryCreationStudent"
+                                v-model="entryCreationDate"
+                                label="Datum"
+                                type="date"
+                                required
+                                :disabled="entrySaving" />
                             <div class="text-caption text-medium-emphasis mb-1">Typ</div>
                             <div class="course-table-entry-type-rows mb-3">
                                 <div
@@ -2486,6 +2558,15 @@
                                     </div>
                                 </div>
                             </div>
+
+                            <SokratesWarningCopy
+                                v-if="isSokratesEarlyWarningCreation"
+                                :warning="sokratesEntryKind"
+                                :student="entryCreationStudent"
+                                :student-class="studentClassValue(entryCreationStudent)"
+                                :course="selected_course"
+                                :date="normalizeDateKey(entryCreationDate) || ''"
+                                :disabled="entrySaving" />
 
                             <template v-if="selectedEntryTypeCategory === 'Benotung'">
                                 <div class="text-caption text-medium-emphasis mb-1">Note</div>
@@ -2519,55 +2600,74 @@
                                 :counter="1024"
                                 :maxlength="1024" />
 
-                            <section
-                                v-if="entryHasNotificationWorkflow(entryForm)"
-                                class="course-table-entry-notifications mb-4"
-                                data-testid="course-table-new-entry-notification-recipients">
-                                <v-divider class="mb-3" />
-                                <div class="d-flex align-center ga-2 mb-2">
-                                    <v-icon icon="mdi-email-check-outline" color="primary" size="20" />
-                                    <div class="text-subtitle-2 font-weight-bold">Jetzt per E-Mail informieren</div>
-                                </div>
-                                <div class="text-caption text-medium-emphasis mb-2">
-                                    Wähle die gewünschten Personen aus. Beim Speichern werden die E-Mails direkt versendet.
-                                </div>
+                            <v-file-input
+                                v-if="isSokratesEarlyWarningCreation"
+                                v-model="entryForm.sokratesPdf"
+                                label="Original-PDF (optional)"
+                                accept=".pdf,application/pdf"
+                                :disabled="entrySaving" />
 
-                                <v-progress-linear v-if="entryNotificationLoading" indeterminate color="primary" class="mb-3" />
-                                <v-alert
-                                    v-else-if="!entryNotificationRecipients.length"
-                                    type="warning"
-                                    variant="tonal"
-                                    density="compact">
-                                    Es wurden keine Empfänger:innen gefunden.
-                                </v-alert>
-                                <div v-else class="d-flex flex-column ga-1">
-                                    <v-checkbox
-                                        v-for="recipient in entryNotificationRecipients"
-                                        :key="recipient.key"
-                                        v-model="selectedEntryNotificationRecipientKeys"
-                                        :value="recipient.key"
-                                        multiple
-                                        color="primary"
-                                        density="compact"
-                                        hide-details
-                                        :disabled="!recipient.available || entrySaving">
-                                        <template #label>
-                                            <div class="course-table-entry-notification-label py-1">
-                                                <div class="d-flex align-center flex-wrap ga-2">
-                                                    <strong>{{ recipient.group_label }}</strong>
-                                                    <span>{{ recipient.recipient_label }}</span>
-                                                    <span v-if="recipient.email" class="text-medium-emphasis">
-                                                        {{ recipient.email }}
-                                                    </span>
+                            <section
+                                v-if="showDraftEntryNotifications || entryFormEduflowAvailable"
+                                class="course-table-entry-notifications mb-4">
+                                <v-divider class="mb-3" />
+                                <div
+                                    v-if="showDraftEntryNotifications"
+                                    data-testid="course-table-new-entry-notification-recipients">
+                                    <div class="d-flex align-center ga-2 mb-2">
+                                        <v-icon icon="mdi-email-check-outline" color="primary" size="20" />
+                                        <div class="text-subtitle-2 font-weight-bold">Jetzt per E-Mail informieren</div>
+                                    </div>
+                                    <div class="text-caption text-medium-emphasis mb-2">
+                                        Wähle die gewünschten Personen aus. Beim Speichern werden die E-Mails direkt versendet.
+                                    </div>
+
+                                    <v-progress-linear v-if="entryNotificationLoading" indeterminate color="primary" class="mb-3" />
+                                    <v-alert
+                                        v-else-if="!entryNotificationRecipients.length"
+                                        type="warning"
+                                        variant="tonal"
+                                        density="compact">
+                                        Es wurden keine Empfänger:innen gefunden.
+                                    </v-alert>
+                                    <div v-else class="d-flex flex-column ga-1">
+                                        <v-checkbox
+                                            v-for="recipient in entryNotificationRecipients"
+                                            :key="recipient.key"
+                                            v-model="selectedEntryNotificationRecipientKeys"
+                                            :value="recipient.key"
+                                            multiple
+                                            color="primary"
+                                            density="compact"
+                                            hide-details
+                                            :disabled="!recipient.available || entrySaving">
+                                            <template #label>
+                                                <div class="course-table-entry-notification-label py-1">
+                                                    <div class="d-flex align-center flex-wrap ga-2">
+                                                        <strong>{{ recipient.group_label }}</strong>
+                                                        <span>{{ recipient.recipient_label }}</span>
+                                                        <span v-if="recipient.email" class="text-medium-emphasis">
+                                                            {{ recipient.email }}
+                                                        </span>
+                                                    </div>
                                                 </div>
-                                            </div>
-                                        </template>
-                                    </v-checkbox>
+                                            </template>
+                                        </v-checkbox>
+                                    </div>
                                 </div>
+                                <v-checkbox
+                                    v-if="entryFormEduflowAvailable"
+                                    :model-value="entryForm.eduflowInfo ?? true"
+                                    label="edu.FLOW"
+                                    color="primary"
+                                    density="compact"
+                                    hide-details
+                                    :disabled="entrySaving"
+                                    @update:model-value="entryForm.eduflowInfo = $event" />
                             </section>
 
                             <div class="d-flex justify-end ga-2">
-                                <v-btn variant="text" :disabled="entrySaving" @click="cancelNewCellEntry">Abbrechen</v-btn>
+                                <v-btn variant="text" :disabled="entrySaving" @click="entryCreationStudent ? closeEntryDialog() : cancelNewCellEntry()">Abbrechen</v-btn>
                                 <v-btn
                                     color="success"
                                     variant="flat"
@@ -2594,12 +2694,18 @@
                 </v-card-actions>
             </v-card>
         </v-dialog>
+    </template>
 
+    <template v-if="selected_course && !entryCreationStudent">
         <v-dialog v-model="deleteEntryDialog.open" persistent max-width="460">
             <v-card>
                 <v-card-title class="text-subtitle-1 font-weight-bold">Eintrag löschen</v-card-title>
                 <v-card-text>
-                    Den Eintrag <strong>{{ deleteEntryLabel }}</strong> wirklich löschen?
+                    Den Eintrag <strong>{{ deleteEntryLabel }}</strong>
+                    <template v-if="entryDialog.withoutColumn && deleteEntryDialog.entry?.date">
+                        vom {{ formatDateShort(deleteEntryDialog.entry.date, { year: 'numeric' }) }}
+                    </template>
+                    wirklich löschen?
                 </v-card-text>
                 <v-card-actions>
                     <v-spacer />
@@ -2637,7 +2743,7 @@
         <CourseStudentNotes ref="studentNotes" :course="selected_course" />
         <WorkQueueProgress v-for="work in backgroundAssessmentWorks" :key="work.id" :work="work"
             :user-id="config?.user?.id" monitor-only />
-    </ItsGridBox>
+    </template>
 </template>
 
 <script>
@@ -2653,10 +2759,11 @@ import CourseStudentPerformance from './CourseStudentPerformance.vue'
 import axios from 'axios'
 import { mapWritableState } from 'pinia'
 import { courseOverviewPdf } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
+import { downloadSokratesPdf } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseStudentEntryController'
 import { setCurriculumFileVisibility as curriculumFileVisibility } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseDateController'
 import { applicationDate, parseLocalDate, formatViennaDateTime, scheduledWorkIconColor, viennaDateTime, workDeadlineExpired, workDeadlineColor } from '@/helpers/date'
 import { currentAssessmentRecord } from '@/helpers/workAssessmentTimes'
-import { isInTeachingSemester, teachingCourseMatchesSchoolyear } from '@/helpers/teachingSemester'
+import { isInTeachingSemester, teachingCourseMatchesSchoolyear, teachingPerformanceDateScope } from '@/helpers/teachingSemester'
 import { requiresWorkMaximumPlus, workMaximumPlusError } from '@/helpers/teachingWorkMaximum'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBehaviourEntryStore'
@@ -2688,6 +2795,7 @@ import WorkCreationProgress from './WorkCreationProgress.vue'
 import WorkSimulationBadge from './WorkSimulationBadge.vue'
 import { manualWorkStatusLabel, workCompletedLabel, workForProgressDate, workHasProgress, workLastCollectionRunAt, workManualCompletionFields, workWorkflowProgress } from '@/helpers/workProgress'
 import WorkContextCopy from './WorkContextCopy.vue'
+import SokratesWarningCopy from './SokratesWarningCopy.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import WorkDispatchLog from './WorkDispatchLog.vue'
 import WorkDispatchStatus from './WorkDispatchStatus.vue'
@@ -2713,12 +2821,24 @@ const courseContentBlockedTags = new Set([
     'svg', 'textarea',
 ])
 
-export default {
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkFolderPreparationRetry, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline },
+function courseTableEntry(entry, source) {
+    return {
+        ...entry,
+        kind: source === 'assessment' ? 'assessment' : entry.kind || 'behaviour',
+        uid: `${source}-${entry.id}`,
+    }
+}
 
-    emits: ['update:activeSemester', 'manage-curriculum'],
+export default {
+    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkFolderPreparationRetry, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy },
+
+    emits: ['update:activeSemester', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 
     props: {
+        entryCreationStudent: {
+            type: Object,
+            default: null,
+        },
         activeSemester: {
             type: Number,
             default: 3,
@@ -2738,6 +2858,7 @@ export default {
     data() {
         return {
             assignmentGradingReport: null,
+            entryCreationDate: '',
             courseTableDrag: null,
             courseTableDragClickPending: false,
             deadlineNow: Date.now(),
@@ -2797,13 +2918,16 @@ export default {
                 open: false,
                 student: null,
             },
+            entryDialogFocus: null,
             entryForm: {
                 description: '',
                 doneDate: null,
+                eduflowInfo: null,
                 grade: '',
                 id: null,
                 kind: 'assessment',
                 dueDate: null,
+                sokratesPdf: null,
                 type: '',
                 uid: null,
             },
@@ -2902,6 +3026,13 @@ export default {
     },
 
     async mounted() {
+        if (this.entryCreationStudent) {
+            this.openEntryDialog(this.entryCreationStudent, null)
+            this.entryCreationDate = applicationDate()
+            this.startNewCellEntry()
+            return
+        }
+
         this.deadlineClockInterval = setInterval(this.refreshDeadlineClock, 15000)
         document.addEventListener('visibilitychange', this.refreshDeadlineClock)
         this.courseDateStore = useCourseDateStore()
@@ -2976,11 +3107,15 @@ export default {
         },
         activeSemester() {
             this.entryTransfer = null
+            if (this.entryDialog?.withoutColumn) this.closeEntryDialog()
         },
         'selected_course.id'() {
             this.entryTransfer = null
+            if (this.entryDialog?.withoutColumn) this.closeEntryDialog()
         },
         selected_course(course) {
+            if (this.entryCreationStudent) return
+
             this.attendanceCycleCells = {}
             this.closeCurriculumDialog()
             if (course?.id && this.tableView === 'entries') {
@@ -3028,7 +3163,7 @@ export default {
             return this.config?.user?.teaching_curricula_enabled !== false && this.selected_course?.curricula_enabled !== false
         },
         workFolderRequests() {
-            if (this.tableView !== 'entries') return []
+            if (this.entryCreationStudent || this.tableView !== 'entries') return []
             return (this.courseWorks || []).filter(workUsesDropboxAssessment).flatMap(work => {
                 const key = workDropboxKey(this.config?.user?.id, work)
                 if (!workNeedsPreparation(work, this.workFolderState(work))) return [{ work, key, date: null }]
@@ -3043,7 +3178,7 @@ export default {
         assignmentGradingInputs() {
             const course = this.selected_course
             const schoolyear = this.config?.selected_schoolyear
-            if (this.view !== 'entries' || this.tableView !== 'entries'
+            if (this.entryCreationStudent || this.view !== 'entries' || this.tableView !== 'entries'
                 || !teachingCourseMatchesSchoolyear(course, schoolyear)
                 || String(this.courseTableDataCourseId) !== String(course.id)
                 || !this.uses_entry_areas_for_grading_schema || !course.teaching_entry_area?.id
@@ -3273,12 +3408,59 @@ export default {
         tableColumnCount() {
             return this.sortedCourseDates.length + 1
         },
+        entriesWithoutColumnByStudent() {
+            const groups = new Map()
+            const course = this.selected_course
+            if (this.tableView !== 'entries' || this.entryCreationStudent || !course?.id
+                || String(this.courseTableDataCourseId) !== String(course.id)) return groups
+
+            const lessonDates = new Set(this.sortedCourseDates
+                .filter((courseDate) => !this.isFreeCourseDate(courseDate))
+                .map((courseDate) => this.normalizeDateKey(courseDate.date)))
+            const semester = Number(course.semester_count) === 1 ? 3 : this.activeSemester
+            const schoolyear = this.config?.selected_schoolyear
+            const courseSchoolyear = teachingCourseMatchesSchoolyear(course, schoolyear) ? schoolyear : null
+
+            for (const [source, entries] of [
+                ['assessment', this.entryStore?.courseEntries || []],
+                ['behaviour', this.behaviourEntryStore?.courseEntries || []],
+            ]) {
+                for (const entry of entries) {
+                    if (!this.canModifyCellEntry(entry) || !entry.user_id
+                        || (entry.teaching_course_id != null && String(entry.teaching_course_id) !== String(course.id))) continue
+
+                    const date = this.normalizeDateKey(entry.date)
+                    if ((date && lessonDates.has(date)) || !isInTeachingSemester(date, semester, this.semesterTwoStartDate)
+                        || teachingPerformanceDateScope(date, 3, null, courseSchoolyear) === 'excluded') continue
+
+                    const userId = String(entry.user_id)
+                    const group = groups.get(userId) || { entries: [], hasEarlyWarning: false }
+                    group.entries.push(courseTableEntry(entry, source))
+                    group.hasEarlyWarning ||= this.compactCellEntryType(entry).toUpperCase() === 'FW'
+                    groups.set(userId, group)
+                }
+            }
+            for (const group of groups.values()) {
+                group.entries.sort((first, second) => this.normalizeDateKey(second.date).localeCompare(this.normalizeDateKey(first.date)))
+                const count = group.entries.length
+                group.label = group.hasEarlyWarning ? 'FW' : 'Einträge'
+                if (count > 1) group.label += group.hasEarlyWarning ? ` +${count - 1}` : ` ${count}`
+            }
+
+            return groups
+        },
         bulkAttendanceCourseDateTitle() {
             return this.bulkAttendanceDialog.courseDate
                 ? this.compactCourseDateTitle(this.bulkAttendanceDialog.courseDate)
                 : ''
         },
         cellEntries() {
+            if (this.entryDialog.withoutColumn) {
+                const userId = this.registeredStudentUserId(this.entryDialog.student)
+
+                return this.entriesWithoutColumnByStudent.get(String(userId))?.entries || []
+            }
+
             return this.entriesForCell(this.entryDialog.student, this.entryDialog.courseDate)
         },
         visibleCellEntries() {
@@ -3334,6 +3516,18 @@ export default {
                         })),
                 }))
                 .filter((group) => group.items.length)
+        },
+        entryFormEduflowAvailable() {
+            return this.entryDefinition(this.entryForm)?.eduflow_info === true
+        },
+        sokratesEntryKind() {
+            return this.entryDefinition(this.entryForm)?.sokrates_early_warning || null
+        },
+        isSokratesEarlyWarningCreation() {
+            return Boolean(this.entryCreationStudent && !this.entryForm.id && this.sokratesEntryKind)
+        },
+        showDraftEntryNotifications() {
+            return !this.isSokratesEarlyWarningCreation && this.entryHasNotificationWorkflow(this.entryForm)
         },
         selectedEntryTypeCategory() {
             const selectedGroup = this.availableEntryTypeGroups
@@ -3641,7 +3835,16 @@ export default {
         canCreateCellEntry() {
             return Boolean(this.registeredEntryStudentId && this.availableEntryTypes.length)
         },
+        isEditingReminderWithoutColumn() {
+            return this.entryDialog.withoutColumn && this.entryForm.kind === 'notification' && !this.entryForm.type
+        },
         canSaveCellEntry() {
+            if (this.entryCreationStudent && !this.normalizeDateKey(this.entryCreationDate)) return false
+            if (this.isEditingReminderWithoutColumn) {
+                return Boolean(this.registeredEntryStudentId && this.entryForm.dueDate
+                    && this.entryForm.description.trim() && !this.entrySaving)
+            }
+
             const hasAvailableType = this.availableEntryTypes.some((item) => item.value === this.entryForm.type)
             if ((['plus', 'plus_minus', 'points'].includes(this.availableEntryGradeInputMode) || ['NA', 'VL', 'F'].includes(String(this.entryForm.grade ?? '').trim()))
                 && this.gradeInputValidation(this.entryForm.grade, this.availableEntryGradeInputMode, this.entryForm.type) !== true) return false
@@ -4184,7 +4387,7 @@ export default {
         restoreTableView(view) {
             this.tableView = view === 'attendance' && this.attendanceVisible !== false ? 'attendance' : 'entries'
         },
-        openEntryDialog(student, courseDate) {
+        openEntryDialog(student, courseDate, trigger = null) {
             if (this.tableView !== 'entries') return
 
             this.cancelNewCellEntry()
@@ -4193,7 +4396,9 @@ export default {
                 courseDate,
                 open: true,
                 student,
+                ...(trigger ? { withoutColumn: true } : {}),
             }
+            if (trigger) this.entryDialogFocus = { trigger, fallback: trigger.closest('th')?.querySelector('.course-table-student-name') }
             this.resetCourseWorkEntryDrafts()
             this.loadAssessmentQuestionsForCell?.(student, courseDate)
         },
@@ -4208,6 +4413,15 @@ export default {
                 open: false,
                 student: null,
             }
+        },
+        restoreEntryDialogFocus() {
+            if (this.entryCreationStudent) this.$emit('entry-creation-closed')
+            if (!this.entryDialogFocus) return
+
+            const { trigger, fallback } = this.entryDialogFocus
+            const target = trigger.isConnected ? trigger : fallback
+            target?.focus()
+            this.entryDialogFocus = null
         },
         openLink(work, options = {}) {
             const savedWork = this.courseWorks.find(item => String(item.id) === String(work?.id))
@@ -5738,18 +5952,10 @@ export default {
                     String(entry?.user_id) === String(userId)
                     && this.studentCellEntryDateKey(entry) === dateKey
                 ))
-                .map((entry) => ({
-                    ...entry,
-                    kind: 'assessment',
-                    uid: `assessment-${entry.id}`,
-                }))
+                .map((entry) => courseTableEntry(entry, 'assessment'))
             const behaviourEntries = (this.behaviourEntryStore?.courseEntries || [])
                 .filter((entry) => String(entry?.user_id) === String(userId) && this.normalizeDateKey(entry?.date) === dateKey)
-                .map((entry) => ({
-                    ...entry,
-                    kind: entry.kind || 'behaviour',
-                    uid: `behaviour-${entry.id}`,
-                }))
+                .map((entry) => courseTableEntry(entry, 'behaviour'))
 
             return [...assessmentEntries, ...behaviourEntries].sort((first, second) => {
                 const kindComparison = String(first.kind || '').localeCompare(String(second.kind || ''))
@@ -5919,6 +6125,13 @@ export default {
 
             return definitions.find((definition) => definition?.short_name === entry?.type) || null
         },
+        entryShowsEduflow(entry) {
+            return entry.kind === 'assessment' && entry.source !== 'course_work'
+                && (entry.eduflow_info ?? this.entryDefinition(entry)?.eduflow_info) === true
+        },
+        sokratesPdfUrl(entryId) {
+            return downloadSokratesPdf.url(entryId)
+        },
         entryHasNotificationWorkflow(entry) {
             const definition = this.entryDefinition(entry)
 
@@ -5966,7 +6179,7 @@ export default {
             this.entryNotificationRecipients = []
             this.selectedEntryNotificationRecipientKeys = []
 
-            if (!courseId || !studentId || !type || !this.entryHasNotificationWorkflow(draftEntry)) return
+            if (this.isSokratesEarlyWarningCreation || !courseId || !studentId || !type || !this.entryHasNotificationWorkflow(draftEntry)) return
 
             this.entryNotificationLoading = true
             try {
@@ -6051,7 +6264,7 @@ export default {
         },
         cellEntryTypeLabel(entry) {
             const type = String(entry?.type || '').trim()
-            if (!type) return 'Eintrag'
+            if (!type) return entry?.kind === 'notification' ? 'Erinnerung' : 'Eintrag'
 
             if (entry?.kind === 'assessment') {
                 const entryDefinitions = this.selected_course?.teaching_entry_area?.entry_definitions
@@ -6537,10 +6750,12 @@ export default {
             this.entryForm = {
                 description: '',
                 doneDate: null,
+                eduflowInfo: null,
                 grade: '',
                 id: null,
                 kind: 'assessment',
                 dueDate: null,
+                sokratesPdf: null,
                 type: '',
                 uid: null,
             }
@@ -6553,12 +6768,18 @@ export default {
             this.entryForm = {
                 description: String(entry.description || ''),
                 doneDate: entry.done_date || null,
+                eduflowInfo: entry.eduflow_info ?? null,
                 grade: entry.kind === 'assessment' ? String(entry.grade || '') : '',
                 id: entry.id,
                 kind: entry.kind || 'behaviour',
                 dueDate: entry.due_date || null,
+                sokratesPdf: null,
                 type: String(entry.type || ''),
                 uid: entry.uid,
+                ...(this.entryDialog?.withoutColumn ? {
+                    date: this.normalizeDateKey(entry.date),
+                    dueTime: String(entry.due_time || '').slice(0, 5) || null,
+                } : {}),
             }
             this.entryFormOpen = true
 
@@ -6572,10 +6793,12 @@ export default {
             this.entryForm = {
                 description: '',
                 doneDate: null,
+                eduflowInfo: null,
                 grade: '',
                 id: null,
                 kind: 'assessment',
                 dueDate: null,
+                sokratesPdf: null,
                 type: '',
                 uid: null,
             }
@@ -6691,6 +6914,8 @@ export default {
 
             this.entryForm.type = this.entryForm.type === type ? '' : type
             this.entryForm.grade = ''
+            this.entryForm.eduflowInfo = null
+            this.entryForm.sokratesPdf = null
 
             if (!this.entryForm.id) {
                 await this.loadDraftEntryNotificationRecipients()
@@ -6709,10 +6934,16 @@ export default {
 
             this.entrySaving = true
             try {
-                const date = this.normalizeDateKey(this.entryDialog.courseDate?.date) || null
+                const dateInput = this.entryDialog.withoutColumn ? this.entryForm.date : this.entryDialog.courseDate?.date
+                const date = this.normalizeDateKey(this.entryCreationStudent ? this.entryCreationDate : dateInput) || null
                 const description = String(this.entryForm.description || '').trim() || null
                 const isCreatingEntry = !this.entryForm.id
+                const eduflowInfo = this.entryFormEduflowAvailable
+                    ? { eduflow_info: this.entryForm.eduflowInfo ?? true }
+                    : {}
+                const sokratesPdf = this.entryForm.sokratesPdf ? { sokrates_pdf: this.entryForm.sokratesPdf } : {}
                 const notificationRecipientKeys = isCreatingEntry
+                    && !this.isSokratesEarlyWarningCreation
                     && Array.isArray(this.selectedEntryNotificationRecipientKeys)
                     ? [...this.selectedEntryNotificationRecipientKeys]
                     : []
@@ -6730,6 +6961,8 @@ export default {
                             : null,
                         date,
                         description,
+                        ...eduflowInfo,
+                        ...sokratesPdf,
                     })
                 } else if (this.entryForm.kind === 'assessment') {
                     response = await this.entryStore.update({
@@ -6742,6 +6975,8 @@ export default {
                             : null,
                         date,
                         description,
+                        ...eduflowInfo,
+                        ...sokratesPdf,
                     })
                 } else {
                     response = await this.behaviourEntryStore.update({
@@ -6751,7 +6986,8 @@ export default {
                         date,
                         description,
                         is_due: Boolean(this.entryForm.dueDate),
-                        due_date: this.entryForm.dueDate,
+                        due_date: this.isEditingReminderWithoutColumn ? this.normalizeDateKey(this.entryForm.dueDate) : this.entryForm.dueDate,
+                        ...(this.isEditingReminderWithoutColumn ? { due_time: this.entryForm.dueTime } : {}),
                         is_done: Boolean(this.entryForm.doneDate),
                         done_date: this.entryForm.doneDate,
                     })
@@ -6768,6 +7004,10 @@ export default {
                 if (response) {
                     this.cancelNewCellEntry()
                     this.selectedCellEntryUid = null
+                    if (this.entryCreationStudent) {
+                        this.entryDialog.open = false
+                        this.$emit('entry-created')
+                    }
                 }
             } finally {
                 this.entrySaving = false
@@ -7290,12 +7530,12 @@ export default {
 
             return parsedDate.toLocaleDateString('de-DE', { weekday: 'short' })
         },
-        formatDateShort(date) {
+        formatDateShort(date, options = {}) {
             if (!date) return ''
             const parsedDate = parseLocalDate(date)
             if (isNaN(parsedDate.getTime())) return ''
 
-            return parsedDate.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })
+            return parsedDate.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', ...options })
         },
         normalizeDateKey(date) {
             if (date === null || date === undefined || date === '') return ''
@@ -7569,7 +7809,8 @@ export default {
     font-weight: 850;
     left: 0;
     position: sticky;
-    z-index: 2;
+    /* Keep the sticky label above work cards as their date columns scroll behind it. */
+    z-index: 3;
 }
 
 .course-table-work-label-content {
@@ -8840,6 +9081,32 @@ export default {
     overflow-wrap: anywhere;
 }
 
+.course-table-entries-without-column {
+    background: #e2e8f0;
+    border-radius: 999px;
+    color: #23354d;
+    font-size: 0.66rem;
+    font-weight: 750;
+    line-height: 1.25;
+    min-height: 20px;
+    padding: 2px 6px;
+}
+
+.course-table-entries-without-column--warning {
+    background: #ffedd5;
+    color: #7c2d12;
+}
+
+.course-table-entries-without-column:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+}
+
+.course-table-entries-without-column:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
 .course-table-student-confirmation-warning {
     align-items: center;
     background: #dc2626;
@@ -9129,6 +9396,26 @@ export default {
     font-size: 0.66rem;
     font-weight: 400;
     max-width: 82px;
+}
+
+.course-table-entry-cell-badge--supplementary {
+    font-weight: 750;
+}
+
+.course-table-entry-cell-badge--supplementary.text-warning {
+    color: #85420a !important;
+}
+
+.course-table-entry-cell-badge--supplementary.text-info {
+    color: #155e75 !important;
+}
+
+.course-table-entry-cell-badge--supplementary.text-error {
+    color: #a61b1b !important;
+}
+
+.course-table-entry-cell-badge--supplementary.text-secondary {
+    color: #374151 !important;
 }
 
 .course-table-entry-cell-grade--missing {

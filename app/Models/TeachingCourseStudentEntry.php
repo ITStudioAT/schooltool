@@ -11,6 +11,10 @@ class TeachingCourseStudentEntry extends Model
 {
     use HasFactory;
 
+    protected $hidden = ['sokrates_pdf_path'];
+
+    protected $appends = ['has_sokrates_pdf'];
+
     protected $fillable = [
         'teaching_course_id',
         'user_id',
@@ -19,15 +23,22 @@ class TeachingCourseStudentEntry extends Model
         'description',
         'type',
         'grade',
+        'eduflow_info',
         'status',
         'source',
     ];
 
     protected $casts = [
         'date' => 'date',
+        'eduflow_info' => 'boolean',
         'has_pending_notification_confirmation' => 'boolean',
         'status' => 'array',
     ];
+
+    public function getHasSokratesPdfAttribute(): bool
+    {
+        return filled($this->attributes['sokrates_pdf_path'] ?? null);
+    }
 
     public function teachingCourse(): BelongsTo
     {

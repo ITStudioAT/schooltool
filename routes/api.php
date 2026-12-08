@@ -952,6 +952,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/course_student_entries/{courseStudentEntry}/notifications', [CourseStudentEntryNotificationController::class, 'store']);
         Route::patch('/admin/teaching/course_student_entries/{courseStudentEntry}/notifications/{notification}', [CourseStudentEntryNotificationController::class, 'update']);
         Route::post('/admin/teaching/course_student_entries/{course_student_entry}/transfer', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'transfer']);
+        Route::get('/admin/teaching/course_student_entries/{course_student_entry}/sokrates-pdf', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'downloadSokratesPdf']);
         Route::apiResource('/admin/teaching/course_student_entries', App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class)->only(['index', 'store', 'update', 'destroy']);
         Route::apiResource('/admin/teaching/course_student_category_evaluations', CourseStudentCategoryEvaluationController::class)->only(['index', 'store']);
         Route::post('/admin/teaching/course_behaviour_entries/{course_behaviour_entry}/transfer', [CourseBehaviourEntryController::class, 'transfer']);
@@ -973,6 +974,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/materials-v2/link-preview', MaterialV2LinkPreviewController::class)
             ->middleware('throttle:20,1');
         Route::get('/admin/materials-v2/items/{materialV2Item}', [MaterialV2ItemController::class, 'show']);
+        Route::patch('/admin/materials-v2/items/{materialV2Item}/todo', [MaterialV2ItemController::class, 'updateTodo']);
         Route::put('/admin/materials-v2/items/{materialV2Item}', [MaterialV2ItemController::class, 'update'])
             ->middleware(HandlePrecognitiveRequests::class);
         Route::delete('/admin/materials-v2/items/{materialV2Item}', [MaterialV2ItemController::class, 'destroy']);

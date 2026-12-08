@@ -496,6 +496,7 @@ describe('MaterialsV2', () => {
                 search: undefined,
                 category: undefined,
                 system_category: 'Termine',
+                reminder_kind: 'appointment',
                 page: 1,
                 per_page: 18,
             },
@@ -517,7 +518,7 @@ describe('MaterialsV2', () => {
         const initialResponse = deferredResponse()
         const searchResponse = deferredResponse()
         const itemResponses = [initialResponse.promise, searchResponse.promise]
-        vi.mocked(axios.get).mockImplementation(async (url) => {
+        vi.mocked(axios.get).mockImplementation(async (url, config) => {
             if (url === '/api/admin/materials-v2/config') {
                 return {
                     data: {
@@ -527,7 +528,7 @@ describe('MaterialsV2', () => {
                 }
             }
 
-            return await itemResponses.shift()
+            return config?.params?.reminder_kind === 'todo' ? { data: { data: [] } } : await itemResponses.shift()
         })
         const wrapper = shallowMount(MaterialsV2, {
             global: {
@@ -663,6 +664,7 @@ describe('MaterialsV2', () => {
     })
 
     it('gives each system material a recognizable overview treatment', async () => {
+        routeQuery.areas = 'all'
         const wrapper = shallowMount(MaterialsV2, {
             global: {
                 renderStubDefaultSlot: true,
@@ -2018,7 +2020,7 @@ describe('MaterialsV2', () => {
         wrapper.unmount()
     })
 
-    it('starts on Termine and toggles multiple areas with one selection change per double click', async () => {
+    it('toggles areas on a single click and selects only one area on a double click', async () => {
         const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
         await flushPromises()
         const areaButtons = wrapper.findAll('.materials-v2-system-tab')
@@ -2027,13 +2029,13 @@ describe('MaterialsV2', () => {
         const videos = areaButtons[4]
         expect(reminders.attributes('aria-pressed')).toBe('true')
         expect(videos.attributes('aria-pressed')).toBe('false')
-        expect(axios.get).toHaveBeenLastCalledWith('/api/admin/materials-v2/items', {
-            params: { search: undefined, category: undefined, system_category: 'Termine', page: 1, per_page: 18 },
-        })
+        for (const reminder_kind of ['appointment', 'todo']) {
+            expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
+                params: { search: undefined, category: undefined, system_category: 'Termine', reminder_kind, page: 1, per_page: 18 },
+            })
+        }
 
         await videos.trigger('click', { detail: 1 })
-        await videos.trigger('click', { detail: 2 })
-        await videos.trigger('dblclick', { detail: 2 })
         await flushPromises()
 
         expect(reminders.attributes('aria-pressed')).toBe('true')
@@ -2043,10 +2045,17 @@ describe('MaterialsV2', () => {
             params: { search: undefined, category: undefined, system_categories: ['Termine', 'Videos'], page: 1, per_page: 18 },
         })
 
-        await reminders.trigger('click', { detail: 0 })
+        await videos.trigger('click', { detail: 1 })
+        await videos.trigger('click', { detail: 2 })
+        await videos.trigger('dblclick', { detail: 2 })
         await flushPromises()
         expect(routerReplace).toHaveBeenLastCalledWith({ query: { category: 'Videos' } })
         expect(reminders.attributes('aria-pressed')).toBe('false')
+
+        await reminders.trigger('click', { detail: 0 })
+        await flushPromises()
+        expect(routerReplace).toHaveBeenLastCalledWith({ query: { areas: 'Termine,Videos' } })
+        expect(reminders.attributes('aria-pressed')).toBe('true')
 
         await all.trigger('click')
         await flushPromises()
@@ -2061,6 +2070,24 @@ describe('MaterialsV2', () => {
         expect(wrapper.find('.materials-v2-card').exists()).toBe(false)
         expect(routerReplace).toHaveBeenLastCalledWith({ query: { areas: 'none' } })
         expect(vi.mocked(axios.get).mock.calls.some(([url]) => url === '/api/admin/materials-v2/items')).toBe(false)
+        wrapper.unmount()
+    })
+
+    it('replaces an intermediate toggle even when the double click selects the current URL', async () => {
+        routeQuery.category = 'Videos'
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const videos = wrapper.findAll('.materials-v2-system-tab')[4]
+        let settle = () => {}
+        routerReplace.mockImplementationOnce(() => new Promise<void>((resolve) => { settle = resolve }))
+
+        await videos.trigger('click', { detail: 1 })
+        expect(routerReplace).toHaveBeenLastCalledWith({ query: { areas: 'none' } })
+        await videos.trigger('dblclick', { detail: 2 })
+        expect(routerReplace).toHaveBeenLastCalledWith({ query: { category: 'Videos' } })
+        expect(videos.attributes('aria-pressed')).toBe('true')
+        settle()
+        await flushPromises()
         wrapper.unmount()
     })
 

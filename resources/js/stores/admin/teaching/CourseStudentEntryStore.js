@@ -10,6 +10,15 @@ import {
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 
+function sokratesUploadPayload(data) {
+    const form = new FormData()
+    for (const [field, value] of Object.entries(data)) {
+        form.append(field, typeof value === 'boolean' ? Number(value) : value ?? '')
+    }
+
+    return form
+}
+
 export const useCourseStudentEntryStore = defineStore('AdminCourseStudentEntryStore', {
     state: () => {
         return {
@@ -67,7 +76,7 @@ export const useCourseStudentEntryStore = defineStore('AdminCourseStudentEntrySt
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                const response = await axios.post(`/api/admin/teaching/course_student_entries`, data)
+                const response = await axios.post(`/api/admin/teaching/course_student_entries`, data.sokrates_pdf ? sokratesUploadPayload(data) : data)
                 const entry = response?.data?.data
                 if (entry) {
                     this.entries = [entry, ...(this.entries || []).filter((e) => e.id !== entry.id)]
@@ -101,7 +110,10 @@ export const useCourseStudentEntryStore = defineStore('AdminCourseStudentEntrySt
             }
             adminStore.is_loading++
             try {
-                const response = await axios.put(`/api/admin/teaching/course_student_entries/${data.id}`, data)
+                const url = `/api/admin/teaching/course_student_entries/${data.id}`
+                const response = data.sokrates_pdf
+                    ? await axios.post(url, sokratesUploadPayload({ ...data, _method: 'PUT' }))
+                    : await axios.put(url, data)
                 const entry = response?.data?.data
                 if (entry) {
                     this.entries = (this.entries || []).map((e) => (e.id === entry.id ? entry : e))

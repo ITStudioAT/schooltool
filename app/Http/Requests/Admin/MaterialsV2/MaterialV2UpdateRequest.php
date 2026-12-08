@@ -26,6 +26,7 @@ class MaterialV2UpdateRequest extends FormRequest
         $category = is_string($inputCategory) ? $inputCategory : null;
         $isVideo = $categories->isVideoCategory($category);
         $item = $this->route('materialV2Item');
+        $isTodo = $item instanceof MaterialV2Item && $item->isTodo();
         $isLegacyVideo = $item instanceof MaterialV2Item
             && $categories->isVideoCategory($categories->systemCategory($item))
             && blank($item->link_url);
@@ -46,6 +47,10 @@ class MaterialV2UpdateRequest extends FormRequest
                 : ['nullable', 'string', 'max:10000'],
             'reminder_date' => ['nullable', 'required_with:reminder_time', 'date_format:Y-m-d'],
             'reminder_time' => ['nullable', 'date_format:H:i'],
+            'todo_priority' => $isTodo
+                ? ['sometimes', 'required', Rule::in(MaterialV2Item::TODO_PRIORITIES)]
+                : ['prohibited'],
+            'completed' => $isTodo ? ['sometimes', 'boolean'] : ['prohibited'],
             'link_url' => $requiresLink
                 ? ['required', 'string', 'max:2048', 'url:http,https']
                 : ['nullable', 'string', 'max:2048', 'url:http,https'],

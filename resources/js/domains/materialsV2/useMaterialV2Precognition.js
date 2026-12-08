@@ -1,5 +1,6 @@
 import { useForm } from 'laravel-precognition-vue'
 import { materialsV2Api } from './api'
+import { isReminderCategory } from './presentation'
 
 const initialData = {
     title: '',
@@ -7,6 +8,7 @@ const initialData = {
     custom_category: null,
     cluster_name: null,
     description: null,
+    reminder_kind: null,
     reminder_date: null,
     reminder_time: null,
     link_url: null,
@@ -26,14 +28,16 @@ export function useMaterialV2Precognition({ dialog, source }) {
     ).setValidationTimeout(350)
 
     function sync() {
+        const isTodo = isReminderCategory(source.category) && source.reminderKind === 'todo'
         form.setData({
             title: String(source.title || '').trim(),
             system_category: String(source.category || '').trim() || null,
             custom_category: String(source.personalCategory || '').trim() || null,
             cluster_name: String(source.clusterName || '').trim() || null,
             description: String(source.description || '').trim() || null,
-            reminder_date: String(source.reminderDate || '').trim() || null,
-            reminder_time: String(source.reminderTime || '').trim() || null,
+            reminder_kind: dialog.mode === 'create' && isTodo ? 'todo' : null,
+            reminder_date: isTodo ? null : String(source.reminderDate || '').trim() || null,
+            reminder_time: isTodo ? null : String(source.reminderTime || '').trim() || null,
             link_url: String(source.linkUrl || '').trim() || null,
             user_keywords: parseKeywords(source.keywords),
             attachments: normalizeFiles(source.attachments),

@@ -27,6 +27,7 @@ use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\HeaderUtils;
@@ -100,6 +101,7 @@ class MaterialV2ItemController extends Controller
             customCategory: trim((string) ($validated['custom_category'] ?? '')),
             orderByTitle: true,
             systemCategories: $validated['system_categories'] ?? [],
+            reminderKind: (string) ($validated['reminder_kind'] ?? ''),
         );
 
         return MaterialV2ItemResource::collection($items);
@@ -128,12 +130,13 @@ class MaterialV2ItemController extends Controller
         }
 
         $isReminder = $categoryService->isReminderCategory($systemCategory);
+        $isTodo = ($validated['reminder_kind'] ?? null) === 'todo';
         $isScreenshot = $categoryService->isScreenshotCategory($systemCategory);
         $isLink = $categoryService->usesLinkUrl($systemCategory);
         $isVideo = $categoryService->isVideoCategory($systemCategory);
         $isNote = $categoryService->isNoteCategory($systemCategory);
         $skipsProcessing = $isReminder || $isScreenshot || $isLink || $isNote;
-        $this->validateReminder($validated, $isReminder);
+        $this->validateReminder($validated, $isReminder, $isTodo);
         $this->validateClusterAssignment(
             $validated['cluster_name'] ?? null,
             $systemCategory,
@@ -159,6 +162,7 @@ class MaterialV2ItemController extends Controller
             $clusterResolution,
             $clusterService,
             $isReminder,
+            $isTodo,
             $isLink,
             $isVideo,
             $skipsProcessing,
@@ -172,10 +176,11 @@ class MaterialV2ItemController extends Controller
                 'category' => $categoryResolution['category'],
                 'system_category' => $systemCategory ?? '',
                 'description' => $this->nullableString($validated['description'] ?? null),
-                'reminder_date' => $isReminder ? $validated['reminder_date'] : null,
+                'reminder_date' => $isReminder && ! $isTodo ? $validated['reminder_date'] : null,
                 'reminder_time' => $isReminder
                     ? $this->nullableString($validated['reminder_time'] ?? null)
                     : null,
+                'todo_priority' => $isTodo ? ($validated['todo_priority'] ?? MaterialV2Item::DEFAULT_TODO_PRIORITY) : null,
                 'link_url' => $isLink
                     ? $this->nullableString($validated['link_url'] ?? null)
                     : null,
@@ -242,8 +247,8 @@ class MaterialV2ItemController extends Controller
         $isVideo = $categoryService->isVideoCategory($systemCategory);
         $isNote = $categoryService->isNoteCategory($systemCategory);
         $skipsProcessing = $isReminder || $isScreenshot || ($isLink && filled($validated['link_url'] ?? null)) || $isNote;
-        $this->validateReminder($validated, $isReminder);
         $this->validateCategoryChange($materialV2Item, $systemCategory, $categoryService);
+        $this->validateReminder($validated, $isReminder, $materialV2Item->isTodo());
         $clusterName = array_key_exists('cluster_name', $validated)
             ? $validated['cluster_name']
             : $materialV2Item->cluster()->whereBelongsTo($user)->where('school_id', $user->school_id)->value('name');
@@ -285,6 +290,10 @@ class MaterialV2ItemController extends Controller
         ): void {
             $cluster = $clusterService->persist($user, $clusterResolution);
 
+            if ($materialV2Item->isTodo() && array_key_exists('completed', $validated)) {
+                $materialV2Item->setTodoCompleted((bool) $validated['completed']);
+            }
+
             $materialV2Item->update([
                 'material_v2_cluster_id' => $cluster?->id,
                 'title' => Str::squish($validated['title']),
@@ -293,10 +302,13 @@ class MaterialV2ItemController extends Controller
                 'description' => ($validated['description'] ?? null) === $materialV2Item->description
                     ? $materialV2Item->description
                     : $this->nullableString($validated['description'] ?? null),
-                'reminder_date' => $isReminder ? $validated['reminder_date'] : $materialV2Item->reminder_date,
+                'reminder_date' => $isReminder ? ($validated['reminder_date'] ?? null) : $materialV2Item->reminder_date,
                 'reminder_time' => $isReminder
                     ? $this->nullableString($validated['reminder_time'] ?? null)
                     : $materialV2Item->reminder_time,
+                ...($materialV2Item->isTodo() && array_key_exists('todo_priority', $validated)
+                    ? ['todo_priority' => $validated['todo_priority']]
+                    : []),
                 'link_url' => $isLink
                     ? $this->nullableString($validated['link_url'] ?? null)
                     : $materialV2Item->link_url,
@@ -335,6 +347,29 @@ class MaterialV2ItemController extends Controller
         return new MaterialV2ItemResource(
             $materialV2Item->load(['attachments', 'automaticTagSuggestions', 'cluster']),
         );
+    }
+
+    public function updateTodo(Request $request, MaterialV2Item $materialV2Item): MaterialV2ItemResource
+    {
+        $this->authorizeItem($request, $materialV2Item);
+        abort_unless($materialV2Item->isTodo(), 422, 'Der Eintrag ist kein To-do.');
+
+        $validated = $request->validate([
+            'todo_priority' => ['required_without:completed', Rule::in(MaterialV2Item::TODO_PRIORITIES)],
+            'completed' => ['required_without:todo_priority', 'boolean'],
+        ]);
+
+        if (array_key_exists('todo_priority', $validated)) {
+            $materialV2Item->todo_priority = $validated['todo_priority'];
+        }
+
+        if (array_key_exists('completed', $validated)) {
+            $materialV2Item->setTodoCompleted((bool) $validated['completed']);
+        }
+
+        $materialV2Item->saveQuietly();
+
+        return new MaterialV2ItemResource($materialV2Item->load(['attachments', 'automaticTagSuggestions', 'cluster']));
     }
 
     public function destroy(Request $request, MaterialV2Item $materialV2Item): JsonResponse
@@ -664,6 +699,7 @@ class MaterialV2ItemController extends Controller
         $message = match (true) {
             filled($item->link_url) && ! $categories->usesLinkUrl($category) => 'Ein Material mit URL kann nur zu Links oder Videos verschoben werden.',
             filled($item->reminder_date) && ! $categories->isReminderCategory($category) => 'Ein Material mit Termindatum muss in der Kategorie Termine bleiben.',
+            $item->isTodo() && ! $categories->isReminderCategory($category) => 'Ein To-do muss im Bereich Termine bleiben.',
             $categories->isNoteCategory($category) && $item->attachments()->exists() => 'Notizen können keine Anlagen enthalten.',
             $categories->isFileCategory($category) && ! $item->attachments()->exists() => 'Für die Kategorie Dateien ist mindestens eine Anlage erforderlich.',
             $categories->isScreenshotCategory($category) && (
@@ -681,8 +717,32 @@ class MaterialV2ItemController extends Controller
     /**
      * @param  array<string, mixed>  $validated
      */
-    private function validateReminder(array $validated, bool $isReminder): void
+    private function validateReminder(array $validated, bool $isReminder, bool $isTodo): void
     {
+        if ($isTodo) {
+            if (! $isReminder) {
+                throw ValidationException::withMessages([
+                    'reminder_kind' => 'To-dos können nur im Bereich Termine erstellt werden.',
+                ]);
+            }
+
+            $dateErrors = array_filter([
+                'reminder_date' => filled($validated['reminder_date'] ?? null) ? 'Ein To-do hat kein Datum.' : null,
+                'reminder_time' => filled($validated['reminder_time'] ?? null) ? 'Ein To-do hat keine Uhrzeit.' : null,
+            ]);
+            if ($dateErrors !== []) {
+                throw ValidationException::withMessages($dateErrors);
+            }
+
+            return;
+        }
+
+        if (filled($validated['todo_priority'] ?? null)) {
+            throw ValidationException::withMessages([
+                'todo_priority' => 'Nur To-dos haben eine Priorität.',
+            ]);
+        }
+
         if (! $isReminder || filled($validated['reminder_date'] ?? null)) {
             return;
         }

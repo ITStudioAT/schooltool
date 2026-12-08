@@ -44,6 +44,8 @@ class MaterialV2ItemResource extends JsonResource
             'reminder_time' => $this->reminder_time
                 ? mb_substr((string) $this->reminder_time, 0, 5)
                 : null,
+            'todo_priority' => $this->todoPriorityForDisplay(),
+            'todo_completed_at' => $this->todo_completed_at?->toIso8601String(),
             'link_url' => $this->link_url,
             'duration_seconds' => $this->duration_seconds,
             'user_keywords' => $this->user_keywords ?? [],

@@ -125,6 +125,7 @@ class TeachingEntryDefinitionController extends Controller
      *     fixed_properties: array<int, string>,
      *     has_notifications: bool,
      *     notification_recipients: array<int, string>,
+     *     eduflow_info?: bool,
      *     has_table_marking: bool,
      *     table_marking_color: ?string
      * }
@@ -167,6 +168,9 @@ class TeachingEntryDefinitionController extends Controller
             'fixed_properties' => $fixedProperties,
             'has_notifications' => $hasNotifications,
             'notification_recipients' => $notificationRecipients,
+            ...($isGradingEntry || array_key_exists('eduflow_info', $validated)
+                ? ['eduflow_info' => ! $isGradingEntry && (bool) $validated['eduflow_info']]
+                : []),
             'has_table_marking' => $hasTableMarking,
             'table_marking_color' => $tableMarkingColor,
         ];

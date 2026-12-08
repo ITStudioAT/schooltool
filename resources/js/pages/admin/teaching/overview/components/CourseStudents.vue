@@ -191,6 +191,16 @@
                                                     {{ student.last_name }}, {{ student.first_name }}
                                                 </span>
                                                 <v-btn
+                                                    v-if="student.user_id && !isStudentCanceled(student) && !hasInactiveAccount(student) && !show_bulk_entry"
+                                                    size="x-small"
+                                                    color="primary"
+                                                    prepend-icon="mdi-plus"
+                                                    variant="tonal"
+                                                    :aria-label="`Eintrag hinzufügen für ${student.first_name} ${student.last_name}`"
+                                                    @click="openEntryCreation(student, $event)">
+                                                    Eintrag hinzufügen
+                                                </v-btn>
+                                                <v-btn
                                                     v-if="canImpersonateStudents && !hasInactiveAccount(student)"
                                                     size="x-small"
                                                     variant="tonal"
@@ -337,12 +347,18 @@
                 </v-card>
             </v-card-text>
         </v-card>
+        <CourseTable
+            v-if="entryCreationStudent"
+            :entry-creation-student="entryCreationStudent"
+            @entry-created="loadStudentPerformance(selected_course.id)"
+            @entry-creation-closed="closeEntryCreation" />
         <CourseStudentNotes ref="studentNotes" :course="selected_course" />
     </ItsGridBox>
 </template>
 <script>
 import { comparePersonNames } from '@/helpers/personNames'
 import axios from 'axios'
+import { defineAsyncComponent } from 'vue'
 import { loadCourseGradingReport } from '@/helpers/courseGradingReport'
 import { studentLoginDates } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
 import { useValidationRulesSetup } from '@/helpers/rules'
@@ -366,6 +382,8 @@ import CourseStudentPerformance from './CourseStudentPerformance.vue'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCourseStudentCategoryEvaluationStore } from '@/stores/admin/teaching/CourseStudentCategoryEvaluationStore'
 
+const CourseTable = defineAsyncComponent(() => import('./CourseTable.vue'))
+
 function hasInactiveAccount(student) {
     return [false, 0, '0'].includes(student?.is_active)
 }
@@ -379,7 +397,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { ItsGridBox, ItsMenuButton, CourseStudentNotes, CourseStudentIndicators, CourseStudentPerformance },
+    components: { ItsGridBox, ItsMenuButton, CourseStudentNotes, CourseStudentIndicators, CourseStudentPerformance, CourseTable },
 
     props: {
         showPerformances: { type: Boolean, default: true },
@@ -440,6 +458,8 @@ export default {
             performanceLoadFailed: false,
             performanceRequestId: 0,
             performanceData: { entries: [], behaviourEntries: [], works: [], evaluations: [], gradingReport: null },
+            entryCreationStudent: null,
+            entryCreationTrigger: null,
             savingCalculatedGradePreference: false,
             schoolHourStore: null,
             teachingStore: null,
@@ -875,6 +895,9 @@ export default {
     },
 
     watch: {
+        'selected_course.id'() {
+            this.closeEntryCreation()
+        },
         studentLoginCourseId: {
             immediate: true,
             handler() {
@@ -1016,6 +1039,15 @@ export default {
                 user_id: matchesSchoolyear ? student.user_id : null,
                 stars: matchesSchoolyear ? (student.stars || []).filter((star) => teachingStarDateScope(star.date, this.semesterCount === 1 ? 3 : this.activeSemester, this.countSem2StartDate) === 'included') : [],
             }
+        },
+        openEntryCreation(student, event) {
+            this.entryCreationStudent = student
+            this.entryCreationTrigger = event.currentTarget
+        },
+        closeEntryCreation() {
+            this.entryCreationStudent = null
+            this.entryCreationTrigger?.focus()
+            this.entryCreationTrigger = null
         },
         async loadStudentPerformance(courseId) {
             if (this.showPerformances === false) {

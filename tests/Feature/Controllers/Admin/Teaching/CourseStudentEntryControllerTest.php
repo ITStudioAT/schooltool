@@ -13,10 +13,113 @@ use App\Models\TeachingEntryArea;
 use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingSchema;
 use App\Models\User;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
+
+test('stores a private original PDF only for the selected Sokrates entry', function () {
+    Storage::fake('local');
+    $this->schoolyear->update(['name' => '2026/27', 'concerns' => '2026/27']);
+    $scope = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->admin->id];
+    $area = TeachingEntryArea::factory()->create($scope);
+    foreach (['FW', 'LA', 'NB', 'GE'] as $type) {
+        TeachingEntryDefinition::factory()->create([...$scope, 'teaching_entry_area_id' => $area->id,
+            'category' => 'Weitere', 'short_name' => $type]);
+    }
+    $this->course->update(['teaching_entry_area_id' => $area->id]);
+    $this->course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
+    $this->actingAs($this->admin, 'sanctum');
+
+    $url = '/api/admin/teaching/course_student_entries';
+    $payload = ['teaching_course_id' => $this->course->id, 'user_id' => $this->student->id, 'type' => 'FW'];
+    $bytes = "%PDF-1.4\n% synthetic original\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n";
+    $pdf = fn () => UploadedFile::fake()->createWithContent('Synthetisch.pdf', $bytes);
+    foreach (['FW', 'LA', 'NB'] as $type) {
+        $this->postJson($url, [...$payload, 'type' => $type])->assertCreated()->assertJsonPath('data.has_sokrates_pdf', false);
+    }
+    $this->post($url, [...$payload, 'type' => 'GE', 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
+        ->assertUnprocessable()->assertJsonValidationErrors('sokrates_pdf');
+    $unrelatedStudent = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $this->post($url, [...$payload, 'user_id' => $unrelatedStudent->id, 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
+        ->assertUnprocessable()->assertJsonValidationErrors('sokrates_pdf');
+    $this->post($url, [...$payload, 'sokrates_pdf' => UploadedFile::fake()->createWithContent('falsch.pdf', 'Keine PDF')], ['Accept' => 'application/json'])
+        ->assertUnprocessable()->assertJsonValidationErrors('sokrates_pdf');
+
+    $created = $this->post($url, [...$payload, 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
+        ->assertCreated()->assertJsonPath('data.has_sokrates_pdf', true)->assertJsonMissingPath('data.sokrates_pdf_path');
+    $entry = TeachingCourseStudentEntry::findOrFail($created->json('data.id'));
+    $originalPath = $entry->sokrates_pdf_path;
+    expect(Storage::disk('local')->get($originalPath))->toBe($bytes);
+
+    $entryUrl = "$url/{$entry->id}";
+    $this->putJson($entryUrl, ['type' => 'FW', 'description' => 'Bearbeitet'])
+        ->assertOk()->assertJsonPath('data.has_sokrates_pdf', true);
+    expect($entry->fresh()->sokrates_pdf_path)->toBe($originalPath);
+    $response = $this->get("$entryUrl/sokrates-pdf")->assertOk()
+        ->assertDownload('Sokrates-Fruehwarnung.pdf')->assertHeader('Content-Type', 'application/pdf');
+    expect($response->streamedContent())->toBe($bytes);
+
+    $otherEntry = TeachingCourseStudentEntry::where('type', 'NB')->firstOrFail();
+    $otherEntry->forceFill(['sokrates_pdf_path' => $originalPath])->save();
+    $this->get("$url/{$otherEntry->id}/sokrates-pdf")->assertNotFound();
+    $this->actingAs($this->teacher, 'sanctum')->get("$entryUrl/sokrates-pdf")->assertForbidden();
+    $this->actingAs($this->student, 'sanctum')->get("$entryUrl/sokrates-pdf")->assertForbidden();
+    $this->assertDatabaseCount('teaching_course_student_entry_notifications', 0);
+
+    $this->actingAs($this->admin, 'sanctum');
+    $disk = Mockery::mock(FilesystemAdapter::class);
+    $disk->shouldReceive('putFileAs')->twice()->andReturn(false);
+    $disk->shouldReceive('delete')->twice()->andReturn(true);
+    Storage::shouldReceive('disk')->with('local')->andReturn($disk);
+    $this->post($url, [...$payload, 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
+        ->assertServiceUnavailable();
+    $this->post($entryUrl, ['_method' => 'PUT', 'type' => 'FW', 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
+        ->assertServiceUnavailable();
+    expect($entry->fresh()->sokrates_pdf_path)->toBe($originalPath);
+    $this->assertDatabaseCount('teaching_course_student_entries', 4);
+});
+
+test('stores an independent edu.FLOW choice for an eligible manual entry', function () {
+    $this->schoolyear->update(['name' => '2026/27', 'concerns' => '2026/27']);
+    $scope = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->admin->id];
+    $area = TeachingEntryArea::factory()->create($scope);
+    $definitions = [...$scope, 'teaching_entry_area_id' => $area->id, 'category' => 'Verhalten', 'has_notifications' => false];
+    $template = TeachingEntryDefinition::factory()->create([...$definitions, 'short_name' => 'FW', 'eduflow_info' => true]);
+    TeachingEntryDefinition::factory()->create([...$definitions, 'short_name' => 'GE', 'eduflow_info' => false]);
+    $this->course->update(['teaching_entry_area_id' => $area->id]);
+    $this->actingAs($this->admin, 'sanctum');
+
+    $url = '/api/admin/teaching/course_student_entries';
+    $payload = ['teaching_course_id' => $this->course->id, 'user_id' => $this->student->id, 'type' => 'FW'];
+    $legacy = TeachingCourseStudentEntry::create($payload);
+    $response = $this->postJson($url, [...$payload, 'eduflow_info' => false])
+        ->assertCreated()->assertJsonPath('data.eduflow_info', false);
+    $id = $response->json('data.id');
+    $index = $url.'?course_id='.$this->course->id;
+    $this->getJson($index)->assertOk()
+        ->assertJsonPath('data.0.eduflow_info', false)
+        ->assertJsonPath('data.1.eduflow_info', null);
+
+    $this->putJson("$url/$id", ['type' => 'FW', 'eduflow_info' => true])
+        ->assertOk()->assertJsonPath('data.eduflow_info', true);
+    $this->putJson("$url/$id", ['type' => 'FW', 'description' => 'Geändert'])
+        ->assertOk()->assertJsonPath('data.eduflow_info', true);
+    $this->getJson($index)->assertOk()->assertJsonPath('data.0.eduflow_info', true);
+    $this->putJson("$url/$id", ['type' => 'FW', 'eduflow_info' => 'invalid'])
+        ->assertUnprocessable()->assertJsonValidationErrors('eduflow_info');
+    $this->postJson($url, [...$payload, 'type' => 'GE', 'eduflow_info' => true])
+        ->assertUnprocessable()->assertJsonValidationErrors('eduflow_info');
+    $this->putJson("$url/$id", ['type' => 'GE'])
+        ->assertOk()->assertJsonPath('data.eduflow_info', null);
+
+    expect($legacy->fresh()->eduflow_info)->toBeNull()
+        ->and($template->fresh()->eduflow_info)->toBeTrue();
+    $this->assertDatabaseCount('teaching_course_student_entry_notifications', 0);
+});
 
 test('honors linked work maximum plus on manual entry creation and updates', function () {
     $this->schoolyear->update(['name' => '2026/27', 'concerns' => '2026/27']);

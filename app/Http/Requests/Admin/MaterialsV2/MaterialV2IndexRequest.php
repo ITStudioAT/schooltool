@@ -42,6 +42,7 @@ class MaterialV2IndexRequest extends FormRequest
             'reminder_from' => ['nullable', 'date_format:Y-m-d'],
             'reminder_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:reminder_from'],
             'reminder_order' => ['nullable', 'in:asc,desc'],
+            'reminder_kind' => ['nullable', 'in:appointment,todo'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:6', 'max:48'],
         ];

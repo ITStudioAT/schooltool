@@ -10,6 +10,20 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class TeachingEntryDefinition extends Model
 {
+    public function sokratesEarlyWarning(): ?string
+    {
+        if ($this->category !== 'Weitere') {
+            return null;
+        }
+
+        return match ($this->short_name) {
+            'FW' => 'Frühwarnung: Mahnung',
+            'LA' => 'Frühwarnung: Leistungsabfall',
+            'NB' => 'Frühwarnung: Nicht beurteilt',
+            default => null,
+        };
+    }
+
     /** @param array{mode: string, count?: int|null, mean?: array{mode: string, weights?: list<int|float|string>}}|null $configuration */
     public static function normalizeStandardGradeOccurrences(?array $configuration): ?array
     {
@@ -76,6 +90,7 @@ class TeachingEntryDefinition extends Model
         'enabled_special_properties',
         'has_notifications',
         'notification_recipients',
+        'eduflow_info',
         'has_table_marking',
         'table_marking_color',
     ];
@@ -100,6 +115,7 @@ class TeachingEntryDefinition extends Model
         'free_points_grade_thresholds' => null,
         'enabled_special_properties' => null,
         'has_notifications' => false,
+        'eduflow_info' => false,
         'has_table_marking' => false,
     ];
 
@@ -121,6 +137,7 @@ class TeachingEntryDefinition extends Model
         'property_evaluations' => 'array',
         'has_notifications' => 'boolean',
         'notification_recipients' => 'array',
+        'eduflow_info' => 'boolean',
         'has_table_marking' => 'boolean',
     ];
 

@@ -3,9 +3,15 @@ import axios from 'axios'
 import { materialsV2Api } from '@/domains/materialsV2/api'
 import { isDefaultCategory } from '@/domains/materialsV2/presentation'
 
+function emptyPage(total = 0) {
+    return { total, current_page: 1, last_page: 1 }
+}
+
 export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
     state: () => ({
         items: [],
+        todos: [],
+        todoMeta: emptyPage(),
         categoryDetails: [],
         customCategoryDetails: [],
         ownCategoryDetails: [],
@@ -30,6 +36,8 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
             this.itemsRequestGeneration += 1
             this.configRequestGeneration += 1
             this.items = []
+            this.todos = []
+            this.todoMeta = emptyPage()
             this.categoryDetails = []
             this.customCategoryDetails = []
             this.ownCategoryDetails = []
@@ -56,6 +64,8 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
             clusterId,
             sourceSchoolId,
             page = 1,
+            splitReminders = false,
+            todoPage = 1,
             calendarRange = null,
             reminderCategory,
             errorMessage = 'Die Materialien konnten nicht geladen werden.',
@@ -74,20 +84,28 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                         reminder_to: calendarRange.end,
                     }
                     : {}
-                const response = await axios.get(materialsV2Api.items(), {
-                    params: {
-                        search: search.trim() || undefined,
-                        category,
-                        ...(systemCategory ? { system_category: systemCategory } : {}),
-                        ...(systemCategories?.length ? { system_categories: systemCategories } : {}),
-                        ...(customCategory ? { custom_category: customCategory } : {}),
-                        ...(clusterId ? { cluster_id: clusterId } : {}),
-                        ...(sourceSchoolId ? { source_school_id: sourceSchoolId } : {}),
-                        ...rangeParams,
-                        page: requestPage,
-                        per_page: perPage,
-                    },
-                })
+                const params = {
+                    search: search.trim() || undefined,
+                    category,
+                    ...(systemCategory ? { system_category: systemCategory } : {}),
+                    ...(systemCategories?.length ? { system_categories: systemCategories } : {}),
+                    ...(customCategory ? { custom_category: customCategory } : {}),
+                    ...(clusterId ? { cluster_id: clusterId } : {}),
+                    ...(sourceSchoolId ? { source_school_id: sourceSchoolId } : {}),
+                    ...rangeParams,
+                    page: requestPage,
+                    per_page: perPage,
+                }
+                const [response, todoResponse] = await Promise.all([
+                    axios.get(materialsV2Api.items(), {
+                        params: splitReminders ? { ...params, reminder_kind: 'appointment' } : params,
+                    }),
+                    splitReminders
+                        ? axios.get(materialsV2Api.items(), {
+                            params: { ...params, reminder_kind: 'todo', page: todoPage },
+                        })
+                        : null,
+                ])
                 const responseMeta = response.data?.meta || {}
                 const loadedItems = [...(response.data?.data || [])]
 
@@ -118,6 +136,8 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                 }
 
                 this.items = loadedItems
+                this.todos = todoResponse?.data?.data || []
+                this.todoMeta = todoResponse?.data?.meta || emptyPage(this.todos.length)
                 this.meta = isCalendarView
                     ? {
                         total: Number(responseMeta.total || loadedItems.length),
@@ -137,6 +157,8 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
                 }
 
                 this.items = []
+                this.todos = []
+                this.todoMeta = emptyPage()
                 this.loadError = error.response?.data?.message || errorMessage
                 this.meta = {
                     total: 0,
@@ -207,6 +229,8 @@ export const useMaterialsV2Store = defineStore('AdminMaterialsV2Store', {
         clearItems() {
             this.itemsRequestGeneration += 1
             this.items = []
+            this.todos = []
+            this.todoMeta = emptyPage()
             this.loading = false
             this.loadError = ''
             this.meta = {

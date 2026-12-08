@@ -24,6 +24,7 @@ class MaterialV2StoreRequest extends FormRequest
         $usesLinkUrl = $categories->usesLinkUrl($category);
         $isFile = $categories->isFileCategory($category);
         $isNote = $categories->isNoteCategory($category);
+        $isTodo = $this->input('reminder_kind') === 'todo';
 
         return [
             'title' => ['required', 'string', 'max:255'],
@@ -36,8 +37,10 @@ class MaterialV2StoreRequest extends FormRequest
             'description' => $isNote
                 ? ['required', 'string', 'max:10000']
                 : ['nullable', 'string', 'max:10000'],
-            'reminder_date' => ['nullable', 'required_with:reminder_time', 'date_format:Y-m-d'],
-            'reminder_time' => ['nullable', 'date_format:H:i'],
+            'reminder_date' => $isTodo ? ['prohibited'] : ['nullable', 'required_with:reminder_time', 'date_format:Y-m-d'],
+            'reminder_time' => $isTodo ? ['prohibited'] : ['nullable', 'date_format:H:i'],
+            'reminder_kind' => ['nullable', 'in:appointment,todo'],
+            'todo_priority' => ['nullable', Rule::in(MaterialV2Item::TODO_PRIORITIES)],
             'link_url' => $usesLinkUrl
                 ? ['required', 'string', 'max:2048', 'url:http,https']
                 : ['nullable', 'string', 'max:2048', 'url:http,https'],

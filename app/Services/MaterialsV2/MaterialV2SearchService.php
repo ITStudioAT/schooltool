@@ -31,15 +31,17 @@ class MaterialV2SearchService
         string $customCategory = '',
         bool $orderByTitle = false,
         array $systemCategories = [],
+        string $reminderKind = '',
     ): LengthAwarePaginator {
         $query = MaterialV2Item::query()->with(['attachments', 'automaticTagSuggestions', 'cluster']);
         ($readScope ?? MaterialV2ReadScope::forAccount($user))->constrain($query);
 
         $normalizedCategory = Str::squish($category);
         $this->categories->filterItems($query, $normalizedCategory, $systemCategory, $customCategory, $systemCategories);
+        $query->whereReminderKind($reminderKind);
         $reminderCategory = ($systemCategories ?: [$systemCategory ?: $this->categories->systemCategoryFromName($normalizedCategory)])
             === [MaterialV2CategoryService::REMINDER_CATEGORY];
-        $orderByTitle = $orderByTitle && ! $reminderCategory;
+        $orderByTitle = $orderByTitle && ! $reminderCategory && $reminderKind === '';
 
         if ($clusterId > 0) {
             $query->where('material_v2_cluster_id', $clusterId);
@@ -55,30 +57,9 @@ class MaterialV2SearchService
 
         $normalizedSearch = $this->normalize($search);
         if ($normalizedSearch === '') {
-            if (
-                $reminderCategory
-                && in_array($reminderOrder, ['asc', 'desc'], true)
-            ) {
+            if ($reminderCategory || $reminderKind !== '') {
                 return $query
-                    ->orderBy('reminder_date', $reminderOrder)
-                    ->orderBy('reminder_time', $reminderOrder)
-                    ->latest('id')
-                    ->paginate($perPage, page: $page);
-            }
-
-            if ($reminderCategory) {
-                return $query
-                    ->orderByRaw('CASE WHEN reminder_date >= ? THEN 0 ELSE 1 END', [now()->toDateString()])
-                    ->orderByRaw(
-                        'CASE WHEN reminder_date >= ? THEN reminder_date END ASC',
-                        [now()->toDateString()],
-                    )
-                    ->orderByRaw(
-                        'CASE WHEN reminder_date < ? THEN reminder_date END DESC',
-                        [now()->toDateString()],
-                    )
-                    ->orderBy('reminder_time')
-                    ->latest('id')
+                    ->orderReminderList($reminderKind, $reminderOrder)
                     ->paginate($perPage, page: $page);
             }
 
@@ -93,9 +74,11 @@ class MaterialV2SearchService
             ->take(8)
             ->values();
 
-        $candidates = $orderByTitle
-            ? $query->orderBy('title')->orderByDesc('id')->lazy()
-            : $query->latest()->limit(self::MAX_FUZZY_CANDIDATES)->get();
+        $candidates = match (true) {
+            $reminderKind !== '' => $query->orderReminderList($reminderKind, $reminderOrder)->lazy(),
+            $orderByTitle => $query->orderBy('title')->orderByDesc('id')->lazy(),
+            default => $query->latest()->limit(self::MAX_FUZZY_CANDIDATES)->get(),
+        };
 
         $matchedItems = $candidates
             ->map(function (MaterialV2Item $item) use ($normalizedSearch, $queryTokens): MaterialV2Item {
@@ -107,7 +90,7 @@ class MaterialV2SearchService
             })
             ->filter(fn (MaterialV2Item $item): bool => (float) $item->getAttribute('search_score') > 0);
 
-        if ($orderByTitle) {
+        if ($orderByTitle || $reminderKind !== '') {
             $pageItems = [];
             $total = 0;
             $offset = ($page - 1) * $perPage;

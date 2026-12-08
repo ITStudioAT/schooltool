@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Database\Factories\MaterialV2ItemFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -31,6 +32,10 @@ class MaterialV2Item extends Model
 
     public const MAX_VIDEO_DURATION_SECONDS = 2147483647;
 
+    public const DEFAULT_TODO_PRIORITY = 'normal';
+
+    public const TODO_PRIORITIES = [self::DEFAULT_TODO_PRIORITY, 'high', 'very_high'];
+
     protected $fillable = [
         'school_id',
         'user_id',
@@ -41,6 +46,8 @@ class MaterialV2Item extends Model
         'description',
         'reminder_date',
         'reminder_time',
+        'todo_priority',
+        'todo_completed_at',
         'link_url',
         'duration_seconds',
         'user_keywords',
@@ -62,6 +69,7 @@ class MaterialV2Item extends Model
             'user_keywords' => 'array',
             'generated_keywords' => 'array',
             'reminder_date' => 'date:Y-m-d',
+            'todo_completed_at' => 'datetime',
             'duration_seconds' => 'integer',
             'processing_started_at' => 'datetime',
             'processed_at' => 'datetime',
@@ -93,6 +101,59 @@ class MaterialV2Item extends Model
     public function school(): BelongsTo
     {
         return $this->belongsTo(School::class);
+    }
+
+    public function isTodo(): bool
+    {
+        return $this->todo_priority !== null;
+    }
+
+    public function todoPriorityForDisplay(): ?string
+    {
+        return $this->todo_priority === 'low' ? self::DEFAULT_TODO_PRIORITY : $this->todo_priority;
+    }
+
+    public function setTodoCompleted(bool $completed): void
+    {
+        $this->todo_completed_at = $completed ? ($this->todo_completed_at ?? now()) : null;
+    }
+
+    public function scopeWhereReminderKind(Builder $query, string $kind): Builder
+    {
+        return match ($kind) {
+            'appointment' => $query->whereNotNull('reminder_date')->whereNull('todo_priority'),
+            'todo' => $query->whereNotNull('todo_priority')->whereNull('reminder_date'),
+            default => $query,
+        };
+    }
+
+    public function scopeOrderReminderList(Builder $query, string $kind = '', string $order = ''): Builder
+    {
+        if ($kind === 'todo') {
+            return $query
+                ->orderByRaw('CASE WHEN todo_completed_at IS NULL THEN 0 ELSE 1 END')
+                ->orderByRaw("CASE WHEN todo_completed_at IS NULL THEN
+                    CASE todo_priority WHEN 'very_high' THEN 0 WHEN 'high' THEN 1 ELSE 2 END END")
+                ->orderByDesc('todo_completed_at')
+                ->orderByDesc('id');
+        }
+
+        if (in_array($order, ['asc', 'desc'], true)) {
+            return $query->orderBy('reminder_date', $order)->orderBy('reminder_time', $order)->orderByDesc('id');
+        }
+
+        $now = now('Europe/Vienna');
+        $today = $now->toDateString();
+        $upcoming = '(reminder_date > ? OR (reminder_date = ? AND (reminder_time IS NULL OR reminder_time >= ?)))';
+        $bindings = [$today, $today, $now->format('H:i')];
+
+        return $query
+            ->orderByRaw("CASE WHEN {$upcoming} THEN 0 WHEN reminder_date IS NOT NULL THEN 1 ELSE 2 END", $bindings)
+            ->orderByRaw("CASE WHEN {$upcoming} THEN reminder_date END ASC", $bindings)
+            ->orderByRaw("CASE WHEN {$upcoming} THEN reminder_time END ASC", $bindings)
+            ->orderByRaw("CASE WHEN NOT {$upcoming} THEN reminder_date END DESC", $bindings)
+            ->orderByRaw("CASE WHEN NOT {$upcoming} THEN reminder_time END DESC", $bindings)
+            ->orderByDesc('id');
     }
 
     public function user(): BelongsTo
