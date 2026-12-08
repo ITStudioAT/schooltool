@@ -9,29 +9,63 @@
             :school-name="schoolName"
             :school-logo-src="schoolLogoSrc"
             @update:search="search = $event"
-            @clear="clearSearch" />
+            @clear="clearSearch">
+            <template #actions>
+                <v-btn
+                    class="materials-v2-cluster-navigation text-none"
+                    prepend-icon="mdi-folder-multiple-outline"
+                    :variant="isClusterView && !isAdminView ? 'tonal' : 'outlined'"
+                    color="primary"
+                    :aria-current="isClusterView && !isAdminView ? 'page' : undefined"
+                    :disabled="administrationLocked"
+                    height="44"
+                    @click="selectCategory(clustersViewValue)">
+                    Cluster
+                    <span class="materials-v2-cluster-count ms-2" aria-hidden="true">{{ clusterDetails.length }}</span>
+                </v-btn>
+            </template>
+        </MaterialsV2Header>
 
         <div class="materials-v2-content">
             <nav class="materials-v2-system-navigation" aria-label="Bereiche">
-                <v-tabs
-                    :model-value="isAdminView ? null : selectedCategory"
+                <v-slide-group
                     class="materials-v2-system-tabs"
-                    height="56"
-                    :mandatory="false"
-                    :disabled="administrationLocked"
-                    show-arrows>
+                    show-arrows
+                    role="group"
+                    aria-label="Bereichsauswahl">
                     <template v-for="category in systemCategoryDetails" :key="category.name">
-                        <v-tab
+                        <v-btn
                             class="materials-v2-system-tab"
                             :style="{ '--materials-v2-area-color': category.color }"
-                            :value="category.name"
-                            @click="selectCategory(category.name)">
+                            :aria-label="category.name === allCategoriesValue ? allAreasLabel : undefined"
+                            :aria-pressed="isAreaSelected(category.name)"
+                            :disabled="administrationLocked"
+                            variant="text"
+                            rounded="0"
+                            height="56"
+                            @click="toggleArea(category.name, $event)">
                             <span class="materials-v2-area-icon" aria-hidden="true">
                                 <v-icon :icon="category.icon" size="18" />
                             </span>
-                            <span>{{ category.label }}</span>
+                            <template v-if="category.name === allCategoriesValue">
+                                <span class="materials-v2-all-areas-full">{{ category.label }}</span>
+                                <span class="materials-v2-all-areas-short">Alle</span>
+                            </template>
+                            <span v-else>{{ category.label }}</span>
                             <span class="materials-v2-system-tab-count">{{ category.items_count }}</span>
-                        </v-tab>
+                        </v-btn>
+                        <v-btn
+                            v-if="category.name === allCategoriesValue"
+                            class="materials-v2-clear-areas"
+                            aria-label="Keine Bereiche"
+                            :aria-pressed="isAreaSelectionEmpty && !isAdminView"
+                            :disabled="administrationLocked"
+                            variant="text"
+                            rounded="0"
+                            height="56"
+                            @click="selectCategory([])">
+                            Keine
+                        </v-btn>
                         <v-btn
                             v-if="isDefaultCategory(category.name)"
                             class="materials-v2-system-tab-create-button"
@@ -44,7 +78,7 @@
                             :aria-label="createActionLabel(category.name, 'Material erstellen')"
                             @click.stop="openSystemCategoryCreateDialog(category.name)" />
                     </template>
-                </v-tabs>
+                </v-slide-group>
                 <v-btn
                     v-if="canManageAdministration"
                     class="materials-v2-admin-button"
@@ -105,10 +139,9 @@
                         prepend-inner-icon="mdi-school-outline"
                         hide-details
                         class="materials-v2-school-filter mb-4" />
-                    <div class="materials-v2-category-panel-heading">
-                        <span>{{ isClusterView ? 'Clusters' : 'Eigene Kategorien' }}</span>
+                    <div v-if="!isClusterView" class="materials-v2-category-panel-heading">
+                        <span>Eigene Kategorien</span>
                         <v-btn
-                            v-if="!isClusterView"
                             class="materials-v2-category-create-button"
                             color="primary"
                             icon="mdi-plus"
@@ -332,10 +365,11 @@
                         role="button"
                         tabindex="0"
                         :aria-label="`Details zu ${item.title} öffnen`"
-                        :aria-describedby="[
+                        :aria-describedby="cardPreviewId === item.id ? `materials-v2-card-preview-${item.id}` : [
                             `materials-v2-area-${item.id}`,
                             `materials-v2-source-school-${item.id}`,
                             itemCustomCategory(item) ? `materials-v2-card-category-${item.id}` : '',
+                            item.description ? `materials-v2-card-description-${item.id}` : '',
                             item.attachments?.length ? `materials-v2-card-files-${item.id}` : '',
                         ].filter(Boolean).join(' ')"
                         @click="openMaterialCard(item, $event)"
@@ -343,7 +377,7 @@
                         @keydown.space.self.prevent="openMaterialCard(item, $event)">
                         <div :id="`materials-v2-source-school-${item.id}`" class="materials-v2-source-school">
                             <v-icon icon="mdi-school-outline" size="16" aria-hidden="true" />
-                            <span :title="sourceSchoolName(item.school_id)">{{ sourceSchoolName(item.school_id) }}</span>
+                            <span>{{ sourceSchoolName(item.school_id) }}</span>
                         </div>
                         <v-card-text class="materials-v2-card-content pa-2">
                             <div class="materials-v2-card-heading">
@@ -356,11 +390,10 @@
                                 <span
                                     v-if="itemCustomCategory(item)"
                                     :id="`materials-v2-card-category-${item.id}`"
-                                    class="materials-v2-card-chip materials-v2-card-category"
-                                    :title="itemCustomCategory(item)">
+                                    class="materials-v2-card-chip materials-v2-card-category">
                                     {{ itemCustomCategory(item) }}
                                 </span>
-                                <h2 class="materials-v2-card-title" :title="item.title">{{ item.title }}</h2>
+                                <h2 class="materials-v2-card-title">{{ item.title }}</h2>
                             </div>
                             <div class="materials-v2-card-metadata d-flex align-center flex-wrap ga-1">
                                 <v-chip
@@ -422,10 +455,13 @@
                             <div
                                 v-if="isNoteCategory(itemSystemCategory(item))"
                                 class="materials-v2-note-sheet">
-                                <p class="materials-v2-note-preview">{{ item.description || 'Leere Notiz' }}</p>
+                                <p :id="`materials-v2-card-description-${item.id}`" class="materials-v2-note-preview">
+                                    {{ item.description || 'Leere Notiz' }}
+                                </p>
                             </div>
                             <p
                                 v-else-if="item.description"
+                                :id="`materials-v2-card-description-${item.id}`"
                                 class="materials-v2-description"
                                 :class="{ 'materials-v2-note-preview': usesNoteField(item) }">
                                 {{ item.description }}
@@ -465,9 +501,72 @@
                                 </span>
                             </p>
                         </v-card-text>
+                        <v-overlay
+                            :model-value="cardPreviewId === item.id"
+                            :disabled="materialDialog.open"
+                            activator="parent"
+                            open-on-hover
+                            open-on-focus
+                            :open-on-click="false"
+                            :close-on-back="false"
+                            :open-delay="220"
+                            :close-delay="170"
+                            :scrim="false"
+                            location-strategy="connected"
+                            location="bottom center"
+                            scroll-strategy="reposition"
+                            :offset="3"
+                            :width="464"
+                            :max-width="464"
+                            :max-height="400"
+                            transition="materials-v2-card-unfold"
+                            class="materials-v2-card-preview-overlay"
+                            content-class="materials-v2-card-preview"
+                            :content-props="{ id: `materials-v2-card-preview-${item.id}`, role: 'tooltip' }"
+                            :style="{ '--materials-v2-area-color': area.color }"
+                            @update:model-value="updateCardPreview(item.id, $event)">
+                            <div class="materials-v2-card-preview-heading">
+                                <span class="materials-v2-area-icon" aria-hidden="true">
+                                    <v-icon :icon="area.icon" size="18" />
+                                </span>
+                                <span>{{ area.label }}</span>
+                                <span class="materials-v2-card-preview-school">{{ sourceSchoolName(item.school_id) }}</span>
+                            </div>
+                            <h2 class="materials-v2-card-preview-title">{{ item.title }}</h2>
+                            <p v-if="item.description" class="materials-v2-card-preview-description">{{ item.description }}</p>
+                            <dl
+                                v-if="itemCustomCategory(item) || item.cluster || item.duration_seconds
+                                    || item.reminder_date || item.attachments?.length"
+                                class="materials-v2-card-preview-details">
+                                <div v-if="itemCustomCategory(item)">
+                                    <dt>Kategorie</dt>
+                                    <dd>{{ itemCustomCategory(item) }}</dd>
+                                </div>
+                                <div v-if="item.cluster">
+                                    <dt>Materialgruppe</dt>
+                                    <dd>{{ item.cluster.name }}</dd>
+                                </div>
+                                <div v-if="item.duration_seconds">
+                                    <dt>Dauer</dt>
+                                    <dd>{{ formatVideoDuration(item.duration_seconds) }}</dd>
+                                </div>
+                                <div v-if="item.reminder_date">
+                                    <dt>Termin</dt>
+                                    <dd>{{ formatReminderDate(item.reminder_date) }} {{ item.reminder_time }}</dd>
+                                </div>
+                                <div v-if="item.attachments?.length">
+                                    <dt>Dateien</dt>
+                                    <dd>{{ item.attachments.length }}</dd>
+                                </div>
+                            </dl>
+                        </v-overlay>
                     </v-card>
                 </section>
             </div>
+
+            <v-card v-else-if="isAreaSelectionEmpty" class="materials-v2-empty" rounded="xl" elevation="0">
+                <p>Wähle oben einen oder mehrere Materialbereiche aus.</p>
+            </v-card>
 
             <v-card v-else class="materials-v2-empty" rounded="xl" elevation="0">
                 <v-icon size="54" color="primary">
@@ -484,11 +583,11 @@
                         isClusterView
                             ? (selectedCluster ? 'Dieser Cluster enthält noch keine Items' : 'Noch keine Cluster vorhanden')
                             : hasActiveFilters
-                              ? 'Noch kein passender Treffer'
+                              ? (search.trim() ? 'Noch kein passender Treffer' : 'Keine Materialien in dieser Auswahl')
                               : 'Deine neue Materialsammlung ist leer'
                     }}
                 </h2>
-                <p>
+                <p v-if="isClusterView || search.trim() || !hasActiveFilters">
                     {{
                         isClusterView
                             ? (
@@ -523,14 +622,26 @@
             </div>
         </div>
 
-        <v-dialog v-model="materialDialog.open" persistent max-width="720">
-            <v-card rounded="xl" @paste="handleSpecializedPaste">
-                <v-card-title class="materials-v2-dialog-title">
-                    <v-icon color="primary" class="mr-2">
-                        {{ materialDialogIcon }}
-                    </v-icon>
-                    {{ materialDialogTitle }}
-                    <v-spacer />
+        <v-dialog
+            v-model="materialDialog.open"
+            :scrollable="materialDialog.mode !== 'view'"
+            aria-labelledby="materials-v2-material-dialog-title"
+            persistent
+            :max-width="isPlainLinkForm ? 940 : 744">
+            <v-card rounded="xl" class="materials-v2-material-dialog" @paste="handleSpecializedPaste">
+                <v-card-title class="materials-v2-material-header">
+                    <span class="materials-v2-material-header-icon" aria-hidden="true">
+                        <v-icon :icon="materialDialogIcon" size="24" />
+                    </span>
+                    <div class="materials-v2-material-header-copy">
+                        <h2 id="materials-v2-material-dialog-title">{{ materialDialogTitle }}</h2>
+                        <dl
+                            v-if="materialDialog.mode === 'create'"
+                            class="materials-v2-target-school materials-v2-material-target">
+                            <dt>Zielschule</dt>
+                            <dd>{{ schoolName }}</dd>
+                        </dl>
+                    </div>
                     <v-btn
                         v-if="materialDialog.mode !== 'create'"
                         class="materials-v2-material-dialog-close"
@@ -598,439 +709,469 @@
                         </v-chip>
                     </div>
                 </v-card-text>
-                <v-card-text v-else class="pa-6 pt-3">
-                    <dl v-if="materialDialog.mode === 'create'" class="materials-v2-target-school">
-                        <dt>Zielschule</dt>
-                        <dd>{{ schoolName }}</dd>
-                    </dl>
-                    <v-row dense>
-                        <v-col cols="12" md="7">
-                            <v-text-field
-                                v-model="materialForm.title"
-                                label="Titel"
-                                variant="outlined"
-                                maxlength="255"
-                                counter
-                                autofocus
-                                :error-messages="materialErrorMessages('title')"
-                                :disabled="materialDialog.saving"
-                                @update:model-value="hasEditedMaterialTitle = Boolean($event?.trim())"
-                                @blur="validateMaterialField('title')" />
-                        </v-col>
-                        <v-col cols="12" md="5">
-                            <v-select
-                                v-model="materialForm.category"
-                                class="materials-v2-system-chooser"
-                                label="Bereich"
-                                :items="systemCategoryOptions"
-                                item-title="name"
-                                item-value="value"
-                                variant="outlined"
-                                :error-messages="materialErrorMessages('system_category')"
-                                :disabled="materialDialog.saving" />
-                        </v-col>
-                        <v-col cols="12">
-                            <v-combobox
-                                v-model="materialForm.personalCategory"
-                                class="materials-v2-category-chooser"
-                                label="Eigene Kategorie (optional)"
-                                variant="outlined"
-                                maxlength="255"
-                                clearable
-                                :items="categoryOptions"
-                                :return-object="false"
-                                :error-messages="materialErrorMessages('custom_category')"
-                                :disabled="materialDialog.saving"
-                                hint="Bestehende Kategorie wählen oder eine neue eingeben"
-                                persistent-hint
-                                @blur="validateMaterialField('custom_category')" />
-                        </v-col>
-                    </v-row>
-                    <v-combobox
-                        v-if="isClusterableForm"
-                        v-model="materialForm.clusterName"
-                        class="materials-v2-cluster-chooser mt-3 mb-3"
-                        label="Cluster (optional)"
-                        variant="outlined"
-                        maxlength="255"
-                        clearable
-                        always-filter
-                        :items="clusterOptions"
-                        :return-object="false"
-                        :custom-filter="clusterSearchFilter"
-                        :error-messages="materialErrorMessages('cluster_name')"
-                        :disabled="materialDialog.saving"
-                        prepend-inner-icon="mdi-folder-search-outline"
-                        no-data-text="Kein ähnlicher Cluster gefunden"
-                        :hide-no-data="false"
-                        hint="Tippen, um Cluster auch über Wortteile oder kleine Tippfehler zu finden"
-                        persistent-hint
-                        @blur="validateMaterialField('cluster_name')" />
-                    <v-row v-if="isReminderForm" dense class="materials-v2-reminder-fields">
-                        <v-col cols="12" sm="7">
+                <v-card-text
+                    v-else
+                    class="materials-v2-material-body"
+                    :class="{ 'materials-v2-material-body--link': isPlainLinkForm }">
+                    <div class="materials-v2-material-main">
+                        <h3 v-if="isPlainLinkForm" class="materials-v2-material-panel-title">Inhalt</h3>
+                        <v-text-field
+                            v-model="materialForm.title"
+                            label="Titel"
+                            density="comfortable"
+                            variant="outlined"
+                            hide-details="auto"
+                            maxlength="255"
+                            counter
+                            autofocus
+                            :error-messages="materialErrorMessages('title')"
+                            :disabled="materialDialog.saving"
+                            @update:model-value="hasEditedMaterialTitle = Boolean($event?.trim())"
+                            @blur="validateMaterialField('title')" />
+                        <div v-if="isReminderForm" class="materials-v2-reminder-fields">
                             <v-text-field
                                 v-model="materialForm.reminderDate"
                                 type="date"
                                 label="Datum"
+                                density="comfortable"
                                 variant="outlined"
+                                hide-details="auto"
                                 prepend-inner-icon="mdi-calendar-blank-outline"
                                 :error-messages="materialErrorMessages('reminder_date')"
                                 :disabled="materialDialog.saving"
                                 @blur="validateMaterialField('reminder_date')" />
-                        </v-col>
-                        <v-col cols="12" sm="5">
                             <v-text-field
                                 v-model="materialForm.reminderTime"
                                 type="time"
                                 label="Uhrzeit (optional)"
+                                density="comfortable"
                                 variant="outlined"
+                                hide-details="auto"
                                 clearable
                                 prepend-inner-icon="mdi-clock-outline"
                                 :error-messages="materialErrorMessages('reminder_time')"
                                 :disabled="materialDialog.saving"
                                 @blur="validateMaterialField('reminder_time')" />
-                        </v-col>
-                    </v-row>
-                    <section
-                        v-if="isScreenshotForm && materialDialog.mode === 'create'"
-                        class="materials-v2-screenshot-input">
-                        <div
-                            class="materials-v2-screenshot-paste-zone"
-                            tabindex="0"
-                            role="button"
-                            aria-label="Screenshot aus der Zwischenablage einfügen"
-                            @click="focusScreenshotPasteZone">
-                            <img
-                                v-if="screenshotPreviewUrl"
-                                class="materials-v2-screenshot-preview"
-                                :src="screenshotPreviewUrl"
-                                alt="Vorschau des ausgewählten Screenshots" />
-                            <template v-else>
-                                <v-icon size="42" color="primary">mdi-content-paste</v-icon>
-                                <strong>Screenshot mit Strg+V einfügen</strong>
-                                <span>Klicke hier und füge das Bild aus der Zwischenablage ein.</span>
-                            </template>
                         </div>
+                        <section
+                            v-if="isScreenshotForm && materialDialog.mode === 'create'"
+                            class="materials-v2-screenshot-input">
+                            <div
+                                class="materials-v2-screenshot-paste-zone"
+                                tabindex="0"
+                                role="button"
+                                aria-label="Screenshot aus der Zwischenablage einfügen"
+                                @click="focusScreenshotPasteZone">
+                                <img
+                                    v-if="screenshotPreviewUrl"
+                                    class="materials-v2-screenshot-preview"
+                                    :src="screenshotPreviewUrl"
+                                    alt="Vorschau des ausgewählten Screenshots" />
+                                <template v-else>
+                                    <v-icon size="42" color="primary">mdi-content-paste</v-icon>
+                                    <strong>Screenshot mit Strg+V einfügen</strong>
+                                    <span>Klicke hier und füge das Bild aus der Zwischenablage ein.</span>
+                                </template>
+                            </div>
+                            <v-file-input
+                                :model-value="materialForm.attachments"
+                                class="mt-3"
+                                label="Oder Bild auswählen"
+                                density="comfortable"
+                                variant="outlined"
+                                hide-details="auto"
+                                accept="image/png,image/jpeg,image/gif,image/webp"
+                                chips
+                                show-size
+                                prepend-icon=""
+                                prepend-inner-icon="mdi-image-plus-outline"
+                                :error-messages="materialErrorMessages('attachments')"
+                                :disabled="materialDialog.saving"
+                                @update:model-value="setScreenshotFiles" />
+                        </section>
+                        <section v-if="isLinkForm" class="materials-v2-link-input">
+                            <div
+                                v-if="materialDialog.mode === 'create'"
+                                class="materials-v2-link-paste-zone"
+                                tabindex="0"
+                                role="button"
+                                aria-label="Link aus der Zwischenablage einfügen"
+                                @click="focusLinkPasteZone">
+                                <v-icon size="36" color="primary">
+                                    {{ materialForm.linkUrl ? 'mdi-link-check' : 'mdi-content-paste' }}
+                                </v-icon>
+                                <strong v-if="materialForm.linkUrl">{{ linkDisplay(materialForm.linkUrl) }}</strong>
+                                <strong v-else>Link mit Strg+V einfügen</strong>
+                                <span>
+                                    {{
+                                        materialForm.linkUrl
+                                            ? 'Der Link wurde aus der Zwischenablage übernommen.'
+                                            : 'Klicke hier und füge eine Webadresse aus der Zwischenablage ein.'
+                                    }}
+                                </span>
+                            </div>
+                            <div
+                                class="materials-v2-link-fields"
+                                :class="{ 'materials-v2-link-fields--video': isVideoForm }">
+                                <v-text-field
+                                    v-model="materialForm.linkUrl"
+                                    type="url"
+                                    label="Webadresse"
+                                    placeholder="https://example.com"
+                                    density="comfortable"
+                                    variant="outlined"
+                                    hide-details="auto"
+                                    clearable
+                                    prepend-inner-icon="mdi-link-variant"
+                                    :error-messages="materialErrorMessages('link_url')"
+                                    :loading="linkPreview.state === 'checking'"
+                                    :disabled="materialDialog.saving"
+                                    @blur="validateMaterialField('link_url'); inspectLinkUrl({ force: true })" />
+                                <v-text-field
+                                    v-if="isVideoForm"
+                                    v-model="materialForm.duration"
+                                    label="Dauer"
+                                    placeholder="4:05"
+                                    hint="Optional · M:ss oder H:mm:ss, z. B. 4:05"
+                                    persistent-hint
+                                    density="comfortable"
+                                    variant="outlined"
+                                    hide-details="auto"
+                                    prepend-inner-icon="mdi-timer-outline"
+                                    maxlength="12"
+                                    :error-messages="invalidVideoDuration
+                                        ? ['Bitte eine Dauer im Format M:ss oder H:mm:ss eingeben.']
+                                        : formErrors.duration_seconds"
+                                    :disabled="materialDialog.saving" />
+                                <a
+                                    v-if="isHttpUrl(materialForm.linkUrl)"
+                                    class="materials-v2-link-test"
+                                    :href="normalizedHttpUrl(materialForm.linkUrl)"
+                                    target="_blank"
+                                    rel="noopener noreferrer">
+                                    Link in neuem Tab testen
+                                    <v-icon size="16" aria-hidden="true">mdi-open-in-new</v-icon>
+                                </a>
+                            </div>
+                            <v-alert
+                                v-if="linkPreview.state !== 'idle'"
+                                class="materials-v2-link-status"
+                                :type="linkPreviewAlertType"
+                                :title="linkPreviewAlertTitle"
+                                :text="linkPreview.message"
+                                density="compact"
+                                variant="tonal" />
+                        </section>
                         <v-file-input
-                            :model-value="materialForm.attachments"
-                            class="mt-3"
-                            label="Oder Bild auswählen"
+                            v-if="isFileForm && materialDialog.mode === 'create'"
+                            v-model="materialForm.attachments"
+                            class="materials-v2-file-input"
+                            label="Dateien auswählen"
+                            density="comfortable"
                             variant="outlined"
-                            accept="image/png,image/jpeg,image/gif,image/webp"
+                            hide-details="auto"
+                            multiple
+                            chips
+                            :show-size="1024"
+                            counter
+                            prepend-icon=""
+                            prepend-inner-icon="mdi-file-multiple-outline"
+                            :accept="fileInputAccept"
+                            :hint="`Bis zu 10 Dateien · maximal ${maxUploadSizeLabel} je Datei`"
+                            persistent-hint
+                            :error-messages="materialErrorMessages('attachments')"
+                            :disabled="materialDialog.saving" />
+                        <v-file-input
+                            v-if="materialDialog.mode === 'create' && !isDefaultForm"
+                            v-model="materialForm.attachments"
+                            label="Dateien (optional)"
+                            density="comfortable"
+                            variant="outlined"
+                            hide-details="auto"
+                            multiple
                             chips
                             show-size
+                            counter
                             prepend-icon=""
-                            prepend-inner-icon="mdi-image-plus-outline"
-                            :error-messages="materialErrorMessages('attachments')"
-                            :disabled="materialDialog.saving"
-                            @update:model-value="setScreenshotFiles" />
-                    </section>
-                    <section v-if="isLinkForm" class="materials-v2-link-input">
-                        <div
-                            v-if="materialDialog.mode === 'create'"
-                            class="materials-v2-link-paste-zone"
-                            tabindex="0"
-                            role="button"
-                            aria-label="Link aus der Zwischenablage einfügen"
-                            @click="focusLinkPasteZone">
-                            <v-icon size="36" color="primary">
-                                {{ materialForm.linkUrl ? 'mdi-link-check' : 'mdi-content-paste' }}
-                            </v-icon>
-                            <strong v-if="materialForm.linkUrl">{{ linkDisplay(materialForm.linkUrl) }}</strong>
-                            <strong v-else>Link mit Strg+V einfügen</strong>
-                            <span>
-                                {{
-                                    materialForm.linkUrl
-                                        ? 'Der Link wurde aus der Zwischenablage übernommen.'
-                                        : 'Klicke hier und füge eine Webadresse aus der Zwischenablage ein.'
-                                }}
-                            </span>
-                        </div>
-                        <v-text-field
-                            v-model="materialForm.linkUrl"
-                            class="mt-3"
-                            type="url"
-                            label="Webadresse"
-                            placeholder="https://example.com"
-                            variant="outlined"
-                            clearable
-                            prepend-inner-icon="mdi-link-variant"
-                            :error-messages="materialErrorMessages('link_url')"
-                            :loading="linkPreview.state === 'checking'"
-                            :disabled="materialDialog.saving"
-                            @blur="validateMaterialField('link_url'); inspectLinkUrl({ force: true })" />
-                        <v-alert
-                            v-if="linkPreview.state !== 'idle'"
-                            class="materials-v2-link-status"
-                            :type="linkPreviewAlertType"
-                            :title="linkPreviewAlertTitle"
-                            :text="linkPreview.message"
-                            density="compact"
-                            variant="tonal" />
-                        <a
-                            v-if="isHttpUrl(materialForm.linkUrl)"
-                            class="materials-v2-link-preview"
-                            :href="normalizedHttpUrl(materialForm.linkUrl)"
-                            target="_blank"
-                            rel="noopener noreferrer">
-                            Link in neuem Tab testen
-                            <v-icon size="16">mdi-open-in-new</v-icon>
-                        </a>
-                    </section>
-                    <v-text-field
-                        v-if="isVideoForm"
-                        v-model="materialForm.duration"
-                        class="mt-3"
-                        label="Dauer"
-                        placeholder="4:05"
-                        hint="Optional · M:ss oder H:mm:ss, z. B. 4:05"
-                        persistent-hint
-                        variant="outlined"
-                        prepend-inner-icon="mdi-timer-outline"
-                        maxlength="12"
-                        :error-messages="invalidVideoDuration
-                            ? ['Bitte eine Dauer im Format M:ss oder H:mm:ss eingeben.']
-                            : formErrors.duration_seconds"
-                        :disabled="materialDialog.saving" />
-                    <v-file-input
-                        v-if="isFileForm && materialDialog.mode === 'create'"
-                        v-model="materialForm.attachments"
-                        class="materials-v2-file-input mt-3"
-                        label="Dateien auswählen"
-                        variant="outlined"
-                        multiple
-                        chips
-                        :show-size="1024"
-                        counter
-                        prepend-icon=""
-                        prepend-inner-icon="mdi-file-multiple-outline"
-                        :accept="fileInputAccept"
-                        :hint="`Bis zu 10 Dateien · maximal ${maxUploadSizeLabel} je Datei`"
-                        persistent-hint
-                        :error-messages="materialErrorMessages('attachments')"
-                        :disabled="materialDialog.saving" />
-                    <v-textarea
-                        v-model="materialForm.description"
-                        :class="['mt-2', { 'materials-v2-note-body': isNoteForm }]"
-                        :label="
-                            isNoteForm
-                                ? 'Notiz'
-                                : isReminderForm || isLinkForm
-                                  ? 'Notiz (optional)'
-                                  : 'Beschreibung (optional)'
-                        "
-                        variant="outlined"
-                        rows="3"
-                        auto-grow
-                        maxlength="10000"
-                        :error-messages="materialErrorMessages('description')"
-                        :disabled="materialDialog.saving"
-                        @blur="validateMaterialField('description')" />
-                    <v-text-field
-                        v-if="materialDialog.mode === 'edit' || isDocumentForm"
-                        v-model="materialForm.keywords"
-                        class="materials-v2-keywords-field mt-2"
-                        label="Eigene Stichworte (optional)"
-                        hint="Mit Komma trennen, z. B. Bruchrechnen, Übung, 2. Klasse"
-                        persistent-hint
-                        variant="outlined"
-                        prepend-inner-icon="mdi-tag-multiple-outline"
-                        :error-messages="materialErrorMessages('user_keywords')"
-                        :disabled="materialDialog.saving"
-                        @blur="validateMaterialField('user_keywords')" />
-                    <section
-                        v-if="materialDialog.mode === 'edit' && (
-                            materialDialog.item?.attachments?.length || (!isReminderForm && !isLinkForm && !isNoteForm)
-                        )"
-                        class="materials-v2-edit-attachments">
-                        <div class="materials-v2-edit-attachments-heading">
-                            <div class="materials-v2-attachment-heading">
-                                <v-icon size="18">mdi-paperclip</v-icon>
-                                Dateien
-                                <span>({{ materialDialog.item?.attachments?.length || 0 }})</span>
-                            </div>
-                            <v-btn
-                                v-if="!isScreenshotForm && !isLinkForm && !isReminderForm && !isNoteForm"
-                                icon="mdi-paperclip-plus"
-                                size="x-small"
-                                variant="plain"
-                                title="Dateien hinzufügen"
-                                aria-label="Dateien hinzufügen"
-                                @click="openAttachmentDialog(materialDialog.item)" />
-                        </div>
-
-                        <v-btn
-                            v-if="supportsDocumentProcessing(itemSystemCategory(materialDialog.item))
-                                && ['failed', 'partial'].includes(materialDialog.item.processing_status)"
-                            prepend-icon="mdi-file-refresh-outline"
-                            size="small"
-                            variant="text"
-                            @click="retryProcessing(materialDialog.item)">
-                            Verarbeitung erneut starten
-                        </v-btn>
-                        <div
-                            v-if="materialDialog.item?.attachments?.length"
-                            class="materials-v2-edit-attachment-list">
-                            <div
-                                v-for="attachment in materialDialog.item.attachments"
-                                :key="`edit-attachment-${attachment.id}`"
-                                class="materials-v2-attachment-row">
-                                <v-icon size="20" color="primary">{{ attachmentIcon(attachment) }}</v-icon>
-                                <button
-                                    type="button"
-                                    class="materials-v2-attachment-name materials-v2-edit-attachment-name"
-                                    @click="previewAttachment(attachment)">
-                                    {{ attachment.original_name }}
-                                </button>
-                                <span class="materials-v2-file-size">{{ formatFileSize(attachment.size_bytes) }}</span>
+                            prepend-inner-icon="mdi-paperclip"
+                            :error-messages="formErrors.attachments"
+                            :disabled="materialDialog.saving" />
+                        <section
+                            v-if="materialDialog.mode === 'edit' && (
+                                materialDialog.item?.attachments?.length || (!isReminderForm && !isLinkForm && !isNoteForm)
+                            )"
+                            class="materials-v2-edit-attachments">
+                            <div class="materials-v2-edit-attachments-heading">
+                                <div class="materials-v2-attachment-heading">
+                                    <v-icon size="18">mdi-paperclip</v-icon>
+                                    Dateien
+                                    <span>({{ materialDialog.item?.attachments?.length || 0 }})</span>
+                                </div>
                                 <v-btn
-                                    icon="mdi-eye-outline"
-                                    size="x-small"
-                                    variant="text"
-                                    title="Vorschau"
-                                    :aria-label="`${attachment.original_name} in der Vorschau öffnen`"
-                                    @click="previewAttachment(attachment)" />
-                                <v-btn
-                                    :href="attachment.download_url"
-                                    target="_blank"
-                                    icon="mdi-download"
-                                    size="x-small"
-                                    variant="text"
-                                    title="Herunterladen" />
-                                <v-btn
-                                    icon="mdi-close"
-                                    size="x-small"
-                                    variant="text"
-                                    color="error"
-                                    title="Datei entfernen"
-                                    @click="removeAttachment(materialDialog.item, attachment)" />
-                            </div>
-                        </div>
-                        <p v-else class="materials-v2-edit-attachments-empty">Keine Dateien vorhanden.</p>
-                    </section>
-                    <section
-                        v-if="materialDialog.mode === 'edit' && (!isDefaultForm || isFileForm)"
-                        class="materials-v2-automatic-tag-review mt-3">
-                        <div class="materials-v2-automatic-tag-heading">
-                            <div class="materials-v2-automatic-tag-summary">
-                                <span class="materials-v2-automatic-tag-label">Automatisch erkannte Tags:</span>
-                                <span class="materials-v2-automatic-tag-names">{{ automaticTagNames || 'Keine' }}</span>
-                            </div>
-                            <v-btn
-                                v-if="!isAutomaticTagEditing"
-                                class="materials-v2-automatic-tag-edit"
-                                icon="mdi-pencil-outline"
-                                size="x-small"
-                                variant="plain"
-                                title="Automatische Tags bearbeiten"
-                                aria-label="Automatische Tags bearbeiten"
-                                @click="isAutomaticTagEditing = true" />
-                            <v-btn
-                                v-else
-                                class="materials-v2-automatic-tag-edit"
-                                icon="mdi-check"
-                                size="x-small"
-                                variant="plain"
-                                title="Bearbeitung beenden"
-                                aria-label="Bearbeitung beenden"
-                                @click="isAutomaticTagEditing = false" />
-                        </div>
-
-                        <div v-if="isAutomaticTagEditing" class="materials-v2-automatic-tag-editor">
-                            <div class="materials-v2-automatic-tag-editor-heading">
-                                <span>Tag-Verwaltung</span>
-                                <v-btn
-                                    icon="mdi-refresh"
+                                    v-if="!isScreenshotForm && !isLinkForm && !isReminderForm && !isNoteForm"
+                                    icon="mdi-paperclip-plus"
                                     size="x-small"
                                     variant="plain"
-                                    title="Automatische Tags neu berechnen"
-                                    aria-label="Automatische Tags neu berechnen"
-                                    :loading="tagAction.type === 'recalculate'"
-                                    @click="recalculateAutomaticTags(materialDialog.item)" />
+                                    title="Dateien hinzufügen"
+                                    aria-label="Dateien hinzufügen"
+                                    @click="openAttachmentDialog(materialDialog.item)" />
                             </div>
 
+                            <v-btn
+                                v-if="supportsDocumentProcessing(itemSystemCategory(materialDialog.item))
+                                    && ['failed', 'partial'].includes(materialDialog.item.processing_status)"
+                                prepend-icon="mdi-file-refresh-outline"
+                                size="small"
+                                class="materials-v2-material-action"
+                                variant="text"
+                                @click="retryProcessing(materialDialog.item)">
+                                Verarbeitung erneut starten
+                            </v-btn>
                             <div
-                                v-if="materialDialog.item?.automatic_tag_suggestions?.length"
-                                class="materials-v2-automatic-tag-list">
+                                v-if="materialDialog.item?.attachments?.length"
+                                class="materials-v2-edit-attachment-list">
                                 <div
-                                    v-for="suggestion in materialDialog.item.automatic_tag_suggestions"
-                                    :key="`review-${suggestion.attachment_id}-${suggestion.name}`"
-                                    class="materials-v2-automatic-tag-row">
-                                    <v-chip color="primary" variant="tonal" size="x-small">
-                                        {{ suggestion.rank }}. {{ suggestion.name }}
-                                    </v-chip>
-                                    <span class="materials-v2-automatic-tag-meta">
-                                        {{ suggestion.score }} Punkte · {{ suggestion.language.toUpperCase() }}
-                                    </span>
+                                    v-for="attachment in materialDialog.item.attachments"
+                                    :key="`edit-attachment-${attachment.id}`"
+                                    class="materials-v2-attachment-row">
+                                    <v-icon size="20" color="primary">{{ attachmentIcon(attachment) }}</v-icon>
+                                    <button
+                                        type="button"
+                                        class="materials-v2-attachment-name materials-v2-edit-attachment-name"
+                                        @click="previewAttachment(attachment)">
+                                        {{ attachment.original_name }}
+                                    </button>
+                                    <span class="materials-v2-file-size">{{ formatFileSize(attachment.size_bytes) }}</span>
                                     <v-btn
-                                        icon="mdi-tag-plus-outline"
+                                        icon="mdi-eye-outline"
                                         size="x-small"
-                                        variant="plain"
-                                        color="secondary"
-                                        title="Als eigenes Suchwort übernehmen"
-                                        :loading="isTagAction('convert', suggestion.name)"
-                                        @click="convertAutomaticTag(materialDialog.item, suggestion)" />
+                                        variant="text"
+                                        title="Vorschau"
+                                        :aria-label="`${attachment.original_name} in der Vorschau öffnen`"
+                                        @click="previewAttachment(attachment)" />
+                                    <v-btn
+                                        :href="attachment.download_url"
+                                        target="_blank"
+                                        icon="mdi-download"
+                                        size="x-small"
+                                        variant="text"
+                                        title="Herunterladen" />
                                     <v-btn
                                         icon="mdi-close"
                                         size="x-small"
-                                        variant="plain"
+                                        variant="text"
                                         color="error"
-                                        title="Automatischen Tag entfernen"
-                                        :loading="isTagAction('remove', suggestion.name)"
-                                        @click="removeAutomaticTag(materialDialog.item, suggestion)" />
+                                        title="Datei entfernen"
+                                        @click="removeAttachment(materialDialog.item, attachment)" />
                                 </div>
                             </div>
-                            <p v-else class="materials-v2-automatic-tag-empty">
-                                Für dieses Material wurden keine ausreichend relevanten automatischen Tags gefunden.
-                            </p>
+                            <p v-else class="materials-v2-edit-attachments-empty">Keine Dateien vorhanden.</p>
+                        </section>
+                        <v-textarea
+                            v-model="materialForm.description"
+                            :class="{ 'materials-v2-note-body': isNoteForm }"
+                            :label="
+                                isNoteForm
+                                    ? 'Notiz'
+                                    : isReminderForm || isLinkForm
+                                      ? 'Notiz (optional)'
+                                      : 'Beschreibung (optional)'
+                            "
+                            density="comfortable"
+                            variant="outlined"
+                            hide-details="auto"
+                            rows="3"
+                            auto-grow
+                            maxlength="10000"
+                            :error-messages="materialErrorMessages('description')"
+                            :disabled="materialDialog.saving"
+                            @blur="validateMaterialField('description')" />
+                    </div>
+                    <div class="materials-v2-material-meta">
+                        <section class="materials-v2-material-assignment" aria-labelledby="materials-v2-material-assignment-title">
+                            <h3 id="materials-v2-material-assignment-title">Zuordnung</h3>
+                            <div class="materials-v2-material-assignment-fields">
+                                <v-select
+                                    v-model="materialForm.category"
+                                    class="materials-v2-system-chooser"
+                                    label="Bereich"
+                                    :items="systemCategoryOptions"
+                                    item-title="name"
+                                    item-value="value"
+                                    density="comfortable"
+                                    variant="outlined"
+                                    hide-details="auto"
+                                    :error-messages="materialErrorMessages('system_category')"
+                                    :disabled="materialDialog.saving" />
+                                <v-combobox
+                                    v-model="materialForm.personalCategory"
+                                    class="materials-v2-category-chooser"
+                                    label="Eigene Kategorie (optional)"
+                                    density="comfortable"
+                                    variant="outlined"
+                                    hide-details="auto"
+                                    maxlength="255"
+                                    clearable
+                                    :items="categoryOptions"
+                                    :return-object="false"
+                                    :error-messages="materialErrorMessages('custom_category')"
+                                    :disabled="materialDialog.saving"
+                                    hint="Bestehende Kategorie wählen oder eine neue eingeben"
+                                    persistent-hint
+                                    @blur="validateMaterialField('custom_category')" />
+                                <v-text-field
+                                    v-if="materialDialog.mode === 'edit' || isDocumentForm"
+                                    v-model="materialForm.keywords"
+                                    class="materials-v2-keywords-field"
+                                    label="Eigene Stichworte (optional)"
+                                    hint="Mit Komma trennen, z. B. Bruchrechnen, Übung, 2. Klasse"
+                                    persistent-hint
+                                    density="comfortable"
+                                    variant="outlined"
+                                    hide-details="auto"
+                                    prepend-inner-icon="mdi-tag-multiple-outline"
+                                    :error-messages="materialErrorMessages('user_keywords')"
+                                    :disabled="materialDialog.saving"
+                                    @blur="validateMaterialField('user_keywords')" />
+                            </div>
+                        </section>
+                        <section
+                            v-if="isClusterableForm"
+                            class="materials-v2-material-assignment"
+                            aria-labelledby="materials-v2-material-cluster-title">
+                            <h3 id="materials-v2-material-cluster-title">Cluster-Zuordnung</h3>
+                            <v-combobox
+                                v-model="materialForm.clusterName"
+                                class="materials-v2-cluster-chooser"
+                                label="Cluster (optional)"
+                                density="comfortable"
+                                variant="outlined"
+                                hide-details="auto"
+                                maxlength="255"
+                                clearable
+                                always-filter
+                                :items="clusterOptions"
+                                :return-object="false"
+                                :custom-filter="clusterSearchFilter"
+                                :error-messages="materialErrorMessages('cluster_name')"
+                                :disabled="materialDialog.saving"
+                                prepend-inner-icon="mdi-folder-search-outline"
+                                no-data-text="Kein ähnlicher Cluster gefunden"
+                                :hide-no-data="false"
+                                hint="Tippen, um Cluster auch über Wortteile oder kleine Tippfehler zu finden"
+                                persistent-hint
+                                @blur="validateMaterialField('cluster_name')" />
+                        </section>
+                        <section
+                            v-if="materialDialog.mode === 'edit' && (!isDefaultForm || isFileForm)"
+                            class="materials-v2-automatic-tag-review">
+                            <div class="materials-v2-automatic-tag-heading">
+                                <div class="materials-v2-automatic-tag-summary">
+                                    <span class="materials-v2-automatic-tag-label">Automatisch erkannte Tags:</span>
+                                    <span class="materials-v2-automatic-tag-names">{{ automaticTagNames || 'Keine' }}</span>
+                                </div>
+                                <v-btn
+                                    v-if="!isAutomaticTagEditing"
+                                    class="materials-v2-automatic-tag-edit"
+                                    icon="mdi-pencil-outline"
+                                    size="x-small"
+                                    variant="plain"
+                                    title="Automatische Tags bearbeiten"
+                                    aria-label="Automatische Tags bearbeiten"
+                                    @click="isAutomaticTagEditing = true" />
+                                <v-btn
+                                    v-else
+                                    class="materials-v2-automatic-tag-edit"
+                                    icon="mdi-check"
+                                    size="x-small"
+                                    variant="plain"
+                                    title="Bearbeitung beenden"
+                                    aria-label="Bearbeitung beenden"
+                                    @click="isAutomaticTagEditing = false" />
+                            </div>
 
-                            <div
-                                v-if="materialDialog.item?.attachments?.length"
-                                class="materials-v2-tag-status-list">
-                                <div
-                                    v-for="attachment in materialDialog.item.attachments"
-                                    :key="`tag-status-${attachment.id}`"
-                                    class="materials-v2-tag-status-row">
-                                    <span class="materials-v2-tag-status-name">{{ attachment.original_name }}</span>
-                                    <v-chip
+                            <div v-if="isAutomaticTagEditing" class="materials-v2-automatic-tag-editor">
+                                <div class="materials-v2-automatic-tag-editor-heading">
+                                    <span>Tag-Verwaltung</span>
+                                    <v-btn
+                                        icon="mdi-refresh"
                                         size="x-small"
-                                        :color="keywordStatusMeta(attachment.keyword_extraction_status).color"
-                                        variant="tonal">
-                                        {{ keywordStatusMeta(attachment.keyword_extraction_status).label }}
-                                    </v-chip>
-                                    <span
-                                        v-if="attachment.keywords_extracted_at"
-                                        class="text-caption text-medium-emphasis">
-                                        {{ formatDateTime(attachment.keywords_extracted_at) }}
-                                    </span>
+                                        variant="plain"
+                                        title="Automatische Tags neu berechnen"
+                                        aria-label="Automatische Tags neu berechnen"
+                                        :loading="tagAction.type === 'recalculate'"
+                                        @click="recalculateAutomaticTags(materialDialog.item)" />
+                                </div>
+
+                                <div
+                                    v-if="materialDialog.item?.automatic_tag_suggestions?.length"
+                                    class="materials-v2-automatic-tag-list">
                                     <div
-                                        v-if="attachment.keyword_extraction_error"
-                                        class="text-caption text-error flex-1-1-100">
-                                        {{ attachment.keyword_extraction_error }}
+                                        v-for="suggestion in materialDialog.item.automatic_tag_suggestions"
+                                        :key="`review-${suggestion.attachment_id}-${suggestion.name}`"
+                                        class="materials-v2-automatic-tag-row">
+                                        <v-chip color="primary" variant="tonal" size="x-small">
+                                            {{ suggestion.rank }}. {{ suggestion.name }}
+                                        </v-chip>
+                                        <span class="materials-v2-automatic-tag-meta">
+                                            {{ suggestion.score }} Punkte · {{ suggestion.language.toUpperCase() }}
+                                        </span>
+                                        <v-btn
+                                            icon="mdi-tag-plus-outline"
+                                            size="x-small"
+                                            variant="plain"
+                                            color="secondary"
+                                            title="Als eigenes Suchwort übernehmen"
+                                            :loading="isTagAction('convert', suggestion.name)"
+                                            @click="convertAutomaticTag(materialDialog.item, suggestion)" />
+                                        <v-btn
+                                            icon="mdi-close"
+                                            size="x-small"
+                                            variant="plain"
+                                            color="error"
+                                            title="Automatischen Tag entfernen"
+                                            :loading="isTagAction('remove', suggestion.name)"
+                                            @click="removeAutomaticTag(materialDialog.item, suggestion)" />
+                                    </div>
+                                </div>
+                                <p v-else class="materials-v2-automatic-tag-empty">
+                                    Für dieses Material wurden keine ausreichend relevanten automatischen Tags gefunden.
+                                </p>
+
+                                <div
+                                    v-if="materialDialog.item?.attachments?.length"
+                                    class="materials-v2-tag-status-list">
+                                    <div
+                                        v-for="attachment in materialDialog.item.attachments"
+                                        :key="`tag-status-${attachment.id}`"
+                                        class="materials-v2-tag-status-row">
+                                        <span class="materials-v2-tag-status-name">{{ attachment.original_name }}</span>
+                                        <v-chip
+                                            size="x-small"
+                                            :color="keywordStatusMeta(attachment.keyword_extraction_status).color"
+                                            variant="tonal">
+                                            {{ keywordStatusMeta(attachment.keyword_extraction_status).label }}
+                                        </v-chip>
+                                        <span
+                                            v-if="attachment.keywords_extracted_at"
+                                            class="text-caption text-medium-emphasis">
+                                            {{ formatDateTime(attachment.keywords_extracted_at) }}
+                                        </span>
+                                        <div
+                                            v-if="attachment.keyword_extraction_error"
+                                            class="text-caption text-error flex-1-1-100">
+                                            {{ attachment.keyword_extraction_error }}
+                                        </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
-                    </section>
-                    <v-file-input
-                        v-if="materialDialog.mode === 'create' && !isDefaultForm"
-                        v-model="materialForm.attachments"
-                        class="mt-5"
-                        label="Dateien (optional)"
-                        variant="outlined"
-                        multiple
-                        chips
-                        show-size
-                        counter
-                        prepend-icon=""
-                        prepend-inner-icon="mdi-paperclip"
-                        :error-messages="formErrors.attachments"
-                        :disabled="materialDialog.saving" />
+                        </section>
+                    </div>
                 </v-card-text>
-                <v-card-actions v-if="materialDialog.mode !== 'view'" class="px-6 pb-5 flex-wrap ga-1">
+                <v-card-actions v-if="materialDialog.mode !== 'view'" class="materials-v2-material-footer">
                     <v-btn
                         v-if="materialDialog.mode === 'edit' && materialDialog.item?.can_edit !== false"
-                        class="materials-v2-material-delete"
+                        class="materials-v2-material-action materials-v2-material-delete"
                         color="error"
                         variant="text"
                         prepend-icon="mdi-delete-outline"
@@ -1038,25 +1179,34 @@
                         @click="openDeleteDialog(materialDialog.item)">
                         Löschen
                     </v-btn>
-                    <v-spacer />
-                    <v-btn variant="text" :disabled="materialDialog.saving" @click="closeMaterialDialog">Abbrechen</v-btn>
-                    <v-btn
-                        color="primary"
-                        rounded="lg"
-                        :loading="materialDialog.saving"
-                        :disabled="
-                            !materialForm.title.trim()
-                            || (isReminderForm && !materialForm.reminderDate)
-                            || (isScreenshotForm && materialDialog.mode === 'create' && !screenshotFile)
-                            || (isFileForm && materialDialog.mode === 'create' && !materialFiles.length)
-                            || (isLinkForm && !materialForm.linkUrl.trim() && !canKeepLegacyVideoWithoutLink)
-                            || (isLinkForm && linkPreview.state === 'checking')
-                            || (isVideoForm && invalidVideoDuration)
-                            || (isNoteForm && !materialForm.description.trim())
-                        "
-                        @click="saveMaterial()">
-                        {{ materialDialog.mode === 'create' ? (isDefaultForm ? 'Hinzufügen' : 'Erstellen') : 'Speichern' }}
-                    </v-btn>
+                    <div class="materials-v2-material-footer-primary">
+                        <v-btn
+                            class="materials-v2-material-action"
+                            variant="text"
+                            :disabled="materialDialog.saving"
+                            @click="closeMaterialDialog">
+                            Abbrechen
+                        </v-btn>
+                        <v-btn
+                            class="materials-v2-material-action"
+                            color="primary"
+                            variant="flat"
+                            rounded="lg"
+                            :loading="materialDialog.saving"
+                            :disabled="
+                                !materialForm.title.trim()
+                                || (isReminderForm && !materialForm.reminderDate)
+                                || (isScreenshotForm && materialDialog.mode === 'create' && !screenshotFile)
+                                || (isFileForm && materialDialog.mode === 'create' && !materialFiles.length)
+                                || (isLinkForm && !materialForm.linkUrl.trim() && !canKeepLegacyVideoWithoutLink)
+                                || (isLinkForm && linkPreview.state === 'checking')
+                                || (isVideoForm && invalidVideoDuration)
+                                || (isNoteForm && !materialForm.description.trim())
+                            "
+                            @click="saveMaterial()">
+                            {{ materialDialog.mode === 'create' ? (isDefaultForm ? 'Hinzufügen' : 'Erstellen') : 'Speichern' }}
+                        </v-btn>
+                    </div>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -1522,9 +1672,19 @@ const calendarDisplayModeOptions = ['month', 'week']
 const calendarWeekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
 const clustersViewValue = '__clusters__'
 const customCategoryPrefix = 'custom:'
+const materialAreas = [
+    { name: reminderCategoryName, key: 'reminder', color: '#ff9048' },
+    { name: screenshotCategoryName, key: 'screenshot', color: '#ba8bff' },
+    { name: linkCategoryName, key: 'link', color: '#27e1b5' },
+    { name: videoCategoryName, key: 'video', color: '#ff78b6' },
+    { name: fileCategoryName, key: 'file', color: '#57b7ff' },
+    { name: noteCategoryName, key: 'note', color: '#ffd731' },
+].map((area) => ({ ...area, label: area.name, icon: categoryIcon(area.name) }))
+const materialAreaNames = materialAreas.map((area) => area.name)
 const search = ref('')
+const cardPreviewId = ref(null)
 const selectedSchoolId = ref(0)
-const selectedCategory = ref(categoryFromRoute(route.query.category, route.query.section))
+const selectedCategory = ref(categoryFromRoute(route.query.category, route.query.section, route.query.areas))
 const selectedClusterId = ref(clusterIdFromQuery(route.query.cluster))
 const reminderDisplayMode = ref(reminderDisplayModeFromQuery(route.query.view))
 const calendarDisplayMode = ref(calendarDisplayModeFromQuery(route.query.calendar))
@@ -1643,14 +1803,6 @@ const { configurePolling } = useMaterialsV2Polling(() => {
 const hasProcessingItems = computed(() =>
     items.value.some((item) => ['pending', 'processing'].includes(item.processing_status)),
 )
-const materialAreas = [
-    { name: reminderCategoryName, key: 'reminder', color: '#ff9048' },
-    { name: screenshotCategoryName, key: 'screenshot', color: '#ba8bff' },
-    { name: linkCategoryName, key: 'link', color: '#27e1b5' },
-    { name: videoCategoryName, key: 'video', color: '#ff78b6' },
-    { name: fileCategoryName, key: 'file', color: '#57b7ff' },
-    { name: noteCategoryName, key: 'note', color: '#ffd731' },
-].map((area) => ({ ...area, label: area.name, icon: categoryIcon(area.name) }))
 const unassignedMaterialArea = {
     key: 'unassigned',
     label: 'Ohne Bereich',
@@ -1720,21 +1872,30 @@ const systemCategoryDetails = computed(() => [
             ?? [...categoryDetails.value, ...customCategoryDetails.value].reduce((total, category) => total + Number(category.items_count || 0), 0),
     },
     ...materialAreas.map((area) => ({ ...area, items_count: categoryItemCount(area.name) })),
-    {
-        name: clustersViewValue,
-        label: 'Clusters',
-        icon: 'mdi-folder-multiple-outline',
-        color: '#88db5c',
-        items_count: clusterDetails.value.length,
-    },
 ])
 const isClusterView = computed(() => selectedCategory.value === clustersViewValue)
+const isAreaSelectionEmpty = computed(() => Array.isArray(selectedCategory.value) && !selectedCategory.value.length)
+const selectedAreaNames = computed(() => {
+    if (isAdminView.value) {
+        return []
+    }
+
+    const category = selectedCategory.value
+    if (Array.isArray(category)) {
+        return category
+    }
+
+    return category === allCategoriesValue ? materialAreaNames : materialAreaNames.filter((name) => name === category)
+})
 const selectedCluster = computed(() =>
     clusterDetails.value.find((cluster) => cluster.id === selectedClusterId.value) || null,
 )
 const selectedCategoryLabel = computed(() => {
     if (isClusterView.value) {
-        return selectedCluster.value ? `Clusters · ${selectedCluster.value.name}` : 'Clusters'
+        return selectedCluster.value ? `Cluster · ${selectedCluster.value.name}` : 'Cluster'
+    }
+    if (Array.isArray(selectedCategory.value)) {
+        return selectedCategory.value.join(' / ') || 'Keine Bereiche ausgewählt'
     }
 
     return selectedCategory.value === allCategoriesValue ? allAreasLabel : customCategoryName(selectedCategory.value)
@@ -1742,6 +1903,7 @@ const selectedCategoryLabel = computed(() => {
 const isCustomCategorySelected = computed(
     () =>
         selectedCategory.value !== allCategoriesValue
+        && !Array.isArray(selectedCategory.value)
         && !isDefaultCategory(selectedCategory.value)
         && !isClusterView.value,
 )
@@ -1805,6 +1967,7 @@ const isReminderForm = computed(() => isReminderCategory(materialForm.category))
 const isScreenshotForm = computed(() => isScreenshotCategory(materialForm.category))
 const isLinkForm = computed(() => usesLinkUrl(materialForm.category))
 const isVideoForm = computed(() => isVideoCategory(materialForm.category))
+const isPlainLinkForm = computed(() => materialDialog.mode !== 'view' && isLinkForm.value && !isVideoForm.value)
 const videoDurationSeconds = computed(() => parseVideoDuration(materialForm.duration))
 const invalidVideoDuration = computed(() => materialForm.duration.trim() !== '' && videoDurationSeconds.value === null)
 const canKeepLegacyVideoWithoutLink = computed(() =>
@@ -1964,6 +2127,12 @@ function customCategoryName(key) {
     return key.startsWith(customCategoryPrefix) ? key.slice(customCategoryPrefix.length) : key
 }
 
+watch([items, isAdminView, isReminderCalendarView], ([visibleItems, adminView, calendarView]) => {
+    if (adminView || calendarView || !visibleItems.some((item) => item.id === cardPreviewId.value)) {
+        cardPreviewId.value = null
+    }
+})
+
 watch(search, () => {
     window.clearTimeout(searchTimer)
 
@@ -2010,6 +2179,10 @@ watch(
 )
 
 watch(selectedCategory, (category) => {
+    if (!isResettingFiltersAfterCreate) {
+        void loadConfig()
+    }
+
     if (category === clustersViewValue) {
         const selectedClusterChanged = ensureSelectedCluster()
         syncRouteQuery(category)
@@ -2035,15 +2208,15 @@ watch(selectedCategory, (category) => {
 })
 
 watch(
-    [() => route.query.category, () => route.query.section],
-    ([category, section]) => {
+    [() => route.query.category, () => route.query.section, () => route.query.areas],
+    ([category, section, areas]) => {
         if (section === 'admin') {
             return
         }
 
-        const routeCategory = categoryFromRoute(category, section)
+        const routeCategory = categoryFromRoute(category, section, areas)
 
-        if (routeCategory !== selectedCategory.value) {
+        if (JSON.stringify(routeCategory) !== JSON.stringify(selectedCategory.value)) {
             selectedCategory.value = routeCategory
         }
     },
@@ -2144,7 +2317,7 @@ onBeforeUnmount(() => {
 })
 
 async function loadItems() {
-    if (isClusterView.value && !selectedClusterId.value) {
+    if (isAreaSelectionEmpty.value || (isClusterView.value && !selectedClusterId.value)) {
         materialsStore.clearItems()
 
         return
@@ -2160,6 +2333,7 @@ async function loadItems() {
     await materialsStore.loadItems({
         search: search.value,
         systemCategory: isDefaultCategory(selectedCategory.value) ? selectedCategory.value : undefined,
+        systemCategories: Array.isArray(selectedCategory.value) ? selectedCategory.value : undefined,
         customCategory: isCustomCategorySelected.value
             ? customCategoryName(selectedCategory.value)
             : undefined,
@@ -2212,6 +2386,28 @@ function openAdministration(panel = 'material_settings') {
     router.replace({ query: { ...route.query, section: 'admin', panel } }).catch(() => {})
 }
 
+function isAreaSelected(category) {
+    return category === allCategoriesValue
+        ? !isAdminView.value && selectedCategory.value === allCategoriesValue
+        : selectedAreaNames.value.includes(category)
+}
+
+function toggleArea(category, event) {
+    if (event.detail > 1) {
+        return
+    }
+    if (category === allCategoriesValue) {
+        selectCategory(allCategoriesValue)
+
+        return
+    }
+
+    const selected = selectedAreaNames.value
+    selectCategory(normalizeAreaSelection(
+        selected.includes(category) ? selected.filter((name) => name !== category) : [...selected, category],
+    ))
+}
+
 function reloadAfterCloudCopy() {
     void Promise.all([loadConfig(), loadItems()])
 }
@@ -2254,14 +2450,26 @@ function ensureSelectedCluster() {
     return true
 }
 
-function categoryFromQuery(category) {
-    const normalizedCategory = queryString(category)
+function normalizeAreaSelection(areas) {
+    const selectedAreas = materialAreaNames.filter((name) => areas.includes(name))
 
-    return normalizedCategory || allCategoriesValue
+    return selectedAreas.length === 1 ? selectedAreas[0] : selectedAreas
 }
 
-function categoryFromRoute(category, section) {
-    return queryString(section) === 'clusters' ? clustersViewValue : categoryFromQuery(category)
+function categoryFromRoute(category, section, areas) {
+    if (queryString(section) === 'clusters') {
+        return clustersViewValue
+    }
+    const explicitCategory = queryString(category)
+    if (explicitCategory) {
+        return explicitCategory
+    }
+    const areaSelection = queryString(areas)
+    if (areaSelection === 'all') {
+        return allCategoriesValue
+    }
+
+    return areaSelection ? normalizeAreaSelection(areaSelection.split(',')) : reminderCategoryName
 }
 
 function clusterIdFromQuery(cluster) {
@@ -2277,6 +2485,7 @@ function syncRouteQuery(category, leaveAdministration = false) {
 
     const query = { ...route.query }
     delete query.panel
+    delete query.areas
 
     if (category === clustersViewValue) {
         delete query.category
@@ -2287,10 +2496,11 @@ function syncRouteQuery(category, leaveAdministration = false) {
         } else {
             delete query.cluster
         }
-    } else if (category === allCategoriesValue) {
+    } else if (category === allCategoriesValue || Array.isArray(category)) {
         delete query.category
         delete query.section
         delete query.cluster
+        query.areas = Array.isArray(category) ? (category.join(',') || 'none') : 'all'
     } else {
         query.category = category
         delete query.section
@@ -2940,6 +3150,12 @@ function openMaterialCard(item, event) {
     openEditDialog(item)
 }
 
+function updateCardPreview(itemId, open) {
+    if (open || cardPreviewId.value === itemId) {
+        cardPreviewId.value = open ? itemId : null
+    }
+}
+
 function closeMaterialDialog() {
     if (!materialDialog.saving) {
         isAutomaticTagEditing.value = false
@@ -3118,7 +3334,10 @@ async function resetFiltersAfterCreate(category = null) {
     if (selectedSchoolId.value && selectedSchoolId.value !== sourceSchools.value[0]?.id) {
         selectedSchoolId.value = 0
     }
-    selectedCategory.value = category || allCategoriesValue
+    const current = selectedCategory.value
+    selectedCategory.value = Array.isArray(current) && current.length > 1 && category
+        ? normalizeAreaSelection([...current, category])
+        : (category || allCategoriesValue)
     page.value = 1
 
     await nextTick()
@@ -3245,7 +3464,7 @@ async function deleteMaterial() {
         if (materialDialog.open && materialDialog.item?.id === item.id) {
             closeMaterialDialog()
         }
-        await loadItems()
+        await Promise.all([loadItems(), loadConfig()])
         if (page.value > meta.value.last_page) {
             page.value = meta.value.last_page
             await loadItems()
@@ -3564,7 +3783,8 @@ function notify(message, type = 'success') {
     max-width: 100%;
 }
 
-.materials-v2-system-tab {
+.materials-v2-system-tab,
+.materials-v2-clear-areas {
     min-width: auto;
     padding: 0 1.05rem;
     color: var(--materials-v2-muted);
@@ -3572,6 +3792,14 @@ function notify(message, type = 'success') {
     font-weight: 650;
     letter-spacing: 0;
     text-transform: none;
+}
+
+.materials-v2-clear-areas {
+    border-inline-end: 1px solid rgba(23, 45, 59, 0.1);
+}
+
+.materials-v2-all-areas-short {
+    display: none;
 }
 
 .materials-v2-system-tab :deep(.v-btn__content) {
@@ -3584,10 +3812,15 @@ function notify(message, type = 'success') {
     --materials-v2-area-ink: color-mix(in srgb, #112035 84%, var(--materials-v2-area-color, #b9c9de));
 }
 
-.materials-v2-system-tab.v-tab--selected {
+.materials-v2-system-tab[aria-pressed='true'] {
     color: var(--materials-v2-area-ink);
     background-color: color-mix(in srgb, var(--materials-v2-area-color) 32%, transparent);
     font-weight: 800;
+}
+
+.materials-v2-clear-areas[aria-pressed='true'] {
+    background: rgba(var(--v-theme-primary), 0.09);
+    color: rgb(var(--v-theme-primary));
 }
 
 .materials-v2-area-icon {
@@ -3690,7 +3923,8 @@ function notify(message, type = 'success') {
     gap: 0.2rem;
 }
 
-.materials-v2-category-item-count {
+.materials-v2-category-item-count,
+.materials-v2-cluster-count {
     color: var(--materials-v2-muted);
     font-size: 0.72rem;
     font-variant-numeric: tabular-nums;
@@ -3781,6 +4015,94 @@ function notify(message, type = 'success') {
     border-color: color-mix(in srgb, var(--materials-v2-area-color) 35%, transparent);
     border-top-color: var(--materials-v2-area-color);
     box-shadow: 0 18px 50px rgba(23, 45, 59, 0.12);
+}
+
+.materials-v2-card-preview-overlay :deep(.materials-v2-card-preview) {
+    padding: 1.15rem 1.3rem 1.3rem;
+    overflow: auto;
+    border: 1px solid color-mix(in srgb, var(--materials-v2-area-color) 45%, #e1e6eb);
+    border-top: 4px solid var(--materials-v2-area-color);
+    border-radius: 0.9rem;
+    background: color-mix(in srgb, var(--materials-v2-area-color) 9%, #fff);
+    color: #172d3b;
+    box-shadow: 0 16px 42px rgba(23, 45, 59, 0.22);
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-card-preview-heading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.3rem 0.55rem;
+    font-size: 0.8rem;
+    font-weight: 650;
+}
+
+.materials-v2-card-preview-school {
+    margin-inline-start: auto;
+    color: #506371;
+    font-weight: 500;
+}
+
+.materials-v2-card-preview-title {
+    margin-top: 0.65rem;
+    font-size: clamp(1.2rem, 3.5vw, 1.6rem);
+    font-weight: 700;
+    line-height: 1.24;
+}
+
+.materials-v2-card-preview-description {
+    margin-top: 0.4rem;
+    color: #3c5262;
+    font-size: 0.95rem;
+    line-height: 1.55;
+    white-space: pre-wrap;
+}
+
+.materials-v2-card-preview-details {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.15rem;
+    margin-top: 0.9rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid rgba(23, 45, 59, 0.15);
+    font-size: 0.82rem;
+}
+
+.materials-v2-card-preview-details dt {
+    color: #506371;
+    font-size: 0.73rem;
+}
+
+.materials-v2-card-preview-details dd {
+    font-weight: 600;
+}
+
+.materials-v2-card-preview-overlay :deep(.materials-v2-card-unfold-enter-active) {
+    transition: opacity 170ms ease-out, transform 170ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.materials-v2-card-preview-overlay :deep(.materials-v2-card-unfold-leave-active) {
+    pointer-events: none;
+    transition: opacity 100ms ease-in, transform 100ms ease-in;
+}
+
+.materials-v2-card-preview-overlay :deep(.materials-v2-card-unfold-enter-from),
+.materials-v2-card-preview-overlay :deep(.materials-v2-card-unfold-leave-to) {
+    transform: scale(0.76, 0.64);
+    opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .materials-v2-card,
+    .materials-v2-card-preview-overlay :deep(.materials-v2-card-unfold-enter-active),
+    .materials-v2-card-preview-overlay :deep(.materials-v2-card-unfold-leave-active) {
+        transition: none;
+    }
+
+    .materials-v2-card:hover {
+        transform: none;
+    }
 }
 
 .materials-v2-source-school {
@@ -3960,6 +4282,16 @@ function notify(message, type = 'success') {
     white-space: nowrap;
 }
 
+.materials-v2-card--note .materials-v2-card-title,
+.materials-v2-card--note .materials-v2-note-preview {
+    font-family: 'Courier Prime', 'Courier New', Courier, monospace;
+    letter-spacing: 0;
+}
+
+.materials-v2-card--note .materials-v2-note-preview {
+    overflow-wrap: anywhere;
+}
+
 .materials-v2-description {
     margin: 1rem 0;
     color: var(--materials-v2-area-ink, var(--materials-v2-muted));
@@ -4128,10 +4460,6 @@ function notify(message, type = 'success') {
     white-space: nowrap;
 }
 
-.materials-v2-screenshot-input {
-    margin-top: 0.75rem;
-}
-
 .materials-v2-screenshot-paste-zone {
     display: flex;
     min-height: 180px;
@@ -4169,12 +4497,17 @@ function notify(message, type = 'success') {
 }
 
 .materials-v2-link-input {
-    margin-top: 0.75rem;
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.8rem;
+    border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+    border-radius: 0.8rem;
+    background: rgba(var(--v-theme-primary), 0.035);
 }
 
 .materials-v2-link-paste-zone {
     display: flex;
-    min-height: 140px;
+    min-height: 92px;
     padding: 1rem;
     align-items: center;
     justify-content: center;
@@ -4222,8 +4555,41 @@ function notify(message, type = 'success') {
     text-decoration: underline;
 }
 
-.materials-v2-link-status {
-    margin-top: -0.5rem;
+.materials-v2-link-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.6rem;
+}
+
+.materials-v2-link-fields--video {
+    grid-template-columns: minmax(0, 1fr) minmax(8.5rem, 0.48fr) auto;
+}
+
+.materials-v2-link-test {
+    display: inline-flex;
+    min-height: 44px;
+    padding: 0.35rem 0.7rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    border: 1px solid rgba(var(--v-theme-primary), 0.25);
+    border-radius: 0.6rem;
+    color: rgb(var(--v-theme-primary));
+    font-size: 0.8rem;
+    font-weight: 650;
+    line-height: 1.3;
+    text-decoration: none;
+}
+
+.materials-v2-link-test:hover {
+    background: rgba(var(--v-theme-primary), 0.07);
+    text-decoration: underline;
+}
+
+.materials-v2-link-test:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
 }
 
 .materials-v2-edit-attachments {
@@ -4339,6 +4705,181 @@ function notify(message, type = 'success') {
     font-weight: 760;
 }
 
+.materials-v2-material-dialog {
+    --materials-v2-dialog-inset: clamp(0.9rem, 4vw, 1.65rem);
+    --materials-v2-dialog-line: rgba(var(--v-theme-on-surface), 0.11);
+}
+
+.materials-v2-material-header {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 1rem var(--materials-v2-dialog-inset);
+    border-bottom: 1px solid var(--materials-v2-dialog-line);
+    white-space: normal;
+}
+
+.materials-v2-material-header-icon {
+    display: grid;
+    width: 2.65rem;
+    height: 2.65rem;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 0.75rem;
+    background: rgba(var(--v-theme-primary), 0.10);
+    color: rgb(var(--v-theme-primary));
+}
+
+.materials-v2-material-header-copy {
+    flex: 1;
+    min-width: 0;
+}
+
+.materials-v2-material-header h2 {
+    font-size: 1.24rem;
+    font-weight: 740;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.materials-v2-material-header .materials-v2-material-target {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.35rem;
+    margin: 0.2rem 0 0;
+    padding: 0;
+    background: transparent;
+    font-size: 0.77rem;
+    line-height: 1.4;
+}
+
+.materials-v2-material-target dt,
+.materials-v2-material-target dd {
+    font-size: inherit;
+}
+
+.materials-v2-material-target dt {
+    opacity: 0.72;
+}
+
+.materials-v2-material-dialog > .materials-v2-material-body {
+    display: grid;
+    align-content: start;
+    gap: 0.9rem;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 1rem var(--materials-v2-dialog-inset);
+}
+
+.materials-v2-material-main,
+.materials-v2-material-meta {
+    display: contents;
+}
+
+.materials-v2-material-dialog > .materials-v2-material-body--link {
+    background: rgba(var(--v-theme-primary), 0.045);
+}
+
+.materials-v2-material-body--link .materials-v2-material-main,
+.materials-v2-material-body--link .materials-v2-material-meta {
+    display: grid;
+    align-content: start;
+    gap: 0.85rem;
+    min-width: 0;
+}
+
+.materials-v2-material-body--link .materials-v2-material-main,
+.materials-v2-material-body--link .materials-v2-material-assignment {
+    padding: 1rem;
+    border: 1px solid var(--materials-v2-dialog-line);
+    border-radius: 0.8rem;
+    background: rgb(var(--v-theme-surface));
+}
+
+.materials-v2-material-panel-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.materials-v2-material-body--link .materials-v2-material-assignment-fields {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 760px) {
+    .materials-v2-material-dialog > .materials-v2-material-body--link {
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+        align-items: start;
+    }
+
+    .materials-v2-material-body--link .materials-v2-link-fields {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .materials-v2-material-body--link .materials-v2-link-test {
+        justify-self: start;
+    }
+}
+
+.materials-v2-reminder-fields,
+.materials-v2-material-assignment-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.75rem;
+}
+
+.materials-v2-material-assignment {
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--materials-v2-dialog-line);
+}
+
+.materials-v2-material-assignment h3 {
+    margin: 0 0 0.65rem;
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.materials-v2-material-assignment-fields .materials-v2-keywords-field {
+    grid-column: 1 / -1;
+}
+
+.materials-v2-material-footer {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.35rem 0.65rem;
+    padding: 0.75rem var(--materials-v2-dialog-inset);
+    border-top: 1px solid var(--materials-v2-dialog-line);
+    background: rgb(var(--v-theme-surface));
+}
+
+.materials-v2-material-footer-primary {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.35rem;
+    margin-inline-start: auto;
+}
+
+.materials-v2-material-action {
+    min-height: 44px;
+    text-transform: none;
+    letter-spacing: normal;
+    font-weight: 650;
+}
+
+@media (max-width: 600px) {
+    .materials-v2-link-fields,
+    .materials-v2-link-fields--video,
+    .materials-v2-reminder-fields,
+    .materials-v2-material-assignment-fields {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .materials-v2-link-test {
+        justify-self: start;
+    }
+}
+
 .materials-v2-target-school {
     margin: 0 0 1rem;
     padding: 0.6rem 0.8rem;
@@ -4399,12 +4940,28 @@ function notify(message, type = 'success') {
         padding: 0 6px;
     }
 
-    .materials-v2-system-tab {
+    .materials-v2-system-tabs :deep(.v-slide-group__prev),
+    .materials-v2-system-tabs :deep(.v-slide-group__next) {
+        min-width: 40px;
+        flex-basis: 40px;
+    }
+
+    .materials-v2-system-tab,
+    .materials-v2-clear-areas {
         padding: 0 0.75rem;
+    }
+
+    .materials-v2-all-areas-full {
+        display: none;
+    }
+
+    .materials-v2-all-areas-short {
+        display: inline;
     }
 
     .materials-v2-workspace {
         grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto 1fr;
     }
 
     .materials-v2-category-splitter {

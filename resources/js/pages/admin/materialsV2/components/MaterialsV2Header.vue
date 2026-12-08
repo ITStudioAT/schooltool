@@ -30,6 +30,10 @@
             :loading="loading"
             @update:model-value="$emit('update:search', $event)"
             @click:clear="$emit('clear')" />
+
+        <div v-if="$slots.actions" class="materials-v2-header-actions">
+            <slot name="actions" />
+        </div>
     </header>
 </template>
 
@@ -62,7 +66,7 @@ defineEmits(['update:search', 'clear'])
     min-height: 64px;
     padding: 9px 22px;
     align-items: center;
-    grid-template-columns: minmax(190px, 270px) minmax(260px, 640px);
+    grid-template-columns: minmax(0, 270px) minmax(0, 640px) auto;
     justify-content: space-between;
     gap: 1.25rem;
     border-bottom: 1px solid rgba(23, 45, 59, 0.08);
@@ -122,6 +126,12 @@ defineEmits(['update:search', 'clear'])
     width: 100%;
     max-width: 640px;
     justify-self: center;
+}
+
+.materials-v2-header-actions {
+    display: flex;
+    grid-column: -2 / -1;
+    justify-content: flex-end;
 }
 
 .materials-v2-header-search :deep(.v-field) {

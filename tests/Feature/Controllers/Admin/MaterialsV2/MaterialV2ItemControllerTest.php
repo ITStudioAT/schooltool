@@ -69,6 +69,44 @@ it('requires authentication', function () {
     $this->deleteJson('/api/admin/materials-v2/categories', ['name' => 'Biologie'])->assertUnauthorized();
 });
 
+it('filters multiple areas together before paginating and keeps unassigned materials in the unfiltered view', function () {
+    $owner = ['school_id' => $this->school->id, 'user_id' => $this->user->id, 'category' => null];
+    $titles = ['Kurs A', 'Kurs B', 'Kurs C', 'Kurs D', 'Kurs E', 'Kurs F', 'Kurs G Wellenoptik'];
+    foreach ($titles as $index => $title) {
+        MaterialV2Item::factory()->create([
+            ...$owner,
+            'title' => $title,
+            'category' => $index === 0 ? 'Termine' : null,
+            'system_category' => $index === 0 ? null : 'Videos',
+            'link_url' => $index === 6 ? 'https://materials.example/wellenoptik' : null,
+        ]);
+    }
+    $unassigned = MaterialV2Item::factory()->create([...$owner, 'title' => 'Kurs ohne Bereich', 'system_category' => '']);
+    MaterialV2Item::factory()->create([...$owner, 'title' => 'Kurs Notiz', 'system_category' => 'Notizen']);
+    MaterialV2Item::factory()->create([...$owner, 'user_id' => $this->otherUser->id, 'title' => 'Kurs privat', 'system_category' => 'Videos']);
+    $this->actingAs($this->user, 'web');
+    $url = '/api/admin/materials-v2/items';
+    $query = http_build_query([
+        'system_categories' => ['Termine', 'Videos'],
+        'source_school_id' => $this->school->id,
+        'per_page' => 6,
+    ]);
+
+    $this->getJson("$url?$query")->assertOk()
+        ->assertJsonPath('meta.total', 7)->assertJsonPath('data.*.title', array_slice($titles, 0, 6));
+    $this->getJson("$url?$query&page=2")->assertOk()
+        ->assertJsonPath('meta.total', 7)->assertJsonPath('data.*.title', ['Kurs G Wellenoptik']);
+    foreach (['database', 'collection', 'null'] as $driver) {
+        config()->set('scout.driver', $driver);
+        $this->getJson("$url?$query&search=wellenoptik")->assertOk()
+            ->assertJsonPath('meta.total', 1)->assertJsonPath('data.*.title', ['Kurs G Wellenoptik']);
+    }
+    $this->getJson($url)->assertOk()
+        ->assertJsonPath('meta.total', 9)->assertJsonFragment(['id' => $unassigned->id]);
+    $this->getJson("$url?system_categories[]=Clusters")
+        ->assertUnprocessable()->assertJsonValidationErrors('system_categories.0');
+});
+
 it('projects legacy categories and empty linked schools with strict SQL grouping', function () {
     $linkedSchool = School::factory()->create();
     $linkedSchool->licences()->attach(Licence::query()->sole()->id, [

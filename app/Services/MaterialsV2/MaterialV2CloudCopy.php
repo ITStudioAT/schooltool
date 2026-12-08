@@ -7,6 +7,8 @@ use App\Models\MaterialV2Cluster;
 use App\Models\MaterialV2Item;
 use App\Models\MaterialV2TagSuggestion;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -106,9 +108,13 @@ class MaterialV2CloudCopy
         try {
             return DB::transaction(function () use ($actor, $snapshot, $disk, &$paths): array {
                 $owner = ['school_id' => $actor->school_id, 'user_id' => $actor->id];
-                $itemColumns = [...(new MaterialV2Item)->getFillable(), 'created_at', 'updated_at'];
-                $attachmentColumns = [...(new MaterialV2Attachment)->getFillable(), 'created_at', 'updated_at'];
-                $suggestionColumns = [...(new MaterialV2TagSuggestion)->getFillable(), 'created_at', 'updated_at'];
+                $itemColumns = array_diff([...(new MaterialV2Item)->getFillable(), 'created_at', 'updated_at'],
+                    ['school_id', 'user_id', 'material_v2_cluster_id']);
+                $attachmentColumns = array_diff([...(new MaterialV2Attachment)->getFillable(), 'created_at', 'updated_at'],
+                    ['material_v2_item_id', 'disk', 'path']);
+                $suggestionColumns = array_diff([...(new MaterialV2TagSuggestion)->getFillable(), 'created_at', 'updated_at'],
+                    ['material_v2_item_id', 'material_v2_attachment_id']);
+                $copied = 0;
                 foreach ($snapshot['materials'] as $material) {
                     $attributes = Arr::only($material['item'], $itemColumns);
                     $sourceCategory = $this->categories->customCategory((new MaterialV2Item)->newFromBuilder($attributes));
@@ -119,7 +125,17 @@ class MaterialV2CloudCopy
                     $clusterId = $cluster ? MaterialV2Cluster::query()->firstOrCreate(
                         $owner + ['normalized_name' => $cluster['normalized_name']], ['name' => $cluster['name']],
                     )->id : null;
-                    $itemId = DB::table('material_v2_items')->insertGetId($owner + ['material_v2_cluster_id' => $clusterId] + $attributes);
+                    $localOwner = $owner + ['material_v2_cluster_id' => $clusterId];
+                    $candidates = MaterialV2Item::query()->where($localOwner)
+                        ->where('title', $attributes['title'])->where('created_at', $attributes['created_at'] ?? null)
+                        ->with('attachments.automaticTagSuggestions')->get();
+                    if ($candidates->contains(fn (MaterialV2Item $candidate): bool => $this->matchesAttributes($candidate, $attributes)
+                        && $this->matchesAttachments($candidate, $material['attachments'], $snapshot['files'], $disk, $attachmentColumns, $suggestionColumns))) {
+                        continue;
+                    }
+
+                    $itemId = DB::table('material_v2_items')->insertGetId($localOwner + $attributes);
+                    $copied++;
 
                     foreach ($material['attachments'] as $attachment) {
                         $file = $snapshot['files'][$attachment['disk'].':'.$attachment['path']] ?? null;
@@ -146,11 +162,56 @@ class MaterialV2CloudCopy
                     }
                 }
 
-                return ['materials' => count($snapshot['materials']), 'attachments' => count($paths)];
+                return ['materials' => $copied, 'attachments' => count($paths)];
             });
         } catch (Throwable $exception) {
             $disk->delete($paths);
             throw $exception;
         }
+    }
+
+    private function matchesAttributes(Model $candidate, array $attributes): bool
+    {
+        foreach ($attributes as $column => $value) {
+            if ($candidate->getRawOriginal($column) !== $value) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function matchesAttachments(
+        MaterialV2Item $candidate,
+        array $attachments,
+        array $files,
+        FilesystemAdapter $disk,
+        array $attachmentColumns,
+        array $suggestionColumns,
+    ): bool {
+        if ($candidate->attachments->count() !== count($attachments)) {
+            return false;
+        }
+
+        $localAttachments = $candidate->attachments->sortBy('id')->values();
+        foreach ($attachments as $index => $attachment) {
+            $localAttachment = $localAttachments[$index];
+            $expectedHash = $files[$attachment['disk'].':'.$attachment['path']]['sha256'] ?? null;
+            if ($localAttachment->disk !== 'local' || ! $expectedHash || ! $disk->exists($localAttachment->path)
+                || ! $this->matchesAttributes($localAttachment, Arr::only($attachment, $attachmentColumns))
+                || hash_file('sha256', $disk->path($localAttachment->path)) !== $expectedHash
+                || $localAttachment->automaticTagSuggestions->count() !== count($attachment['suggestions'])) {
+                return false;
+            }
+
+            $localSuggestions = $localAttachment->automaticTagSuggestions->sortBy('id')->values();
+            foreach ($attachment['suggestions'] as $suggestionIndex => $suggestion) {
+                if (! $this->matchesAttributes($localSuggestions[$suggestionIndex], Arr::only($suggestion, $suggestionColumns))) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 }

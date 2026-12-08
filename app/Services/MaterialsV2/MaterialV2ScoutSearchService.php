@@ -12,6 +12,7 @@ use Laravel\Scout\Engines\DatabaseEngine;
 
 class MaterialV2ScoutSearchService
 {
+    /** @param list<string> $systemCategories */
     public function search(
         User $user,
         string $search,
@@ -26,19 +27,20 @@ class MaterialV2ScoutSearchService
         string $systemCategory = '',
         string $customCategory = '',
         bool $orderByTitle = false,
+        array $systemCategories = [],
     ): LengthAwarePaginator {
         $scope = $readScope ?? MaterialV2ReadScope::forAccount($user);
         $normalizedSearch = Str::squish($search);
         $normalizedCategory = Str::squish($category);
         $categories = app(MaterialV2CategoryService::class);
-        $reminders = ($systemCategory ?: $categories->systemCategoryFromName($normalizedCategory))
-            === MaterialV2CategoryService::REMINDER_CATEGORY;
+        $reminders = ($systemCategories ?: [$systemCategory ?: $categories->systemCategoryFromName($normalizedCategory)])
+            === [MaterialV2CategoryService::REMINDER_CATEGORY];
         $orderByTitle = $orderByTitle && ! $reminders;
         $filter = function (Builder $query) use (
-            $scope, $categories, $normalizedCategory, $systemCategory, $customCategory, $clusterId, $reminderFrom, $reminderTo,
+            $scope, $categories, $normalizedCategory, $systemCategory, $customCategory, $clusterId, $reminderFrom, $reminderTo, $systemCategories,
         ): void {
             $scope->constrain($query);
-            $categories->filterItems($query, $normalizedCategory, $systemCategory, $customCategory);
+            $categories->filterItems($query, $normalizedCategory, $systemCategory, $customCategory, $systemCategories);
             $this->applyFilters($query, $clusterId, $reminderFrom, $reminderTo);
         };
 
@@ -73,6 +75,7 @@ class MaterialV2ScoutSearchService
                 systemCategory: $systemCategory,
                 customCategory: $customCategory,
                 orderByTitle: $orderByTitle,
+                systemCategories: $systemCategories,
             );
         }
 

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { config, flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
+import { createVuetify } from 'vuetify'
+import { VOverlay } from 'vuetify/components/VOverlay'
 import axios from 'axios'
 import MaterialsV2 from '@/pages/admin/materialsV2/MaterialsV2.vue'
 import CurriculumPdfPreview from '@/pages/admin/teaching/curricula/CurriculumPdfPreview.vue'
@@ -29,7 +31,7 @@ config.global.stubs = {
         'v-alert', 'v-btn', 'v-btn-toggle', 'v-card', 'v-card-actions', 'v-card-text', 'v-card-title',
         'v-chip', 'v-col', 'v-combobox', 'v-container', 'v-dialog', 'v-divider', 'v-file-input',
         'v-icon', 'v-list', 'v-list-item', 'v-list-item-title', 'v-menu', 'v-pagination', 'v-row', 'v-select',
-        'v-sheet', 'v-skeleton-loader', 'v-spacer', 'v-text-field', 'v-textarea',
+        'v-sheet', 'v-skeleton-loader', 'v-slide-group', 'v-spacer', 'v-text-field', 'v-textarea',
     ].map((name) => [name, true])),
     'v-tab': {
         template: '<button v-bind="$attrs" @click="$emit(\'click\', $event)"><slot /></button>',
@@ -37,6 +39,7 @@ config.global.stubs = {
     'v-tabs': {
         template: '<div><slot /></div>',
     },
+    'v-overlay': { template: '<span hidden />' },
     MaterialsV2Calendar: false,
     MaterialsV2Header: false,
 }
@@ -168,6 +171,43 @@ describe('MaterialsV2', () => {
                 },
             }
         })
+    })
+
+    it('shows the material description on hover and closes the preview when the pointer leaves', async () => {
+        vi.stubGlobal('visualViewport', undefined)
+        const wrapper = shallowMount(MaterialsV2, {
+            attachTo: document.body,
+            global: {
+                plugins: [createVuetify({ components: { VOverlay } })],
+                components: { 'v-overlay': VOverlay },
+                renderStubDefaultSlot: true,
+                stubs: { 'v-overlay': false, VOverlay: false, teleport: false, transition: false },
+            },
+        })
+
+        try {
+            await flushPromises()
+            const card = wrapper.get('[aria-label="Details zu Photosynthese öffnen"]')
+            expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+            await card.trigger('mouseenter')
+            await vi.waitFor(() => {
+                expect(card.attributes('aria-describedby')).toBe('materials-v2-card-preview-1')
+                const preview = document.querySelector('[role="tooltip"]')
+                expect(preview).toHaveTextContent('Photosynthese')
+                expect(preview).toHaveTextContent('Arbeitsblatt')
+                expect(preview).toHaveTextContent('Wochenplanung')
+            })
+
+            await card.trigger('mouseleave')
+
+            await vi.waitFor(() => {
+                expect(card.attributes('aria-describedby')).toContain('materials-v2-card-description-1')
+                expect(document.querySelector('.materials-v2-card-preview-overlay.v-overlay--active')).toBeNull()
+            })
+        } finally {
+            wrapper.unmount()
+        }
     })
 
     it('drags the category separator without jumping and restores the saved user width on reopening', async () => {
@@ -391,7 +431,7 @@ describe('MaterialsV2', () => {
         }
 
         await wrapper.findAll('.materials-v2-system-tab')[0].trigger('click')
-        expect(routerReplace).toHaveBeenCalledWith({ query: {} })
+        expect(routerReplace).toHaveBeenCalledWith({ query: { areas: 'all' } })
         wrapper.unmount()
     })
 
@@ -455,6 +495,7 @@ describe('MaterialsV2', () => {
             params: {
                 search: undefined,
                 category: undefined,
+                system_category: 'Termine',
                 page: 1,
                 per_page: 18,
             },
@@ -810,7 +851,7 @@ describe('MaterialsV2', () => {
         await wrapper.vm.$nextTick()
 
         expect(routerReplace).toHaveBeenLastCalledWith({
-            query: {},
+            query: { areas: 'all' },
         })
     })
 
@@ -1792,6 +1833,32 @@ describe('MaterialsV2', () => {
         expect(wrapper.find('.materials-v2-card').exists()).toBe(false)
     })
 
+    it('refreshes the sidebar count when opening a category after its materials changed elsewhere', async () => {
+        let materialCount = 7
+        vi.mocked(axios.get).mockImplementation(async (url) => ({
+            data: url === '/api/admin/materials-v2/config'
+                ? { category_details: [{ name: 'Abendschule', items_count: materialCount }] }
+                : { data: [], meta: { total: materialCount, last_page: 1 } },
+        }))
+        const wrapper = shallowMount(MaterialsV2, {
+            global: {
+                renderStubDefaultSlot: true,
+                stubs: { 'v-list-item': { template: '<div><slot /><slot name="append" /></div>' } },
+            },
+        })
+        await flushPromises()
+        const category = wrapper.get('.materials-v2-category-item')
+        expect(category.get('.materials-v2-category-item-count').text()).toBe('7')
+
+        materialCount = 4
+        await category.trigger('click')
+        await flushPromises()
+
+        expect(category.get('.materials-v2-category-item-count').text()).toBe('4')
+        expect(wrapper.text()).toMatch(/Abendschule\s*·\s*4 Materialien/)
+        wrapper.unmount()
+    })
+
     it('shows a category selection list and combines the selected category with the search', async () => {
         vi.useFakeTimers()
 
@@ -1832,7 +1899,7 @@ describe('MaterialsV2', () => {
 
         const systemTabs = wrapper.findAll('.materials-v2-system-tab')
         const categoryItems = wrapper.findAll('.materials-v2-category-item')
-        expect(systemTabs).toHaveLength(8)
+        expect(systemTabs).toHaveLength(7)
         expect(systemTabs[0].text()).toContain('Alle Bereiche')
         expect(systemTabs[1].text()).toContain('Termine')
         expect(systemTabs[2].text()).toContain('Screenshots')
@@ -1840,7 +1907,6 @@ describe('MaterialsV2', () => {
         expect(systemTabs[4].text()).toContain('Videos')
         expect(systemTabs[5].text()).toContain('Dateien')
         expect(systemTabs[6].text()).toContain('Notizen')
-        expect(systemTabs[7].text()).toContain('Clusters')
         expect(categoryItems).toHaveLength(2)
         expect(categoryItems[0].text()).toContain('Biologie')
         expect(categoryItems[1].text()).toContain('Mathematik')
@@ -1863,7 +1929,7 @@ describe('MaterialsV2', () => {
         })
     })
 
-    it('shows clusters after notes and loads the selected clusters assigned items', async () => {
+    it('opens the cluster navigation outside the area tabs and loads the assigned materials', async () => {
         const wrapper = shallowMount(MaterialsV2, {
             global: {
                 renderStubDefaultSlot: true,
@@ -1900,16 +1966,18 @@ describe('MaterialsV2', () => {
         await flushPromises()
 
         const component = wrapper.vm as any
-        const systemTabs = wrapper.findAll('.materials-v2-system-tab')
+        const areaNavigation = wrapper.get('nav[aria-label="Bereiche"]')
+        const clusterButton = wrapper.get('header .materials-v2-cluster-navigation')
 
-        expect(systemTabs[6].text()).toContain('Notizen')
-        expect(systemTabs[7].text()).toContain('Clusters')
+        expect(areaNavigation.text()).not.toContain('Cluster')
+        expect(clusterButton.text()).toMatch(/^Cluster\s*1$/)
 
         vi.mocked(axios.get).mockClear()
-        component.selectCategory('__clusters__')
+        await clusterButton.trigger('click')
         await flushPromises()
 
         expect(component.isClusterView).toBe(true)
+        expect(clusterButton.attributes('aria-current')).toBe('page')
         expect(component.selectedClusterId).toBe(3)
         expect(component.selectedCluster.name).toBe('Wochenplanung')
         expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
@@ -1927,6 +1995,91 @@ describe('MaterialsV2', () => {
                 cluster: '3',
             },
         })
+
+        await areaNavigation.findAll('.materials-v2-system-tab')[3].trigger('click')
+        await flushPromises()
+
+        expect(clusterButton.attributes('aria-current')).toBeUndefined()
+        expect(routerReplace).toHaveBeenLastCalledWith({ query: { category: 'Links' } })
+        wrapper.unmount()
+    })
+
+    it('restores a cluster directly from its saved link', async () => {
+        routeQuery.section = 'clusters'
+        routeQuery.cluster = '3'
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+
+        expect(wrapper.get('header .materials-v2-cluster-navigation').attributes('aria-current')).toBe('page')
+        expect(wrapper.get('[aria-label="Materialien nach Cluster filtern"]').text()).toContain('Wochenplanung')
+        expect(axios.get).toHaveBeenCalledWith('/api/admin/materials-v2/items', {
+            params: { search: undefined, category: undefined, cluster_id: 3, page: 1, per_page: 18 },
+        })
+        wrapper.unmount()
+    })
+
+    it('starts on Termine and toggles multiple areas with one selection change per double click', async () => {
+        const wrapper = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        const areaButtons = wrapper.findAll('.materials-v2-system-tab')
+        const all = areaButtons[0]
+        const reminders = areaButtons[1]
+        const videos = areaButtons[4]
+        expect(reminders.attributes('aria-pressed')).toBe('true')
+        expect(videos.attributes('aria-pressed')).toBe('false')
+        expect(axios.get).toHaveBeenLastCalledWith('/api/admin/materials-v2/items', {
+            params: { search: undefined, category: undefined, system_category: 'Termine', page: 1, per_page: 18 },
+        })
+
+        await videos.trigger('click', { detail: 1 })
+        await videos.trigger('click', { detail: 2 })
+        await videos.trigger('dblclick', { detail: 2 })
+        await flushPromises()
+
+        expect(reminders.attributes('aria-pressed')).toBe('true')
+        expect(videos.attributes('aria-pressed')).toBe('true')
+        expect(routerReplace).toHaveBeenLastCalledWith({ query: { areas: 'Termine,Videos' } })
+        expect(axios.get).toHaveBeenLastCalledWith('/api/admin/materials-v2/items', {
+            params: { search: undefined, category: undefined, system_categories: ['Termine', 'Videos'], page: 1, per_page: 18 },
+        })
+
+        await reminders.trigger('click', { detail: 0 })
+        await flushPromises()
+        expect(routerReplace).toHaveBeenLastCalledWith({ query: { category: 'Videos' } })
+        expect(reminders.attributes('aria-pressed')).toBe('false')
+
+        await all.trigger('click')
+        await flushPromises()
+        expect(areaButtons.every((button) => button.attributes('aria-pressed') === 'true')).toBe(true)
+        expect(routerReplace).toHaveBeenLastCalledWith({ query: { areas: 'all' } })
+
+        vi.mocked(axios.get).mockClear()
+        await wrapper.get('.materials-v2-clear-areas').trigger('click')
+        await flushPromises()
+        expect(areaButtons.every((button) => button.attributes('aria-pressed') === 'false')).toBe(true)
+        expect(wrapper.text()).toContain('Keine Bereiche ausgewählt')
+        expect(wrapper.find('.materials-v2-card').exists()).toBe(false)
+        expect(routerReplace).toHaveBeenLastCalledWith({ query: { areas: 'none' } })
+        expect(vi.mocked(axios.get).mock.calls.some(([url]) => url === '/api/admin/materials-v2/items')).toBe(false)
+        wrapper.unmount()
+    })
+
+    it('restores a combined area link and preserves an explicit empty selection', async () => {
+        routeQuery.areas = 'Termine,Videos'
+        const combined = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        expect(axios.get).toHaveBeenLastCalledWith('/api/admin/materials-v2/items', {
+            params: { search: undefined, category: undefined, system_categories: ['Termine', 'Videos'], page: 1, per_page: 18 },
+        })
+        combined.unmount()
+
+        routeQuery.areas = 'none'
+        vi.mocked(axios.get).mockClear()
+        const empty = shallowMount(MaterialsV2, { global: { renderStubDefaultSlot: true } })
+        await flushPromises()
+        expect(empty.text()).toContain('Keine Bereiche ausgewählt')
+        expect(vi.mocked(axios.get).mock.calls.some(([url]) => url === '/api/admin/materials-v2/items')).toBe(false)
+        empty.unmount()
     })
 
     it('creates a category from a persistent dialog', async () => {
@@ -2183,7 +2336,8 @@ describe('MaterialsV2', () => {
         const screenshotCreateButtons = wrapper.findAll('.materials-v2-screenshot-create-button')
         const linkCreateButtons = wrapper.findAll('.materials-v2-link-create-button')
 
-        expect(systemCounters.map((counter) => counter.text())).toEqual(['1', '0', '0', '0', '0', '0', '0', '1'])
+        expect(systemCounters.map((counter) => counter.text())).toEqual(['1', '0', '0', '0', '0', '0', '0'])
+        expect(wrapper.get('.materials-v2-cluster-navigation .materials-v2-cluster-count').text()).toBe('1')
         expect(counters.map((counter) => counter.text())).toEqual(['1', '0'])
         expect(deleteButtons).toHaveLength(1)
         expect(reminderCreateButtons).toHaveLength(0)

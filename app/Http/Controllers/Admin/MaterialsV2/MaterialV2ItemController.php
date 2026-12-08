@@ -99,6 +99,7 @@ class MaterialV2ItemController extends Controller
             systemCategory: (string) ($validated['system_category'] ?? ''),
             customCategory: trim((string) ($validated['custom_category'] ?? '')),
             orderByTitle: true,
+            systemCategories: $validated['system_categories'] ?? [],
         );
 
         return MaterialV2ItemResource::collection($items);

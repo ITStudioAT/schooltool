@@ -96,13 +96,21 @@ class MaterialV2CategoryService
         return null;
     }
 
-    public function filterItems(Builder $query, string $legacyCategory, string $systemCategory, string $customCategory): void
-    {
+    /** @param list<string> $systemCategories */
+    public function filterItems(
+        Builder $query,
+        string $legacyCategory,
+        string $systemCategory,
+        string $customCategory,
+        array $systemCategories = [],
+    ): void {
         $legacySystemCategory = $this->legacySystemCategory($legacyCategory);
         $systemCategory = $systemCategory ?: ($legacySystemCategory ?? '');
         $customCategory = $customCategory ?: ($legacySystemCategory === null ? $legacyCategory : '');
 
-        if ($systemCategory !== '') {
+        if ($systemCategories !== []) {
+            $query->whereIn(DB::raw($this->systemCategoryExpression()), $systemCategories);
+        } elseif ($systemCategory !== '') {
             $query->whereRaw($this->systemCategoryExpression().' = ?', [$systemCategory]);
         }
 

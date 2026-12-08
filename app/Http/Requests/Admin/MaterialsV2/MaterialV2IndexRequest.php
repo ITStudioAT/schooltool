@@ -27,7 +27,9 @@ class MaterialV2IndexRequest extends FormRequest
         return [
             'search' => ['nullable', 'string', 'max:255'],
             'category' => ['nullable', 'string', 'max:255'],
-            'system_category' => ['nullable', 'string', Rule::in(MaterialV2CategoryService::DEFAULT_CATEGORIES)],
+            'system_category' => ['nullable', 'string', 'prohibits:system_categories', Rule::in(MaterialV2CategoryService::DEFAULT_CATEGORIES)],
+            'system_categories' => ['sometimes', 'array', 'list', 'min:1', 'max:'.count(MaterialV2CategoryService::DEFAULT_CATEGORIES)],
+            'system_categories.*' => ['required', 'string', 'distinct', Rule::in(MaterialV2CategoryService::DEFAULT_CATEGORIES)],
             'custom_category' => ['nullable', 'string', 'max:255'],
             'source_school_id' => ['nullable', 'integer', 'min:1'],
             'cluster_id' => [

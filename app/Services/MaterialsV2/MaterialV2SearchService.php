@@ -15,6 +15,7 @@ class MaterialV2SearchService
 
     private const MAX_FUZZY_CANDIDATES = 500;
 
+    /** @param list<string> $systemCategories */
     public function search(
         User $user,
         string $search,
@@ -29,14 +30,15 @@ class MaterialV2SearchService
         string $systemCategory = '',
         string $customCategory = '',
         bool $orderByTitle = false,
+        array $systemCategories = [],
     ): LengthAwarePaginator {
         $query = MaterialV2Item::query()->with(['attachments', 'automaticTagSuggestions', 'cluster']);
         ($readScope ?? MaterialV2ReadScope::forAccount($user))->constrain($query);
 
         $normalizedCategory = Str::squish($category);
-        $this->categories->filterItems($query, $normalizedCategory, $systemCategory, $customCategory);
-        $reminderCategory = ($systemCategory ?: $this->categories->systemCategoryFromName($normalizedCategory))
-            === MaterialV2CategoryService::REMINDER_CATEGORY;
+        $this->categories->filterItems($query, $normalizedCategory, $systemCategory, $customCategory, $systemCategories);
+        $reminderCategory = ($systemCategories ?: [$systemCategory ?: $this->categories->systemCategoryFromName($normalizedCategory)])
+            === [MaterialV2CategoryService::REMINDER_CATEGORY];
         $orderByTitle = $orderByTitle && ! $reminderCategory;
 
         if ($clusterId > 0) {

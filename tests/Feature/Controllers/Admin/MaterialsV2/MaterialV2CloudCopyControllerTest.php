@@ -86,6 +86,27 @@ it('creates an independent local copy with categories and verified attachment by
         ->and($file->disk)->toBe('local')->and(Storage::disk('local')->get($file->path))->toBe($fixture['contents']);
 });
 
+it('skips an identical local copy when the same material is selected in a fresh preview', function () {
+    $fixture = cloudCopyFixture();
+    $this->source->shouldReceive('read')->twice()->withArgs(fn (User $actor, ?array $ids = null): bool => $ids === null && $actor->is($this->actor))
+        ->andReturn($fixture['preview']);
+    $this->source->shouldReceive('read')->twice()->withArgs(fn (User $actor, array $ids): bool => $actor->is($this->actor) && $ids === [300])
+        ->andReturn($fixture['snapshot']);
+    $this->actingAs($this->actor);
+
+    $firstToken = $this->postJson('/api/admin/materials-v2/cloud-copy/preview')->assertOk()->json('data.token');
+    $this->postJson('/api/admin/materials-v2/cloud-copy/apply', ['token' => $firstToken, 'item_ids' => [300]])
+        ->assertOk()->assertJsonPath('data.materials', 1);
+    $firstCopy = MaterialV2Item::query()->sole();
+    $secondToken = $this->postJson('/api/admin/materials-v2/cloud-copy/preview')->assertOk()->json('data.token');
+
+    $this->postJson('/api/admin/materials-v2/cloud-copy/apply', ['token' => $secondToken, 'item_ids' => [300]])
+        ->assertOk()->assertJsonPath('data.materials', 0)->assertJsonPath('data.attachments', 0);
+
+    expect(MaterialV2Item::query()->sole()->id)->toBe($firstCopy->id)
+        ->and(Storage::disk('local')->allFiles())->toBe([$firstCopy->attachments()->sole()->path]);
+});
+
 it('leaves neither records nor files when source metadata changes or the attachment is incomplete', function (bool $changed) {
     $fixture = cloudCopyFixture();
     if ($changed) {
