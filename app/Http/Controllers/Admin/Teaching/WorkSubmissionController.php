@@ -13,7 +13,6 @@ use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WorkSubmissionController extends Controller
@@ -218,22 +217,7 @@ class WorkSubmissionController extends Controller
         $reference = TeachingWorkSubmissions::storageReference($course_work, $file ?? []);
         abort_unless($reference !== null && empty($file['withdrawn_at']), 404);
         ['stream' => $stream, 'size' => $size] = TeachingWorkSubmissions::verifiedContents($reference, $file);
-        $headers = ['Content-Type' => 'application/octet-stream', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff'];
-        $headers['Content-Length'] = (string) $size;
 
-        return response()->streamDownload(static function () use ($stream, $reference): void {
-            try {
-                while (! feof($stream)) {
-                    $chunk = fread($stream, 1024 * 1024);
-                    if ($chunk === false || ($chunk === '' && ! feof($stream))) {
-                        Log::warning('Portal submission streaming failed.', ['disk' => $reference['disk']]);
-                        break;
-                    }
-                    echo $chunk;
-                }
-            } finally {
-                fclose($stream);
-            }
-        }, $file['name'], $headers);
+        return TeachingWorkSubmissions::downloadResponse($stream, $size, $file['name']);
     }
 }

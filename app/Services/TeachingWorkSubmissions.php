@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
@@ -284,6 +285,30 @@ class TeachingWorkSubmissions
 
         return ($expectedSize === null || $expectedSize === $size)
             && ($expectedHash === null || (is_string($expectedHash) && hash_equals($expectedHash, $hash)));
+    }
+
+    /** @param resource $stream */
+    public static function downloadResponse($stream, int $size, string $name, string $mime = 'application/octet-stream'): StreamedResponse
+    {
+        return response()->streamDownload(static function () use ($stream): void {
+            try {
+                while (! feof($stream)) {
+                    $chunk = fread($stream, 1024 * 1024);
+                    if ($chunk === false || ($chunk === '' && ! feof($stream))) {
+                        Log::warning('Private teaching file streaming failed.');
+                        break;
+                    }
+                    echo $chunk;
+                }
+            } finally {
+                fclose($stream);
+            }
+        }, $name, [
+            'Content-Type' => $mime,
+            'Content-Length' => (string) $size,
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     /**

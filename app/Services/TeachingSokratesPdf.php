@@ -78,18 +78,7 @@ class TeachingSokratesPdf
         abort_unless($reference, 404);
         ['stream' => $stream, 'size' => $size] = TeachingWorkSubmissions::verifiedContents($reference, [], subject: 'Original-PDF');
 
-        return response()->streamDownload(static function () use ($stream): void {
-            try {
-                fpassthru($stream);
-            } finally {
-                fclose($stream);
-            }
-        }, 'Sokrates-Fruehwarnung.pdf', [
-            'Content-Type' => 'application/pdf',
-            'Content-Length' => (string) $size,
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
+        return TeachingWorkSubmissions::downloadResponse($stream, $size, 'Sokrates-Fruehwarnung.pdf', 'application/pdf');
     }
 
     public function remove(TeachingCourseStudentEntry $entry): void

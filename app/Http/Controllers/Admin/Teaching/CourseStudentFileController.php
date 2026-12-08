@@ -81,18 +81,7 @@ class CourseStudentFileController extends Controller
             subject: 'Datei',
         );
 
-        return response()->streamDownload(static function () use ($stream): void {
-            try {
-                fpassthru($stream);
-            } finally {
-                fclose($stream);
-            }
-        }, $document->name, [
-            'Content-Type' => 'application/octet-stream',
-            'Content-Length' => (string) $size,
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff',
-        ]);
+        return TeachingWorkSubmissions::downloadResponse($stream, $size, $document->name);
     }
 
     private function documentPayload(TeachingCourse $course, TeachingCourseStudent $courseStudent, object $document): array
