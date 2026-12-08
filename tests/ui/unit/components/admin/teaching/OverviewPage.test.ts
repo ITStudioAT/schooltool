@@ -234,15 +234,15 @@ describe('Teaching overview controls', () => {
 
     it('loads full course details when a summary is selected', async () => {
         const loadCourseDetails = vi.fn().mockResolvedValue({ id: 22, details_loaded: true })
+        const summary = { id: 22, title: 'Physik', details_loaded: false }
         const ctx = {
             courseStore: { loadCourseDetails },
+            selected_course: summary,
+            courseDetailsPending: true,
+            loadSelectedCourseDetails: (Overview as any).methods.loadSelectedCourseDetails,
         }
 
-        await (Overview as any).watch.selected_course.handler.call(ctx, {
-            id: 22,
-            title: 'Physik',
-            details_loaded: false,
-        })
+        await (Overview as any).watch.selected_course.handler.call(ctx, summary)
 
         expect(loadCourseDetails).toHaveBeenCalledOnce()
         expect(loadCourseDetails).toHaveBeenCalledWith(22)

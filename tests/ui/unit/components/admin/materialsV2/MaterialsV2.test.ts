@@ -1072,17 +1072,12 @@ describe('MaterialsV2', () => {
 
         expect(component.calendarFocusDate).toBe('2026-10-15')
 
-        const today = new Date()
-        const todayDate = [
-            today.getFullYear(),
-            String(today.getMonth() + 1).padStart(2, '0'),
-            String(today.getDate()).padStart(2, '0'),
-        ].join('-')
-
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-09-15T22:30:00Z'))
         component.showToday()
         await flushPromises()
 
-        expect(component.calendarFocusDate).toBe(todayDate)
+        expect(component.calendarFocusDate).toBe('2026-09-16')
 
         component.reminderViewSelection = 'standard'
         await flushPromises()

@@ -27,6 +27,9 @@ async function renderTable() {
     } as never
     const entryStore = useCourseStudentEntryStore(pinia)
     entryStore.courseEntries = [{ ...source }, { ...occupied }] as never
+    vi.mocked(entryStore.indexTableData).mockResolvedValue({
+        data: entryStore.courseEntries, behaviour_entries: [], course_works: [],
+    })
     wrapper = mount(CourseTable, {
         props: { view: 'entries' },
         global: {
