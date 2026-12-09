@@ -2,12 +2,14 @@
 
 use App\Models\School;
 use App\Models\User;
+use App\Services\OvhPersonalOperationJournal;
 use App\Services\OvhProductionStorage;
 use Aws\CommandInterface;
 use Aws\Exception\AwsException;
 use Aws\MockHandler;
 use Aws\Result;
 use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
@@ -15,6 +17,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Psr\Http\Message\RequestInterface;
 use Spatie\Permission\Models\Role;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 uses(RefreshDatabase::class);
 
@@ -22,6 +25,8 @@ class PersonalFolderBucketFake
 {
     /** @var array<string, array{body: string, metadata: array}> */
     public array $objects = [];
+
+    private array $journals = [];
 
     public array $writes = [];
 
@@ -42,6 +47,9 @@ class PersonalFolderBucketFake
     {
         expect($command['Bucket'])->toBe(OvhProductionStorage::BUCKET);
         $key = $command['Key'];
+        if (is_string($key) && str_starts_with($key, OvhPersonalOperationJournal::PREFIX)) {
+            return $this->journal($command, $request, $key);
+        }
         $object = $this->objects[$key] ?? null;
 
         return match ($command->getName()) {
@@ -57,13 +65,36 @@ class PersonalFolderBucketFake
     private function list(CommandInterface $command): Result
     {
         $contents = [];
-        foreach ($this->objects as $key => $object) {
-            if (str_starts_with($key, $command['Prefix'])) {
+        foreach ($this->objects + $this->journals as $key => $object) {
+            if (str_starts_with($key, $command['Prefix'] ?? '')) {
                 $contents[] = ['Key' => $key, 'ETag' => $this->etag($object), 'Size' => strlen($object['body'])];
             }
         }
 
         return new Result(['Contents' => array_slice($contents, 0, $command['MaxKeys'] ?? 1000)]);
+    }
+
+    private function journal(CommandInterface $command, RequestInterface $request, string $key): Result
+    {
+        $previous = $this->journals[$key] ?? null;
+        if ($command->getName() === 'GetObject') {
+            if ($previous === null) {
+                throw $this->failure($command, 404);
+            }
+
+            return new Result(['Body' => Utils::streamFor($previous['body']), 'ETag' => $this->etag($previous)]);
+        }
+
+        expect($command->getName())->toBe('PutObject')
+            ->and($request->getHeaderLine('x-amz-server-side-encryption'))->toBe('AES256')
+            ->and($request->getHeaderLine('Content-Type'))->toBe('application/json');
+        if ($previous === null ? $request->getHeaderLine('If-None-Match') !== '*'
+            : $request->getHeaderLine('If-Match') !== trim($this->etag($previous), '"')) {
+            throw $this->failure($command, 412);
+        }
+        $this->journals[$key] = ['body' => (string) $request->getBody(), 'metadata' => []];
+
+        return new Result(['ETag' => $this->etag($this->journals[$key])]);
     }
 
     private function head(CommandInterface $command, ?array $object): Result
@@ -176,7 +207,7 @@ function personalFolderFixture(): array
         'driver' => 's3', 'bucket' => OvhProductionStorage::BUCKET, 'region' => 'eu-west-par',
         'endpoint' => 'https://storage.example.test', 'key' => 'fixture', 'secret' => 'fixture',
         'retries' => 0,
-        'handler' => new MockHandler(array_fill(0, 100, $bucket)),
+        'handler' => new MockHandler(array_fill(0, 250, $bucket)),
     ]);
     test()->mock(OvhProductionStorage::class)->shouldReceive('disk')->andReturn($disk);
 
@@ -266,6 +297,7 @@ it('copies a populated tree before deleting originals and resumes safely after e
 
     $request = ['source' => 'Alt', 'name' => 'Neu'];
     $this->actingAs($owner)->patchJson($endpoint, $request)->assertServiceUnavailable();
+    Cache::purge('file');
     $this->patchJson($endpoint, ['source' => 'Anderer', 'name' => 'Anders'])->assertConflict();
 
     if ($step === 'copy') {
@@ -275,8 +307,11 @@ it('copies a populated tree before deleting originals and resumes safely after e
         expect($bucket->objects)->toHaveKeys([$root.'Alt/', $root.'Alt/Unterordner/b.txt', $root.'Neu/a.txt', $root.'Neu/Unterordner/b.txt']);
     }
 
-    $this->actingAs($linked)->patchJson($endpoint, $request)->assertOk()->assertJsonPath('path', 'Neu');
-    $this->patchJson($endpoint, $request)->assertOk()->assertJsonPath('path', 'Neu');
+    $completed = $this->actingAs($linked)->patchJson($endpoint, $request)
+        ->assertOk()->assertJsonPath('path', 'Neu')->assertJsonPath('operation_status.phase', 'done')
+        ->assertJsonPath('operation_status.verified_objects', 4);
+    $this->patchJson($endpoint, $request)->assertOk()->assertJsonPath('path', 'Neu')
+        ->assertJsonPath('operation_status.id', $completed->json('operation_status.id'));
     expect(array_keys($bucket->objects))->toEqualCanonicalizing([
         $root, $root.'Anderer/', $root.'Neu/', $root.'Neu/a.txt', $root.'Neu/Unterordner/b.txt', $root.'Neu/Leerer Ordner/',
     ])->and($bucket->objects[$root.'Neu/a.txt']['body'])->toBe('alpha')
@@ -523,7 +558,9 @@ it('moves Excel from Oberordner to the personal root, preserving its tree and ot
     $this->actingAs($foreign)->postJson($endpoint, $move)->assertNotFound();
     expect($bucket->writes)->toBe([]);
 
-    $this->actingAs($linked)->postJson($endpoint, $move)->assertOk()->assertJsonPath('path', 'Excel');
+    $this->actingAs($linked)->postJson($endpoint, $move)->assertOk()->assertJsonPath('path', 'Excel')
+        ->assertJsonPath('operation_status.action', 'move')->assertJsonPath('operation_status.phase', 'done')
+        ->assertJsonPath('operation_status.source', 'Oberordner/Excel')->assertJsonPath('operation_status.target', 'Excel');
     $this->postJson($endpoint, array_replace($move, ['source' => 'Anderer/Excel']))->assertConflict();
     expect(array_keys($bucket->objects))->toEqualCanonicalizing([
         $root, $root.'Oberordner/', $target, $target.'Eins.txt', $target.'Mappe/Zwei.txt', $outside, $root.'Anderer/Excel/Konflikt.txt',
@@ -531,4 +568,50 @@ it('moves Excel from Oberordner to the personal root, preserving its tree and ot
         ->and($bucket->objects[$target.'Mappe/Zwei.txt']['body'])->toBe('second')
         ->and($bucket->objects[$outside]['body'])->toBe('outside')
         ->and(array_column($bucket->writes, 0))->toBe(['put', 'put', 'put', 'delete', 'delete', 'delete']);
+});
+
+it('reconciles an obsolete shared transfer and allows the reverse move', function (): void {
+    [$owner, $linked, $root, $bucket] = personalFolderFixture();
+    $bucket->add($root.'Mappe/');
+    $bucket->add($root.'Mappe/Beispiel/');
+    $bucket->add($root.'Mappe/Beispiel/Inhalt.txt', 'verified content');
+    Cache::store('file')->forever(OvhPersonalOperationJournal::legacyKeyFor(rtrim($root, '/')), [
+        'source' => 'Beispiel', 'target' => 'Mappe/Beispiel', 'action' => 'move', 'phase' => 'copy', 'file' => false,
+        'token' => (string) Str::uuid(), 'copies' => [],
+        'objects' => [
+            $root.'Beispiel/' => ['etag' => '"'.md5('').'"', 'bytes' => 0],
+            $root.'Beispiel/Inhalt.txt' => ['etag' => '"'.md5('verified content').'"', 'bytes' => 16],
+        ],
+    ]);
+
+    $index = route('admin.ovh-storage-explorer.index');
+    $this->actingAs($owner)->getJson($index)->assertOk();
+    $this->actingAs($linked)->getJson($index)->assertOk()->assertJsonPath('pending_rename', null)
+        ->assertJsonPath('operation_status.phase', 'conflict')
+        ->assertJsonPath('personal.folders', ['Mappe', 'Mappe/Beispiel']);
+    expect($bucket->writes)->toBe([]);
+
+    $this->postJson(route('admin.ovh-storage-explorer.transfer-entry'), [
+        'source' => 'Mappe/Beispiel', 'parent' => '', 'file' => false, 'action' => 'move',
+    ])->assertOk()->assertJsonPath('operation_status.phase', 'done')->assertJsonPath('operation_status.target', 'Beispiel');
+    expect($bucket->objects[$root.'Beispiel/Inhalt.txt']['body'])->toBe('verified content')
+        ->and($bucket->objects)->not->toHaveKey($root.'Mappe/Beispiel/Inhalt.txt');
+});
+
+it('allows only one writer when two devices read the same storage status', function (): void {
+    [, , $root, $bucket] = personalFolderFixture();
+    $client = app(OvhProductionStorage::class)->disk(app('filesystem'), [])->getClient();
+    $personalRoot = rtrim($root, '/');
+    $first = new OvhPersonalOperationJournal($client, $personalRoot);
+    $second = new OvhPersonalOperationJournal($client, $personalRoot);
+
+    $first->locked(function () use ($client, $personalRoot, $second): void {
+        $live = new OvhPersonalOperationJournal($client, $personalRoot);
+        expect($live->view()['operation_status']['busy'])->toBeTrue();
+        expect(fn () => $second->locked(fn () => throw new LogicException('Both clients acquired the lock.')))
+            ->toThrow(HttpException::class, 'Der Speicherstatus wurde auf einem anderen Gerät aktualisiert.');
+    });
+
+    $current = new OvhPersonalOperationJournal($client, $personalRoot);
+    expect($current->view()['operation_status'])->toBeNull()->and($bucket->writes)->toBe([]);
 });

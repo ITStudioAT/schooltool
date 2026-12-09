@@ -42,7 +42,7 @@ class WindowsExplorerStorage
     {
         $prefix = $path === '' ? "{$root}/" : "{$root}/{$path}/";
 
-        return $this->request(function () use ($client, $prefix, $cursor): array {
+        return $this->request(function () use ($client, $root, $prefix, $cursor): array {
             $page = $client->listObjectsV2(array_filter([
                 'Bucket' => OvhProductionStorage::BUCKET,
                 'Prefix' => $prefix,
@@ -68,7 +68,9 @@ class WindowsExplorerStorage
                 }
             }
 
-            return ['entries' => $entries, 'next' => $page['NextContinuationToken'] ?? null];
+            $status = (new OvhPersonalOperationJournal($client, $root))->view();
+
+            return ['entries' => $entries, 'next' => $page['NextContinuationToken'] ?? null, 'operation_status' => $status['operation_status']];
         });
     }
 

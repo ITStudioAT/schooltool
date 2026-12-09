@@ -29,8 +29,8 @@
             </section>
 
             <p v-if="folderFeedback" role="status" class="mb-3 text-success">{{ folderFeedback }}</p>
-            <div v-if="operationStatus && !inventoryRefreshing" role="status" class="mb-4">
-                <p class="font-weight-medium mb-2">{{ operationStatus }}</p>
+            <div v-if="visibleOperationStatus && !inventoryRefreshing" role="status" class="mb-4">
+                <p class="font-weight-medium mb-2">{{ visibleOperationStatus }}</p>
                 <v-progress-linear indeterminate color="primary" aria-hidden="true" />
             </div>
             <div v-if="inventoryRefreshing" role="status" class="mb-4">
@@ -203,8 +203,17 @@ const savingTransfer = ref(false)
 const transferHint = ref('')
 const awaitingInventory = ref(null)
 const operationStatus = ref('')
+const sharedOperation = ref(null)
 const operationBusy = computed(() => savingFolder.value || savingTransfer.value || uploading.value || !!awaitingInventory.value)
-const mutationLocked = computed(() => operationBusy.value || inventoryRefreshing.value)
+const mutationLocked = computed(() => operationBusy.value || inventoryRefreshing.value || sharedOperation.value?.busy === true)
+const visibleOperationStatus = computed(() => {
+    if (operationStatus.value) return operationStatus.value
+    if (sharedOperation.value?.busy) return 'Eine Speicheraktion läuft auf einem anderen Gerät …'
+    if (sharedOperation.value?.phase === 'unavailable') return 'Der gemeinsame Speicherstatus ist gerade nicht verfügbar.'
+    if (sharedOperation.value?.phase === 'conflict') return 'Die ältere Übertragung ist überholt. Du kannst im Ordner weiterarbeiten.'
+    if (sharedOperation.value?.phase === 'interrupted') return 'Eine Speicheraktion wurde unterbrochen.'
+    return ''
+})
 let timer
 let inventoryRequest
 let statisticsRequest
@@ -616,13 +625,17 @@ async function loadInventory(force = false) {
         const url = force ? index.url({ query: { refresh: 1 } }) : index.url()
         const { data } = await axios.get(url, { signal: request.signal, timeout: 15000, headers: { Accept: 'application/json' } })
         if (request.signal.aborted) return
-        if (data.refreshing) delay = 1800
+        const previousRevision = sharedOperation.value?.revision
+        sharedOperation.value = props.personal ? data.operation_status ?? null : null
+        const completedOnAnotherDevice = !force && !data.refreshing && sharedOperation.value?.phase === 'done'
+            && sharedOperation.value.revision && sharedOperation.value.revision !== previousRevision
+        if (data.refreshing || sharedOperation.value?.busy) delay = 1800
         else manualRefresh.value = false
         unavailable.value = data.failed_at != null
         errorMessage.value = readErrorMessage
         if (unavailable.value && !data.refreshing) failInventoryConfirmation()
         else checkInventoryConfirmation(data.personal)
-        if (awaitingInventory.value && !data.refreshing) {
+        if ((awaitingInventory.value || completedOnAnotherDevice) && !data.refreshing) {
             forceNext = true
             delay = 1200
         }
@@ -651,6 +664,7 @@ async function loadInventory(force = false) {
         retry = ![401, 403, 419].includes(error.response?.status)
         errorMessage.value = retry ? readErrorMessage : 'Die Superadmin-Sitzung ist abgelaufen oder der Zugriff fehlt.'
         if (!retry) {
+            sharedOperation.value = null
             capturedAt.value = null
             pendingRename.value = null
             folderToOpen = undefined

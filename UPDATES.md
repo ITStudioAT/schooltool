@@ -1,5 +1,15 @@
 # UPDATES
 
+## 3.55.8
+
+### Speicher
+
+- „Meine Daten“ führt den Status von Speicheraktionen zentral. Geräte sehen laufende Übertragungen und greifen nach ihrem Abschluss auf die aktualisierte Ordneransicht zu. Ein veralteter Auftrag wird anhand der vorhandenen Ordner geprüft.
+
+### Benutzer und Anmeldung
+
+- „Account öffnen“ erklärt bei fehlender Authenticator-Einrichtung, wo sie im Profil eingerichtet werden kann. Bei einer abgelaufenen Bestätigung bittet Schooltool um eine erneute Anmeldung.
+
 ## 3.55.7
 
 ### Speicher

@@ -3,6 +3,7 @@
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\OvhPersonalOperationJournal;
 use App\Services\OvhProductionStorage;
 use Aws\CommandInterface;
 use Aws\Exception\AwsException;
@@ -43,6 +44,13 @@ function windowsExplorerOvh(User $owner, ?Closure $isOffline = null): void
             throw new AwsException('private upstream details', $command);
         }
         if ($command->getName() === 'GetObject') {
+            if (str_starts_with($command['Key'], OvhPersonalOperationJournal::PREFIX)) {
+                expect($command['Key'])->toBe(OvhPersonalOperationJournal::PREFIX.hash('sha256', OvhProductionStorage::BUCKET.'/'.rtrim($root, '/')).'/status.json');
+                $status = ['schema' => 1, 'lease_until' => 0, 'transfer' => null, 'operation' => ['id' => 'example', 'action' => 'move', 'phase' => 'done']];
+
+                return new Result(['ETag' => '"status-etag"', 'Body' => Utils::streamFor(json_encode($status, JSON_THROW_ON_ERROR))]);
+            }
+
             expect($command['Key'])->toBe($root.'Testordner/Datei.txt');
             expect($command['Range'])->toBe('bytes=0-4');
             expect($command['IfMatch'])->toBe('"f11e"');
@@ -118,7 +126,8 @@ it('uses the same personal root from a directly signed-in linked account and ret
     $token = windowsExplorerPair($linked);
     $headers = ['Authorization' => 'Bearer '.$token];
     $this->postJson(route('windows-explorer.folders'), ['path' => ''], $headers)
-        ->assertOk()->assertJsonPath('entries.0.name', 'Testordner');
+        ->assertOk()->assertJsonPath('entries.0.name', 'Testordner')
+        ->assertJsonPath('operation_status.id', 'example')->assertJsonPath('operation_status.phase', 'done');
     $this->postJson(route('windows-explorer.folders'), ['path' => 'Testordner'], $headers)
         ->assertOk()->assertJsonPath('entries.0.name', 'Datei.txt');
     $this->postJson(route('windows-explorer.file'), [

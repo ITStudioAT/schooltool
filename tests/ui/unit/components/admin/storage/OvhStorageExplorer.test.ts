@@ -141,6 +141,35 @@ it('browses only personal files and folders from Hauptordner in Meine Daten', as
     }
 })
 
+it('blocks edits during another device’s operation and refreshes the folder after it completes', async () => {
+    vi.useFakeTimers()
+    const snapshot = { captured_at: capturedAt, folders: [], files: [] }
+    const personal = { folders: [], files: [] }
+    const complete = { busy: false, phase: 'done', revision: 'after' }
+    vi.mocked(axios.get)
+        .mockResolvedValueOnce({ data: {
+            snapshot, personal, operation_status: { busy: true, phase: 'working', revision: 'before' },
+        } })
+        .mockResolvedValueOnce({ data: { snapshot, personal, operation_status: complete } })
+        .mockResolvedValueOnce({ data: {
+            snapshot, personal: { folders: ['Neuer Ordner'], files: [] }, operation_status: complete,
+        } })
+
+    const wrapper = mount(OvhStorageExplorer, { props: { personal: true } })
+    try {
+        await flushPromises()
+        expect(wrapper.text()).toContain('Eine Speicheraktion läuft auf einem anderen Gerät')
+        expect(wrapper.get('[aria-label="Ordner anlegen"]').attributes('disabled')).toBe('true')
+
+        await vi.advanceTimersByTimeAsync(1800)
+        await vi.advanceTimersByTimeAsync(1200)
+        expect(wrapper.get('nav[aria-label="Ordner"]').text()).toContain('Neuer Ordner')
+        expect(wrapper.get('[aria-label="Ordner anlegen"]').attributes('disabled')).toBe('false')
+    } finally {
+        wrapper.unmount()
+    }
+})
+
 it('keeps an empty personal root usable and clears it when access is denied', async () => {
     vi.useFakeTimers()
     vi.mocked(axios.get)

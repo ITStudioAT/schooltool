@@ -27,21 +27,17 @@ class OvhPersonalFolders
 
     private const DELETE_PREVIEW_MINUTES = 15;
 
+    private ?array $lastOperationStatus = null;
+
     public function __construct(
         private OvhProductionStorage $storage,
         private FilesystemManager $filesystems,
         private OvhStorageExplorer $explorer,
     ) {}
 
-    /** @return array{source: string, target: string, file: bool, action: string}|null */
-    public static function pendingRename(string $root): ?array
+    public function operationStatus(): ?array
     {
-        $receipt = OvhStorageCache::repository()->get(self::receiptKey($root));
-
-        return self::isActive($receipt) ? [
-            'source' => $receipt['source'], 'target' => $receipt['target'],
-            'file' => $receipt['file'] ?? false, 'action' => $receipt['action'] ?? 'rename',
-        ] : null;
+        return $this->lastOperationStatus;
     }
 
     public function create(User $user, string $parent, string $name): string
@@ -50,14 +46,14 @@ class OvhPersonalFolders
         $name = $this->validateName($name);
         $path = $parent === '' ? $name : "$parent/$name";
 
-        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, string $receiptKey) use ($parent, $path): string {
-            abort_if(self::isActive($cache->get($receiptKey)), 409, 'Setze zuerst die begonnene Umbenennung fort.');
+        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, OvhPersonalOperationJournal $journal) use ($parent, $path): string {
+            $this->ensureNoTransfer($client, $root, $journal);
             $target = "$root/$path";
             $this->validateKeyLength($target.'/');
             abort_unless($parent === '' || $this->directoryExists($client, "$root/$parent"), 404, 'Der ausgewählte Ordner ist nicht mehr vorhanden.');
             $this->assertUnused($client, $target);
 
-            $this->putNewObject($client, ['Key' => $target.'/', 'Body' => '', 'ContentLength' => 0]);
+            $journal->track('create', $path, fn () => $this->putNewObject($client, ['Key' => $target.'/', 'Body' => '', 'ContentLength' => 0]));
 
             return $path;
         });
@@ -69,8 +65,8 @@ class OvhPersonalFolders
         $name = $this->validateName($file->getClientOriginalName());
         $path = $parent === '' ? $name : "$parent/$name";
 
-        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, string $receiptKey) use ($file, $parent, $path): string {
-            abort_if(self::isActive($cache->get($receiptKey)), 409, 'Setze zuerst die begonnene Umbenennung fort.');
+        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, OvhPersonalOperationJournal $journal) use ($file, $parent, $path): string {
+            $this->ensureNoTransfer($client, $root, $journal);
             $target = "$root/$path";
             $this->validateKeyLength($target);
             abort_unless($parent === '' || $this->directoryExists($client, "$root/$parent"), 404, 'Der ausgewählte Ordner ist nicht mehr vorhanden.');
@@ -81,13 +77,13 @@ class OvhPersonalFolders
                 throw new RuntimeException;
             }
             try {
-                $this->putNewObject($client, [
+                $journal->track('upload', $path, fn () => $this->putNewObject($client, [
                     'Key' => $target,
                     'Body' => $body,
                     'ContentLength' => $file->getSize(),
                     'ContentType' => $file->getMimeType() ?: 'application/octet-stream',
                     'ContentDisposition' => 'attachment',
-                ]);
+                ]));
             } finally {
                 fclose($body);
             }
@@ -129,18 +125,20 @@ class OvhPersonalFolders
 
     private function transferTo(User $user, string $source, string $path, bool $file, string $action, ?string $parent = null): string
     {
-        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, string $receiptKey) use ($source, $path, $file, $action, $parent): string {
+        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, OvhPersonalOperationJournal $journal) use ($source, $path, $file, $action, $parent): string {
             $deadline = microtime(true) + 22;
             $sourceKey = "$root/$source";
             $targetKey = "$root/$path";
             $this->validateKeyLength($file ? $sourceKey : $sourceKey.'/', 'source');
             $this->validateKeyLength($file ? $targetKey : $targetKey.'/');
 
-            $receipt = $cache->get($receiptKey);
+            $receipt = $journal->transfer();
             $sameMove = ($receipt['source'] ?? null) === $source && ($receipt['target'] ?? null) === $path
                 && ($receipt['file'] ?? false) === $file && ($receipt['action'] ?? 'rename') === $action;
-            $active = self::isActive($receipt);
-            abort_if($active && ! $sameMove, 409, 'Setze zuerst die begonnene Datei- oder Ordneraktion fort.');
+            if (! $sameMove) {
+                $this->ensureNoTransfer($client, $root, $journal);
+            }
+            $active = OvhPersonalOperationJournal::active($journal->transfer());
             abort_unless($parent === null || $parent === '' || $this->directoryExists($client, "$root/$parent"), 404, 'Der ausgewählte Zielordner ist nicht mehr vorhanden.');
 
             if (! $active) {
@@ -175,15 +173,15 @@ class OvhPersonalFolders
                     'objects' => $objects,
                     'copies' => [],
                 ];
-                $this->saveReceipt($cache, $receiptKey, $receipt);
+                $journal->saveTransfer($receipt);
             }
 
             try {
-                $this->moveObjects($client, $cache, $receiptKey, $receipt, $sourceKey, $targetKey, $deadline);
+                $this->moveObjects($client, $journal, $receipt, $sourceKey, $targetKey, $deadline);
             } catch (HttpExceptionInterface $exception) {
-                if ($exception->getStatusCode() === 409 && ($cache->get($receiptKey)['phase'] ?? null) === 'copy') {
+                if ($exception->getStatusCode() === 409 && ($journal->transfer()['phase'] ?? null) === 'copy') {
                     // This phase has never deleted a source object. Leave all objects intact and allow a new target.
-                    $cache->forget($receiptKey);
+                    $journal->closeObsoleteTransfer();
                 }
                 throw $exception;
             }
@@ -196,8 +194,8 @@ class OvhPersonalFolders
     {
         $this->validatePath($source, 'source');
 
-        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, string $receiptKey) use ($user, $source, $file): array {
-            abort_if(self::isActive($cache->get($receiptKey)), 409, 'Setze zuerst die begonnene Umbenennung fort.');
+        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, OvhPersonalOperationJournal $journal) use ($user, $source, $file): array {
+            $this->ensureNoTransfer($client, $root, $journal);
             $key = "$root/$source";
             $this->validateKeyLength($file ? $key : $key.'/', 'source');
             $objects = $this->objectsAt($client, $key, $file, microtime(true) + 22);
@@ -219,7 +217,7 @@ class OvhPersonalFolders
             }
 
             $token = (string) Str::uuid();
-            $proofKey = self::deletionReceiptKey($receiptKey, $user, $token);
+            $proofKey = self::deletionReceiptKey($journal->legacyKey(), $user, $token);
             $this->saveDeletionReceipt($cache, $proofKey, ['source' => $source, 'file' => $file, 'objects' => $objects, 'phase' => 'preview']);
 
             return ['token' => $token, 'source' => $source, 'files' => $files, 'folders' => count($directories)];
@@ -230,9 +228,9 @@ class OvhPersonalFolders
     {
         $this->validatePath($source, 'source');
 
-        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, string $receiptKey) use ($user, $source, $token, $file): string {
-            abort_if(self::isActive($cache->get($receiptKey)), 409, 'Setze zuerst die begonnene Umbenennung fort.');
-            $proofKey = self::deletionReceiptKey($receiptKey, $user, $token);
+        return $this->withRoot($user, function (S3ClientInterface $client, string $root, Repository $cache, OvhPersonalOperationJournal $journal) use ($user, $source, $token, $file): string {
+            $this->ensureNoTransfer($client, $root, $journal);
+            $proofKey = self::deletionReceiptKey($journal->legacyKey(), $user, $token);
             $confirmed = $cache->get($proofKey);
             abort_unless(($confirmed['source'] ?? null) === $source && ($confirmed['file'] ?? false) === $file,
                 409, 'Die Löschvorschau fehlt oder passt nicht zur Auswahl. Prüfe den Inhalt erneut.');
@@ -250,14 +248,17 @@ class OvhPersonalFolders
             }
 
             $confirmed['phase'] = 'delete';
+            $confirmed['operation_id'] ??= (string) Str::uuid();
             $this->saveDeletionReceipt($cache, $proofKey, $confirmed);
-            krsort($remaining);
-            foreach ($remaining as $objectKey => $object) {
-                $this->checkDeadline($deadline, 'Die Löschung wurde unterbrochen. Bestätige erneut, um mit den verbleibenden Objekten fortzufahren.');
-                $this->deleteUnchangedObject($client, $objectKey, $object['etag']);
-            }
-            abort_if($this->objectsAt($client, $key, $file, $deadline) !== [], 409, $changed);
-            $this->saveDeletionReceipt($cache, $proofKey, ['source' => $source, 'file' => $file, 'phase' => 'done']);
+            $journal->track('delete', $source, function () use ($client, $cache, $proofKey, $source, $file, $key, $remaining, $deadline, $changed): void {
+                krsort($remaining);
+                foreach ($remaining as $objectKey => $object) {
+                    $this->checkDeadline($deadline, 'Die Löschung wurde unterbrochen. Bestätige erneut, um mit den verbleibenden Objekten fortzufahren.');
+                    $this->deleteUnchangedObject($client, $objectKey, $object['etag']);
+                }
+                abort_if($this->objectsAt($client, $key, $file, $deadline) !== [], 409, $changed);
+                $this->saveDeletionReceipt($cache, $proofKey, ['source' => $source, 'file' => $file, 'phase' => 'done']);
+            }, $confirmed['operation_id']);
 
             return $source;
         });
@@ -279,9 +280,15 @@ class OvhPersonalFolders
             abort_if($root === null, 404, 'Für dieses Konto ist kein persönlicher Ordner verfügbar.');
 
             $cache = OvhStorageCache::repository();
-            $key = self::receiptKey($root);
+            $key = OvhPersonalOperationJournal::legacyKeyFor($root);
             $lock = OvhStorageCache::locks($cache)->lock($key.':lock', 120);
-            $result = $lock->get(fn (): array|string => $operation($client, $root, $cache, $key));
+            $result = $lock->get(function () use ($client, $root, $cache, $operation): array|string {
+                $journal = new OvhPersonalOperationJournal($client, $root);
+                $response = $journal->locked(fn (): array|string => $operation($client, $root, $cache, $journal));
+                $this->lastOperationStatus = $journal->view()['operation_status'];
+
+                return $response;
+            });
             abort_if($result === false, 409, 'In diesem Explorer läuft bereits eine Ordneraktion. Versuche es gleich erneut.');
 
             return $result;
@@ -304,11 +311,6 @@ class OvhPersonalFolders
         }
     }
 
-    private static function receiptKey(string $root): string
-    {
-        return 'ovh-personal-folder:'.hash('sha256', OvhProductionStorage::BUCKET.'/'.$root);
-    }
-
     private static function deletionReceiptKey(string $receiptKey, User $user, string $token): string
     {
         return $receiptKey.':delete:'.hash('sha256', $user->getKey().'/'.$token);
@@ -321,15 +323,42 @@ class OvhPersonalFolders
         }
     }
 
-    private static function isActive(?array $receipt): bool
+    private function ensureNoTransfer(S3ClientInterface $client, string $root, OvhPersonalOperationJournal $journal): void
     {
-        return in_array($receipt['phase'] ?? null, ['copy', 'delete'], true);
+        $this->reconcile($client, $root, $journal);
+        abort_if(OvhPersonalOperationJournal::active($journal->transfer()), 409, 'Setze zuerst die begonnene Datei- oder Ordneraktion fort.');
+    }
+
+    public function reconcile(S3ClientInterface $client, string $root, OvhPersonalOperationJournal $journal): void
+    {
+        $receipt = $journal->transfer();
+        if (($receipt['phase'] ?? null) !== 'copy' || empty($receipt['objects'])) {
+            return;
+        }
+
+        $file = $receipt['file'] ?? false;
+        $source = $root.'/'.$receipt['source'];
+        $target = $root.'/'.$receipt['target'];
+        $deadline = microtime(true) + 22;
+        if ($this->objectsAt($client, $source, $file, $deadline) !== []) {
+            return;
+        }
+
+        // A copy-phase receipt never deleted anything. Close it only when the entire
+        // expected target tree is already present and leave both paths untouched.
+        $expected = [];
+        foreach ($receipt['objects'] as $path => $object) {
+            $expected[$target.substr($path, strlen($source))] = $object['bytes'];
+        }
+        $actual = array_map(fn (array $object): int => $object['bytes'], $this->objectsAt($client, $target, $file, $deadline));
+        if ($this->sameObjects($actual, $expected)) {
+            $journal->closeObsoleteTransfer();
+        }
     }
 
     private function moveObjects(
         S3ClientInterface $client,
-        Repository $cache,
-        string $receiptKey,
+        OvhPersonalOperationJournal $journal,
         array $receipt,
         string $source,
         string $target,
@@ -381,21 +410,21 @@ class OvhPersonalFolders
                 'Das Ziel wurde verändert oder ist belegt. Es wurde nichts überschrieben.',
             );
             $receipt['copies'][$destination] = ['etag' => $head['ETag'], 'bytes' => $object['bytes']];
-            $this->saveReceipt($cache, $receiptKey, $receipt);
+            $journal->saveTransfer($receipt);
         }
 
         if (($receipt['action'] ?? 'rename') === 'copy') {
             abort_unless($this->sameObjects($this->objectsAt($client, $target, $file, $deadline), $receipt['copies']),
                 409, 'Der Zielinhalt wurde verändert. Die Quelle bleibt erhalten.');
             $receipt['phase'] = 'done';
-            $this->saveReceipt($cache, $receiptKey, $receipt);
+            $journal->saveTransfer($receipt);
 
             return;
         }
 
         // Persist the complete, verified set before the first source deletion.
         $receipt['phase'] = 'delete';
-        $this->saveReceipt($cache, $receiptKey, $receipt);
+        $journal->saveTransfer($receipt);
 
         // Delete the folder marker last so an interrupted move can be retried from the tree.
         krsort($sourceObjects);
@@ -413,9 +442,9 @@ class OvhPersonalFolders
         }
 
         abort_if($this->objectsAt($client, $source, $file, $deadline) !== [], 409, $changed);
-        $this->saveReceipt($cache, $receiptKey, [
+        $journal->saveTransfer([
             'source' => $receipt['source'], 'target' => $receipt['target'], 'file' => $file,
-            'action' => $receipt['action'] ?? 'rename', 'phase' => 'done',
+            'action' => $receipt['action'] ?? 'rename', 'token' => $receipt['token'], 'phase' => 'done',
         ]);
     }
 
@@ -573,13 +602,6 @@ class OvhPersonalFolders
                 return null;
             }
             throw $exception;
-        }
-    }
-
-    private function saveReceipt(Repository $cache, string $key, array $receipt): void
-    {
-        if (! $cache->forever($key, $receipt)) {
-            throw new RuntimeException;
         }
     }
 

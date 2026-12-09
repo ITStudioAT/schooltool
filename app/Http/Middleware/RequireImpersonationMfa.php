@@ -24,6 +24,8 @@ class RequireImpersonationMfa
         abort_unless($actor instanceof User && $this->security->authorizedActor($actor)
             && $request->user()?->getAuthIdentifier() === $actor->getAuthIdentifier(), 403, 'Sie haben keine Berechtigung.');
         abort_if($this->manager->isImpersonating(), 409, 'Es läuft bereits eine Benutzer-Übernahme.');
+        abort_unless($actor->hasEnabledTwoFactorAuthentication(), 428,
+            'Richten Sie zuerst unter Profil → 2-Faktor-Auth eine Authenticator-App ein. Melden Sie sich danach mit dem Code aus dieser App an.');
         abort_unless($request->hasSession() && ! $guard->viaRemember()
             && $this->security->hasRecentMfa($request->session(), $actor), 428,
             'Bitte melden Sie sich für die Benutzer-Übernahme erneut mit Ihrer Zwei-Faktor-App an.');

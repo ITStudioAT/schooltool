@@ -62,7 +62,7 @@ class OvhStorageExplorer
     private function visibleSnapshots(?array $snapshot, User $user): array
     {
         if ($snapshot === null) {
-            return ['snapshot' => null, 'personal' => null, 'pending_rename' => null];
+            return ['snapshot' => null, 'personal' => null, 'pending_rename' => null, 'operation_status' => null];
         }
 
         $personalRoot = $this->personalRoot($user, fn (string $root): bool => in_array($root, $snapshot['folders'], true));
@@ -89,8 +89,38 @@ class OvhStorageExplorer
         return [
             'snapshot' => $general,
             'personal' => $personalRoot === null ? null : $personal,
-            'pending_rename' => $personalRoot === null ? null : OvhPersonalFolders::pendingRename($personalRoot),
-        ];
+        ] + $this->operationView($personalRoot, $personal);
+    }
+
+    private function operationView(?string $root, array $personal): array
+    {
+        if ($root === null) {
+            return ['pending_rename' => null, 'operation_status' => null];
+        }
+
+        try {
+            $disk = $this->storage->disk($this->filesystems, [
+                'throw' => true,
+                'http' => ['connect_timeout' => 3, 'timeout' => 8],
+                'retries' => 0,
+            ]);
+            if (! $disk instanceof AwsS3V3Adapter) {
+                throw new RuntimeException;
+            }
+            $client = $disk->getClient();
+            $journal = new OvhPersonalOperationJournal($client, $root);
+            $receipt = $journal->transfer();
+            if (($receipt['phase'] ?? null) === 'copy' && ! $journal->busy()) {
+                $paths = ($receipt['file'] ?? false) ? array_column($personal['files'], 'path') : $personal['folders'];
+                if (! in_array($receipt['source'], $paths, true)) {
+                    $journal->locked(fn () => app(OvhPersonalFolders::class)->reconcile($client, $root, $journal));
+                }
+            }
+
+            return $journal->view();
+        } catch (Throwable) {
+            return ['pending_rename' => null, 'operation_status' => ['busy' => false, 'phase' => 'unavailable']];
+        }
     }
 
     /** @param Closure(string): bool $exists */
@@ -163,6 +193,9 @@ class OvhStorageExplorer
                 $bytes = filter_var($object['Size'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
                 if (! is_string($path) || $path === '' || $bytes === false) {
                     throw new RuntimeException;
+                }
+                if (str_starts_with($path, OvhPersonalOperationJournal::PREFIX)) {
+                    continue;
                 }
                 for ($slash = strpos($path, '/'); $slash !== false; $slash = strpos($path, '/', $slash + 1)) {
                     if ($slash > 0) {

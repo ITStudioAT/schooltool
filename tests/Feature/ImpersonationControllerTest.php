@@ -185,6 +185,21 @@ beforeEach(function () {
     $this->targetUser->assignRole('teacher');
 });
 
+test('distinguishes a missing authenticator setup from an expired confirmation before opening another account', function (bool $configured) {
+    if (! $configured) {
+        $this->superAdmin->forceFill(['two_factor_secret' => null, 'two_factor_confirmed_at' => null])->save();
+    }
+
+    $this->actingAs($this->superAdmin)->withSession(['impersonation.verified_mfa' => []])
+        ->postJson('/api/admin/impersonation/start', ['user_id' => $this->targetUser->id])
+        ->assertStatus(428)
+        ->assertJsonPath('message', $configured
+            ? 'Bitte melden Sie sich für die Benutzer-Übernahme erneut mit Ihrer Zwei-Faktor-App an.'
+            : 'Richten Sie zuerst unter Profil → 2-Faktor-Auth eine Authenticator-App ein. Melden Sie sich danach mit dem Code aus dieser App an.')
+        ->assertSessionMissing('impersonation.authorization');
+    $this->assertAuthenticatedAs($this->superAdmin, 'web');
+})->with([true, false]);
+
 test('super admin can impersonate and leave impersonation', function () {
     $this->actingAs($this->superAdmin);
 

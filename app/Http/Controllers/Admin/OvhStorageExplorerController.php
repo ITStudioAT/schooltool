@@ -21,16 +21,14 @@ class OvhStorageExplorerController extends Controller
     {
         $input = $this->folderInput($request, ['parent' => ['nullable', 'string', 'max:1024'], 'name' => ['required', 'string', 'max:255']]);
 
-        return response()->json(['path' => $folders->create($request->user(), $input['parent'] ?? '', $input['name'])], 201)
-            ->header('Cache-Control', 'private, no-store');
+        return $this->operationResponse($folders->create($request->user(), $input['parent'] ?? '', $input['name']), $folders, 201);
     }
 
     public function renameFolder(Request $request, OvhPersonalFolders $folders): JsonResponse
     {
         $input = $this->folderInput($request, ['source' => ['required', 'string', 'max:1024'], 'name' => ['required', 'string', 'max:255']]);
 
-        return response()->json(['path' => $folders->rename($request->user(), $input['source'], $input['name'])])
-            ->header('Cache-Control', 'private, no-store');
+        return $this->operationResponse($folders->rename($request->user(), $input['source'], $input['name']), $folders);
     }
 
     public function previewFolderDeletion(Request $request, OvhPersonalFolders $folders): JsonResponse
@@ -45,8 +43,7 @@ class OvhStorageExplorerController extends Controller
     {
         $input = $this->folderInput($request, ['source' => ['required', 'string', 'max:1024'], 'token' => ['required', 'uuid']]);
 
-        return response()->json(['path' => $folders->delete($request->user(), $input['source'], $input['token'])])
-            ->header('Cache-Control', 'private, no-store');
+        return $this->operationResponse($folders->delete($request->user(), $input['source'], $input['token']), $folders);
     }
 
     public function uploadFile(Request $request, OvhPersonalFolders $folders): JsonResponse
@@ -56,8 +53,7 @@ class OvhStorageExplorerController extends Controller
         $target = json_decode($input['target'], true);
         $path = Validator::make(is_array($target) ? $target : [], ['parent' => ['present', 'string', 'max:1024']])->validate();
 
-        return response()->json(['path' => $folders->upload($request->user(), $path['parent'], $input['file'])], 201)
-            ->header('Cache-Control', 'private, no-store');
+        return $this->operationResponse($folders->upload($request->user(), $path['parent'], $input['file']), $folders, 201);
     }
 
     public function renameFile(Request $request, OvhPersonalFolders $folders): JsonResponse
@@ -68,9 +64,9 @@ class OvhStorageExplorerController extends Controller
             'change_extension' => ['sometimes', 'boolean'],
         ]);
 
-        return response()->json(['path' => $folders->rename(
+        return $this->operationResponse($folders->rename(
             $request->user(), $input['source'], $input['name'], file: true, changeExtension: ($input['change_extension'] ?? false) === true,
-        )])->header('Cache-Control', 'private, no-store');
+        ), $folders);
     }
 
     public function previewFileDeletion(Request $request, OvhPersonalFolders $folders): JsonResponse
@@ -85,8 +81,7 @@ class OvhStorageExplorerController extends Controller
     {
         $input = $this->folderInput($request, ['source' => ['required', 'string', 'max:1024'], 'token' => ['required', 'uuid']]);
 
-        return response()->json(['path' => $folders->delete($request->user(), $input['source'], $input['token'], file: true)])
-            ->header('Cache-Control', 'private, no-store');
+        return $this->operationResponse($folders->delete($request->user(), $input['source'], $input['token'], file: true), $folders);
     }
 
     public function transferEntry(Request $request, OvhPersonalFolders $folders): JsonResponse
@@ -98,9 +93,15 @@ class OvhStorageExplorerController extends Controller
             'action' => ['required', 'in:copy,move'],
         ]);
 
-        return response()->json(['path' => $folders->transfer(
+        return $this->operationResponse($folders->transfer(
             $request->user(), $input['source'], $input['parent'], (bool) $input['file'], $input['action'],
-        )])->header('Cache-Control', 'private, no-store');
+        ), $folders);
+    }
+
+    private function operationResponse(string $path, OvhPersonalFolders $folders, int $status = 200): JsonResponse
+    {
+        return response()->json(['path' => $path, 'operation_status' => $folders->operationStatus()], $status)
+            ->header('Cache-Control', 'private, no-store');
     }
 
     private function folderInput(Request $request, array $rules): array

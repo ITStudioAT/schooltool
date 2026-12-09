@@ -6,10 +6,12 @@ use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\OvhAutomaticStorageTest;
 use App\Services\OvhBucketInventory;
+use App\Services\OvhPersonalOperationJournal;
 use App\Services\OvhProductionStorage;
 use App\Services\OvhStorageExplorer;
 use App\Services\OvhStorageTest;
 use App\Services\TeachingWorkSubmissions;
+use Aws\CommandInterface;
 use Aws\Exception\AwsException;
 use Aws\MockHandler;
 use Aws\Result;
@@ -46,6 +48,14 @@ function configureOvhStorageTest(): void
         'filesystems.disks.ovh_test.endpoint' => 'https://storage.example.test',
         'filesystems.disks.ovh_test.region' => 'eu-west-par',
     ]);
+}
+
+function missingOvhOperationJournal(CommandInterface $command): never
+{
+    expect($command->getName())->toBe('GetObject')
+        ->and($command['Key'])->toStartWith(OvhPersonalOperationJournal::PREFIX);
+
+    throw new AwsException('Synthetic missing status', $command, ['response' => new Response(404)]);
 }
 
 function ovhInventoryFixture(array $responses): MockHandler
@@ -175,9 +185,10 @@ test('the production explorer only returns the signed-in superadmin’s personal
             ['Key' => "Users/{$owner->id}/Explorer-Archiv/Alt.txt", 'Size' => 6],
             ['Key' => "Users/{$owner->id}0/Explorer/Fremd.txt", 'Size' => 5],
             ['Key' => 'Users-Archiv/Allgemein.txt', 'Size' => 7],
-        ]])]),
+            ['Key' => OvhPersonalOperationJournal::PREFIX.'test/status.json', 'Size' => 2],
+        ]]), missingOvhOperationJournal(...), missingOvhOperationJournal(...)]),
     ]);
-    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->once()->andReturn($disk);
+    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->times(3)->andReturn($disk);
     $endpoint = route('admin.ovh-storage-explorer.index');
     $this->actingAs($owner)->getJson($endpoint)->assertOk()->assertJsonPath('personal', null);
 
@@ -212,9 +223,12 @@ test('direct logins and Hopp use the same Explorer when the school accounts are 
     $disk = Storage::build([
         'driver' => 's3', 'bucket' => $bucket, 'region' => 'eu-west-par',
         'endpoint' => 'https://storage.example.test', 'key' => 'fixture', 'secret' => 'fixture',
-        'handler' => new MockHandler([new Result(['Contents' => [['Key' => $ownerRoot.'Mein Entwurf.txt', 'Size' => 12]]])]),
+        'handler' => new MockHandler([
+            new Result(['Contents' => [['Key' => $ownerRoot.'Mein Entwurf.txt', 'Size' => 12]]]),
+            ...array_fill(0, 4, missingOvhOperationJournal(...)),
+        ]),
     ]);
-    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->once()->andReturn($disk);
+    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->times(5)->andReturn($disk);
     $endpoint = route('admin.ovh-storage-explorer.index');
     $this->actingAs($owner)->getJson($endpoint)->assertOk();
     $personal = $this->getJson($endpoint)->assertOk()
