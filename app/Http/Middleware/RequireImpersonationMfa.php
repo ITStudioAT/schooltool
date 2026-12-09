@@ -27,7 +27,7 @@ class RequireImpersonationMfa
         abort_unless($actor->hasEnabledTwoFactorAuthentication(), 428,
             'Richten Sie zuerst unter Profil → 2-Faktor-Auth eine Authenticator-App ein. Melden Sie sich danach mit dem Code aus dieser App an.');
         abort_unless($request->hasSession() && ! $guard->viaRemember()
-            && $this->security->hasRecentMfa($request->session(), $actor), 428,
+            && $this->security->hasSessionMfa($request->session(), $actor), 428,
             'Bitte melden Sie sich für die Benutzer-Übernahme erneut mit Ihrer Zwei-Faktor-App an.');
 
         return $next($request);

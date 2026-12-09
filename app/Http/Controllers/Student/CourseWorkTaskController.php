@@ -97,11 +97,17 @@ class CourseWorkTaskController extends Controller
         $works = $course->teachingCourseWorks()
             ->where(fn (Builder $query) => $query->whereJsonContains('status->student_distribution->student_ids', (int) $student->id)
                 ->orWhereJsonContains('status->student_distribution->ended_email_student_ids', (int) $student->id)
+                ->orWhereJsonContains('status->automation_enabled', false)
                 ->orWhereRaw("JSON_CONTAINS(JSON_EXTRACT(status, '$.assignment_mail.batches.*.recipients[*].student_id'), ?)", [(string) (int) $student->id]))
             ->orderBy('id')
-            ->select(['id', 'teaching_course_id', 'finish_until_date', 'finish_until_time', 'groups'])
+            ->select(['id', 'teaching_course_id', 'title', 'date_for_all_groups', 'finish_until_date', 'finish_until_time', 'groups'])
             ->selectRaw(<<<'SQL'
+                (
+                    COALESCE(JSON_LENGTH(NULLIF(JSON_EXTRACT(status, '$.multiple_choice_tests'), CAST('null' AS JSON))), 0) > 0
+                    OR COALESCE(JSON_LENGTH(NULLIF(JSON_EXTRACT(status, '$.assignment_mail.batches'), CAST('null' AS JSON))), 0) > 0
+                ) AS has_digital_assignment,
                 JSON_OBJECT(
+                    'automation_enabled', JSON_EXTRACT(status, '$.automation_enabled'),
                     'submission_method', JSON_EXTRACT(status, '$.submission_method'),
                     'portal_submission_reopenings', JSON_EXTRACT(status, '$.portal_submission_reopenings'),
                     'student_distribution', JSON_OBJECT(

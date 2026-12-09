@@ -17,6 +17,21 @@ vi.mock('@laravel/echo-vue', () => ({
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('shows a manual work and its scheduled date in Arbeiten', async () => {
+    vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { tasks: [{
+        id: 21, title: 'Arbeitsauftrag', status: 'manual', dates: ['2026-12-11'],
+    }] } }) })
+    const wrapper = mount(StudentCourseTasks, { props: { courseId: 4 } })
+    try {
+        await flushPromises()
+        const work = wrapper.get('article')
+        expect(work.text()).toContain('Arbeitsauftrag')
+        expect(work.text()).toContain('Manuelle Arbeit')
+        expect(work.text()).toContain('11.12.2026')
+        expect(work.text()).not.toContain('Aufgabenstellung öffnen')
+    } finally { wrapper.unmount() }
+})
+
 it('renders a released zero and personal PDF after the deadline and removes the result when the list is refreshed', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(new Date('2026-11-25T13:00:00Z'))

@@ -73,8 +73,6 @@ it('allows the super admin to use their own password and MFA before the separate
     Auth::shouldUse('web');
     $this->getJson('/api/admin/impersonation/status')->assertOk()->assertJsonPath('current_user.id', $this->actor->id);
     $this->assertAuthenticatedAs($this->actor, 'web');
-    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])->assertStatus(428);
-
     foreach (['impersonation_started', 'impersonation_ended'] as $event) {
         Log::shouldHaveReceived('notice')->with('Security event', [
             'security_event' => $event,
@@ -82,6 +80,10 @@ it('allows the super admin to use their own password and MFA before the separate
             'target_id' => $this->target->id,
         ])->once();
     }
+
+    $this->travel(11)->minutes();
+    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])
+        ->assertOk()->assertSessionMissing('impersonation.verified_mfa');
 });
 
 it('requires a current MFA proof for the actor for either takeover entry point', function () {
@@ -89,8 +91,14 @@ it('requires a current MFA proof for the actor for either takeover entry point',
     $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])->assertStatus(428);
     $this->postJson('/api/admin/students-timetables/robot/students/impersonate', [])->assertStatus(428);
 
+    $this->assertAuthenticatedAs($this->actor, 'web');
+});
+
+it('requires a new confirmation after the authenticator changes', function () {
+    $this->actingAs($this->actor, 'web');
     app(ImpersonationSession::class)->rememberMfa(app('session.store'), $this->actor);
-    $this->travel(10)->minutes();
+    $this->actor->forceFill(['two_factor_secret' => encrypt(Str::random(32)), 'two_factor_confirmed_at' => now()])->save();
+
     $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])->assertStatus(428);
     $this->assertAuthenticatedAs($this->actor, 'web');
 });

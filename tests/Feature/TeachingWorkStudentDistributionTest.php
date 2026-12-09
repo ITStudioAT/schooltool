@@ -1782,7 +1782,9 @@ test('a learner assigned to multiple dates sees each released MC test', function
 });
 
 test('teachers release private tasks independently from email and students receive only assigned tasks', function (): void {
-    $this->actingAs($this->student, 'web')->getJson($this->tasksUrl)->assertOk()->assertJsonCount(0, 'tasks');
+    $this->actingAs($this->student, 'web')->getJson($this->tasksUrl)->assertOk()
+        ->assertJsonCount(1, 'tasks')->assertJsonPath('tasks.0.status', 'manual')
+        ->assertJsonMissingPath('tasks.0.instructions')->assertJsonMissingPath('tasks.0.files');
     $groups = $this->work->groups;
     $pdf = "%PDF-1.4\nAufgabe\n%%EOF";
     $release = $this->actingAs($this->teacher, 'web')->postJson($this->publishUrl, ($this->payload)(['files' => [UploadedFile::fake()->createWithContent('Aufgabe.pdf', $pdf)]]))
@@ -1801,6 +1803,21 @@ test('teachers release private tasks independently from email and students recei
     Mail::assertNothingOutgoing();
     Notification::assertNothingSent();
     Http::assertNothingSent();
+});
+
+test('lists a manual work only for its assigned student and includes its date in the works view', function (): void {
+    $this->work->update(['description' => 'Private teacher notes']);
+    $this->actingAs($this->student, 'web')->getJson($this->tasksUrl)->assertOk()->assertExactJson(['tasks' => [[
+        'id' => $this->work->id, 'title' => 'Dateimanagement', 'status' => 'manual', 'dates' => ['2026-10-28'],
+        'deadline' => ['date' => '2026-11-05', 'time' => '12:00'],
+    ]]]);
+    $this->getJson($this->tasksUrl.'?view=deadlines')->assertOk()->assertJsonPath('tasks.0.id', $this->work->id)
+        ->assertJsonPath('tasks.0.status', 'manual');
+    $this->postJson(route('student.course-work.start', ['courseId' => $this->course->id, 'course_work' => $this->work]))
+        ->assertNotFound();
+
+    $this->actingAs($this->peer, 'web')->getJson($this->tasksUrl)->assertOk()->assertJsonCount(0, 'tasks');
+    $this->getJson($this->tasksUrl.'?view=deadlines')->assertOk()->assertJsonCount(0, 'tasks');
 });
 
 test('normal saving shortens a historical work and provides only the final deadline and a current PDF', function (): void {

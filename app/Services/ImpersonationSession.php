@@ -17,7 +17,7 @@ class ImpersonationSession
 
     private const MFA = 'impersonation.verified_mfa';
 
-    private const MFA_MINUTES = 10;
+    private const LEGACY_MFA_MINUTES = 10;
 
     private const SESSION_MINUTES = 15;
 
@@ -28,21 +28,37 @@ class ImpersonationSession
 
     public function rememberMfa(Session $session, User $actor): void
     {
-        if ($this->authorizedActor($actor)) {
+        if ($this->authorizedActor($actor) && $actor->hasEnabledTwoFactorAuthentication()) {
             $session->put(self::MFA, [
                 'actor_id' => $actor->id,
-                'expires_at' => now()->addMinutes(self::MFA_MINUTES)->timestamp,
+                'credentials' => $this->credentialFingerprint($actor),
             ]);
         }
     }
 
-    public function hasRecentMfa(Session $session, User $actor): bool
+    public function hasSessionMfa(Session $session, User $actor): bool
     {
-        $proof = $session->get(self::MFA, []);
+        return $this->matchesMfa($session->get(self::MFA), $actor);
+    }
 
-        return $actor->hasEnabledTwoFactorAuthentication()
-            && ($proof['actor_id'] ?? null) === $actor->id
-            && ($proof['expires_at'] ?? 0) > now()->timestamp;
+    private function matchesMfa(mixed $proof, User $actor): bool
+    {
+        if (! is_array($proof) || ($proof['actor_id'] ?? null) !== $actor->id || ! $actor->hasEnabledTwoFactorAuthentication()) {
+            return false;
+        }
+
+        if (is_string($proof['credentials'] ?? null)) {
+            return hash_equals($this->credentialFingerprint($actor), $proof['credentials']);
+        }
+
+        // Existing sessions contain the time of verification plus the old ten-minute window.
+        return is_int($proof['expires_at'] ?? null) && $actor->two_factor_confirmed_at !== null
+            && $actor->two_factor_confirmed_at->timestamp <= $proof['expires_at'] - (self::LEGACY_MFA_MINUTES * 60);
+    }
+
+    private function credentialFingerprint(User $actor): string
+    {
+        return hash('sha256', $actor->getAuthPassword()."\n".$actor->two_factor_secret);
     }
 
     public function subscribe(Dispatcher $events): void
@@ -55,26 +71,36 @@ class ImpersonationSession
     public function clearPreviousMfa(Login $event): void
     {
         if ($event->guard === 'web' && request()->hasSession()) {
-            request()->session()->forget(self::MFA);
+            request()->session()->forget([self::MFA, self::STATE.'.actor_mfa']);
         }
     }
 
     public function started(TakeImpersonation $event): void
     {
-        session()->forget(self::MFA);
+        $actorProof = session()->pull(self::MFA);
         $this->syncPasswordHash($event->impersonated->getAuthPassword());
         $state = [
             'actor_id' => (int) $event->impersonator->getAuthIdentifier(),
             'target_id' => (int) $event->impersonated->getAuthIdentifier(),
             'expires_at' => now()->addMinutes(self::SESSION_MINUTES)->timestamp,
         ];
+        if ($event->impersonator instanceof User && $this->matchesMfa($actorProof, $event->impersonator)) {
+            $state['actor_mfa'] = [
+                'actor_id' => $event->impersonator->id,
+                'credentials' => $this->credentialFingerprint($event->impersonator),
+            ];
+        }
         session()->put(self::STATE, $state);
         $this->audit('impersonation_started', $state['actor_id'], $state['target_id']);
     }
 
     public function ended(LeaveImpersonation $event): void
     {
-        session()->forget([self::STATE, self::MFA]);
+        $state = session()->pull(self::STATE, []);
+        session()->forget(self::MFA);
+        if ($event->impersonator instanceof User && $this->matchesMfa($state['actor_mfa'] ?? null, $event->impersonator)) {
+            $this->rememberMfa(request()->session(), $event->impersonator);
+        }
         $this->syncPasswordHash($event->impersonator->getAuthPassword());
         $this->audit(
             'impersonation_ended',

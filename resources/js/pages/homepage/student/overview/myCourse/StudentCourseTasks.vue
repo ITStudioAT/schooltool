@@ -141,7 +141,7 @@ const props = defineProps({
     courseId: { type: [String, Number], required: true },
     active: { type: Boolean, default: true },
 })
-const pendingTaskLabels = { not_released: 'Noch nicht freigegeben', paused: 'Pausiert' }
+const pendingTaskLabels = { manual: 'Manuelle Arbeit', not_released: 'Noch nicht freigegeben', paused: 'Pausiert' }
 const tasks = ref([])
 const deadlineNow = ref(Date.now())
 const loading = ref(false)
@@ -378,8 +378,8 @@ async function refreshDeadlines() {
                 if (!await load(true)) return
             } else {
                 tasks.value = tasks.value.map(task => {
-                    const { deadline } = changed.get(task.id)
-                    return { ...task, deadline }
+                    const { deadline, dates, title } = changed.get(task.id)
+                    return task.status === 'manual' ? { ...task, deadline, dates, title } : { ...task, deadline }
                 })
             }
         }

@@ -1,5 +1,15 @@
 # UPDATES
 
+## 3.55.9
+
+### Unterricht
+
+- Schüler:innen sehen zugewiesene manuelle Arbeiten im Kurs unter „Arbeiten“ mit Titel, Termin und gegebenenfalls Frist.
+
+### Benutzer und Anmeldung
+
+- Eine mit der Authenticator-App bestätigte Browseranmeldung gilt während derselben Sitzung auch nach der Rückkehr aus einer Benutzer-Übernahme.
+
 ## 3.55.8
 
 ### Speicher

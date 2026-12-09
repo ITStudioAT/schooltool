@@ -781,7 +781,11 @@ class TeachingWorkStudentDistribution
     {
         $status = $this->studentTaskStatus($work, $student);
         if ($status === null) {
-            return null;
+            $dates = $this->manualTaskDates($work, $student);
+
+            return $dates === null ? null : [
+                'id' => $work->id, 'title' => $work->title, 'status' => 'manual', 'dates' => $dates,
+            ] + $this->studentTaskDeadlines($work);
         }
         $submission = $this->studentSubmissionDetails($work, $student, $status);
         if ($status === 'released' || ($status === 'ended' && $this->visibleTo($work, $student))) {
@@ -806,7 +810,11 @@ class TeachingWorkStudentDistribution
         $status = $this->studentTaskStatus($work, $student);
 
         if ($status === null) {
-            return null;
+            $dates = $this->manualTaskDates($work, $student);
+
+            return $dates === null ? null : [
+                'id' => $work->id, 'status' => 'manual', 'title' => $work->title, 'dates' => $dates,
+            ] + $this->studentTaskDeadlines($work);
         }
 
         $method = TeachingWorkSubmissions::method($work);
@@ -815,6 +823,25 @@ class TeachingWorkStudentDistribution
         return ['id' => $work->id, 'status' => $status] + $this->studentTaskDeadlines($work)
             + ($personal ? ['submission_deadline_at' => $personal->toIso8601String()] : [])
             + ($method === null ? [] : ['submission_method' => $method]);
+    }
+
+    /** @return list<string>|null */
+    private function manualTaskDates(TeachingCourseWork $work, User $student): ?array
+    {
+        $release = $work->status['student_distribution'] ?? [];
+        $hasDigitalAssignment = $work->getAttributes()['has_digital_assignment'] ?? (
+            ! empty($work->status['multiple_choice_tests']) || ! empty($work->status['assignment_mail']['batches'])
+        );
+        if ($work->automationEnabled() || $hasDigitalAssignment
+            || array_filter(array_intersect_key($release, array_flip(['prepared_at', 'published_at', 'withdrawn_at', 'deleted_at', 'ended_at']))) !== []) {
+            return null;
+        }
+
+        $groups = $this->studentGroups($work, $student);
+
+        return $groups->isEmpty() ? null : $groups
+            ->map(fn (array $group): ?string => $group['date'] ?? $work->date_for_all_groups?->format('Y-m-d'))
+            ->filter()->unique()->sort()->values()->all();
     }
 
     public function studentTaskStatus(TeachingCourseWork $work, User $student, bool $knownRecipient = false): ?string
