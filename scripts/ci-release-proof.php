@@ -318,6 +318,15 @@ class SchooltoolCiReleaseProof
         $markers = [];
         foreach (['documentation' => 'Documentation', 'frontend' => 'Frontend'] as $lane => $label) {
             $names = array_values(array_filter(array_keys($jobs), static fn (string $name): bool => str_starts_with($name, $label.' checks (')));
+            // GitHub leaves dynamic names unresolved for skipped jobs. Such a marker supplies no baseline.
+            if (count($names) === 1
+                && $names[0] === $label.' checks (policy v3; base=${{ needs.classify.outputs.base }})'
+                && ($jobs[$names[0]]['status'] ?? null) === 'completed'
+                && ($jobs[$names[0]]['conclusion'] ?? null) === 'skipped') {
+                $markers[$lane] = ['name' => $names[0], 'base' => ''];
+
+                continue;
+            }
             if (count($names) !== 1
                 || ! preg_match('/^'.$label.' checks \(policy v3; base=([a-f0-9]{40}|)\)$/D', $names[0], $matches)) {
                 throw new RuntimeException('The release has missing, ambiguous, or obsolete lane evidence.');

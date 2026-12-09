@@ -78,6 +78,23 @@ it('accepts only the exact successful full policy run and attempt', function () 
     ]);
 });
 
+it('accepts unresolved GitHub names for skipped jobs after a full run', function () {
+    $proof = releaseProofFixture(static function (string $endpoint, array $response): array {
+        if (isset($response['jobs'])) {
+            foreach ($response['jobs'] as &$job) {
+                if (str_ends_with($job['name'], ' checks (policy v3; base=)')) {
+                    $job['name'] = str_replace('base=)', 'base=${{ needs.classify.outputs.base }})', $job['name']);
+                }
+            }
+            unset($job);
+        }
+
+        return $response;
+    });
+
+    expect($proof->verify(str_repeat('a', 40))['lane'])->toBe('full');
+});
+
 it('reports exact run progress without granting release approval', function (string $status, ?string $conclusion) {
     $proof = releaseProofFixture(static function (string $endpoint, array $response) use ($status, $conclusion): array {
         if (isset($response['workflow_runs'])) {
@@ -362,6 +379,10 @@ it('requires both reduced-lane markers to be explicitly skipped for full proof',
             $last = array_key_last($response['jobs']);
             match ($fault) {
                 'missing' => array_pop($response['jobs']),
+                'unresolved-success' => $response['jobs'][$last] = array_replace($response['jobs'][$last], [
+                    'name' => 'Frontend checks (policy v3; base=${{ needs.classify.outputs.base }})',
+                    'conclusion' => 'success',
+                ]),
                 'success' => $response['jobs'][$last]['conclusion'] = 'success',
                 'failure' => $response['jobs'][$last]['conclusion'] = 'failure',
                 'pending' => $response['jobs'][$last]['status'] = 'in_progress',
@@ -373,7 +394,7 @@ it('requires both reduced-lane markers to be explicitly skipped for full proof',
         return $response;
     });
     expect(fn () => $proof->verify(str_repeat('a', 40)))->toThrow(RuntimeException::class);
-})->with(['missing', 'success', 'failure', 'pending', 'legacy']);
+})->with(['missing', 'success', 'unresolved-success', 'failure', 'pending', 'legacy']);
 
 it('rejects incomplete conflicting or stale frontend lane jobs', function (string $fault) {
     $proof = releaseProofFixture(
@@ -404,6 +425,7 @@ it('rejects incomplete conflicting or stale frontend lane jobs', function (strin
                 if (str_starts_with($job['name'], 'Documentation checks (')) {
                     match ($fault) {
                         'both-lanes-success' => $job['conclusion'] = 'success',
+                        'unresolved-inactive-marker' => $job['name'] = 'Documentation checks (policy v3; base=${{ needs.classify.outputs.base }})',
                         'inactive-failed' => $job['conclusion'] = 'failure',
                         'baseline-disagreement' => $job['name'] = 'Documentation checks (policy v3; base='.str_repeat('d', 40).')',
                         'self-baseline' => $job['name'] = 'Documentation checks (policy v3; base='.str_repeat('a', 40).')',
@@ -436,7 +458,7 @@ it('rejects incomplete conflicting or stale frontend lane jobs', function (strin
     expect(fn () => $proof->verify(str_repeat('a', 40)))->toThrow(RuntimeException::class);
 })->with([
     'frontend-skipped', 'frontend-failed', 'frontend-pending', 'old-attempt', 'backend-success', 'integrity-skipped',
-    'legacy-approval', 'both-lanes-success', 'inactive-failed', 'baseline-disagreement', 'marker-failed',
+    'legacy-approval', 'both-lanes-success', 'unresolved-inactive-marker', 'inactive-failed', 'baseline-disagreement', 'marker-failed',
     'marker-pending', 'legacy-marker', 'empty-baseline', 'self-baseline', 'duplicate-marker',
 ]);
 
