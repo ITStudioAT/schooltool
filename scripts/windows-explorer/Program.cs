@@ -547,8 +547,10 @@ namespace Schooltool.Explorer
             private readonly TextBox code;
             private readonly Label status;
             private readonly Button browser;
+            private readonly TableLayoutPanel layout;
             private readonly Icon schooltoolIcon;
             private readonly Bitmap schooltoolMark;
+            private readonly Font bodyFont;
             private readonly Font headingFont;
             private readonly Font labelFont;
             private readonly Font codeFont;
@@ -563,11 +565,13 @@ namespace Schooltool.Explorer
             private PairDialog()
             {
                 SuspendLayout();
-                Font = SystemFonts.MessageBoxFont;
-                AutoScaleDimensions = new SizeF(7F, 15F);
+                Font systemFont = SystemFonts.MessageBoxFont;
+                bodyFont = new Font(systemFont.FontFamily, Math.Max(12f, systemFont.SizeInPoints * 1.25f), systemFont.Style);
+                Font = bodyFont;
+                AutoScaleDimensions = new SizeF(96F, 96F);
                 Text = "Schooltool verbinden";
-                AutoScaleMode = AutoScaleMode.Font;
-                ClientSize = new Size(580, 326);
+                AutoScaleMode = AutoScaleMode.Dpi;
+                ClientSize = new Size(648, 352);
                 AutoScroll = true;
                 FormBorderStyle = FormBorderStyle.FixedDialog;
                 MaximizeBox = false;
@@ -583,9 +587,9 @@ namespace Schooltool.Explorer
                 schooltoolIcon = new Icon(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "schooltool.ico"));
                 schooltoolMark = schooltoolIcon.ToBitmap();
                 Icon = schooltoolIcon;
-                headingFont = new Font(Font.FontFamily, Font.SizeInPoints * 2f, FontStyle.Bold);
+                headingFont = new Font(Font.FontFamily, Font.SizeInPoints * 1.75f, FontStyle.Bold);
                 labelFont = new Font(Font, FontStyle.Bold);
-                codeFont = new Font("Consolas", Font.SizeInPoints * 3.4f, FontStyle.Bold);
+                codeFont = new Font("Consolas", Font.SizeInPoints * 3f, FontStyle.Bold);
                 var heading = new TableLayoutPanel {
                     AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2,
                     Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 22)
@@ -594,7 +598,7 @@ namespace Schooltool.Explorer
                 heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
                 heading.Controls.Add(new PictureBox {
                     Image = schooltoolMark, SizeMode = PictureBoxSizeMode.Zoom,
-                    Size = new Size(44, 44), Margin = new Padding(0, 0, 14, 0), Anchor = AnchorStyles.Left
+                    Size = new Size(48, 48), Margin = new Padding(0, 0, 16, 0), Anchor = AnchorStyles.Left
                 }, 0, 0);
                 heading.Controls.Add(new Label {
                     Text = "Windows-Explorer verbinden", AutoSize = true, Font = headingFont,
@@ -604,7 +608,7 @@ namespace Schooltool.Explorer
                 var codePanel = new TableLayoutPanel {
                     AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
                     BackColor = panelColor, ColumnCount = 1, Margin = new Padding(0, 0, 0, 14),
-                    Padding = new Padding(20, 14, 20, 12)
+                    Padding = new Padding(22, 16, 22, 16)
                 };
                 codePanel.Controls.Add(new Label {
                     Text = "Verbindungscode", AutoSize = true, Font = labelFont,
@@ -617,14 +621,14 @@ namespace Schooltool.Explorer
                 };
                 codePanel.Controls.Add(code);
                 status = new Label {
-                    Text = "Verbindungscode wird geladen …", AutoSize = true, MaximumSize = new Size(520, 0),
+                    Text = "Verbindungscode wird geladen …", AutoSize = true, Dock = DockStyle.Top,
                     ForeColor = highContrast ? SystemColors.WindowText : Color.FromArgb(50, 67, 76),
                     Margin = Padding.Empty
                 };
 
                 browser = new Button {
                     Text = "Schooltool im Browser öffnen", AutoSize = true, Enabled = false,
-                    MinimumSize = new Size(0, 42), Padding = new Padding(12, 0, 12, 0), Margin = Padding.Empty
+                    MinimumSize = new Size(0, 48), Padding = new Padding(16, 0, 16, 0), Margin = Padding.Empty
                 };
                 if (!highContrast)
                 {
@@ -635,20 +639,20 @@ namespace Schooltool.Explorer
                 }
                 var cancel = new Button {
                     Text = "Abbrechen", AutoSize = true, DialogResult = DialogResult.Cancel,
-                    MinimumSize = new Size(0, 42), Padding = new Padding(12, 0, 12, 0), Margin = new Padding(0, 0, 8, 0)
+                    MinimumSize = new Size(0, 48), Padding = new Padding(16, 0, 16, 0), Margin = new Padding(0, 0, 10, 0)
                 };
                 var actions = new FlowLayoutPanel {
                     AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
-                    FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new Padding(0, 20, 0, 0)
+                    FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0, 22, 0, 0)
                 };
                 actions.Controls.Add(browser);
                 actions.Controls.Add(cancel);
                 CancelButton = cancel;
                 AcceptButton = browser;
 
-                var layout = new TableLayoutPanel {
+                layout = new TableLayoutPanel {
                     AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
-                    ColumnCount = 1, Padding = new Padding(30, 26, 30, 24)
+                    ColumnCount = 1, Padding = new Padding(32, 28, 32, 28)
                 };
                 layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
                 layout.Controls.Add(heading);
@@ -659,6 +663,22 @@ namespace Schooltool.Explorer
                 ActiveControl = cancel;
                 FormClosing += (sender, args) => cancellation.Cancel();
                 ResumeLayout(true);
+                layout.SizeChanged += (sender, args) => { if (Visible) FitContentHeight(); };
+            }
+
+            protected override void OnLoad(EventArgs args)
+            {
+                Width = Math.Min(Width, Screen.FromControl(this).WorkingArea.Width);
+                FitContentHeight();
+                base.OnLoad(args);
+            }
+
+            private void FitContentHeight()
+            {
+                int available = Screen.FromControl(this).WorkingArea.Height - (Height - ClientSize.Height);
+                int height = Math.Min(layout.Height, available);
+                if (ClientSize.Height != height)
+                    ClientSize = new Size(ClientSize.Width, height);
             }
 
             private async Task Pair(ExplorerApi api)
@@ -702,6 +722,7 @@ namespace Schooltool.Explorer
                     cancellation.Dispose();
                     schooltoolMark.Dispose();
                     schooltoolIcon.Dispose();
+                    bodyFont.Dispose();
                     headingFont.Dispose();
                     labelFont.Dispose();
                     codeFont.Dispose();

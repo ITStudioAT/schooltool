@@ -88,7 +88,8 @@ namespace Schooltool.Explorer
 
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../public/documentation/img/schooltool.ico') -Destination $icon
     $sources = 'ExplorerApi.cs', 'CloudProjection.cs', 'ExplorerShell.cs', 'Program.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
-    & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$exe" "/win32icon:$icon" /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Security.dll @compilerOptions $settings @sources
+    $applicationManifest = Join-Path $PSScriptRoot 'Schooltool-Explorer.manifest'
+    & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$exe" "/win32icon:$icon" "/win32manifest:$applicationManifest" /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Security.dll @compilerOptions $settings @sources
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw 'The Schooltool Explorer client did not compile.'
     }

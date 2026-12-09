@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.55.6
+
+### Windows-Explorer
+
+- Der Windows-Kopplungsdialog „Schooltool verbinden“ zeigt den markierbaren Code und die Anleitung größer. Die Schaltflächen bleiben auch bei erhöhter Windows-Skalierung erreichbar.
+- Der neue Dialog wird mit einem aktualisierten Windows-Paket verfügbar. Der Download setzt weiterhin ein signiertes und geprüftes Paket voraus.
+
 ## 3.55.5
 
 ### Unterricht
