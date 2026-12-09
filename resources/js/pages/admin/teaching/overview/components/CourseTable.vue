@@ -2354,6 +2354,9 @@
                                         :maxlength="1024" />
 
                                     <div v-if="sokratesEntryKind" class="mb-3">
+                                        <p v-if="warningEntryCreatedAt" class="mb-2 text-body-2 text-medium-emphasis">
+                                            Angelegt am {{ formatNotificationDateTime(warningEntryCreatedAt, 'Europe/Vienna') }} Uhr
+                                        </p>
                                         <v-btn v-if="warningPdfReadyEntryId === entry.id"
                                             :href="sokratesPdfUrl(entry.id)" height="44" variant="tonal" prepend-icon="mdi-file-pdf-box">
                                             Original-PDF herunterladen
@@ -2397,10 +2400,20 @@
                                             hide-details
                                             :disabled="entrySaving"
                                             @update:model-value="entryForm.eduflowInfo = $event" />
-                                        <p v-if="sokratesEntryKind && entryCanUseEduflow(entry)" class="text-caption">
-                                            Beide Erziehungsberechtigten erhalten die Frühwarnung.
-                                            Klassenvorstände und Schüler:in erhalten eine Informationskopie.
-                                        </p>
+                                        <template v-if="sokratesEntryKind && entryCanUseEduflow(entry) && entryForm.eduflowInfo !== false">
+                                            <EduflowWarningDispatch v-if="warningEduflowRecipients"
+                                                class="mt-2"
+                                                :recipients="warningEduflowRecipients"
+                                                :warning="sokratesEntryKind"
+                                                :student="studentName(entryDialog.student)"
+                                                :student-class="studentClassValue(entryDialog.student)"
+                                                :course="selected_course"
+                                                :date="warningPdfReadyDate"
+                                                :pdf-url="sokratesPdfUrl(entry.id)"
+                                                :disabled="entrySaving || warningPdfLoading" />
+                                            <v-btn v-else variant="text" height="44" :loading="warningPdfLoading"
+                                                @click="loadSokratesPdfStatus(entry)">edu.FLOW-Empfänger laden</v-btn>
+                                        </template>
                                         <template v-if="entryHasNotificationWorkflow(entry)">
                                             <div class="text-caption text-medium-emphasis mb-2">
                                                 Alle verfügbaren Personen sind standardmäßig ausgewählt.
@@ -2757,6 +2770,7 @@ import WorkSimulationBadge from './WorkSimulationBadge.vue'
 import { manualWorkStatusLabel, workCompletedLabel, workForProgressDate, workHasProgress, workLastCollectionRunAt, workManualCompletionFields, workWorkflowProgress } from '@/helpers/workProgress'
 import WorkContextCopy from './WorkContextCopy.vue'
 import SokratesWarningCopy from './SokratesWarningCopy.vue'
+import EduflowWarningDispatch from './EduflowWarningDispatch.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import WorkGroupOverviewPdf from './WorkGroupOverviewPdf.vue'
 import WorkDispatchLog from './WorkDispatchLog.vue'
@@ -2792,7 +2806,7 @@ function courseTableEntry(entry, source) {
 }
 
 export default {
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy },
+    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
 
     emits: ['update:activeSemester', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 
@@ -2910,6 +2924,8 @@ export default {
             entryNotificationSending: false,
             warningPdfReadyEntryId: null,
             warningPdfReadyDate: null,
+            warningEntryCreatedAt: null,
+            warningEduflowRecipients: null,
             warningPdfLoading: false,
             warningPdfTimer: null,
             warningPdfRequestId: 0,
@@ -6169,28 +6185,33 @@ export default {
             this.warningPdfRequestId += 1
             this.warningPdfReadyEntryId = null
             this.warningPdfReadyDate = null
+            this.warningEntryCreatedAt = null
+            this.warningEduflowRecipients = null
             this.warningPdfLoading = false
         },
         async loadSokratesPdfStatus(entry) {
             clearTimeout(this.warningPdfTimer)
             const requestId = ++this.warningPdfRequestId
             this.warningPdfLoading = true
-            let ready = false
+            let status = null
             try {
                 const { data } = await axios.get(sokratesPdfStatus.url(entry.id))
-                ready = data.ready === true
+                status = data
             } catch {
                 // A failed check must keep the action unavailable.
             }
             if (requestId !== this.warningPdfRequestId || this.entryForm.id !== entry.id) return
 
             this.warningPdfLoading = false
-            if (ready) {
+            this.warningEntryCreatedAt = status?.created_at || this.warningEntryCreatedAt
+            this.warningEduflowRecipients = Array.isArray(status?.eduflow_recipients) ? status.eduflow_recipients : null
+            if (status?.ready === true) {
                 this.warningPdfReadyEntryId = entry.id
                 this.warningPdfReadyDate = this.normalizeDateKey(entry.date)
                 this.entryForm.sokratesPdf = null
-                await this.loadEntryNotificationRecipients(entry)
             } else if (this.entryDialog.open) {
+                this.warningPdfReadyEntryId = null
+                this.warningPdfReadyDate = null
                 this.warningPdfTimer = setTimeout(() => this.loadSokratesPdfStatus(entry), 10000)
             }
         },
@@ -6284,7 +6305,7 @@ export default {
 
             return 'Bestätigt (Art nicht erfasst)'
         },
-        formatNotificationDateTime(value) {
+        formatNotificationDateTime(value, timeZone) {
             if (!value) return '–'
 
             const date = new Date(value)
@@ -6293,6 +6314,7 @@ export default {
             return new Intl.DateTimeFormat('de-AT', {
                 dateStyle: 'short',
                 timeStyle: 'short',
+                timeZone,
             }).format(date)
         },
         cellEntryTypeLabel(entry) {

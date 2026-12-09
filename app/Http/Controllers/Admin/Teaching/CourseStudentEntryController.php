@@ -8,6 +8,7 @@ use App\Models\TeachingCourseBehaviourEntry;
 use App\Models\TeachingCourseStudentEntry;
 use App\Models\User;
 use App\Services\TeachingCourseEntryTransferService;
+use App\Services\TeachingCourseStudentEntryNotificationService;
 use App\Services\TeachingCourseStudentEntryService;
 use App\Services\TeachingCourseWorkEntrySyncService;
 use App\Services\TeachingService;
@@ -273,14 +274,27 @@ class CourseStudentEntryController extends Controller
         return $pdfs->download($course_student_entry);
     }
 
-    public function sokratesPdfStatus(TeachingCourseStudentEntry $course_student_entry, TeachingSokratesPdf $pdfs): JsonResponse
-    {
+    public function sokratesPdfStatus(
+        TeachingCourseStudentEntry $course_student_entry,
+        TeachingSokratesPdf $pdfs,
+        TeachingCourseStudentEntryService $entryService,
+        TeachingCourseStudentEntryNotificationService $notifications,
+    ): JsonResponse {
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         $course = $course_student_entry->teachingCourse;
-        abort_unless($actor && $course && $course_student_entry->user?->school_id === $actor->school_id, 403, 'Sie haben keine Berechtigung');
+        $student = $course_student_entry->user;
+        abort_unless($actor && $course && $student && $student->school_id === $actor->school_id, 403, 'Sie haben keine Berechtigung');
         $this->authorizeTeachingCourseAccess($course, $actor);
 
-        return response()->json(['ready' => $pdfs->hasStoredOriginal($course_student_entry)])->header('Cache-Control', 'private, no-store');
+        $ready = $pdfs->hasStoredOriginal($course_student_entry);
+        $definition = $ready ? $entryService->entryDefinitionsForCourse($actor, $course)->firstWhere('short_name', $course_student_entry->type) : null;
+
+        return response()->json([
+            'ready' => $ready,
+            'created_at' => $course_student_entry->created_at?->toISOString(),
+            'eduflow_recipients' => $definition?->eduflow_info && $definition->sokratesEarlyWarning()
+                ? $notifications->eduflowRecipients($course, $student) : null,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     private function validateEduflowInfo(array $validated, TeachingCourse $course, User $actor, TeachingCourseStudentEntryService $entryService, TeachingSokratesPdf $pdfs, ?TeachingCourseStudentEntry $entry = null): void

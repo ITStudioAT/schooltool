@@ -6569,11 +6569,11 @@ describe('CourseTable', () => {
     function mountStudentEntryDialog(definitions: unknown[], initialStudentEntry = null, fromStudents = true) {
         const pinia = createTestingPinia({ createSpy: vi.fn })
         const courses = useCourseStore(pinia)
-        const student = { id: 17, user_id: 38, first_name: 'Ada', last_name: 'Beispiel' }
+        const student = { id: 17, user_id: 38, first_name: 'Ada', last_name: 'Beispiel', schoolclass: '3Z' }
         const courseDate = { id: 1, date: '2026-10-19', hours: [2] }
         courses.uses_entry_areas_for_grading_schema = true
         courses.selected_course = {
-            id: 18, students_info: [student], course_dates: [courseDate],
+            id: 18, title: 'DGB - 3Z - 1', students_info: [student], course_dates: [courseDate],
             teaching_entry_area: { id: 1, entry_definitions: definitions },
             teacher_teaching_behaviour: [{ short_name: 'V', name: 'Verhalten' }],
         } as never
@@ -6664,7 +6664,8 @@ describe('CourseTable', () => {
         const eduflow = () => wrapper.find('input[aria-label="edu.FLOW"]')
         const form = () => wrapper.get('[data-testid="course-table-cell-entry-form"]')
         const findButton = (text: string) => wrapper.findAll('button').find(button => button.text() === text)!
-        const pdfStatus = sokrates ? vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: { ready: false } }) : null
+        const createdBeforePdf = { created_at: '2026-10-19T13:05:00Z' }
+        const pdfStatus = sokrates ? vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: { ready: false, ...createdBeforePdf } }) : null
 
         try {
             await flushPromises()
@@ -6695,11 +6696,21 @@ describe('CourseTable', () => {
             expect(wrapper.find('[data-testid="course-table-cell-entry-form"]').exists()).toBe(false)
             if (pdfStatus) {
                 expect(wrapper.get('[data-testid="course-table-waiting-for-warning-pdf"]').text()).toContain('Warten auf PDF-Datei')
+                expect(findButton('edu.FLOW-Auftrag kopieren')).toBeUndefined()
+                expect(wrapper.text()).toMatch(/Angelegt am.*15:05 Uhr/)
                 expect(notifications().exists()).toBe(false)
                 expect(eduflow().exists()).toBe(false)
                 expect(findButton('Per E-Mail informieren')).toBeUndefined()
                 expect(entries.notificationRecipients).not.toHaveBeenCalled()
-                pdfStatus.mockResolvedValueOnce({ data: { ready: true } })
+                pdfStatus.mockResolvedValueOnce({ data: {
+                    ready: true,
+                    ...createdBeforePdf,
+                    eduflow_recipients: [
+                        { key: 'p', recipient_type: 'parents', recipient_label: 'Elternteil Beispiel', email: 'eltern@example.test' },
+                        { key: 'k', recipient_type: 'class_teacher', recipient_label: 'KV Beispiel', email: 'kv@example.test' },
+                        { key: 's', recipient_type: 'student', recipient_label: 'Ada Beispiel', email: 'ada@example.test' },
+                    ],
+                } })
                 await findButton('PDF-Status prüfen').trigger('click')
                 await flushPromises()
                 expect(wrapper.find('[data-testid="course-table-waiting-for-warning-pdf"]').exists()).toBe(false)
@@ -6711,11 +6722,26 @@ describe('CourseTable', () => {
             expect(entries.sendNotifications).not.toHaveBeenCalled()
 
             if (sokrates) {
-                expect(notifications().text()).toContain('Erziehungsberechtigten')
+                expect(notifications().text()).toContain('Erziehungsberechtigte · Kenntnisnahme')
+                expect(notifications().text()).toContain('eltern@example.test')
+                expect(notifications().text()).toContain('kv@example.test')
+                expect(notifications().text()).toContain('ada@example.test')
                 expect(notifications().findAll('input[type="checkbox"]')).toHaveLength(1)
                 expect(findButton('Per E-Mail informieren')).toBeUndefined()
                 expect(entries.notificationRecipients).not.toHaveBeenCalled()
                 expect(wrapper.text()).toContain('Original-PDF herunterladen')
+                const writeText = vi.fn().mockResolvedValue(undefined)
+                vi.stubGlobal('navigator', { clipboard: { writeText } })
+                try {
+                    await findButton('edu.FLOW-Auftrag kopieren').trigger('click')
+                    await flushPromises()
+                    expect(writeText).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Verwende den Chat „edu.FLOW“'))
+                    expect(writeText.mock.calls[0][0]).toContain('/12/sokrates-pdf')
+                    expect(writeText.mock.calls[0][0]).toContain('eltern@example.test')
+                    expect(writeText.mock.calls[0][0]).toContain('nach ausdrücklicher Freigabe')
+                } finally {
+                    vi.unstubAllGlobals()
+                }
             } else {
                 expect(notifications().exists()).toBe(true)
                 expect(findButton('Per E-Mail informieren').attributes('disabled')).toBeUndefined()
@@ -6730,6 +6756,7 @@ describe('CourseTable', () => {
             }
 
             await eduflow().setValue(false)
+            expect(findButton('edu.FLOW-Auftrag kopieren')).toBeUndefined()
             vi.mocked(entries.update).mockResolvedValue({ data: { ...saved, eduflow_info: false } } as never)
             await findButton('Speichern').trigger('click')
             await flushPromises()

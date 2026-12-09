@@ -1,31 +1,11 @@
 <template>
-    <div class="d-flex flex-column align-start ga-1 mb-3">
-        <v-btn
-            type="button"
-            size="small"
-            height="44"
-            variant="tonal"
-            prepend-icon="mdi-content-copy"
-            :disabled="!prompt || disabled"
-            :loading="copying"
-            @click="copyPrompt">
-            KI-Auftrag kopieren
-        </v-btn>
-        <span v-if="!prompt" class="text-caption">Für den KI-Auftrag müssen Person, Kurs, Art und Datum eindeutig feststehen.</span>
-        <span v-else-if="message" role="status" class="text-caption">{{ message }}</span>
-        <textarea
-            v-if="manualCopy"
-            ref="copyText"
-            :value="prompt"
-            aria-label="KI-Auftrag zum Kopieren"
-            class="w-100 pa-2"
-            rows="5"
-            readonly />
-    </div>
+    <KiAuftragCopyButton class="mb-3" chat="Sokrates Bund" :prompt="prompt" :disabled="disabled"
+        empty-message="Für den KI-Auftrag müssen Person, Kurs, Art und Datum eindeutig feststehen." />
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed } from 'vue'
+import KiAuftragCopyButton from './KiAuftragCopyButton.vue'
 
 const props = defineProps({
     warning: { type: String, required: true },
@@ -37,10 +17,6 @@ const props = defineProps({
     disabled: { type: Boolean, default: false },
 })
 
-const copying = ref(false)
-const message = ref('')
-const manualCopy = ref(false)
-const copyText = ref(null)
 const warningFolders = {
     'Frühwarnung: Mahnung': 'mahnungen',
     'Frühwarnung: Leistungsabfall': 'leistungsabfall',
@@ -93,30 +69,4 @@ const prompt = computed(() => {
     ].join('\n')
 })
 
-watch(prompt, () => {
-    message.value = ''
-    manualCopy.value = false
-})
-
-async function copyPrompt() {
-    const text = prompt.value
-    if (!text || copying.value || props.disabled) return
-
-    copying.value = true
-    message.value = ''
-    manualCopy.value = false
-    try {
-        await navigator.clipboard.writeText(text)
-        if (prompt.value === text) message.value = 'Kopiert. Füge den KI-Auftrag im Chat „Sokrates Bund“ ein.'
-    } catch {
-        if (prompt.value !== text) return
-        manualCopy.value = true
-        message.value = 'Automatisches Kopieren ist nicht verfügbar. Den markierten Text mit Strg+C kopieren.'
-        await nextTick()
-        copyText.value?.focus()
-        copyText.value?.select()
-    } finally {
-        copying.value = false
-    }
-}
 </script>

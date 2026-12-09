@@ -118,6 +118,12 @@ class TeachingCourseStudentEntryNotificationService
             ->all();
     }
 
+    /** @return array<int, array{key: string, recipient_type: string, group_label: string, recipient_label: string, email: ?string, available: bool}> */
+    public function eduflowRecipients(TeachingCourse $course, User $student): array
+    {
+        return $this->resolveRecipients($course, $student, ['parents', 'class_teacher', 'student'], includeClassHeadNames: true);
+    }
+
     /** @param array<int, string> $recipientKeys */
     public function send(TeachingCourseStudentEntry $entry, array $recipientKeys): array
     {
@@ -226,7 +232,7 @@ class TeachingCourseStudentEntryNotificationService
      *     available: bool,
      * }>
      */
-    private function resolveRecipients(TeachingCourse $course, User $student, array $configuredTypes): array
+    private function resolveRecipients(TeachingCourse $course, User $student, array $configuredTypes, bool $includeClassHeadNames = false): array
     {
         $student->loadMissing('import116');
         $import = $student->import116;
@@ -234,7 +240,7 @@ class TeachingCourseStudentEntryNotificationService
 
         foreach ($configuredTypes as $recipientType) {
             $resolvedForType = match ($recipientType) {
-                'class_teacher' => $this->classTeacherRecipients($course, $student, $import),
+                'class_teacher' => $this->classTeacherRecipients($course, $student, $import, $includeClassHeadNames),
                 'parents' => $this->parentRecipients($import),
                 'student' => $this->studentRecipients($student, $import),
                 default => [],
@@ -256,7 +262,7 @@ class TeachingCourseStudentEntryNotificationService
     }
 
     /** @return array<int, array<string, mixed>> */
-    private function classTeacherRecipients(TeachingCourse $course, User $student, ?Import116 $import): array
+    private function classTeacherRecipients(TeachingCourse $course, User $student, ?Import116 $import, bool $includeNames): array
     {
         $className = trim((string) ($import?->class ?: $student->schoolclass));
         if ($className === '') {
@@ -272,20 +278,22 @@ class TeachingCourseStudentEntryNotificationService
 
         if ($classHeadIds->isNotEmpty()) {
             $assignedIds = $classHeadIds->filter()->values();
-            $emails = User::teachers($course->school_id)
+            $teachers = User::teachers($course->school_id)
                 ->where('is_active', true)
                 ->whereIn('id', $assignedIds)
-                ->pluck('email', 'id');
+                ->get(['id', 'first_name', 'last_name', 'email'])
+                ->keyBy('id');
 
             return $assignedIds
-                ->map(fn (int $id): ?string => $emails->get($id))
-                ->filter(fn (mixed $email): bool => $this->isUsableEmail($email))
+                ->map(fn (int $id): ?User => $teachers->get($id))
+                ->filter(fn (?User $teacher): bool => $teacher !== null && $this->isUsableEmail($teacher->email))
                 ->values()
-                ->map(fn (string $email, int $index): array => $this->availableRecipient(
-                    'class_teacher',
-                    $index === 0 ? 'Klassenvorstand' : 'Klassenvorstand '.($index + 1),
-                    $email,
-                ))
+                ->map(function (User $teacher, int $index) use ($includeNames): array {
+                    $role = $index === 0 ? 'Klassenvorstand' : 'Klassenvorstand '.($index + 1);
+                    $name = trim("{$teacher->first_name} {$teacher->last_name}");
+
+                    return $this->availableRecipient('class_teacher', $includeNames && $name !== '' ? $name : $role, $teacher->email);
+                })
                 ->all();
         }
 

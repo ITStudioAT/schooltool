@@ -135,14 +135,22 @@ test('a Sokrates warning keeps notifications locked until its dated OVH original
     $disk->put("$prefix/2026-10-19-$digest.pdf", $pdf);
     $disk->put("$prefix/2026-10-20-".str_repeat('0', 64).'.pdf', '');
 
-    $this->getJson("$base/sokrates-pdf/status")->assertOk()->assertJsonPath('ready', false);
+    $this->getJson("$base/sokrates-pdf/status")->assertOk()->assertJsonPath('ready', false)
+        ->assertJsonPath('created_at', $this->entry->created_at->toISOString())
+        ->assertJsonPath('eduflow_recipients', null);
     $this->getJson($notifications)->assertOk()->assertJsonCount(0, 'data');
     $this->postJson($notifications, $selectedRecipients)->assertConflict();
     $this->putJson($base, ['type' => 'FW', 'eduflow_info' => true])->assertConflict();
     Mail::assertNothingSent();
 
     $disk->put("$prefix/2026-10-20-$digest.pdf", $pdf);
-    $this->getJson("$base/sokrates-pdf/status")->assertOk()->assertJsonPath('ready', true);
+    $this->getJson("$base/sokrates-pdf/status")->assertOk()->assertJsonPath('ready', true)
+        ->assertJsonPath('created_at', $this->entry->created_at->toISOString())
+        ->assertJsonPath('eduflow_recipients.0.recipient_label', 'Maria Muster')
+        ->assertJsonPath('eduflow_recipients.1.email', 'father@example.test')
+        ->assertJsonPath('eduflow_recipients.2.email', 'head.one@example.test')
+        ->assertJsonPath('eduflow_recipients.3.email', 'head.two@example.test')
+        ->assertJsonPath('eduflow_recipients.4.email', 'student@example.test');
     expect($this->get("$base/sokrates-pdf")->assertDownload('Sokrates-Fruehwarnung.pdf')->streamedContent())->toBe($pdf);
     $this->getJson($notifications)->assertOk()->assertJsonCount(0, 'data');
     $this->postJson($notifications, $selectedRecipients)->assertUnprocessable();
