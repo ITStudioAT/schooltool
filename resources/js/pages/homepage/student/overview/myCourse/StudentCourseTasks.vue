@@ -91,7 +91,7 @@
                         </div>
                     </div>
                     <StudentWorkSubmission :task="task" :course-id="courseId" :expired="submissionExpired(task)"
-                        @saved="task.submission_files = $event" @refresh="refreshTasks" />
+                        @saved="updateSubmission(task, $event)" @refresh="refreshTasks" />
                     <section v-if="task.result" class="task-result" aria-label="Bewertung">
                         <h4>Bewertung</h4>
                         <p v-if="Number.isFinite(task.result.points)" class="task-result-value">
@@ -342,6 +342,14 @@ function canRefreshTasks() {
     return !loading.value && !refreshing
 }
 
+function updateSubmission(task, files) {
+    task.submission_files = files
+    if (task.group_submission) {
+        task.group_submission.submitted = true
+        task.can_submit = false
+    }
+}
+
 async function refreshTasks() {
     if (!canRefreshTasks()) return
     refreshing = true
@@ -372,6 +380,8 @@ async function refreshDeadlines() {
                     || saved?.submission_method?.channel !== task.submission_method?.channel
                     || saved?.submission_method?.email !== task.submission_method?.email
                     || (saved?.submission_deadline_at || null) !== (task.submission_deadline_at || null)
+                    || saved?.group_submission?.revision !== task.group_submission?.revision
+                    || (task.group_submission && saved?.can_submit !== task.can_submit)
                     || ((task.tests?.length || task.submission_method?.channel === 'portal') && (saved.deadline?.date !== task.deadline?.date || saved.deadline?.time !== task.deadline?.time))
             })
             if (needsFullReload) {

@@ -5318,14 +5318,19 @@ describe('CourseTable', () => {
         try {
             await flushPromises()
             const vm = wrapper.vm as any
-            vm.startEditingDateWork({ id: 65, teaching_course_id: 18, type: 'A5', is_group_work: true, groups: [
+            const work = { id: 65, teaching_course_id: 18, type: 'A5', is_group_work: true, groups: [
                 { name: 'Einzelbeurteilungen', student_ids: [12, 13, 14], grade: '5', use_individual_grades: true,
                     grades: [{ student_id: '12', grade: 0 }, { student_id: 13, grade: 'NA' }] },
                 { name: 'Gemeinsame Beurteilung', student_ids: [15], grade: '2', grades: [] },
-            ] })
+            ] }
+            useCourseWorkStore(pinia).courseWorks = [work] as never
+            vm.startEditingDateWork(work)
             vm.workDialogTab = 'groups'
             await flushPromises()
 
+            const groupsPanel = wrapper.get('[data-testid="course-table-work-groups-panel"]')
+            const pdfButton = groupsPanel.get('[href="/api/admin/teaching/course_works/65/groups-pdf"]')
+            expect(pdfButton.text()).toContain('Gruppenübersicht als PDF')
             const members = wrapper.get('[data-testid="course-table-work-group-card-0"]').findAll('.course-table-work-group-student-chip')
             expect(members.map(member => member.text().replace(/\s+/g, ' ').trim())).toEqual(['Alpha, Ada · 0', 'Beta, Ben · NA', 'Gamma, Cora'])
             expect(wrapper.get('[data-testid="course-table-work-group-card-1"]').get('.course-table-work-group-student-chip').text()).toContain('Delta, Dora')

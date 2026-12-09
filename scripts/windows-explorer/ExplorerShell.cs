@@ -65,14 +65,23 @@ namespace Schooltool.Explorer
             }
         }
 
+        internal static bool HandlerConflicts(string executable)
+        {
+            using (var existing = Registry.CurrentUser.OpenSubKey(Handler + @"\shell\open\command"))
+                return existing != null && !String.Equals(existing.GetValue("") as string, HandlerCommand(executable),
+                    StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static void InstallHandler(string executable)
         {
-            string command = "\"" + executable + "\" \"%1\"";
-            using (var existing = Registry.CurrentUser.OpenSubKey(Handler + @"\shell\open\command"))
-            {
-                if (existing != null && !String.Equals(existing.GetValue("") as string, command, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("Windows hat bereits einen anderen Schooltool-Client registriert.");
-            }
+            if (HandlerConflicts(executable))
+                throw new IOException("Windows hat bereits einen anderen Schooltool-Client registriert.");
+
+            string command = HandlerCommand(executable);
+            using (var existing = Registry.CurrentUser.OpenSubKey(Handler))
+            using (var open = existing == null ? null : existing.OpenSubKey(@"shell\open\command"))
+                if (open != null && existing.GetValue("URL Protocol") is string)
+                    return;
 
             try
             {
@@ -92,10 +101,15 @@ namespace Schooltool.Explorer
         {
             bool owned;
             using (var command = Registry.CurrentUser.OpenSubKey(Handler + @"\shell\open\command"))
-                owned = command != null && String.Equals(command.GetValue("") as string, "\"" + executable + "\" \"%1\"", StringComparison.OrdinalIgnoreCase);
+                owned = command != null && String.Equals(command.GetValue("") as string, HandlerCommand(executable), StringComparison.OrdinalIgnoreCase);
             if (owned)
                 Registry.CurrentUser.DeleteSubKeyTree(Handler, false);
             NotifyShell();
+        }
+
+        private static string HandlerCommand(string executable)
+        {
+            return "\"" + executable + "\" \"%1\"";
         }
 
         internal void Open()

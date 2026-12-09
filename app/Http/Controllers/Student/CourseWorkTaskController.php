@@ -100,7 +100,7 @@ class CourseWorkTaskController extends Controller
                 ->orWhereJsonContains('status->automation_enabled', false)
                 ->orWhereRaw("JSON_CONTAINS(JSON_EXTRACT(status, '$.assignment_mail.batches.*.recipients[*].student_id'), ?)", [(string) (int) $student->id]))
             ->orderBy('id')
-            ->select(['id', 'teaching_course_id', 'title', 'date_for_all_groups', 'finish_until_date', 'finish_until_time', 'groups'])
+            ->select(['id', 'teaching_course_id', 'title', 'date_for_all_groups', 'finish_until_date', 'finish_until_time', 'groups', 'is_group_work'])
             ->selectRaw(<<<'SQL'
                 (
                     COALESCE(JSON_LENGTH(NULLIF(JSON_EXTRACT(status, '$.multiple_choice_tests'), CAST('null' AS JSON))), 0) > 0
@@ -109,6 +109,7 @@ class CourseWorkTaskController extends Controller
                 JSON_OBJECT(
                     'automation_enabled', JSON_EXTRACT(status, '$.automation_enabled'),
                     'submission_method', JSON_EXTRACT(status, '$.submission_method'),
+                    'portal_submissions', IF(is_group_work, JSON_EXTRACT(status, '$.portal_submissions'), NULL),
                     'portal_submission_reopenings', JSON_EXTRACT(status, '$.portal_submission_reopenings'),
                     'student_distribution', JSON_OBJECT(
                         'student_ids', JSON_EXTRACT(status, '$.student_distribution.student_ids'),
@@ -194,10 +195,10 @@ class CourseWorkTaskController extends Controller
                 }
                 $work = $course->teachingCourseWorks()->lockForUpdate()->findOrFail($course_work->id);
                 $work->setRelation('teachingCourse', $course);
-                $this->assertPortalSubmissionOpen($work, $student, $distribution, $reopening);
+                $group = $this->assertPortalSubmissionOpen($work, $student, $distribution, $reopening, $fileId === null);
                 $adopted = false;
                 if ($prepared !== null) {
-                    $adopted = $submissions->recordUpload($work, $student, $prepared);
+                    $adopted = $submissions->recordUpload($work, $student, $prepared, $group['key'] ?? null);
                 } elseif ($fileId !== null) {
                     $submissions->withdraw($work, $student, $fileId);
                 }
@@ -217,8 +218,9 @@ class CourseWorkTaskController extends Controller
         return response()->json(['files' => $receipts])->header('Cache-Control', 'private, no-store');
     }
 
+    /** @return array{key:string,members:list<int>}|null */
     private function assertPortalSubmissionOpen(TeachingCourseWork $work, User $student,
-        TeachingWorkStudentDistribution $distribution, TeachingWorkPortalReopening $reopening): void
+        TeachingWorkStudentDistribution $distribution, TeachingWorkPortalReopening $reopening, bool $upload = true): ?array
     {
         $status = $distribution->studentTaskStatus($work, $student);
         abort_unless($status !== null, 404);
@@ -229,6 +231,19 @@ class CourseWorkTaskController extends Controller
         }
         abort_unless((TeachingWorkSubmissions::method($work)['channel'] ?? null) === 'portal', 409, 'Für diese Aufgabe ist keine Abgabe im Schülerbereich vorgesehen.');
         abort_if($personal?->isPast() ?? TeachingWorkSubmissions::expired($work), 409, 'Die Abgabefrist ist abgelaufen.');
+        if (! $work->is_group_work) {
+            return null;
+        }
+
+        $group = $distribution->portalSubmissionGroups($work)[(int) $student->id] ?? null;
+        abort_if($group === null, 409, 'Dir ist keine eindeutige Gruppe für diese Arbeit zugeordnet.');
+        abort_unless($upload, 409, 'Eine Gruppenabgabe kann nur nach Rücksprache mit der Lehrkraft geändert werden.');
+        $receipts = TeachingWorkSubmissions::groupReceipts($work, $group['members'], $group['key']);
+        abort_if(TeachingWorkSubmissions::groupHasSubmitted($receipts)
+            && ($personal === null || ! $reopening->allowsAnotherGroupSubmission($work, $student, $group['key'], $receipts)),
+            409, 'Deine Gruppe hat bereits abgegeben.');
+
+        return $group;
     }
 
     public function download(int $courseId, TeachingCourseWork $course_work, string $fileId, ParentStudentAccessService $access, TeachingWorkStudentDistribution $distribution): StreamedResponse

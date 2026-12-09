@@ -624,15 +624,21 @@ class TeachingWorkStudentDistribution
     /** @return list<int> */
     public function recipients(TeachingCourseWork $work, bool $lock = false, ?array $groups = null): array
     {
-        $assigned = collect($groups ?? $work->groups ?? [])->flatMap(fn (array $group): array => $group['student_ids'] ?? [])->map(fn (mixed $id): int => (int) $id)->unique();
+        return array_values(array_unique($this->recipientAccounts($work, $lock, $groups ?? $work->groups ?? [])));
+    }
+
+    /** @return array<int,int> */
+    private function recipientAccounts(TeachingCourseWork $work, bool $lock, array $groups, bool $includeInactive = false): array
+    {
+        $assigned = collect($groups)->flatMap(fn (array $group): array => $group['student_ids'] ?? [])->map(fn (mixed $id): int => (int) $id)->unique();
 
         $query = $work->teachingCourse->teachingCourseStudents()->whereNull('canceled_at')->whereIn('user_id', $assigned)
             ->with('user:id,is_active');
         $memberships = ($lock ? $query->lockForUpdate() : $query)->get(['id', 'user_id']);
         $directIds = $memberships->pluck('user_id')->map(fn (mixed $id): int => (int) $id)->all();
-        $ids = $memberships->filter(fn ($membership): bool => $membership->user
-            && ($membership->user->is_active === null || (bool) $membership->user->is_active))
-            ->pluck('user_id')->map(fn (mixed $id): int => (int) $id)->all();
+        $accounts = $memberships->filter(fn ($membership): bool => $membership->user
+            && ($includeInactive || $membership->user->is_active === null || (bool) $membership->user->is_active))
+            ->pluck('user_id')->mapWithKeys(fn (mixed $id): array => [(int) $id => (int) $id])->all();
         $importsQuery = $work->teachingCourse->teachingCourseStudents()->whereNull('canceled_at')->whereNull('user_id')
             ->whereIn('import116_id', $assigned)->with('import116.user.roles');
         $seenImports = [];
@@ -649,15 +655,15 @@ class TeachingWorkStudentDistribution
                 || (int) $user->school_id !== (int) $work->teachingCourse->school_id) {
                 throw ValidationException::withMessages(['students' => 'Eine Gruppenkennung ist nicht eindeutig einem Schülerkonto zugeordnet.']);
             }
-            if ($user->is_active === null || (bool) $user->is_active) {
+            if ($includeInactive || $user->is_active === null || (bool) $user->is_active) {
                 if (! $user->hasRole('student', 'web')) {
                     throw ValidationException::withMessages(['students' => 'Für eine Person der Prüfungsgruppe fehlt die Schülerrolle.']);
                 }
-                $ids[] = (int) $user->id;
+                $accounts[$sourceId] = (int) $user->id;
             }
         }
 
-        return array_values(array_unique($ids));
+        return $accounts;
     }
 
     /** @return list<int> */
@@ -816,14 +822,25 @@ class TeachingWorkStudentDistribution
             return $dates === null ? null : [
                 'id' => $work->id, 'status' => 'manual', 'title' => $work->title, 'dates' => $dates,
             ] + $this->studentTaskDeadlines($work)
-                + ($method === null ? [] : ['submission_method' => $method]);
+                + ($method === null ? [] : ['submission_method' => $method])
+                + $this->groupSubmissionSummary($work, $student, 'manual');
         }
 
         $personal = app(TeachingWorkPortalReopening::class)->deadlineFor($work, $student, $status);
 
         return ['id' => $work->id, 'status' => $status] + $this->studentTaskDeadlines($work)
             + ($personal ? ['submission_deadline_at' => $personal->toIso8601String()] : [])
-            + ($method === null ? [] : ['submission_method' => $method]);
+            + ($method === null ? [] : ['submission_method' => $method])
+            + $this->groupSubmissionSummary($work, $student, $status);
+    }
+
+    private function groupSubmissionSummary(TeachingCourseWork $work, User $student, string $status): array
+    {
+        if (! $work->is_group_work || (TeachingWorkSubmissions::method($work)['channel'] ?? null) !== 'portal') {
+            return [];
+        }
+
+        return array_intersect_key($this->studentSubmissionDetails($work, $student, $status), ['group_submission' => true, 'can_submit' => true]);
     }
 
     /** @return list<string>|null */
@@ -882,18 +899,52 @@ class TeachingWorkStudentDistribution
     private function studentSubmissionDetails(TeachingCourseWork $work, User $student, string $status): array
     {
         $method = TeachingWorkSubmissions::method($work);
+        $groupPortal = $work->is_group_work && ($method['channel'] ?? null) === 'portal';
+        $group = $groupPortal ? ($this->portalSubmissionGroups($work)[(int) $student->id] ?? null) : null;
         $files = TeachingWorkSubmissions::receipts($work, $student);
         if ($method === null && $files === []) {
             return [];
         }
 
-        $personal = app(TeachingWorkPortalReopening::class)->deadlineFor($work, $student, $status);
+        $reopening = app(TeachingWorkPortalReopening::class);
+        $personal = $reopening->deadlineFor($work, $student, $status);
+        $groupFiles = $group === null ? [] : TeachingWorkSubmissions::groupReceipts($work, $group['members'], $group['key']);
+        $groupSubmitted = TeachingWorkSubmissions::groupHasSubmitted($groupFiles);
+        $groupMaySubmit = ! $groupPortal || ($group !== null && (! $groupSubmitted
+            || ($personal && ! $personal->isPast() && $reopening->allowsAnotherGroupSubmission($work, $student, $group['key'], $groupFiles))));
 
         return ['submission_method' => $method, 'submission_files' => $files,
             'can_submit' => (int) auth()->id() === (int) $student->id && ($method['channel'] ?? null) === 'portal'
+                && $groupMaySubmit
                 && ($personal ? ! $personal->isPast()
                     : in_array($status, TeachingWorkSubmissions::OPEN_TASK_STATUSES, true) && ! TeachingWorkSubmissions::expired($work))]
-            + ($personal ? ['submission_deadline_at' => $personal->toIso8601String()] : []);
+            + ($personal ? ['submission_deadline_at' => $personal->toIso8601String()] : [])
+            + ($groupPortal ? ['group_submission' => ['assigned' => $group !== null, 'submitted' => $groupSubmitted,
+                'revision' => hash('sha256', serialize($groupFiles))]] : []);
+    }
+
+    /** @return array<int,array{key:string,members:list<int>}> */
+    public function portalSubmissionGroups(TeachingCourseWork $work): array
+    {
+        $workGroups = $work->groups ?? [];
+        $accounts = $this->recipientAccounts($work, false, $workGroups, includeInactive: true);
+        $groups = collect($workGroups)->map(function (array $group) use ($accounts): array {
+            $ids = array_unique(array_map('intval', $group['student_ids'] ?? []));
+            sort($ids, SORT_NUMERIC);
+
+            return ['key' => implode(',', $ids), 'members' => array_values(array_unique(array_intersect_key($accounts, array_flip($ids))))];
+        });
+        // A legacy duplicate assignment cannot borrow or supply a receipt across groups.
+        $ambiguous = $groups->pluck('members')->flatten()->duplicates()->all();
+        $assignments = [];
+        foreach ($groups as $group) {
+            $group['members'] = array_values(array_diff($group['members'], $ambiguous));
+            foreach ($group['members'] as $id) {
+                $assignments[$id] = $group;
+            }
+        }
+
+        return $assignments;
     }
 
     /**

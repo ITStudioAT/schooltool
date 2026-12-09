@@ -142,22 +142,42 @@ it('uses the same personal root from a directly signed-in linked account and ret
     $this->postJson(route('windows-explorer.folders'), [], $headers)->assertForbidden();
 });
 
-it('offers the unsigned pilot package only in the local environment', function (): void {
+it('offers only the verified pilot ZIP to signed-in users on the local localhost instance', function (): void {
     $directory = storage_path('app/private/windows-explorer');
-    $package = $directory.'/Schooltool-Explorer.zip';
+    $name = 'Schooltool-Explorer-LOKAL-localhost-8000.zip';
+    $package = $directory.'/'.$name;
+    $setup = route('admin.windows-explorer.setup', absolute: false);
+    $download = route('admin.windows-explorer.package', absolute: false);
+    $localSetup = 'http://localhost:8000'.$setup;
+    $localDownload = 'http://localhost:8000'.$download;
     File::ensureDirectoryExists($directory);
     File::put($package, 'synthetic local pilot');
 
     try {
-        $this->actingAs(windowsExplorerUser());
-        $this->get(route('admin.windows-explorer.setup'))->assertSee('Die Schul-IT stellt die freigegebene Windows-App bereit.');
-        $this->get(route('admin.windows-explorer.package'))->assertNotFound();
-
         app()->instance('env', 'local');
-        $this->get(route('admin.windows-explorer.setup'))->assertSee('Windows-Client für den lokalen Test herunterladen');
-        $this->get(route('admin.windows-explorer.package'))->assertDownload('Schooltool-Explorer.zip');
+        $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1']);
+        $this->head($localDownload)->assertUnauthorized();
+        $this->actingAs(windowsExplorerUser());
+        $this->head($localDownload)->assertNotFound();
+
+        File::put($package.'.sha256', hash_file('sha256', $package)."\n");
+        $this->get($localSetup)
+            ->assertSee('Kopplungscode eingeben')
+            ->assertDontSee($download, escape: false);
+        $this->head($localDownload)->assertOk()->assertHeader('Content-Type', 'application/zip');
+        $this->get($localDownload)->assertDownload($name)->assertHeader('Content-Type', 'application/zip');
+        $this->head('http://127.0.0.1:8000'.$download)->assertNotFound();
+        $this->head('http://localhost:9000'.$download)->assertNotFound();
+        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.10'])->get($localDownload)->assertNotFound();
+        $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1']);
+
+        app()->instance('env', 'production');
+        $this->get($localDownload)->assertNotFound();
+        app()->instance('env', 'local');
+        File::append($package, 'changed');
+        $this->head($localDownload)->assertNotFound();
     } finally {
-        File::delete($package);
+        File::delete([$package, $package.'.sha256']);
     }
 });
 
@@ -166,7 +186,9 @@ it('offers the approved MSIX of the current Schooltool release as a private dire
     try {
         app()->instance('env', 'production');
         $this->actingAs(windowsExplorerUser());
-        $this->get(route('admin.windows-explorer.setup'))->assertSee('Windows-Client kostenlos herunterladen');
+        $this->get(route('admin.windows-explorer.setup'))
+            ->assertSee('Kopplungscode eingeben')
+            ->assertDontSee(route('admin.windows-explorer.package', absolute: false), escape: false);
 
         $url = route('admin.windows-explorer.package');
         $download = $this->get($url)
@@ -198,8 +220,8 @@ it('withholds the production download when the release checks fail', function (s
 
         $this->get(route('admin.windows-explorer.setup'))
             ->assertOk()
-            ->assertSee('Der Windows-Client steht noch nicht zum Download bereit.')
-            ->assertDontSee('Windows-Client kostenlos herunterladen');
+            ->assertSee('Windows-App öffnen')
+            ->assertDontSee(route('admin.windows-explorer.package', absolute: false), escape: false);
         $this->get(route('admin.windows-explorer.package'))->assertNotFound();
     } finally {
         File::delete($path);
@@ -210,7 +232,8 @@ it('restricts the production MSIX to eligible signed-in accounts', function (): 
     $path = windowsExplorerReleasePackage();
     try {
         app()->instance('env', 'production');
-        $this->get(route('admin.windows-explorer.setup'))->assertDontSee('Windows-Client kostenlos herunterladen');
+        $this->get(route('admin.windows-explorer.setup'))
+            ->assertDontSee(route('admin.windows-explorer.package', absolute: false), escape: false);
         $this->get(route('admin.windows-explorer.package'))->assertUnauthorized();
 
         $teacher = windowsExplorerUser('teacher');
@@ -317,5 +340,9 @@ it('disconnects only the Windows device presenting its own access', function ():
     $this->getJson(route('windows-explorer.status'), $first)->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
     $this->getJson(route('windows-explorer.status'), $second)->assertNoContent()->assertHeader('X-Schooltool-Storage-Id', $storageId);
     $this->postJson(route('windows-explorer.folders'), [], $second)->assertOk();
-    $this->get(route('admin.windows-explorer.setup'))->assertSee('Windows-Zugriff aktiv');
+    $this->get(route('admin.windows-explorer.setup'))
+        ->assertSee('Windows-Zugriff aktiv')
+        ->assertSee('Im Windows-Explorer öffnen')
+        ->assertSee('Windows-Zugriffe für dieses Konto widerrufen')
+        ->assertDontSee(route('admin.windows-explorer.package', absolute: false), escape: false);
 });

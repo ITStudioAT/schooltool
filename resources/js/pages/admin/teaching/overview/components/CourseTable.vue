@@ -1490,6 +1490,7 @@
                                             @click="openRandomGroupsDialog">
                                             Zufällige Gruppen
                                         </v-btn>
+                                        <WorkGroupOverviewPdf :work="savedWorkDialogWork" :disabled="workSaving" />
                                         <v-btn
                                             v-if="hasUnassignedWorkGroupStudents"
                                             color="primary"
@@ -2752,6 +2753,7 @@ import { manualWorkStatusLabel, workCompletedLabel, workForProgressDate, workHas
 import WorkContextCopy from './WorkContextCopy.vue'
 import SokratesWarningCopy from './SokratesWarningCopy.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
+import WorkGroupOverviewPdf from './WorkGroupOverviewPdf.vue'
 import WorkDispatchLog from './WorkDispatchLog.vue'
 import WorkDispatchStatus from './WorkDispatchStatus.vue'
 import WorkCellStatus from './WorkCellStatus.vue'
@@ -2785,7 +2787,7 @@ function courseTableEntry(entry, source) {
 }
 
 export default {
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy },
+    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy },
 
     emits: ['update:activeSemester', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 

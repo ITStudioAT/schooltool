@@ -369,9 +369,10 @@
                     <div :style="pending_group_work !== null ? 'pointer-events:none; opacity:0.6' : ''">
                         <div v-if="work_form.is_group_work">
                             <v-card variant="outlined" class="pa-3 mb-3">
-                                <div class="d-flex align-center ga-2 mb-2">
+                                <div class="d-flex align-center flex-wrap ga-2 mb-2">
                                     <div class="text-caption text-medium-emphasis text-uppercase">Gruppen</div>
                                     <v-spacer />
+                                    <WorkGroupOverviewPdf :work="savedWorkForTitle" :disabled="is_saving" />
                                     <v-chip size="x-small" variant="tonal" :color="assignedStudentsCount === totalCourseStudentsCount && totalCourseStudentsCount > 0 ? 'success' : 'default'">
                                         {{ assignedStudentsCount }} / {{ totalCourseStudentsCount }} Schüler:innen zugeordnet
                                     </v-chip>
@@ -965,6 +966,7 @@ import { canEditWorkTitle } from '@/helpers/workTitlePermission'
 import WorkCreationModule from './WorkCreationModule.vue'
 import { clearWorkCreation, pendingWorkCreation, workCreationRequest } from '@/helpers/workCreationReceipt'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
+import WorkGroupOverviewPdf from './WorkGroupOverviewPdf.vue'
 import WorkDispatchLog from './WorkDispatchLog.vue'
 import WorkDispatchStatus from './WorkDispatchStatus.vue'
 import WorkCellStatus from './WorkCellStatus.vue'
@@ -987,7 +989,7 @@ import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExercise
 import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 
 export default {
-    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
+    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
 
     async beforeMount() {
         this.adminStore = useAdminStore()

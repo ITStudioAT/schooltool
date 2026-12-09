@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -124,14 +125,97 @@ namespace Schooltool.Explorer
                 "Schooltool", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
                 return;
 
-            Directory.CreateDirectory(InstallDirectory);
-            string sourceIcon = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "schooltool.ico");
-            File.Copy(sourceIcon, Path.Combine(InstallDirectory, "schooltool.ico"), true);
-            File.Copy(Application.ExecutablePath, executable, true);
-            ExplorerShell.InstallHandler(executable);
-            ExplorerShell.Start(executable);
+            while (true)
+            {
+                bool exclusive;
+                using (var mutex = new Mutex(true, Instance, out exclusive))
+                {
+                    if (exclusive)
+                    {
+                        try { InstallFiles(executable); }
+                        finally { mutex.ReleaseMutex(); }
+                    }
+                }
+                if (exclusive)
+                    break;
+
+                if (MessageBox.Show("Schooltool läuft noch im Windows-Infobereich. Wähle dort am Schooltool-Symbol „Beenden“ und klicke dann hier auf „Wiederholen“.",
+                    "Schooltool-Update wartet", MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) != DialogResult.Retry)
+                    return;
+            }
+
+            try
+            {
+                using (var installed = Process.Start(new ProcessStartInfo(executable) { UseShellExecute = false }))
+                    if (installed == null)
+                        throw new IOException("Schooltool did not start.");
+            }
+            catch (Exception exception)
+            {
+                throw new SetupException("Schooltool wurde installiert, konnte aber nicht gestartet werden. Öffne Schooltool erneut.", exception);
+            }
+        }
+
+        private static void InstallFiles(string executable)
+        {
+            string icon = Path.Combine(InstallDirectory, "schooltool.ico");
+            string suffix = ".update-" + Guid.NewGuid().ToString("N");
+            string stagedExecutable = executable + suffix;
+            string stagedIcon = icon + suffix;
+            string step = "Die Windows-Verknüpfung konnte nicht geprüft werden.";
+            const string update = "Die Schooltool-Programmdatei konnte nicht aktualisiert werden.";
+            try
+            {
+                if (ExplorerShell.HandlerConflicts(executable))
+                    throw new SetupException("Windows hat bereits einen anderen Schooltool-Client für diese Verknüpfung registriert.");
+
+                step = "Das Installationspaket konnte nicht vorbereitet werden. Entpacke das ZIP vollständig und prüfe den Zugriff auf deinen Windows-Benutzerordner.";
+                Directory.CreateDirectory(InstallDirectory);
+                File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "schooltool.ico"), stagedIcon);
+                File.Copy(Application.ExecutablePath, stagedExecutable);
+
+                step = update;
+                InstallFile(stagedExecutable, executable);
+                step = "Das Schooltool-Symbol konnte nicht gespeichert werden.";
+                InstallFile(stagedIcon, icon);
+                step = "Die Windows-Verknüpfung für Schooltool konnte nicht eingerichtet werden.";
+                ExplorerShell.InstallHandler(executable);
+            }
+            catch (SetupException) { throw; }
+            catch (Exception exception)
+            {
+                if (step == update && (exception.HResult == unchecked((int)0x80070020) ||
+                    exception.HResult == unchecked((int)0x80070021) || exception.HResult == unchecked((int)0x80070497)))
+                    step = "Windows verwendet die Schooltool-Programmdatei noch. Beende Schooltool im Infobereich und öffne das Setup erneut.";
+                throw new SetupException(step, exception);
+            }
+            finally
+            {
+                DeleteStagedFile(stagedExecutable);
+                DeleteStagedFile(stagedIcon);
+            }
+        }
+
+        private static void InstallFile(string staged, string destination)
+        {
+            if (File.Exists(destination))
+                File.Replace(staged, destination, null);
+            else
+                File.Move(staged, destination);
+        }
+
+        private static void DeleteStagedFile(string path)
+        {
+            try { File.Delete(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 #endif
+
+        private sealed class SetupException : IOException
+        {
+            internal SetupException(string message, Exception inner = null) : base(message, inner) { }
+        }
 
         private static void ShowError(Exception exception)
         {
@@ -140,7 +224,7 @@ namespace Schooltool.Explorer
 
         internal static string ErrorMessage(Exception exception)
         {
-            if (exception is ExplorerRequestException)
+            if (exception is ExplorerRequestException || exception is SetupException)
                 return exception.Message;
             if (exception is UnauthorizedAccessException || exception.HResult == unchecked((int)0x80070005) ||
                 exception.HResult == unchecked((int)0x800704ec))

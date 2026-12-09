@@ -15,6 +15,16 @@ it('counts only an active portal file for its own student, also after changing t
     expect(workSubmissionStatus({ ...work, status: { portal_submissions: [{ ...file, withdrawn_at: '2026-10-14T09:00:00Z' }] } }, 12, now).state).toBe('unknown')
 })
 
+it('counts a portal file for the members of its work group and not for another group', () => {
+    const work = { id: 65, is_group_work: true, groups: [{ student_ids: [12, 13] }, { student_ids: [14, 15] }],
+        status: { portal_submissions: [{ student_id: 12, id: 'upload', sha256: 'a'.repeat(64), submitted_at: '2026-10-14T08:00:00Z' }] } }
+    expect(workSubmissionStatus(work, 12, now)).toMatchObject({ state: 'received' })
+    expect(workSubmissionStatus(work, 13, now)).toMatchObject({ state: 'received' })
+    expect(workSubmissionStatus(work, 14, now)).toMatchObject({ state: 'unknown' })
+    expect(workSubmissionStatus({ ...work, groups: [{ student_ids: [12, 13] }, { student_ids: [12, 14] }] }, 13, now))
+        .toMatchObject({ state: 'unknown' })
+})
+
 function fixture(state = 'received') {
     const record = { participant_id: 'person-12', record_checksum: 'a'.repeat(64), submission_state: state,
         evaluation_state: 'open', total_minor: null, email_collected_at: null, submission_note: '' }

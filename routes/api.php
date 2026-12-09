@@ -885,6 +885,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/import116/runs/reset', [Import116Controller::class, 'resetRuns']);
         Route::delete('/admin/teaching/import116/runs/{import116_run}', [Import116Controller::class, 'destroyRun']);
         Route::get('/admin/teaching/course_works/{course_work}/ai-export', [CourseWorkController::class, 'aiExport'])->name('teaching.course-works.ai-export');
+        Route::get('/admin/teaching/course_works/{course_work}/groups-pdf', [CourseWorkController::class, 'groupsPdf'])->name('teaching.course-works.groups-pdf');
         Route::get('/admin/teaching/course_works/{course_work}/email-preparation-preview', [CourseWorkController::class, 'emailPreparationPreview'])->name('teaching.course-works.email-preparation-preview');
         Route::post('/admin/teaching/course_works/{course_work}/postmark-test/preview', [ConnectionStatusController::class, 'prepareWorkPostmarkTest'])
             ->middleware([StartSession::class, 'throttle:10,1'])->name('teaching.course-works.postmark-test.preview');

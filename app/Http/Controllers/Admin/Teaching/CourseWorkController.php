@@ -19,6 +19,7 @@ use App\Services\MultipleChoice\McTestExchange;
 use App\Services\MultipleChoice\McTestFolder;
 use App\Services\MultipleChoice\McTestService;
 use App\Services\NetworkTestService;
+use App\Services\PdfTableGenerator;
 use App\Services\TeachingAssessmentRuns;
 use App\Services\TeachingCourseStudentActivity;
 use App\Services\TeachingCourseStudentEntryService;
@@ -38,7 +39,9 @@ use App\Services\TeachingWorkMultipleChoice;
 use App\Services\TeachingWorkRefreshProgress;
 use App\Services\TeachingWorkStudentDistribution;
 use App\Services\TeachingWorkSubmissions;
+use Carbon\CarbonImmutable;
 use Closure;
+use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -46,6 +49,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -55,6 +59,107 @@ use Throwable;
 
 class CourseWorkController extends Controller
 {
+    public function groupsPdf(
+        TeachingCourseWork $course_work,
+        TeachingCourseWorkEntrySyncService $workEntries,
+        TeachingCourseStudentActivity $studentActivity,
+        TeachingCourseStudentEntryService $studentEntries,
+        PdfTableGenerator $pdf,
+    ): Responsable {
+        $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
+        $course = $course_work->teachingCourse;
+        abort_unless($actor && $course, 403);
+        $this->authorizeTeachingCourseAccess($course, $actor);
+        abort_unless($course_work->is_group_work, 404);
+
+        $names = [];
+        $activeNames = [];
+        $registeredIds = [];
+        $importIds = [];
+        foreach ($course->teachingCourseStudents()->with(['user', 'import116.user'])->get() as $membership) {
+            $user = $studentActivity->resolve($membership, $course);
+            $import = $membership->import116;
+            $validImport = $import && (int) $import->school_id === (int) $course->school_id
+                && (int) $import->schoolyear_id === (int) $course->schoolyear_id;
+            if (! $user && ! $validImport) {
+                continue;
+            }
+
+            $person = $user ?? $import;
+            $personKey = $user ? "user:{$user->id}" : "import:{$import->id}";
+            $name = implode(', ', array_filter([trim((string) $person->last_name), trim((string) $person->first_name)]));
+            $names[$personKey] = $name !== '' ? $name : 'Schüler:in ohne Namen';
+            if ($membership->canceled_at === null && ($user?->is_active === null || (bool) $user->is_active)) {
+                $activeNames[$personKey] = $names[$personKey];
+            }
+            if ($user) {
+                $registeredIds[$user->id] = $personKey;
+            }
+            if ($validImport) {
+                $importIds[$import->id] = $personKey;
+            }
+        }
+
+        $studentIds = $registeredIds + $importIds;
+        $groups = $workEntries->groupsForWork($course_work);
+        $rows = [];
+        $assigned = [];
+        foreach ($groups as $index => $group) {
+            $memberIds = array_intersect_key($studentIds, array_fill_keys($group['student_ids'] ?? [], true));
+            $members = array_intersect_key($names, array_fill_keys($memberIds, true));
+            $assigned += $members;
+            $groupName = trim((string) ($group['name'] ?? '')) ?: 'Gruppe '.($index + 1);
+            $groupDate = filled($group['date'] ?? null) ? CarbonImmutable::parse($group['date']) : $course_work->date_for_all_groups;
+            array_push($rows, ...$this->groupPdfRows($groupName, $groupDate?->format('d.m.Y') ?? '—', $members));
+        }
+
+        $unassigned = array_diff_key($activeNames, $assigned);
+        if ($unassigned !== []) {
+            array_push($rows, ...$this->groupPdfRows('Nicht zugeordnet', '—', $unassigned));
+        }
+
+        $type = $studentEntries->entryDefinitionsForCourse($this->teachingCourseActor($actor, $course), $course)
+            ->firstWhere('short_name', $course_work->type);
+        $descriptionHtml = preg_replace('~<(?:br\b[^>]*|/(?:p|div|li))>~i', ' ', $course_work->description);
+        $description = Str::squish(html_entity_decode(strip_tags($descriptionHtml ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+
+        return $pdf->generate([
+            'title' => trim((string) $course_work->title) ?: 'Gruppenarbeit',
+            'subtitle' => 'Gruppenübersicht · '.$course->title,
+            'user_name' => $actor->full_name,
+            'print_date_time' => now('Europe/Vienna')->format('d.m.Y · H:i'),
+            'metadata' => [
+                'Typ' => $type?->name ?: ($course_work->type ?: '—'),
+                'Termin' => $course_work->date_for_all_groups?->format('d.m.Y') ?? '—',
+                'Endgültige Abgabefrist' => $course_work->finalDeadlineLabel() ?? '—',
+                'Gruppen' => count($groups),
+            ],
+            'columns' => [
+                ['key' => 'group', 'label' => 'Gruppe', 'width' => '31%'],
+                ['key' => 'date', 'label' => 'Gruppentermin', 'width' => '23%'],
+                ['key' => 'members', 'label' => 'Mitglieder', 'width' => '46%'],
+            ],
+            'rows' => $rows,
+            'empty_message' => 'Für diese Gruppenarbeit sind noch keine Gruppen definiert.',
+            'note' => $description !== '' ? 'Beschreibung · '.$description : '',
+        ])->download((Str::slug((string) $course_work->title) ?: 'gruppenarbeit').'-gruppen.pdf')
+            ->headers(['Cache-Control' => 'private, no-store']);
+    }
+
+    /** @param array<string, string> $members
+     * @return list<array{group: string, date: string, members: list<string>}>
+     */
+    private function groupPdfRows(string $group, string $date, array $members): array
+    {
+        natcasesort($members);
+
+        // Dompdf cannot split a single table row across pages.
+        return array_map(
+            fn (array $names): array => ['group' => $group, 'date' => $date, 'members' => $names],
+            array_chunk($members ?: ['Keine Mitglieder zugeordnet'], 12),
+        );
+    }
+
     public function studentDistributionPreview(TeachingCourseWork $course_work, TeachingWorkStudentDistribution $distribution): JsonResponse
     {
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);

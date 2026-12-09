@@ -30,6 +30,26 @@ class TeachingWorkPortalReopening
         return $work->studentReleaseEnded() || $standard?->lessThan($deadline) ? $deadline : null;
     }
 
+    public function allowsAnotherGroupSubmission(TeachingCourseWork $work, User $student, string $groupKey, array $receipts): bool
+    {
+        $record = $this->records($work)->firstWhere('student_id', (int) $student->id);
+        if (isset($record['group_submission_count'])) {
+            return ($record['group_key'] ?? null) === $groupKey && $record['group_submission_count'] === count($receipts);
+        }
+
+        // Older openings have no saved count. A receipt during the extended window consumes that opening.
+        $standardDeadline = TeachingWorkSubmissions::deadline($work);
+        $closedAt = $standardDeadline === null ? PHP_INT_MAX : $standardDeadline->timestamp;
+        $endedAt = strtotime($work->status['student_distribution']['ended_at'] ?? '');
+        $closedAt = $endedAt === false ? $closedAt : min($closedAt, $endedAt);
+
+        return $record !== null && $closedAt !== PHP_INT_MAX && collect($receipts)->every(function (array $receipt) use ($closedAt): bool {
+            $submittedAt = strtotime($receipt['submitted_at'] ?? '');
+
+            return $submittedAt !== false && $submittedAt <= $closedAt;
+        });
+    }
+
     /** Check while holding the work lock used for reopening and uploads. */
     public function hasActiveDeadline(TeachingCourseWork $work): bool
     {
@@ -52,8 +72,8 @@ class TeachingWorkPortalReopening
             && ($work->studentReleaseEnded() || TeachingWorkSubmissions::expired($work)), 409,
             'Nur geschlossene Portalabgaben können wieder geöffnet werden.');
 
-        // The student portal has one submission per person and work. A person assigned to
-        // multiple dates cannot be reopened for just one of those dates.
+        // The portal uses one reopening deadline per person and work. A person assigned
+        // to multiple dates cannot be reopened for just one of those dates.
         $fallback = $work->date_for_all_groups?->format('Y-m-d') ?? '';
         $groupsByDate = collect($work->groups ?? [])->groupBy(fn (array $group): string => $group['date'] ?? $fallback);
         if ($groupsByDate->isEmpty()) {
@@ -68,6 +88,9 @@ class TeachingWorkPortalReopening
         $otherRecipients = $recipientsByDate->except($slot)->flatten()->all();
         $assigned = $recipientsByDate->get($slot);
         $studentIds = array_diff($assigned, $otherRecipients);
+        if ($work->is_group_work) {
+            $studentIds = array_intersect($studentIds, array_keys($this->distribution->portalSubmissionGroups($work)));
+        }
         $records = $this->records($work)->keyBy('student_id');
         $students = User::query()->whereIn('id', $studentIds)->orderBy('last_name')->orderBy('first_name')->orderBy('id')
             ->get(['id', 'last_name', 'first_name'])
@@ -104,9 +127,16 @@ class TeachingWorkPortalReopening
 
         $endedAt = $work->status['student_distribution']['ended_at'] ?? null;
         $records = $this->records($work)->reject(fn (array $record): bool => in_array((int) $record['student_id'], $selected, true));
+        $groups = $work->is_group_work ? $this->distribution->portalSubmissionGroups($work) : [];
         foreach ($selected as $id) {
-            $records->push(['student_id' => $id, 'date' => $options['date'],
-                'ends_at' => $deadline->utc()->toIso8601String(), 'release_ended_at' => $endedAt]);
+            $record = ['student_id' => $id, 'date' => $options['date'],
+                'ends_at' => $deadline->utc()->toIso8601String(), 'release_ended_at' => $endedAt];
+            if (isset($groups[$id])) {
+                $group = $groups[$id];
+                $record['group_key'] = $group['key'];
+                $record['group_submission_count'] = count(TeachingWorkSubmissions::groupReceipts($work, $group['members'], $group['key']));
+            }
+            $records->push($record);
         }
         $work->update(['status' => [...$work->status, 'portal_submission_reopenings' => $records->values()->all()]]);
         $this->distribution->signalDeadlineChangeAfterCommit($work, $selected);

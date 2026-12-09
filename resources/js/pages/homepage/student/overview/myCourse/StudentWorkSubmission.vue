@@ -4,6 +4,11 @@
         <p v-if="task.submission_deadline_at" class="text-body-2">
             Persönliche Upload-Frist: {{ formatViennaDateTime(task.submission_deadline_at) }}
         </p>
+        <p v-if="groupSubmission" role="status" class="text-body-2">
+            <template v-if="!groupSubmission.assigned">Dir ist keine eindeutige Gruppe für diese Arbeit zugeordnet.</template>
+            <template v-else-if="groupSubmission.submitted">Deine Gruppe hat bereits abgegeben.</template>
+            <template v-else>Eine Abgabe pro Gruppe genügt. Jedes Gruppenmitglied kann sie hochladen.</template>
+        </p>
         <p v-if="(task.status === 'ended' && !reopened) || (method?.channel === 'portal' && expired)">Die Abgabe ist geschlossen.</p>
         <p v-else-if="!method">Die Lehrkraft hat den Abgabeweg noch nicht festgelegt.</p>
         <p v-else-if="method.channel === 'email'">
@@ -23,7 +28,7 @@
         <ul v-if="task.submission_files?.length" class="submission-receipts">
             <li v-for="file in task.submission_files" :key="file.id">
                 <span><strong>{{ file.name }}</strong><small>{{ file.withdrawn_at ? 'Zurückgezogen' : 'Abgegeben' }} · {{ formatTime(file.withdrawn_at || file.submitted_at) }}</small></span>
-                <v-btn v-if="canUpload && !file.withdrawn_at" min-height="44" variant="text" :disabled="!!busy"
+                <v-btn v-if="canUpload && !groupSubmission && !file.withdrawn_at" min-height="44" variant="text" :disabled="!!busy"
                     :loading="busy === file.id" @click="remove(file)">Zurückziehen</v-btn>
             </li>
         </ul>
@@ -40,6 +45,7 @@ import { store, withdraw } from '@/routes/student/course-work/submissions'
 const props = defineProps({ task: { type: Object, required: true }, courseId: { type: [String, Number], required: true }, expired: Boolean })
 const emit = defineEmits(['saved', 'refresh'])
 const method = computed(() => props.task.submission_method)
+const groupSubmission = computed(() => props.task.group_submission)
 const released = computed(() => ['released', 'email_delivery', 'manual'].includes(props.task.status || 'released'))
 const reopened = computed(() => Boolean(props.task.submission_deadline_at) && !props.expired)
 const canUpload = computed(() => method.value?.channel === 'portal' && props.task.can_submit
@@ -85,7 +91,7 @@ async function change(file) {
             response = await axios.post(store.url(route), data)
         }
         emit('saved', response.data.files)
-        notice.value = file ? 'Datei zurückgezogen.' : 'Deine Datei ist abgegeben.'
+        notice.value = file ? 'Datei zurückgezogen.' : groupSubmission.value ? '' : 'Deine Datei ist abgegeben.'
         resetPicker()
     } catch (failure) {
         error.value = Object.values(failure.response?.data?.errors || {}).flat()[0] || failure.response?.data?.message

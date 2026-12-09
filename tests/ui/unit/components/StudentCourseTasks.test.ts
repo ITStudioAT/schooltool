@@ -305,6 +305,34 @@ it('updates an already ended task when a personal upload window becomes availabl
     }
 })
 
+it('explains the group upload and displays the shared status when another member submits', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(new Date('2026-11-24T11:00:00Z'))
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const task = { id: 12, title: 'Gruppenauftrag', status: 'manual', submission_method: { channel: 'portal' },
+        can_submit: true, group_submission: { assigned: true, submitted: false, revision: 'before' } }
+    const complete = { ...task, can_submit: false, group_submission: { assigned: true, submitted: true, revision: 'after' } }
+    const get = vi.fn().mockResolvedValueOnce({ data: { tasks: [task] } })
+        .mockResolvedValueOnce({ data: { tasks: [complete], version: 'after' } })
+        .mockResolvedValueOnce({ data: { tasks: [{ ...complete, submission_files: [] }] } })
+    vi.stubGlobal('axios', { get })
+    const wrapper = mount(StudentCourseTasks, { props: { courseId: 4 } })
+    try {
+        await flushPromises()
+        const submission = wrapper.get('[aria-label="Meine Abgabe"]')
+        expect(submission.text()).toContain('Eine Abgabe pro Gruppe genügt.')
+        expect(submission.find('input[type=file]').exists()).toBe(true)
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(submission.text()).toContain('Deine Gruppe hat bereits abgegeben.')
+        expect(submission.text()).not.toContain('Zurückziehen')
+        expect(submission.find('input[type=file]').exists()).toBe(false)
+    } finally {
+        wrapper.unmount()
+        visibility.mockRestore()
+        vi.useRealTimers()
+    }
+})
+
 it('refreshes the deadline and linked test action on a private signal before the fallback timer', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')

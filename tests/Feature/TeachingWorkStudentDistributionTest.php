@@ -120,6 +120,150 @@ test('a configured portal submission works for an assigned manual task without a
     $as($this->student)->postJson($upload, ['file' => $document()])->assertConflict();
 });
 
+test('one successful portal upload counts for every member of its work group and leaves other groups free', function (): void {
+    config(['filesystems.teaching_work_submissions' => 'local']);
+    $other = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id])->assignRole('student');
+    $unassigned = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id])->assignRole('student');
+    foreach ([$other, $unassigned] as $student) {
+        $this->course->teachingCourseStudents()->create(['user_id' => $student->id]);
+    }
+    $this->work->update(['is_group_work' => true, 'groups' => [
+        ['student_ids' => [$this->student->id, $this->peer->id]], ['student_ids' => [$other->id]],
+    ], 'status' => [...$this->work->status, 'submission_method' => ['channel' => 'portal', 'email' => null]]]);
+    $upload = route('student.course-work.submissions.store', ['courseId' => $this->course->id, 'course_work' => $this->work]);
+    $as = function (User $student) {
+        Auth::guard('sanctum')->forgetUser();
+
+        return $this->actingAs($student, 'web');
+    };
+    $file = fn (string $name) => UploadedFile::fake()->createWithContent($name, 'Synthetische Abgabe');
+
+    $foreignSchool = School::factory()->create();
+    $foreignYear = Schoolyear::factory()->create(['school_id' => $foreignSchool->id]);
+    SchoolTool::factory()->create(['school_id' => $foreignSchool->id, 'active_schoolyear_id' => $foreignYear->id,
+        'teaching_visible_user' => true]);
+    grantSchoolToolLicenceForTests($foreignSchool, 'Lehrertool');
+    $foreignStudent = User::factory()->create(['school_id' => $foreignSchool->id, 'schoolyear_id' => $foreignYear->id])->assignRole('student');
+    $as($foreignStudent)->postJson($upload, ['file' => $file('Fremde-Schule.txt')])->assertNotFound();
+    $otherCourse = TeachingCourse::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id,
+        'user_id' => $this->teacher->id]);
+    $otherCourse->teachingCourseStudents()->create(['user_id' => $this->peer->id]);
+    $wrongCourseUrl = route('student.course-work.submissions.store', ['courseId' => $otherCourse->id, 'course_work' => $this->work]);
+    $as($this->peer)->postJson($wrongCourseUrl, ['file' => $file('Fremder-Kurs.txt')])->assertNotFound();
+    $as($unassigned)->postJson($upload, ['file' => $file('Ohne-Gruppe.txt')])->assertNotFound();
+    $as($this->peer)->getJson($this->tasksUrl)->assertOk()->assertJsonPath('tasks.0.group_submission.submitted', false)
+        ->assertJsonPath('tasks.0.can_submit', true);
+    $before = $this->getJson($this->tasksUrl.'?view=deadlines')->assertOk()->json('version');
+    $accepted = $this->postJson($upload, ['file' => $file('Gruppe-A.txt')])->assertOk()->json('files.0');
+    $as($this->student)->getJson($this->tasksUrl)->assertOk()->assertJsonPath('tasks.0.group_submission.submitted', true)
+        ->assertJsonPath('tasks.0.can_submit', false)->assertJsonCount(0, 'tasks.0.submission_files');
+    $this->getJson($this->tasksUrl.'?view=deadlines&version='.$before)->assertOk()
+        ->assertJsonPath('tasks.0.group_submission.submitted', true)->assertJsonPath('tasks.0.can_submit', false)
+        ->assertJsonMissingPath('tasks.0.submission_files');
+    $this->postJson($upload, ['file' => $file('Zu-spaet.txt')])->assertConflict()->assertJsonPath('message', 'Deine Gruppe hat bereits abgegeben.');
+    $as($this->peer)->deleteJson($upload.'/'.$accepted['id'])->assertConflict();
+    $as($other)->getJson($this->tasksUrl)->assertOk()->assertJsonPath('tasks.0.group_submission.submitted', false)
+        ->assertJsonPath('tasks.0.can_submit', true)->assertJsonCount(0, 'tasks.0.submission_files');
+    $this->postJson($upload, ['file' => $file('Gruppe-B.txt')])->assertOk()->assertJsonPath('files.0.name', 'Gruppe-B.txt');
+    expect(array_column($this->work->fresh()->status['portal_submissions'], 'student_id'))->toBe([$this->peer->id, $other->id]);
+});
+
+test('existing multiple portal receipts in a group are preserved and count as submitted', function (): void {
+    config(['filesystems.teaching_work_submissions' => 'local']);
+    $this->work->update(['is_group_work' => true, 'groups' => [['student_ids' => [$this->student->id, $this->peer->id]]],
+        'status' => [...$this->work->status, 'submission_method' => ['channel' => 'portal', 'email' => null]]]);
+    $submissions = app(TeachingWorkSubmissions::class);
+    foreach ([$this->student, $this->peer] as $index => $student) {
+        $upload = UploadedFile::fake()->createWithContent("Altbestand-{$index}.txt", 'Synthetischer Altbestand');
+        $submissions->recordUpload($this->work, $student, $submissions->prepareUpload($this->work, $student, $upload));
+    }
+    $status = $this->work->status;
+    foreach ($status['portal_submissions'] as &$receipt) {
+        unset($receipt['group_key']);
+    }
+    unset($receipt);
+    $this->work->update(['status' => $status]);
+    $storedBefore = $this->work->fresh()->status['portal_submissions'];
+
+    $this->actingAs($this->peer, 'web')->getJson($this->tasksUrl)->assertOk()->assertJsonPath('tasks.0.group_submission.submitted', true)
+        ->assertJsonCount(1, 'tasks.0.submission_files')->assertJsonPath('tasks.0.submission_files.0.name', 'Altbestand-1.txt');
+    $url = route('student.course-work.submissions.store', ['courseId' => $this->course->id, 'course_work' => $this->work]);
+    $this->postJson($url, ['file' => UploadedFile::fake()->createWithContent('Zusatz.txt', 'Neue Abgabe')])->assertConflict();
+    expect($this->work->fresh()->status['portal_submissions'])->toBe($storedBefore);
+});
+
+test('changing a work roster does not transfer a prior group receipt to a different group', function (): void {
+    config(['filesystems.teaching_work_submissions' => 'local']);
+    $other = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id])->assignRole('student');
+    $this->course->teachingCourseStudents()->create(['user_id' => $other->id]);
+    $this->work->update(['is_group_work' => true, 'groups' => [
+        ['student_ids' => [$this->student->id, $this->peer->id]], ['student_ids' => [$other->id]],
+    ], 'status' => [...$this->work->status, 'submission_method' => ['channel' => 'portal', 'email' => null]]]);
+    $url = route('student.course-work.submissions.store', ['courseId' => $this->course->id, 'course_work' => $this->work]);
+    $this->actingAs($this->peer, 'web')->postJson($url, [
+        'file' => UploadedFile::fake()->createWithContent('Alte-Gruppe.txt', 'Synthetische Abgabe'),
+    ])->assertOk();
+    $this->work->fresh()->update(['groups' => [
+        ['student_ids' => [$this->student->id]], ['student_ids' => [$other->id, $this->peer->id]],
+    ]]);
+    Auth::guard('sanctum')->forgetUser();
+    $this->actingAs($other, 'web')->getJson($this->tasksUrl)->assertOk()->assertJsonPath('tasks.0.group_submission.submitted', false)
+        ->assertJsonPath('tasks.0.can_submit', true)->assertJsonCount(0, 'tasks.0.submission_files');
+    $this->postJson($url, ['file' => UploadedFile::fake()->createWithContent('Neue-Gruppe.txt', 'Neue Abgabe')])->assertOk();
+    expect(array_column($this->work->fresh()->status['portal_submissions'], 'name'))->toBe(['Alte-Gruppe.txt', 'Neue-Gruppe.txt']);
+});
+
+test('a failed first group upload leaves the slot open and an overlapping upload can win only once', function (): void {
+    $this->work->update(['is_group_work' => true, 'groups' => [['student_ids' => [$this->student->id, $this->peer->id]]],
+        'status' => [...$this->work->status, 'submission_method' => ['channel' => 'portal', 'email' => null]]]);
+    $url = route('student.course-work.submissions.store', ['courseId' => $this->course->id, 'course_work' => $this->work]);
+    $file = fn (string $name) => UploadedFile::fake()->createWithContent($name, 'Synthetische Abgabe');
+    config(['filesystems.teaching_work_submissions' => TeachingWorkSubmissions::OVH_DISK]);
+    $disk = Storage::fake(TeachingWorkSubmissions::OVH_DISK);
+    $adapter = Mockery::mock($disk);
+    $adapter->shouldReceive('putFileAs')->once()->andReturn(false);
+    $adapter->shouldReceive('putFileAs')->twice()->andReturnUsing(function (...$arguments) use ($disk, $url, $file) {
+        $path = $disk->putFileAs(...$arguments);
+        if ($arguments[1]->getClientOriginalName() === 'Zuerst-begonnen.txt') {
+            // Both requests have passed the first check. The second completes while the first is still staging.
+            Auth::guard('sanctum')->forgetUser();
+            $this->actingAs($this->peer, 'web')->postJson($url, ['file' => $file('Zuerst-gespeichert.txt')])->assertOk();
+        }
+
+        return $path;
+    });
+    Storage::set(TeachingWorkSubmissions::OVH_DISK, $adapter);
+    $this->actingAs($this->student, 'web')->postJson($url, ['file' => $file('Fehlversuch.txt')])->assertServiceUnavailable();
+    expect($this->work->fresh()->status['portal_submissions'] ?? [])->toBe([]);
+    $this->postJson($url, ['file' => $file('Zuerst-begonnen.txt')])->assertConflict()
+        ->assertJsonPath('message', 'Deine Gruppe hat bereits abgegeben.');
+    $records = $this->work->fresh()->status['portal_submissions'];
+    expect(array_column($records, 'name'))->toBe(['Zuerst-gespeichert.txt'])
+        ->and($disk->allFiles())->toBe([$records[0]['file_path']]);
+});
+
+test('a teacher may reopen a submitted group for selected students and that reopening admits only one more upload', function (): void {
+    config(['filesystems.teaching_work_submissions' => 'local']);
+    $this->work->update(['is_group_work' => true, 'groups' => [['student_ids' => [$this->student->id, $this->peer->id]]],
+        'status' => [...$this->work->status, 'submission_method' => ['channel' => 'portal', 'email' => null]]]);
+    $this->actingAs($this->teacher)->postJson($this->publishUrl, ($this->payload)())->assertOk();
+    $url = route('student.course-work.submissions.store', ['courseId' => $this->course->id, 'course_work' => $this->work]);
+    $file = fn () => UploadedFile::fake()->createWithContent('Abgabe.txt', 'Synthetische Abgabe');
+    Auth::guard('sanctum')->forgetUser();
+    $this->actingAs($this->student, 'web')->postJson($url, ['file' => $file()])->assertOk();
+    $this->travelTo(CarbonImmutable::parse('2026-11-05 12:01', 'Europe/Vienna'));
+    Auth::guard('sanctum')->forgetUser();
+    $this->actingAs($this->teacher, 'web')->postJson(route('teaching.work-submissions.reopen', $this->work), [
+        'date' => '2026-10-28', 'scope' => 'all', 'deadline_date' => '2026-11-05', 'deadline_time' => '14:00',
+    ])->assertOk()->assertJsonPath('reopened', 2);
+    Auth::guard('sanctum')->forgetUser();
+    $this->actingAs($this->student, 'web')->postJson($url, ['file' => $file()])->assertOk()->assertJsonCount(2, 'files');
+    Auth::guard('sanctum')->forgetUser();
+    $this->actingAs($this->peer, 'web')->postJson($url, ['file' => $file()])->assertConflict();
+    $this->getJson($this->tasksUrl)->assertOk()->assertJsonPath('tasks.0.can_submit', false)
+        ->assertJsonPath('tasks.0.group_submission.submitted', true)->assertJsonCount(0, 'tasks.0.submission_files');
+});
+
 test('stores the independent submission method on creation for either assessment mode', function (bool $automatic): void {
     $method = ['channel' => 'email', 'email' => 'abgabe@example.test'];
     $payload = ['teaching_course_id' => $this->course->id, 'title' => 'Neue Arbeit', 'automation_enabled' => $automatic];
@@ -412,8 +556,16 @@ test('a teacher reopens only the selected portal submission scope until its own 
     $version = $this->getJson($this->tasksUrl.'?view=deadlines')->assertOk()->json('version');
     $as($ambiguousStudent)->getJson($this->tasksUrl)->assertOk()->assertJsonCount(1, 'tasks')
         ->assertJsonPath('tasks.0.date', '2026-11-20')->assertJsonPath('tasks.0.dates', ['2026-11-20', '2026-11-23']);
-    $sharedReceipt = $this->postJson($uploadUrl, $upload('Datei bei Doppelzuordnung.txt'))->assertOk()
-        ->assertJsonMissingPath('files.0.date')->json('files.0.id');
+    $this->postJson($uploadUrl, $upload('Nicht zuordenbar.txt'))->assertConflict();
+    // Keep an old personal receipt from before ambiguous students were barred from group uploads.
+    $legacy = $this->work->fresh();
+    $submissions = app(TeachingWorkSubmissions::class);
+    $submissions->recordUpload($legacy, $ambiguousStudent,
+        $submissions->prepareUpload($legacy, $ambiguousStudent, $upload('Datei bei Doppelzuordnung.txt')['file']));
+    $legacyStatus = $legacy->status;
+    unset($legacyStatus['portal_submissions'][1]['group_key']);
+    $legacy->update(['status' => $legacyStatus]);
+    $sharedReceipt = TeachingWorkSubmissions::receipts($legacy, $ambiguousStudent)[0]['id'];
     $choice = ['date' => '2026-11-20', 'scope' => 'selected', 'student_ids' => [$this->student->id],
         'deadline_date' => '2026-11-24', 'deadline_time' => '13:00'];
     $as($this->teacher)->postJson($reopenUrl, $choice)->assertConflict();

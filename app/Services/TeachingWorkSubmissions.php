@@ -231,10 +231,27 @@ class TeachingWorkSubmissions
     /** @return list<array<string,mixed>> */
     public static function receipts(TeachingCourseWork $work, User $student): array
     {
+        return self::groupReceipts($work, [(int) $student->id]);
+    }
+
+    /**
+     * @param  list<int>  $members
+     * @return list<array<string,mixed>>
+     */
+    public static function groupReceipts(TeachingCourseWork $work, array $members, ?string $groupKey = null): array
+    {
         return collect($work->status['portal_submissions'] ?? [])
-            ->where('student_id', $student->id)
+            ->filter(fn (array $file): bool => $groupKey !== null && array_key_exists('group_key', $file)
+                ? $file['group_key'] === $groupKey
+                : in_array((int) ($file['student_id'] ?? 0), $members, true))
             ->map(fn (array $file): array => Arr::only($file, ['id', 'name', 'submitted_at', 'withdrawn_at']))
             ->values()->all();
+    }
+
+    /** @param list<array<string,mixed>> $receipts */
+    public static function groupHasSubmitted(array $receipts): bool
+    {
+        return collect($receipts)->contains(fn (array $receipt): bool => empty($receipt['withdrawn_at']));
     }
 
     public const OVH_DISK = 'ovh_submissions';
@@ -383,7 +400,7 @@ class TeachingWorkSubmissions
         $personal = collect($work->status['portal_submissions'] ?? [])->where('student_id', $student->id);
         $prepared = ['name' => $name, 'size' => $size, 'sha256' => $digest, 'missing' => [], 'staged' => null];
         $available = false;
-        foreach ($personal as $previous) {
+        foreach ($work->is_group_work ? [] : $personal as $previous) {
             if (($previous['sha256'] ?? null) !== $digest || ($previous['name'] ?? null) !== $name) {
                 continue;
             }
@@ -429,12 +446,12 @@ class TeachingWorkSubmissions
     }
 
     /** Save the receipt after repeating the authorization checks under the work row lock. */
-    public function recordUpload(TeachingCourseWork $work, User $student, array $prepared): bool
+    public function recordUpload(TeachingCourseWork $work, User $student, array $prepared, ?string $groupKey = null): bool
     {
         $files = $work->status['portal_submissions'] ?? [];
         $personal = collect($files)->where('student_id', $student->id);
         $repairIndex = null;
-        foreach ($personal as $index => $previous) {
+        foreach ($work->is_group_work ? [] : $personal as $index => $previous) {
             if (($previous['sha256'] ?? null) !== $prepared['sha256'] || ($previous['name'] ?? null) !== $prepared['name']) {
                 continue;
             }
@@ -469,7 +486,8 @@ class TeachingWorkSubmissions
         $this->assertUploadQuota($personal, $prepared['size']);
         $files[] = ['id' => $staged['id'], 'student_id' => (int) $student->id, 'student_name' => trim($student->first_name.' '.$student->last_name),
             'name' => $prepared['name'], 'size' => $prepared['size'], 'sha256' => $prepared['sha256'], 'storage_disk' => $staged['disk'],
-            'file_path' => $staged['path'], 'submitted_at' => now()->toIso8601String(), 'withdrawn_at' => null];
+            'file_path' => $staged['path'], 'submitted_at' => now()->toIso8601String(), 'withdrawn_at' => null,
+            'group_key' => $groupKey];
         $work->update(['status' => [...$work->status, 'portal_submissions' => $files]]);
 
         return true;

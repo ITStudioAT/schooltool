@@ -29,8 +29,6 @@ class WindowsExplorerController extends Controller
 
         return response()->view('admin.windows-explorer-setup', [
             'user' => $user,
-            'pilotPackageAvailable' => $user !== null && $this->pilotPackageAvailable(),
-            'releasePackageAvailable' => $user !== null && $this->packages->productionRelease() !== null,
             'accessState' => $user === null ? 'none' : $this->access->state($user),
             'justApproved' => $request->session()->get('explorer_approved') === true,
             'showCode' => $request->boolean('verbinden') || $request->session()->get('errors')?->has('code'),
@@ -61,16 +59,13 @@ class WindowsExplorerController extends Controller
     public function package(Request $request): BinaryFileResponse
     {
         $this->browserUser($request);
-        if ($this->pilotPackageAvailable()) {
-            return response()->download($this->pilotPackagePath(), 'Schooltool-Explorer.zip', ['Cache-Control' => 'private, no-store']);
-        }
+        $pilot = $this->packages->localPilot($request);
+        $package = $pilot ?? $this->packages->productionRelease();
+        abort_if($package === null, 404);
 
-        $release = $this->packages->productionRelease();
-        abort_if($release === null, 404);
-
-        return response()->download($release['path'], $release['name'], [
+        return response()->download($package['path'], $package['name'], [
             'Cache-Control' => 'private, no-store',
-            'Content-Type' => 'application/msix',
+            'Content-Type' => $pilot === null ? 'application/msix' : 'application/zip',
             'X-Content-Type-Options' => 'nosniff',
         ])->setPrivate();
     }
@@ -182,15 +177,5 @@ class WindowsExplorerController extends Controller
         abort_unless($this->access->isEligible($user) && ! app(ImpersonateManager::class)->isImpersonating(), 403);
 
         return $user;
-    }
-
-    private function pilotPackagePath(): string
-    {
-        return storage_path('app/private/windows-explorer/Schooltool-Explorer.zip');
-    }
-
-    private function pilotPackageAvailable(): bool
-    {
-        return app()->isLocal() && is_file($this->pilotPackagePath());
     }
 }

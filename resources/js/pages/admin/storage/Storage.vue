@@ -1,8 +1,14 @@
 <template>
     <v-container fluid class="pa-2">
-        <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
+        <div class="d-flex flex-wrap align-start justify-space-between ga-2 mb-3">
             <h1 class="text-h5 font-weight-bold">Speicher</h1>
-            <WindowsExplorerConnect />
+            <div class="d-flex flex-wrap justify-end align-start ga-2 ms-auto">
+                <v-btn class="explorer-settings text-none" variant="outlined" prepend-icon="mdi-cog-outline"
+                    min-height="44" :href="setup.url()" target="_blank" rel="noopener">
+                    Explorer-Einstellungen
+                </v-btn>
+                <WindowsExplorerConnect />
+            </div>
         </div>
 
         <AdminSectionSubNavigation
@@ -17,6 +23,7 @@
 </template>
 
 <script setup>
+import { setup } from '@/actions/App/Http/Controllers/WindowsExplorerController'
 import AdminSectionSubNavigation from '@/pages/admin/components/AdminSectionSubNavigation.vue'
 import OvhStorageExplorer from './OvhStorageExplorer.vue'
 import OvhStorageTest from './OvhStorageTest.vue'
@@ -32,7 +39,17 @@ const items = [
 </script>
 
 <style scoped>
+.explorer-settings {
+    letter-spacing: normal;
+    padding-inline: 0.65rem;
+}
+
 @media (max-width: 480px) {
+    .explorer-settings {
+        padding-inline: 0.5rem;
+        font-size: 0.8125rem;
+    }
+
     .storage-tabs :deep(.settings-section-subnav__button) {
         padding-inline: 0.75rem;
     }
