@@ -12,6 +12,7 @@ use App\Models\TeachingCourse;
 use App\Models\TeachingCourseWork;
 use App\Models\TeachingExplanationShare;
 use App\Models\User;
+use App\Services\TeachingSimulationMailpit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
 
@@ -58,15 +59,27 @@ test('the task simulator accepts only active superadmins in the local environmen
     $superAdmin = teachingToolsSchoolAccount('Simulatorschule', role: Role::findOrCreate('super_admin', 'web')->name);
     $path = '/admin/teaching-tools/simulator';
     $api = '/api/admin/teaching-simulator';
-    $this->actingAs($superAdmin)->withoutVite();
+    $startMailpit = "$api/mailpit/start";
+    $this->mock(TeachingSimulationMailpit::class)->shouldReceive('start')->once();
 
     $this->app->instance('env', 'local');
+    $this->postJson($startMailpit)->assertUnauthorized();
+
+    $this->actingAs($superAdmin)->withoutVite();
     $this->get($path)->assertOk();
     $this->getJson($api)->assertOk()->assertJsonPath('works', []);
+    $this->postJson($startMailpit)->assertOk();
 
     $this->app->instance('env', 'testing');
     $this->get($path)->assertForbidden();
     $this->getJson($api)->assertForbidden();
+    $this->postJson($startMailpit)->assertForbidden();
+
+    $this->app->instance('env', 'local');
+    $superAdmin->forceFill(['is_active' => false])->save();
+    $this->get($path)->assertForbidden();
+    $this->getJson($api)->assertForbidden();
+    $this->postJson($startMailpit)->assertForbidden();
 });
 
 test('non superadmins cannot open the task simulator or call its actions directly', function (string $role): void {
