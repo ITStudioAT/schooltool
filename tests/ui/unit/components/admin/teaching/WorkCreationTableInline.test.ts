@@ -5,6 +5,7 @@ import axios from 'axios'
 import CourseTable from '@/pages/admin/teaching/overview/components/CourseTable.vue'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
+import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStudentEntryStore'
 import { clearWorkDropboxStates, workDropboxStates } from '@/helpers/workDropbox'
 import WorkTitleEditor from '@/pages/admin/teaching/overview/components/WorkTitleEditor.vue'
 
@@ -29,7 +30,12 @@ it('uses the saved automatic workflow to choose and link the learning module aft
     } as never
     const handshake = JSON.stringify({ schema_version: 1, module_id: 'a263b873-4f27-4167-90f0-7d94ea0f67fa' })
     const saved = { id: 42, teaching_course_id: 20, type: 'SA', title: 'Beispiel', groups: [], status: {}, automation_enabled: true,
-        is_group_work: false, date_for_all_groups: date.date, finish_until_date: date.date }
+        is_group_work: false, date_for_all_groups: date.date, finish_until_date: date.date,
+        submission_method: { channel: 'portal', email: null } }
+    let persisted = false
+    vi.mocked(useCourseStudentEntryStore(pinia).indexTableData).mockImplementation(async () => ({
+        data: [], behaviour_entries: [], course_works: persisted ? [saved] : [],
+    }))
     const linkedState = { connected: true, module_link: { folder: { id: 'id:module' } }, link_preparation: { status: 'initialized' } }
     let dropboxState = { connected: true }
     let finishCreate!: (value: unknown) => void
@@ -63,11 +69,10 @@ it('uses the saved automatic workflow to choose and link the learning module aft
     })
     try {
         const vm = wrapper.vm as any
-        vm.loadCourseTableData = vi.fn().mockResolvedValue(true)
         await wrapper.get('[aria-label$=": neue Arbeit anlegen"]').trigger('click')
         await flushPromises()
         const form = wrapper.get('.course-table-date-work-form')
-        const findButton = (label: string) => wrapper.findAll('button').find(item => item.text() === label)
+        const findButton = (label: string) => wrapper.findAll('button').find(item => item.text() === label && item.isVisible())
         const button = (label: string) => findButton(label)!
         const createRequests = () => post.mock.calls.filter(([url]) => url === '/api/admin/teaching/course_works')
         expect((form.element as HTMLElement).style.display).toBe('none')
@@ -81,7 +86,10 @@ it('uses the saved automatic workflow to choose and link the learning module aft
         expect(button('Weiter').attributes('disabled')).toBeDefined()
         await titleInput().setValue('Beispiel')
         await button('Weiter').trigger('click')
-        expect(wrapper.text()).toContain('2. Beurteilungsart wählen')
+        expect(wrapper.text()).toContain('2. Einstellungen der Arbeit')
+        const assessment = wrapper.get('[aria-label="Beurteilungsart"]')
+        expect(assessment.text()).toContain('Manuelle Beurteilung')
+        expect(assessment.text()).toContain('Automatische Beurteilung')
         expect(findButton('Ohne Online-Test fortfahren')).toBeUndefined()
         expect(wrapper.findComponent({ name: 'FilePond' }).exists()).toBe(false)
         await button('Zurück zu Typ und Titel').trigger('click')
@@ -92,16 +100,23 @@ it('uses the saved automatic workflow to choose and link the learning module aft
 
         const automatic = button('Automatische Beurteilung')
         await automatic.trigger('click')
+        expect(automatic.attributes('aria-pressed')).toBe('true')
+        await wrapper.get('input[value="portal"]').setValue(true)
+        expect(post).not.toHaveBeenCalled()
+        const save = button('Speichern')
+        await save.trigger('click')
         await flushPromises()
-        expect(automatic.attributes('disabled')).toBeDefined()
-        await automatic.trigger('click')
+        expect(save.attributes('disabled')).toBeDefined()
+        await save.trigger('click')
         expect(createRequests()).toHaveLength(1)
         expect(createRequests()[0][1]).toMatchObject({
             title: saved.title, type: saved.type, teaching_course_id: saved.teaching_course_id,
             automation_enabled: true, finish_until_date: date.date, creation_request_id: expect.any(String),
+            submission_method: saved.submission_method,
         })
         expect(createRequests()[0][1]).not.toHaveProperty('module_handshake')
         expect(wrapper.find('[aria-label="Ablauf der Arbeit"]').exists()).toBe(false)
+        persisted = true
         finishCreate({ data: { data: saved } })
         await flushPromises()
 

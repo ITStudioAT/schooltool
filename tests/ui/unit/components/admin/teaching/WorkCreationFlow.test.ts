@@ -50,10 +50,10 @@ function tableContext(automatic: boolean | null = true) {
 
 describe.each([
     { name: 'Arbeitenübersicht', make: worksContext, save: (ctx: any) => (CourseWorks as any).methods.saveWork.call(ctx),
-        form: 'work_form', edit: 'editWork', refresh: 'refreshWorks', ready: 'creationReady' },
+        form: 'work_form', edit: 'editWork', refresh: 'refreshWorks', ready: 'creationReady', opensManualWork: false },
     { name: 'Kursspalte', make: tableContext, save: (ctx: any) => (CourseTable as any).methods.saveDateWork.call(ctx),
-        form: 'workDialogForm', edit: 'startEditingDateWork', refresh: 'loadCourseTableData', ready: 'dateCreationReady' },
-])('$name: Arbeit anlegen', ({ make, save, form, edit, refresh, ready }) => {
+        form: 'workDialogForm', edit: 'startEditingDateWork', refresh: 'loadCourseTableData', ready: 'dateCreationReady', opensManualWork: true },
+])('$name: Arbeit anlegen', ({ make, save, form, edit, refresh, ready, opensManualWork }) => {
     it('opens the saved automatic work before selecting a learning module', async () => {
         const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: saved } })
         vi.stubGlobal('axios', axios)
@@ -99,7 +99,7 @@ describe.each([
         expect(post.mock.calls[1][1]).toEqual(post.mock.calls[0][1])
         expect(post.mock.calls[1][1].creation_request_id).toBe(post.mock.calls[0][1].creation_request_id)
         expect(post.mock.calls[1][1].automation_enabled).toBe(automatic)
-        if (automatic) expect(ctx[edit]).toHaveBeenCalledExactlyOnceWith(savedWork)
+        if (automatic || opensManualWork) expect(ctx[edit]).toHaveBeenCalledExactlyOnceWith(savedWork)
         else expect(ctx[edit]).not.toHaveBeenCalled()
     })
 
@@ -131,7 +131,7 @@ describe.each([
         expect(ctx[notice]).not.toContain('noch nicht verknüpft')
     })
 
-    it('waits for an explicit choice before saving a manual work', async () => {
+    it('requires ready settings and saves a manual work without requesting a module', async () => {
         const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: { ...saved, automation_enabled: false } } })
         vi.stubGlobal('axios', axios)
         const ctx = make(null)
