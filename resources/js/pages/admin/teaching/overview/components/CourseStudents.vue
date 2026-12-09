@@ -191,7 +191,7 @@
                                                     {{ student.last_name }}, {{ student.first_name }}
                                                 </span>
                                                 <v-btn
-                                                    v-if="canImpersonateStudents && !hasInactiveAccount(student)"
+                                                    v-if="canImpersonateStudents && canOpenCourseStudentAccount(student, config?.user?.id)"
                                                     size="x-small"
                                                     variant="tonal"
                                                     color="primary"
@@ -256,6 +256,7 @@
                                     <CourseStudentPerformance
                                         v-if="!show_bulk_entry && (showPerformances || canCreateEntry(student))"
                                         :show-performances="showPerformances"
+                                        :open-entry="openPerformanceEntry"
                                         :student="student"
                                         :course="selected_course"
                                         :entries="performanceData.entries"
@@ -307,7 +308,7 @@
                                             {{ item.student.last_name }}, {{ item.student.first_name }}
                                         </div>
                                         <v-btn
-                                            v-if="canImpersonateStudents"
+                                            v-if="canImpersonateStudents && canOpenCourseStudentAccount(item.student, config?.user?.id)"
                                             size="x-small"
                                             variant="tonal"
                                             color="primary"
@@ -354,6 +355,7 @@
         <CourseTable
             v-if="entryCreationStudent"
             :entry-creation-student="entryCreationStudent"
+            :initial-student-entry="initialStudentEntry"
             @entry-created="loadStudentPerformance(selected_course.id)"
             @entry-creation-closed="closeEntryCreation" />
         <CourseStudentNotes ref="studentNotes" :course="selected_course" />
@@ -390,6 +392,11 @@ const CourseTable = defineAsyncComponent(() => import('./CourseTable.vue'))
 
 function hasInactiveAccount(student) {
     return [false, 0, '0'].includes(student?.is_active)
+}
+
+function canOpenCourseStudentAccount(student, currentUserId) {
+    return Boolean(student?.user_id) && String(student.user_id) !== String(currentUserId)
+        && !student.canceled_at && !student.deleted_at && !hasInactiveAccount(student)
 }
 
 function isEffectiveStudent(student) {
@@ -464,6 +471,7 @@ export default {
             performanceData: { entries: [], behaviourEntries: [], works: [], evaluations: [], gradingReport: null },
             entryCreationStudent: null,
             entryCreationTrigger: null,
+            initialStudentEntry: null,
             savingCalculatedGradePreference: false,
             schoolHourStore: null,
             teachingStore: null,
@@ -1002,7 +1010,7 @@ export default {
 
     methods: {
         async impersonateStudent(student) {
-            if (!this.canImpersonateStudents || !student?.user_id || !this.selected_course?.id
+            if (!this.canImpersonateStudents || !canOpenCourseStudentAccount(student, this.config?.user?.id) || !this.selected_course?.id
                 || this.impersonatingStudentId !== null || this.hasUnsavedAttendanceChanges || this.show_bulk_entry) return
             this.impersonatingStudentId = student.user_id
             try {
@@ -1048,11 +1056,29 @@ export default {
             return Boolean(student.user_id) && !this.isStudentCanceled(student) && !this.hasInactiveAccount(student)
         },
         openEntryCreation(student, event) {
+            this.initialStudentEntry = null
             this.entryCreationStudent = student
             this.entryCreationTrigger = event.currentTarget
         },
+        openPerformanceEntry(student, { source, id }, event) {
+            const entries = {
+                assessment: this.performanceData.entries,
+                behaviour: this.performanceData.behaviourEntries,
+                evaluation: this.performanceData.evaluations,
+            }[source]
+            if (!id || !student.user_id || !this.selected_course?.id || !Array.isArray(entries)) return
+
+            const entry = entries.find((item) => String(item.id) === String(id)
+                && String(item.user_id) === String(student.user_id)
+                && String(item.teaching_course_id) === String(this.selected_course.id))
+            if (!entry) return
+
+            this.openEntryCreation(student, event)
+            this.initialStudentEntry = { source, entry }
+        },
         closeEntryCreation() {
             this.entryCreationStudent = null
+            this.initialStudentEntry = null
             this.entryCreationTrigger?.focus()
             this.entryCreationTrigger = null
         },
@@ -1260,6 +1286,7 @@ export default {
             return !!student?.canceled_at || !!student?.deleted_at
         },
         hasInactiveAccount,
+        canOpenCourseStudentAccount,
         studentNameClass(student) {
             return this.isStudentCanceled(student) ? 'student-name--canceled' : ''
         },

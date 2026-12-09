@@ -61,6 +61,7 @@
                     <!-- You can add more actions, the selected item is in the var item -->
                     <template v-slot:actions="{ item }">
                         <v-btn icon="mdi-dots-horizontal" color="success" @click="show(item)"></v-btn>
+                        <ImpersonateAccountButton :account="item" />
                         <v-btn icon="mdi-close" color="warning"></v-btn>
                     </template>
 
@@ -84,9 +85,10 @@ import { useUserWithRoleStore } from "@/stores/admin/UserWithRoleStore";
 import ItsMenuButton from "@/pages/components/ItsMenuButton.vue";
 import ItsTable from "@/pages/components/ItsTable.vue";
 import ItemShow from "./ItemShow.vue";
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 
 export default {
-    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow },
+    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow, ImpersonateAccountButton },
     async beforeMount() {
         this.userWithRoleStore = useUserWithRoleStore();
         await this.userWithRoleStore.loadRoles();

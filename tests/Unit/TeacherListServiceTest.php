@@ -9,7 +9,6 @@ use App\Notifications\StandardEmail;
 use App\Services\TeacherListService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
@@ -631,8 +630,7 @@ describe('createUserFromTeacher', function () {
             ->and($user->email)->toBe('teacher@example.com')
             ->and($user->email_verified_at)->not->toBeNull()
             ->and($user->confirmed_at)->not->toBeNull()
-            ->and($user->login_at)->not->toBeNull()
-            ->and($user->password)->not->toBeNull();
+            ->and($user->login_at)->not->toBeNull();
     });
 
     it('sets login_ip from request', function () {
@@ -655,7 +653,7 @@ describe('createUserFromTeacher', function () {
         expect($user->login_ip)->not->toBeNull();
     });
 
-    it('generates password for new user', function () {
+    it('creates a teacher roster user without a password', function () {
         $teacher = Teacher::create([
             'school_id' => $this->school->id,
             'short' => 'KRO',
@@ -670,9 +668,7 @@ describe('createUserFromTeacher', function () {
 
         $user = $this->service->createUserFromTeacher($data);
 
-        expect($user->password)->not->toBeNull()
-            ->and($user->password)->not->toBeEmpty()
-            ->and(Hash::needsRehash($user->password))->toBeFalse();
+        expect($user->fresh()->password)->toBeNull();
     });
 
     it('sets schoolyear_id from school tools active_schoolyear_id', function () {

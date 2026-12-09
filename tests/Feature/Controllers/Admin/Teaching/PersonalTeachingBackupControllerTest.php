@@ -28,6 +28,7 @@ use App\Models\User;
 use App\Models\UserGroup;
 use App\Models\UserGroupMember;
 use App\Services\PersonalTeachingBackupService;
+use App\Services\TeachingSokratesPdf;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Encryption\Encrypter;
@@ -38,6 +39,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 
@@ -259,7 +261,15 @@ test('personal backup file limits reject the complete operation before reading o
 
 test('personal restore reinstates all rows references files and settings while preserving peers and unrelated user data', function () {
     $graph = personalTeachingBackupGraph($this->owner, $this->schoolyear);
+    $notice = TeachingCourseStudentEntry::query()->create([
+        'teaching_course_id' => $graph['course']->id, 'user_id' => $graph['entry']->user_id, 'type' => 'FW', 'date' => now(),
+    ]);
+    $directory = TeachingSokratesPdf::directory($this->school->id, $notice->user_id, $notice->id);
+    $original = $directory.'/'.Str::uuid().'.pdf';
+    Storage::disk('local')->put($original, '%PDF-1.4 Synthetic original');
+    $notice->forceFill(['sokrates_pdf_disk' => 'local', 'sokrates_pdf_path' => $original])->save();
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    Storage::disk('local')->delete($original);
     $expected = [];
     foreach ($graph as $key => $model) {
         $expected[$key] = (array) DB::table($model->getTable())->find($model->id);
@@ -291,6 +301,9 @@ test('personal restore reinstates all rows references files and settings while p
     expect(Storage::disk('local')->get($graph['upload']->fresh()->file_path))->toBe('Hochgeladenes Dokument');
     expect(Storage::disk('local')->get($graph['attachment']->fresh()->file_path))->toBe('Arbeitsblattinhalt');
     expect(Storage::disk('local')->get($graph['imported']->fresh()->materials['archive_path']))->toBe('Importarchiv');
+    $restoredNotice = $notice->fresh();
+    expect($restoredNotice->sokrates_pdf_path)->toStartWith($directory.'/')->not->toBe($original)
+        ->and(Storage::disk('local')->get($restoredNotice->sokrates_pdf_path))->toBe('%PDF-1.4 Synthetic original');
     expect($this->owner->fresh()->first_name)->toBe('Profil bleibt')
         ->and($this->owner->fresh()->getRawOriginal('password'))->toBe($password)
         ->and($this->owner->fresh()->teaching_behaviour_by_schoolyear)->toHaveKeys([$this->schoolyear->id, $this->oldSchoolyear->id])

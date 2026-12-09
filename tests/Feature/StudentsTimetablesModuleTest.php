@@ -128,8 +128,9 @@ it('allows students timetables moderators to call the permitted module areas', f
         ->assertUnprocessable();
 });
 
-it('lets timetable admins open the linked students timetables account', function () {
-    $admin = createStudentsTimetablesUserWithLicence(roleName: 'studentstimetables_admin');
+it('lets a verified super admin open the linked students timetables account', function () {
+    $admin = createStudentsTimetablesUserWithLicence(roleName: 'super_admin');
+    confirmImpersonationMfaForTests($admin);
     $schoolyear = Schoolyear::factory()->create([
         'school_id' => $admin->school_id,
     ]);
@@ -226,6 +227,7 @@ it('lets timetable admins open the linked students timetables account', function
         ->assertJsonPath('is_students_timetables_restricted', false)
         ->assertJsonPath('current_user.id', $admin->id);
 
+    confirmImpersonationMfaForTests($admin);
     $this->postJson('/api/admin/students-timetables/robot/students/impersonate', [
         'student_code' => 'student-view-1001',
         'return_url' => '//evil.example/admin/students-timetables/timetable-v3/adoption',
@@ -249,6 +251,7 @@ it('starts the session for students timetables API requests', function (string $
 
 it('uses only the timetable role when licensing an impersonated student', function () {
     $admin = createStudentsTimetablesUserWithLicence(roleName: 'super_admin');
+    confirmImpersonationMfaForTests($admin);
     $schoolyear = Schoolyear::factory()->create([
         'school_id' => $admin->school_id,
     ]);
@@ -310,8 +313,12 @@ it('uses only the timetable role when licensing an impersonated student', functi
         ->assertSuccessful();
 });
 
-it('lets every timetable staff role open the students timetables account', function (string $roleName) {
+it('limits timetable account takeover to super admins', function (string $roleName) {
     $staffUser = createStudentsTimetablesUserWithLicence(roleName: $roleName);
+    $canOpen = $roleName === 'super_admin';
+    if ($canOpen) {
+        confirmImpersonationMfaForTests($staffUser);
+    }
     $schoolyear = Schoolyear::factory()->create([
         'school_id' => $staffUser->school_id,
     ]);
@@ -338,13 +345,20 @@ it('lets every timetable staff role open the students timetables account', funct
     $this->actingAs($staffUser)
         ->getJson('/api/admin/students-timetables/robot/students')
         ->assertSuccessful()
-        ->assertJsonPath('data.0.can_open_student_view', true);
+        ->assertJsonPath('data.0.can_open_student_view', $canOpen);
 
-    $this->postJson('/api/admin/students-timetables/robot/students/impersonate', [
+    $response = $this->postJson('/api/admin/students-timetables/robot/students/impersonate', [
         'student_code' => "{$roleName}-student-view",
-    ])
-        ->assertSuccessful()
-        ->assertJsonPath('redirect', '/students-timetables/overview');
+    ]);
+
+    if (! $canOpen) {
+        $response->assertForbidden();
+        $this->assertAuthenticatedAs($staffUser, 'web');
+
+        return;
+    }
+
+    $response->assertSuccessful()->assertJsonPath('redirect', '/students-timetables/overview');
 
     $this->app['auth']->forgetGuards();
 
@@ -361,6 +375,7 @@ it('lets every timetable staff role open the students timetables account', funct
 
 it('offers the student view before the timetable account exists and provisions it on click', function () {
     $admin = createStudentsTimetablesUserWithLicence(roleName: 'super_admin');
+    confirmImpersonationMfaForTests($admin);
     $schoolyear = Schoolyear::factory()->create([
         'school_id' => $admin->school_id,
     ]);
@@ -398,7 +413,8 @@ it('offers the student view before the timetable account exists and provisions i
 });
 
 it('rejects a linked student account that has access outside students timetables', function () {
-    $admin = createStudentsTimetablesUserWithLicence(roleName: 'studentstimetables_admin');
+    $admin = createStudentsTimetablesUserWithLicence(roleName: 'super_admin');
+    confirmImpersonationMfaForTests($admin);
     $schoolyear = Schoolyear::factory()->create([
         'school_id' => $admin->school_id,
     ]);
@@ -1720,6 +1736,7 @@ it('activates an imported teacher as a registered teacher account', function () 
     expect($createdUser->school_id)
         ->toBe($user->school_id)
         ->and($createdUser->hasRole('teacher'))->toBeTrue()
+        ->and($createdUser->password)->toBeNull()
         ->and($teacher->fresh())->toBeNull();
 });
 
@@ -1859,6 +1876,7 @@ it('creates students timetables admin users with the fixed admin role', function
 
     expect($createdUser->school_id)
         ->toBe($user->school_id)
+        ->and($createdUser->password)->toBeNull()
         ->and($createdUser->hasRole('studentstimetables_admin'))->toBeTrue();
 });
 

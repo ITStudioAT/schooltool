@@ -1,0 +1,39 @@
+# Schooltool im Windows-Explorer
+
+Der Windows-x64-Client zeigt „Meine Daten“ mit der eingebauten Windows-Cloud-Files-API an. Er registriert „Schooltool“ mit dem Originalsymbol im persönlichen Explorer-Navigationsbereich. Der aktuelle Umfang ist der lesende Zugriff. Änderungen im lokalen Explorer werden niemals zu Schooltool geschrieben.
+
+## Paket für einen lokalen Pilotversuch
+
+```powershell
+pwsh -NoProfile -File scripts/windows-explorer/Build-Package.ps1 -Origin http://localhost:8000 -LocalPilot
+```
+
+Das unsignierte ZIP entsteht unter `storage/app/private/windows-explorer/Schooltool-Explorer.zip`. Die Laravel-Umgebung `local` bietet es angemeldeten, berechtigten Personen über **Speicher → Mit Windows-Explorer verbinden → Einrichtung und Zugriffe** an. Der Paketbau braucht den x64-Compiler von .NET Framework 4.x. Für einen anderen Host ist `-Origin https://…` erforderlich. HTTP ist nur im ausdrücklich gewählten lokalen Pilotmodus auf Loopback möglich.
+
+Der Server benötigt die Migrationen `2026_12_09_120000_create_windows_explorer_access_table.php` und `2026_12_09_130000_add_revocation_to_windows_explorer_access.php`. Beide gehören in den regulären Migrationslauf des Releases. Für eine Abnahme eine isolierte Testdatenbank und synthetische Dateien verwenden.
+
+Die ZIP-Datei vollständig entpacken und **Schooltool-Explorer.exe** starten. Der Client bietet die Einrichtung für das aktuelle Windows-Konto an und zeigt einen kurz gültigen Code. In Schooltool normal anmelden und den Code bei **Meine Daten freigeben** bestätigen. Danach öffnet der Client den Ordner im Explorer. Bei Änderungen am Webbestand die Ansicht über das Schooltool-Symbol im Infobereich aktualisieren. Namen, die sich unter Windows nicht eindeutig darstellen lassen, erscheinen unter einem Ersatznamen. Das OVH-Original behält seinen Namen.
+
+**Windows-Zugriffe für dieses Konto widerrufen** sperrt alle bisherigen Zugänge und bereits bestätigten Kopplungen dieses Schooltool-Kontos. Der laufende Client prüft den Zugang im Hintergrund. Nach erkannter Sperre entfernt er die bisherige Ansicht aus der Explorer-Seitenleiste. Gespeicherte lokale Kopien bleiben verfügbar.
+
+Klicke in der Explorer-Seitenleiste mit der rechten Maustaste auf **Schooltool** und wähle **Schooltool-Verknüpfung entfernen**. Wenn Windows das kurze Menü zeigt, findest du den Befehl unter **Weitere Optionen anzeigen**. Dieselbe Aktion findest du am Schooltool-Symbol im Infobereich. Sie trennt den Zugang dieses PCs und beendet den Client nach der Meldung **Windows-Verbindung getrennt**. Wähle unter **Speicher** wieder **Mit Windows-Explorer verbinden**, um eine neue Kopplung zu beginnen.
+
+Für ein Update zuerst am Schooltool-Symbol im Windows-Infobereich **Beenden** wählen. Dann das neue ZIP vollständig entpacken und **Schooltool-Explorer.exe** starten. Der bestehende gültige Zugang wird weiterverwendet.
+
+## MSIX für verwaltete Windows-Rechner
+
+Der MSIX-Build ist für Windows 11 x64. Er startet über **Schooltool** im Startmenü oder **Mit Windows-Explorer verbinden**. Ein gültiger Gerätezugang öffnet die Ansicht direkt. Fehlt der Zugang oder lehnt Schooltool ihn ab, öffnet sich die Kopplung. Bei einem Verbindungsfehler behält die App den vorhandenen Gerätezugang. Das gekoppelte Schooltool-Konto bleibt an den Gerätezugang gebunden. Um das Konto zu wechseln, zuerst diesen PC trennen und danach mit dem gewünschten Konto koppeln.
+
+Mit dem Windows SDK und dem exakten Zertifikatssubjekt der freigegebenen Herausgeberidentität bauen. Für Updates den Paketnamen und Herausgeber beibehalten und die Version erhöhen. Den unten eingesetzten Host, Herausgeber und Werkzeugpfad durch die freigegebenen Werte ersetzen.
+
+```powershell
+pwsh -NoProfile -File scripts/windows-explorer/Build-Package.ps1 `
+    -Origin https://schooltool.example -Format Msix -Publisher 'CN=Freigegebener Herausgeber' `
+    -PackageVersion '1.0.0.0' -MakeAppx 'C:/WindowsSDK/bin/x64/MakeAppx.exe'
+```
+
+Der Build erzeugt ein signierbares MSIX. Die Schul-IT signiert das Paket mit ihrer freigegebenen Herausgeberidentität und verteilt es über die Geräteverwaltung. Das Gerät muss der Signatur vertrauen und die App einschließlich der deklarierten Paketfähigkeiten zulassen. Der Client braucht für die Einrichtung seines Explorer-Eintrags Benutzerrechte. Die [Microsoft-Dokumentation zur MSIX-Signierung](https://learn.microsoft.com/en-us/windows/msix/package/signing-package-overview) und die [Intune-Anleitung](https://learn.microsoft.com/en-us/windows/msix/desktop/managing-your-msix-deployment-intune) beschreiben die Verteilung.
+
+Die Paketdeklaration registriert das Browserprotokoll und einen Windows-Ausführungsalias für den Kontextmenü-Befehl. Die Explorer-Ansicht und die zugehörigen Schlüssel des Benutzerprofils müssen für den Explorer außerhalb des Pakets sichtbar sein. Dafür deklariert das Manifest [gezielte Ausnahmen von der MSIX-Virtualisierung](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization). Der MSIX-Client hat ein eigenes Benutzerprofil unter `%LOCALAPPDATA%\Schooltool\WindowsExplorerManaged`. Verwende für die Abnahme ein Windows-Konto ohne älteren Pilot-Protokollhandler.
+
+Vor der Freigabe auf einem verwalteten Testgerät mit synthetischen Daten prüfen: Startmenü, Browserknopf, erstmalige Kopplung, Wiederöffnen ohne neuen Code, Schooltool-Icon, Dateiabruf, Kontowiderruf und **Schooltool-Verknüpfung entfernen**. Vor dem Entfernen des MSIX in Windows die Verbindung dieses PCs über diese Aktion trennen. Sie entfernt den Eintrag, erhält lokale Kopien und beendet die App nach **Windows-Verbindung getrennt**.

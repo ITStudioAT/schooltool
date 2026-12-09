@@ -1,0 +1,128 @@
+<?php
+
+use App\Models\School;
+use App\Models\Schoolyear;
+use App\Models\User;
+use App\Services\ImpersonationSession;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Spatie\Permission\Models\Role;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    $this->withCredentials()->withHeader('Origin', config('app.url'));
+    $school = School::factory()->create();
+    enableSchoolToolModuleForTests($school, 'students_timetables');
+    grantSchoolToolLicenceForTests($school, 'StudentsTimetables');
+    $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
+    $this->password = Str::password(24);
+    $this->factor = Str::random(24);
+    $this->actor = User::factory()->create([
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'password' => Hash::make($this->password),
+        'confirmed_at' => now(),
+        'is_active' => true,
+        'two_factor_secret' => encrypt(Str::random(32)),
+        'two_factor_confirmed_at' => now(),
+        'two_factor_recovery_codes' => encrypt(json_encode([$this->factor], JSON_THROW_ON_ERROR)),
+    ]);
+    $this->actor->assignRole(Role::findOrCreate('super_admin', 'web'));
+    $this->target = User::factory()->create(['school_id' => $school->id, 'is_active' => true]);
+});
+
+it('allows the super admin to use their own password and MFA before the separate takeover', function () {
+    Log::spy();
+
+    $credentials = [
+        'email' => $this->actor->email,
+        'school' => ['id' => $this->actor->school_id],
+        'step' => 'LOGIN_ENTER_PASSWORD',
+        'password' => $this->password,
+    ];
+    $this->postJson('/api/admin/login_step_2', ['data' => $credentials])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    $this->assertGuest('web');
+
+    $this->postJson('/api/admin/two-factor-challenge', ['recovery_code' => Str::random(24)])->assertUnprocessable();
+    $this->assertGuest('web');
+    $response = $this->postJson('/api/admin/two-factor-challenge', ['recovery_code' => $this->factor])
+        ->assertOk()->assertJsonPath('auth', true);
+    $this->assertAuthenticatedAs($this->actor, 'web');
+    $cookie = $response->getCookie(config('session.cookie'), false);
+    $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue());
+
+    $response = $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id, 'return_url' => '/admin/settings'])
+        ->assertOk();
+    $cookie = $response->getCookie(config('session.cookie'), false);
+    $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue());
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson('/api/admin/impersonation/status')->assertOk()
+        ->assertJsonPath('is_impersonating', true)
+        ->assertJsonPath('impersonator.id', $this->actor->id)
+        ->assertJsonPath('current_user.id', $this->target->id);
+    $response = $this->postJson('/api/admin/impersonation/stop')->assertOk()->assertJsonPath('redirect', '/admin/settings');
+    $cookie = $response->getCookie(config('session.cookie'), false);
+    $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue());
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson('/api/admin/impersonation/status')->assertOk()->assertJsonPath('current_user.id', $this->actor->id);
+    $this->assertAuthenticatedAs($this->actor, 'web');
+    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])->assertStatus(428);
+
+    foreach (['impersonation_started', 'impersonation_ended'] as $event) {
+        Log::shouldHaveReceived('notice')->with('Security event', [
+            'security_event' => $event,
+            'actor_id' => $this->actor->id,
+            'target_id' => $this->target->id,
+        ])->once();
+    }
+});
+
+it('requires a current MFA proof for the actor for either takeover entry point', function () {
+    $this->actingAs($this->actor, 'web');
+    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])->assertStatus(428);
+    $this->postJson('/api/admin/students-timetables/robot/students/impersonate', [])->assertStatus(428);
+
+    app(ImpersonationSession::class)->rememberMfa(app('session.store'), $this->actor);
+    $this->travel(10)->minutes();
+    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])->assertStatus(428);
+    $this->assertAuthenticatedAs($this->actor, 'web');
+});
+
+it('rejects an MFA proof issued to another super admin', function () {
+    app(ImpersonationSession::class)->rememberMfa(app('session.store'), $this->actor);
+    $other = User::factory()->create([
+        'school_id' => $this->actor->school_id,
+        'is_active' => true,
+        'two_factor_secret' => encrypt(Str::random(32)),
+        'two_factor_confirmed_at' => now(),
+    ]);
+    $other->assignRole('super_admin');
+
+    $this->actingAs($other, 'web')
+        ->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])->assertStatus(428);
+
+    $this->assertAuthenticatedAs($other, 'web');
+});
+
+it('ends an expired takeover before another protected request can run', function () {
+    $this->actingAs($this->actor, 'web');
+    app(ImpersonationSession::class)->rememberMfa(app('session.store'), $this->actor);
+    $cookieName = config('session.cookie');
+    $this->withCookie($cookieName, session()->getId());
+    $response = $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])->assertOk();
+    $cookie = $response->getCookie($cookieName, false);
+    $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue());
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+
+    $this->travel(15)->minutes();
+    $this->getJson('/api/admin/impersonation/status')->assertConflict()->assertJsonPath('redirect', '/admin');
+    $this->assertAuthenticatedAs($this->actor, 'web');
+});

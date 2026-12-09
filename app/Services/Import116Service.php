@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\Import116;
 use App\Models\User;
-use Illuminate\Support\Facades\Hash;
 
 class Import116Service
 {
@@ -27,7 +26,6 @@ class Import116Service
 
         if (! $user) {
             $user = new User;
-            $user->password = Hash::make(now());
         }
 
         if ($importEmail !== '' && $this->canUseEmailForUser($user, $importEmail)) {

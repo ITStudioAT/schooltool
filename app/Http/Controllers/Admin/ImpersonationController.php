@@ -91,6 +91,7 @@ class ImpersonationController extends Controller
         $users = User::query()
             ->with(['roles', 'selectedSchool:id,long_name,short_name'])
             ->where('id', '!=', $authUser->id)
+            ->where('is_active', true)
             ->when($schoolId, fn ($query) => $query->where('school_id', $schoolId))
             ->where(function ($query) {
                 $query->whereNull('import116_id')
@@ -198,7 +199,7 @@ class ImpersonationController extends Controller
         if (! $authUser->canImpersonate()) {
             abort(403, 'Sie dürfen keine Benutzer übernehmen.');
         }
-        if (! $targetUser->canBeImpersonated()) {
+        if (! $targetUser->canBeImpersonated() || (! isset($validated['teaching_course_id']) && ! $targetUser->is_active)) {
             abort(422, 'Dieser Benutzer kann nicht übernommen werden.');
         }
 
@@ -242,6 +243,7 @@ class ImpersonationController extends Controller
             }
         }
 
+        $redirect = isset($validated['teaching_course_id']) || ! $targetUser->hasAdminShellAccess() ? '/' : '/admin';
         if (! $manager->take($authUser, $targetUser, 'web')) {
             $manager->clear();
             abort(500, 'Benutzer-Übernahme konnte nicht gestartet werden.');
@@ -265,6 +267,7 @@ class ImpersonationController extends Controller
 
         return response()->json([
             'message' => 'Benutzer-Übernahme gestartet.',
+            'redirect' => $redirect,
         ], 200);
     }
 

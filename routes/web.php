@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\Route;
 
 // Broadcasting wird vom BroadcastServiceProvider gehandhabt
 
+require __DIR__.'/windows-explorer.php';
+
 // Alles wird gethrottlet
 Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
 

@@ -158,7 +158,7 @@ describe('createRegisterUser', function () {
             ->and($user->exists)->toBeTrue();
     });
 
-    it('hashes password during user creation', function () {
+    it('creates an admin registration without a password', function () {
         $data = [
             'school_id' => 1,
             'email' => 'test@example.com',
@@ -166,8 +166,7 @@ describe('createRegisterUser', function () {
 
         $user = $this->service->createRegisterUser($data);
 
-        expect($user->password)->not->toBeEmpty()
-            ->and(Hash::check(now()->toString(), $user->password))->toBeFalse();
+        expect($user->fresh()->password)->toBeNull();
     });
 
     it('sets register_as to admin', function () {

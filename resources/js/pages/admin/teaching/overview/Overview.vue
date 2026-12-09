@@ -245,6 +245,7 @@ export default {
         if (!this.teachingStore.settings) this.teachingStore.loadSettings()
         this.selected_course_student = null
         this.action_2 = ''
+        if (this.selected_course?.details_loaded) this.restoreReturnedStudent(this.selected_course)
         this.activeSemester = Number(this.config?.user?.teaching_active_semester) || 1
     },
 
@@ -630,6 +631,7 @@ export default {
                     this.show_curriculum = false
                     this.show_performances = urlPanel === 'performances'
                     this.show_performances_plus = urlPanel === 'performances_plus'
+                    if (urlPanel === 'students') this.restoreReturnedStudent(newCourse)
                     return
                 }
                 if (urlGrades) {
@@ -698,6 +700,18 @@ export default {
                     this.courseDetailsErrorId = courseId
                 }
             }
+        },
+        restoreReturnedStudent(course) {
+            const query = this.$route?.query
+            if (query?.panel !== 'students' || String(course.id) !== query.course
+                || typeof query.student_account !== 'string' || !/^\d+$/.test(query.student_account)) return
+
+            const student = (course.students_info || []).find(item => String(item.user_id) === query.student_account
+                && !item.canceled_at && !item.deleted_at)
+            if (!student) return
+
+            this.selected_course_student = student
+            this.action_2 = 'course_student_view'
         },
         async refreshOverviewData() {
             await Promise.all([this.courseStore.index(), this.schoolHourStore.index()])

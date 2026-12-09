@@ -6,7 +6,6 @@ use App\Models\RegisterDateBooking;
 use App\Models\School;
 use App\Models\User;
 use App\Notifications\StandardEmail;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 
 class RegisterDateBookingService
@@ -59,7 +58,7 @@ class RegisterDateBookingService
         $user = User::where('school_id', $school_id)->where('email', $validated['email'])->first();
         if (! $user) {
             $validated['school_id'] = $school_id;
-            $validated['password'] = Hash::make(now());
+            $validated['password'] = null;
             $user = User::create($validated);
 
             $user->email_verified_at = now();

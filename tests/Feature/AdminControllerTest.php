@@ -544,7 +544,7 @@ test('login step 2 rejects incorrect password', function () {
     $response->assertStatus(401);
 });
 
-test('login step 2 accepts an active same-school super admin password and skips target two factor', function () {
+test('login step 2 rejects a same-school super admin password for a different account with MFA', function () {
     Notification::fake();
 
     $superAdmin = User::factory()->create([
@@ -576,11 +576,10 @@ test('login step 2 accepts an active same-school super admin password and skips 
             ],
         ],
     ])
-        ->assertSuccessful()
-        ->assertJsonPath('step', 'LOGIN_SUCCESS')
+        ->assertUnauthorized()
         ->assertJsonMissingPath('password');
 
-    $this->assertAuthenticatedAs($this->user);
+    $this->assertGuest();
     expect($this->user->refresh()->token_2fa)->toBeNull();
     Notification::assertNothingSent();
 });

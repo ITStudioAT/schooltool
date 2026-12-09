@@ -157,6 +157,15 @@ test('portal submissions retain files and enforce the saved method, release, ide
     $as($this->teacher)->get($download)->assertNotFound();
     $as($this->student)->postJson($uploadUrl, ['file' => $file()])->assertOk()->assertJsonCount(1, 'files')
         ->assertJsonPath('files.0.withdrawn_at', null);
+    $sameName = $this->postJson($uploadUrl, [
+        'file' => UploadedFile::fake()->createWithContent('Mein Dokument.txt', 'Zweite Datei'),
+    ])->assertOk()->assertJsonCount(2, 'files')->json('files.1');
+    expect($sameName['id'])->not->toBe($receipt['id']);
+    $secondDownload = route('teaching.work-submissions.download', ['course_work' => $this->work, 'fileId' => $sameName['id']]);
+    $as($this->teacher);
+    expect($this->get($download)->assertDownload('Mein Dokument.txt')->streamedContent())->toBe('Meine Übung')
+        ->and($this->get($secondDownload)->assertDownload('Mein Dokument.txt')->streamedContent())->toBe('Zweite Datei');
+    $as($this->student);
     $this->travelTo(CarbonImmutable::parse('2026-11-05 12:01', 'Europe/Vienna'));
     $this->postJson($uploadUrl, ['file' => $file()])->assertConflict();
     $this->deleteJson($uploadUrl.'/'.$receipt['id'])->assertConflict();

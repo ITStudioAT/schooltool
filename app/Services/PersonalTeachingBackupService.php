@@ -165,10 +165,11 @@ class PersonalTeachingBackupService
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
             abort_unless((int) $lockedUser->school_id === (int) $backup->school_id, 404);
             $freshBackup = $backup->fresh();
-            $payload = $this->recovery->applyMappings($lockedUser, $freshBackup, $freshBackup->payload);
+            $source = $freshBackup->payload;
+            $payload = $this->recovery->applyMappings($lockedUser, $freshBackup, $source);
             $current = $this->currentTables($lockedUser, lock: true);
             $current = $this->includeOrphanedSnapshotRows($lockedUser, $payload, $current);
-            $this->validatePayload($lockedUser, $payload, $current);
+            $this->validatePayload($lockedUser, $payload, $current, $source['tables']);
             $tables = $payload['tables'];
             $this->assertNoExternalDependents($current, $tables);
             $this->restoreFiles($tables, $payload['files']);
@@ -267,7 +268,7 @@ class PersonalTeachingBackupService
     /** @param array<string, mixed> $payload
      * @param  array<string, array<int, array<string, mixed>>>  $current
      */
-    private function validatePayload(User $user, array $payload, array $current): void
+    private function validatePayload(User $user, array $payload, array $current, ?array $sourceTables = null): void
     {
         $this->sharedReferenceChecks = [];
         $requiredSettings = array_diff(self::SETTINGS, ['teaching_curricula_enabled', 'teaching_show_attendance']);
@@ -316,7 +317,7 @@ class PersonalTeachingBackupService
                 $this->invalid('Eine gespeicherte Kennung gehört inzwischen zu anderen Daten. Es wurde nichts wiederhergestellt.');
             }
         }
-        $expectedFiles = $this->fileReferences($tables);
+        $expectedFiles = $this->fileReferences($sourceTables ?? $tables);
         if (count($expectedFiles) !== count($payload['files'])) {
             $this->invalid('Die Sicherung enthält nicht alle benötigten Dateien.');
         }
@@ -415,6 +416,18 @@ class PersonalTeachingBackupService
                     $files[] = $reference;
                 }
             }
+        }
+        foreach ($tables['teaching_course_student_entries'] ?? [] as $row) {
+            if (! array_key_exists('sokrates_pdf_disk', $row) || empty($row['sokrates_pdf_path'])) {
+                continue;
+            }
+            $course = collect($tables['teaching_courses'])->firstWhere('id', $row['teaching_course_id']);
+            $reference = TeachingSokratesPdf::storageReferenceFor((int) $course['school_id'], (int) $row['user_id'],
+                (int) $row['teaching_course_id'], (int) $row['id'], $row['sokrates_pdf_path'], $row['sokrates_pdf_disk']);
+            if ($reference === null) {
+                $this->invalid('Eine Sokrates-Original-PDF hat eine ungültige Dateireferenz.');
+            }
+            $files[] = ['table' => 'teaching_course_student_entries', 'id' => (int) $row['id'], 'column' => 'sokrates_pdf_path'] + $reference;
         }
         foreach (['teaching_curriculum_documents', 'teaching_course_date_material_attachments', 'teaching_imported_curricula'] as $table) {
             foreach ($tables[$table] as $row) {
@@ -530,14 +543,24 @@ class PersonalTeachingBackupService
     {
         foreach ($files as $file) {
             $isPortal = $file['table'] === 'teaching_course_works' && str_starts_with($file['column'], 'status.portal_submissions.');
-            $disk = $isPortal ? TeachingWorkSubmissions::writeDisk() : 'local';
+            $isSokrates = $file['table'] === 'teaching_course_student_entries' && $file['column'] === 'sokrates_pdf_path';
+            $disk = ($isPortal || $isSokrates) ? TeachingWorkSubmissions::writeDisk() : 'local';
             $directory = 'teaching/personal_restores/';
             if ($isPortal) {
                 $work = collect($tables['teaching_course_works'])->firstWhere('id', $file['id']);
                 $course = collect($tables['teaching_courses'])->firstWhere('id', $work['teaching_course_id']);
-                $directory = "teaching/work_submissions/{$course['school_id']}/restored/";
+                $status = is_array($work['status']) ? $work['status'] : json_decode($work['status'], true, flags: JSON_THROW_ON_ERROR);
+                $studentId = (int) data_get($status, substr($file['column'], strlen('status.'), -strlen('.file_path')).'.student_id');
+                $directory = $studentId > 0 ? TeachingStudentFiles::submissionDirectory((int) $course['school_id'], $studentId, (int) $work['id']).'/'
+                    : "teaching/work_submissions/{$course['school_id']}/restored/";
             }
-            $path = $file['column'] === 'materials.archive_path' ? 'teaching/imported_curricula/'.Str::uuid().'.zip' : $directory.Str::uuid();
+            if ($isSokrates) {
+                $entry = collect($tables['teaching_course_student_entries'])->firstWhere('id', $file['id']);
+                $course = collect($tables['teaching_courses'])->firstWhere('id', $entry['teaching_course_id']);
+                $directory = TeachingSokratesPdf::directory((int) $course['school_id'], (int) $entry['user_id'], (int) $entry['id']).'/';
+            }
+            $path = $file['column'] === 'materials.archive_path' ? 'teaching/imported_curricula/'.Str::uuid().'.zip'
+                : $directory.Str::uuid().($isSokrates ? '.pdf' : '');
             $this->fileRollback->track($disk, $path);
             if (! Storage::disk($disk)->put($path, base64_decode($file['content'], true), ['visibility' => 'private'])) {
                 $this->invalid('Eine Datei konnte nicht wiederhergestellt werden.');
@@ -546,7 +569,10 @@ class PersonalTeachingBackupService
                 if ((int) $row['id'] !== $file['id']) {
                     continue;
                 }
-                if ($file['column'] === 'materials.archive_path') {
+                if ($isSokrates) {
+                    $row['sokrates_pdf_path'] = $path;
+                    $row['sokrates_pdf_disk'] = $disk;
+                } elseif ($file['column'] === 'materials.archive_path') {
                     $materials = json_decode($row['materials'], true, 512, JSON_THROW_ON_ERROR);
                     $materials['archive_path'] = $path;
                     $row['materials'] = json_encode($materials, JSON_THROW_ON_ERROR);

@@ -103,7 +103,7 @@ class UserWithRoleController extends Controller
 
         $validated = $this->convertConfirmedVerified($validated);
         $validated['school_id'] = $auth_user->school_id;
-        $validated['password'] = Hash::make(now());
+        $validated['password'] = null;
 
         // Extract protected fields before create since they're not fillable
         $is_active = $validated['is_active'] ?? false;

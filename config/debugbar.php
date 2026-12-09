@@ -21,6 +21,8 @@ return [
         '_boost/browser-logs',
         'up',
         'api/admin/health/status',
+        'admin/speicher/windows-explorer*',
+        'api/windows-explorer/*',
     ],
 
     /*

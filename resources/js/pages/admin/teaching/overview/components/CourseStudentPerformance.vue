@@ -42,7 +42,7 @@
                                 </CourseStudentHoverDetails>
                                 <CourseStudentHoverDetails v-for="evaluation in studentEvaluations" :key="evaluation.id" :title="evaluation.category_name" content-class="student-performance-tooltip">
                                     <template #activator="{ props: activatorProps }">
-                                        <v-chip v-bind="activatorProps" size="x-small" color="success" variant="tonal" tabindex="0">
+                                        <v-chip v-bind="entryActivator(activatorProps, 'evaluation', evaluation.id)" size="x-small" color="success" variant="tonal" tabindex="0">
                                             {{ evaluation.category_name }} · {{ Number(evaluation.semester) === 3 ? 'Gesamtjahr' : `Sem ${evaluation.semester}` }}: {{ evaluation.value }}
                                         </v-chip>
                                     </template>
@@ -55,7 +55,7 @@
                                     :details-label="`Eintrag: ${summary.label}`"
                                     content-class="student-performance-tooltip">
                                     <template #activator="{ props: activatorProps }">
-                                        <v-chip v-bind="activatorProps" size="x-small" tabindex="0"
+                                        <v-chip v-bind="entryActivator(activatorProps, summary.source, summary.entryId)" size="x-small" tabindex="0"
                                             :color="summary.values === 'Offen' && group.category !== 'Erinnerungen' ? 'error' : group.category === 'Benotung' ? 'primary' : 'warning'" variant="tonal"
                                             :aria-label="summary.label + ': ' + (summary.values || 'Eintrag') + ', ' + formatDate(summary.details[0].date)">
                                             {{ summary.type }}{{ summary.values ? `: ${summary.values}` : '' }}
@@ -116,7 +116,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, mergeProps } from 'vue'
 import { percentageGradeBand, percentageProgressGradient, standardPercentageGrades } from '@/helpers/gradeCalculation'
 import CourseStudentHoverDetails from './CourseStudentHoverDetails.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
@@ -140,6 +140,7 @@ const props = defineProps({
     loading: { type: Boolean, default: false },
     loadFailed: { type: Boolean, default: false },
     showPerformances: { type: Boolean, default: true },
+    openEntry: { type: Function, default: null },
     compactAssignments: { type: Boolean, default: false },
 })
 
@@ -150,6 +151,21 @@ function sameId(left, right) {
 function belongsToStudent(entry) {
     const userId = 'user_id' in props.student ? props.student.user_id : props.student.id
     return sameId(entry.teaching_course_id, props.course.id) && sameId(entry.user_id, userId)
+}
+
+function entryActivator(activatorProps, source, id) {
+    if (!props.openEntry || !id) return activatorProps
+
+    return mergeProps(activatorProps, {
+        tag: 'button',
+        type: 'button',
+        link: true,
+        'aria-haspopup': 'dialog',
+        onClick: (event) => {
+            event.stopPropagation()
+            props.openEntry(props.student, { source, id }, event)
+        },
+    })
 }
 
 const courseMatchesSchoolyear = computed(() => teachingCourseMatchesSchoolyear(props.course, props.schoolyear))
@@ -429,6 +445,8 @@ const summaryData = computed(() => {
         const summaries = grouped.get(category)
         summaries.set(key, {
             key,
+            entryId: entry.id,
+            source: legacy ? 'behaviour' : 'assessment',
             type: entry.type || 'Eintrag',
             label: definition?.name ? `${entry.type} · ${definition.name}` : entry.type || 'Eintrag',
             sortName: definition?.name || entry.type || 'Eintrag',

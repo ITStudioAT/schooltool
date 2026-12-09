@@ -63,6 +63,18 @@ class UserHopperService
             ->values();
     }
 
+    /** @return Collection<int, User> */
+    public function mutuallySwitchableAccountUsers(User $user): Collection
+    {
+        if (! $this->canUseAsHopperTarget($user) || ! $this->isActiveHopperTarget($user) || $this->requiresTwoFactor($user)) {
+            return collect();
+        }
+
+        return $this->switchableAccountUsers($user)
+            ->filter(fn (User $account): bool => in_array($user->id, $this->normalizeHopperAccountIds($account->hopper_account_ids), true))
+            ->values();
+    }
+
     /**
      * @param  list<int>  $accountIds
      * @return Collection<int, User>

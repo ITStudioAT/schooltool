@@ -55,51 +55,17 @@
                 <div v-else-if="action == 'switch_school'" class="sa-switch-shell">
                     <div class="sa-inline-banner">Schule wechseln</div>
                     <v-form ref="form" v-model="is_valid" @submit.prevent="doSwitch(selected_school_id)">
-                        <v-text-field
-                            v-model="switch_email"
-                            label="E-Mail"
-                            variant="outlined"
-                            hide-details="auto"
-                            class="mt-3"
-                            prepend-inner-icon="mdi-email-outline"
-                            @keydown.enter.prevent="refreshSwitchableSchools" />
-
-                        <div class="d-flex flex-row align-center justify-space-between ga-2 mt-2">
-                            <div class="text-caption">Schulen zu dieser E-Mail laden</div>
-                            <v-btn type="button" color="secondary" variant="tonal" rounded="lg" prepend-icon="mdi-refresh" @click="refreshSwitchableSchools">
-                                Liste laden
-                            </v-btn>
-                        </div>
-
-                        <div v-if="quickSwitchSchoolChips.length > 0" class="mt-3">
-                            <div class="text-caption mb-2">Schnellwechsel (gleicher Nachname in anderen Schulen)</div>
-                            <div class="d-flex flex-wrap ga-2">
-                            <v-chip
-                                v-for="chip in quickSwitchSchoolChips"
-                                :key="`switch-user-${chip.email}-${chip.school_id}`"
-                                size="small"
-                                color="primary"
-                                variant="outlined"
-                                :title="chip.email"
-                                @click="quickSwitchToSchool(chip)">
-                                {{ chip.last_name }} {{ chip.first_name }} • {{ chip.email }} • {{ chip.school_label || 'Schule' }}
-                            </v-chip>
-                            </div>
-                        </div>
-                        <div v-else-if="switch_last_name && switch_last_name.trim() !== ''" class="text-caption mt-2">
-                            Keine Treffer für diesen Nachnamen.
-                        </div>
-
                         <v-autocomplete
                             v-model="selected_school_id"
                             :items="switchable_schools"
                             item-title="long_name"
                             item-value="id"
-                            label="Auswahl Schule"
+                            label="Schule des eigenen Kontos"
                             variant="outlined"
                             hide-details="auto"
                             class="mt-3"
                             v-if="switchable_schools" />
+                        <div class="text-caption mt-2">Andere Konten über „Account öffnen“ aufrufen.</div>
 
                         <div class="d-flex flex-row align-center justify-space-between mt-4 ga-2">
                             <v-btn color="warning" variant="tonal" rounded="lg" @click="action = ''">Abbruch</v-btn>
@@ -191,8 +157,7 @@ export default {
         this.licenceStore = useLicenceStore()
 
         if (this.config.roles.includes('super_admin')) {
-            this.switch_email = this.currentUserEmail
-            await this.schoolStore.loadSwitchableSchools(this.switch_email)
+            await this.schoolStore.loadSwitchableSchools()
             if (this.config.selected_school.id) await this.schoolStore.loadSchoolInfos(this.config.selected_school.id)
             await this.licenceStore.loadLicences()
             await this.adminStore.loadRoles()
@@ -215,14 +180,12 @@ export default {
             selected_roles: [],
             admin: null,
             is_delete_complete: false,
-            switch_email: '',
-            switch_last_name: '',
         }
     },
 
     computed: {
         ...mapWritableState(useAdminStore, ['action', 'config', 'roles', 'main_action']),
-        ...mapWritableState(useSchoolStore, ['selected_school', 'switchable_schools', 'switch_user_matches', 'school_licences', 'school_admins', 'teachers']),
+        ...mapWritableState(useSchoolStore, ['selected_school', 'switchable_schools', 'school_licences', 'school_admins', 'teachers']),
         ...mapWritableState(useLicenceStore, ['licences']),
         effectiveSchool() {
             return this.selected_school && Object.keys(this.selected_school).length ? this.selected_school : this.config?.selected_school || {}
@@ -233,69 +196,13 @@ export default {
         expiredLicenceCount() {
             return (this.school_licences || []).filter((licence) => !this.isLicenceActive(licence)).length
         },
-        currentUserEmail() {
-            return String(this.config?.user?.email || '').trim()
-        },
-        currentUserLastName() {
-            return String(this.config?.user?.last_name || '').trim()
-        },
-        quickSwitchSchoolChips() {
-            return (Array.isArray(this.switch_user_matches) ? this.switch_user_matches : [])
-                .flatMap((match) => {
-                    const schools = Array.isArray(match?.schools) ? match.schools : []
-                    return schools.map((school) => ({
-                        email: String(match?.email || '').trim(),
-                        first_name: String(match?.first_name || '').trim(),
-                        last_name: String(match?.last_name || '').trim(),
-                        school_id: Number(school?.id || 0),
-                        school_label: String(school?.label || '').trim(),
-                    }))
-                })
-                .filter((chip) => chip.email && chip.school_id > 0)
-        },
     },
 
     methods: {
         async openSwitchSchool() {
-            this.switch_email = this.currentUserEmail
-            this.switch_last_name = this.currentUserLastName
             this.selected_school_id = null
             this.action = 'switch_school'
-            await this.refreshSwitchableSchools()
-            await this.loadQuickSwitchUsers()
-        },
-        async refreshSwitchableSchools() {
-            const ok = await this.schoolStore.loadSwitchableSchools(this.switch_email)
-            if (!ok) return false
-
-            if (!Array.isArray(this.switchable_schools)) {
-                this.selected_school_id = null
-                return true
-            }
-
-            const selectedStillExists = this.switchable_schools.some((school) => school?.id === this.selected_school_id)
-            if (!selectedStillExists) this.selected_school_id = null
-
-            return true
-        },
-        async loadQuickSwitchUsers() {
-            const search = String(this.switch_last_name || '').trim()
-            if (search === '') {
-                this.switch_user_matches = []
-                return true
-            }
-
-            const result = await this.schoolStore.searchSwitchUsers(search)
-            return !!result
-        },
-        async quickSwitchToSchool(chip) {
-            const schoolId = Number(chip?.school_id || 0)
-            const email = String(chip?.email || '').trim()
-            if (!schoolId || email === '') return
-
-            this.switch_email = email
-            this.selected_school_id = schoolId
-            await this.doSwitch(schoolId, email)
+            await this.schoolStore.loadSwitchableSchools()
         },
         async doAddAdmin(data) {
             this.is_valid = false
@@ -330,10 +237,9 @@ export default {
             await this.schoolStore.deleteLicence(school_licence_id)
         },
 
-        async doSwitch(school_id, emailOverride = null) {
-            if (!school_id) return
-            const email = typeof emailOverride === 'string' && emailOverride.trim() !== '' ? emailOverride.trim() : this.switch_email
-            if (!(await this.schoolStore.switchSchool(school_id, email))) return
+        async doSwitch(schoolId) {
+            if (!schoolId) return
+            if (!(await this.schoolStore.switchSchool(schoolId))) return
             const nextConfig = await this.adminStore.loadConfig({ navigationOnly: true })
             window.location.assign(nextConfig?.roles?.includes('super_admin') ? this.$route.fullPath : '/admin')
         },

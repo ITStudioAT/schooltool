@@ -7,7 +7,6 @@ use App\Models\SchoolTool;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\StandardEmail;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 
 class TeacherListService
@@ -210,7 +209,7 @@ class TeacherListService
             'last_name' => $teacher->last_name,
             'first_name' => $teacher->first_name,
             'email' => $teacher->email,
-            'password' => Hash::make(now()),
+            'password' => null,
         ]);
 
         $user->email_verified_at = now();

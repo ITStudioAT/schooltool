@@ -12,7 +12,6 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
 
 class AdminUserController extends Controller
 {
@@ -59,7 +58,7 @@ class AdminUserController extends Controller
             'last_name' => $validated['last_name'],
             'first_name' => $validated['first_name'] ?? null,
             'email' => $validated['email'],
-            'password' => Hash::make(now()),
+            'password' => null,
         ]);
         $user->email_verified_at = now();
         $user->confirmed_at = now();

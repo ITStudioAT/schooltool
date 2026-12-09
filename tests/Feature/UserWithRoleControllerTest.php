@@ -218,6 +218,7 @@ test('admin can create user and flags are set', function () {
         ]);
 
     $this->assertDatabaseHas('users', [
+        'password' => null,
         'email' => 'new@test.com',
     ]);
 });

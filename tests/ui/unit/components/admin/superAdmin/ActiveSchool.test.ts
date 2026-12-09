@@ -11,10 +11,10 @@ describe('active school account navigation', () => {
             schoolStore: { switchSchool: vi.fn().mockResolvedValue(true), loadSchoolInfos: vi.fn() },
             adminStore: { loadConfig: vi.fn().mockResolvedValue({ roles }) },
             $route: { fullPath: '/admin/super-admin?panel=school' },
-            switch_email: 'operator@example.test',
         }
         try {
             await (ActiveSchool as any).methods.doSwitch.call(context, 5)
+            expect(context.schoolStore.switchSchool).toHaveBeenCalledWith(5)
             expect(context.adminStore.loadConfig).toHaveBeenCalledWith({ navigationOnly: true })
             expect(context.schoolStore.loadSchoolInfos).not.toHaveBeenCalled()
             expect(assign).toHaveBeenCalledWith(target)
@@ -26,7 +26,7 @@ describe('active school account navigation', () => {
     it('keeps the current document when the switch is refused', async () => {
         const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
         const context = { schoolStore: { switchSchool: vi.fn().mockResolvedValue(false) },
-            adminStore: { loadConfig: vi.fn() }, switch_email: 'operator@example.test' }
+            adminStore: { loadConfig: vi.fn() } }
         try {
             await (ActiveSchool as any).methods.doSwitch.call(context, 5)
             expect(context.adminStore.loadConfig).not.toHaveBeenCalled()

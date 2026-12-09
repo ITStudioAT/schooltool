@@ -492,8 +492,10 @@ class AdminController extends Controller
         }
         $data = $service->passwordUnkownSetPassword($data);
         $data['step'] = 'PASSWORD_UNKNOWN_FINISHED';
+        unset($data['password'], $data['token_2fa'], $data['token_2fa_2']);
 
-        return response()->json($data, 200);
+        return response()->json($data)
+            ->header('Cache-Control', 'no-store, private');
     }
 
     public function loginStepEmail(LoginStepEmailRequest $request)
@@ -516,11 +518,7 @@ class AdminController extends Controller
         $adminService = new AdminService;
         $validated = $request->validated();
 
-        $data = $adminService->checkLogin($validated['data']);
-
-        if ($data['step'] !== 'LOGIN_SUCCESS') {
-            $data = $adminService->check2Fa($data);
-        }
+        $data = $adminService->check2Fa($adminService->checkLogin($validated['data']));
 
         if ($data['step'] === 'LOGIN_SUCCESS') {
             $adminService->login($data);

@@ -3,7 +3,9 @@ import { createTestingPinia } from '@pinia/testing'
 import { flushPromises, mount } from '@vue/test-utils'
 import axios from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import Groups from '@/pages/admin/groups/Groups.vue'
+import { useAdminStore } from '@/stores/admin/AdminStore'
 
 function deferredResponse() {
     let resolve: (value: any) => void
@@ -16,7 +18,7 @@ function deferredResponse() {
     return { promise, resolve: resolve!, reject: reject! }
 }
 
-function mountGroups(embedded = false) {
+function mountGroups(embedded = false, router?: Router) {
     return mount(Groups, {
         props: { embedded },
         global: {
@@ -25,7 +27,7 @@ function mountGroups(embedded = false) {
                 initialState: {
                     AdminAdminStore: { config: { roles: ['super_admin'] }, is_loading: 0 },
                 },
-            })],
+            }), ...(router ? [router] : [])],
             stubs: {
                 AdminSectionHero: {
                     props: ['chips'],
@@ -45,6 +47,53 @@ function mountGroups(embedded = false) {
         },
     })
 }
+
+describe('Account öffnen in Gruppen', () => {
+    it('uses the verified linked account ID and reopens the same automatically managed group', async () => {
+        const path = '/admin/groups'
+        const makeRouter = () => createRouter({ history: createMemoryHistory(), routes: [{ path, component: Groups }] })
+        const router = makeRouter()
+        await router.push(path + '?panel=groups_overview#liste')
+        const group = { id: 17, type: 'school', name: 'Fiktive Gruppe', can_manage_members: false }
+        const member = { id: 511, user_id: 43, name: 'Kontobeispiel', impersonation_account: { id: 43, is_active: true } }
+        const get = vi.spyOn(axios, 'get').mockImplementation(async url => ({
+            data: url === '/api/admin/groups' ? { data: [group] }
+                : { data: [member, { id: 43, name: 'Eintrag ohne Konto' },
+                    { id: 512, user_id: 44, name: 'Gesperrtes oder mehrdeutiges Konto' }] },
+        }))
+
+        const wrapper = mountGroups(true, router)
+        const accountButtons = () => wrapper.findAll('button').filter(button => button.text() === 'Account öffnen')
+        let returnUrl = ''
+        try {
+            const admin = useAdminStore()
+            admin.config = { roles: ['super_admin'], user: { id: 7 } } as never
+            await flushPromises()
+            wrapper.vm.onGroupRowClick('school', group)
+            await flushPromises()
+            expect(accountButtons()).toHaveLength(1)
+            await accountButtons()[0].trigger('click')
+            returnUrl = vi.mocked(admin.startImpersonation).mock.lastCall?.[1].returnUrl ?? ''
+            expect(admin.startImpersonation).toHaveBeenCalledExactlyOnceWith(43, {
+                openAccount: true, returnUrl: path + '?panel=groups_overview&members_group=17&members_page=1#liste',
+            })
+            admin.config.roles = ['admin']
+            await flushPromises()
+            expect(accountButtons()).toHaveLength(0)
+        } finally { wrapper.unmount() }
+
+        const returnRouter = makeRouter()
+        await returnRouter.push(returnUrl)
+        const returned = mountGroups(true, returnRouter)
+        try {
+            useAdminStore().config = { roles: ['super_admin'], user: { id: 7 } } as never
+            await flushPromises()
+            expect(returned.vm.assignUsersDialog).toMatchObject({ open: true, readOnly: true, group: { id: 17 } })
+            expect(get).toHaveBeenCalledWith('/api/admin/groups/17/members')
+            expect(get).toHaveBeenCalledWith('/api/admin/groups/17/source-members')
+        } finally { returned.unmount(); get.mockRestore() }
+    })
+})
 
 describe('Groups loading state', () => {
     afterEach(() => {

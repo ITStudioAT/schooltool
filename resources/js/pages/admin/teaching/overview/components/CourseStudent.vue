@@ -23,6 +23,10 @@
             </v-menu>
         </template>
         <template #header-actions>
+            <ImpersonateAccountButton v-if="selected_course?.id && !isStudentCanceled(selected_course_student)"
+                :account="{ id: selected_course_student.user_id, is_active: selected_course_student.is_active }"
+                :teaching-course-id="selected_course.id" :return-query="studentAccountReturnQuery"
+                :disabled="action !== '' || isSavingMutation" />
             <div class="d-flex align-center ga-1">
                 <v-btn icon="mdi-chevron-left" size="x-small" color="primary" variant="tonal" :disabled="!hasPreviousStudent" @click="goToPreviousStudent" />
                 <v-btn icon="mdi-chevron-right" size="x-small" color="primary" variant="tonal" :disabled="!hasNextStudent" @click="goToNextStudent" />
@@ -915,12 +919,13 @@ import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStuden
 import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBehaviourEntryStore'
 import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 
 const entryTypeBackgroundClassCount = 8
 const ItsRichTextEditor = defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue'))
 
 export default {
-    components: { ItsGridBox, ItsRichTextEditor, CourseStudentNotes, CourseStudentFiles, CourseStudentIndicators, WorkEvaluationPdf },
+    components: { ItsGridBox, ItsRichTextEditor, CourseStudentNotes, CourseStudentFiles, CourseStudentIndicators, WorkEvaluationPdf, ImpersonateAccountButton },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -982,6 +987,9 @@ export default {
     },
 
     computed: {
+        studentAccountReturnQuery() {
+            return { course: String(this.selected_course.id), panel: 'students', student_account: String(this.selected_course_student.user_id) }
+        },
         calculationsEnabled() {
             return this.teachingStore?.settings?.teaching_calculations_enabled !== false
         },
@@ -1630,6 +1638,11 @@ export default {
         closeStudent() {
             this.selected_course_student = null
             this.action_2 = ''
+            if (this.$route?.query?.student_account && this.$router) {
+                const query = { ...this.$route.query }
+                delete query.student_account
+                this.$router.replace({ path: this.$route.path, query, hash: this.$route.hash }).catch(() => {})
+            }
             this.entryStore?.clear()
             this.behaviourEntryStore?.clear()
             this.show_star_form = false

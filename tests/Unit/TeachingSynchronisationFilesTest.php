@@ -1,6 +1,7 @@
 <?php
 
 use App\Services\OvhProductionStorage;
+use App\Services\TeachingSokratesPdf;
 use App\Services\TeachingSynchronisationFiles;
 use Aws\Result;
 use Aws\S3\S3ClientInterface;
@@ -82,4 +83,23 @@ test('file tampering and conflicting disk paths block the transfer', function ()
     $service = new TeachingSynchronisationFiles;
     $file = ['disk' => 's3', 'path' => 'teaching/file.pdf', 'size' => 3, 'sha256' => hash('sha256', 'PDF'), 'content' => base64_encode('BAD')];
     expect(fn () => $service->rewrite([], [$file], 1))->toThrow(RuntimeException::class, 'Dateiprüfsumme');
+});
+
+test('a live Sokrates original is stored under the remapped local student and entry', function (): void {
+    $client = Mockery::mock(S3ClientInterface::class);
+    $path = TeachingSokratesPdf::directory(1, 21, 31).'/8ca9a1f2-4cfd-48be-80bd-b98125d34841.pdf';
+    $arguments = ['Bucket' => OvhProductionStorage::BUCKET, 'Key' => $path];
+    $client->shouldReceive('headObject')->twice()->with($arguments)->andReturn(new Result(['ETag' => '"v1"', 'ContentLength' => 3]));
+    $client->shouldReceive('getObject')->once()->with($arguments + ['IfMatch' => '"v1"'])
+        ->andReturn(new Result(['Body' => Utils::streamFor('PDF')]));
+    $sync = new TeachingSynchronisationFiles($client);
+    $tables = ['teaching_course_student_entries' => [['id' => 31, 'user_id' => 21, 'sokrates_pdf_path' => $path, 'sokrates_pdf_disk' => 'ovh_submissions']]];
+    $files = $sync->capture($tables, ['default' => 'local', 'disks' => ['ovh_submissions' => ['driver' => OvhProductionStorage::DRIVER]]], true);
+    $tables['teaching_course_student_entries'][0]['user_id'] = 22;
+    $result = $sync->rewrite($tables, $files, 1);
+    $entry = $result['tables']['teaching_course_student_entries'][0];
+    expect($entry['sokrates_pdf_disk'])->toBe('local')
+        ->and($entry['sokrates_pdf_path'])->toStartWith(TeachingSokratesPdf::directory(1, 22, 31).'/')
+        ->and($result['files'][0]['path'])->toBe($entry['sokrates_pdf_path'])
+        ->and(base64_decode($result['files'][0]['content']))->toBe('PDF');
 });

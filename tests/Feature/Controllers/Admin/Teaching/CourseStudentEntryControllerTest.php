@@ -21,8 +21,9 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
-test('stores a private original PDF only for the selected Sokrates entry', function () {
-    Storage::fake('local');
+test('stores a private original PDF only for the selected Sokrates entry', function (string $diskName) {
+    Storage::fake($diskName);
+    config(['filesystems.teaching_work_submissions' => $diskName]);
     $this->schoolyear->update(['name' => '2026/27', 'concerns' => '2026/27']);
     $scope = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->admin->id];
     $area = TeachingEntryArea::factory()->create($scope);
@@ -53,7 +54,8 @@ test('stores a private original PDF only for the selected Sokrates entry', funct
         ->assertCreated()->assertJsonPath('data.has_sokrates_pdf', true)->assertJsonMissingPath('data.sokrates_pdf_path');
     $entry = TeachingCourseStudentEntry::findOrFail($created->json('data.id'));
     $originalPath = $entry->sokrates_pdf_path;
-    expect(Storage::disk('local')->get($originalPath))->toBe($bytes);
+    expect(Storage::disk($diskName)->get($originalPath))->toBe($bytes)
+        ->and($originalPath)->toContain("/user-{$this->student->id}/documents/sokrates/{$entry->id}/");
 
     $entryUrl = "$url/{$entry->id}";
     $this->putJson($entryUrl, ['type' => 'FW', 'description' => 'Bearbeitet'])
@@ -71,17 +73,26 @@ test('stores a private original PDF only for the selected Sokrates entry', funct
     $this->assertDatabaseCount('teaching_course_student_entry_notifications', 0);
 
     $this->actingAs($this->admin, 'sanctum');
+    $revised = str_replace('synthetic original', 'synthetic replacement', $bytes);
+    $replacement = UploadedFile::fake()->createWithContent('Ersatz.pdf', $revised);
+    $this->post($entryUrl, ['_method' => 'PUT', 'type' => 'FW', 'sokrates_pdf' => $replacement], ['Accept' => 'application/json'])
+        ->assertOk()->assertJsonPath('data.has_sokrates_pdf', true);
+    $newPath = $entry->fresh()->sokrates_pdf_path;
+    expect($newPath)->not->toBe($originalPath);
+    expect($this->get("$entryUrl/sokrates-pdf")->assertOk()->streamedContent())->toBe($revised);
+    Storage::disk($diskName)->assertMissing($originalPath);
+
     $disk = Mockery::mock(FilesystemAdapter::class);
     $disk->shouldReceive('putFileAs')->twice()->andReturn(false);
     $disk->shouldReceive('delete')->twice()->andReturn(true);
-    Storage::shouldReceive('disk')->with('local')->andReturn($disk);
+    Storage::shouldReceive('disk')->with($diskName)->andReturn($disk);
     $this->post($url, [...$payload, 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
         ->assertServiceUnavailable();
     $this->post($entryUrl, ['_method' => 'PUT', 'type' => 'FW', 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
         ->assertServiceUnavailable();
-    expect($entry->fresh()->sokrates_pdf_path)->toBe($originalPath);
+    expect($entry->fresh()->sokrates_pdf_path)->toBe($newPath);
     $this->assertDatabaseCount('teaching_course_student_entries', 4);
-});
+})->with(['local', 'ovh_submissions']);
 
 test('stores an independent edu.FLOW choice for an eligible manual entry', function () {
     $this->schoolyear->update(['name' => '2026/27', 'concerns' => '2026/27']);

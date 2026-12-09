@@ -66,6 +66,7 @@ describe('admin route access metadata', () => {
         ['/admin/spiele/orbitwache', 'games'],
         ['/admin/spiele/signalpfade', 'games'],
         ['/admin/speicher', 'storage'],
+        ['/admin/speicher/meine-daten', 'storage'],
         ['/admin/speicher/ovh-cloud', 'storage'],
     ])('protects %s with the %s capability', (path, capability) => {
         expect(resolveAdminRouteAccess(path)).toEqual({ public: false, capability })

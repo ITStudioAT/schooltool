@@ -35,7 +35,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property int|null $register_id
  * @property string $email
  * @property Carbon|null $email_verified_at
- * @property string $password
+ * @property string|null $password
  * @property string|null $remember_token
  * @property string|null $two_factor_secret
  * @property string|null $two_factor_recovery_codes

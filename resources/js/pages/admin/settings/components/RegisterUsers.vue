@@ -98,6 +98,7 @@
                                         @click="editUser(selected_users[0])">
                                         Ändern
                                     </v-btn>
+                                    <ImpersonateAccountButton block :account="selectedUser(selected_users[0])" />
 
                                     <v-btn
                                         v-if="selectedUser(selected_users[0])?.is_active"
@@ -150,6 +151,7 @@
                     </div>
                     <div class="admin-card-title" style="margin-top: 4px">{{ userDialogTitle }}</div>
                 </div>
+                <ImpersonateAccountButton v-if="action === 'edit_user'" :account="selectedUser(data.id)" />
 
                 <v-btn icon="mdi-close" variant="text" rounded="lg" @click="abort" />
             </div>
@@ -211,6 +213,7 @@ import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import SearchField from '@/pages/components/SearchField.vue'
 import Pagination from '@/pages/components/Pagination.vue'
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 import { useUserStore } from '@/stores/admin/UserStore20'
 
 const FORCED_ROLE = 'register_user'
@@ -220,7 +223,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { Pagination, SearchField },
+    components: { Pagination, SearchField, ImpersonateAccountButton },
 
     async beforeMount() {
         this.adminStore = useAdminStore()

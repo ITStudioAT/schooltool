@@ -146,6 +146,8 @@ test('ordinary impersonation stores only safe internal admin return targets', fu
     $this->postJson('/api/admin/impersonation/stop')->assertOk()->assertJsonPath('redirect', $expected);
 })->with([
     'original course and filters' => ['/admin/teaching/overview?course=17&panel=students&grades=sem1#students', '/admin/teaching/overview?course=17&panel=students&grades=sem1#students'],
+    'user settings detail' => ['/admin/settings?panel=users&account=17&account_detail=1', '/admin/settings?panel=users&account=17&account_detail=1'],
+    'teacher administration detail' => ['/admin/teaching/administration?panel=teachers&account=17&account_detail=1#teachers', '/admin/teaching/administration?panel=teachers&account=17&account_detail=1#teachers'],
     'external URL' => ['https://example.com/admin', '/admin'],
     'protocol relative URL' => ['//example.com/admin', '/admin'],
     'backslash' => ['/admin/\\example.com', '/admin'],
@@ -173,6 +175,7 @@ beforeEach(function () {
         'email' => 'super.admin@test.com',
     ]);
     $this->superAdmin->assignRole('super_admin');
+    confirmImpersonationMfaForTests($this->superAdmin);
 
     $this->targetUser = User::factory()->create([
         'school_id' => $this->school->id,
@@ -220,6 +223,39 @@ test('non super admin cannot start impersonation', function () {
         'user_id' => $this->superAdmin->id,
     ])->assertStatus(403);
 });
+
+test('ordinary impersonation refuses locked accounts and excludes them from account selection', function (?bool $active) {
+    $this->targetUser->forceFill(['is_active' => $active])->save();
+    $this->actingAs($this->superAdmin);
+
+    $this->getJson('/api/admin/impersonation/users?search_string='.urlencode($this->targetUser->email))
+        ->assertOk()->assertJsonCount(0, 'data');
+    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->targetUser->id])
+        ->assertUnprocessable();
+    $this->assertAuthenticatedAs($this->superAdmin, 'web');
+})->with(['locked' => [false], 'not activated' => [null]]);
+
+test('ordinary impersonation cannot target the current account', function () {
+    $this->actingAs($this->superAdmin);
+
+    $this->getJson('/api/admin/impersonation/users?search_string='.urlencode($this->superAdmin->email))
+        ->assertOk()->assertJsonCount(0, 'data');
+    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->superAdmin->id])
+        ->assertUnprocessable();
+    $this->assertAuthenticatedAs($this->superAdmin, 'web');
+});
+
+test('ordinary impersonation opens the appropriate shell for the target account', function (bool $adminAccess, string $redirect) {
+    $roles = $adminAccess ? [$this->superAdmin->roles()->firstOrFail()] : [];
+    $this->targetUser->syncRoles($roles);
+    $this->actingAs($this->superAdmin);
+
+    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->targetUser->id])
+        ->assertOk()->assertJsonPath('redirect', $redirect);
+})->with([
+    'admin shell' => [true, '/admin'],
+    'public shell' => [false, '/'],
+]);
 
 test('super admin can find and impersonate users from other schools', function () {
     $otherSchool = School::factory()->create([

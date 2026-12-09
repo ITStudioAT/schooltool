@@ -246,6 +246,8 @@ describe('New work overview and assessment mode', () => {
             components: { 'v-btn': VBtn, 'v-btn-toggle': VBtnToggle },
             stubs: { ItsGridBox: { template: '<div><slot name="header-actions" /><slot /></div>' },
                 'v-btn': simpleButtons ? buttonStub : false, VBtn: simpleButtons ? buttonStub : false, 'v-btn-toggle': false, VBtnToggle: false,
+                'v-text-field': { props: ['modelValue', 'label'], emits: ['update:modelValue'],
+                    template: '<label>{{ label }}<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" /></label>' },
                 'v-divider': true, 'v-switch': true, 'v-checkbox': true, 'v-textarea': true, 'v-date-input': true,
                 'v-dialog': { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
                 WorkImportActions: true, WorkEvaluationPdf: true, WorkDispatchStatus: true, WorkEvaluationImport: true,
@@ -374,115 +376,90 @@ describe('New work overview and assessment mode', () => {
         } finally { wrapper.unmount() }
     })
 
-    it.each([false, true])('confirms the online module before saving in the works editor: %s', async partial => {
-        const handshake = JSON.stringify({ schema_version: 1, module_id: 'a263b873-4f27-4167-90f0-7d94ea0f67fa' })
-        const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Beispiel', groups: [], status: {} }
-        const linked = { connected: true, module_link: { folder: { id: 'id:module' } } }
-        let finishCreate!: (value: unknown) => void
-        const post = vi.fn().mockImplementation((url) => {
-            if (url.endsWith('/module-preview')) {
-                return Promise.resolve({ data: { can_link: true, proof: 'proof',
-                    candidate: { folder_path: '/Materialien/Beispiel' } } })
-            }
-            if (url === '/api/admin/teaching/course_works') return new Promise(resolve => { finishCreate = resolve })
-            if (url === '/api/admin/teaching/course_works/65/dropbox/folder') {
-                return Promise.resolve({ data: { ...linked, link_preparation: { status: 'initialized' } } })
-            }
-            throw new Error(`Unexpected request: ${url}`)
-        })
-        const get = vi.fn().mockResolvedValue({ data: linked })
-        vi.stubGlobal('axios', { get, post })
-        const wrapper = mountOverview(work, null, true)
+    it('opens the usual automatic workflow from assessment choice and when reopening the saved work', async () => {
+        const previous = { id: 64, teaching_course_id: 2, type: 'A5', title: 'Vorhanden', groups: [], status: {} }
+        const work = { ...previous, id: 65, title: 'Beispiel', automation_enabled: true }
+        const creation = Promise.withResolvers()
+        const post = vi.fn().mockReturnValue(creation.promise)
+        vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: true } }), post })
+        const wrapper = mountOverview(previous, null, true)
+        const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label && item.isVisible())!
         try {
-            const vm = wrapper.vm as any
-            const button = (text: string) => wrapper.findAll('button').find(item => item.text() === text)!
-            vm.newWork()
-            const selectedFile = (contents: string) => [{ file: { name: 'handshake.json', size: contents.length, text: async () => contents } }]
-            await flushPromises()
-            expect(button('Dropbox prüfen').element.disabled).toBe(true)
-            expect(button('Test hinzufügen')).toBeUndefined()
-            expect(vm.canSaveWork).toBe(false)
-            wrapper.getComponent({ name: 'FilePond' }).vm.$emit('updatefiles', selectedFile('{}'))
-            await flushPromises()
-            expect(button('Dropbox prüfen').element.disabled).toBe(true)
+            await wrapper.get('button[icon="mdi-plus"]').trigger('click')
+            expect(wrapper.text()).toContain('1. Typ und Titel')
+            expect(button('Weiter').element.disabled).toBe(true)
+            await button('A5 - Arbeit').trigger('click')
+            await wrapper.findAll('label').find(label => label.text() === 'Titel')!.get('input').setValue(work.title)
+            await button('Weiter').trigger('click')
+            expect(wrapper.text()).toContain('2. Beurteilungsart wählen')
+            expect(button('Dropbox prüfen')).toBeUndefined()
+            expect(wrapper.findComponent({ name: 'FilePond' }).exists()).toBe(false)
             expect(post).not.toHaveBeenCalled()
 
-            wrapper.getComponent({ name: 'FilePond' }).vm.$emit('updatefiles', selectedFile(handshake))
+            const automatic = button('Automatische Beurteilung')
+            await automatic.trigger('click')
             await flushPromises()
-            await button('Dropbox prüfen').trigger('click')
+            expect(automatic.element.disabled).toBe(true)
+            await automatic.trigger('click')
+            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works', expect.objectContaining({
+                title: work.title, type: work.type, automation_enabled: true, creation_request_id: expect.any(String),
+            }))
+            expect(post.mock.calls[0][1]).not.toHaveProperty('module_handshake')
+            creation.resolve({ data: { data: work } })
             await flushPromises()
-            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works/module-preview', {
-                teaching_course_id: 2, filename: 'handshake.json', handshake,
-            })
-            expect(wrapper.text()).toContain('/Materialien/Beispiel')
-            await button('Ordner bestätigen und weiter').trigger('click')
-            expect(button('Test hinzufügen').isVisible()).toBe(true)
-            vm.work_form.type = 'A5'
-            vm.work_form.title = 'Beispiel'
-            const selection = { kind: 'network_existing', id: 21 }
-            if (!partial) vm.work_form.test_selection = selection
-            await button('Zurück zu Dropbox').trigger('click')
-            expect(vm.work_form.title).toBe('Beispiel')
-            if (partial) expect(button('Test hinzufügen')).toBeUndefined()
-            else expect(wrapper.getComponent({ name: 'WorkTestSelection' }).element.style.display).toBe('none')
-            await button('Dropbox prüfen').trigger('click')
-            await flushPromises()
-            await button('Ordner bestätigen und weiter').trigger('click')
-            expect(vm.work_form.title).toBe('Beispiel')
+            const workflow = () => wrapper.get('[aria-label="Ablauf der Arbeit"]')
+            expect(workflow().text()).toContain('Vorbereiten')
+            expect(workflow().getComponent({ name: 'WorkImportActions' }).props('work')).toMatchObject({ id: 65 })
+            expect(wrapper.vm.work_form.automation_enabled).toBe(true)
 
-            const create = button('Arbeit und Prüfungsordner anlegen')
-            await create.trigger('click')
+            wrapper.vm.abortEdit()
             await flushPromises()
-            expect(create.element.disabled).toBe(true)
-            await create.trigger('click')
-            const saves = post.mock.calls.filter(([url]) => url === '/api/admin/teaching/course_works')
-            expect(saves).toHaveLength(1)
-            expect(saves[0][1]).toMatchObject({
-                title: 'Beispiel', module_handshake: { filename: 'handshake.json', handshake, proof: 'proof' },
-            })
-            if (!partial) expect(saves[0][1].test_selection).toEqual(selection)
-            finishCreate({ data: { data: work, ...(partial ? { module_preparation_message: 'Ordnerprüfung fehlgeschlagen' } : {}) } })
-            await flushPromises()
-            expect(wrapper.get('[aria-label="Ablauf der Arbeit"]').exists()).toBe(true)
-            expect(wrapper.find('[data-testid="work-module-inline"]').exists()).toBe(false)
-            expect(wrapper.text().includes('Ordnerprüfung fehlgeschlagen')).toBe(partial)
-            if (partial) {
-                await button('Prüfungsordner erneut anlegen').trigger('click')
-                await flushPromises()
-                expect(post.mock.calls.at(-1)?.slice(0, 2)).toEqual([
-                    '/api/admin/teaching/course_works/65/dropbox/folder', { retry_preparation: true },
-                ])
-                expect(wrapper.text()).not.toContain('Ordnerprüfung fehlgeschlagen')
-                expect(vm.work_form.id).toBe(65)
-            }
-            expect(button('Prüfungsordner erneut anlegen')).toBeUndefined()
+            await wrapper.findAll('.work-row').find(row => row.text().includes(work.title))!.trigger('click')
+            expect(workflow().text()).toContain('Vorbereiten')
+            expect(wrapper.vm.work_form.id).toBe(work.id)
+            expect(post).toHaveBeenCalledOnce()
         } finally { wrapper.unmount() }
     })
 
-    it('keeps manual work available without a Dropbox handshake or test', async () => {
-        const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Beispiel', groups: [], status: {} }
-        const post = vi.fn()
+    it('saves manually from the second step and reopens the ordinary manual editor', async () => {
+        const work = { id: 65, teaching_course_id: 2, type: 'A5', title: 'Beispiel', groups: [], status: {}, automation_enabled: false }
+        const post = vi.fn().mockResolvedValue({ data: { data: work } })
         vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: false } }), post })
         const wrapper = mountOverview(work, null, true)
+        const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label && item.isVisible())!
+        const title = () => wrapper.findAll('label').find(label => label.text() === 'Titel')!.get('input')
         try {
-            const vm = wrapper.vm as any
-            vm.newWork()
-            await flushPromises()
-            await wrapper.findAll('button').find(button => button.text() === 'Ohne Online-Test fortfahren')!.trigger('click')
-            expect(wrapper.findAll('button').find(button => button.text() === 'Test hinzufügen')).toBeUndefined()
-            vm.work_form.type = 'A5'
-            vm.work_form.title = 'Beispiel'
-            vm.work_form.automation_enabled = false
-            vi.mocked(vm.courseWorkStore.store).mockResolvedValue({ data: work })
-            await vm.saveWork(true)
-            expect(vm.courseWorkStore.store).toHaveBeenCalledWith(expect.objectContaining({ automation_enabled: false, title: 'Beispiel' }))
-            const payload = vi.mocked(vm.courseWorkStore.store).mock.calls[0][0]
-            expect(payload).not.toHaveProperty('test_selection')
-            expect(payload).not.toHaveProperty('module_handshake')
+            await wrapper.get('button[icon="mdi-plus"]').trigger('click')
+            await button('A5 - Arbeit').trigger('click')
+            await title().setValue(work.title)
+            await button('Weiter').trigger('click')
+            await button('Manuelle Beurteilung').trigger('click')
+            expect(button('Manuelle Beurteilung').attributes('aria-pressed')).toBe('true')
+            await button('Zurück zu Typ und Titel').trigger('click')
+            expect(button('A5 - Arbeit').attributes('aria-pressed')).toBe('true')
+            expect(title().element.value).toBe(work.title)
+            await button('Weiter').trigger('click')
+            expect(wrapper.text()).toContain('2. Beurteilungsart wählen')
+            expect(button('Ohne Online-Test fortfahren')).toBeUndefined()
+            expect(wrapper.findComponent({ name: 'FilePond' }).exists()).toBe(false)
             expect(post).not.toHaveBeenCalled()
+            await button('Speichern').trigger('click')
+            await flushPromises()
+            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works', expect.objectContaining({
+                automation_enabled: false, title: work.title, type: work.type, finish_until_date: null,
+            }))
+            expect(post.mock.calls[0][1]).not.toHaveProperty('module_handshake')
+            expect(post.mock.calls[0][1]).not.toHaveProperty('test_selection')
+            expect(button('Beurteilungen erfassen')).toBeDefined()
+
+            wrapper.vm.abortEdit()
+            await flushPromises()
+            await wrapper.get('.work-row').trigger('click')
+            expect(button('Beurteilungen erfassen')).toBeDefined()
+            expect(wrapper.find('[aria-label="Ablauf der Arbeit"]').exists()).toBe(false)
+            expect(wrapper.vm.work_form.automation_enabled).toBe(false)
         } finally { wrapper.unmount() }
     })
-
     it.each([
         { label: 'ohne Leistungsfeststellung', status: {} },
         { label: 'mit Leistungsfeststellung', status: { folder_imported_at: '2026-10-20T10:00:00Z' } },

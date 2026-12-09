@@ -232,6 +232,33 @@ test('login step email returns enter_password for existing student', function ()
         ->assertJsonPath('schoolyear_id', $this->schoolyear->id);
 });
 
+test('provisions an imported student without a password on the first code login', function (): void {
+    Notification::fake();
+    $import = Import116::factory()->create([
+        'email' => 'first-course-login@example.test',
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'import_user_id' => $this->teacher->id,
+    ]);
+    $credentials = [
+        'type' => 'login_without_password',
+        'school_id' => $this->school->id,
+        'email' => $import->email,
+    ];
+
+    $this->postJson('/api/homepage/student/login_step_email', $credentials)
+        ->assertOk()->assertJsonPath('status', 'code_sent');
+    $student = User::findOrFail($import->refresh()->user_id);
+    expect($student->password)->toBeNull();
+    $this->assertGuest('web');
+
+    $this->postJson('/api/homepage/student/login_step_code', $credentials + [
+        'schoolyear_id' => $this->schoolyear->id,
+        'login_code' => $student->token_2fa,
+    ])->assertOk()->assertJsonPath('status', 'login_ok');
+    $this->assertAuthenticatedAs($student, 'web');
+});
+
 test('student import does not reactivate an inactive account with the student role', function (string $loginType): void {
     Notification::fake();
 
@@ -426,7 +453,7 @@ test('login step password returns password_not_valid for wrong password', functi
         ->assertJsonPath('status', 'password_not_valid');
 });
 
-test('student password login scopes school super admin overrides', function (string $credentialType, bool $accepted) {
+test('student password login rejects a different account password', function (string $credentialType) {
     User::factory()->create([
         'school_id' => $this->school->id,
         'password' => Hash::make('different-admin-password'),
@@ -450,23 +477,18 @@ test('student password login scopes school super admin overrides', function (str
     ]);
 
     $response->assertOk()
-        ->assertJsonPath('status', $accepted ? 'login_ok' : 'password_not_valid')
+        ->assertJsonPath('status', 'password_not_valid')
         ->assertJsonMissingPath('password')
         ->assertDontSee('override-password', false);
 
-    if ($accepted) {
-        $this->assertAuthenticatedAs($this->student);
-        $response->assertJsonPath('user.email', $this->student->email);
-    } else {
-        $this->assertGuest();
-    }
+    $this->assertGuest();
 
     expect($this->student->refresh()->password)->toBe($originalPassword);
 })->with([
-    'active same-school super admin' => ['active', true],
-    'inactive super admin' => ['inactive', false],
-    'other-school super admin' => ['foreign-school', false],
-    'same-school teacher' => ['teacher', false],
+    'active same-school super admin' => 'active',
+    'inactive super admin' => 'inactive',
+    'other-school super admin' => 'foreign-school',
+    'same-school teacher' => 'teacher',
 ]);
 
 test('remembered student sign-in records the login once in Vienna time', function (string $utcTime, string $storedTime, string $displayTime, string $loginIp): void {

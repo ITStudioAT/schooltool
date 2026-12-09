@@ -33,7 +33,6 @@ use App\Traits\PaginationTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Hash;
 
 class UserController extends Controller
 {
@@ -223,7 +222,7 @@ class UserController extends Controller
 
         $validated = $this->convertConfirmedVerified($validated);
         $validated['school_id'] = $auth_user->school_id;
-        $validated['password'] = Hash::make(now());
+        $validated['password'] = null;
 
         $user = User::create($validated);
 

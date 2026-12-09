@@ -206,7 +206,7 @@ describe('createUserFromImport116', function () {
         expect($user->is_active)->toBe(1);
     });
 
-    test('created user has hashed password', function () {
+    test('creates an imported user without a password', function () {
         $importRecord = Import116::factory()->create([
             'school_id' => $this->school->id,
             'email' => 'hashed@student.test',
@@ -216,8 +216,7 @@ describe('createUserFromImport116', function () {
         $result = $this->service->createUserFromImport116($importRecord);
         $user = User::find($result['user_id']);
 
-        expect($user->password)->not->toBeNull()
-            ->and($user->password)->not->toBe('');
+        expect($user->password)->toBeNull();
     });
 
     test('returns correct data structure', function () {

@@ -7,6 +7,7 @@ use Aws\S3\S3Client;
 use Aws\S3\S3ClientInterface;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Filesystem\FilesystemManager;
+use Ramsey\Uuid\Uuid;
 use RuntimeException;
 
 class TeachingSynchronisationFiles
@@ -28,9 +29,9 @@ class TeachingSynchronisationFiles
     {
         $references = [];
         $walk = function (array $row, ?string $preferred = null) use (&$walk, &$references): void {
-            $preferred = $row['storage_disk'] ?? $preferred;
+            $preferred = $row['storage_disk'] ?? $row['sokrates_pdf_disk'] ?? $preferred;
             foreach ($row as $key => $value) {
-                if (in_array($key, ['file_path', 'source_path'], true) && is_string($value) && $value !== '') {
+                if (in_array($key, ['file_path', 'source_path', 'sokrates_pdf_path'], true) && is_string($value) && $value !== '') {
                     self::assertPath($value);
                     $references[($preferred ?? '').':'.$value] = ['disk' => $preferred, 'path' => $value,
                         'historical_label' => $key === 'source_path' && ! str_contains($value, '/')];
@@ -215,6 +216,12 @@ class TeachingSynchronisationFiles
         $paths = [];
         $targets = [];
         $sourcePaths = [];
+        $sokratesPaths = [];
+        foreach ($tables['teaching_course_student_entries'] ?? [] as $row) {
+            if (! empty($row['sokrates_pdf_path'])) {
+                $sokratesPaths[$row['sokrates_pdf_path']] = TeachingSokratesPdf::directory($schoolId, (int) $row['user_id'], (int) $row['id']);
+            }
+        }
         foreach ($tables['import116_runs'] ?? [] as $run) {
             if (! empty($run['source_path'])) {
                 $sourcePaths[$run['source_path']] = "{$schoolId}/import116-sources/{$run['schoolyear_id']}";
@@ -238,6 +245,9 @@ class TeachingSynchronisationFiles
             $target = "teaching/synchronisation/{$schoolId}/{$file['sha256']}".($extension === '' ? '' : '.'.$extension);
             if (isset($sourcePaths[$file['path']])) {
                 $target = $sourcePaths[$file['path']].'/'.$file['sha256'].($extension === '' ? '' : '.'.$extension);
+            }
+            if (isset($sokratesPaths[$file['path']])) {
+                $target = $sokratesPaths[$file['path']].'/'.Uuid::uuid5(Uuid::NAMESPACE_URL, $file['sha256']).'.pdf';
             }
             $rewrittenPath = isset($sourcePaths[$file['path']]) ? 'app/private/'.$target : $target;
             if (isset($paths[$file['path']]) && $paths[$file['path']] !== $rewrittenPath) {
@@ -263,6 +273,9 @@ class TeachingSynchronisationFiles
             }
             if (array_key_exists('storage_disk', $value) && isset($value['file_path']) && in_array($value['file_path'], $paths, true)) {
                 $value['storage_disk'] = 'local';
+            }
+            if (isset($value['sokrates_pdf_path']) && in_array($value['sokrates_pdf_path'], $paths, true)) {
+                $value['sokrates_pdf_disk'] = 'local';
             }
 
             return $value;

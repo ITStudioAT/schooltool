@@ -60,6 +60,9 @@ export default {
     async beforeMount() {
         this.adminStore = useAdminStore()
         this.registerStore = useRegisterStore()
+        if (this.selected_register?.id && this.$route?.query?.register_accounts === String(this.selected_register.id)) {
+            this.main_menu = 'register_users'
+        }
     },
 
     unmounted() {},

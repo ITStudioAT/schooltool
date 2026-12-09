@@ -44,7 +44,7 @@ class UserService
         unset($data['roles']);
 
         $data['school_id'] = $schoolId;
-        $data['password'] = Hash::make(now());
+        $data['password'] = null;
 
         $user = User::create($data);
         $user->email_verified_at = now();

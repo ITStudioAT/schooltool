@@ -634,6 +634,8 @@
                                                 class="groups-parent-member-parent">
                                                 <div class="d-flex align-center ga-2">
                                                     <div class="font-weight-bold text-body-2">{{ parent.name }}</div>
+                                                    <ImpersonateAccountButton :account="parent.impersonation_account"
+                                                        :return-query="memberAccountReturnQuery" />
                                                     <v-icon
                                                         v-if="parent.is_registered"
                                                         size="16"
@@ -670,6 +672,8 @@
                                                 <div class="text-caption text-medium-emphasis" v-if="member.children_label">Kinder: {{ member.children_label }}</div>
                                                 <div class="text-caption text-warning" v-if="member.status_label">{{ member.status_label }}</div>
                                             </div>
+                                            <ImpersonateAccountButton :account="member.impersonation_account"
+                                                :return-query="memberAccountReturnQuery" />
                                         </div>
                                     </div>
                                 </div>
@@ -759,15 +763,19 @@
                                                     <div class="text-caption text-warning" v-if="member.status_label">{{ member.status_label }}</div>
                                                 </div>
                                             </div>
-                                            <v-btn
-                                                flat
-                                                color="warning"
-                                                size="small"
-                                                prepend-icon="mdi-account-remove"
-                                                :loading="isBusy && Number(assignUsersDialog.removingUserId) === Number(member.id)"
-                                                @click="removeAssignedMember(member)">
-                                                Entfernen
-                                            </v-btn>
+                                            <div class="d-flex flex-wrap align-center justify-end ga-2">
+                                                <ImpersonateAccountButton :account="member.impersonation_account"
+                                                    :return-query="memberAccountReturnQuery" :disabled="isBusy" />
+                                                <v-btn
+                                                    flat
+                                                    color="warning"
+                                                    size="small"
+                                                    prepend-icon="mdi-account-remove"
+                                                    :loading="isBusy && Number(assignUsersDialog.removingUserId) === Number(member.id)"
+                                                    @click="removeAssignedMember(member)">
+                                                    Entfernen
+                                                </v-btn>
+                                            </div>
                                         </div>
                                     </div>
                                     <div
@@ -1371,11 +1379,12 @@
 import axios from 'axios'
 import { mapWritableState } from 'pinia'
 import AdminSectionHero from '@/pages/admin/components/AdminSectionHero.vue'
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 
 export default {
-    components: { AdminSectionHero },
+    components: { AdminSectionHero, ImpersonateAccountButton },
 
     props: {
         embedded: {
@@ -1405,6 +1414,7 @@ export default {
             isBusy: false,
             isFetchingGroups: true,
             groupLoadFailed: false,
+            memberAccountReturnRestored: false,
             hasGroupSnapshot: false,
             groups: [],
             apiPermissions: {},
@@ -1510,6 +1520,14 @@ export default {
     },
 
     computed: {
+        memberAccountReturnQuery() {
+            const dialog = this.assignUsersDialog
+            return {
+                members_group: String(dialog.group.id),
+                members_edit: dialog.readOnly ? undefined : '1',
+                members_page: String(dialog.readOnly ? dialog.readOnlyPage : dialog.membersPage),
+            }
+        },
         ...mapWritableState(useAdminStore, ['config', 'is_loading']),
         isLoadingGroups() {
             return this.isFetchingGroups || this.syncStatus.in_progress
@@ -2214,6 +2232,7 @@ export default {
                 this.scheduleSyncStatusReload()
                 this.cleanupSelectedGroups()
                 this.refreshAssignDialogGroupReference()
+                this.restoreMemberAccountReturn()
             } catch (error) {
                 this.groupLoadFailed = true
                 if (!this.hasGroupSnapshot) {
@@ -2645,6 +2664,23 @@ export default {
             }
             this.selectedGroupIdsByType = next
         },
+        restoreMemberAccountReturn() {
+            const query = this.$route?.query
+            const id = typeof query?.members_group === 'string' ? Number(query.members_group) : null
+            if (this.memberAccountReturnRestored || !this.config?.roles?.includes('super_admin')
+                || !Number.isSafeInteger(id) || id <= 0 || this.assignUsersDialog.open) return
+
+            const group = this.groups.find(row => Number(row.id) === id
+                && this.visibleGroupSections.some(section => section.type === row.type))
+            if (!group) return
+
+            this.memberAccountReturnRestored = true
+            if (this.isEmbeddedOverview) this.selectEmbeddedGroupType(group.type)
+            this.selectedGroupIdsByType[group.type] = group.id
+            const readOnly = query.members_edit !== '1' || !this.showInlineMemberManagementButton(group)
+            const page = typeof query.members_page === 'string' ? Number(query.members_page) : 1
+            this.openAssignUsersDialog(group, { readOnly, memberPage: Number.isSafeInteger(page) && page > 0 ? page : 1 })
+        },
         openAssignUsersDialog(group, options = {}) {
             if (!group) return
             const readOnly = !!options.readOnly
@@ -2664,7 +2700,7 @@ export default {
             }
             this.assignUsersDialog.group = group
             this.assignUsersDialog.readOnly = readOnly
-            this.assignUsersDialog.membersExpanded = false
+            this.assignUsersDialog.membersExpanded = !readOnly && Boolean(options.memberPage)
             this.assignUsersDialog.membersPage = 1
             this.assignUsersDialog.members = []
             this.assignUsersDialog.membersLoading = false
@@ -2704,16 +2740,28 @@ export default {
             this.assignUsersDialog.readOnlyPage = 1
             this.assignUsersDialog.readOnlyPanel = null
             this.assignUsersDialog.open = true
-            this.loadAssignedMembers()
+            const requests = [this.loadAssignedMembers()]
             if (readOnly) {
                 if (this.showSourceMembersPanel()) {
-                    this.loadSourceMembers()
+                    requests.push(this.loadSourceMembers())
                 }
             } else {
-                this.loadAssignableGroups()
+                requests.push(this.loadAssignableGroups())
+            }
+            if (options.memberPage) {
+                Promise.all(requests).then(() => {
+                    if (!this.assignUsersDialog.open || this.assignUsersDialog.group?.id !== group.id) return
+                    const pageKey = readOnly ? 'readOnlyPage' : 'membersPage'
+                    this.assignUsersDialog[pageKey] = options.memberPage
+                    this.syncDialogPagination()
+                })
             }
         },
         closeAssignUsersDialog() {
+            if (this.memberAccountReturnRestored && this.$route?.query?.members_group && this.$router) {
+                const { members_group, members_edit, members_page, ...query } = this.$route.query
+                this.$router.replace({ query, hash: this.$route.hash }).catch(() => {})
+            }
             this.assignUsersDialog.open = false
             this.assignUsersDialog.group = null
             this.assignUsersDialog.membersExpanded = false

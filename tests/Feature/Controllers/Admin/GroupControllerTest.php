@@ -65,6 +65,7 @@ beforeEach(function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => 'groups-school-admin@test.local',
+        'is_active' => true,
     ]);
     $this->adminUser->assignRole('admin');
 
@@ -78,6 +79,55 @@ beforeEach(function () {
         'licence_id' => $materialsLicence->id,
         'valid_until' => now()->addYear(),
     ]);
+});
+
+test('group members expose the exact active linked account only to a superadmin', function () {
+    $actor = $this->adminUser;
+    $actor->assignRole('super_admin');
+    $active = User::factory()->create(['school_id' => $this->school->id, 'is_active' => true]);
+    $locked = User::factory()->create(['school_id' => $this->school->id, 'is_active' => false]);
+    $group = UserGroup::query()->create([
+        'name' => 'Fiktive Kontogruppe',
+        'type' => UserGroup::TYPE_MATERIALS,
+        'school_id' => $this->school->id,
+    ]);
+
+    foreach ([$active, $locked, $actor] as $user) {
+        $group->groupMembers()->create([
+            'school_id' => $this->school->id, 'member_provider' => UserGroupMember::PROVIDER_USER,
+            'member_ref' => 'user:'.$user->id, 'linked_user_id' => $user->id,
+            'display_name' => 'Fiktives Mitglied', 'source_status' => UserGroupMember::SOURCE_STATUS_ACTIVE,
+            'linked_user_status' => UserGroupMember::LINKED_USER_STATUS_LINKED,
+        ]);
+    }
+
+    $path = "/api/admin/groups/{$group->id}/members";
+    $rows = collect($this->actingAs($actor)->getJson($path)->assertOk()->json('data'))->keyBy('user_id');
+    expect($rows[$active->id]['impersonation_account'])->toBe(['id' => $active->id, 'is_active' => true]);
+    expect($rows[$locked->id])->not->toHaveKey('impersonation_account');
+    expect($rows[$actor->id])->not->toHaveKey('impersonation_account');
+
+    $rows = collect($this->actingAs($this->materialsAdmin)->getJson($path)->assertOk()->json('data'));
+    expect($rows->pluck('impersonation_account')->filter())->toBeEmpty();
+});
+
+test('school source members offer account takeover only when the import resolves uniquely', function () {
+    $actor = $this->adminUser;
+    $actor->assignRole('super_admin');
+    $imports = collect(['unique', 'ambiguous', 'missing'])->mapWithKeys(fn (string $type): array => [$type => Import116::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'class' => '1T', 'exists_date' => '2026-10-01', 'email' => "$type@example.test",
+    ])]);
+    $active = User::factory()->create(['school_id' => $this->school->id, 'is_active' => true, 'import116_id' => $imports['unique']->id]);
+    User::factory()->count(2)->create(['school_id' => $this->school->id, 'is_active' => true, 'import116_id' => $imports['ambiguous']->id]);
+    $this->actingAs($actor);
+    $groups = collect($this->getJson('/api/admin/groups')->assertOk()->json('data'));
+    $groupId = $groups->firstWhere('name', '1T')['id'];
+    $rows = collect($this->getJson("/api/admin/groups/{$groupId}/source-members")->assertOk()->json('data'))->keyBy('import116_id');
+
+    expect($rows[$imports['unique']->id]['impersonation_account'])->toBe(['id' => $active->id, 'is_active' => true]);
+    expect($rows[$imports['ambiguous']->id])->not->toHaveKey('impersonation_account');
+    expect($rows[$imports['missing']->id])->not->toHaveKey('impersonation_account');
 });
 
 test('groups index creates class-based school groups with parent groups plus teacher and all-school members exactly once', function () {

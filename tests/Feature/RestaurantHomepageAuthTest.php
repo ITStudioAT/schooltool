@@ -221,7 +221,7 @@ it('logs a lunch user in with a restaurant login code and stores login metadata'
     $this->assertAuthenticatedAs($user);
 });
 
-it('scopes restaurant super admin password login to active admins in the target school', function (string $kind, bool $accepted) {
+it('rejects a different account password in restaurant login', function (string $kind) {
     Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
     $user = User::factory()->create([
         'school_id' => $this->school->id,
@@ -241,19 +241,15 @@ it('scopes restaurant super admin password login to active admins in the target 
         'email' => $user->email,
         'user_id' => $user->id,
         'password' => 'school-admin-secret',
-    ]])->assertOk()->assertJsonPath('status', $accepted ? 'LOGGED_IN' : 'RETRY_PASSWORD')
+    ]])->assertOk()->assertJsonPath('status', 'RETRY_PASSWORD')
         ->assertJsonMissingPath('password')->assertJsonMissingPath('data.password');
 
-    if ($accepted) {
-        $this->assertAuthenticatedAs($user);
-    } else {
-        $this->assertGuest();
-    }
+    $this->assertGuest();
 })->with([
-    'same school' => ['same', true],
-    'other school' => ['foreign', false],
-    'inactive admin' => ['inactive', false],
-    'ordinary user' => ['ordinary', false],
+    'same school' => 'same',
+    'other school' => 'foreign',
+    'inactive admin' => 'inactive',
+    'ordinary user' => 'ordinary',
 ]);
 
 it('logs a lunch user in with the restaurant password and stores login metadata', function () {
@@ -898,6 +894,7 @@ it('creates a dedicated parent lunch user from import116 contact data', function
     expect($user)->not->toBeNull()
         ->and($user->hasRole('lunch_user'))->toBeTrue()
         ->and($user->hasRole('lunch_candidate'))->toBeFalse()
+        ->and($user->password)->toBeNull()
         ->and($user->first_name)->toBe('Eva')
         ->and($user->last_name)->toBe('Muster')
         ->and($user->import116_id)->toBeNull()
@@ -1251,6 +1248,7 @@ it('creates and logs in a lunch user for an unknown email after email confirmati
     expect($user)->not->toBeNull()
         ->and($user->hasRole('lunch_user'))->toBeTrue()
         ->and($user->hasRole('lunch_candidate'))->toBeFalse()
+        ->and($user->password)->toBeNull()
         ->and($user->first_name)->toBe('Mia')
         ->and($user->last_name)->toBe('Muster')
         ->and((int) $user->schoolyear_id)->toBe($this->schoolyear->id)

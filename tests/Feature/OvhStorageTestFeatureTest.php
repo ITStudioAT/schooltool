@@ -17,6 +17,7 @@ use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Queue;
@@ -105,10 +106,10 @@ test('only superadmins can refresh the production explorer and a failed refresh 
 
             return new Result(['Contents' => [['Key' => 'Leerer Ordner/', 'Size' => '0'], ['Key' => 'datei.txt', 'Size' => '5']]]);
         },
-        function () use (&$old): Result {
+        function () use (&$old, $superAdmin): Result {
             $explorer = app(OvhStorageExplorer::class);
-            expect($explorer->overview(true))->toMatchArray(['refreshing' => true, 'snapshot' => $old]);
-            expect($explorer->overview())->toMatchArray(['refreshing' => true, 'snapshot' => $old]);
+            expect($explorer->overview($superAdmin, true))->toMatchArray(['refreshing' => true, 'snapshot' => $old]);
+            expect($explorer->overview($superAdmin))->toMatchArray(['refreshing' => true, 'snapshot' => $old]);
 
             return new Result(['Contents' => [['Key' => 'Unterricht/Neu/datei.txt', 'Size' => '7']]]);
         },
@@ -126,8 +127,10 @@ test('only superadmins can refresh the production explorer and a failed refresh 
     $this->getJson($endpoint)->assertUnauthorized();
     $this->getJson($forceRefresh)->assertUnauthorized();
     $this->get('/admin/speicher/ovh-explorer')->assertRedirect(route('login'));
+    $this->get('/admin/speicher/meine-daten')->assertRedirect(route('login'));
     $this->actingAs($ordinaryAdmin)->getJson($endpoint)->assertForbidden();
     $this->getJson($forceRefresh)->assertForbidden();
+    $this->get('/admin/speicher/meine-daten')->assertForbidden();
     $this->travelTo(now()->startOfSecond());
     $this->actingAs($superAdmin)->getJson($endpoint)->assertOk()
         ->assertJsonPath('snapshot', null)->assertJsonPath('refreshing', true)->assertHeader('Cache-Control', 'no-store, private');
@@ -152,6 +155,91 @@ test('only superadmins can refresh the production explorer and a failed refresh 
     $this->getJson($endpoint)->assertOk()->assertJsonPath('snapshot.folders', [])->assertJsonPath('snapshot.files', [])
         ->assertJsonPath('failed_at', null);
     expect(count($handler))->toBe(0);
+});
+
+test('the production explorer only returns the signed-in superadmin’s personal folder from the shared inventory', function () {
+    $owner = ovhStorageTestUser();
+    $other = ovhStorageTestUser();
+    $ownerRoot = "Users/{$owner->id}/Explorer/";
+    $otherRoot = "Users/{$other->id}/Explorer/";
+
+    config(['cache.stores.file' => ['driver' => 'array']]);
+    Cache::purge('file');
+    $bucket = OvhProductionStorage::BUCKET;
+    $disk = Storage::build([
+        'driver' => 's3', 'bucket' => $bucket, 'region' => 'eu-west-par',
+        'endpoint' => 'https://storage.example.test', 'key' => 'fixture', 'secret' => 'fixture',
+        'handler' => new MockHandler([new Result(['Contents' => [
+            ['Key' => $ownerRoot.'Notizen/Konzept.txt', 'Size' => 12],
+            ['Key' => $otherRoot, 'Size' => 0],
+            ['Key' => "Users/{$owner->id}/Explorer-Archiv/Alt.txt", 'Size' => 6],
+            ['Key' => "Users/{$owner->id}0/Explorer/Fremd.txt", 'Size' => 5],
+            ['Key' => 'Users-Archiv/Allgemein.txt', 'Size' => 7],
+        ]])]),
+    ]);
+    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->once()->andReturn($disk);
+    $endpoint = route('admin.ovh-storage-explorer.index');
+    $this->actingAs($owner)->getJson($endpoint)->assertOk()->assertJsonPath('personal', null);
+
+    $this->getJson(route('admin.ovh-storage-explorer.index', ['path' => $otherRoot, 'user_id' => $other->id]))
+        ->assertOk()
+        ->assertJsonPath('snapshot.folders', ['Users-Archiv'])
+        ->assertJsonPath('snapshot.files.0.path', 'Users-Archiv/Allgemein.txt')
+        ->assertJsonPath('personal.folders', ['Notizen'])
+        ->assertJsonPath('personal.files', [['path' => 'Notizen/Konzept.txt', 'bytes' => 12, 'modified_at' => null]])
+        ->assertDontSee('Explorer-Archiv')
+        ->assertDontSee('Fremd.txt');
+
+    $this->actingAs($other)->getJson(route('admin.ovh-storage-explorer.index', ['path' => $ownerRoot, 'user_id' => $owner->id]))
+        ->assertOk()
+        ->assertJsonPath('snapshot.folders', ['Users-Archiv'])
+        ->assertJsonPath('personal', ['folders' => [], 'files' => []])
+        ->assertDontSee('Konzept.txt');
+});
+
+test('direct logins and Hopp use the same Explorer when the school accounts are mutually linked', function () {
+    $owner = ovhStorageTestUser();
+    $linked = ovhStorageTestUser();
+    $unlinked = ovhStorageTestUser();
+    $owner->forceFill(['hopper_account_ids' => [$linked->id], 'confirmed_at' => now()])->save();
+    $linked->forceFill(['hopper_account_ids' => [$owner->id], 'confirmed_at' => now()])->save();
+    expect($owner->school_id)->not->toBe($linked->school_id);
+
+    config(['cache.stores.file' => ['driver' => 'array']]);
+    Cache::purge('file');
+    $bucket = OvhProductionStorage::BUCKET;
+    $ownerRoot = "Users/{$owner->id}/Explorer/";
+    $disk = Storage::build([
+        'driver' => 's3', 'bucket' => $bucket, 'region' => 'eu-west-par',
+        'endpoint' => 'https://storage.example.test', 'key' => 'fixture', 'secret' => 'fixture',
+        'handler' => new MockHandler([new Result(['Contents' => [['Key' => $ownerRoot.'Mein Entwurf.txt', 'Size' => 12]]])]),
+    ]);
+    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->once()->andReturn($disk);
+    $endpoint = route('admin.ovh-storage-explorer.index');
+    $this->actingAs($owner)->getJson($endpoint)->assertOk();
+    $personal = $this->getJson($endpoint)->assertOk()
+        ->assertJsonPath('personal.files.0.path', 'Mein Entwurf.txt')
+        ->assertJsonPath('snapshot.files', [])->json('personal');
+
+    $this->actingAs($linked)->getJson($endpoint)->assertOk()->assertJsonPath('personal', $personal);
+    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $owner->id])->assertNoContent();
+    expect(Auth::guard('web')->id())->toBe($owner->id);
+    Auth::guard('sanctum')->forgetUser();
+    $this->getJson($endpoint)->assertOk()->assertJsonPath('personal', $personal);
+    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $linked->id])->assertNoContent();
+    expect(Auth::guard('web')->id())->toBe($linked->id);
+    Auth::guard('sanctum')->forgetUser();
+    $this->getJson($endpoint)->assertOk()->assertJsonPath('personal', $personal);
+
+    $this->actingAs($unlinked)->getJson(route('admin.ovh-storage-explorer.index', ['path' => $ownerRoot, 'user_id' => $owner->id]))
+        ->assertOk()->assertJsonPath('personal', null)->assertDontSee('Mein Entwurf.txt');
+    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $owner->id])->assertForbidden();
+
+    $linked->forceFill(['is_2fa' => true])->save();
+    $this->actingAs($linked)->getJson($endpoint)->assertOk()->assertJsonPath('personal', null);
+    $linked->forceFill(['is_2fa' => false])->save();
+    $owner->forceFill(['hopper_account_ids' => []])->save();
+    $this->getJson($endpoint)->assertOk()->assertJsonPath('personal', null);
 });
 
 test('reports the visible inventory across S3 pages without disclosing object names', function () {

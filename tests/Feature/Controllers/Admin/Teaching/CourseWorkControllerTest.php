@@ -1667,22 +1667,32 @@ test('a title-only correction without an assigned folder needs no Dropbox call a
     Http::assertNothingSent();
 });
 
-test('repeating a work creation request returns the original work and rejects changed inputs', function () {
+test('repeating a work creation request returns the original work and rejects changed inputs', function (bool $automatic) {
     prepareWorkDispatchImport($this);
     $payload = ['teaching_course_id' => $this->course->id, 'type' => 'MA', 'title' => 'Beispielarbeit',
+        'automation_enabled' => $automatic, 'finish_until_date' => '2026-10-25',
         'creation_request_id' => 'ff5efca0-fd83-4e71-8d0c-9e28fce62651'];
     $url = '/api/admin/teaching/course_works';
-    $firstId = $this->postJson($url, $payload)->assertCreated()->json('data.id');
+    Http::preventStrayRequests();
+    $firstId = $this->postJson($url, $payload)->assertCreated()
+        ->assertJsonPath('data.automation_enabled', $automatic)
+        ->assertJsonPath('data.finish_until_date', '2026-10-25')->json('data.id');
     $this->postJson($url, $payload)->assertCreated()->assertJsonPath('data.id', $firstId);
     $this->postJson($url, array_replace($payload, ['title' => 'Anderer Titel']))->assertConflict();
     expect(TeachingCourseWork::query()->where('teaching_course_id', $this->course->id)->where('title', 'Beispielarbeit')->count())->toBe(1);
 
     $work = TeachingCourseWork::findOrFail($firstId);
+    $this->getJson("{$url}/{$firstId}")->assertOk()
+        ->assertJsonPath('data.title', 'Beispielarbeit')
+        ->assertJsonPath('data.type', 'MA')
+        ->assertJsonPath('data.finish_until_date', '2026-10-25')
+        ->assertJsonPath('data.automation_enabled', $automatic);
     $receipt = $work->status['creation_receipt'];
     $this->putJson("{$url}/{$firstId}", ['status' => ['creation_receipt' => ['id' => 'forged']]])->assertOk();
     expect($work->fresh()->status['creation_receipt'])->toBe($receipt);
     $this->postJson($url, $payload)->assertCreated()->assertJsonPath('data.id', $firstId);
-});
+    Http::assertNothingSent();
+})->with(['manual assessment' => [false], 'automatic assessment' => [true]]);
 
 test('manual work blocks automation endpoints before importing or contacting Dropbox', function () {
     $work = prepareWorkDispatchImport($this);

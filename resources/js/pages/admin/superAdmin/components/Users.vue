@@ -169,6 +169,8 @@
                                         @click="editUser(selected_users[0])">
                                         Ändern
                                     </v-btn>
+                                    <ImpersonateAccountButton block :account="selectedUser(selected_users[0])"
+                                        :return-query="returnAccountQuery(selected_users[0])" />
 
                                     <v-btn
                                         v-if="
@@ -247,7 +249,11 @@
                     <div class="admin-card-title" style="margin-top: 4px">{{ userDialogTitle }}</div>
                 </div>
 
-                <v-btn icon="mdi-close" variant="text" rounded="lg" @click="abort" />
+                <div class="d-flex flex-wrap align-center ga-2">
+                    <ImpersonateAccountButton v-if="action === 'edit_user'" :account="selectedUser(data.id)"
+                        :return-query="returnAccountQuery(data.id, true)" :disabled="is_uploading" />
+                    <v-btn icon="mdi-close" variant="text" rounded="lg" @click="abort" />
+                </div>
             </div>
 
             <v-card-text class="crud-dialog-body">
@@ -335,20 +341,33 @@ import SearchField from '@/pages/components/SearchField.vue'
 import Pagination from '@/pages/components/Pagination.vue'
 import { useUserStore } from '@/stores/admin/UserStore20'
 import { useRoleStore } from '@/stores/admin/RoleStore'
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import { accountReturnQuery, accountReturnSelection } from '@/helpers/accountReturn'
 
 export default {
     setup() {
         return useValidationRulesSetup()
     },
 
-    components: { Pagination, SearchField },
+    components: { Pagination, SearchField, ImpersonateAccountButton },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
         this.userStore = useUserStore()
         this.roleStore = useRoleStore()
-        await this.userStore.index()
+        const selection = accountReturnSelection(this.$route?.query)
+        if (selection) {
+            this.userStore.search_string = selection.search
+            this.userStore.role = selection.role || null
+            this.selected_role = this.userStore.role
+        }
+        if (selection) await this.userStore.index(selection.page)
+        else await this.userStore.index()
         await this.roleStore.loadRoles()
+        if (selection && this.selectedUser(selection.id)) {
+            this.selected_users = [selection.id]
+            if (selection.editing) this.editUser(selection.id)
+        }
     },
 
     data() {
@@ -390,12 +409,16 @@ export default {
 
     watch: {
         async selected_role() {
+            if (this.userStore.role === this.selected_role) return
             this.userStore.role = this.selected_role
             await this.userStore.index()
         },
     },
 
     methods: {
+        returnAccountQuery(id, editing = false) {
+            return accountReturnQuery(id, this.userStore, editing)
+        },
         changeSelectedRole(role_name) {
             this.selected_users = []
             this.selected_role = role_name

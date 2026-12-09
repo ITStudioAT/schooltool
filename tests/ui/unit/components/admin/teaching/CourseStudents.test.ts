@@ -5,6 +5,42 @@ import { computed, reactive } from 'vue'
 
 vi.mock('axios', () => ({ default: { get: vi.fn() } }))
 
+describe('CourseStudents stored entry links', () => {
+    it('opens only the selected record from the matching course, account and entry source', () => {
+        const { openEntryCreation, openPerformanceEntry } = (CourseStudents as any).methods
+        const student = { id: 90, user_id: 20 }
+        const currentTarget = document.createElement('button')
+        const event = { currentTarget }
+        const matching = { id: 17, user_id: 20, teaching_course_id: 10 }
+        const behaviour = { ...matching, kind: 'notification' }
+        const state = {
+            selected_course: { id: 10 },
+            performanceData: {
+                entries: [{ ...matching, teaching_course_id: 11 }, { ...matching, user_id: 90 }, matching],
+                behaviourEntries: [behaviour],
+                evaluations: [],
+            },
+            openEntryCreation,
+            entryCreationTrigger: null,
+            entryCreationStudent: null,
+            initialStudentEntry: null,
+        }
+
+        openPerformanceEntry.call(state, student, { source: 'assessment', id: 18 }, event)
+        openPerformanceEntry.call(state, { id: 20, user_id: null }, { source: 'assessment', id: 17 }, event)
+        expect(state.initialStudentEntry).toBeNull()
+        expect(state.entryCreationStudent).toBeNull()
+
+        openPerformanceEntry.call(state, student, { source: 'assessment', id: '17' }, event)
+        expect(state.initialStudentEntry).toEqual({ entry: matching, source: 'assessment' })
+        expect(state.entryCreationStudent).toBe(student)
+        expect(state.entryCreationTrigger).toBe(currentTarget)
+
+        openPerformanceEntry.call(state, student, { source: 'behaviour', id: 17 }, event)
+        expect(state.initialStudentEntry).toEqual({ entry: behaviour, source: 'behaviour' })
+    })
+})
+
 describe('CourseStudents presence in the selected period', () => {
     it('defaults attendance display to enabled and follows the personal display preference', () => {
         const visible = (CourseStudents as any).computed.attendanceVisible

@@ -1,6 +1,7 @@
 <template>
     <v-card flat rounded="0">
         <v-card-text>
+            <ImpersonateAccountButton v-if="!is_edit" :account="item" />
             <v-list :disabled="!is_edit">
                 <v-list-item v-for="(role, i) in roles" :class="!is_edit ? 'disabled-opacity' : ''">
                     <v-row>
@@ -32,8 +33,10 @@
 <script>
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { useUserWithRoleStore } from '@/stores/admin/UserWithRoleStore'
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 
 export default {
+    components: { ImpersonateAccountButton },
     setup() {
         return useValidationRulesSetup()
     },

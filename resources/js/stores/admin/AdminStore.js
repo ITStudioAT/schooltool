@@ -194,7 +194,7 @@ export const useAdminStore = defineStore('AdminAdminStore', {
             const notification = useNotificationStore()
             this.is_loading++
             try {
-                await axios.post(startImpersonation.url(), {
+                const response = await axios.post(startImpersonation.url(), {
                     user_id,
                     return_url: options.returnUrl ?? `${window.location.pathname}${window.location.search}${window.location.hash}`,
                     ...(options.teachingCourseId ? { teaching_course_id: options.teachingCourseId } : {}),
@@ -204,6 +204,12 @@ export const useAdminStore = defineStore('AdminAdminStore', {
                     type: 'success',
                     timeout: 3000,
                 })
+                if (options.openAccount) {
+                    const destination = options.teachingCourseId
+                        ? `/student/course/${Number(options.teachingCourseId)}`
+                        : (response.data?.redirect === '/admin' ? '/admin' : '/')
+                    window.location.assign(destination)
+                }
                 return true
             } catch (error) {
                 notification.notify({

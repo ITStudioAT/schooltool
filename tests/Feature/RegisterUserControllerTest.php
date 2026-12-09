@@ -233,6 +233,7 @@ test('index returns users attached to register', function () {
     }
 
     $this->actingAs($this->adminUser);
+    $this->standardUser->forceFill(['is_active' => false])->save();
 
     // Attach users to register
     $this->register->users()->attach([
@@ -261,6 +262,7 @@ test('index returns users attached to register', function () {
                     'first_name',
                     'last_name',
                     'email',
+                    'is_active',
                 ],
             ],
             'meta' => [
@@ -270,6 +272,10 @@ test('index returns users attached to register', function () {
             ],
         ])
         ->assertJsonCount(2, 'data');
+
+    $accounts = collect($response->json('data'))->keyBy('id');
+    expect($accounts[$this->registerUser->id]['is_active'])->toBeTrue();
+    expect($accounts[$this->standardUser->id]['is_active'])->toBeFalse();
 });
 
 test('index returns users sorted by last_name and first_name', function () {

@@ -1,0 +1,712 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace Schooltool.Explorer
+{
+    internal static class Program
+    {
+        private const string OpenCommand = "schooltool-explorer:open";
+        private const string ReconnectCommand = "schooltool-explorer:reconnect";
+        internal const string RemoveExplorerEntryCommand = "--remove-explorer-entry";
+#if SCHOOLTOOL_MANAGED_PACKAGE
+        private const string Instance = @"Local\SchooltoolExplorer-421388ec-0410-434d-85d5-bd2ace7c0e67-managed";
+        private const string ProfileFolder = "WindowsExplorerManaged";
+#else
+        private const string Instance = @"Local\SchooltoolExplorer-421388ec-0410-434d-85d5-bd2ace7c0e67";
+        private const string ProfileFolder = "WindowsExplorer";
+#endif
+        private static readonly string InstallDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Schooltool", ProfileFolder);
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+#if SCHOOLTOOL_MANAGED_PACKAGE
+            int packageNameLength = 0;
+            if (GetCurrentPackageFullName(ref packageNameLength, IntPtr.Zero) != 122) // ERROR_INSUFFICIENT_BUFFER for an installed package
+            {
+                MessageBox.Show("Öffne Schooltool über die von deiner Schul-IT bereitgestellte Windows-App.",
+                    "Schooltool", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+#endif
+            if (args.Length != 0 && args[0] == RemoveExplorerEntryCommand)
+            {
+                Guid entryId;
+                if (args.Length == 2 && Guid.TryParseExact(args[1], "B", out entryId))
+                    RequestEntryRemoval(entryId);
+                return;
+            }
+
+            bool reconnect = args.Length == 1 && String.Equals(args[0], ReconnectCommand, StringComparison.OrdinalIgnoreCase);
+            if (args.Length != 0 && !reconnect && (args.Length != 1 || !String.Equals(args[0], OpenCommand, StringComparison.OrdinalIgnoreCase)))
+                return;
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            try
+            {
+#if !SCHOOLTOOL_MANAGED_PACKAGE
+                string executable = Path.Combine(InstallDirectory, "Schooltool-Explorer.exe");
+                if (!String.Equals(Application.ExecutablePath, executable, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (args.Length != 0)
+                        return;
+                    Install(executable);
+                    return;
+                }
+#endif
+
+                bool newInstance;
+                using (var mutex = new Mutex(true, Instance, out newInstance))
+                using (var open = new EventWaitHandle(false, EventResetMode.AutoReset, Instance + "-open"))
+                {
+                    if (!newInstance)
+                    {
+                        open.Set();
+                        return;
+                    }
+
+#if SCHOOLTOOL_MANAGED_PACKAGE
+                    Directory.CreateDirectory(InstallDirectory);
+                    File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "schooltool.ico"),
+                        Path.Combine(InstallDirectory, "schooltool.ico"), true);
+#endif
+                    open.Set();
+                    Application.Run(new Session(open, InstallDirectory));
+                    mutex.ReleaseMutex();
+                }
+            }
+            catch (Exception exception)
+            {
+                ShowError(exception);
+            }
+        }
+
+        private static string RemovalRequestName(Guid entryId)
+        {
+            return Instance + "-remove-" + entryId.ToString("N");
+        }
+
+        private static void RequestEntryRemoval(Guid entryId)
+        {
+            // Explorer may retain an old menu after a refresh. Only the matching live projection can act on its command.
+            EventWaitHandle request;
+            if (EventWaitHandle.TryOpenExisting(RemovalRequestName(entryId), out request))
+            {
+                using (request)
+                    request.Set();
+            }
+        }
+
+#if SCHOOLTOOL_MANAGED_PACKAGE
+        private static string RemovalExecutable
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps", "Schooltool-Explorer-Manage.exe"); }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetCurrentPackageFullName(ref int packageNameLength, IntPtr packageName);
+#else
+        private static string RemovalExecutable { get { return Application.ExecutablePath; } }
+
+        private static void Install(string executable)
+        {
+            if (MessageBox.Show("Schooltool für dieses Windows-Benutzerkonto einrichten?\n\n" + BuildSettings.Origin,
+                "Schooltool", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+                return;
+
+            Directory.CreateDirectory(InstallDirectory);
+            string sourceIcon = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "schooltool.ico");
+            File.Copy(sourceIcon, Path.Combine(InstallDirectory, "schooltool.ico"), true);
+            File.Copy(Application.ExecutablePath, executable, true);
+            ExplorerShell.InstallHandler(executable);
+            ExplorerShell.Start(executable);
+        }
+#endif
+
+        private static void ShowError(Exception exception)
+        {
+            MessageBox.Show(ErrorMessage(exception), "Schooltool", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        internal static string ErrorMessage(Exception exception)
+        {
+            if (exception is ExplorerRequestException)
+                return exception.Message;
+            if (exception is UnauthorizedAccessException || exception.HResult == unchecked((int)0x80070005) ||
+                exception.HResult == unchecked((int)0x800704ec))
+                return "Windows hat die Explorer-Einrichtung blockiert. Die Schul-IT kann einen signierten, freigegebenen Client bereitstellen.";
+            if (exception is DllNotFoundException || exception is EntryPointNotFoundException ||
+                exception.HResult == unchecked((int)0x80070032))
+                return "Windows Cloud Files ist auf diesem Gerät nicht verfügbar.";
+            return "Schooltool konnte die Verbindung zum Windows-Explorer nicht öffnen. Prüfe die Verbindung und starte die Einrichtung erneut.";
+        }
+
+        private sealed class Session : ApplicationContext
+        {
+            private static readonly Guid LegacyExplorerId = new Guid("a60e43f0-a041-41db-b107-61a298b48560");
+            private const string DisconnectedText = "Windows-Verbindung getrennt";
+            private readonly string directory;
+            private readonly string tokenPath;
+            private readonly string accessProblemPath;
+            private readonly string explorerEntryPath;
+            private readonly NotifyIcon tray;
+            private readonly EventWaitHandle open;
+            private readonly ToolStripMenuItem reconnectItem;
+            private readonly System.Windows.Forms.Timer timer;
+            private readonly ExplorerApi api;
+            private CloudProjection projection;
+            private ExplorerShell shell;
+            private EventWaitHandle removalRequest;
+            private string connectedRoot;
+            private Exception lastFailure;
+            private bool busy;
+            private bool checkingAccess;
+            private bool exiting;
+            private DateTime nextAccessCheck;
+
+            internal Session(EventWaitHandle open, string directory)
+            {
+                this.directory = directory;
+                this.open = open;
+                tokenPath = Path.Combine(directory, "connection.dat");
+                accessProblemPath = Path.Combine(directory, "connection-state.txt");
+                explorerEntryPath = Path.Combine(directory, "explorer-entry.txt");
+                CleanPreviousExplorerEntries();
+                api = new ExplorerApi(exception => Interlocked.Exchange(ref lastFailure, exception));
+                var menu = new ContextMenuStrip();
+                menu.Items.Add("Schooltool öffnen", null, (sender, args) => Open());
+                reconnectItem = new ToolStripMenuItem("Erneut verbinden", null, (sender, args) => Open());
+                reconnectItem.Visible = File.Exists(accessProblemPath);
+                menu.Items.Add(reconnectItem);
+                menu.Items.Add("Ansicht aktualisieren", null, (sender, args) => Refresh());
+                menu.Items.Add("Verbindung verwalten", null, (sender, args) => ExplorerShell.Start(BuildSettings.SetupUrl));
+                menu.Items.Add("Schooltool-Verknüpfung entfernen", null, (sender, args) => Disconnect());
+                menu.Items.Add("Beenden", null, (sender, args) => ExitThread());
+                tray = new NotifyIcon {
+                    Text = "Schooltool",
+                    Icon = new Icon(Path.Combine(directory, "schooltool.ico")),
+                    ContextMenuStrip = menu,
+                    Visible = true
+                };
+                tray.DoubleClick += (sender, args) => Open();
+
+                timer = new System.Windows.Forms.Timer { Interval = 300 };
+                timer.Tick += (sender, args) => UpdateSession();
+                timer.Start();
+            }
+
+            private void UpdateSession()
+            {
+                if (busy)
+                    return;
+                if (removalRequest != null && removalRequest.WaitOne(0))
+                {
+                    Disconnect();
+                    return;
+                }
+
+                var failure = Interlocked.Exchange(ref lastFailure, null);
+                var accessFailure = failure as ExplorerRequestException;
+                if (projection != null && accessFailure != null && accessFailure.IsUnauthorized)
+                    RejectAccess(accessFailure);
+                else if (failure != null)
+                    tray.ShowBalloonTip(5000, "Schooltool", ErrorMessage(failure), ToolTipIcon.Warning);
+
+                if (open.WaitOne(0))
+                    Open();
+                else if (projection != null && !checkingAccess && DateTime.UtcNow >= nextAccessCheck)
+                    CheckAccess();
+            }
+
+            private async void CheckAccess()
+            {
+                checkingAccess = true;
+                string token = api.Token;
+                try
+                {
+                    await api.CheckAccess(token);
+                    if (!exiting && token == api.Token && projection != null)
+                        tray.Text = "Schooltool";
+                }
+                catch (ExplorerRequestException exception)
+                {
+                    if (!exiting && token == api.Token && projection != null && exception.IsUnauthorized)
+                    {
+                        if (!busy)
+                            RejectAccess(exception);
+                    }
+                    else if (!exiting && token == api.Token && projection != null)
+                    {
+                        tray.Text = "Schooltool – Zugriff konnte nicht geprüft werden";
+                    }
+                }
+                catch (Exception)
+                {
+                    if (!exiting && token == api.Token && projection != null)
+                        tray.Text = "Schooltool – Zugriff konnte nicht geprüft werden";
+                }
+                finally
+                {
+                    checkingAccess = false;
+                    nextAccessCheck = DateTime.UtcNow.AddSeconds(4);
+                }
+            }
+
+            private async void Open(bool refresh = false)
+            {
+                if (busy)
+                    return;
+                busy = true;
+                try
+                {
+                    string token = ReadToken();
+                    if (token != null)
+                    {
+                        api.Token = token;
+                        try { await Task.Run(() => api.List("")); }
+                        catch (ExplorerRequestException exception)
+                        {
+                            if (!exception.IsUnauthorized)
+                                throw;
+                            RejectAccess(exception, showHint: false);
+                            token = null;
+                        }
+                    }
+
+                    if (token == null)
+                    {
+                        using (var dialog = new PairDialog(api))
+                        {
+                            DialogResult result = dialog.ShowDialog();
+                            open.Reset(); // Coalesce launches received while the same code was on screen.
+                            if (result != DialogResult.OK)
+                                return;
+                            token = dialog.Token;
+                        }
+
+                        await api.CheckAccess(token);
+                        CloseProjection();
+                        SaveToken(token);
+                        File.Delete(accessProblemPath);
+                        reconnectItem.Visible = false;
+                        api.Token = token;
+                    }
+
+                    if (refresh)
+                        CloseProjection();
+
+                    if (projection == null)
+                        ConnectProjection();
+                    tray.Text = "Schooltool";
+                    shell.Open();
+                }
+                catch (Exception exception)
+                {
+                    ShowError(exception);
+                }
+                finally
+                {
+                    busy = false;
+                }
+            }
+
+            private void ConnectProjection()
+            {
+                string root = Path.Combine(directory, "Ansichten", Guid.NewGuid().ToString("N"));
+                // Explorer caches a namespace target by CLSID. A new connection gets a fresh target and ID.
+                Guid id = Guid.NewGuid();
+                File.WriteAllText(explorerEntryPath, id.ToString("D"));
+                projection = new CloudProjection(root, api);
+                shell = new ExplorerShell(id);
+                try
+                {
+                    projection.Connect();
+                    removalRequest = new EventWaitHandle(false, EventResetMode.AutoReset, RemovalRequestName(id));
+                    shell.Register(root, Path.Combine(directory, "schooltool.ico"), RemovalExecutable);
+                    connectedRoot = root;
+                    nextAccessCheck = DateTime.UtcNow.AddSeconds(4);
+                }
+                catch
+                {
+                    CloseProjection();
+                    throw;
+                }
+            }
+
+            private void CleanPreviousExplorerEntries()
+            {
+                Guid previous;
+                if (File.Exists(explorerEntryPath) && Guid.TryParse(File.ReadAllText(explorerEntryPath), out previous))
+                    DetachSavedEntry(previous);
+                File.Delete(explorerEntryPath);
+                DetachSavedEntry(LegacyExplorerId);
+            }
+
+            private void DetachSavedEntry(Guid id)
+            {
+                string oldRoot = new ExplorerShell(id).RemoveSavedRegistration(
+                    Path.Combine(directory, "Ansichten"), Path.Combine(directory, "schooltool.ico"));
+                if (oldRoot != null)
+                    CloudProjection.DetachSavedFolder(oldRoot);
+            }
+
+            private void Refresh()
+            {
+                Open(refresh: true);
+            }
+
+            private async void Disconnect()
+            {
+                if (busy)
+                    return;
+
+                busy = true;
+                try
+                {
+                    if (MessageBox.Show("Schooltool aus der Explorer-Seitenleiste entfernen und diesen Windows-Zugang trennen? Lokal gespeicherte Dateien bleiben verfügbar.",
+                        "Schooltool-Verknüpfung entfernen", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                        return;
+                    bool deviceDisconnected = await RemoveConnection();
+                    if (!exiting)
+                    {
+                        string status = deviceDisconnected ? DisconnectedText :
+                            DisconnectedText + ". Der Server hat die Abmeldung dieses PCs nicht bestätigt.";
+                        MessageBox.Show(status, "Schooltool", MessageBoxButtons.OK,
+                            deviceDisconnected ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    }
+                    if (!exiting)
+                        ExitThread();
+                }
+                catch (Exception exception)
+                {
+                    ShowError(exception);
+                }
+                finally
+                {
+                    busy = false;
+                }
+            }
+
+            private async Task<bool> RemoveConnection()
+            {
+                string token = api.Token ?? ReadToken();
+                string oldRoot = connectedRoot;
+                CloseProjection();
+                api.Token = null;
+                File.Delete(tokenPath);
+                File.Delete(tokenPath + ".tmp");
+                File.WriteAllText(accessProblemPath, "removed");
+                reconnectItem.Visible = true;
+                tray.Text = "Schooltool – " + DisconnectedText;
+                LeaveAccessNotice(oldRoot, "removed");
+                return token == null || await DisconnectDevice(token);
+            }
+
+            private async Task<bool> DisconnectDevice(string token)
+            {
+                try
+                {
+                    await api.Disconnect(token);
+                    return true;
+                }
+                catch (ExplorerRequestException exception)
+                {
+                    if (exception.IsUnauthorized)
+                        return true;
+                }
+                catch (Exception) { }
+                return false;
+            }
+
+            private void RejectAccess(ExplorerRequestException failure, bool showHint = true)
+            {
+                string oldRoot = connectedRoot;
+                CloseProjection();
+                api.Token = null;
+                File.Delete(tokenPath);
+                string state = failure.WasRevoked ? "revoked" : "invalid";
+                File.WriteAllText(accessProblemPath, state);
+                reconnectItem.Visible = true;
+                if (showHint)
+                    ShowReconnectHint(state);
+                LeaveAccessNotice(oldRoot, state);
+            }
+
+            private void ShowReconnectHint(string state)
+            {
+                string title = AccessStateTitle(state);
+                tray.Text = "Schooltool – " + title;
+                tray.ShowBalloonTip(7000, title, "Wähle am Schooltool-Symbol im Infobereich „Erneut verbinden“.", ToolTipIcon.Info);
+            }
+
+            private static void LeaveAccessNotice(string oldRoot, string state)
+            {
+                if (oldRoot == null)
+                    return;
+
+                try
+                {
+                    var directory = new DirectoryInfo(oldRoot);
+                    if (!directory.Exists || directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        return;
+                    string title = AccessStateTitle(state);
+                    string notice = Path.Combine(oldRoot, title + ".txt");
+                    if (File.Exists(notice) || Directory.Exists(notice))
+                        notice = Path.Combine(oldRoot, title + " (" + Guid.NewGuid().ToString("N").Substring(0, 8) + ").txt");
+                    using (var file = new FileStream(notice, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                    using (var writer = new StreamWriter(file, new UTF8Encoding(true)))
+                    {
+                        writer.WriteLine(title);
+                        writer.WriteLine("Diese Explorer-Ansicht ist von Schooltool getrennt. Gespeicherte Dateien sind lokale Kopien.");
+                        writer.WriteLine("Wähle in Schooltool unter „Speicher“ den Knopf „Mit Windows-Explorer verbinden“.");
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+
+            private static string AccessStateTitle(string state)
+            {
+                switch (state)
+                {
+                    case "revoked": return "Zugriff widerrufen";
+                    case "removed": return DisconnectedText;
+                    default: return "Zugriff nicht mehr gültig";
+                }
+            }
+
+            private string ReadToken()
+            {
+                if (!File.Exists(tokenPath))
+                    return null;
+                try
+                {
+                    return Encoding.ASCII.GetString(ProtectedData.Unprotect(File.ReadAllBytes(tokenPath),
+                        Encoding.UTF8.GetBytes(BuildSettings.Origin), DataProtectionScope.CurrentUser));
+                }
+                catch (CryptographicException)
+                {
+                    return null;
+                }
+            }
+
+            private void SaveToken(string token)
+            {
+                byte[] encrypted = ProtectedData.Protect(Encoding.ASCII.GetBytes(token),
+                    Encoding.UTF8.GetBytes(BuildSettings.Origin), DataProtectionScope.CurrentUser);
+                string temp = tokenPath + ".tmp";
+                File.WriteAllBytes(temp, encrypted);
+                if (File.Exists(tokenPath))
+                    File.Replace(temp, tokenPath, null);
+                else
+                    File.Move(temp, tokenPath);
+            }
+
+            private void CloseProjection()
+            {
+                if (removalRequest != null)
+                    removalRequest.Dispose();
+                removalRequest = null;
+                if (shell != null)
+                    shell.Dispose();
+                shell = null;
+                if (projection != null)
+                    projection.Dispose();
+                Interlocked.Exchange(ref lastFailure, null);
+                projection = null;
+                connectedRoot = null;
+                File.Delete(explorerEntryPath);
+            }
+
+            protected override void ExitThreadCore()
+            {
+                exiting = true;
+                timer.Dispose();
+                CloseProjection();
+                tray.Visible = false;
+                tray.Icon.Dispose();
+                tray.Dispose();
+                api.Dispose();
+                base.ExitThreadCore();
+            }
+        }
+
+        private sealed class PairDialog : Form
+        {
+            private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
+            private readonly TextBox code;
+            private readonly Label status;
+            private readonly Button browser;
+            private readonly Icon schooltoolIcon;
+            private readonly Bitmap schooltoolMark;
+            private readonly Font headingFont;
+            private readonly Font labelFont;
+            private readonly Font codeFont;
+            internal string Token { get; private set; }
+
+            internal PairDialog(ExplorerApi api) : this()
+            {
+                browser.Click += (sender, args) => ExplorerShell.Start(BuildSettings.SetupUrl + "?verbinden=1");
+                Shown += async (sender, args) => await Pair(api);
+            }
+
+            private PairDialog()
+            {
+                SuspendLayout();
+                Font = SystemFonts.MessageBoxFont;
+                AutoScaleDimensions = new SizeF(7F, 15F);
+                Text = "Schooltool verbinden";
+                AutoScaleMode = AutoScaleMode.Font;
+                ClientSize = new Size(580, 326);
+                AutoScroll = true;
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                MaximizeBox = false;
+                MinimizeBox = false;
+                StartPosition = FormStartPosition.CenterScreen;
+                bool highContrast = SystemInformation.HighContrast;
+                Color ink = highContrast ? SystemColors.WindowText : Color.FromArgb(21, 41, 52);
+                Color panelColor = highContrast ? SystemColors.Window : Color.FromArgb(236, 245, 246);
+                Color petrol = Color.FromArgb(0, 94, 103);
+                BackColor = SystemColors.Window;
+                ForeColor = ink;
+
+                schooltoolIcon = new Icon(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "schooltool.ico"));
+                schooltoolMark = schooltoolIcon.ToBitmap();
+                Icon = schooltoolIcon;
+                headingFont = new Font(Font.FontFamily, Font.SizeInPoints * 2f, FontStyle.Bold);
+                labelFont = new Font(Font, FontStyle.Bold);
+                codeFont = new Font("Consolas", Font.SizeInPoints * 3.4f, FontStyle.Bold);
+                var heading = new TableLayoutPanel {
+                    AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2,
+                    Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 22)
+                };
+                heading.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+                heading.Controls.Add(new PictureBox {
+                    Image = schooltoolMark, SizeMode = PictureBoxSizeMode.Zoom,
+                    Size = new Size(44, 44), Margin = new Padding(0, 0, 14, 0), Anchor = AnchorStyles.Left
+                }, 0, 0);
+                heading.Controls.Add(new Label {
+                    Text = "Windows-Explorer verbinden", AutoSize = true, Font = headingFont,
+                    Anchor = AnchorStyles.Left, Margin = Padding.Empty
+                }, 1, 0);
+
+                var codePanel = new TableLayoutPanel {
+                    AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
+                    BackColor = panelColor, ColumnCount = 1, Margin = new Padding(0, 0, 0, 14),
+                    Padding = new Padding(20, 14, 20, 12)
+                };
+                codePanel.Controls.Add(new Label {
+                    Text = "Verbindungscode", AutoSize = true, Font = labelFont,
+                    Margin = new Padding(0, 0, 0, 8)
+                });
+                code = new TextBox {
+                    ReadOnly = true, AccessibleName = "Verbindungscode", BorderStyle = BorderStyle.None,
+                    TextAlign = HorizontalAlignment.Center, Font = codeFont, Dock = DockStyle.Top,
+                    BackColor = panelColor, ForeColor = ink, Margin = Padding.Empty
+                };
+                codePanel.Controls.Add(code);
+                status = new Label {
+                    Text = "Verbindungscode wird geladen …", AutoSize = true, MaximumSize = new Size(520, 0),
+                    ForeColor = highContrast ? SystemColors.WindowText : Color.FromArgb(50, 67, 76),
+                    Margin = Padding.Empty
+                };
+
+                browser = new Button {
+                    Text = "Schooltool im Browser öffnen", AutoSize = true, Enabled = false,
+                    MinimumSize = new Size(0, 42), Padding = new Padding(12, 0, 12, 0), Margin = Padding.Empty
+                };
+                if (!highContrast)
+                {
+                    browser.FlatStyle = FlatStyle.Flat;
+                    browser.FlatAppearance.BorderColor = petrol;
+                    browser.BackColor = petrol;
+                    browser.ForeColor = Color.White;
+                }
+                var cancel = new Button {
+                    Text = "Abbrechen", AutoSize = true, DialogResult = DialogResult.Cancel,
+                    MinimumSize = new Size(0, 42), Padding = new Padding(12, 0, 12, 0), Margin = new Padding(0, 0, 8, 0)
+                };
+                var actions = new FlowLayoutPanel {
+                    AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
+                    FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new Padding(0, 20, 0, 0)
+                };
+                actions.Controls.Add(browser);
+                actions.Controls.Add(cancel);
+                CancelButton = cancel;
+                AcceptButton = browser;
+
+                var layout = new TableLayoutPanel {
+                    AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
+                    ColumnCount = 1, Padding = new Padding(30, 26, 30, 24)
+                };
+                layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+                layout.Controls.Add(heading);
+                layout.Controls.Add(codePanel);
+                layout.Controls.Add(status);
+                layout.Controls.Add(actions);
+                Controls.Add(layout);
+                ActiveControl = cancel;
+                FormClosing += (sender, args) => cancellation.Cancel();
+                ResumeLayout(true);
+            }
+
+            private async Task Pair(ExplorerApi api)
+            {
+                try
+                {
+                    string secret = ExplorerApi.GenerateDeviceSecret();
+                    var pairing = await api.StartPairing(secret, cancellation.Token);
+                    if (IsDisposed)
+                        return;
+                    ShowCode(pairing.code);
+                    Token = await api.PollPairing(pairing, secret, cancellation.Token);
+                    if (!IsDisposed)
+                        DialogResult = DialogResult.OK;
+                }
+                catch (OperationCanceledException)
+                {
+                    if (!IsDisposed && !cancellation.IsCancellationRequested)
+                        status.Text = "Schooltool hat nicht geantwortet. Starte die Einrichtung erneut.";
+                }
+                catch (Exception exception)
+                {
+                    if (!IsDisposed)
+                        status.Text = ErrorMessage(exception);
+                }
+            }
+
+            private void ShowCode(string pairingCode)
+            {
+                code.Text = pairingCode;
+                code.SelectAll();
+                status.Text = "Melde dich im Browser an und bestätige den Code bei „Meine Daten freigeben“.";
+                browser.Enabled = true;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                if (disposing)
+                {
+                    cancellation.Dispose();
+                    schooltoolMark.Dispose();
+                    schooltoolIcon.Dispose();
+                    headingFont.Dispose();
+                    labelFont.Dispose();
+                    codeFont.Dispose();
+                }
+            }
+        }
+    }
+}

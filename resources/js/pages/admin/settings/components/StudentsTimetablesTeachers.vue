@@ -145,6 +145,9 @@
                                                     @click.stop="toggleTeacherActive(teacher)">
                                                     {{ teacher.is_active ? 'Aktiv' : 'Inaktiv' }}
                                                 </v-btn>
+                                                <ImpersonateAccountButton
+                                                    :account="{ id: teacher.user_id, is_active: teacher.is_active }"
+                                                    :disabled="isTeacherActionPending(teacher, 'status')" />
                                             </div>
 
                                             <template v-if="teacher.is_active">
@@ -264,6 +267,9 @@
                 <v-card-title class="d-flex align-center ga-2 pa-5 pb-2">
                     <v-icon :icon="editingTeacher ? 'mdi-account-edit-outline' : 'mdi-account-plus-outline'" color="primary" />
                     {{ editingTeacher ? 'Lehrkraft bearbeiten' : 'Lehrkraft hinzufügen' }}
+                    <ImpersonateAccountButton v-if="editingTeacher" class="ms-auto"
+                        :account="{ id: editingTeacher.user_id, is_active: editingTeacher.is_active }"
+                        :disabled="isSavePending" />
                 </v-card-title>
 
                 <v-card-text class="pa-5 pt-3">
@@ -388,12 +394,13 @@
 import { mapWritableState } from 'pinia'
 import { teachersListApi } from '@/domains/teachersList/api'
 import FileUpload from '@/pages/components/FileUpload.vue'
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 import Pagination from '@/pages/components/Pagination.vue'
 import SearchField from '@/pages/components/SearchField.vue'
 import { useStudentsTimetablesTeachersListStore } from '@/stores/admin/studentsTimetables/TeachersListStore'
 
 export default {
-    components: { FileUpload, Pagination, SearchField },
+    components: { FileUpload, Pagination, SearchField, ImpersonateAccountButton },
 
     async beforeMount() {
         this.teachersListStore = useStudentsTimetablesTeachersListStore()

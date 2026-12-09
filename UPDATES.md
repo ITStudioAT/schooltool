@@ -7,6 +7,9 @@
 - Entfallene Stunden bleiben in der kompakten Stundenplanübersicht vollständig lesbar.
 - Die Unterrichtstabelle stellt den gewählten Kurs nach der Navigation wieder her und bietet bei einem Ladefehler eine Wiederholung direkt in der Ansicht an.
 - Die Kurstabelle zeigt zusätzliche Angaben zu Verständigungen und bereitet Frühwarnungen für Sokrates auf. Die Schüleransicht bietet die kursbezogene Dateiablage.
+- In der Schülerkarte steht „Eintrag hinzufügen“ bei den Einzelbewertungen. Einzelne gespeicherte Leistungen lassen sich direkt öffnen und mit der vorhandenen Berechtigung bearbeiten. Versandaktionen erscheinen bei gespeicherten, zum Versand berechtigten Einträgen.
+- Die Datumsköpfe in der Kurstabelle übernehmen die orange Markierung für die Arbeiten des jeweiligen Tages, wenn diese den bestehenden Status auslösen.
+- Beim Anlegen einer Arbeit werden zuerst Typ und Titel gewählt. Manuell beurteilte Arbeiten können im folgenden Schritt gespeichert werden. Automatisch beurteilte Arbeiten öffnen danach die Arbeitsansicht mit der Lernmodulauswahl.
 
 ### Unterrichtstools
 
@@ -20,6 +23,16 @@
 ### Oberfläche
 
 - Home, Unterricht und Unterrichtstools zeigen Name und E-Mail-Adresse in einer Zeile.
+
+### Benutzer und Anmeldung
+
+- Superadmins können zulässige Konten aus weiteren Benutzeransichten, den Gruppen-Mitgliederlisten und den Anmeldungsdetails öffnen. Der gekennzeichnete Übernahmeweg verlangt eine aktuelle Mehrfaktorbestätigung und führt zur Ausgangsansicht zurück.
+- Beim Anlegen von Benutzerkonten wird die Kennwortvergabe über die vorgesehenen persönlichen Zugänge geführt.
+
+### Speicher
+
+- „Meine Daten“ bietet Ordner- und Dateiaktionen einschließlich Kopieren und Verschieben. Löschdialoge bleiben während der Verarbeitung geöffnet.
+- Auf verwalteten Windows-PCs öffnet der Explorer-Client eine gültige Verbindung direkt und startet bei Bedarf die Kopplung. Beim Trennen verschwindet der Schooltool-Eintrag, die Meldung „Windows-Verbindung getrennt“ erscheint und der Client beendet sich.
 
 ### Entwicklung
 

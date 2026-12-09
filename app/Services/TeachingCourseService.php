@@ -13,7 +13,6 @@ use App\Models\TeachingCourseWorkGroupStudent;
 use App\Models\User;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
 class TeachingCourseService
@@ -643,7 +642,7 @@ class TeachingCourseService
             'phone' => $data['phone'] ?? null,
             'sex' => $data['sex'] ?? null,
             'schoolclass' => $data['schoolclass'] ?? null,
-            'password' => Hash::make(now()),
+            'password' => null,
         ]);
 
         $user->email_verified_at = now();
@@ -931,7 +930,7 @@ class TeachingCourseService
                 'phone' => $import->phone_1,
                 'sex' => $import->sex,
                 'schoolclass' => $import->class,
-                'password' => Hash::make(str()->random(32)),
+                'password' => null,
                 'import116_id' => $import->id,
             ]);
 

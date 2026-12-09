@@ -1192,15 +1192,23 @@
                     </section>
 
                     <section v-if="workDialogFormOpen">
-                        <WorkCreationModule v-if="!workDialogForm.id && selected_course?.id" v-model="dateHandshakeDraft"
-                            :course-id="selected_course.id" :disabled="workSaving || Boolean(dateHandshakePendingCreation)" />
+                        <WorkCreationModule v-if="!workDialogForm.id && selected_course?.id" v-model="dateCreationReady"
+                            v-model:work-type="workDialogForm.type" v-model:title="workDialogForm.title" :work-types="availableWorkTypes"
+                            v-model:automation-enabled="workDialogForm.automation_enabled" :course-id="selected_course.id"
+                            :disabled="workSaving || Boolean(dateHandshakePendingCreation)" :can-save="canSaveDateWork"
+                            :saving="workSaving" @save="saveDateWork">
+                            <template #creation-settings>
+                                <v-text-field v-if="dateWorkRequiresMaximumPlus" v-model="workDialogForm.maximum_plus"
+                                    label="Maximale Plusanzahl" type="text" inputmode="numeric" variant="outlined"
+                                    hint="So viele Plus sind bei dieser Arbeit insgesamt möglich." persistent-hint
+                                    :error-messages="dateWorkMaximumPlusError" :disabled="assessmentLocked || workSaving" />
+                            </template>
+                        </WorkCreationModule>
                         <v-alert v-if="dateHandshakeNotice && !dateHandshakeAwaitingLink" type="warning" variant="tonal" class="mb-3">{{ dateHandshakeNotice }}</v-alert>
-                        <WorkFolderPreparationRetry v-if="savedWorkDialogWork && dateFolderPreparationRetry?.workId === workDialogForm.id"
-                            :key="workDialogForm.id" :work="savedWorkDialogWork" :initial-message="dateFolderPreparationRetry.message" @prepared="dateFolderPreparationRetry = null" />
                         <v-btn v-if="dateHandshakeNotice && !workDialogForm.id" variant="text" @click="recoverDateHandshakeCreation">Frühere Anlage prüfen</v-btn>
-                        <v-btn v-if="!workDialogForm.id && dateHandshakeDraft === null" variant="text" min-height="44"
+                        <v-btn v-if="!workDialogForm.id" variant="text" min-height="44" :disabled="workSaving"
                             @click="cancelDateWorkEdit">Abbrechen</v-btn>
-                        <div v-show="workDialogForm.id || dateHandshakeDraft !== null" class="course-table-date-work-form">
+                        <div v-show="workDialogForm.id || dateCreationReady" class="course-table-date-work-form">
                             <v-tabs
                                 v-model="workDialogTab"
                                 color="primary"
@@ -1216,9 +1224,9 @@
                                 <div v-show="workDialogTab === 'work'">
                                     <div class="course-table-work-meta-row mb-3"
                                         :class="{ 'course-table-work-meta-row--summary': workDialogForm.id }">
-                                        <div>
+                                        <div v-if="workDialogForm.id">
                                             <div class="text-caption text-medium-emphasis mb-1">Typ</div>
-                                            <v-dialog v-if="workDialogForm.id" v-model="workDialogTypeEditing"
+                                            <v-dialog v-model="workDialogTypeEditing"
                                                 max-width="480" :persistent="workMetadataSaving" aria-labelledby="work-type-dialog-title">
                                                 <template #activator="{ props }">
                                                     <v-btn v-bind="props" data-testid="course-table-date-edit-work-type"
@@ -1249,14 +1257,6 @@
                                                     </v-card-actions>
                                                 </v-card>
                                             </v-dialog>
-                                            <div v-else class="d-flex flex-wrap ga-1">
-                                                <v-btn v-for="item in availableWorkTypes" :key="item.value" size="small"
-                                                    :variant="workDialogForm.type === item.value ? 'flat' : 'tonal'"
-                                                    :color="workDialogForm.type === item.value ? 'primary' : 'default'"
-                                                    @click="selectDateWorkType(item.value)">
-                                                    {{ item.title }}
-                                                </v-btn>
-                                            </div>
                                             <v-alert v-if="!availableWorkTypes.length" type="warning" variant="tonal" density="compact" class="mt-2">
                                                 Für diesen Kurs sind keine Arbeitstypen konfiguriert.
                                             </v-alert>
@@ -1310,7 +1310,7 @@
                                         </div>
                                     </div>
                                     <p v-if="workMetadataNotice" class="text-body-2 text-success mb-2" role="status">{{ workMetadataNotice }}</p>
-                                    <div v-if="!savedWorkDialogWork?.network_test" class="course-table-work-assessment-mode">
+                                    <div v-if="workDialogForm.id && !savedWorkDialogWork?.network_test" class="course-table-work-assessment-mode">
                                         <div class="text-caption text-medium-emphasis mb-2" id="date-work-assessment-mode-label">Beurteilung</div>
                                         <v-btn-toggle v-model="workDialogForm.automation_enabled" mandatory color="primary" variant="outlined"
                                             :disabled="workSaving || workExerciseBusy || assessmentLocked" aria-labelledby="date-work-assessment-mode-label" class="work-assessment-mode">
@@ -1325,15 +1325,6 @@
                                             Bitte speichern. Danach ist die Dropbox-Ordnerverknüpfung verfügbar.
                                         </div>
                                     </div>
-                                    <v-text-field v-if="!workDialogForm.id"
-                                        v-model="workDialogForm.title"
-                                        label="Titel"
-                                        maxlength="255"
-                                        :disabled="workSaving" />
-                                    <WorkTestSelection v-if="!workDialogForm.id && selected_course?.id && (dateHandshakeDraft || workDialogForm.test_selection)"
-                                        v-show="dateHandshakeDraft" v-model="workDialogForm.test_selection"
-                                        :course-id="selected_course.id" :work-title="workDialogForm.title"
-                                        :disabled="workSaving || Boolean(dateHandshakePendingCreation)" />
                                     <WorkWorkflowOverview v-if="workDialogShowsWorkflow"
                                         class="mb-4" :work="savedWorkDialogWork" :course="selected_course"
                                         :date="workDialog.courseDate?.date || ''" :now="deadlineNow" :active="workDialog.open && workDialogTab === 'work'"
@@ -1379,7 +1370,7 @@
                                         :disabled="workSaving" variant="tonal" @click="resumeDateHandshakeLink()">Lernmodul prüfen</v-btn>
                                     <WorkDropboxLink v-if="dateHandshakeAwaitingLink && workDialogForm.id" ref="creationLink" inline :course-id="selected_course?.id"
                                         @linked="dateHandshakeLinked" @link-saved="dateHandshakeLinkSaved" @defer="deferDateHandshakeLink" @closed="dateHandshakeInlineStarted = false" />
-                                    <v-text-field v-if="dateWorkRequiresMaximumPlus" v-model="workDialogForm.maximum_plus"
+                                    <v-text-field v-if="workDialogForm.id && dateWorkRequiresMaximumPlus" v-model="workDialogForm.maximum_plus"
                                         label="Maximale Plusanzahl" type="text" inputmode="numeric" variant="outlined"
                                         hint="So viele Plus sind bei dieser Arbeit insgesamt möglich." persistent-hint
                                         :error-messages="dateWorkMaximumPlusError" :disabled="assessmentLocked || workSaving" />
@@ -1676,7 +1667,7 @@
                                     </v-alert>
                                 </div>
                             </div>
-                            <div class="d-flex flex-wrap justify-end ga-2 mt-4">
+                            <div v-if="workDialogForm.id" class="d-flex flex-wrap justify-end ga-2 mt-4">
                                 <v-btn
                                     variant="text"
                                     :disabled="workSaving || workDeleting || workExerciseBusy || workDialogTypeEditing || workDialogModeEditing"
@@ -1689,7 +1680,7 @@
                                     :loading="workSaving"
                                     :disabled="workDeleting || !canSaveDateWork"
                                     @click="saveDateWork">
-                                    {{ !workDialogForm.id && dateHandshakeDraft ? 'Arbeit und Prüfungsordner anlegen' : 'Speichern' }}
+                                    Speichern
                                 </v-btn>
                             </div>
                         </div>
@@ -1922,7 +1913,7 @@
             <v-card>
                 <v-card-title class="text-subtitle-1 font-weight-bold d-flex align-center ga-2">
                     <v-icon size="20">mdi-format-list-bulleted</v-icon>
-                    {{ entryDialog.withoutColumn ? 'Einträge ohne Unterrichtsspalte' : 'Einträge' }}
+                    {{ entryDialog.standaloneEntry ? 'Eintrag' : entryDialog.withoutColumn ? 'Einträge ohne Unterrichtsspalte' : 'Einträge' }}
                     <v-chip v-if="!entryCreationStudent" size="x-small" color="primary" variant="tonal">{{ cellEntries.length }}</v-chip>
                 </v-card-title>
                 <v-divider />
@@ -1930,8 +1921,9 @@
                     <div class="d-flex flex-wrap align-center ga-3 text-body-2" data-testid="course-table-entry-dialog-meta">
                         <div><strong>Schüler:in:</strong> {{ studentName(entryDialog.student) }}</div>
                         <div v-if="!entryCreationStudent && !entryDialog.withoutColumn"><strong>Termin:</strong> {{ compactCourseDateTitle(entryDialog.courseDate) }}</div>
+                        <div v-else-if="entryDialog.standaloneEntry?.entry.date"><strong>Datum:</strong> {{ formatDateShort(entryDialog.standaloneEntry.entry.date, { year: 'numeric' }) }}</div>
                         <div
-                            v-if="attendanceVisible && isAttendanceToggleable(entryDialog.courseDate)"
+                            v-if="!entryCreationStudent && attendanceVisible && isAttendanceToggleable(entryDialog.courseDate)"
                             class="d-flex flex-wrap align-center ga-1"
                             role="group"
                             aria-label="Anwesenheit auswählen">
@@ -1984,7 +1976,12 @@
                         </div>
                     </div>
 
-                    <section v-if="!entryCreationStudent">
+                    <section v-if="entryDialog.standaloneEntry?.source === 'evaluation'" data-testid="course-table-category-evaluation">
+                        <strong>{{ entryDialog.standaloneEntry.entry.category_name }}</strong>
+                        <div>{{ Number(entryDialog.standaloneEntry.entry.semester) === 3 ? 'Gesamtjahr' : `Semester ${entryDialog.standaloneEntry.entry.semester}` }}</div>
+                        <div>Bewertung: {{ entryDialog.standaloneEntry.entry.value }}</div>
+                    </section>
+                    <section v-else-if="!entryCreationStudent || entryDialog.standaloneEntry">
                         <div v-if="!entryDialog.withoutColumn" class="text-caption font-weight-bold text-medium-emphasis mb-2">Vorhandene Einträge</div>
                         <div v-if="cellEntries.length" class="course-table-cell-entry-list" data-testid="course-table-cell-entry-list">
                             <div
@@ -2045,7 +2042,7 @@
                                             :disabled="entrySaving || entryDeleting"
                                             @click.stop="selectCellEntry(entry)" />
                                         <v-btn
-                                            v-if="canTransferCellEntry(entry)"
+                                            v-if="!entryCreationStudent && canTransferCellEntry(entry)"
                                             color="primary"
                                             size="small"
                                             variant="text"
@@ -2055,6 +2052,7 @@
                                             title="Gespeicherten Eintrag auf weitere Schüler:innen übertragen"
                                             @click.stop="startEntryTransfer(entry)">Auf weitere übertragen</v-btn>
                                         <v-btn
+                                            v-if="!entryCreationStudent"
                                             :aria-label="canModifyCellEntry(entry) ? 'Eintrag löschen' : 'Eintrag kann hier nicht gelöscht werden'"
                                             color="error"
                                             :data-testid="`course-table-cell-delete-entry-${entry.uid}`"
@@ -2180,7 +2178,7 @@
                                     <v-divider class="my-3" />
                                     <div class="course-table-cell-work-heading d-flex align-center flex-wrap ga-2 mb-2">
                                         <div class="text-subtitle-2 font-weight-bold">Bewertung für diese:n Schüler:in</div>
-                                        <WorkImportActions :work="courseWorkForCellEntry(entry)" :disabled="Boolean(courseWorkEntrySavingUid || assessmentActivity(courseWorkForCellEntry(entry)))" @open="openImport" @link="openLink" />
+                                        <WorkImportActions v-if="!entryCreationStudent" :work="courseWorkForCellEntry(entry)" :disabled="Boolean(courseWorkEntrySavingUid || assessmentActivity(courseWorkForCellEntry(entry)))" @open="openImport" @link="openLink" />
                                     </div>
                                     <div class="course-table-cell-work-entry-fields">
                                         <v-textarea
@@ -2256,6 +2254,7 @@
                                             :work="courseWorkForCellEntry(entry)"
                                             :student-id="registeredEntryStudentId || ''" />
                                         <v-btn
+                                            v-if="!entryCreationStudent"
                                             :data-testid="`course-table-cell-work-open-${entry.uid}`"
                                             prepend-icon="mdi-arrow-right-circle-outline"
                                             variant="tonal"
@@ -2267,8 +2266,8 @@
                                         <v-btn
                                             variant="text"
                                             :disabled="Boolean(courseWorkEntrySavingUid)"
-                                            @click="toggleCellEntry(entry)">
-                                            Abbrechen
+                                            @click="entryCreationStudent ? closeEntryDialog() : toggleCellEntry(entry)">
+                                            {{ entryCreationStudent ? 'Schließen' : 'Abbrechen' }}
                                         </v-btn>
                                         <v-btn
                                             color="success"
@@ -2294,16 +2293,6 @@
                                             {{ cellEntryTypeLabel(entry) }}
                                         </v-chip>
                                     </div>
-
-                                    <v-checkbox
-                                        v-if="entryFormEduflowAvailable"
-                                        :model-value="entryForm.eduflowInfo ?? true"
-                                        label="edu.FLOW"
-                                        color="primary"
-                                        density="compact"
-                                        hide-details
-                                        :disabled="entrySaving"
-                                        @update:model-value="entryForm.eduflowInfo = $event" />
 
                                     <v-text-field
                                         v-if="entryDialog.withoutColumn"
@@ -2376,7 +2365,7 @@
                                         :disabled="entrySaving" />
 
                                     <section
-                                        v-if="entryHasNotificationWorkflow(entry)"
+                                        v-if="entryCanUseEduflow(entry) || entryHasNotificationWorkflow(entry)"
                                         class="course-table-entry-notifications mb-4"
                                         :data-testid="`course-table-entry-notifications-${entry.id}`">
                                         <v-divider class="mb-3" />
@@ -2385,6 +2374,7 @@
                                             <div class="text-subtitle-2 font-weight-bold">Verständigungen</div>
                                             <v-spacer />
                                             <v-btn
+                                                v-if="entryHasNotificationWorkflow(entry)"
                                                 icon="mdi-refresh"
                                                 size="x-small"
                                                 variant="text"
@@ -2393,74 +2383,84 @@
                                                 :disabled="entryNotificationSending"
                                                 @click="loadEntryNotificationRecipients(entry)" />
                                         </div>
-                                        <div class="text-caption text-medium-emphasis mb-2">
-                                            Alle verfügbaren Personen sind standardmäßig ausgewählt.
-                                        </div>
+                                        <v-checkbox
+                                            v-if="entryCanUseEduflow(entry)"
+                                            :model-value="entryForm.eduflowInfo ?? true"
+                                            label="edu.FLOW"
+                                            color="primary"
+                                            density="compact"
+                                            hide-details
+                                            :disabled="entrySaving"
+                                            @update:model-value="entryForm.eduflowInfo = $event" />
+                                        <template v-if="entryHasNotificationWorkflow(entry)">
+                                            <div class="text-caption text-medium-emphasis mb-2">
+                                                Alle verfügbaren Personen sind standardmäßig ausgewählt.
+                                            </div>
 
-                                        <v-progress-linear v-if="entryNotificationLoading" indeterminate color="primary" class="mb-3" />
-                                        <v-alert
-                                            v-else-if="!entryNotificationRecipients.length"
-                                            type="warning"
-                                            variant="tonal"
-                                            density="compact">
-                                            Es wurden keine Empfänger:innen gefunden.
-                                        </v-alert>
-                                        <div v-else class="d-flex flex-column ga-1">
-                                            <div
-                                                v-for="recipient in entryNotificationRecipients"
-                                                :key="recipient.key"
-                                                class="d-flex align-start ga-2">
-                                                <v-checkbox
-                                                    v-model="selectedEntryNotificationRecipientKeys"
-                                                    class="flex-grow-1"
-                                                    :value="recipient.key"
-                                                    multiple
-                                                    color="primary"
-                                                    density="compact"
-                                                    hide-details
-                                                    :disabled="!recipient.available || Boolean(recipient.informed_at) || entryNotificationSending">
-                                                    <template #label>
-                                                        <div class="course-table-entry-notification-label py-1">
-                                                            <div class="d-flex align-center flex-wrap ga-2">
-                                                                <strong>{{ recipient.group_label }}</strong>
-                                                                <span>{{ recipient.recipient_label }}</span>
-                                                                <span v-if="recipient.email" class="text-medium-emphasis">{{ recipient.email }}</span>
-                                                            </div>
-                                                            <div class="d-flex align-center flex-wrap ga-1 mt-1">
-                                                                <v-chip
-                                                                    v-if="recipient.informed_at"
-                                                                    size="x-small"
-                                                                    color="info"
-                                                                    variant="tonal">
-                                                                    Informiert: {{ formatNotificationDateTime(recipient.informed_at) }}
-                                                                </v-chip>
-                                                                <v-chip v-else size="x-small" variant="tonal">
-                                                                    Noch nicht informiert
-                                                                </v-chip>
-                                                                <v-chip
-                                                                    v-if="recipient.opened_at"
-                                                                    size="x-small"
+                                            <v-progress-linear v-if="entryNotificationLoading" indeterminate color="primary" class="mb-3" />
+                                            <v-alert
+                                                v-else-if="!entryNotificationRecipients.length"
+                                                type="warning"
+                                                variant="tonal"
+                                                density="compact">
+                                                Es wurden keine Empfänger:innen gefunden.
+                                            </v-alert>
+                                            <div v-else class="d-flex flex-column ga-1">
+                                                <div
+                                                    v-for="recipient in entryNotificationRecipients"
+                                                    :key="recipient.key"
+                                                    class="d-flex align-start ga-2">
+                                                    <v-checkbox
+                                                        v-model="selectedEntryNotificationRecipientKeys"
+                                                        class="flex-grow-1"
+                                                        :value="recipient.key"
+                                                        multiple
+                                                        color="primary"
+                                                        density="compact"
+                                                        hide-details
+                                                        :disabled="!recipient.available || Boolean(recipient.informed_at) || entryNotificationSending">
+                                                        <template #label>
+                                                            <div class="course-table-entry-notification-label py-1">
+                                                                <div class="d-flex align-center flex-wrap ga-2">
+                                                                    <strong>{{ recipient.group_label }}</strong>
+                                                                    <span>{{ recipient.recipient_label }}</span>
+                                                                    <span v-if="recipient.email" class="text-medium-emphasis">{{ recipient.email }}</span>
+                                                                </div>
+                                                                <div class="d-flex align-center flex-wrap ga-1 mt-1">
+                                                                    <v-chip
+                                                                        v-if="recipient.informed_at"
+                                                                        size="x-small"
+                                                                        color="info"
+                                                                        variant="tonal">
+                                                                        Informiert: {{ formatNotificationDateTime(recipient.informed_at) }}
+                                                                    </v-chip>
+                                                                    <v-chip v-else size="x-small" variant="tonal">
+                                                                        Noch nicht informiert
+                                                                    </v-chip>
+                                                                    <v-chip
+                                                                        v-if="recipient.opened_at"
+                                                                        size="x-small"
+                                                                        color="success"
+                                                                        variant="tonal">
+                                                                        E-Mail geöffnet: {{ formatNotificationDateTime(recipient.opened_at) }}
+                                                                    </v-chip>
+                                                                    <v-chip
+                                                                        v-if="recipient.confirmed_at"
+                                                                        size="x-small"
                                                                     color="success"
                                                                     variant="tonal">
-                                                                    E-Mail geöffnet: {{ formatNotificationDateTime(recipient.opened_at) }}
-                                                                </v-chip>
-                                                                <v-chip
-                                                                    v-if="recipient.confirmed_at"
-                                                                    size="x-small"
-                                                                color="success"
-                                                                variant="tonal">
-                                                                {{ notificationConfirmationLabel(recipient) }}:
-                                                                {{ formatNotificationDateTime(recipient.confirmed_at) }}
-                                                                </v-chip>
-                                                                <v-chip
-                                                                    v-else-if="recipient.informed_at"
-                                                                    size="x-small"
-                                                                    color="warning"
-                                                                    variant="tonal">
-                                                                    Noch nicht bestätigt
-                                                                </v-chip>
+                                                                    {{ notificationConfirmationLabel(recipient) }}:
+                                                                    {{ formatNotificationDateTime(recipient.confirmed_at) }}
+                                                                    </v-chip>
+                                                                    <v-chip
+                                                                        v-else-if="recipient.informed_at"
+                                                                        size="x-small"
+                                                                        color="warning"
+                                                                        variant="tonal">
+                                                                        Noch nicht bestätigt
+                                                                    </v-chip>
+                                                                </div>
                                                             </div>
-                                                        </div>
                                                     </template>
                                                 </v-checkbox>
                                                 <v-btn
@@ -2492,11 +2492,14 @@
                                                 Per E-Mail informieren
                                             </v-btn>
                                         </div>
+                                        </template>
                                     </section>
 
                                     <div class="d-flex align-center ga-2">
                                         <v-spacer />
-                                        <v-btn variant="text" :disabled="entrySaving" @click="toggleCellEntry(entry)">Abbrechen</v-btn>
+                                        <v-btn variant="text" :disabled="entrySaving" @click="entryCreationStudent ? closeEntryDialog() : toggleCellEntry(entry)">
+                                            {{ entryCreationStudent ? 'Schließen' : 'Abbrechen' }}
+                                        </v-btn>
                                         <v-btn
                                             color="success"
                                             variant="flat"
@@ -2516,7 +2519,7 @@
 
                     <v-divider v-if="!entryCreationStudent && !entryDialog.withoutColumn && !entryForm.id" />
 
-                    <section v-if="!entryDialog.withoutColumn && !entryForm.id">
+                    <section v-if="!entryDialog.withoutColumn && !entryForm.id && !entryDialog.standaloneEntry">
                         <div v-if="!entryCreationStudent" class="text-caption font-weight-bold text-medium-emphasis mb-2">Mögliche Aktionen</div>
                         <v-btn
                             v-if="!entryFormOpen && !selectedCellEntryUid"
@@ -2617,76 +2620,15 @@
                                 accept=".pdf,application/pdf"
                                 :disabled="entrySaving" />
 
-                            <section
-                                v-if="showDraftEntryNotifications || entryFormEduflowAvailable"
-                                class="course-table-entry-notifications mb-4">
-                                <v-divider class="mb-3" />
-                                <div
-                                    v-if="showDraftEntryNotifications"
-                                    data-testid="course-table-new-entry-notification-recipients">
-                                    <div class="d-flex align-center ga-2 mb-2">
-                                        <v-icon icon="mdi-email-check-outline" color="primary" size="20" />
-                                        <div class="text-subtitle-2 font-weight-bold">Jetzt per E-Mail informieren</div>
-                                    </div>
-                                    <div class="text-caption text-medium-emphasis mb-2">
-                                        Wähle die gewünschten Personen aus. Beim Speichern werden die E-Mails direkt versendet.
-                                    </div>
-
-                                    <v-progress-linear v-if="entryNotificationLoading" indeterminate color="primary" class="mb-3" />
-                                    <v-alert
-                                        v-else-if="!entryNotificationRecipients.length"
-                                        type="warning"
-                                        variant="tonal"
-                                        density="compact">
-                                        Es wurden keine Empfänger:innen gefunden.
-                                    </v-alert>
-                                    <div v-else class="d-flex flex-column ga-1">
-                                        <v-checkbox
-                                            v-for="recipient in entryNotificationRecipients"
-                                            :key="recipient.key"
-                                            v-model="selectedEntryNotificationRecipientKeys"
-                                            :value="recipient.key"
-                                            multiple
-                                            color="primary"
-                                            density="compact"
-                                            hide-details
-                                            :disabled="!recipient.available || entrySaving">
-                                            <template #label>
-                                                <div class="course-table-entry-notification-label py-1">
-                                                    <div class="d-flex align-center flex-wrap ga-2">
-                                                        <strong>{{ recipient.group_label }}</strong>
-                                                        <span>{{ recipient.recipient_label }}</span>
-                                                        <span v-if="recipient.email" class="text-medium-emphasis">
-                                                            {{ recipient.email }}
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                            </template>
-                                        </v-checkbox>
-                                    </div>
-                                </div>
-                                <v-checkbox
-                                    v-if="entryFormEduflowAvailable"
-                                    :model-value="entryForm.eduflowInfo ?? true"
-                                    label="edu.FLOW"
-                                    color="primary"
-                                    density="compact"
-                                    hide-details
-                                    :disabled="entrySaving"
-                                    @update:model-value="entryForm.eduflowInfo = $event" />
-                            </section>
-
                             <div class="d-flex justify-end ga-2">
                                 <v-btn variant="text" :disabled="entrySaving" @click="entryCreationStudent ? closeEntryDialog() : cancelNewCellEntry()">Abbrechen</v-btn>
                                 <v-btn
                                     color="success"
                                     variant="flat"
                                     :loading="entrySaving"
-                                    :disabled="!canSaveCellEntry || entryNotificationLoading"
+                                    :disabled="!canSaveCellEntry"
                                     @click="saveCellEntry">
-                                    {{ selectedEntryNotificationRecipientKeys.length
-                                        ? 'Speichern & E-Mail senden'
-                                        : 'Speichern' }}
+                                    Speichern
                                 </v-btn>
                             </div>
                         </div>
@@ -2788,13 +2730,11 @@ import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import WorkEvaluationImport from './WorkEvaluationImport.vue'
 import WorkImportActions from './WorkImportActions.vue'
 import WorkExerciseExport from './WorkExerciseExport.vue'
-import WorkTestSelection from './WorkTestSelection.vue'
 import WorkCheckProgress from './WorkCheckProgress.vue'
 import WorkDropboxLink from './WorkDropboxLink.vue'
 import WorkTitleEditor from './WorkTitleEditor.vue'
 import { canEditWorkTitle } from '@/helpers/workTitlePermission'
 import WorkCreationModule from './WorkCreationModule.vue'
-import WorkFolderPreparationRetry from './WorkFolderPreparationRetry.vue'
 import { clearWorkCreation, pendingWorkCreation, workCreationRequest } from '@/helpers/workCreationReceipt'
 import { assessmentActivityLabel, forgetAssessmentRun, workAssessmentActivity } from '@/helpers/workAssessmentRun'
 import WorkQueueProgress from './WorkQueueProgress.vue'
@@ -2840,7 +2780,7 @@ function courseTableEntry(entry, source) {
 }
 
 export default {
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkTestSelection, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkFolderPreparationRetry, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy },
+    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy },
 
     emits: ['update:activeSemester', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 
@@ -2849,6 +2789,7 @@ export default {
             type: Object,
             default: null,
         },
+        initialStudentEntry: { type: Object, default: null },
         activeSemester: {
             type: Number,
             default: 3,
@@ -2972,13 +2913,12 @@ export default {
                 open: false,
             },
             workDialogExerciseStatus: null,
-            dateHandshakeDraft: null,
+            dateCreationReady: false,
             dateWorkCreating: false,
             dateHandshakePendingCreation: null,
             dateHandshakeAwaitingLink: false,
             dateHandshakeInlineStarted: false,
             dateHandshakeNotice: '',
-            dateFolderPreparationRetry: null,
             workDialogProgressCheck: null,
             workDialogDateEditing: false,
             workDialogExpectedFinalDeadline: null,
@@ -3039,6 +2979,10 @@ export default {
     async mounted() {
         if (this.entryCreationStudent) {
             this.openEntryDialog(this.entryCreationStudent, null)
+            if (this.initialStudentEntry) {
+                this.openStandaloneCellEntry(this.initialStudentEntry)
+                return
+            }
             this.entryCreationDate = applicationDate()
             this.startNewCellEntry()
             return
@@ -3479,6 +3423,15 @@ export default {
                 : ''
         },
         cellEntries() {
+            if (this.entryDialog.standaloneEntry) {
+                const { source, entry } = this.entryDialog.standaloneEntry
+                if (source === 'evaluation') return []
+
+                const store = source === 'assessment' ? this.entryStore : this.behaviourEntryStore
+                const current = store?.courseEntries?.find((item) => String(item.id) === String(entry.id)
+                    && this.matchesEntryDialogStudent(item))
+                return [courseTableEntry(current || entry, source)]
+            }
             if (this.entryDialog.withoutColumn) {
                 const userId = this.registeredStudentUserId(this.entryDialog.student)
 
@@ -3541,17 +3494,11 @@ export default {
                 }))
                 .filter((group) => group.items.length)
         },
-        entryFormEduflowAvailable() {
-            return this.entryDefinition(this.entryForm)?.eduflow_info === true
-        },
         sokratesEntryKind() {
             return this.entryDefinition(this.entryForm)?.sokrates_early_warning || null
         },
         isSokratesEarlyWarningCreation() {
             return Boolean(this.entryCreationStudent && !this.entryForm.id && this.sokratesEntryKind)
-        },
-        showDraftEntryNotifications() {
-            return !this.isSokratesEarlyWarningCreation && this.entryHasNotificationWorkflow(this.entryForm)
         },
         selectedEntryTypeCategory() {
             const selectedGroup = this.availableEntryTypeGroups
@@ -3749,7 +3696,7 @@ export default {
                 && !this.completionSavingId
                 && !this.workExerciseBusy
                 && !this.dateHandshakeAwaitingLink
-                && (Boolean(this.workDialogForm.id) || this.dateHandshakeDraft !== null)
+                && (Boolean(this.workDialogForm.id) || this.dateCreationReady)
                 && !this.workDialogTypeEditing
                 && !this.workDialogModeEditing
             )
@@ -3863,7 +3810,7 @@ export default {
             return this.entryDialog.withoutColumn && this.entryForm.kind === 'notification' && !this.entryForm.type
         },
         canSaveCellEntry() {
-            if (this.entryCreationStudent && !this.normalizeDateKey(this.entryCreationDate)) return false
+            if (this.entryCreationStudent && !this.entryForm.id && !this.normalizeDateKey(this.entryCreationDate)) return false
             if (this.isEditingReminderWithoutColumn) {
                 return Boolean(this.registeredEntryStudentId && this.entryForm.dueDate
                     && this.entryForm.description.trim() && !this.entrySaving)
@@ -4431,6 +4378,29 @@ export default {
             if (trigger) this.entryDialogFocus = { trigger, fallback: trigger.closest('th')?.querySelector('.course-table-student-name') }
             this.resetCourseWorkEntryDrafts()
             this.loadAssessmentQuestionsForCell?.(student, courseDate)
+        },
+        matchesEntryDialogStudent(entry) {
+            return Boolean(entry?.id && this.selected_course?.id && this.registeredEntryStudentId
+                && String(entry.teaching_course_id) === String(this.selected_course.id)
+                && String(entry.user_id) === String(this.registeredEntryStudentId))
+        },
+        openStandaloneCellEntry({ entry, source }) {
+            if (!['assessment', 'behaviour', 'evaluation'].includes(source) || !this.matchesEntryDialogStudent(entry)) {
+                this.closeEntryDialog()
+                return
+            }
+
+            const dateKey = this.studentCellEntryDateKey(entry)
+            const courseDate = dateKey ? this.selected_course.course_dates?.find((date) =>
+                !this.isFreeCourseDate(date) && this.normalizeDateKey(date.date) === dateKey) : null
+            this.entryDialog = { ...this.entryDialog, courseDate: courseDate || null, withoutColumn: !courseDate,
+                standaloneEntry: { entry, source } }
+
+            if (source !== 'evaluation') {
+                this.resetCourseWorkEntryDrafts()
+                this.selectCellEntry(courseTableEntry(entry, source))
+                if (courseDate && entry.source === 'course_work') this.loadAssessmentQuestionsForCell(this.entryDialog.student, courseDate)
+            }
         },
         closeEntryDialog() {
             if (this.entrySaving || this.courseWorkEntrySavingUid) return
@@ -5050,6 +5020,7 @@ export default {
             this.resetDateHandshake?.()
             this.workDialogGradingSnapshot = null
             this.workDialogForm = this.emptyDateWorkForm()
+            this.workDialogForm.automation_enabled = null
             this.workDialogExpectedFinalDeadline = null
             this.workDialogDateEditing = false
             this.workDialogModeDraft = false
@@ -5137,9 +5108,6 @@ export default {
             this.workDialogTypeMaximumPlusDraft = this.workDialogForm.maximum_plus ?? ''
             this.workMetadataError = ''
             this.workMetadataNotice = ''
-        },
-        selectDateWorkType(type) {
-            this.workDialogForm.type = type
         },
         cancelDateWorkTypeEditing() {
             this.workDialogTypeDraft = ''
@@ -5369,10 +5337,6 @@ export default {
         },
         async saveDateWork() {
             if (this.workSaving || !this.canSaveDateWork) return
-            if (this.dateHandshakeDraft && !this.workDialogForm.automation_enabled && !this.workDialogForm.id) {
-                this.dateHandshakeNotice = 'Für die Lernmodul-Verknüpfung bitte automatische Beurteilung wählen oder die Datei entfernen.'
-                return
-            }
             const requiresMaximum = requiresWorkMaximumPlus(this.selected_course, this.workDialogForm.type)
             if (requiresMaximum && workMaximumPlusError(this.workDialogForm.maximum_plus)) return
             const mode = this.courseWorkGradeInputModeForType(this.workDialogForm.type)
@@ -5403,22 +5367,12 @@ export default {
                     type: this.workDialogForm.type || null,
                 }
                 if (this.workDialogForm.id) delete payload.title
-                if (payload.id || !this.dateHandshakeDraft || !payload.test_selection) delete payload.test_selection
-                if (!payload.id && this.dateHandshakeDraft) {
-                    const { filename, handshake, proof } = this.dateHandshakeDraft
-                    payload.module_handshake = { filename, handshake, proof }
-                }
                 if (payload.id && this.workDialogExpectedFinalDeadline) payload.expected_final_deadline = this.workDialogExpectedFinalDeadline
                 if (requiresMaximum) payload.maximum_plus = Number(this.workDialogForm.maximum_plus)
                 else delete payload.maximum_plus
                 let response
                 const creationUserId = useAdminStore().config?.user?.id
-                if (!payload.id && !payload.test_selection && !this.dateHandshakeDraft && !this.dateHandshakePendingCreation && creationUserId && payload.teaching_course_id
-                    && pendingWorkCreation(creationUserId, payload.teaching_course_id)) {
-                    this.dateHandshakeNotice = 'Ein früherer Anlageversuch ist noch ungeklärt. Prüfe die Arbeit in der Übersicht oder wiederhole dieselbe Auswahl.'
-                    return
-                }
-                if (!payload.id && (payload.test_selection || this.dateHandshakeDraft || this.dateHandshakePendingCreation)) {
+                if (!payload.id) {
                     try {
                         this.dateHandshakePendingCreation ||= JSON.parse(JSON.stringify({ ...payload, creation_request_id: workCreationRequest(creationUserId, payload.teaching_course_id) }))
                         response = (await axios.post('/api/admin/teaching/course_works', this.dateHandshakePendingCreation)).data
@@ -5429,7 +5383,6 @@ export default {
                         if (exception.response?.status === 422) {
                             clearWorkCreation(creationUserId, payload.teaching_course_id)
                             this.dateHandshakePendingCreation = null
-                            if (exception.response.data?.errors?.module_handshake) this.dateHandshakeDraft = null
                         }
                         this.dateHandshakeNotice = exception.response?.status === 409
                             ? 'Ein früherer Anlageversuch mit anderen Angaben besteht bereits. Bitte die Arbeitenübersicht prüfen.'
@@ -5438,18 +5391,16 @@ export default {
                         return
                     }
                 } else {
-                    response = payload.id ? await this.courseWorkStore.update(payload) : await this.courseWorkStore.store(payload)
+                    response = await this.courseWorkStore.update(payload)
                 }
 
                 if (!response) return
                 if (returnToWork && String(response.data?.id) !== String(payload.id)) return
 
                 this.applySavedCourseWork(response)
-                if (payload.module_handshake && response.data?.id) {
+                if (!payload.id && workAutomationEnabled(response.data)) {
                     this.startEditingDateWork(response.data)
                     this.dateHandshakeNotice = ''
-                    this.dateFolderPreparationRetry = response.module_preparation_message
-                        ? { workId: response.data.id, message: response.module_preparation_message } : null
                     await this.loadCourseTableData(this.selected_course?.id, true)
                     return
                 }
@@ -5459,8 +5410,6 @@ export default {
                     if (!savedWork) this.applySavedCourseWork(response)
                     this.startEditingDateWork(savedWork || response.data)
                     this.returnToDateWorkAfterGrading()
-                } else if (!payload.id && response.data?.network_test) {
-                    this.startEditingDateWork(response.data)
                 } else this.cancelDateWorkForm(true)
             } finally {
                 this.dateWorkCreating = false
@@ -5468,19 +5417,18 @@ export default {
             }
         },
         resetDateHandshake() {
-            this.dateHandshakeDraft = null
+            this.dateCreationReady = false
             this.dateHandshakePendingCreation = null
             this.dateHandshakeAwaitingLink = false
             this.dateHandshakeInlineStarted = false
             this.dateHandshakeNotice = ''
-            this.dateFolderPreparationRetry = null
         },
         async resumeDateHandshakeLink(savedWork = null) {
             const work = savedWork || this.savedWorkDialogWork || this.workDialogForm
             if (!work?.id) return
             await this.$nextTick()
             this.dateHandshakeInlineStarted = true
-            await this.$refs.creationLink.openLink(work, this.dateHandshakeDraft, true)
+            await this.$refs.creationLink.openLink(work, null, true)
         },
         async recoverDateHandshakeCreation() {
             const userId = useAdminStore().config?.user?.id
@@ -5496,7 +5444,7 @@ export default {
             clearWorkCreation(userId, courseId)
             this.dateHandshakePendingCreation = null
             this.startEditingDateWork(work)
-            this.dateHandshakeAwaitingLink = work.status.creation_receipt.awaits_module_link ?? true
+            this.dateHandshakeAwaitingLink = work.status.creation_receipt.awaits_module_link === true
             this.dateHandshakeNotice = this.dateHandshakeAwaitingLink
                 ? 'Die Arbeit wurde gefunden. Bitte die Lernmodul-Verknüpfung abschließen.' : ''
         },
@@ -5505,13 +5453,11 @@ export default {
         },
         dateHandshakeLinked(work) {
             if (String(work?.id) !== String(this.workDialogForm.id)) return
-            this.dateHandshakeDraft = null
             this.dateHandshakeAwaitingLink = false
             this.dateHandshakeInlineStarted = false
             this.dateHandshakeNotice = ''
         },
         deferDateHandshakeLink(linked = false) {
-            this.dateHandshakeDraft = null
             this.dateHandshakeAwaitingLink = false
             this.dateHandshakeInlineStarted = false
             this.dateHandshakeNotice = linked ? 'Das Lernmodul ist verknüpft. Der Prüfungsordner ist noch nicht bestätigt.'
@@ -6161,8 +6107,11 @@ export default {
             return definitions.find((definition) => definition?.short_name === entry?.type) || null
         },
         entryShowsEduflow(entry) {
-            return entry.kind === 'assessment' && entry.source !== 'course_work'
+            return Boolean(entry.id) && entry.kind === 'assessment' && entry.source !== 'course_work'
                 && (entry.eduflow_info ?? this.entryDefinition(entry)?.eduflow_info) === true
+        },
+        entryCanUseEduflow(entry) {
+            return this.canModifyCellEntry(entry) && this.entryDefinition(entry)?.eduflow_info === true
         },
         sokratesPdfUrl(entryId) {
             return downloadSokratesPdf.url(entryId)
@@ -6170,7 +6119,8 @@ export default {
         entryHasNotificationWorkflow(entry) {
             const definition = this.entryDefinition(entry)
 
-            return Boolean(definition?.has_notifications && definition.notification_recipients?.length)
+            return this.canModifyCellEntry(entry)
+                && Boolean(definition?.has_notifications && definition.notification_recipients?.length)
         },
         resetEntryNotificationState() {
             this.entryNotificationRequestId += 1
@@ -6203,41 +6153,10 @@ export default {
                 }
             }
         },
-        async loadDraftEntryNotificationRecipients() {
-            const requestId = ++this.entryNotificationRequestId
-            const courseId = this.selected_course?.id
-            const studentId = this.registeredEntryStudentId
-            const type = String(this.entryForm.type || '')
-            const draftEntry = { kind: 'assessment', type }
-
-            this.entryNotificationLoading = false
-            this.entryNotificationRecipients = []
-            this.selectedEntryNotificationRecipientKeys = []
-
-            if (this.isSokratesEarlyWarningCreation || !courseId || !studentId || !type || !this.entryHasNotificationWorkflow(draftEntry)) return
-
-            this.entryNotificationLoading = true
-            try {
-                const recipients = await this.entryStore.previewNotificationRecipients(courseId, studentId, type)
-                if (
-                    !recipients
-                    || requestId !== this.entryNotificationRequestId
-                    || this.entryForm.id
-                    || this.entryForm.type !== type
-                ) return
-
-                this.entryNotificationRecipients = recipients
-                this.selectedEntryNotificationRecipientKeys = recipients
-                    .filter((recipient) => recipient.available || recipient.informed_at)
-                    .map((recipient) => recipient.key)
-            } finally {
-                if (requestId === this.entryNotificationRequestId) {
-                    this.entryNotificationLoading = false
-                }
-            }
-        },
         async sendEntryNotificationEmails(entry) {
-            if (!entry?.id || !this.selectedEntryNotificationRecipientKeys.length) return
+            if (this.entryForm.id !== entry?.id || !this.entryHasNotificationWorkflow(entry)
+                || this.entryNotificationLoading || this.entryNotificationSending
+                || !this.selectedEntryNotificationRecipientKeys.length) return
 
             this.entryNotificationSending = true
             try {
@@ -6774,6 +6693,7 @@ export default {
                 await this.loadCourseTableData(this.selected_course?.id, true)
                 this.resetCourseWorkEntryDrafts()
                 this.selectedCellEntryUid = null
+                if (this.entryCreationStudent) this.$emit('entry-created')
             } finally {
                 this.courseWorkEntrySavingUid = null
             }
@@ -6944,17 +6864,13 @@ export default {
 
             this.selectCellEntry(entry)
         },
-        async selectCellEntryType(type) {
+        selectCellEntryType(type) {
             if (this.entryForm.id) return
 
             this.entryForm.type = this.entryForm.type === type ? '' : type
             this.entryForm.grade = ''
             this.entryForm.eduflowInfo = null
             this.entryForm.sokratesPdf = null
-
-            if (!this.entryForm.id) {
-                await this.loadDraftEntryNotificationRecipients()
-            }
         },
         entryTypeCategoryColor(category) {
             return {
@@ -6969,19 +6885,11 @@ export default {
 
             this.entrySaving = true
             try {
-                const dateInput = this.entryDialog.withoutColumn ? this.entryForm.date : this.entryDialog.courseDate?.date
-                const date = this.normalizeDateKey(this.entryCreationStudent ? this.entryCreationDate : dateInput) || null
-                const description = String(this.entryForm.description || '').trim() || null
                 const isCreatingEntry = !this.entryForm.id
-                const eduflowInfo = this.entryFormEduflowAvailable
-                    ? { eduflow_info: this.entryForm.eduflowInfo ?? true }
-                    : {}
+                const dateInput = this.entryDialog.withoutColumn ? this.entryForm.date : this.entryDialog.courseDate?.date
+                const date = this.normalizeDateKey(isCreatingEntry && this.entryCreationStudent ? this.entryCreationDate : dateInput) || null
+                const description = String(this.entryForm.description || '').trim() || null
                 const sokratesPdf = this.entryForm.sokratesPdf ? { sokrates_pdf: this.entryForm.sokratesPdf } : {}
-                const notificationRecipientKeys = isCreatingEntry
-                    && !this.isSokratesEarlyWarningCreation
-                    && Array.isArray(this.selectedEntryNotificationRecipientKeys)
-                    ? [...this.selectedEntryNotificationRecipientKeys]
-                    : []
                 let response
 
                 if (isCreatingEntry) {
@@ -6996,10 +6904,12 @@ export default {
                             : null,
                         date,
                         description,
-                        ...eduflowInfo,
                         ...sokratesPdf,
                     })
                 } else if (this.entryForm.kind === 'assessment') {
+                    const eduflowInfo = this.entryCanUseEduflow(this.entryForm)
+                        ? { eduflow_info: this.entryForm.eduflowInfo ?? true }
+                        : {}
                     response = await this.entryStore.update({
                         id: this.entryForm.id,
                         type: this.entryForm.type,
@@ -7028,21 +6938,26 @@ export default {
                     })
                 }
 
-                if (response && isCreatingEntry && notificationRecipientKeys.length) {
-                    const createdEntryId = response.data?.id
+                if (!response || (isCreatingEntry && !response.data?.id)) return
 
-                    if (createdEntryId) {
-                        await this.entryStore.sendNotifications(createdEntryId, notificationRecipientKeys)
+                if (isCreatingEntry && response.data.type && this.matchesEntryDialogStudent(response.data)) {
+                    const entry = courseTableEntry(response.data, 'assessment')
+                    if (this.entryCanUseEduflow(entry) || this.entryHasNotificationWorkflow(entry)) {
+                        if (this.entryCreationStudent) {
+                            this.openStandaloneCellEntry({ entry, source: 'assessment' })
+                            this.$emit('entry-created')
+                        } else {
+                            this.selectCellEntry(entry)
+                        }
+                        return
                     }
                 }
 
-                if (response) {
-                    this.cancelNewCellEntry()
-                    this.selectedCellEntryUid = null
-                    if (this.entryCreationStudent) {
-                        this.entryDialog.open = false
-                        this.$emit('entry-created')
-                    }
+                this.cancelNewCellEntry()
+                this.selectedCellEntryUid = null
+                if (this.entryCreationStudent) {
+                    this.entryDialog.open = false
+                    this.$emit('entry-created')
                 }
             } finally {
                 this.entrySaving = false

@@ -123,7 +123,8 @@ class MoveLegacyTeachingSubmissions extends Command
                     if (! $source || ! User::query()->where('school_id', $school)->whereKey($locked->user_id)->exists()) {
                         throw new RuntimeException('Invalid Sokrates reference.');
                     }
-                    $move = $this->transfer($school, 'sokrates', $locked->id, null, $source, $pdfs->directory($locked, $school), $disk, '.pdf', [], $apply, $ovh);
+                    $directory = TeachingSokratesPdf::directory($school, (int) $locked->user_id, $locked->id);
+                    $move = $this->transfer($school, 'sokrates', $locked->id, null, $source, $directory, $disk, '.pdf', [], $apply, $ovh);
                     if ($apply) {
                         $locked->forceFill(['sokrates_pdf_disk' => $disk, 'sokrates_pdf_path' => $move['target_path']])->save();
                     }
@@ -207,6 +208,9 @@ class MoveLegacyTeachingSubmissions extends Command
 
     private function removeSource(object $row, array $selected, TeachingSokratesPdf $pdfs): void
     {
+        if (Str::startsWith($row->source_path, ['teaching/synchronisation/', 'teaching/personal_restores/'])) {
+            throw new RuntimeException('Shared legacy storage requires separate reference review.');
+        }
         DB::transaction(function () use ($row, $selected, $pdfs): void {
             $journal = DB::table('teaching_student_file_moves')->where('source_disk', $row->source_disk)
                 ->where('source_path', $row->source_path);

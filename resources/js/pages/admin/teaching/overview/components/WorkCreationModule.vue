@@ -1,86 +1,93 @@
 <template>
     <section class="mb-3">
-        <div v-show="model === null">
-            <h3 class="text-subtitle-1 font-weight-bold mb-2">1. Dropbox-Modul verbinden</h3>
-            <WorkHandshakeDraft v-model="draft" :disabled="disabled || checking" @state="fileState = $event" />
-            <v-alert v-if="error" class="my-2" type="error" variant="tonal" role="alert">{{ error }}</v-alert>
-            <p v-if="preview" class="text-body-2 my-3 text-break" role="status">{{ preview.path }}</p>
-            <div class="d-flex flex-wrap justify-end ga-2 mt-2">
-                <v-btn v-if="!preview" type="button" variant="text" min-height="44" :disabled="disabled || checking"
-                    @click="model = false">Ohne Online-Test fortfahren</v-btn>
-                <v-btn v-if="preview" type="button" color="primary" variant="flat" min-height="44" :disabled="disabled"
-                    @click="confirmModule">Ordner bestätigen und weiter</v-btn>
-                <v-btn v-else type="button" color="primary" variant="flat" min-height="44" :loading="checking"
-                    :disabled="disabled || checking || fileState.busy || !draft" @click="checkModule">Dropbox prüfen</v-btn>
+        <div v-if="!choosingAssessment">
+            <h3 class="text-subtitle-1 font-weight-bold mb-2">1. Typ und Titel</h3>
+            <div class="d-flex flex-wrap ga-1 mb-3" role="group" aria-label="Arbeitstyp">
+                <v-btn v-for="item in workTypes" :key="item.value" type="button" size="small"
+                    :variant="workType === item.value ? 'flat' : 'tonal'"
+                    :color="workType === item.value ? 'primary' : 'default'"
+                    :aria-pressed="workType === item.value" :disabled="disabled"
+                    @click="workType = item.value">
+                    {{ item.title }}
+                </v-btn>
+            </div>
+            <v-alert v-if="!workTypes.length" type="warning" variant="tonal" density="compact" class="mb-3">
+                Für diesen Kurs sind keine Arbeitstypen konfiguriert.
+            </v-alert>
+            <v-text-field v-model="title" label="Titel" maxlength="255" required :disabled="disabled" />
+            <div class="d-flex justify-end">
+                <v-btn type="button" color="primary" variant="flat" min-height="44"
+                    :disabled="disabled || !selectedType || !title?.trim() || title.length > 255"
+                    @click="showAssessment">Weiter</v-btn>
             </div>
         </div>
-        <template v-if="model !== null">
-            <div class="d-flex align-center flex-wrap justify-space-between ga-2">
-                <h3 class="text-subtitle-1 font-weight-bold">2. Arbeit einrichten</h3>
-                <v-btn type="button" variant="text" min-height="44" :disabled="disabled" @click="model = null">Zurück zu Dropbox</v-btn>
+        <div v-else>
+            <h3 class="text-subtitle-1 font-weight-bold mb-2">2. Beurteilungsart wählen</h3>
+            <p class="text-body-2 text-break mb-3">{{ selectedType?.title }} · {{ title }}</p>
+            <p class="text-body-2 mb-3">Bei automatischer Beurteilung wird die Arbeit angelegt. Das Lernmodul wählst du danach unter „Vorbereiten“.</p>
+            <div class="d-flex flex-wrap ga-2 mb-3" role="group" aria-label="Beurteilungsart">
+                <v-btn type="button" min-height="44" prepend-icon="mdi-account-check-outline"
+                    :variant="automationEnabled === false ? 'flat' : 'outlined'"
+                    :color="automationEnabled === false ? 'primary' : undefined"
+                    :aria-pressed="automationEnabled === false" :disabled="disabled"
+                    @click="chooseAssessment(false)">Manuelle Beurteilung</v-btn>
+                <v-btn type="button" min-height="44" prepend-icon="mdi-brain"
+                    :variant="automationEnabled === true ? 'flat' : 'outlined'"
+                    :color="automationEnabled === true ? 'primary' : undefined"
+                    :aria-pressed="automationEnabled === true" :disabled="disabled"
+                    @click="chooseAssessment(true)">Automatische Beurteilung</v-btn>
             </div>
-            <p v-if="model" class="text-body-2 text-break">{{ model.path }}</p>
-        </template>
+            <slot v-if="ready" name="creation-settings" />
+            <div class="d-flex flex-wrap justify-end ga-2 mt-2">
+                <v-btn type="button" variant="text" min-height="44" :disabled="disabled"
+                    @click="returnToMetadata">Zurück zu Typ und Titel</v-btn>
+                <v-btn v-if="ready" type="button" color="success" variant="flat" min-height="44"
+                    :loading="saving" :disabled="!canSave" @click="emit('save')">
+                    {{ automationEnabled ? 'Speichern und öffnen' : 'Speichern' }}
+                </v-btn>
+            </div>
+        </div>
     </section>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
-import { previewCreationModule } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseWorkController'
-import WorkHandshakeDraft from './WorkHandshakeDraft.vue'
+import { computed, nextTick, ref, watch } from 'vue'
 
-const model = defineModel({ type: [Object, Boolean], default: null })
-const props = defineProps({ courseId: { type: [Number, String], required: true }, disabled: Boolean })
-const draft = ref(null)
-const fileState = ref({ busy: false })
-const preview = ref(null)
-const checking = ref(false)
-const error = ref('')
-let requestVersion = 0
+const ready = defineModel({ type: Boolean, default: false })
+const workType = defineModel('workType', { type: String, default: '' })
+const title = defineModel('title', { type: String, default: '' })
+const automationEnabled = defineModel('automationEnabled', { type: Boolean, default: null })
+const emit = defineEmits(['save'])
+const props = defineProps({
+    courseId: { type: [Number, String], required: true },
+    workTypes: { type: Array, required: true },
+    disabled: Boolean,
+    canSave: Boolean,
+    saving: Boolean,
+})
+const selectedType = computed(() => props.workTypes.find((item) => item.value === workType.value))
+const choosingAssessment = ref(false)
 
-watch(draft, () => {
-    preview.value = null
-    error.value = ''
-})
-watch(model, (value) => {
-    if (value === null) {
-        preview.value = null
-        error.value = ''
-    }
-})
-watch(() => props.courseId, () => {
-    requestVersion++
-    checking.value = false
-    draft.value = null
-    model.value = null
-})
+watch(() => props.courseId, returnToMetadata)
 
-async function checkModule() {
-    if (!draft.value || fileState.value.busy || checking.value || props.disabled) return
-    const request = ++requestVersion
-    const selected = draft.value
-    checking.value = true
-    error.value = ''
-    try {
-        const { data } = await window.axios.post(previewCreationModule.url(), {
-            teaching_course_id: props.courseId, filename: selected.filename, handshake: selected.contents,
-        })
-        if (request !== requestVersion || draft.value !== selected) return
-        if (!data.can_link || !data.proof || !data.candidate?.folder_path) {
-            error.value = data.message || 'Das Dropbox-Modul konnte nicht eindeutig bestätigt werden.'
-            return
-        }
-        preview.value = { proof: data.proof, path: data.candidate.folder_path }
-    } catch (exception) {
-        if (request === requestVersion) error.value = exception.response?.data?.message || 'Die Dropbox-Prüfung konnte nicht abgeschlossen werden.'
-    } finally {
-        if (request === requestVersion) checking.value = false
+function showAssessment() {
+    choosingAssessment.value = true
+    ready.value = typeof automationEnabled.value === 'boolean'
+}
+
+async function chooseAssessment(automatic) {
+    if (props.disabled) return
+
+    automationEnabled.value = automatic
+    ready.value = true
+    if (automatic) {
+        await nextTick()
+        if (props.canSave && automationEnabled.value === true) emit('save')
     }
 }
 
-function confirmModule() {
-    if (draft.value && preview.value && !props.disabled) {
-        model.value = { filename: draft.value.filename, handshake: draft.value.contents, ...preview.value }
-    }
+function returnToMetadata() {
+    ready.value = false
+    choosingAssessment.value = false
 }
 </script>

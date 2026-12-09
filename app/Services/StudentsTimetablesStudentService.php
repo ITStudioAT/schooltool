@@ -38,7 +38,6 @@ class StudentsTimetablesStudentService
         $user = $this->resolveExistingImportUser($import116User);
         if (! $user) {
             $user = new User;
-            $user->password = Hash::make(now());
         }
 
         if ($importEmail !== '' && $this->canUseEmailForUser($user, $importEmail)) {
@@ -97,15 +96,7 @@ class StudentsTimetablesStudentService
 
     public function passwordIsValid(User $user, string $password): bool
     {
-        if (Hash::check($password, $user->password)) {
-            return true;
-        }
-
-        return User::query()
-            ->bySchoolAndRole($user->school_id, 'super_admin')
-            ->where('is_active', true)
-            ->pluck('password')
-            ->contains(fn (string $hashedPassword): bool => Hash::check($password, $hashedPassword));
+        return Hash::check($password, $user->password);
     }
 
     public function performLogin(User $user): void

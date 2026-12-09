@@ -1,0 +1,18 @@
+# Schülerdateien auf OVH umstellen
+
+Führe den Umzug erst nach der Veröffentlichung des vollständigen Schooltool-Stands mit Schülerablage, kompatiblen Downloads und den zugehörigen Datenbankmigrationen aus. Arbeite im produktiven Anwendungspfad, pro Schule anhand ihrer bestätigten numerischen ID. Prüfe den veröffentlichten Stand, die Route `teaching.course-student-files.index`, die Tabellen `teaching_student_documents` und `teaching_student_file_moves` sowie die konfigurierte private Schreibdisk `ovh_submissions`. Sichere Datenbank und Objektbestand vor dem Umschalten. Für neue Dokumente ohne Bewertungseintrag gehören Datenbanktabelle und private Objekte gemeinsam zur Sicherung der Installation.
+
+## Vorprüfung und Umstellung
+
+1. Rufe die zu übernehmenden aktiven Abgaben und Sokrates-Originale stichprobenartig über die angemeldete Schooltool-Lehrkraftansicht auf. Kläre Zugriff, Kurs und Schule vor der Ausführung. Bewahre die Prüfbelege geschützt auf.
+2. Führe `php artisan teaching:move-student-files SCHUL_ID` aus. Der Dry Run prüft die gespeicherten Zuordnungen, tatsächliche Quelldateien, bekannte Größen und SHA-256 sowie bereits vorhandene Ziele. Prüfe die Summen und kläre jeden blockierten Datensatz.
+3. Führe `php artisan teaching:move-student-files SCHUL_ID --apply` aus. Der Befehl kopiert jede betroffene Datei, verifiziert die Zielbytes und schaltet dann den gespeicherten Verweis samt Journal atomar um. Die Quellobjekte bleiben in dieser Phase erhalten. Wiederhole denselben Befehl zur Fortsetzung nach einem Teilausfall. Bereits umgestellte Verweise werden übersprungen.
+4. Rufe `php artisan teaching:move-student-files SCHUL_ID --manifest` auf. Prüfe jede umgestellte aktive Datei über die angegebene Schooltool-Downloadroute in der berechtigten Lehrkraftsitzung. Vergleiche den tatsächlichen Download anhand der Bytezahl und SHA-256 im Manifest. Bei zurückgezogenen Abgaben bestätigt der erwartete HTTP-Status 404 den fortbestehenden Rückzug. Die gespeicherten Zielbytes prüft der Befehl vor jeder Quellenbereinigung zusätzlich. Prüfe außerdem die Darstellung der betroffenen Dateien im Korrekturkontext und unter **Schülerkarte → Menü → Zugehörige Dateien**.
+
+## Quellenbereinigung und Abschluss
+
+1. Übergib nur die erfolgreich überprüften Journal-IDs mit `php artisan teaching:move-student-files SCHUL_ID --remove-source=JOURNAL_ID`. Für mehrere IDs die Option wiederholen. Falls eine Quelle zu mehreren Journalzeilen gehört, müssen deren erfolgreiche Prüfungen zusammen vorliegen.
+2. Der Befehl prüft vor der Löschung erneut die aktuelle Referenz, die Ziel- und Quellbytes sowie weitere aktuelle Verweise auf die Quelle. Er löscht nur das im Journal exakt zugeordnete Objekt. Gemeinsam genutzte lokale Synchronisations- und Wiederherstellungspfade behandelt der Befehl als blockiert. Kläre dafür alle tatsächlichen Verbraucher vor einer separaten Bereinigung. Bei einem blockierten oder inzwischen ersetzten Verweis bleibt die Quelle erhalten.
+3. Führe den Dry Run und das Manifest erneut aus. Vergleiche die erwarteten Summen und den Status `source_removed`. Prüfe abschließend Downloads über die Leistungsfeststellung und den Bewertungseintrag. Bewahre das Journal und die Vorumstellungssicherung geschützt auf.
+
+Ein Abbruch vor der Referenzumschaltung lässt den alten Downloadweg verfügbar. Nach dem Umschalten bleibt das geprüfte Ziel der aktive Verweis. Bei einem Ausfall während der Quellenbereinigung lässt sich derselbe Befehl mit demselben Satz geprüfter IDs wiederholen. Eine Rückkehr zu einer älteren Anwendungsversion setzt vor der Freigabe den zusammenpassenden Datenbank- und Dateistand voraus.

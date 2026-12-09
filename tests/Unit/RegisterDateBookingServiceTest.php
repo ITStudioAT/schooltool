@@ -272,7 +272,7 @@ describe('updateOrCreateUser', function () {
             ->and($user->confirmed_at)->not->toBeNull();
     });
 
-    it('sets password for new user', function () {
+    it('creates a booking user without a password', function () {
         $validated = [
             'email' => 'newuser@example.com',
             'first_name' => 'John',
@@ -281,7 +281,7 @@ describe('updateOrCreateUser', function () {
 
         $user = $this->service->updateOrCreateUser($this->school->id, $validated);
 
-        expect($user->password)->not->toBeNull();
+        expect($user->fresh()->password)->toBeNull();
     });
 
     it('assigns register_user role to new user', function () {

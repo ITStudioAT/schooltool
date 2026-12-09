@@ -3,6 +3,9 @@
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
+use App\Models\User;
+use App\Services\ImpersonationSession;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /*
@@ -32,6 +35,16 @@ function enableSchoolToolModuleForTests(School $school, string $module): void
             "{$module}_visible_user" => true,
         ],
     );
+}
+
+function confirmImpersonationMfaForTests(User $actor): void
+{
+    $actor->forceFill([
+        'is_active' => true,
+        'two_factor_secret' => encrypt(Str::random(32)),
+        'two_factor_confirmed_at' => now(),
+    ])->save();
+    app(ImpersonationSession::class)->rememberMfa(app('session.store'), $actor);
 }
 
 /**

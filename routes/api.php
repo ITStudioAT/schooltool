@@ -142,6 +142,7 @@ use App\Http\Controllers\Student\NetworkTestAttemptController;
 use App\Http\Controllers\Student\StudentController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
+use App\Http\Middleware\RequireImpersonationMfa;
 use Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
@@ -435,7 +436,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/students-timetables/course-groups', [StudentsTimetablesController::class, 'courseGroups']);
         Route::get('/admin/students-timetables/robot/students', [StudentsTimetablesController::class, 'robotStudents']);
         Route::post('/admin/students-timetables/robot/students/impersonate', [StudentsTimetablesController::class, 'impersonateStudent'])
-            ->middleware(StartSession::class);
+            ->middleware([StartSession::class, RequireImpersonationMfa::class]);
         Route::get('/admin/students-timetables/robot/student-completed-courses', [StudentsTimetablesController::class, 'robotStudentCompletedCourses']);
         Route::get('/admin/students-timetables/robot/student-overview', [StudentsTimetablesController::class, 'robotStudentOverview']);
         Route::post('/admin/students-timetables/robot/backend-timetable', [StudentsTimetablesController::class, 'robotBackendTimetable']);
@@ -1239,6 +1240,24 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::middleware(['auth:sanctum', 'api-allowed:scope:super_admin_access'])->group(function () {
         Route::get('/admin/speicher/ovh-explorer', [OvhStorageExplorerController::class, 'index'])
             ->name('admin.ovh-storage-explorer.index');
+        Route::post('/admin/speicher/meine-daten/ordner', [OvhStorageExplorerController::class, 'createFolder'])
+            ->name('admin.ovh-storage-explorer.create-folder');
+        Route::patch('/admin/speicher/meine-daten/ordner', [OvhStorageExplorerController::class, 'renameFolder'])
+            ->name('admin.ovh-storage-explorer.rename-folder');
+        Route::post('/admin/speicher/meine-daten/ordner/loeschvorschau', [OvhStorageExplorerController::class, 'previewFolderDeletion'])
+            ->name('admin.ovh-storage-explorer.preview-folder-deletion');
+        Route::delete('/admin/speicher/meine-daten/ordner', [OvhStorageExplorerController::class, 'deleteFolder'])
+            ->name('admin.ovh-storage-explorer.delete-folder');
+        Route::post('/admin/speicher/meine-daten/dateien', [OvhStorageExplorerController::class, 'uploadFile'])
+            ->name('admin.ovh-storage-explorer.upload-file');
+        Route::patch('/admin/speicher/meine-daten/dateien', [OvhStorageExplorerController::class, 'renameFile'])
+            ->name('admin.ovh-storage-explorer.rename-file');
+        Route::post('/admin/speicher/meine-daten/dateien/loeschvorschau', [OvhStorageExplorerController::class, 'previewFileDeletion'])
+            ->name('admin.ovh-storage-explorer.preview-file-deletion');
+        Route::delete('/admin/speicher/meine-daten/dateien', [OvhStorageExplorerController::class, 'deleteFile'])
+            ->name('admin.ovh-storage-explorer.delete-file');
+        Route::post('/admin/speicher/meine-daten/uebertragen', [OvhStorageExplorerController::class, 'transferEntry'])
+            ->name('admin.ovh-storage-explorer.transfer-entry');
 
         Route::prefix('/admin/speicher/ovh-test')->name('admin.ovh-storage-test.')
             ->withoutMiddleware('throttle:api')
@@ -1268,7 +1287,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/impersonation/schools', [ImpersonationController::class, 'schools']);
         Route::get('/admin/impersonation/users', [ImpersonationController::class, 'users']);
         Route::post('/admin/impersonation/start', [ImpersonationController::class, 'start'])
-            ->middleware(StartSession::class);
+            ->middleware([StartSession::class, RequireImpersonationMfa::class]);
     });
 
     /* SANCTUM - super_admin, admin */
@@ -1277,3 +1296,5 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/aba/knowledge/query', [AbaKnowledgeQueryController::class, 'query']);
     });
 });
+
+require __DIR__.'/windows-explorer-api.php';

@@ -762,9 +762,12 @@ class SchoolService
 
     public function switchSchool($user, $school_id, ?string $email = null)
     {
-        $email = is_string($email) && trim($email) !== '' ? trim($email) : $user->email;
+        if ($email !== null && trim($email) !== '' && strcasecmp((string) $user->email, trim($email)) !== 0) {
+            abort(403, 'Andere Konten können Sie über „Account öffnen“ aufrufen.');
+        }
+
         // Prüfen, ob es den User mit der Schule gibt
-        $targetUser = User::where('email', $email)
+        $targetUser = User::where('email', $user->email)
             ->where('school_id', $school_id)
             ->first();
 
@@ -772,12 +775,11 @@ class SchoolService
             abort(403, 'Wechsel zu der Schule nicht möglich.');
         }
 
-        if ($targetUser->hasEnabledTwoFactorAuthentication()) {
+        if ($targetUser->is_2fa || $targetUser->hasEnabledTwoFactorAuthentication()) {
             abort(423, 'Dieses Konto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte melden Sie sich direkt bei der Zielschule an.');
         }
 
-        $sameIdentitySwitch = strcasecmp((string) $user->email, (string) $email) === 0;
-        if ($sameIdentitySwitch && $user->hasRole('super_admin') && ! $targetUser->hasRole('super_admin')) {
+        if ($user->hasRole('super_admin') && ! $targetUser->hasRole('super_admin')) {
             $targetUser->assignRole('super_admin');
         }
 
@@ -871,7 +873,7 @@ class SchoolService
 
         $data['school_id'] = $school_id;
         $data['schoolyear_id'] = $schoolyear_id;
-        $data['password'] = Hash::make(now());
+        $data['password'] = null;
 
         $user = User::create($data);
 

@@ -239,7 +239,7 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount(); vi.useRealTimers() }
     })
 
-    function mountCompletionTable(attachToBody = false, renderActionButtons = false, renderTooltips = false) {
+    function mountCompletionTable(attachToBody = false, renderActionButtons = false, renderTooltips = false, renderCreationFields = false) {
         const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: action => !['setCompletion', 'updateNetworkTestSummary'].includes(action) })
         const date = { id: 1, date: '2026-10-12' }
         const courses = useCourseStore(pinia)
@@ -250,6 +250,11 @@ describe('CourseTable manual work completion', () => {
             date_for_all_groups: date.date, groups: [], status: { dispatch_logs: [{ sha256: 'a'.repeat(64) }], custom: 'bewahren' } }
         const second = { ...first, id: 66, title: 'Zweite Arbeit', status: { custom: 'zweite' } }
         works.courseWorks = [first, second] as never
+        const creationTextField = {
+            props: ['modelValue', 'label'],
+            emits: ['update:modelValue'],
+            template: '<input :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+        }
         const wrapper = mount(CourseTable, { ...(attachToBody ? { attachTo: document.body } : {}), props: { view: 'entries' }, global: {
             plugins: [pinia, createVuetify({ components: { VBtn, VBtnToggle, VTextField, ...(renderTooltips ? { VTooltip } : {}) } })],
             components: {
@@ -262,6 +267,7 @@ describe('CourseTable manual work completion', () => {
                 CourseStudentNotes: true, CourseStudentIndicators: true, CurriculumPdfPreview: true, ItsRichTextEditor: true,
                 'v-btn': renderActionButtons ? { template: '<button><slot /></button>' } : false, VBtn: false,
                 ...(renderActionButtons ? { 'v-text-field': false, VTextField: false } : {}),
+                ...(renderCreationFields ? { 'v-text-field': creationTextField, VTextField: creationTextField } : {}),
                 ...(renderTooltips ? { 'v-tooltip': false, VTooltip: false } : {}),
                 'v-btn-toggle': false, VBtnToggle: false, 'v-tab': true, 'v-textarea': true,
                 'v-tabs': { name: 'DateWorkTabs', emits: ['update:modelValue'], template: '<div />' },
@@ -508,38 +514,48 @@ describe('CourseTable manual work completion', () => {
         return workflow.get<HTMLButtonElement>('button[aria-label^="Bewertung verwalten"], button[aria-label^="Bewertung ansehen"]')
     }
 
-    it('requires a confirmed module before showing test selection in the dated work dialog', async () => {
-        const handshake = JSON.stringify({ schema_version: 2, module_id: 'a263b873-4f27-4167-90f0-7d94ea0f67fa', dropbox_folder_id: 'id:module' })
-        const post = vi.fn().mockResolvedValue({ data: {
-            can_link: true, proof: 'course-proof', candidate: { folder_path: '/Fiktiv/Lernmodul' },
-        } })
+    it('saves a dated manual work from assessment choice with the contextual deadline', async () => {
+        const { wrapper, courses, date } = mountCompletionTable(false, true, false, true)
+        useAdminStore().config = { user: { id: 7 } } as never
+        courses.uses_entry_areas_for_grading_schema = true
+        const work = { id: 81, title: 'Fiktive Arbeit', type: 'A5', teaching_course_id: 18, groups: [],
+            date_for_all_groups: date.date, finish_until_date: date.date, automation_enabled: false }
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: work } })
         vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { connected: false } }), post })
-        const { wrapper, date } = mountCompletionTable(false, true)
         const vm = wrapper.vm as any
-        const button = (text: string) => wrapper.findAll('button').find(item => item.text() === text)!
+        vm.loadCourseTableData = vi.fn().mockResolvedValue(true)
+        const button = (text: string) => wrapper.findAll('button').find(item => item.text() === text && item.isVisible())!
+        const titleInput = () => wrapper.get('input[aria-label="Titel"]')
         try {
-            vm.openNewWorkDialog(date)
-            await flushPromises()
-            expect(button('Test hinzufügen')).toBeUndefined()
+            await wrapper.get('[aria-label$=": neue Arbeit anlegen"]').trigger('click')
+            expect(wrapper.text()).toContain('1. Typ und Titel')
+            await button('A5 - Auftrag').trigger('click')
+            await titleInput().setValue(work.title)
+            await button('Weiter').trigger('click')
+            expect(wrapper.text()).toContain('2. Beurteilungsart wählen')
+            await button('Manuelle Beurteilung').trigger('click')
+            await button('Zurück zu Typ und Titel').trigger('click')
+            expect(titleInput().element.value).toBe(work.title)
+            expect(button('A5 - Auftrag').attributes('aria-pressed')).toBe('true')
+            await button('Weiter').trigger('click')
+            expect(button('Manuelle Beurteilung').attributes('aria-pressed')).toBe('true')
+            expect(button('Ohne Online-Test fortfahren')).toBeUndefined()
+            expect(wrapper.findComponent({ name: 'FilePond' }).exists()).toBe(false)
             expect(post).not.toHaveBeenCalled()
-            wrapper.getComponent({ name: 'FilePond' }).vm.$emit('updatefiles', [{ file: {
-                name: 'handshake.json', size: handshake.length, text: async () => handshake,
-            } }])
+            await button('Speichern').trigger('click')
             await flushPromises()
-            await button('Dropbox prüfen').trigger('click')
+            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works', expect.objectContaining({
+                title: work.title, type: work.type, automation_enabled: false,
+                date_for_all_groups: date.date, finish_until_date: date.date,
+            }))
+            expect(post.mock.calls[0][1]).not.toHaveProperty('module_handshake')
+            expect(post.mock.calls[0][1]).not.toHaveProperty('test_selection')
+            vm.openExistingWorkDialog(date, work)
             await flushPromises()
-            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works/module-preview', {
-                teaching_course_id: 18, filename: 'handshake.json', handshake,
-            })
-            await button('Ordner bestätigen und weiter').trigger('click')
-            expect(button('Test hinzufügen').isVisible()).toBe(true)
-            vm.workDialogForm.title = 'Fiktive Arbeit'
-            await button('Zurück zu Dropbox').trigger('click')
-            expect(vm.workDialogForm.title).toBe('Fiktive Arbeit')
-            expect(button('Test hinzufügen')).toBeUndefined()
-        } finally { wrapper.unmount(); vi.unstubAllGlobals() }
+            expect(vm.workDialogForm).toMatchObject({ id: 81, automation_enabled: false, finish_until_date: date.date })
+            expect(wrapper.find('[aria-label="Ablauf der Arbeit"]').exists()).toBe(false)
+        } finally { wrapper.unmount(); post.mockRestore(); vi.unstubAllGlobals() }
     })
-
     it('keeps work details out of the compact card and opens its own tooltip on hover and keyboard focus', async () => {
         vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), {
             width: 1024, height: 768, offsetLeft: 0, offsetTop: 0, scale: 1,
@@ -1739,13 +1755,9 @@ describe('CourseTable manual work completion', () => {
             expect(creating).toHaveBeenCalledTimes(1)
             expect(opening).toHaveBeenCalledTimes(2)
 
-            const modes = wrapper.get('.work-assessment-mode').findAll('button')
-            await modes[0].trigger('click')
-            expect(vm.workDialogForm.automation_enabled).toBe(false)
-            await modes[0].trigger('click')
-            expect(vm.workDialogForm.automation_enabled).toBe(false)
-            await modes[1].trigger('click')
-            expect(vm.workDialogForm.automation_enabled).toBe(true)
+            expect(wrapper.text()).toContain('1. Typ und Titel')
+            expect(wrapper.find('[role="group"][aria-label="Beurteilungsart"]').exists()).toBe(false)
+            expect(vm.workDialogForm.automation_enabled).toBeNull()
 
             vm.closeWorkDialog()
             await wrapper.get('.course-table-work-empty-icon').trigger('keydown', { key: ' ' })
@@ -2917,26 +2929,31 @@ describe('CourseTable sign properties', () => {
     it('requires and saves a per-work maximum for the enabled Nur-Plus type', async () => {
         const methods = (CourseTable as any).methods
         const computed = (CourseTable as any).computed
-        const store = vi.fn().mockResolvedValue({ data: { id: 12 } })
+        const pinia = createTestingPinia({ createSpy: vi.fn })
+        useAdminStore(pinia).config = { user: { id: 7 } } as never
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: { id: 12, automation_enabled: false } } })
         const ctx: any = { ...methods, canSaveDateWork: true, courseWorks: [],
-            courseWorkGradeInputModeForType: () => 'plus', courseWorkStore: { store },
+            courseWorkGradeInputModeForType: () => 'plus',
             cancelDateWorkForm: vi.fn(), loadCourseTableData: vi.fn(),
             selected_course: { id: 20, teaching_entry_area: { entry_definitions: [{ category: 'Benotung', short_name: 'A', properties_mode: 'plus', allows_maximum_plus: true }] } },
-            workDialog: { courseDate: { date: '2026-09-14' } }, workDialogForm: { type: 'A', maximum_plus: null, groups: [] } }
-        expect(computed.dateWorkRequiresMaximumPlus.call(ctx)).toBe(true)
-        for (const maximum of [null, '', '0', '-1', '1,5', '1.5', true, 'Infinity']) {
-            ctx.workDialogForm.maximum_plus = maximum
-            expect(computed.dateWorkMaximumPlusError.call(ctx)).toContain('positive ganze Zahl')
+            workDialog: { courseDate: { date: '2026-09-14' } },
+            workDialogForm: { type: 'A', maximum_plus: null, groups: [], automation_enabled: false } }
+        try {
+            expect(computed.dateWorkRequiresMaximumPlus.call(ctx)).toBe(true)
+            for (const maximum of [null, '', '0', '-1', '1,5', '1.5', true, 'Infinity']) {
+                ctx.workDialogForm.maximum_plus = maximum
+                expect(computed.dateWorkMaximumPlusError.call(ctx)).toContain('positive ganze Zahl')
+                await methods.saveDateWork.call(ctx)
+                expect(post).not.toHaveBeenCalled()
+            }
+            ctx.workDialogForm.maximum_plus = '8'
+            expect(computed.dateWorkMaximumPlusError.call(ctx)).toBe('')
             await methods.saveDateWork.call(ctx)
-            expect(store).not.toHaveBeenCalled()
-        }
-        ctx.workDialogForm.maximum_plus = '8'
-        expect(computed.dateWorkMaximumPlusError.call(ctx)).toBe('')
-        await methods.saveDateWork.call(ctx)
-        expect(store).toHaveBeenCalledWith(expect.objectContaining({ maximum_plus: 8 }))
-        ctx.selected_course.teaching_entry_area.entry_definitions[0].allows_maximum_plus = false
-        expect(computed.dateWorkRequiresMaximumPlus.call(ctx)).toBe(false)
-        expect(computed.dateWorkMaximumPlusError.call(ctx)).toBe('')
+            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works', expect.objectContaining({ maximum_plus: 8 }))
+            ctx.selected_course.teaching_entry_area.entry_definitions[0].allows_maximum_plus = false
+            expect(computed.dateWorkRequiresMaximumPlus.call(ctx)).toBe(false)
+            expect(computed.dateWorkMaximumPlusError.call(ctx)).toBe('')
+        } finally { post.mockRestore() }
     })
 
     it('normalizes group and individual points without changing special codes or the original draft', () => {
@@ -4923,7 +4940,8 @@ describe('CourseTable', () => {
 
     it('creates a work for the date selected in the dialog', async () => {
         const methods = (CourseTable as any).methods
-        const store = vi.fn().mockResolvedValue({ data: { id: 12 } })
+        useAdminStore().config = { user: { id: 7 } } as never
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { data: { id: 12, automation_enabled: false } } })
         const cancelDateWorkForm = vi.fn()
         const loadCourseTableData = vi.fn().mockResolvedValue(true)
         const ctx = {
@@ -4932,12 +4950,12 @@ describe('CourseTable', () => {
             courseWorks: [],
             courseWorkGradeInputModeForType: vi.fn().mockReturnValue('free'),
             courseWorkGroupsForGradeInputMode: methods.courseWorkGroupsForGradeInputMode,
-            courseWorkStore: { store },
             cancelDateWorkForm,
             loadCourseTableData,
             selected_course: { id: 20 },
             workDialog: { courseDate: { date: '2026-05-16' }, open: true },
             workDialogForm: {
+                automation_enabled: false,
                 date_for_all_groups: '',
                 description: 'Kapitel 4',
                 finish_until_date: new Date(2026, 4, 20),
@@ -4957,26 +4975,29 @@ describe('CourseTable', () => {
             normalizeDateKey: methods.normalizeDateKey,
         }
 
-        await methods.saveDateWork.call(ctx)
-
-        expect(store).toHaveBeenCalledWith({
-            date_for_all_groups: '2026-05-16',
-            description: 'Kapitel 4',
-            finish_until_date: '2026-05-20',
-            finish_until_time: '14:30',
-            groups: [],
-            group_size: null,
-            id: null,
-            is_group_work: false,
-            is_random_groups: false,
-            status: [],
-            teaching_course_id: 20,
-            title: 'Schularbeit',
-            type: 'SA',
-        })
+        try {
+            await methods.saveDateWork.call(ctx)
+            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works', {
+                automation_enabled: false,
+                creation_request_id: expect.any(String),
+                date_for_all_groups: '2026-05-16',
+                description: 'Kapitel 4',
+                finish_until_date: '2026-05-20',
+                finish_until_time: '14:30',
+                groups: [],
+                group_size: null,
+                id: null,
+                is_group_work: false,
+                is_random_groups: false,
+                status: [],
+                teaching_course_id: 20,
+                title: 'Schularbeit',
+                type: 'SA',
+            })
+        } finally { post.mockRestore() }
         expect(cancelDateWorkForm).toHaveBeenCalledTimes(1)
         expect(loadCourseTableData).toHaveBeenCalledWith(20, true)
-        expect(ctx.courseWorks).toEqual([{ id: 12 }])
+        expect(ctx.courseWorks).toEqual([{ id: 12, automation_enabled: false }])
         expect(ctx.workSaving).toBe(false)
     })
 
@@ -6526,20 +6547,22 @@ describe('CourseTable', () => {
             courseWorkForCellEntry: () => ({ status: { assessment_json_imports: [{ student_id: 12, record }] } }) }, { source: 'course_work' })).toBe(comment)
     })
 
-    it('saves an entry from the student overview for the chosen person and date', async () => {
+    function mountStudentEntryDialog(definitions: unknown[], initialStudentEntry = null, fromStudents = true) {
         const pinia = createTestingPinia({ createSpy: vi.fn })
         const courses = useCourseStore(pinia)
+        const student = { id: 17, user_id: 38, first_name: 'Ada', last_name: 'Beispiel' }
+        const courseDate = { id: 1, date: '2026-10-19', hours: [2] }
         courses.uses_entry_areas_for_grading_schema = true
         courses.selected_course = {
-            id: 18,
-            teaching_entry_area: { id: 1, entry_definitions: [{ category: 'Benotung', short_name: 'M', name: 'Mitarbeit' }] },
+            id: 18, students_info: [student], course_dates: [courseDate],
+            teaching_entry_area: { id: 1, entry_definitions: definitions },
+            teacher_teaching_behaviour: [{ short_name: 'V', name: 'Verhalten' }],
         } as never
-        useCourseDateStore(pinia).selected_courseDate = { id: 1, date: '2026-10-12' } as never
+        useCourseDateStore(pinia).selected_courseDate = courseDate as never
         const entries = useCourseStudentEntryStore(pinia)
-        vi.mocked(entries.store).mockResolvedValue({ data: { id: 12 } } as never)
 
         const wrapper = mount(CourseTable, {
-            props: { entryCreationStudent: { id: 17, user_id: 38, first_name: 'Ada', last_name: 'Beispiel' } },
+            props: fromStudents ? { entryCreationStudent: student, initialStudentEntry } : {},
             global: {
                 plugins: [pinia, createVuetify()],
                 stubs: {
@@ -6552,15 +6575,30 @@ describe('CourseTable', () => {
                     },
                     'v-divider': true,
                     'v-textarea': true,
-                    'v-checkbox': true,
+                    'v-checkbox': {
+                        props: ['label', 'modelValue'],
+                        emits: ['update:modelValue'],
+                        template: '<label><input type="checkbox" :aria-label="label" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)">{{ label }}<slot name="label" /></label>',
+                    },
                     'v-list-subheader': true,
+                    'v-list-item-title': true,
                     'v-date-input': true,
                     'v-tabs': true,
                     'v-tab': true,
+                    'v-switch': true,
                     ItsRichTextEditor: true,
+                    ItsGridBox: { template: '<div><slot /></div>' },
+                    CourseStudentIndicators: true,
+                    CourseStudentNotes: true,
                 },
             },
         })
+        return { wrapper, entries, student, courseDate }
+    }
+
+    it('saves an entry from the student overview for the chosen person and date', async () => {
+        const { wrapper, entries } = mountStudentEntryDialog([{ category: 'Benotung', short_name: 'M', name: 'Mitarbeit' }])
+        vi.mocked(entries.store).mockResolvedValue({ data: { id: 12 } } as never)
 
         try {
             await flushPromises()
@@ -6584,6 +6622,109 @@ describe('CourseTable', () => {
         } finally {
             wrapper.unmount()
         }
+    })
+
+    it.each([
+        ['FW', 'Frühwarnung', 'Frühwarnung: Mahnung', true],
+        ['V', 'Vereinbarung', null, false],
+    ])('offers configured notifications for %s only after a real save', async (type, name, sokrates, fromStudents) => {
+        const definition = { category: 'Weitere', short_name: type, name, sokrates_early_warning: sokrates,
+            eduflow_info: true, has_notifications: true, notification_recipients: ['parents'] }
+        const { wrapper, entries, student, courseDate } = mountStudentEntryDialog([definition], null, fromStudents)
+        const saved = { id: 12, user_id: student.user_id, teaching_course_id: 18, type, date: courseDate.date }
+        vi.mocked(entries.store).mockResolvedValueOnce(false)
+            .mockResolvedValueOnce({ data: {} } as never)
+            .mockImplementationOnce(async () => {
+                entries.courseEntries = [saved] as never
+                return { data: saved } as never
+            })
+        vi.mocked(entries.notificationRecipients).mockResolvedValue([
+            { key: 'parent', group_label: 'Eltern', recipient_label: 'Beispiel', available: true },
+        ] as never)
+        const notifications = () => wrapper.find('[data-testid="course-table-entry-notifications-12"]')
+        const eduflow = () => wrapper.find('input[aria-label="edu.FLOW"]')
+        const form = () => wrapper.get('[data-testid="course-table-cell-entry-form"]')
+        const findButton = (text: string) => wrapper.findAll('button').find(button => button.text() === text)!
+
+        try {
+            await flushPromises()
+            if (!fromStudents) {
+                ;(wrapper.vm as any).openEntryDialog(student, courseDate)
+                await flushPromises()
+                await wrapper.get('[data-testid="course-table-cell-add-entry"]').trigger('click')
+            } else {
+                await form().get('input[type="date"]').setValue(courseDate.date)
+            }
+            await findButton(`${type} - ${name}`).trigger('click')
+            expect(eduflow().exists()).toBe(false)
+            expect(findButton('Per E-Mail informieren')).toBeUndefined()
+            expect(entries.previewNotificationRecipients).not.toHaveBeenCalled()
+
+            for (let attempt = 0; attempt < 2; attempt++) {
+                await findButton('Speichern').trigger('click')
+                await flushPromises()
+                expect(form().exists()).toBe(true)
+                expect(eduflow().exists()).toBe(false)
+                expect(notifications().exists()).toBe(false)
+                expect(entries.notificationRecipients).not.toHaveBeenCalled()
+                expect(wrapper.emitted('entry-created')).toBeUndefined()
+            }
+
+            await findButton('Speichern').trigger('click')
+            await flushPromises()
+            expect(wrapper.find('[data-testid="course-table-cell-entry-form"]').exists()).toBe(false)
+            expect(notifications().exists()).toBe(true)
+            expect(eduflow().element.checked).toBe(true)
+            expect(findButton('Per E-Mail informieren').attributes('disabled')).toBeUndefined()
+            expect(entries.notificationRecipients).toHaveBeenCalledExactlyOnceWith(12)
+            expect(entries.store).toHaveBeenLastCalledWith({
+                teaching_course_id: 18, user_id: 38, type, date: courseDate.date, grade: null, description: null,
+            })
+            expect(entries.sendNotifications).not.toHaveBeenCalled()
+
+            vi.mocked(entries.sendNotifications).mockResolvedValue([
+                { key: 'parent', informed_at: '2026-10-19T10:00:00Z' },
+            ] as never)
+            await findButton('Per E-Mail informieren').trigger('click')
+            await flushPromises()
+            expect(entries.sendNotifications).toHaveBeenCalledExactlyOnceWith(12, ['parent'])
+            expect(notifications().text()).toContain('Informiert:')
+
+            await eduflow().setValue(false)
+            vi.mocked(entries.update).mockResolvedValue({ data: { ...saved, eduflow_info: false } } as never)
+            await findButton('Speichern').trigger('click')
+            await flushPromises()
+            expect(entries.update).toHaveBeenCalledWith(expect.objectContaining({ id: 12, eduflow_info: false }))
+            expect(entries.sendNotifications).toHaveBeenCalledTimes(1)
+        } finally { wrapper.unmount() }
+    })
+
+    it.each([
+        ['assessment', { type: 'FW', description: 'Gespeicherte Frühwarnung', eduflow_info: false }, true],
+        ['assessment', { type: 'FW', description: 'Aus einer Arbeit', source: 'course_work' }, false],
+        ['behaviour', { type: 'V', kind: 'behaviour', description: 'Gespeicherter Verhaltenseintrag' }, true],
+        ['evaluation', { category_name: 'Teamarbeit', semester: 1, value: 'Gut' }, false],
+    ])('opens a saved %s record with its normal edit access', async (source, fields, editable) => {
+        const entry = { id: 21, user_id: 38, teaching_course_id: 18, date: '2026-10-19', ...fields }
+        const { wrapper, entries } = mountStudentEntryDialog([
+            { category: 'Weitere', short_name: 'FW', name: 'Frühwarnung', eduflow_info: true },
+        ], { entry, source })
+        const hasEduflow = source === 'assessment' && editable
+        try {
+            await flushPromises()
+            expect(wrapper.find('[data-testid="course-table-cell-entry-form"]').exists()).toBe(false)
+            expect(wrapper.find(`[data-testid="course-table-cell-entry-edit-form-${source}-21"]`).exists()).toBe(editable)
+            if (source === 'evaluation') {
+                expect(wrapper.get('[data-testid="course-table-category-evaluation"]').text()).toContain('Teamarbeit')
+            } else {
+                expect(wrapper.get(`[data-testid="course-table-cell-entry-card-${source}-21"]`).text())
+                    .toContain(editable ? fields.description : 'Aus Arbeit')
+            }
+            expect(wrapper.find('input[aria-label="edu.FLOW"]').exists()).toBe(hasEduflow)
+            if (hasEduflow) expect(wrapper.get('input[aria-label="edu.FLOW"]').element.checked).toBe(false)
+            expect(entries.store).not.toHaveBeenCalled()
+            expect(entries.sendNotifications).not.toHaveBeenCalled()
+        } finally { wrapper.unmount() }
     })
 
     it.each(['+', '0', '~'])('saves and reopens a new sign entry %s for the selected student and date', async (grade) => {
@@ -6627,7 +6768,7 @@ describe('CourseTable', () => {
         expect(reloaded.entryForm.grade).toBe(grade)
     })
 
-    it('creates an entry and immediately emails the selected recipients', async () => {
+    it('does not send email as a side effect of creating an entry', async () => {
         const methods = (CourseTable as any).methods
         const store = vi.fn().mockResolvedValue({ data: { id: 12 } })
         const sendNotifications = vi.fn().mockResolvedValue([
@@ -6666,7 +6807,7 @@ describe('CourseTable', () => {
             date: '2026-03-09',
             description: 'Bitte informieren',
         })
-        expect(sendNotifications).toHaveBeenCalledWith(12, ['class-head', 'mother'])
+        expect(sendNotifications).not.toHaveBeenCalled()
         expect(ctx.cancelNewCellEntry).toHaveBeenCalledTimes(1)
         expect(ctx.entrySaving).toBe(false)
     })
@@ -6708,18 +6849,13 @@ describe('CourseTable', () => {
         expect(ctx.entryFormOpen).toBe(false)
     })
 
-    it('does not change the type of an existing entry', async () => {
+    it('does not change the type of an existing entry', () => {
         const methods = (CourseTable as any).methods
-        const loadDraftEntryNotificationRecipients = vi.fn()
-        const ctx = {
-            entryForm: { grade: '+', id: 12, type: 'M' },
-            loadDraftEntryNotificationRecipients,
-        }
+        const ctx = { entryForm: { grade: '+', id: 12, type: 'M' } }
 
-        await methods.selectCellEntryType.call(ctx, 'P')
+        methods.selectCellEntryType.call(ctx, 'P')
 
         expect(ctx.entryForm).toEqual({ grade: '+', id: 12, type: 'M' })
-        expect(loadDraftEntryNotificationRecipients).not.toHaveBeenCalled()
     })
 
     it('selects entry cards and opens manual entries in edit mode', () => {
@@ -6973,6 +7109,7 @@ describe('CourseTable', () => {
             canSaveCellEntry: true,
             entrySaving: false,
             entryStore: { update },
+            entryCanUseEduflow: () => false,
             selectedEntryTypeCategory: 'Benotung',
             entryDialog: { courseDate: { date: '2026-03-09' } },
             entryForm: {
@@ -7821,7 +7958,6 @@ describe('CourseTable', () => {
         expect(source).toContain('Neue Gruppe')
         expect(source).toContain('Für diese Gruppenarbeit sind noch keine Gruppen definiert.')
         expect(source).not.toContain("{{ workDialogForm.id ? 'Arbeit bearbeiten' : 'Neue Arbeit erstellen' }}")
-        expect(source).toContain('@click="selectDateWorkType(item.value)"')
         expect(source).toContain(':disabled="assessmentLocked || workSaving || workDialogTypeEditing || workDialogModeEditing"')
         expect(source).toContain('data-testid="course-table-date-create-work-mode"')
         expect(source).toContain('v-model="workDialogForm.is_group_work"')
@@ -7969,7 +8105,6 @@ describe('CourseTable', () => {
         expect(source).toContain('toggledCourseWorkGrade(courseWorkEntryDraft(entry).grade, item.value)')
         expect(source).toContain('@click="saveCourseWorkCellEntry(entry)"')
         expect(source).toContain('@click="openCourseWorkFromCellEntry(entry)"')
-        expect(source).toContain('@click="toggleCellEntry(entry)">')
         expect(source).not.toContain('course-table-cell-edit-entry-${entry.uid}')
         expect(source).toContain('course-table-cell-delete-entry-${entry.uid}')
         expect(source).toContain('@click.stop="openDeleteEntryDialog(entry)"')
@@ -7993,7 +8128,6 @@ describe('CourseTable', () => {
         expect(source).toContain('@keydown.enter.self.prevent="toggleCellEntry(entry)"')
         expect(source).toContain('v-if="isCellEntryExpanded(entry) && entry.source === \'course_work\'')
         expect(source).toContain('v-if="entryFormOpen && entryForm.uid === entry.uid"')
-        expect(source).toContain('<section v-if="!entryDialog.withoutColumn && !entryForm.id">')
         expect(source).toContain('In dieser Zelle sind noch keine Einträge vorhanden.')
         expect(source).toContain('data-testid="course-table-cell-add-entry"')
         expect(source).toContain('v-if="!entryFormOpen && !selectedCellEntryUid"')
@@ -8074,7 +8208,7 @@ describe('CourseTable', () => {
         expect((CourseTable as any).computed.tableColumnCount.call(ctx)).toBe(4)
     })
 
-    it('recognizes entry definitions with configured notifications', () => {
+    it('recognizes configured notifications only for saved manual entries', () => {
         const methods = (CourseTable as any).methods
         const ctx = {
             selected_course: {
@@ -8087,10 +8221,14 @@ describe('CourseTable', () => {
                 },
             },
             entryDefinition: methods.entryDefinition,
+            canModifyCellEntry: methods.canModifyCellEntry,
         }
 
-        expect(methods.entryHasNotificationWorkflow.call(ctx, { kind: 'assessment', type: 'V' })).toBe(true)
-        expect(methods.entryHasNotificationWorkflow.call(ctx, { kind: 'assessment', type: 'M' })).toBe(false)
+        const entry = { id: 17, kind: 'assessment', type: 'V' }
+        expect(methods.entryHasNotificationWorkflow.call(ctx, entry)).toBe(true)
+        expect(methods.entryHasNotificationWorkflow.call(ctx, { ...entry, id: null })).toBe(false)
+        expect(methods.entryHasNotificationWorkflow.call(ctx, { ...entry, source: 'course_work' })).toBe(false)
+        expect(methods.entryHasNotificationWorkflow.call(ctx, { ...entry, type: 'M' })).toBe(false)
     })
 
     it('shows the student warning only while an email confirmation is pending', async () => {
@@ -8145,86 +8283,6 @@ describe('CourseTable', () => {
         expect(ctx.entryNotificationLoading).toBe(false)
     })
 
-    it('previews recipients while creating a notification-enabled entry', async () => {
-        const methods = (CourseTable as any).methods
-        const recipients = [
-            { key: 'class-head', available: true },
-            { key: 'mother', available: true },
-            { key: 'missing', available: false },
-        ]
-        const ctx: any = {
-            entryForm: { grade: '', id: null, type: '' },
-            entryHasNotificationWorkflow: (entry: { type: string }) => entry.type === 'V',
-            entryNotificationLoading: false,
-            entryNotificationRequestId: 0,
-            entryNotificationRecipients: [],
-            entryStore: {
-                previewNotificationRecipients: vi.fn().mockResolvedValue(recipients),
-            },
-            loadDraftEntryNotificationRecipients() {
-                return methods.loadDraftEntryNotificationRecipients.call(this)
-            },
-            registeredEntryStudentId: 27,
-            selected_course: { id: 16 },
-            selectedEntryNotificationRecipientKeys: [],
-        }
-
-        await methods.selectCellEntryType.call(ctx, 'V')
-
-        expect(ctx.entryStore.previewNotificationRecipients).toHaveBeenCalledWith(16, 27, 'V')
-        expect(ctx.entryNotificationRecipients).toEqual(recipients)
-        expect(ctx.selectedEntryNotificationRecipientKeys).toEqual(['class-head', 'mother'])
-        expect(ctx.entryNotificationLoading).toBe(false)
-
-        await methods.selectCellEntryType.call(ctx, 'M')
-
-        expect(ctx.entryNotificationRecipients).toEqual([])
-        expect(ctx.selectedEntryNotificationRecipientKeys).toEqual([])
-        expect(ctx.entryStore.previewNotificationRecipients).toHaveBeenCalledTimes(1)
-    })
-
-    it('saves a Sokrates warning from the student dialog without preparing or sending email', async () => {
-        const { computed, methods } = CourseTable as any
-        const entryStore = {
-            previewNotificationRecipients: vi.fn(),
-            sendNotifications: vi.fn(),
-            store: vi.fn().mockResolvedValue({ data: { id: 21 } }),
-        }
-        const context = {
-            entryCreationStudent: { id: 12 },
-            entryCreationDate: '2026-03-09',
-            sokratesEntryKind: 'Frühwarnung: Mahnung',
-            entryHasNotificationWorkflow: () => true,
-            entryFormEduflowAvailable: true,
-            entryStore,
-            entryDialog: { open: true },
-            entryForm: { id: null, type: 'FW', eduflowInfo: false },
-            selected_course: { id: 16 },
-            registeredEntryStudentId: 12,
-            selectedEntryNotificationRecipientKeys: ['class-head'],
-            entryNotificationRequestId: 0,
-            canSaveCellEntry: true,
-            normalizeDateKey: methods.normalizeDateKey,
-            dateKey: methods.dateKey,
-            cancelNewCellEntry: vi.fn(),
-            $emit: vi.fn(),
-            get isSokratesEarlyWarningCreation() {
-                return computed.isSokratesEarlyWarningCreation.call(this)
-            },
-        }
-
-        await methods.loadDraftEntryNotificationRecipients.call(context)
-        expect(entryStore.previewNotificationRecipients).not.toHaveBeenCalled()
-        expect(context.selectedEntryNotificationRecipientKeys).toEqual([])
-
-        context.selectedEntryNotificationRecipientKeys = ['class-head']
-        await methods.saveCellEntry.call(context)
-        expect(entryStore.store).toHaveBeenCalledWith(expect.objectContaining({
-            teaching_course_id: 16, user_id: 12, type: 'FW', date: '2026-03-09', eduflow_info: false,
-        }))
-        expect(entryStore.sendNotifications).not.toHaveBeenCalled()
-    })
-
     it('renders notification email and timestamp controls in an entry form', async () => {
         const source = await import('node:fs/promises').then((fs) =>
             fs.readFile('resources/js/pages/admin/teaching/overview/components/CourseTable.vue', 'utf8')
@@ -8238,10 +8296,6 @@ describe('CourseTable', () => {
         expect(source).toContain('E-Mail geöffnet: {{ formatNotificationDateTime(recipient.opened_at) }}')
         expect(source).toContain('{{ notificationConfirmationLabel(recipient) }}:')
         expect(source).toContain('Per E-Mail informieren')
-        expect(source).toContain('data-testid="course-table-new-entry-notification-recipients"')
-        expect(source).toContain('Jetzt per E-Mail informieren')
-        expect(source).toContain('Beim Speichern werden die E-Mails direkt versendet.')
-        expect(source).toContain("'Speichern & E-Mail senden'")
         expect(source).toContain('Manuell bestätigen')
         expect(source).toContain('@click="confirmEntryNotificationManually(entry, recipient)"')
     })

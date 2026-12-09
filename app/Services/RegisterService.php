@@ -15,7 +15,6 @@ use App\Models\School;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 
 class RegisterService
 {
@@ -193,7 +192,7 @@ class RegisterService
             'last_name' => 'Nachname neuer Benutzer',
             'first_name' => 'Vorname neuer Benutzer',
             'email' => $data['email'],
-            'password' => Hash::make(now()),
+            'password' => null,
         ]);
 
         $adminService = new AdminService;

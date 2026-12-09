@@ -158,7 +158,7 @@ class GroupController extends Controller
             $members = $this->allSchoolMembersCollections($schoolId)['registered'];
 
             return response()->json([
-                'data' => $members->values()->all(),
+                'data' => $this->withMemberAccountActions($auth_user, $schoolId, $members)->values()->all(),
             ]);
         }
 
@@ -170,7 +170,7 @@ class GroupController extends Controller
             );
 
             return response()->json([
-                'data' => $contacts->values()->all(),
+                'data' => $this->withMemberAccountActions($auth_user, $schoolId, $contacts)->values()->all(),
             ]);
         }
 
@@ -182,7 +182,7 @@ class GroupController extends Controller
             );
 
             return response()->json([
-                'data' => $contacts->values()->all(),
+                'data' => $this->withMemberAccountActions($auth_user, $schoolId, $contacts)->values()->all(),
             ]);
         }
 
@@ -195,7 +195,11 @@ class GroupController extends Controller
             ->get();
 
         return response()->json([
-            'data' => $members->map(fn (UserGroupMember $member) => $this->serializeStoredGroupMember($member))->values(),
+            'data' => $this->withMemberAccountActions(
+                $auth_user,
+                $schoolId,
+                $members->toBase()->map(fn (UserGroupMember $member) => $this->serializeStoredGroupMember($member)),
+            )->values(),
         ]);
     }
 
@@ -214,7 +218,7 @@ class GroupController extends Controller
             $members = $this->allSchoolMembersCollections($schoolId)['all'];
 
             return response()->json([
-                'data' => $members->values()->all(),
+                'data' => $this->withMemberAccountActions($auth_user, $schoolId, $members)->values()->all(),
                 'meta' => ['total' => $members->count()],
             ]);
         }
@@ -223,7 +227,7 @@ class GroupController extends Controller
             $teachers = $this->teacherSourceMembers($schoolId, $group);
 
             return response()->json([
-                'data' => $teachers->values()->all(),
+                'data' => $this->withMemberAccountActions($auth_user, $schoolId, $teachers)->values()->all(),
                 'meta' => ['total' => $teachers->count()],
             ]);
         }
@@ -236,7 +240,7 @@ class GroupController extends Controller
             );
 
             return response()->json([
-                'data' => $contacts->values()->all(),
+                'data' => $this->withMemberAccountActions($auth_user, $schoolId, $contacts)->values()->all(),
                 'meta' => ['total' => $contacts->count()],
             ]);
         }
@@ -249,7 +253,7 @@ class GroupController extends Controller
             );
 
             return response()->json([
-                'data' => $contacts->values()->all(),
+                'data' => $this->withMemberAccountActions($auth_user, $schoolId, $contacts)->values()->all(),
                 'meta' => ['total' => $contacts->count()],
             ]);
         }
@@ -258,7 +262,7 @@ class GroupController extends Controller
             $students = $this->sourceMembersForAutomaticCourseGroup($group, $schoolId);
 
             return response()->json([
-                'data' => $students->values()->all(),
+                'data' => $this->withMemberAccountActions($auth_user, $schoolId, $students)->values()->all(),
                 'meta' => ['total' => $students->count()],
             ]);
         }
@@ -311,9 +315,64 @@ class GroupController extends Controller
             ->values();
 
         return response()->json([
-            'data' => $data,
+            'data' => $this->withMemberAccountActions($auth_user, $schoolId, $data),
             'meta' => ['total' => $data->count()],
         ]);
+    }
+
+    /**
+     * @param  Collection<int, array<string, mixed>>  $members
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function withMemberAccountActions(User $actor, int $schoolId, Collection $members): Collection
+    {
+        if (! $actor->canImpersonate() || ! $actor->is_active) {
+            return $members;
+        }
+
+        $accountId = static fn (array $row): int => (int) ($row['linked_user_id'] ?? $row['user_id'] ?? 0);
+        $linked = $members->filter(fn (array $row): bool => $accountId($row) > 0
+            && ($row['has_user_account'] ?? true) && empty($row['is_missing']));
+        if ($linked->isEmpty()) {
+            return $members;
+        }
+
+        $users = User::query()->where('school_id', $schoolId)->where('is_active', true)
+            ->whereIn('id', $linked->map($accountId)->unique()->values())->get()->keyBy('id');
+        $importIds = $linked->pluck('import116_id')->filter()->unique()->values();
+        $directImportLinks = Import116::query()->where('school_id', $schoolId)
+            ->whereIn('id', $importIds)->pluck('user_id', 'id');
+        $reverseImportLinks = User::query()->where('school_id', $schoolId)
+            ->whereIn('import116_id', $importIds)->get(['id', 'import116_id'])->groupBy('import116_id');
+        $emailBased = static fn (array $row): bool => ! empty($row['email'])
+            && ($row['member_provider'] ?? null) !== UserGroupMember::PROVIDER_USER;
+        $emails = $linked->filter($emailBased)->map(fn (array $row): string => $this->normalizeEmail($row['email']))->unique()->values();
+        $emailLinks = User::query()->where('school_id', $schoolId)
+            ->whereIn(DB::raw('LOWER(TRIM(email))'), $emails)->get(['id', 'email'])
+            ->groupBy(fn (User $user): string => $this->normalizeEmail($user->email));
+
+        return $members->map(function (array $row, int $key) use ($actor, $linked, $users, $accountId, $directImportLinks, $reverseImportLinks, $emailBased, $emailLinks): array {
+            $user = $linked->has($key) ? $users->get($accountId($row)) : null;
+            if (! $user || $user->is($actor) || ! $user->canBeImpersonated()) {
+                return $row;
+            }
+
+            if (($row['member_provider'] ?? null) === UserGroupMember::PROVIDER_USER) {
+                return $row + ['impersonation_account' => ['id' => $user->id, 'is_active' => true]];
+            }
+
+            $importId = (int) ($row['import116_id'] ?? 0);
+            $directId = (int) $directImportLinks->get($importId);
+            $reverse = $reverseImportLinks->get($importId);
+            $emailMatches = $emailBased($row) ? $emailLinks->get($this->normalizeEmail($row['email'])) : null;
+            $verified = match (true) {
+                $directId > 0 => $directId === (int) $user->id,
+                $reverse?->isNotEmpty() === true => $reverse->count() === 1 && $reverse->first()->is($user),
+                default => $emailMatches?->count() === 1 && $emailMatches->first()->is($user),
+            };
+
+            return $verified ? $row + ['impersonation_account' => ['id' => $user->id, 'is_active' => true]] : $row;
+        });
     }
 
     public function removeMember(Request $request, UserGroup $group, UserGroupMember $member)
@@ -1331,6 +1390,7 @@ class GroupController extends Controller
                     'entry_key' => $userId ? 'user:'.$userId : 'teacher-source:'.$entryId,
                     'id' => $userId ?: $entryId,
                     'user_id' => $userId,
+                    'member_provider' => $entry['member_provider'] ?? null,
                     'import116_id' => null,
                     'name' => $entry['name'] ?? 'Lehrer:in',
                     'email' => $entry['email'] ?? null,
@@ -1360,6 +1420,7 @@ class GroupController extends Controller
                     'entry_key' => 'user:'.$userId,
                     'id' => $userId,
                     'user_id' => $userId,
+                    'member_provider' => UserGroupMember::PROVIDER_USER,
                     'import116_id' => $user->import116_id ? (int) $user->import116_id : null,
                     'name' => $name !== '' ? $name : ($user->email ?? 'Admin'),
                     'email' => $user->email,
@@ -1391,6 +1452,7 @@ class GroupController extends Controller
                     $merged[$entryKey] = [
                         'id' => $entry['id'] ?? $entryKey,
                         'user_id' => $entry['user_id'] ?? null,
+                        'member_provider' => $entry['member_provider'] ?? null,
                         'import116_id' => $entry['import116_id'] ?? null,
                         'name' => $entry['name'] ?? '',
                         'email' => $entry['email'] ?? null,
@@ -1399,6 +1461,10 @@ class GroupController extends Controller
                         'children_label' => $entry['children_label'] ?? null,
                         'member_types' => [],
                     ];
+                }
+
+                if (($entry['member_provider'] ?? null) === UserGroupMember::PROVIDER_USER) {
+                    $merged[$entryKey]['member_provider'] = UserGroupMember::PROVIDER_USER;
                 }
 
                 $typeLabel = trim((string) ($entry['member_type_label'] ?? ''));

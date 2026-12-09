@@ -57,6 +57,29 @@ const vuetifyStubs = {
 }
 
 describe('Admin settings page', () => {
+    it('keeps the return context for a user detail when normalizing the settings route', async () => {
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [{ path: '/admin/settings', component: Settings }],
+        })
+        await router.push('/admin/settings?tab=admin&panel=users&account=42&account_detail=1&account_page=2#list')
+
+        render(Settings, {
+            global: {
+                plugins: [router, createTestingPinia({
+                    stubActions: true,
+                    initialState: { AdminAdminStore: { config: { is_auth: true, roles: ['super_admin'] } } },
+                })],
+                stubs: { ...vuetifyStubs, Users: { template: '<div>Benutzerverwaltung</div>' } },
+            },
+        })
+
+        await waitFor(() => {
+            expect(screen.getByText('Benutzerverwaltung')).toBeInTheDocument()
+            expect(router.currentRoute.value.fullPath).toBe('/admin/settings?panel=users&account=42&account_detail=1&account_page=2#list')
+        })
+    })
+
     it.each([undefined, 'teachers', 'teaching_admin', 'import', 'holidays', 'school_hours', 'invalid'])('redirects teaching settings panel %s to teaching administration', async (panel) => {
         const replace = vi.fn()
 

@@ -732,6 +732,7 @@ describe('findOrCreateUserIdFromImport', function () {
             ->and($user->last_name)->toBe('Email')
             ->and($user->schoolclass)->toBe('5A')
             ->and($user->import116_id)->toBe($import->id)
+            ->and($user->password)->toBeNull()
             ->and(Import116Job::isPlaceholderEmail($user->email))->toBeTrue();
     });
 
@@ -915,7 +916,7 @@ describe('createStudentUser', function () {
             ->and($user->school_id)->toBe($this->school->id);
     });
 
-    test('sets password hash for created user', function () {
+    test('creates the student without a password', function () {
         $data = [
             'email' => 'withpassword@test.com',
         ];
@@ -923,7 +924,6 @@ describe('createStudentUser', function () {
         $result = $this->service->createStudentUser($data, $this->school->id);
 
         $user = User::find($result);
-        expect($user->password)->not->toBeNull()
-            ->and($user->password)->not->toBe('');
+        expect($user->password)->toBeNull();
     });
 });

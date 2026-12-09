@@ -788,7 +788,7 @@ describe('addAdmin', function () {
         $this->service->addAdmin($school->id, $schoolyear->id, $data, ['super_admin']);
     })->throws(HttpException::class, 'existiert bereits ein Super-Admin');
 
-    it('generates password for new admin', function () {
+    it('creates an administrator without a password', function () {
         $school = School::factory()->create();
         $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
 
@@ -800,8 +800,7 @@ describe('addAdmin', function () {
 
         $user = $this->service->addAdmin($school->id, $schoolyear->id, $data, ['admin']);
 
-        expect($user->password)->not->toBeNull()
-            ->and($user->password)->not->toBeEmpty();
+        expect($user->fresh()->password)->toBeNull();
     });
 });
 

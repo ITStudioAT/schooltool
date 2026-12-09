@@ -39,7 +39,7 @@ class StudentsTimetablesController extends Controller
 {
     private const MODERATOR_ROLES = ['super_admin', 'admin', 'studentstimetables_admin', 'studentstimetables_moderator'];
 
-    private const STUDENT_VIEW_LAUNCHER_ROLES = self::MODERATOR_ROLES;
+    private const STUDENT_VIEW_LAUNCHER_ROLES = ['super_admin'];
 
     private const STUDENT_VIEW_ROLES = ['student', StudentsTimetablesStudentService::ROLE_NAME];
 

@@ -125,6 +125,7 @@
                                     </v-chip>
                                 </div>
 
+                                <ImpersonateAccountButton :account="user" :disabled="isCardBusy(user)" />
                                 <v-btn
                                     v-if="user.roles?.includes('lunch_candidate')"
                                     size="small"
@@ -279,10 +280,11 @@
 <script>
 import { mapState } from 'pinia'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 import { useRestaurantUserStore } from '@/stores/admin/restaurant/RestaurantUserStore'
 
 export default {
-    components: { ItsGridBox },
+    components: { ItsGridBox, ImpersonateAccountButton },
 
     async beforeMount() {
         this.restaurantUserStore = useRestaurantUserStore()

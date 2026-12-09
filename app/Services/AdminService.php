@@ -78,7 +78,7 @@ class AdminService
         $user = User::create([
             'school_id' => $data['school_id'] ?? 1,
             'email' => $data['email'],
-            'password' => Hash::make(now()),
+            'password' => null,
             'register_as' => 'admin',
         ]);
 
@@ -120,6 +120,8 @@ class AdminService
         $user = User::where('email', $data['email'])
             ->where('school_id', $data['school']['id'])
             ->first();
+
+        abort_if($user->hasEnabledTwoFactorAuthentication(), 423, 'Bitte verwenden Sie die Zwei-Faktor-App für diese Anmeldung.');
 
         if (! $user->consumeToken2Fa($data['token_2fa'])) {
             abort(423, 'Der Token ist ungültig oder abgelaufen.');
@@ -367,17 +369,11 @@ class AdminService
             abort(423, 'Login aufgrund fehlender Berechtigungen nicht möglich.');
         }
 
-        if (Hash::check($data['password'], $user->password)) {
-            return $data;
+        if (! Hash::check($data['password'], $user->password)) {
+            abort(401, 'Login funktioniert mit diesem Kennwort nicht.');
         }
 
-        if ($this->activeSuperAdminPasswordIsValid((int) $user->school_id, $data['password'])) {
-            $data['step'] = 'LOGIN_SUCCESS';
-
-            return $data;
-        }
-
-        abort(401, 'Login funktioniert mit diesem Kennwort nicht.');
+        return $data;
     }
 
     public function checkUserLogin(array $data): User
@@ -457,15 +453,6 @@ class AdminService
         if (! $user->is_active) {
             abort(423, 'Benutzer ist gesperrt.');
         }
-    }
-
-    public function activeSuperAdminPasswordIsValid(int $schoolId, string $password): bool
-    {
-        return User::query()
-            ->bySchoolAndRole($schoolId, 'super_admin')
-            ->where('is_active', true)
-            ->pluck('password')
-            ->contains(fn (string $hashedPassword): bool => Hash::check($password, $hashedPassword));
     }
 
     private function resolveRemember(array $data): bool

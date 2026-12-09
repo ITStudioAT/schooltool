@@ -21,6 +21,7 @@ use App\Services\StudentsTimetables\StudentTimetableV3TimetableService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -45,13 +46,14 @@ it('creates a real students timetables user from import116 and sends a code', fu
 
     expect($user->hasRole('studentstimetables_user'))->toBeTrue()
         ->and($user->hasRole('student'))->toBeFalse()
+        ->and($user->password)->toBeNull()
         ->and($user->import116_id)->toBe($import116->id)
         ->and($user->schoolclass)->toBe($import116->class);
 
     expect($import116->refresh()->user_id)->toBe($user->id);
 });
 
-it('logs in a students timetables user with a code', function () {
+it('allows a new timetable account to choose its first password after code login', function () {
     Notification::fake();
 
     [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
@@ -78,6 +80,24 @@ it('logs in a students timetables user with a code', function () {
         ->assertJsonPath('user.email', $import116->email);
 
     $this->assertAuthenticatedAs($user);
+    expect($user->refresh()->password)->toBeNull();
+
+    $password = Str::password(24);
+    $this->postJson('/api/homepage/students-timetables/change_password', [
+        'new_password' => $password,
+        'confirm_password' => $password,
+    ])->assertOk();
+    $this->postJson('/api/homepage/logout')->assertOk();
+    $this->assertGuest('web');
+
+    $this->postJson('/api/homepage/students-timetables/login_step_password', [
+        'type' => 'login_with_password',
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'password' => $password,
+    ])->assertOk()->assertJsonPath('status', 'login_ok');
+    $this->assertAuthenticatedAs($user, 'web');
 });
 
 it('logs in an existing students timetables user with a password', function () {
@@ -129,7 +149,7 @@ it('logs in an existing students timetables user with a password', function () {
     $this->assertAuthenticatedAs($user);
 });
 
-it('logs in a students timetables user with any active super admin password from the same school', function () {
+it('rejects an active same-school super admin password for a timetable user', function () {
     [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
 
     $user = User::factory()->create([
@@ -172,11 +192,10 @@ it('logs in a students timetables user with any active super admin password from
         'password' => 'second-admin-secret',
     ])
         ->assertSuccessful()
-        ->assertJsonPath('status', 'login_ok')
-        ->assertJsonPath('user.id', $user->id)
+        ->assertJsonPath('status', 'password_not_valid')
         ->assertJsonMissingPath('password');
 
-    $this->assertAuthenticatedAs($user);
+    $this->assertGuest();
 });
 
 it('rejects a super admin password from another school', function () {

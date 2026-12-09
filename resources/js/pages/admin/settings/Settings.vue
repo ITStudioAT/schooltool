@@ -571,8 +571,21 @@ export default {
                 query.general_panel = this.general_action
             }
 
+            const userAccountReturn = this.isAdminTab && this.sub_action === 'users' && this.$route.query.account
+            if (userAccountReturn) {
+                for (const key of ['account', 'account_detail', 'account_page', 'account_search', 'account_role']) {
+                    if (typeof this.$route.query[key] === 'string') query[key] = this.$route.query[key]
+                }
+            }
+            const groupMemberReturn = this.isAdminTab && this.sub_action === 'school_groups' && this.$route.query.members_group
+            if (groupMemberReturn) {
+                for (const key of ['members_group', 'members_edit', 'members_page']) {
+                    if (typeof this.$route.query[key] === 'string') query[key] = this.$route.query[key]
+                }
+            }
             const search = new URLSearchParams(query).toString()
-            const target = search ? `/admin/settings?${search}` : '/admin/settings'
+            const hash = userAccountReturn || groupMemberReturn ? this.$route.hash : ''
+            const target = `/admin/settings${search ? '?' + search : ''}${hash || ''}`
 
             if (this.$route.fullPath !== target) {
                 this.$router.replace(target)

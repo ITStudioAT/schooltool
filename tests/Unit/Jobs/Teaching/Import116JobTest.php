@@ -570,9 +570,7 @@ describe('import record handling', function () {
                 ->exists())->toBeFalse();
     });
 
-    test('creates inactive placeholder users with distinct low-cost random passwords', function () {
-        config(['hashing.bcrypt.rounds' => 12]);
-
+    test('creates inactive placeholder users without passwords', function () {
         $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         foreach (['NOEMAIL-001', 'NOEMAIL-002'] as $studentCode) {
@@ -595,15 +593,12 @@ describe('import record handling', function () {
             ->orderBy('id')
             ->get();
 
-        expect($placeholderUsers)->toHaveCount(2)
-            ->and($placeholderUsers[0]->password)->not->toBe($placeholderUsers[1]->password);
+        expect($placeholderUsers)->toHaveCount(2);
 
         foreach ($placeholderUsers as $placeholderUser) {
             expect((bool) $placeholderUser->is_active)->toBeFalse()
                 ->and($placeholderUser->email_verified_at)->toBeNull()
-                ->and(password_get_info($placeholderUser->password)['algoName'])->toBe('bcrypt')
-                ->and(password_get_info($placeholderUser->password)['options']['cost'])->toBe(4)
-                ->and(password_verify('password', $placeholderUser->password))->toBeFalse();
+                ->and($placeholderUser->password)->toBeNull();
         }
     });
 

@@ -22,7 +22,6 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use PDO;
@@ -42,8 +41,6 @@ class Import116Job implements ShouldQueue
     private array $availableTables = [];
 
     private const BATCH_SIZE = 500;
-
-    private const PLACEHOLDER_PASSWORD_ROUNDS = 4;
 
     private const UNEXPECTED_FAILURE_MESSAGE = 'Import 116 fehlgeschlagen: Unerwarteter Verarbeitungsfehler.';
 
@@ -624,7 +621,7 @@ class Import116Job implements ShouldQueue
                         'last_name' => $data['last_name'] ?? '',
                         'schoolclass' => $data['class'] ?? null,
                         'sex' => $data['sex'] ?? null,
-                        'password' => Hash::make(str()->random(64), ['rounds' => self::PLACEHOLDER_PASSWORD_ROUNDS]),
+                        'password' => null,
                         'import116_id' => $record->id,
                     ]);
                     $placeholderUser->is_active = false;

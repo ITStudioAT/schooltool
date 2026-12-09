@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\User;
+use Closure;
 use DateTimeInterface;
 use Illuminate\Cache\Repository;
 use Illuminate\Filesystem\AwsS3V3Adapter;
@@ -16,9 +18,13 @@ class OvhStorageExplorer
 {
     private const REFRESH_SECONDS = 30;
 
-    public function __construct(private OvhProductionStorage $storage, private FilesystemManager $filesystems) {}
+    public function __construct(
+        private OvhProductionStorage $storage,
+        private FilesystemManager $filesystems,
+        private UserHopperService $hopper,
+    ) {}
 
-    public function overview(bool $forceRefresh = false): array
+    public function overview(User $user, bool $forceRefresh = false): array
     {
         $cache = $this->cache();
         $key = 'ovh-storage-explorer:'.app()->environment().':'.OvhProductionStorage::BUCKET;
@@ -47,11 +53,65 @@ class OvhStorageExplorer
             }
         }
 
-        return [
-            'snapshot' => $record['snapshot'] ?? null,
+        return $this->visibleSnapshots($record['snapshot'] ?? null, $user) + [
             'refreshing' => $refreshing,
             'failed_at' => $record['failed_at'] ?? null,
         ];
+    }
+
+    private function visibleSnapshots(?array $snapshot, User $user): array
+    {
+        if ($snapshot === null) {
+            return ['snapshot' => null, 'personal' => null, 'pending_rename' => null];
+        }
+
+        $personalRoot = $this->personalRoot($user, fn (string $root): bool => in_array($root, $snapshot['folders'], true));
+        $personalPrefix = $personalRoot === null ? null : $personalRoot.'/';
+        $personal = ['folders' => [], 'files' => []];
+        $general = array_replace($snapshot, ['folders' => [], 'files' => []]);
+
+        foreach ($snapshot['folders'] as $path) {
+            if ($personalPrefix !== null && str_starts_with($path, $personalPrefix)) {
+                $personal['folders'][] = substr($path, strlen($personalPrefix));
+            } elseif ($path !== 'Users' && ! str_starts_with($path, 'Users/')) {
+                $general['folders'][] = $path;
+            }
+        }
+        foreach ($snapshot['files'] as $file) {
+            $path = $file['path'];
+            if ($personalPrefix !== null && str_starts_with($path, $personalPrefix)) {
+                $personal['files'][] = array_replace($file, ['path' => substr($path, strlen($personalPrefix))]);
+            } elseif ($path !== 'Users' && ! str_starts_with($path, 'Users/')) {
+                $general['files'][] = $file;
+            }
+        }
+
+        return [
+            'snapshot' => $general,
+            'personal' => $personalRoot === null ? null : $personal,
+            'pending_rename' => $personalRoot === null ? null : OvhPersonalFolders::pendingRename($personalRoot),
+        ];
+    }
+
+    /** @param Closure(string): bool $exists */
+    public function personalRoot(User $user, Closure $exists): ?string
+    {
+        $ownRoot = $this->rootFor($user);
+        if ($exists($ownRoot)) {
+            return $ownRoot;
+        }
+
+        $linkedRoots = $this->hopper->mutuallySwitchableAccountUsers($user)
+            ->filter(fn (User $account): bool => $account->hasRole('super_admin'))
+            ->map(fn (User $account): string => $this->rootFor($account))
+            ->filter($exists);
+
+        return $linkedRoots->count() === 1 ? $linkedRoots->sole() : null;
+    }
+
+    private function rootFor(User $user): string
+    {
+        return 'Users/'.$user->getKey().'/Explorer';
     }
 
     private function refresh(string $key): void

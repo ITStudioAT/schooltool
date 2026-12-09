@@ -121,6 +121,20 @@ test('super admin can store user via UserService', function () {
         ]);
 });
 
+test('legacy user creation stores no password', function () {
+    $email = 'legacy-create@example.test';
+
+    $this->actingAs($this->adminUser, 'sanctum')
+        ->postJson('/api/admin/users', ['last_name' => 'Testkonto', 'email' => $email])
+        ->assertOk();
+
+    $this->assertDatabaseHas('users', [
+        'email' => $email,
+        'school_id' => $this->adminUser->school_id,
+        'password' => null,
+    ]);
+});
+
 test('admin can store user with regular roles but not super_admin', function () {
     $this->actingAs($this->adminUser, 'sanctum');
 
@@ -136,6 +150,7 @@ test('admin can store user with regular roles but not super_admin', function () 
     $createdUser = User::where('email', 'nope@test.com')->firstOrFail();
 
     expect($createdUser->hasRole('teacher'))->toBeTrue()
+        ->and($createdUser->password)->toBeNull()
         ->and($createdUser->hasRole('super_admin'))->toBeFalse();
 });
 

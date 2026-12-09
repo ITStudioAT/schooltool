@@ -1,6 +1,7 @@
 <template>
     <v-card flat rounded="0">
         <v-card-text>
+            <ImpersonateAccountButton v-if="!is_edit" class="mb-3" :account="item" />
             <v-form ref="form" v-model="is_valid" :disabled="!is_edit">
                 <v-text-field autofocus v-model="data.last_name" label="Nachname"
                     :rules="[required(), maxLength(255)]" />
@@ -46,8 +47,10 @@
 
 <script>
 import { useValidationRulesSetup } from "@/helpers/rules";
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 
 export default {
+    components: { ImpersonateAccountButton },
     setup() { return useValidationRulesSetup(); },
 
     props: ['item', 'saved'],

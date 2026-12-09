@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\TwoFactorChallengeRequest;
 use App\Models\User;
 use App\Services\AdminService;
+use App\Services\ImpersonationSession;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -23,6 +24,7 @@ class TwoFactorChallengeController extends Controller
         TwoFactorChallengeRequest $request,
         TwoFactorAuthenticationProvider $provider,
         AdminService $adminService,
+        ImpersonationSession $impersonation,
     ): JsonResponse {
         abort_if(Auth::guard('web')->check(), 409, 'Sie sind bereits angemeldet.');
 
@@ -53,6 +55,7 @@ class TwoFactorChallengeController extends Controller
         ]);
 
         $adminService->completeLogin($user, $remember);
+        $impersonation->rememberMfa($request->session(), $user);
 
         return response()->json([
             'step' => 'LOGIN_SUCCESS',

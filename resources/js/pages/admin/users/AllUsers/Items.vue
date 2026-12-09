@@ -89,6 +89,7 @@
                     <!-- You can add more actions, the selected item is in the var item -->
                     <template v-slot:actions="{ item }">
                         <v-btn icon="mdi-dots-horizontal" color="success" @click="show(item)"></v-btn>
+                        <ImpersonateAccountButton :account="item" />
                         <v-btn flat icon="mdi-delete" color="error" @click="destroy(item)"></v-btn>
                         <v-btn icon="mdi-close" color="warning"></v-btn>
                     </template>
@@ -152,9 +153,10 @@ import ItsOverlayBox from "@/pages/components/ItsOverlayBox.vue";
 import ItsMenuButton from "@/pages/components/ItsMenuButton.vue";
 import ItsTable from "@/pages/components/ItsTable.vue";
 import ItemShow from "./ItemShow.vue";
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 
 export default {
-    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow, ItsOverlayBox },
+    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow, ItsOverlayBox, ImpersonateAccountButton },
     async beforeMount() {
         this.userStore = useUserStore(); this.userStore.initialize(this.$router);
         this.adminStore = useAdminStore();

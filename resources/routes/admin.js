@@ -76,7 +76,14 @@ export const routes = [
         props: { game: 'signalpfade' },
         meta: { capability: 'games' },
     },
-    { path: '/admin/speicher', redirect: { name: 'admin-ovh-explorer' }, meta: { capability: 'storage' } },
+    { path: '/admin/speicher', redirect: { name: 'admin-my-storage' }, meta: { capability: 'storage' } },
+    {
+        path: '/admin/speicher/meine-daten',
+        name: 'admin-my-storage',
+        component: Storage,
+        props: { section: 'my-data' },
+        meta: { capability: 'storage' },
+    },
     {
         path: '/admin/speicher/ovh-explorer',
         name: 'admin-ovh-explorer',
@@ -88,6 +95,7 @@ export const routes = [
         path: '/admin/speicher/ovh-cloud',
         name: 'admin-ovh-cloud',
         component: Storage,
+        props: { section: 'ovh-cloud' },
         meta: { capability: 'storage' },
     },
     { path: '/admin/super_admin/:section?', redirect: '/admin' },

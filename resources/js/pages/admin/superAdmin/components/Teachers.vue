@@ -144,6 +144,8 @@
                                         @click="editTeacher(selected_teachers[0])">
                                         Ändern
                                     </v-btn>
+                                    <ImpersonateAccountButton block :account="selectedTeacher(selected_teachers[0])"
+                                        :return-query="returnAccountQuery(selected_teachers[0])" />
 
                                     <v-btn
                                         v-if="selectedTeacher(selected_teachers[0])?.is_active"
@@ -208,7 +210,11 @@
                     <div class="admin-card-title" style="margin-top: 4px">{{ teacherDialogTitle }}</div>
                 </div>
 
-                <v-btn icon="mdi-close" variant="text" rounded="lg" @click="abort" />
+                <div class="d-flex flex-wrap align-center ga-2">
+                    <ImpersonateAccountButton v-if="action === 'edit_teacher'" :account="selectedTeacher(data.id)"
+                        :return-query="returnAccountQuery(data.id, true)" />
+                    <v-btn icon="mdi-close" variant="text" rounded="lg" @click="abort" />
+                </div>
             </div>
 
             <v-card-text class="crud-dialog-body">
@@ -278,6 +284,8 @@ import CopyEmailButton from '@/pages/admin/superAdmin/components/CopyEmailButton
 import { useTeacherStore } from '@/stores/admin/TeacherStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { exportCsv } from '@/actions/App/Http/Controllers/Admin/TeacherController'
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import { accountReturnQuery, accountReturnSelection } from '@/helpers/accountReturn'
 
 export default {
     props: {
@@ -291,13 +299,21 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { Pagination, SearchField, TeachersListImportDialog, CopyEmailButton },
+    components: { Pagination, SearchField, TeachersListImportDialog, CopyEmailButton, ImpersonateAccountButton },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
         this.teacherStore = useTeacherStore()
         this.selected_teachers = []
-        await this.teacherStore.index()
+        const selection = accountReturnSelection(this.$route?.query)
+        if (selection) {
+            this.teacherStore.search_string = selection.search
+            await this.teacherStore.index(selection.page)
+        } else await this.teacherStore.index()
+        if (selection && this.selectedTeacher(selection.id)) {
+            this.selected_teachers = [selection.id]
+            if (selection.editing) this.editTeacher(selection.id)
+        }
     },
 
     data() {
@@ -350,6 +366,9 @@ export default {
     },
 
     methods: {
+        returnAccountQuery(id, editing = false) {
+            return accountReturnQuery(id, this.teacherStore, editing)
+        },
         async exportTeachers() {
             if (this.exporting) {
                 return

@@ -336,7 +336,7 @@ describe('createUserAndSendToken', function () {
             ->and($user->first_name)->toBe('Vorname neuer Benutzer');
     });
 
-    it('generates password for new user', function () {
+    it('leaves the password unset when sending a registration code', function () {
         $data = [
             'school_id' => $this->school->id,
             'register_id' => $this->register->id,
@@ -347,7 +347,7 @@ describe('createUserAndSendToken', function () {
 
         $user = User::find($result['user_id']);
 
-        expect($user->password)->not->toBeNull();
+        expect($user->password)->toBeNull();
     });
 
     it('returns user_id and step EMAIL_TOKEN', function () {

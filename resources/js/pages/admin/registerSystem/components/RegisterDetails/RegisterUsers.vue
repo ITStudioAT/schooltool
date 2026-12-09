@@ -71,6 +71,9 @@
                                 </template>
                             </div>
                         </template>
+                        <template #append>
+                            <ImpersonateAccountButton :account="item" :return-query="memberReturnQuery(item.id)" class="ms-2" />
+                        </template>
                     </v-list-item>
                 </v-list>
 
@@ -124,6 +127,8 @@ import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import SearchField from '@/pages/components/SearchField.vue'
 import Pagination from '@/pages/components/Pagination.vue'
+import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import { accountReturnQuery, accountReturnSelection } from '@/helpers/accountReturn'
 import { useRegisterUserStore } from '@/stores/admin/RegisterUserStore'
 
 export default {
@@ -131,13 +136,20 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { Pagination, SearchField },
+    components: { Pagination, SearchField, ImpersonateAccountButton },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
         this.registerUserStore = useRegisterUserStore()
         this.register_id = this.selected_register.id
-        await this.registerUserStore.index()
+        const query = this.$route?.query
+        const selection = query?.register_accounts === String(this.register_id) ? accountReturnSelection(query) : null
+        if (!selection) {
+            await this.registerUserStore.index()
+            return
+        }
+        this.search_string = selection.search
+        await this.registerUserStore.index(selection.page)
     },
 
     unmounted() {},
@@ -170,6 +182,9 @@ export default {
     },
 
     methods: {
+        memberReturnQuery(userId) {
+            return { ...accountReturnQuery(userId, this.registerUserStore), register_accounts: String(this.register_id) }
+        },
         onUploadStart() {
             this.is_uploading = true
         },

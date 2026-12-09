@@ -45,13 +45,13 @@ class TeachingSokratesPdf
             if ($entry->exists) {
                 $entry = TeachingCourseStudentEntry::query()->lockForUpdate()->findOrFail($entry->id);
             }
-            $previous = $this->storageReference($entry);
+            $previous = $entry->exists ? $this->storageReference($entry) : null;
             $entry->fill($attributes);
             if (! $entry->exists) {
                 $entry->save();
             }
 
-            $directory = $this->directory($entry, (int) $entry->teachingCourse->school_id);
+            $directory = self::directory((int) $entry->teachingCourse->school_id, (int) $entry->user_id, (int) $entry->id);
             $filename = Str::uuid().'.pdf';
             $newPath = "$directory/$filename";
             $disk = TeachingWorkSubmissions::writeDisk();
@@ -89,25 +89,35 @@ class TeachingSokratesPdf
     /** @return ?array{disk: string, path: string} */
     public function storageReference(TeachingCourseStudentEntry $entry): ?array
     {
-        $path = $entry->sokrates_pdf_path;
+        if (empty($entry->sokrates_pdf_path)) {
+            return null;
+        }
+
+        return self::storageReferenceFor((int) $entry->teachingCourse?->school_id, (int) $entry->user_id,
+            (int) $entry->teaching_course_id, (int) $entry->id, $entry->sokrates_pdf_path, $entry->sokrates_pdf_disk);
+    }
+
+    /** @return ?array{disk: string, path: string} */
+    public static function storageReferenceFor(int $school, int $student, int $course, int $entry, mixed $path, mixed $disk): ?array
+    {
 
         if (! is_string($path) || ! str_ends_with($path, '.pdf') || ! Str::isUuid(basename($path, '.pdf'))) {
             return null;
         }
-        if ($entry->sokrates_pdf_disk === null && dirname($path) === "teaching/sokrates/{$entry->teaching_course_id}/{$entry->id}") {
+        if ($disk === null && dirname($path) === "teaching/sokrates/{$course}/{$entry}") {
             return ['disk' => 'local', 'path' => $path];
         }
-        if (in_array($entry->sokrates_pdf_disk, ['local', TeachingWorkSubmissions::OVH_DISK], true)
-            && dirname($path) === $this->directory($entry, (int) $entry->teachingCourse?->school_id)) {
-            return ['disk' => $entry->sokrates_pdf_disk, 'path' => $path];
+        if ($school > 0 && $student > 0 && in_array($disk, ['local', TeachingWorkSubmissions::OVH_DISK], true)
+            && dirname($path) === self::directory($school, $student, $entry)) {
+            return ['disk' => $disk, 'path' => $path];
         }
 
         return null;
     }
 
-    public function directory(TeachingCourseStudentEntry $entry, int $schoolId): string
+    public static function directory(int $school, int $student, int $entry): string
     {
-        return "teaching/students/{$schoolId}/user-{$entry->user_id}/documents/sokrates/{$entry->id}";
+        return "teaching/students/{$school}/user-{$student}/documents/sokrates/{$entry}";
     }
 
     private function deleteReference(?array $reference): void

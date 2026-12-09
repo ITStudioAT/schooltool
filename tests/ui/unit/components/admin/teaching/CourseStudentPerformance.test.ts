@@ -480,6 +480,32 @@ describe('Compact course student performance', () => {
         expect(tooltip.classList.contains('v-overlay--active')).toBe(false)
     })
 
+    it('opens the exact stored chip by click or keyboard and leaves aggregate values as details', async () => {
+        const openEntry = vi.fn()
+        const wrapper = await mountInteractive({
+            student: { ...student, sem_grade: 2 },
+            entries: [entry({ id: 21, grade: '+' }), entry({ id: 22, grade: '+' })],
+            behaviourEntries: [entry({ id: 21, type: 'V', grade: '' })],
+            evaluations: [entry({ id: 21, category_name: 'Teamarbeit', semester: 1, value: 'Gut' })],
+            openEntry,
+        })
+
+        const entryButtons = wrapper.findAll('button[aria-haspopup="dialog"]')
+        expect(entryButtons.map(button => button.text())).toEqual(['Teamarbeit · Sem 1: Gut', 'MA: +', 'MA: +', 'V'])
+        await entryButtons[2].trigger('click')
+        await entryButtons[1].trigger('keydown', { key: 'Enter' })
+        await entryButtons[3].trigger('keydown', { key: ' ' })
+        await entryButtons[0].trigger('click')
+
+        expect(openEntry.mock.calls.map(([owner, target]) => [owner.user_id, target])).toEqual([
+            [12, { source: 'assessment', id: 22 }],
+            [12, { source: 'assessment', id: 21 }],
+            [12, { source: 'behaviour', id: 21 }],
+            [12, { source: 'evaluation', id: 21 }],
+        ])
+        expect(wrapper.findAll('.v-chip').find(chip => chip.text() === 'Note: 2')?.element.tagName).toBe('SPAN')
+    })
+
     it('opens from keyboard focus and closes with Escape', async () => {
         const wrapper = await mountInteractive({ entries: [entry({ description: 'Tastaturdetail' })] })
         const activator = chip(wrapper, 'MA')

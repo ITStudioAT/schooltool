@@ -46,7 +46,7 @@ beforeEach(function () {
     Role::firstOrCreate(['name' => 'lunch_user', 'guard_name' => 'web']);
 });
 
-test('homepage password login scopes school super admin overrides', function (string $credentialType, bool $accepted) {
+test('homepage password login rejects a different account password', function (string $credentialType) {
     Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
     $targetUser = User::factory()->create([
         'school_id' => $this->school->id,
@@ -78,20 +78,15 @@ test('homepage password login scopes school super admin overrides', function (st
     $response->assertJsonMissingPath('password')
         ->assertDontSee('override-password', false);
 
-    if ($accepted) {
-        $response->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
-        $this->assertAuthenticatedAs($targetUser);
-    } else {
-        $response->assertUnauthorized();
-        $this->assertGuest();
-    }
+    $response->assertUnauthorized();
+    $this->assertGuest();
 
     expect($targetUser->refresh()->password)->toBe($originalPassword);
 })->with([
-    'active same-school super admin' => ['active', true],
-    'inactive super admin' => ['inactive', false],
-    'other-school super admin' => ['foreign-school', false],
-    'same-school ordinary user' => ['ordinary-user', false],
+    'active same-school super admin' => 'active',
+    'inactive super admin' => 'inactive',
+    'other-school super admin' => 'foreign-school',
+    'same-school ordinary user' => 'ordinary-user',
 ]);
 
 describe('loadSchoolsForTool', function () {

@@ -581,7 +581,7 @@ describe('switchSchool', function () {
             ->and($result->fresh()->hasRole('super_admin'))->toBeTrue();
     });
 
-    it('does not assign super admin role for explicit other-email switches', function () {
+    it('rejects school switches selecting a different account', function () {
         $school1 = School::factory()->create();
         $school2 = School::factory()->create();
         $schoolyear1 = Schoolyear::factory()->create(['school_id' => $school1->id]);
@@ -602,10 +602,9 @@ describe('switchSchool', function () {
 
         $this->actingAs($user1);
 
-        $result = $this->service->switchSchool($user1, $school2->id, 'other@example.com');
-
-        expect($result->id)->toBe($targetUser->id)
-            ->and($result->fresh()->hasRole('super_admin'))->toBeFalse();
+        expect(fn () => $this->service->switchSchool($user1, $school2->id, $targetUser->email))
+            ->toThrow(HttpException::class, 'Andere Konten können Sie über „Account öffnen“ aufrufen.');
+        $this->assertAuthenticatedAs($user1, 'web');
     });
 
     it('throws exception when user does not exist in target school', function () {

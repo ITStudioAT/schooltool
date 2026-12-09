@@ -459,10 +459,7 @@ class RestaurantHomepageAuthService
         $normalizedEmail = $this->normalizeEmail($data['email']);
         $user = $this->resolveLoginUser($schoolId, $normalizedEmail, (int) $data['user_id']);
 
-        $passwordValid = Hash::check((string) $data['password'], (string) $user->password)
-            || ($user->is_active && app(AdminService::class)->activeSuperAdminPasswordIsValid((int) $user->school_id, (string) $data['password']));
-
-        if (! $passwordValid) {
+        if (! Hash::check((string) $data['password'], $user->password)) {
             return [
                 'status' => 'RETRY_PASSWORD',
                 'school_id' => $schoolId,
@@ -618,7 +615,7 @@ class RestaurantHomepageAuthService
             'first_name' => $nameParts['first_name'] ?? $fallbackFirstName,
             'last_name' => $nameParts['last_name'] ?? $fallbackLastName,
             'email' => $normalizedEmail,
-            'password' => Hash::make(now()),
+            'password' => null,
         ]);
     }
 
@@ -630,7 +627,7 @@ class RestaurantHomepageAuthService
             'first_name' => $firstName,
             'last_name' => $lastName,
             'email' => $normalizedEmail,
-            'password' => Hash::make($password ?? now()),
+            'password' => $password === null ? null : Hash::make($password),
         ]);
     }
 

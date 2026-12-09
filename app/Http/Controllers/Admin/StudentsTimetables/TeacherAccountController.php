@@ -18,7 +18,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -171,7 +170,7 @@ class TeacherAccountController extends Controller
                     'last_name' => $lockedTeacher->last_name,
                     'first_name' => $lockedTeacher->first_name,
                     'email' => mb_strtolower(trim($lockedTeacher->email)),
-                    'password' => Hash::make(now()),
+                    'password' => null,
                 ]);
                 $user->email_verified_at = now();
                 $user->confirmed_at = now();

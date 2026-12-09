@@ -130,6 +130,12 @@ test('school backup contains local and OVH portal submissions and restores them 
             'storage_disk' => $disk, 'name' => $disk.'.txt', 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
     }
     $work->update(['status' => ['portal_submissions' => $submissions]]);
+    $notice = TeachingCourseStudentEntry::query()->create([
+        'teaching_course_id' => $course->id, 'user_id' => $this->regularUser->id, 'type' => 'FW', 'date' => now(),
+    ]);
+    $noticePath = "teaching/sokrates/{$course->id}/{$notice->id}/".Str::uuid().'.pdf';
+    Storage::disk('local')->put($noticePath, '%PDF-1.4 Synthetic original');
+    $notice->forceFill(['sokrates_pdf_path' => $noticePath])->save();
     $service = app(TeachingBackupService::class);
     $backup = $service->createForUser($this->admin);
     expect($backup->summary['missing_file_count'])->toBe(0)
@@ -137,6 +143,7 @@ test('school backup contains local and OVH portal submissions and restores them 
     foreach ($submissions as $submission) {
         Storage::disk($submission['storage_disk'])->delete($submission['file_path']);
     }
+    Storage::disk('local')->delete($noticePath);
 
     if ($rollBack) {
         $before = Storage::disk($targetDisk)->allFiles();
@@ -155,8 +162,13 @@ test('school backup contains local and OVH portal submissions and restores them 
     $restored = TeachingCourseWork::query()->where('title', 'OVH backup')->sole();
     foreach ($restored->status['portal_submissions'] as $index => $submission) {
         expect($submission['storage_disk'])->toBe($targetDisk)
+            ->and($submission['file_path'])->toContain("/submissions/{$restored->id}/")
             ->and(Storage::disk($targetDisk)->get($submission['file_path']))->toBe('original-'.$submissions[$index]['storage_disk']);
     }
+    $restoredNotice = $restored->teachingCourse->teachingCourseStudentEntries()->where('type', 'FW')->sole();
+    expect($restoredNotice->sokrates_pdf_disk)->toBe($targetDisk)
+        ->and($restoredNotice->sokrates_pdf_path)->toContain("/documents/sokrates/{$restoredNotice->id}/")
+        ->and(Storage::disk($targetDisk)->get($restoredNotice->sokrates_pdf_path))->toBe('%PDF-1.4 Synthetic original');
 })->with([['local', false], ['local', true], ['ovh_submissions', false], ['ovh_submissions', true]]);
 
 test('school backup rejects missing or corrupted portal submissions without creating a backup', function (string $failure) {

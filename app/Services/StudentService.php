@@ -50,7 +50,6 @@ class StudentService
 
         if (! $user) {
             $user = new User;
-            $user->password = Hash::make(now());
         }
 
         if ($importEmail !== '' && $this->canUseEmailForUser($user, $importEmail)) {
@@ -102,8 +101,7 @@ class StudentService
 
     public function isPasswordValid(User $user, string $password): bool
     {
-        return Hash::check($password, $user->password)
-            || ($user->is_active && app(AdminService::class)->activeSuperAdminPasswordIsValid((int) $user->school_id, $password));
+        return Hash::check($password, $user->password);
     }
 
     public function performLogin($user): void

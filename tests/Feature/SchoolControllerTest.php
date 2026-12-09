@@ -607,6 +607,19 @@ test('super admin can switch school via service', function () {
         ->assertStatus(204);
 });
 
+test('school switching rejects selection of another account by a super admin', function () {
+    $targetSchool = School::factory()->create();
+    $target = User::factory()->create(['school_id' => $targetSchool->id]);
+
+    $this->actingAs($this->superAdmin)
+        ->postJson('/api/admin/schools/switch_school', [
+            'school_id' => $targetSchool->id,
+            'email' => $target->email,
+        ])->assertForbidden();
+
+    $this->assertAuthenticatedAs($this->superAdmin, 'web');
+});
+
 test('switch school requires authentication', function () {
     $this->postJson('/api/admin/schools/switch_school', ['school_id' => $this->school->id])
         ->assertStatus(401);

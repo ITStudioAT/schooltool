@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap" crossorigin="anonymous"><link rel="stylesheet" href="/documentation/assets/css/styles.c9b517a2.css">
-<script src="/documentation/assets/js/runtime~main.cd7eb589.js" defer="defer"></script>
+<script src="/documentation/assets/js/runtime~main.ac1723df.js" defer="defer"></script>
 <script src="/documentation/assets/js/main.df768b79.js" defer="defer"></script>
 </head>
 <body>
@@ -21,6 +21,9 @@
 <li class="">Entfallene Stunden bleiben in der kompakten Stundenplanübersicht vollständig lesbar.</li>
 <li class="">Die Unterrichtstabelle stellt den gewählten Kurs nach der Navigation wieder her und bietet bei einem Ladefehler eine Wiederholung direkt in der Ansicht an.</li>
 <li class="">Die Kurstabelle zeigt zusätzliche Angaben zu Verständigungen und bereitet Frühwarnungen für Sokrates auf. Die Schüleransicht bietet die kursbezogene Dateiablage.</li>
+<li class="">In der Schülerkarte steht „Eintrag hinzufügen“ bei den Einzelbewertungen. Einzelne gespeicherte Leistungen lassen sich direkt öffnen und mit der vorhandenen Berechtigung bearbeiten. Versandaktionen erscheinen bei gespeicherten, zum Versand berechtigten Einträgen.</li>
+<li class="">Die Datumsköpfe in der Kurstabelle übernehmen die orange Markierung für die Arbeiten des jeweiligen Tages, wenn diese den bestehenden Status auslösen.</li>
+<li class="">Beim Anlegen einer Arbeit werden zuerst Typ und Titel gewählt. Manuell beurteilte Arbeiten können im folgenden Schritt gespeichert werden. Automatisch beurteilte Arbeiten öffnen danach die Arbeitsansicht mit der Lernmodulauswahl.</li>
 </ul><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="unterrichtstools">Unterrichtstools<a href="#unterrichtstools" class="hash-link" aria-label="Direkter Link zur Unterrichtstools" title="Direkter Link zur Unterrichtstools" translate="no">​</a></h3><ul>
 <li class="">Netzwerke-Tests öffnen standardmäßig „Aufgabenbereiche“. Die Testübersicht bleibt als eigener Reiter verfügbar.</li>
 <li class="">Der Aufgaben-Simulator ist in der lokalen Testumgebung aktiven Superadmins vorbehalten.</li>
@@ -28,6 +31,12 @@
 <li class="">Einträge können als Aufgaben markiert, priorisiert und über die entsprechenden Filter gefunden werden.</li>
 </ul><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="oberfläche">Oberfläche<a href="#oberfläche" class="hash-link" aria-label="Direkter Link zur Oberfläche" title="Direkter Link zur Oberfläche" translate="no">​</a></h3><ul>
 <li class="">Home, Unterricht und Unterrichtstools zeigen Name und E-Mail-Adresse in einer Zeile.</li>
+</ul><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="benutzer-und-anmeldung">Benutzer und Anmeldung<a href="#benutzer-und-anmeldung" class="hash-link" aria-label="Direkter Link zur Benutzer und Anmeldung" title="Direkter Link zur Benutzer und Anmeldung" translate="no">​</a></h3><ul>
+<li class="">Superadmins können zulässige Konten aus weiteren Benutzeransichten, den Gruppen-Mitgliederlisten und den Anmeldungsdetails öffnen. Der gekennzeichnete Übernahmeweg verlangt eine aktuelle Mehrfaktorbestätigung und führt zur Ausgangsansicht zurück.</li>
+<li class="">Beim Anlegen von Benutzerkonten wird die Kennwortvergabe über die vorgesehenen persönlichen Zugänge geführt.</li>
+</ul><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="speicher">Speicher<a href="#speicher" class="hash-link" aria-label="Direkter Link zur Speicher" title="Direkter Link zur Speicher" translate="no">​</a></h3><ul>
+<li class="">„Meine Daten“ bietet Ordner- und Dateiaktionen einschließlich Kopieren und Verschieben. Löschdialoge bleiben während der Verarbeitung geöffnet.</li>
+<li class="">Auf verwalteten Windows-PCs öffnet der Explorer-Client eine gültige Verbindung direkt und startet bei Bedarf die Kopplung. Beim Trennen verschwindet der Schooltool-Eintrag, die Meldung „Windows-Verbindung getrennt“ erscheint und der Client beendet sich.</li>
 </ul><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="entwicklung">Entwicklung<a href="#entwicklung" class="hash-link" aria-label="Direkter Link zur Entwicklung" title="Direkter Link zur Entwicklung" translate="no">​</a></h3><ul>
 <li class="">
 <p>Vite bereitet die Vuetify-Komponenten vor dem ersten Seitenwechsel auf, damit später geöffnete Ansichten keine veralteten Modul-URLs anfordern.</p>
@@ -43,11 +52,11 @@
 <li class="">Neue Arbeiten werden im Schülerportal unter „Arbeiten“ bereitgestellt. Lehrpersonen können nach der Freigabe per E-Mail mit dem Link „Arbeiten öffnen“ darauf hinweisen.</li>
 </ul><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="system">System<a href="#system" class="hash-link" aria-label="Direkter Link zur System" title="Direkter Link zur System" translate="no">​</a></h3><ul>
 <li class="">Aktualisierte PHP-Bibliotheken beheben die gemeldeten Sicherheitshinweise für CBOR und PKI.</li>
-</ul></section><section data-changelog-release="3551"><h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="3551">3.55.1<a href="#3551" class="hash-link" aria-label="Direkter Link zur 3.55.1" title="Direkter Link zur 3.55.1" translate="no">​</a></h2><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="speicher">Speicher<a href="#speicher" class="hash-link" aria-label="Direkter Link zur Speicher" title="Direkter Link zur Speicher" translate="no">​</a></h3><ul>
+</ul></section><section data-changelog-release="3551"><h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="3551">3.55.1<a href="#3551" class="hash-link" aria-label="Direkter Link zur 3.55.1" title="Direkter Link zur 3.55.1" translate="no">​</a></h2><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="speicher-1">Speicher<a href="#speicher-1" class="hash-link" aria-label="Direkter Link zur Speicher" title="Direkter Link zur Speicher" translate="no">​</a></h3><ul>
 <li class="">Sicherungen prüfen Dateigröße und Prüfsumme von Portalabgaben, sofern diese Angaben vorliegen. Fehlende oder beschädigte Abgaben brechen die Sicherung oder Wiederherstellung ab.</li>
 <li class="">Wiederhergestellte Abgaben werden im konfigurierten privaten Speicher abgelegt. Bei einem Rollback werden die neu angelegten Dateien bereinigt.</li>
 <li class="">Schooltool meldet vorübergehende Speicherfehler beim Upload und Download von Portalabgaben.</li>
-</ul></section><section data-changelog-release="3550"><h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="3550">3.55.0<a href="#3550" class="hash-link" aria-label="Direkter Link zur 3.55.0" title="Direkter Link zur 3.55.0" translate="no">​</a></h2><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="speicher-1">Speicher<a href="#speicher-1" class="hash-link" aria-label="Direkter Link zur Speicher" title="Direkter Link zur Speicher" translate="no">​</a></h3><ul>
+</ul></section><section data-changelog-release="3550"><h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="3550">3.55.0<a href="#3550" class="hash-link" aria-label="Direkter Link zur 3.55.0" title="Direkter Link zur 3.55.0" translate="no">​</a></h2><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="speicher-2">Speicher<a href="#speicher-2" class="hash-link" aria-label="Direkter Link zur Speicher" title="Direkter Link zur Speicher" translate="no">​</a></h3><ul>
 <li class="">Private Schooltool-Dateien und Schüler-Dateiabgaben liegen im verschlüsselten OVH-Objektspeicher in Paris, Frankreich.</li>
 <li class="">Superadmins können den Produktionsbestand im OVH Explorer prüfen. Der separate Speichertest erfasst den Bestand vor Beginn und vor dem Aufräumen beider Prüfphasen.</li>
 </ul></section><section data-changelog-release="35412"><h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="35412">3.54.12<a href="#35412" class="hash-link" aria-label="Direkter Link zur 3.54.12" title="Direkter Link zur 3.54.12" translate="no">​</a></h2><h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="arbeiten">Arbeiten<a href="#arbeiten" class="hash-link" aria-label="Direkter Link zur Arbeiten" title="Direkter Link zur Arbeiten" translate="no">​</a></h3><ul>

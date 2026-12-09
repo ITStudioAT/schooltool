@@ -1708,14 +1708,17 @@ class TeachingBackupService
             }
 
             $oldWorkId = (int) ($row['id'] ?? 0);
-            $row['status'] = $this->restoreWorkEvaluationFiles($row['status'] ?? null, $files, (int) $backup->school_id, $userIdMap);
             $workIdMap[$oldWorkId] = $this->insertRestoredRow('teaching_course_works', $row, [
                 'teaching_course_id' => $courseIdMap[$oldCourseId],
+                'status' => null,
+            ]);
+            DB::table('teaching_course_works')->where('id', $workIdMap[$oldWorkId])->update([
+                'status' => $this->restoreWorkEvaluationFiles($row['status'] ?? null, $files, (int) $backup->school_id, $workIdMap[$oldWorkId], $userIdMap),
             ]);
             $result['counts']['course_works']++;
         }
 
-        $this->restoreFullCourseEntries($tables, $courseIdMap, $workIdMap, $userIdMap, $result);
+        $this->restoreFullCourseEntries($tables, $courseIdMap, $workIdMap, $userIdMap, $result, $files, (int) $backup->school_id);
 
         foreach ($tables['teaching_course_date_materials'] ?? [] as $row) {
             $oldDateId = (int) ($row['teaching_course_date_id'] ?? 0);
@@ -1761,7 +1764,7 @@ class TeachingBackupService
      * @param  array<int, int>  $userIdMap
      * @param  array<string, mixed>  $result
      */
-    private function restoreFullCourseEntries(array $tables, array $courseIdMap, array $workIdMap, array $userIdMap, array &$result): void
+    private function restoreFullCourseEntries(array $tables, array $courseIdMap, array $workIdMap, array $userIdMap, array &$result, array $files, int $schoolId): void
     {
         foreach ($tables['teaching_course_student_entries'] ?? [] as $row) {
             $oldCourseId = (int) ($row['teaching_course_id'] ?? 0);
@@ -1772,11 +1775,14 @@ class TeachingBackupService
                 continue;
             }
 
-            $this->insertRestoredRow('teaching_course_student_entries', $row, [
+            $entryId = $this->insertRestoredRow('teaching_course_student_entries', $row, [
                 'teaching_course_id' => $courseIdMap[$oldCourseId],
                 'user_id' => $userIdMap[$oldUserId] ?? null,
                 'teaching_course_work_id' => $workIdMap[$oldWorkId] ?? null,
+                'sokrates_pdf_path' => null,
+                'sokrates_pdf_disk' => null,
             ]);
+            $this->restoreSokratesFile($row, $files, $schoolId, $entryId, (int) ($userIdMap[$oldUserId] ?? 0));
             $result['counts']['course_student_entries']++;
         }
 
@@ -2072,9 +2078,12 @@ class TeachingBackupService
 
         foreach ($this->rowsByColumn($tables['teaching_course_works'] ?? [], 'teaching_course_id', $courseId) as $row) {
             $oldWorkId = (int) ($row['id'] ?? 0);
-            $row['status'] = $this->restoreWorkEvaluationFiles($row['status'] ?? null, $files, (int) $backup->school_id);
             $workIdMap[$oldWorkId] = $this->insertRestoredRow('teaching_course_works', $row, [
                 'teaching_course_id' => $newCourseId,
+                'status' => null,
+            ]);
+            DB::table('teaching_course_works')->where('id', $workIdMap[$oldWorkId])->update([
+                'status' => $this->restoreWorkEvaluationFiles($row['status'] ?? null, $files, (int) $backup->school_id, $workIdMap[$oldWorkId]),
             ]);
             $counts['works']++;
         }
@@ -2087,11 +2096,14 @@ class TeachingBackupService
             }
 
             $oldWorkId = (int) ($row['teaching_course_work_id'] ?? 0);
-            $this->insertRestoredRow('teaching_course_student_entries', $row, [
+            $entryId = $this->insertRestoredRow('teaching_course_student_entries', $row, [
                 'teaching_course_id' => $newCourseId,
                 'user_id' => $entryUserId,
                 'teaching_course_work_id' => $workIdMap[$oldWorkId] ?? null,
+                'sokrates_pdf_path' => null,
+                'sokrates_pdf_disk' => null,
             ]);
+            $this->restoreSokratesFile($row, $files, (int) $backup->school_id, $entryId, $entryUserId);
             $counts['entries']++;
         }
 
@@ -2729,6 +2741,17 @@ class TeachingBackupService
                         array_map(fn (array $file): array => $this->filePayload($file['file_path'], 'local', true), $local),
                         array_map(fn (array $file): array => $this->portalSubmissionFilePayload($schoolId, (int) $row['id'], $file), $status['portal_submissions'] ?? []),
                     );
+                }))
+            ->merge(collect($tables['teaching_course_student_entries'] ?? [])
+                ->whereNotNull('sokrates_pdf_path')
+                ->map(function (array $row) use ($schoolId): array {
+                    $reference = $this->sokratesReference($row, $schoolId);
+                    $file = $this->filePayload($reference['path'], $reference['disk'], true);
+                    if (! $file['exists']) {
+                        throw new RuntimeException('Eine Sokrates-Original-PDF fehlt im Dateispeicher.');
+                    }
+
+                    return $file + ['portal_disk' => $reference['disk'], '_required_portal_submission' => true];
                 }))
             ->merge(collect($tables['teaching_course_date_material_attachments'] ?? [])
                 ->pluck('file_path')
@@ -4025,7 +4048,7 @@ class TeachingBackupService
     /**
      * @param  array<string, array<string, mixed>>  $files
      */
-    private function restoreWorkEvaluationFiles(mixed $status, array $files, int $schoolId, array $userIdMap = []): ?string
+    private function restoreWorkEvaluationFiles(mixed $status, array $files, int $schoolId, int $workId, array $userIdMap = []): ?string
     {
         if ($status === null) {
             return null;
@@ -4043,11 +4066,15 @@ class TeachingBackupService
         foreach ($status['portal_submissions'] ?? [] as $index => $file) {
             $sourceDisk = ($file['storage_disk'] ?? null) === TeachingWorkSubmissions::OVH_DISK ? TeachingWorkSubmissions::OVH_DISK : 'local';
             $targetDisk = TeachingWorkSubmissions::writeDisk();
-            $restoredPath = $this->restoreFilePath($file['file_path'], $files, "teaching/work_submissions/{$schoolId}/restored", $targetDisk, $sourceDisk, requireArchive: true);
+            $studentId = $userIdMap === [] ? (int) ($file['student_id'] ?? 0)
+                : ($userIdMap[$file['student_id']] ?? throw new RuntimeException('Schülerzuordnung der Aufgabenabgabe fehlt.'));
+            $directory = $studentId > 0 ? TeachingStudentFiles::submissionDirectory($schoolId, $studentId, $workId)
+                : "teaching/work_submissions/{$schoolId}/restored";
+            $restoredPath = $this->restoreFilePath($file['file_path'], $files, $directory, $targetDisk, $sourceDisk, requireArchive: true);
             $status['portal_submissions'][$index]['file_path'] = $restoredPath;
             $status['portal_submissions'][$index]['storage_disk'] = $targetDisk;
             if ($userIdMap !== []) {
-                $status['portal_submissions'][$index]['student_id'] = $userIdMap[$file['student_id']] ?? throw new RuntimeException('Schülerzuordnung der Aufgabenabgabe fehlt.');
+                $status['portal_submissions'][$index]['student_id'] = $studentId;
             }
         }
         if (isset($status['student_distribution']['student_ids']) && $userIdMap !== []) {
@@ -4081,7 +4108,28 @@ class TeachingBackupService
         return json_encode($status, JSON_THROW_ON_ERROR);
     }
 
-    private function restoreFilePath(mixed $path, array $files, string $targetDirectory, string $targetDisk = 'local', string $sourceDisk = 'local', bool $requireArchive = false): ?string
+    private function sokratesReference(array $row, int $schoolId): array
+    {
+        return TeachingSokratesPdf::storageReferenceFor($schoolId, (int) $row['user_id'], (int) $row['teaching_course_id'],
+            (int) $row['id'], $row['sokrates_pdf_path'], $row['sokrates_pdf_disk'] ?? null)
+            ?? throw new RuntimeException('Eine Sokrates-Original-PDF hat eine ungültige Dateireferenz.');
+    }
+
+    private function restoreSokratesFile(array $row, array $files, int $schoolId, int $entryId, int $studentId): void
+    {
+        if (empty($row['sokrates_pdf_path'])) {
+            return;
+        }
+        abort_unless($studentId > 0, 422, 'Die Schülerzuordnung der Sokrates-Original-PDF fehlt.');
+        $reference = $this->sokratesReference($row, $schoolId);
+        $disk = TeachingWorkSubmissions::writeDisk();
+        $path = $this->restoreFilePath($reference['path'], $files, TeachingSokratesPdf::directory($schoolId, $studentId, $entryId),
+            $disk, $reference['disk'], requireArchive: true, suffix: '.pdf');
+        DB::table('teaching_course_student_entries')->where('id', $entryId)
+            ->update(['sokrates_pdf_path' => $path, 'sokrates_pdf_disk' => $disk]);
+    }
+
+    private function restoreFilePath(mixed $path, array $files, string $targetDirectory, string $targetDisk = 'local', string $sourceDisk = 'local', bool $requireArchive = false, string $suffix = ''): ?string
     {
         if (! is_string($path) || trim($path) === '') {
             if ($requireArchive) {
@@ -4092,7 +4140,7 @@ class TeachingBackupService
         }
 
         $file = $requireArchive ? ($files[TeachingWorkSubmissions::archiveKey($sourceDisk, $path)] ?? $files[$path] ?? null) : ($files[$path] ?? null);
-        $targetPath = trim($targetDirectory, '/').'/'.Str::uuid();
+        $targetPath = trim($targetDirectory, '/').'/'.Str::uuid().$suffix;
         if (! $requireArchive) {
             $targetPath .= '-'.basename($path);
         }
@@ -4119,7 +4167,7 @@ class TeachingBackupService
         }
 
         if ($requireArchive) {
-            throw new RuntimeException('Eine Portalabgabe fehlt im Backup. Die Wiederherstellung wurde abgebrochen.');
+            throw new RuntimeException('Eine private Schülerdatei fehlt im Backup. Die Wiederherstellung wurde abgebrochen.');
         }
 
         $source = Storage::disk($sourceDisk);

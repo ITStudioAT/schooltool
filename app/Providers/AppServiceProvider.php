@@ -7,6 +7,7 @@ use App\Listeners\TwoFactorSecuritySubscriber;
 use App\Models\McAttempt;
 use App\Models\User;
 use App\Services\EmailAliasResolver;
+use App\Services\ImpersonationSession;
 use App\Services\OvhProductionStorage;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\SchoolUserLicenceAssignmentService;
@@ -209,6 +210,7 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        Event::subscribe(ImpersonationSession::class);
         Event::subscribe(TwoFactorSecuritySubscriber::class);
         Event::subscribe(StudentTimetableV3SessionSubscriber::class);
         Event::listen(Login::class, function (Login $event): void {
