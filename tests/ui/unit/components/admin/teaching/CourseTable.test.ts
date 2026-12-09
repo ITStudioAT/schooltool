@@ -43,7 +43,9 @@ vi.mock('@/pages/admin/teaching/overview/components/WorkDropboxLink.vue', () => 
 vi.mock('@/pages/admin/teaching/overview/components/WorkStudentDistribution.vue', () => ({ default: {
     name: 'WorkStudentDistribution', props: ['work', 'available', 'disabled'], template: '<slot name="activator" :active="false" :available="available" :open="() => {}" />',
 } }))
-vi.mock('@/pages/admin/teaching/overview/components/WorkSubmissionMethod.vue', () => ({ default: { template: '<span />' } }))
+vi.mock('@/pages/admin/teaching/overview/components/WorkSubmissionMethod.vue', () => ({
+    default: { name: 'WorkSubmissionMethod', props: { standalone: Boolean }, template: '<span />' },
+}))
 vi.mock('@/pages/admin/teaching/overview/components/WorkQueueProgress.vue', () => ({ default: { template: '<span />' } }))
 
 vi.mock('@/pages/admin/teaching/overview/components/WorkAssignmentMail.vue', () => ({ default: { template: '<span />' } }))
@@ -532,13 +534,13 @@ describe('CourseTable manual work completion', () => {
             await button('A5 - Auftrag').trigger('click')
             await titleInput().setValue(work.title)
             await button('Weiter').trigger('click')
-            expect(wrapper.text()).toContain('2. Beurteilungsart wählen')
-            await button('Manuelle Beurteilung').trigger('click')
+            expect(wrapper.text()).toContain('2. Einstellungen der Arbeit')
             await button('Zurück zu Typ und Titel').trigger('click')
             expect(titleInput().element.value).toBe(work.title)
             expect(button('A5 - Auftrag').attributes('aria-pressed')).toBe('true')
             await button('Weiter').trigger('click')
             expect(button('Manuelle Beurteilung').attributes('aria-pressed')).toBe('true')
+            await wrapper.get('input[value="portal"]').setValue(true)
             expect(button('Ohne Online-Test fortfahren')).toBeUndefined()
             expect(wrapper.findComponent({ name: 'FilePond' }).exists()).toBe(false)
             expect(post).not.toHaveBeenCalled()
@@ -547,6 +549,7 @@ describe('CourseTable manual work completion', () => {
             expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works', expect.objectContaining({
                 title: work.title, type: work.type, automation_enabled: false,
                 date_for_all_groups: date.date, finish_until_date: date.date,
+                submission_method: { channel: 'portal', email: null },
             }))
             expect(post.mock.calls[0][1]).not.toHaveProperty('module_handshake')
             expect(post.mock.calls[0][1]).not.toHaveProperty('test_selection')
@@ -554,6 +557,7 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             expect(vm.workDialogForm).toMatchObject({ id: 81, automation_enabled: false, finish_until_date: date.date })
             expect(wrapper.find('[aria-label="Ablauf der Arbeit"]').exists()).toBe(false)
+            expect(wrapper.getComponent({ name: 'WorkSubmissionMethod' }).props('standalone')).toBe(true)
         } finally { wrapper.unmount(); post.mockRestore(); vi.unstubAllGlobals() }
     })
     it('keeps work details out of the compact card and opens its own tooltip on hover and keyboard focus', async () => {
@@ -4951,6 +4955,7 @@ describe('CourseTable', () => {
             courseWorkGradeInputModeForType: vi.fn().mockReturnValue('free'),
             courseWorkGroupsForGradeInputMode: methods.courseWorkGroupsForGradeInputMode,
             cancelDateWorkForm,
+            startEditingDateWork: vi.fn(),
             loadCourseTableData,
             selected_course: { id: 20 },
             workDialog: { courseDate: { date: '2026-05-16' }, open: true },
@@ -4995,7 +5000,8 @@ describe('CourseTable', () => {
                 type: 'SA',
             })
         } finally { post.mockRestore() }
-        expect(cancelDateWorkForm).toHaveBeenCalledTimes(1)
+        expect(cancelDateWorkForm).not.toHaveBeenCalled()
+        expect(ctx.startEditingDateWork).toHaveBeenCalledWith({ id: 12, automation_enabled: false })
         expect(loadCourseTableData).toHaveBeenCalledWith(20, true)
         expect(ctx.courseWorks).toEqual([{ id: 12, automation_enabled: false }])
         expect(ctx.workSaving).toBe(false)

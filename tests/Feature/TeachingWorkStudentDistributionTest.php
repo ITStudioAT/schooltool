@@ -90,6 +90,48 @@ function studentTaskMcFixture(TeachingCourseWork $work, User $teacher, array $st
     return $test;
 }
 
+test('a configured portal submission works for an assigned manual task without a Dropbox release', function (): void {
+    config(['filesystems.teaching_work_submissions' => 'local']);
+    $settings = route('teaching.work-submission-method.update', $this->work);
+    $upload = route('student.course-work.submissions.store', ['courseId' => $this->course->id, 'course_work' => $this->work]);
+    $document = fn () => UploadedFile::fake()->createWithContent('Aufgabe.txt', 'Testinhalt');
+    $portal = ['channel' => 'portal', 'email' => null];
+    $as = function (User $user) {
+        Auth::guard('sanctum')->forgetUser();
+
+        return $this->actingAs($user, 'web');
+    };
+
+    $as($this->teacher)->putJson($settings, $portal + ['expected' => null])
+        ->assertOk()->assertJsonPath('data.status.submission_method', $portal)
+        ->assertJsonPath('data.status.automation_enabled', false);
+    $as($this->peer)->postJson($upload, ['file' => $document()])->assertNotFound();
+    $as($this->student)->getJson($this->tasksUrl)->assertOk()
+        ->assertJsonPath('tasks.0.status', 'manual')->assertJsonPath('tasks.0.submission_method', $portal)
+        ->assertJsonPath('tasks.0.can_submit', true);
+    $this->getJson($this->tasksUrl.'?view=deadlines')->assertOk()
+        ->assertJsonPath('tasks.0.dates', ['2026-10-28'])->assertJsonPath('tasks.0.submission_method', $portal);
+    $fileId = $this->postJson($upload, ['file' => $document()])->assertOk()->json('files.0.id');
+    $download = route('teaching.work-submissions.download', ['course_work' => $this->work, 'fileId' => $fileId]);
+    $as($this->teacher)->get($download)->assertOk()->assertDownload('Aufgabe.txt');
+    $this->putJson($settings, ['channel' => 'email', 'email' => 'abgabe@example.test', 'expected' => $portal])
+        ->assertConflict()->assertJsonPath('submission_lock_reason', 'started');
+    $this->travel(2)->days();
+    $as($this->student)->postJson($upload, ['file' => $document()])->assertConflict();
+});
+
+test('stores the independent submission method on creation for either assessment mode', function (bool $automatic): void {
+    $method = ['channel' => 'email', 'email' => 'abgabe@example.test'];
+    $payload = ['teaching_course_id' => $this->course->id, 'title' => 'Neue Arbeit', 'automation_enabled' => $automatic];
+    $this->actingAs($this->teacher, 'web')->postJson('/api/admin/teaching/course_works', $payload + [
+        'submission_method' => ['channel' => 'email'],
+    ])->assertUnprocessable()->assertJsonValidationErrors('submission_method.email');
+    $this->postJson('/api/admin/teaching/course_works', $payload + ['submission_method' => $method])
+        ->assertCreated()->assertJsonPath('data.status.submission_method.channel', $method['channel'])
+        ->assertJsonPath('data.status.submission_method.email', $method['email'])
+        ->assertJsonPath('data.status.automation_enabled', $automatic);
+})->with([false, true]);
+
 test('portal submissions retain files and enforce the saved method, release, identity and deadline', function (string $submissionDisk): void {
     config(['filesystems.teaching_work_submissions' => $submissionDisk]);
     Storage::fake(TeachingWorkSubmissions::OVH_DISK);

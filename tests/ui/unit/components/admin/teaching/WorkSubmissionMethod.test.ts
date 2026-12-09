@@ -4,13 +4,13 @@ import WorkSubmissionMethod from '@/pages/admin/teaching/overview/components/Wor
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('lets the teacher change the return channel independently of task release and preserves the current value on conflict', async () => {
+it.each([false, true])('lets the teacher change the return channel and preserves conflicts (standalone: %s)', async (standalone) => {
     const method = { channel: 'email', email: 'abgabe@example.test' }
     const saved = { id: 18, status: { submission_method: method } }
     const work = { id: 18, title: 'Übung', status: { submission_method: { channel: 'portal', email: null } } }
     const put = vi.fn().mockRejectedValueOnce({ response: { data: { message: 'Die Arbeit wurde inzwischen geändert.' } } }).mockResolvedValueOnce({ data: { data: saved } })
     vi.stubGlobal('axios', { put })
-    const wrapper = mount(WorkSubmissionMethod, { props: { work }, global: { stubs: {
+    const wrapper = mount(WorkSubmissionMethod, { props: { work, standalone }, global: { stubs: {
         'v-btn': { template: '<button><slot /></button>' },
         'v-text-field': { props: ['modelValue'], emits: ['update:modelValue'], template: '<input type="email" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
     } } })
@@ -30,7 +30,7 @@ it('lets the teacher change the return channel independently of task release and
     await wrapper.setProps({ work: saved })
     await click('Abgabeweg verwalten')
     expect(wrapper.text()).not.toContain('Abgabeweg entfernen')
-    expect(wrapper.text()).toContain('erst nach „Freigabe beenden“')
+    expect(wrapper.text().includes('erst nach „Freigabe beenden“')).toBe(!standalone)
     expect(put).toHaveBeenCalledTimes(2)
 })
 

@@ -40,7 +40,7 @@ import { store, withdraw } from '@/routes/student/course-work/submissions'
 const props = defineProps({ task: { type: Object, required: true }, courseId: { type: [String, Number], required: true }, expired: Boolean })
 const emit = defineEmits(['saved', 'refresh'])
 const method = computed(() => props.task.submission_method)
-const released = computed(() => ['released', 'email_delivery'].includes(props.task.status || 'released'))
+const released = computed(() => ['released', 'email_delivery', 'manual'].includes(props.task.status || 'released'))
 const reopened = computed(() => Boolean(props.task.submission_deadline_at) && !props.expired)
 const canUpload = computed(() => method.value?.channel === 'portal' && props.task.can_submit
     && (released.value || reopened.value) && !props.expired)

@@ -39,7 +39,22 @@ class ImpersonationSession
 
     public function hasSessionMfa(Session $session, User $actor): bool
     {
-        return $this->matchesMfa($session->get(self::MFA), $actor);
+        $proof = $session->get(self::MFA);
+        if ($this->matchesMfa($proof, $actor)) {
+            return true;
+        }
+
+        // Older logins stored the verification time as the end of the ten-minute window.
+        // They still need a fresh code, and the password must match the authenticated session.
+        $expiresAt = $proof['expires_at'] ?? null;
+        $passwordHash = $session->get('password_hash_web');
+
+        return is_array($proof) && ! array_key_exists('credentials', $proof)
+            && ($proof['actor_id'] ?? null) === $actor->id && $actor->hasEnabledTwoFactorAuthentication()
+            && is_int($expiresAt) && $expiresAt <= now()->addMinutes(self::MFA_MINUTES)->timestamp
+            && $actor->two_factor_confirmed_at !== null
+            && $actor->two_factor_confirmed_at->timestamp <= $expiresAt - self::MFA_MINUTES * 60
+            && is_string($passwordHash) && hash_equals(Auth::guard('web')->hashPasswordForCookie($actor->getAuthPassword()), $passwordHash);
     }
 
     public function hasRecentMfa(Session $session, User $actor): bool

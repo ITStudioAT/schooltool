@@ -1367,7 +1367,13 @@ class CourseWorkController extends Controller
         $validated['finish_until_date'] ??= $validated['date_for_all_groups'] ?? null;
         $validated['status']['automation_enabled'] = (bool) ($validated['automation_enabled'] ?? true);
         $validated['status']['grade_visibility'] = ['visible' => false];
-        unset($validated['automation_enabled']);
+        if ($method = $validated['submission_method'] ?? null) {
+            $validated['status']['submission_method'] = [
+                'channel' => $method['channel'],
+                'email' => $method['channel'] === 'email' ? $method['email'] : null,
+            ];
+        }
+        unset($validated['automation_enabled'], $validated['submission_method']);
 
         $validated = $workService->prepareWorkData($validated, $course, (int) $auth_user->school_id);
         app(TeachingWorkDeadlineSync::class)->validate(new TeachingCourseWork($validated));
@@ -1920,6 +1926,9 @@ class CourseWorkController extends Controller
 
         if ($isStore) {
             $rules['teaching_course_id'] = 'required|integer|exists:teaching_courses,id';
+            $rules['submission_method'] = ['sometimes', 'nullable', 'array:channel,email', 'required_array_keys:channel'];
+            $rules['submission_method.channel'] = ['required_with:submission_method', 'in:portal,email'];
+            $rules['submission_method.email'] = ['required_if:submission_method.channel,email', 'nullable', 'email:filter', 'max:254'];
         } else {
             $rules['completion_override'] = 'sometimes|boolean';
             $rules['expected_final_deadline'] = 'sometimes|required|array:date,time';

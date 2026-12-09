@@ -188,6 +188,9 @@
                             <v-btn variant="tonal" size="small" min-height="44" prepend-icon="mdi-pencil-outline"
                                 :disabled="assessmentLocked || is_saving || is_deleting_work || isEditingExistingDetails"
                                 @click="focusWorkSection('workGrading')">Beurteilungen erfassen</v-btn>
+                            <WorkSubmissionMethod standalone :work="savedWorkForTitle" :date="workflowDate"
+                                :disabled="is_saving || is_deleting_work || workExerciseBusy || workChecking || isEditingExistingDetails"
+                                @saved="workflowWorkSaved" />
                             <WorkGradeVisibility mode="visibility" :work="savedWorkForTitle"
                                 :disabled="assessmentLocked || is_saving || is_deleting_work || isEditingExistingDetails"
                                 @saved="workflowWorkSaved" />
@@ -214,6 +217,7 @@
                     <WorkCreationModule v-if="!work_form.id && selected_course?.id" v-model="creationReady"
                         v-model:work-type="work_form.type" v-model:title="work_form.title" :work-types="workTypeItems"
                         v-model:automation-enabled="work_form.automation_enabled" :course-id="selected_course.id"
+                        v-model:submission-method="work_form.submission_method"
                         :disabled="is_saving || Boolean(handshakePendingCreation)" :can-save="canSaveWork"
                         :saving="is_saving" @save="saveWork(true)">
                         <template #creation-settings>
@@ -970,6 +974,7 @@ import WorkContextCopy from './WorkContextCopy.vue'
 import { assessmentActivityLabel, forgetAssessmentRun, workAssessmentActivity } from '@/helpers/workAssessmentRun'
 import WorkQueueProgress from './WorkQueueProgress.vue'
 import WorkWorkflowOverview from './WorkWorkflowOverview.vue'
+import WorkSubmissionMethod from './WorkSubmissionMethod.vue'
 import WorkGradeVisibility from './WorkGradeVisibility.vue'
 import WorkCompletionToggle from './WorkCompletionToggle.vue'
 import WorkCreationProgress from './WorkCreationProgress.vue'
@@ -982,7 +987,7 @@ import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExercise
 import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 
 export default {
-    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
+    components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -1864,6 +1869,7 @@ export default {
                 description: '',
                 is_group_work: false,
                 automation_enabled: true,
+                submission_method: null,
                 group_size: null,
                 is_random_groups: false,
                 date_for_all_groups: '',

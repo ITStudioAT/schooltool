@@ -225,7 +225,7 @@ class CourseWorkTaskController extends Controller
         $personal = $reopening->deadlineFor($work, $student, $status);
         if ($personal === null) {
             $work->assertStudentReleaseOpen();
-            abort_unless(in_array($status, ['released', 'email_delivery'], true), 409, 'Die Aufgabe ist derzeit nicht freigegeben.');
+            abort_unless(in_array($status, TeachingWorkSubmissions::OPEN_TASK_STATUSES, true), 409, 'Die Aufgabe ist derzeit nicht freigegeben.');
         }
         abort_unless((TeachingWorkSubmissions::method($work)['channel'] ?? null) === 'portal', 409, 'Für diese Aufgabe ist keine Abgabe im Schülerbereich vorgesehen.');
         abort_if($personal?->isPast() ?? TeachingWorkSubmissions::expired($work), 409, 'Die Abgabefrist ist abgelaufen.');

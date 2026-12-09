@@ -40,6 +40,8 @@ it('shows the saved email address and offers uploads only while the individual s
         await wrapper.setProps(state)
         expect(wrapper.find('input').exists()).toBe(false)
     }
-    await wrapper.setProps({ task: { ...portal, status: 'email_delivery' }, expired: false })
-    expect(wrapper.get('input[type=file]').exists()).toBe(true)
+    for (const status of ['email_delivery', 'manual']) {
+        await wrapper.setProps({ task: { ...portal, status }, expired: false })
+        expect(wrapper.get('input[type=file]').exists()).toBe(true)
+    }
 })

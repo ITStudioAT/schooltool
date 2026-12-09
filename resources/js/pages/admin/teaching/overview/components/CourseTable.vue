@@ -1195,6 +1195,7 @@
                         <WorkCreationModule v-if="!workDialogForm.id && selected_course?.id" v-model="dateCreationReady"
                             v-model:work-type="workDialogForm.type" v-model:title="workDialogForm.title" :work-types="availableWorkTypes"
                             v-model:automation-enabled="workDialogForm.automation_enabled" :course-id="selected_course.id"
+                            v-model:submission-method="workDialogForm.submission_method"
                             :disabled="workSaving || Boolean(dateHandshakePendingCreation)" :can-save="canSaveDateWork"
                             :saving="workSaving" @save="saveDateWork">
                             <template #creation-settings>
@@ -1349,6 +1350,9 @@
                                             <v-btn variant="tonal" size="small" min-height="44" prepend-icon="mdi-pencil-outline"
                                                 :disabled="assessmentLocked || workSaving || workDeleting || workDialogTypeEditing || workDialogModeEditing"
                                                 @click="openDateWorkGrading">Beurteilungen erfassen</v-btn>
+                                            <WorkSubmissionMethod standalone :work="savedWorkDialogWork" :date="workDialog.courseDate?.date || ''"
+                                                :disabled="workSaving || workDeleting || workExerciseBusy || workDialogTypeEditing || workDialogModeEditing"
+                                                @saved="applySavedCourseWork({ data: $event })" />
                                             <WorkGradeVisibility mode="visibility" :work="savedWorkDialogWork"
                                                 :disabled="assessmentLocked || workSaving || workDeleting || workDialogTypeEditing || workDialogModeEditing"
                                                 @saved="applySavedCourseWork({ data: $event })" />
@@ -2739,6 +2743,7 @@ import { clearWorkCreation, pendingWorkCreation, workCreationRequest } from '@/h
 import { assessmentActivityLabel, forgetAssessmentRun, workAssessmentActivity } from '@/helpers/workAssessmentRun'
 import WorkQueueProgress from './WorkQueueProgress.vue'
 import WorkWorkflowOverview from './WorkWorkflowOverview.vue'
+import WorkSubmissionMethod from './WorkSubmissionMethod.vue'
 import WorkGradeVisibility from './WorkGradeVisibility.vue'
 import WorkCompletionToggle from './WorkCompletionToggle.vue'
 import WorkCreationProgress from './WorkCreationProgress.vue'
@@ -2780,7 +2785,7 @@ function courseTableEntry(entry, source) {
 }
 
 export default {
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy },
+    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy },
 
     emits: ['update:activeSemester', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 
@@ -5009,6 +5014,7 @@ export default {
                 id: null,
                 is_group_work: false,
                 automation_enabled: true,
+                submission_method: null,
                 is_random_groups: false,
                 status: [],
                 teaching_course_id: this.selected_course?.id || null,
@@ -5398,7 +5404,7 @@ export default {
                 if (returnToWork && String(response.data?.id) !== String(payload.id)) return
 
                 this.applySavedCourseWork(response)
-                if (!payload.id && workAutomationEnabled(response.data)) {
+                if (!payload.id) {
                     this.startEditingDateWork(response.data)
                     this.dateHandshakeNotice = ''
                     await this.loadCourseTableData(this.selected_course?.id, true)

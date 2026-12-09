@@ -122,6 +122,23 @@ it('opens the requested account immediately after a valid code renews an expired
     $this->assertAuthenticatedAs($this->target, 'web');
 });
 
+it('renews an older verified session with only the authenticator code', function () {
+    $this->actor->forceFill(['two_factor_confirmed_at' => now()->subHour()])->save();
+    $this->actingAs($this->actor, 'web')->withSession([
+        'password_hash_web' => Auth::guard('web')->hashPasswordForCookie($this->actor->getAuthPassword()),
+        'impersonation.verified_mfa' => ['actor_id' => $this->actor->id, 'expires_at' => now()->subMinute()->timestamp],
+    ]);
+    $this->mock(TwoFactorAuthenticationProvider::class, function ($provider) {
+        $provider->shouldReceive('verify')->once()->withArgs(fn ($secret, $code) => $code === '020001')->andReturn(true);
+    });
+
+    $target = ['user_id' => $this->target->id];
+    $this->postJson('/api/admin/impersonation/start', $target)
+        ->assertStatus(428)->assertJsonPath('requires_password', false);
+    $this->postJson('/api/admin/impersonation/start', $target + ['code' => '020001'])->assertOk();
+    $this->assertAuthenticatedAs($this->target, 'web');
+});
+
 it('requires the current account password and code when the session has no matching MFA proof', function () {
     $this->actingAs($this->actor, 'web');
     $this->mock(TwoFactorAuthenticationProvider::class, function ($provider) {

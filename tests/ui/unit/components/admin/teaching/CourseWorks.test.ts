@@ -19,7 +19,9 @@ import { clearWorkDropboxStates, loadWorkExercise, workDropboxStates } from '@/h
 vi.mock('vue-filepond/dist/vue-filepond.js', () => ({ default: () => ({
     name: 'FilePond', props: ['disabled'], emits: ['updatefiles'], template: '<div />',
 }) }))
-vi.mock('@/pages/admin/teaching/overview/components/WorkSubmissionMethod.vue', () => ({ default: { template: '<span />' } }))
+vi.mock('@/pages/admin/teaching/overview/components/WorkSubmissionMethod.vue', () => ({
+    default: { name: 'WorkSubmissionMethod', props: { standalone: Boolean }, template: '<span />' },
+}))
 vi.mock('@/pages/admin/teaching/overview/components/WorkQueueProgress.vue', () => ({ default: { template: '<span />' } }))
 
 vi.mock('@/pages/admin/teaching/overview/components/WorkAssignmentMail.vue', () => ({ default: { template: '<span />' } }))
@@ -376,7 +378,7 @@ describe('New work overview and assessment mode', () => {
         } finally { wrapper.unmount() }
     })
 
-    it('opens the usual automatic workflow from assessment choice and when reopening the saved work', async () => {
+    it('opens the automatic workflow only after explicitly saving the work settings', async () => {
         const previous = { id: 64, teaching_course_id: 2, type: 'A5', title: 'Vorhanden', groups: [], status: {} }
         const work = { ...previous, id: 65, title: 'Beispiel', automation_enabled: true }
         const creation = Promise.withResolvers()
@@ -391,7 +393,7 @@ describe('New work overview and assessment mode', () => {
             await button('A5 - Arbeit').trigger('click')
             await wrapper.findAll('label').find(label => label.text() === 'Titel')!.get('input').setValue(work.title)
             await button('Weiter').trigger('click')
-            expect(wrapper.text()).toContain('2. Beurteilungsart wählen')
+            expect(wrapper.text()).toContain('2. Einstellungen der Arbeit')
             expect(button('Dropbox prüfen')).toBeUndefined()
             expect(wrapper.findComponent({ name: 'FilePond' }).exists()).toBe(false)
             expect(post).not.toHaveBeenCalled()
@@ -399,10 +401,14 @@ describe('New work overview and assessment mode', () => {
             const automatic = button('Automatische Beurteilung')
             await automatic.trigger('click')
             await flushPromises()
+            expect(post).not.toHaveBeenCalled()
+            await wrapper.get('input[value="portal"]').setValue(true)
+            await button('Speichern').trigger('click')
             expect(automatic.element.disabled).toBe(true)
             await automatic.trigger('click')
             expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/course_works', expect.objectContaining({
                 title: work.title, type: work.type, automation_enabled: true, creation_request_id: expect.any(String),
+                submission_method: { channel: 'portal', email: null },
             }))
             expect(post.mock.calls[0][1]).not.toHaveProperty('module_handshake')
             creation.resolve({ data: { data: work } })
@@ -433,13 +439,12 @@ describe('New work overview and assessment mode', () => {
             await button('A5 - Arbeit').trigger('click')
             await title().setValue(work.title)
             await button('Weiter').trigger('click')
-            await button('Manuelle Beurteilung').trigger('click')
             expect(button('Manuelle Beurteilung').attributes('aria-pressed')).toBe('true')
             await button('Zurück zu Typ und Titel').trigger('click')
             expect(button('A5 - Arbeit').attributes('aria-pressed')).toBe('true')
             expect(title().element.value).toBe(work.title)
             await button('Weiter').trigger('click')
-            expect(wrapper.text()).toContain('2. Beurteilungsart wählen')
+            expect(wrapper.text()).toContain('2. Einstellungen der Arbeit')
             expect(button('Ohne Online-Test fortfahren')).toBeUndefined()
             expect(wrapper.findComponent({ name: 'FilePond' }).exists()).toBe(false)
             expect(post).not.toHaveBeenCalled()
@@ -451,6 +456,7 @@ describe('New work overview and assessment mode', () => {
             expect(post.mock.calls[0][1]).not.toHaveProperty('module_handshake')
             expect(post.mock.calls[0][1]).not.toHaveProperty('test_selection')
             expect(button('Beurteilungen erfassen')).toBeDefined()
+            expect(wrapper.getComponent({ name: 'WorkSubmissionMethod' }).props('standalone')).toBe(true)
 
             wrapper.vm.abortEdit()
             await flushPromises()

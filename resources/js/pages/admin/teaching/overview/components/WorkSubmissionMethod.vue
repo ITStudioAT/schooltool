@@ -1,5 +1,7 @@
 <template>
-    <v-btn icon width="40" height="40" variant="text" :aria-label="actionLabel" aria-haspopup="dialog"
+    <v-btn v-if="standalone" variant="tonal" size="small" min-height="44" prepend-icon="mdi-inbox-arrow-down-outline"
+        :disabled="disabled || !work?.id" aria-haspopup="dialog" @click.stop="open">{{ actionLabel }}</v-btn>
+    <v-btn v-else icon width="40" height="40" variant="text" :aria-label="actionLabel" aria-haspopup="dialog"
         :disabled="disabled || !work?.id" @click.stop="open">
         <v-icon icon="mdi-cog-outline" size="20" aria-hidden="true" />
         <v-tooltip activator="parent" location="top" open-on-focus :text="actionLabel" />
@@ -10,8 +12,8 @@
             <v-card-text>
                 <WorkSubmissionFields v-model:channel="channel" v-model:email="email"
                     :disabled="saving || disabled" :lock-reason="lockReason" :portal-closure-notice="portalClosureNotice" />
-                <p v-if="!releaseEnded" class="text-body-2 mt-4">Abgaben können erst nach „Freigabe beenden“ eingesammelt werden.</p>
-                <div v-if="releaseEnded && submissions.length" class="mt-5">
+                <p v-if="!standalone && !releaseEnded" class="text-body-2 mt-4">Abgaben können erst nach „Freigabe beenden“ eingesammelt werden.</p>
+                <div v-if="(standalone || releaseEnded) && submissions.length" class="mt-5">
                     <h3 class="text-subtitle-1 font-weight-bold">Abgaben im Schülerbereich</h3>
                     <ul class="submission-files">
                         <li v-for="file in submissions" :key="file.id">
@@ -45,7 +47,9 @@ import { workForProgressDate } from '@/helpers/workProgress'
 
 import WorkSubmissionFields from './WorkSubmissionFields.vue'
 
-const props = defineProps({ work: { type: Object, required: true }, date: String, disabled: Boolean, portalClosureNotice: String })
+const props = defineProps({
+    work: { type: Object, required: true }, date: String, disabled: Boolean, portalClosureNotice: String, standalone: Boolean,
+})
 const emit = defineEmits(['saved'])
 const releaseEnded = computed(() => Boolean(props.work.status?.student_distribution?.ended_at))
 const method = computed(() => props.work.status?.submission_method || null)

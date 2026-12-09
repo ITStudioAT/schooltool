@@ -780,12 +780,12 @@ class TeachingWorkStudentDistribution
     public function taskForStudent(TeachingCourseWork $work, User $student): ?array
     {
         $status = $this->studentTaskStatus($work, $student);
-        if ($status === null) {
+        if ($status === null || $status === 'manual') {
             $dates = $this->manualTaskDates($work, $student);
 
             return $dates === null ? null : [
                 'id' => $work->id, 'title' => $work->title, 'status' => 'manual', 'dates' => $dates,
-            ] + $this->studentTaskDeadlines($work);
+            ] + $this->studentTaskDeadlines($work) + $this->studentSubmissionDetails($work, $student, 'manual');
         }
         $submission = $this->studentSubmissionDetails($work, $student, $status);
         if ($status === 'released' || ($status === 'ended' && $this->visibleTo($work, $student))) {
@@ -808,16 +808,17 @@ class TeachingWorkStudentDistribution
     public function deadlineSummaryForStudent(TeachingCourseWork $work, User $student): ?array
     {
         $status = $this->studentTaskStatus($work, $student);
+        $method = TeachingWorkSubmissions::method($work);
 
-        if ($status === null) {
+        if ($status === null || $status === 'manual') {
             $dates = $this->manualTaskDates($work, $student);
 
             return $dates === null ? null : [
                 'id' => $work->id, 'status' => 'manual', 'title' => $work->title, 'dates' => $dates,
-            ] + $this->studentTaskDeadlines($work);
+            ] + $this->studentTaskDeadlines($work)
+                + ($method === null ? [] : ['submission_method' => $method]);
         }
 
-        $method = TeachingWorkSubmissions::method($work);
         $personal = app(TeachingWorkPortalReopening::class)->deadlineFor($work, $student, $status);
 
         return ['id' => $work->id, 'status' => $status] + $this->studentTaskDeadlines($work)
@@ -869,6 +870,11 @@ class TeachingWorkStudentDistribution
             return 'email_delivery';
         }
 
+        if ($status === null && TeachingWorkSubmissions::method($work) !== null
+            && $this->manualTaskDates($work, $student) !== null) {
+            return 'manual';
+        }
+
         return $assigned ? $status : null;
     }
 
@@ -886,7 +892,7 @@ class TeachingWorkStudentDistribution
         return ['submission_method' => $method, 'submission_files' => $files,
             'can_submit' => (int) auth()->id() === (int) $student->id && ($method['channel'] ?? null) === 'portal'
                 && ($personal ? ! $personal->isPast()
-                    : in_array($status, ['released', 'email_delivery'], true) && ! TeachingWorkSubmissions::expired($work))]
+                    : in_array($status, TeachingWorkSubmissions::OPEN_TASK_STATUSES, true) && ! TeachingWorkSubmissions::expired($work))]
             + ($personal ? ['submission_deadline_at' => $personal->toIso8601String()] : []);
     }
 

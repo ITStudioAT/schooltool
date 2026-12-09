@@ -23,6 +23,8 @@ class TeachingWorkSubmissions
 {
     public const MAX_FILE_KIB = 20480;
 
+    public const OPEN_TASK_STATUSES = ['released', 'email_delivery', 'manual'];
+
     /** @return array{channel:string,email:?string}|null */
     public static function method(TeachingCourseWork $work): ?array
     {
