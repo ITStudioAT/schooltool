@@ -289,7 +289,9 @@ class RestaurantMenuPlanService
                     ->map(fn (array $icon): array => [
                         'id' => isset($icon['id']) ? (int) $icon['id'] : null,
                         'title' => filled($icon['title'] ?? null) ? trim((string) $icon['title']) : null,
-                        'image_url' => $icon['image_url'] ?? null,
+                        'image_url' => isset($icon['id']) && str_ends_with(strtolower((string) ($icon['image_path'] ?? '')), '.svg')
+                            ? route('restaurant.ingredient-icon', (int) $icon['id'])
+                            : ($icon['image_url'] ?? null),
                         'image_path' => $icon['image_path'] ?? null,
                     ])
                     ->values()
@@ -346,7 +348,7 @@ class RestaurantMenuPlanService
                         ->map(fn ($icon): array => [
                             'id' => $icon->id,
                             'title' => (string) $icon->title,
-                            'image_url' => $icon->image_path ? Storage::disk('public')->url($icon->image_path) : null,
+                            'image_url' => $icon->imageUrl(),
                             'image_path' => $icon->image_path,
                         ])
                         ->values()

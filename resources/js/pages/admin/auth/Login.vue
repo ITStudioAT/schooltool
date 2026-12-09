@@ -136,7 +136,7 @@
 
                     <!-- Step: Enter 2FA Token -->
                     <div class="card-body" v-if="step == 'LOGIN_ENTER_TOKEN'">
-                        <h2 class="step-title">Zwei-Faktor-Code</h2>
+                        <h2 class="step-title">{{ data?.authenticator_enrollment ? 'E-Mail für die Einrichtung bestätigen' : 'Zwei-Faktor-Code' }}</h2>
                         <p class="step-hint school-name">{{ data?.school?.long_name }}</p>
                         <v-form ref="form" v-model="is_valid" @submit.prevent="loginStep3()">
                             <v-alert closable color="success" type="info" density="compact" text="Bitte prüfen Sie Ihre E-Mails" class="mb-3" />
@@ -145,6 +145,27 @@
                         </v-form>
                         <v-btn block color="success" flat size="large" data-testid="admin-login-submit-token" @click="loginStep3()" class="mb-3">Anmelden</v-btn>
                         <v-btn block variant="text" color="warning" data-testid="admin-login-back-from-token" @click="restartLogin">Zurück</v-btn>
+                    </div>
+
+                    <div class="card-body" v-if="step === 'LOGIN_ENROLL_AUTHENTICATOR'">
+                        <h2 class="step-title">Authenticator-App einrichten</h2>
+                        <p class="step-hint">Scannen Sie den QR-Code mit Ihrer App oder geben Sie den Einrichtungsschlüssel ein.</p>
+                        <div class="d-flex justify-center mb-3" v-html="enrollment.qrCode" />
+                        <p class="text-center text-break mb-4"><code>{{ enrollment.manualKey }}</code></p>
+                        <v-form @submit.prevent="submitAuthenticatorEnrollment">
+                            <v-otp-input v-model="twoFactorCode" autofocus length="6" type="number" />
+                            <v-btn block type="submit" color="success" :loading="adminStore.is_loading > 0">Einrichtung bestätigen</v-btn>
+                        </v-form>
+                        <v-btn block variant="text" color="warning" @click="restartLogin">Zurück</v-btn>
+                    </div>
+
+                    <div class="card-body" v-if="step === 'LOGIN_SAVE_RECOVERY_CODES'">
+                        <h2 class="step-title">Wiederherstellungscodes speichern</h2>
+                        <p class="step-hint">Bewahren Sie diese Einmalcodes getrennt von Ihrer Authenticator-App auf.</p>
+                        <ul class="pl-5 mb-4">
+                            <li v-for="code in enrollment.recoveryCodes" :key="code"><code>{{ code }}</code></li>
+                        </ul>
+                        <v-btn block color="success" @click="finishAuthenticatorEnrollment">Weiter zu Schooltool</v-btn>
                     </div>
 
                     <!-- Step: Enter authenticator or recovery code -->
@@ -275,6 +296,7 @@ export default {
             is_password_visible: false,
             twoFactorMode: 'code',
             twoFactorCode: '',
+            enrollment: null,
             recoveryCode: '',
         }
     },
@@ -349,6 +371,7 @@ export default {
             this.data.password = null
             this.data.token_2fa = null
             this.twoFactorCode = ''
+            this.enrollment = null
             this.recoveryCode = ''
             this.twoFactorMode = 'code'
             this.data.remember = true
@@ -429,9 +452,31 @@ export default {
 
             if (this.data.step == 'LOGIN_SUCCESS') {
                 window.location.replace('/admin')
+            } else if (this.data.step === 'LOGIN_ENROLL_AUTHENTICATOR') {
+                this.enrollment = { qrCode: this.data.qr_code_svg, manualKey: this.data.manual_key }
+                this.step = this.data.step
+                this.adminStore.data = null
+                this.adminStore.api_response = null
             } else {
                 this.step = 'LOGIN_ENTER_TOKEN'
             }
+        },
+
+        async submitAuthenticatorEnrollment() {
+            const code = String(this.twoFactorCode || '').replace(/\s+/g, '')
+            if (!/^\d{6}$/.test(code) || this.adminStore.is_loading > 0) return
+
+            const response = await this.adminStore.confirmAuthenticatorEnrollment(code)
+            this.twoFactorCode = ''
+            if (!response) return
+
+            this.enrollment = { recoveryCodes: response.recovery_codes }
+            this.step = 'LOGIN_SAVE_RECOVERY_CODES'
+        },
+
+        finishAuthenticatorEnrollment() {
+            this.enrollment = null
+            window.location.replace('/admin')
         },
     },
 }

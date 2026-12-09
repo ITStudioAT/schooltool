@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Homepage;
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Http\Requests\Homepage\HomepageLoadSchoolsForToolRequest;
 use App\Http\Requests\Homepage\HomepageRoutingRequest;
 use App\Http\Requests\Homepage\RestaurantChangePasswordRequest;
@@ -24,6 +25,7 @@ use App\Models\Import116;
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\User;
+use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use App\Services\HomepageRoutingService;
 use App\Services\LicenceService;
@@ -38,7 +40,6 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\URL;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -173,17 +174,12 @@ class HomepageController extends Controller
         $remember = (bool) ($validated['remember'] ?? false);
         if ($user->is_2fa) {
             abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
-            $school = School::find($validated['school_id']);
-            $adminService->setToken2FaSendingTo2FaEmail(
-                $user,
-                ['school' => ['long_name' => $school->long_name]],
-                'Code für Login'
-            );
-
             $request->session()->regenerate(true);
+            $adminService->sendEmailCode(
+                $user, AdminEmailCodePurpose::HomepageLogin, $user->email_2fa, 'Code für Login', $request->session()->getId(),
+            );
             $request->session()->put(self::EMAIL_LOGIN_CHALLENGE, [
                 'user_id' => $user->id,
-                'code_proof' => $this->homepageCodeProof($user, (string) $user->token_2fa),
                 'remember' => $remember,
             ]);
 
@@ -216,9 +212,9 @@ class HomepageController extends Controller
         $this->ensureHomepageSupportsFactor($user);
 
         $code = $validated['token_2fa'];
-        abort_unless($user->is_2fa
-            && hash_equals($challenge['code_proof'], $this->homepageCodeProof($user, $code))
-            && $user->consumeToken2Fa($code), 423, 'Der Token ist ungültig oder abgelaufen.');
+        abort_unless($user->is_2fa && filled($user->email_2fa) && app(AdminEmailCodes::class)->verify(
+            $user, AdminEmailCodePurpose::HomepageLogin, $user->email_2fa, $code, $request->session()->getId(),
+        ), 423, 'Der Token ist ungültig oder abgelaufen.');
 
         $request->session()->forget(self::EMAIL_LOGIN_CHALLENGE);
 
@@ -235,15 +231,8 @@ class HomepageController extends Controller
 
     private function ensureHomepageSupportsFactor(User $user): void
     {
-        abort_if($user->hasEnabledTwoFactorAuthentication(), 423,
+        abort_if($user->requiresAuthenticator() || $user->hasEnabledTwoFactorAuthentication(), 423,
             'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
-    }
-
-    private function homepageCodeProof(User $user, string $code): string
-    {
-        $challengeData = json_encode([$user->id, $user->password, $user->email_2fa, $code], JSON_THROW_ON_ERROR);
-
-        return hash_hmac('sha256', $challengeData, Crypt::getKey());
     }
 
     private function completeHomepageLogin(User $user, bool $remember, AdminService $adminService): JsonResponse
@@ -414,14 +403,16 @@ class HomepageController extends Controller
         RestaurantHomepageAuthService $authService
     ) {
         return response()->json(
-            $authService->checkEmail($request->validated()['data'])
-        );
+            $authService->verifyEmailForAccountLookup($request->validated()['data'])
+        )->header('Cache-Control', 'private, no-store');
     }
 
     public function restaurantRegisterUser(
         RestaurantRegisterUserRequest $request,
         RestaurantHomepageAuthService $authService
     ) {
+        $authService->assertVerifiedLookup($request->validated()['data']);
+
         return response()->json(
             $authService->register($request->validated()['data'])
         );
@@ -431,6 +422,8 @@ class HomepageController extends Controller
         RestaurantSendLoginCodeRequest $request,
         RestaurantHomepageAuthService $authService
     ) {
+        $authService->assertVerifiedLookup($request->validated()['data']);
+
         return response()->json(
             $authService->sendLoginCode($request->validated()['data'])
         );
@@ -440,6 +433,8 @@ class HomepageController extends Controller
         RestaurantLoginWithCodeRequest $request,
         RestaurantHomepageAuthService $authService
     ) {
+        $authService->assertVerifiedLookup($request->validated()['data']);
+
         return response()->json(
             $authService->loginWithCode($request->validated()['data'])
         );
@@ -449,6 +444,8 @@ class HomepageController extends Controller
         RestaurantLoginWithPasswordRequest $request,
         RestaurantHomepageAuthService $authService
     ) {
+        $authService->assertVerifiedLookup($request->validated()['data']);
+
         return response()->json(
             $authService->loginWithPassword($request->validated()['data'])
         );
@@ -458,6 +455,8 @@ class HomepageController extends Controller
         RestaurantConfirmEmailRequest $request,
         RestaurantHomepageAuthService $authService
     ) {
+        $authService->assertVerifiedLookup($request->validated()['data']);
+
         return response()->json(
             $authService->confirmEmail($request->validated()['data'])
         );

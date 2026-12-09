@@ -188,7 +188,9 @@ class PersonalFolderBucketFake
 
 function personalFolderAccount(string $role = 'super_admin'): User
 {
-    $user = User::factory()->create(['school_id' => School::factory(), 'is_active' => true, 'confirmed_at' => now()]);
+    $user = User::factory()->create([
+        'school_id' => School::factory(), 'is_active' => true, 'confirmed_at' => now(), 'email_verified_at' => now(),
+    ]);
     $user->assignRole(Role::findOrCreate($role, 'web'));
 
     return $user;
@@ -200,7 +202,7 @@ function personalFolderFixture(): array
     $owner = personalFolderAccount();
     $linked = personalFolderAccount();
     $owner->forceFill(['hopper_account_ids' => [$linked->id]])->save();
-    $linked->forceFill(['hopper_account_ids' => [$owner->id]])->save();
+    $linked->forceFill(['email' => $owner->email, 'hopper_account_ids' => [$owner->id]])->save();
     $root = "Users/{$owner->id}/Explorer/";
     $bucket = new PersonalFolderBucketFake;
     $bucket->add($root);
@@ -367,6 +369,7 @@ it('publishes the same confirmed personal changes to independent Windows devices
     $bucket->add('Users/other/Explorer/extern.txt', 'outside');
     $access = app(WindowsExplorerAccess::class);
     $connect = static function (User $user) use ($access, $root): array {
+        confirmImpersonationMfaForTests($user);
         $secret = bin2hex(random_bytes(32));
         $pairing = $access->start(hash('sha256', $secret));
         expect($access->approve($user, rtrim($root, '/'), $pairing['code']))->toBeTrue();

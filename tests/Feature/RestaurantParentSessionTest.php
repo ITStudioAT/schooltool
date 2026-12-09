@@ -8,6 +8,7 @@ use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Services\AdminEmailCodes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -81,7 +82,7 @@ function restaurantParentLoginCode(): string
 }
 
 it('keeps parent codes separate from the pupil code and confines adult child login to restaurant', function () {
-    $this->postJson('/api/homepage/restaurant/send_login_code', ['data' => $this->parentLoginData])
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', ['data' => $this->parentLoginData])
         ->assertOk();
     $token = restaurantParentLoginCode();
     expect($this->student->fresh()->token_2fa)->toBeNull();
@@ -90,10 +91,10 @@ it('keeps parent codes separate from the pupil code and confines adult child log
         ...$this->parentLoginData,
         'email' => $this->student->email,
         'token_2fa' => $token,
-    ]])->assertOk()->assertJsonPath('status', 'RETRY_LOGIN_WITH_CODE');
+    ]])->assertStatus(428);
     $this->assertGuest();
 
-    $response = $this->postJson('/api/homepage/restaurant/login_with_code', ['data' => [
+    $response = verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_code', ['data' => [
         ...$this->parentLoginData,
         'token_2fa' => $token,
     ]])->assertOk()->assertJsonPath('status', 'LOGGED_IN');
@@ -122,42 +123,44 @@ it('keeps parent codes separate from the pupil code and confines adult child log
     $this->postJson('/api/homepage/restaurant/login_with_code', ['data' => [
         ...$this->parentLoginData,
         'token_2fa' => $token,
-    ]])->assertOk()->assertJsonPath('status', 'RETRY_LOGIN_WITH_CODE');
+    ]])->assertStatus(428);
 });
 
 it('binds parent login codes to the challenged email and session', function () {
-    $this->postJson('/api/homepage/restaurant/send_login_code', ['data' => $this->parentLoginData])->assertOk();
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', ['data' => $this->parentLoginData])->assertOk();
     $token = restaurantParentLoginCode();
 
     $this->postJson('/api/homepage/restaurant/login_with_code', ['data' => [
         ...$this->parentLoginData,
         'email' => 'other.parent@example.test',
         'token_2fa' => $token,
-    ]])->assertOk()->assertJsonPath('status', 'RETRY_LOGIN_WITH_CODE');
+    ]])->assertStatus(428);
     $this->assertGuest();
 
+    session()->invalidate();
+    $this->withUnencryptedCookie(config('session.cookie'), '');
     $this->postJson('/api/homepage/restaurant/login_with_code', ['data' => [
         ...$this->parentLoginData,
         'token_2fa' => $token,
-    ]])->assertOk()->assertJsonPath('status', 'RETRY_LOGIN_WITH_CODE');
+    ]])->assertStatus(428);
 });
 
 it('expires restaurant parent codes and limits incorrect attempts', function (bool $expired) {
-    $this->postJson('/api/homepage/restaurant/send_login_code', ['data' => $this->parentLoginData])->assertOk();
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', ['data' => $this->parentLoginData])->assertOk();
     $token = restaurantParentLoginCode();
 
     if ($expired) {
-        $this->travel((int) config('schooltool.token_expire_time') + 1)->minutes();
+        $this->travel(AdminEmailCodes::LIFETIME_MINUTES + 1)->minutes();
     } else {
         foreach (range(1, 5) as $attempt) {
-            $this->postJson('/api/homepage/restaurant/login_with_code', ['data' => [
+            verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_code', ['data' => [
                 ...$this->parentLoginData,
                 'token_2fa' => '000000',
             ]])->assertOk()->assertJsonPath('status', 'RETRY_LOGIN_WITH_CODE');
         }
     }
 
-    $this->postJson('/api/homepage/restaurant/login_with_code', ['data' => [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_code', ['data' => [
         ...$this->parentLoginData,
         'token_2fa' => $token,
     ]])->assertOk()->assertJsonPath('status', 'RETRY_LOGIN_WITH_CODE');
@@ -165,7 +168,7 @@ it('expires restaurant parent codes and limits incorrect attempts', function (bo
 })->with([true, false]);
 
 it('restricts parent password sessions without changing the child password or direct account access', function () {
-    $this->postJson('/api/homepage/restaurant/login_with_password', ['data' => [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_password', ['data' => [
         ...$this->parentLoginData,
         'password' => 'student-password',
     ]])->assertOk()->assertSessionHas(RestrictRestaurantParentSession::SESSION_KEY, $this->student->id);
@@ -177,7 +180,11 @@ it('restricts parent password sessions without changing the child password or di
     ]])->assertForbidden();
     expect(Hash::check('student-password', $this->student->fresh()->password))->toBeTrue();
 
-    $this->postJson('/api/homepage/restaurant/login_with_password', ['data' => [
+    verifyRestaurantLookup($this, ['data' => [
+        'school_id' => $this->parentLoginData['school_id'],
+        'email' => $this->student->email,
+    ]])->assertOk()->assertJsonPath('status', 'USER_FOUND');
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_password', ['data' => [
         ...$this->parentLoginData,
         'email' => $this->student->email,
         'password' => 'student-password',
@@ -187,7 +194,7 @@ it('restricts parent password sessions without changing the child password or di
 });
 
 it('preserves parent confinement when the restaurant SEPA flow logs the child in again', function () {
-    $this->postJson('/api/homepage/restaurant/login_with_password', ['data' => [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_password', ['data' => [
         ...$this->parentLoginData,
         'password' => 'student-password',
     ]])->assertOk();
@@ -222,7 +229,7 @@ it('keeps a parents own restaurant account independent from child session restri
     ]);
     $parent->assignRole('lunch_user');
 
-    $this->postJson('/api/homepage/restaurant/login_with_password', ['data' => [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_password', ['data' => [
         'school_id' => $this->school->id,
         'email' => $parent->email,
         'user_id' => $parent->id,

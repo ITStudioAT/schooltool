@@ -783,12 +783,9 @@ class SchoolService
             abort(403, 'Wechsel zu der Schule nicht möglich.');
         }
 
-        if ($targetUser->is_2fa || $targetUser->hasEnabledTwoFactorAuthentication()) {
+        if ($targetUser->requiresAuthenticator() || $user->hasRole('super_admin')
+            || $targetUser->is_2fa || $targetUser->hasEnabledTwoFactorAuthentication()) {
             abort(423, 'Dieses Konto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte melden Sie sich direkt bei der Zielschule an.');
-        }
-
-        if ($user->hasRole('super_admin') && ! $targetUser->hasRole('super_admin')) {
-            $targetUser->assignRole('super_admin');
         }
 
         if (Auth::check()) {

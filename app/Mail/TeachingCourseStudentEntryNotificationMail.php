@@ -26,10 +26,11 @@ class TeachingCourseStudentEntryNotificationMail extends Mailable
         public TeachingCourseStudentEntry $entry,
         public TeachingEntryDefinition $definition,
     ) {
-        $this->confirmationUrl = URL::signedRoute('teaching-entry-notifications.confirm.show', [
+        $expiresAt = now()->addDays(7);
+        $this->confirmationUrl = URL::temporarySignedRoute('teaching-entry-notifications.confirm.show', $expiresAt, [
             'notification' => $notification,
         ]);
-        $this->trackingUrl = URL::signedRoute('teaching-entry-notifications.open', [
+        $this->trackingUrl = URL::temporarySignedRoute('teaching-entry-notifications.open', $expiresAt, [
             'notification' => $notification,
         ]);
     }

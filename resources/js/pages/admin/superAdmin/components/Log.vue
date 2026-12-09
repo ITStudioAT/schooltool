@@ -33,40 +33,6 @@
                                             title="Anzeigen">
                                             <v-icon size="18">mdi-eye</v-icon>
                                         </v-btn>
-                                        <template v-if="['super_admin'].some((role) => config.roles.includes(role))">
-                                            <!-- Löschen: Stufe 0 -->
-                                            <v-btn
-                                                v-if="getDeleteLevel(logFile.name) === 0"
-                                                icon
-                                                size="small"
-                                                variant="text"
-                                                color="warning"
-                                                @click="setDeleteLevel(logFile.name, 1)"
-                                                title="Löschen">
-                                                <v-icon size="18">mdi-delete</v-icon>
-                                            </v-btn>
-                                            <!-- Löschen: Stufe 1 – Bestätigung -->
-                                            <template v-else>
-                                                <v-btn
-                                                    icon
-                                                    size="small"
-                                                    variant="text"
-                                                    color="success"
-                                                    @click="setDeleteLevel(logFile.name, 0)"
-                                                    title="Abbrechen">
-                                                    <v-icon size="18">mdi-delete-off</v-icon>
-                                                </v-btn>
-                                                <v-btn
-                                                    icon
-                                                    size="small"
-                                                    variant="text"
-                                                    color="error"
-                                                    @click="deleteLog(logFile.name)"
-                                                    title="Endgültig löschen">
-                                                    <v-icon size="18">mdi-delete</v-icon>
-                                                </v-btn>
-                                            </template>
-                                        </template>
                                     </div>
                                 </template>
                             </v-list-item>
@@ -109,7 +75,6 @@
 
 <script>
 import { mapWritableState } from 'pinia'
-import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useLogStore } from '@/stores/admin/LogStore'
 
 export default {
@@ -136,14 +101,12 @@ export default {
         return {
             logStore: null,
             selected_log: null,
-            delete_levels: {},
             is_loaded: false,
             copied: false,
         }
     },
 
     computed: {
-        ...mapWritableState(useAdminStore, ['config']),
         ...mapWritableState(useLogStore, ['logs', 'log']),
         wrapperComponent() {
             return this.embedded ? 'div' : 'v-dialog'
@@ -172,31 +135,15 @@ export default {
 
     methods: {
         async viewLog(filename) {
-            this.delete_levels = {}
             this.selected_log = filename
             this.log = null
             this.copied = false
             await this.logStore.getLog(filename)
         },
-        getDeleteLevel(filename) {
-            return this.delete_levels[filename] ?? 0
-        },
-        setDeleteLevel(filename, level) {
-            const reset = {}
-            Object.keys(this.delete_levels).forEach((key) => (reset[key] = 0))
-            this.delete_levels = { ...reset, [filename]: level }
-        },
         async copyToClipboard() {
             await navigator.clipboard.writeText(this.log)
             this.copied = true
             setTimeout(() => (this.copied = false), 2000)
-        },
-        async deleteLog(filename) {
-            await this.logStore.deleteLog(filename)
-            this.setDeleteLevel(filename, 0)
-            if (this.selected_log === filename) {
-                this.selected_log = null
-            }
         },
     },
 }

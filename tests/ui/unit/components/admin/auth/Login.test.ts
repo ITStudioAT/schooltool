@@ -109,6 +109,39 @@ describe('Admin two-factor challenge', () => {
 
     afterEach(() => vi.restoreAllMocks())
 
+    it('does not navigate until new authenticator setup succeeds and recovery codes are shown', async () => {
+        const context: any = {
+            step: 'LOGIN_ENTER_TOKEN',
+            data: { token_2fa: '123456' },
+            adminStore: {
+                is_loading: 0,
+                api_response: {},
+                loginStep3: vi.fn(async () => {
+                    context.data = { step: 'LOGIN_ENROLL_AUTHENTICATOR', qr_code_svg: '<svg />', manual_key: 'setup-key' }
+                    return true
+                }),
+                confirmAuthenticatorEnrollment: vi.fn().mockResolvedValue({ recovery_codes: ['test-recovery-code'] }),
+            },
+        }
+
+        await methods.loginStep3.call(context)
+        expect(context.step).toBe('LOGIN_ENROLL_AUTHENTICATOR')
+        expect(context.enrollment.manualKey).toBe('setup-key')
+        expect(context.adminStore.api_response).toBeNull()
+        expect(window.location.replace).not.toHaveBeenCalled()
+
+        context.twoFactorCode = ' 123 456 '
+        await methods.submitAuthenticatorEnrollment.call(context)
+        expect(context.adminStore.confirmAuthenticatorEnrollment).toHaveBeenCalledWith('123456')
+        expect(context.enrollment).toEqual({ recoveryCodes: ['test-recovery-code'] })
+        expect(context.step).toBe('LOGIN_SAVE_RECOVERY_CODES')
+        expect(window.location.replace).not.toHaveBeenCalled()
+
+        methods.finishAuthenticatorEnrollment.call(context)
+        expect(context.enrollment).toBeNull()
+        expect(window.location.replace).toHaveBeenCalledWith('/admin')
+    })
+
     it.each(['LOGIN_SUCCESS', 'LOGIN_ENTER_TWO_FACTOR', 'LOGIN_ENTER_TOKEN', 'FAILED'])(
         'starts a fresh document only after completed password authentication: %s',
         async outcome => {

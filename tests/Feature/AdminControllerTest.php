@@ -587,6 +587,7 @@ test('login step 2 rejects a same-school super admin password for a different ac
 });
 
 test('login step 2 handles 2fa enabled users', function () {
+    $this->user->syncRoles(['teacher']);
     $this->user->is_2fa = true;
     $this->user->email_2fa = 'second@example.com';
     $this->user->save();
@@ -613,6 +614,7 @@ test('login step 2 handles 2fa enabled users', function () {
 });
 
 test('login step 2 keeps remember token empty when remember is false', function () {
+    $this->user->syncRoles(['teacher']);
     $this->user->remember_token = null;
     $this->user->save();
     $this->user->refresh();
@@ -722,6 +724,7 @@ test('login allows students timetables admin and moderator roles', function (str
 ]);
 
 test('login step 3 sets remember token when remember is true', function () {
+    $this->user->syncRoles(['teacher']);
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $this->user->is_2fa = true;
@@ -849,6 +852,7 @@ test('load roles requires authentication', function () {
 });
 
 test('unknown password code logs in without changing the password and cannot be reused', function () {
+    $this->user->syncRoles(['teacher']);
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $password = $this->user->password;
@@ -877,6 +881,7 @@ test('unknown password code logs in without changing the password and cannot be 
 });
 
 test('unknown password code rejects invalid expired missing and out-of-session codes', function (string $case) {
+    $this->user->syncRoles(['teacher']);
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $code = $case === 'missing' ? '123456' : startAdminEmailLogin($this, $this->user);
@@ -895,6 +900,7 @@ test('unknown password code rejects invalid expired missing and out-of-session c
 })->with(['invalid', 'expired', 'missing', 'other session']);
 
 test('unknown password code enforces account access at verification', function (string $case) {
+    $this->user->syncRoles(['teacher']);
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $code = startAdminEmailLogin($this, $this->user);
@@ -916,6 +922,7 @@ test('unknown password code enforces account access at verification', function (
 })->with(['inactive', 'unconfirmed', 'no admin role']);
 
 test('unknown password code belongs to the selected school account', function () {
+    $this->user->syncRoles(['teacher']);
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $otherSchool = School::factory()->create();
@@ -925,7 +932,7 @@ test('unknown password code belongs to the selected school account', function ()
         'confirmed_at' => now(),
         'is_active' => true,
     ]);
-    $otherUser->assignRole('admin');
+    $otherUser->assignRole('teacher');
     $data = [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
         'email' => $this->user->email,
@@ -941,6 +948,7 @@ test('unknown password code belongs to the selected school account', function ()
 });
 
 test('unknown password code requires the second email factor before logging in', function () {
+    $this->user->syncRoles(['teacher']);
     $this->withHeader('Origin', config('app.url'));
     Notification::fake();
     $password = $this->user->password;

@@ -54,6 +54,39 @@ function startAdminEmailLogin(TestCase $test, User $user): string
     return lastAdminEmailCode();
 }
 
+function verifyRestaurantLookup(TestCase $test, array $payload): TestResponse
+{
+    $test->withHeader('Origin', config('app.url'));
+    $response = $test->postJson('/api/homepage/restaurant/check_email', $payload);
+    if ($response->status() !== 200 || $response->json('status') !== 'VERIFY_EMAIL') {
+        return $response;
+    }
+
+    $response->assertJsonMissingPath('matched_users')->assertJsonMissingPath('registration_source');
+    carryAdminSessionCookie($test, $response);
+    $payload['data']['code'] = lastAdminEmailCode();
+    $response = $test->postJson('/api/homepage/restaurant/check_email', $payload);
+    carryAdminSessionCookie($test, $response);
+
+    return $response;
+}
+
+function verifiedRestaurantPost(TestCase $test, string $url, array $payload): TestResponse
+{
+    $response = $test->withHeader('Origin', config('app.url'))->withSession([
+        'restaurant.verified_lookup' => [
+            'school_id' => (int) $payload['data']['school_id'],
+            'email' => strtolower(trim($payload['data']['email'])),
+            'expires_at' => now()->addMinutes(15)->timestamp,
+        ],
+    ])->postJson($url, $payload);
+    if ($response->getCookie(config('session.cookie'), false) !== null) {
+        carryAdminSessionCookie($test, $response);
+    }
+
+    return $response;
+}
+
 /**
  * Enable a licensed module explicitly for feature tests exercising its routes.
  */

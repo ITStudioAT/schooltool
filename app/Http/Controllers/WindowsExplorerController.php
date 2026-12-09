@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\ImpersonationSession;
 use App\Services\WindowsExplorerAccess;
 use App\Services\WindowsExplorerPackage;
 use App\Services\WindowsExplorerStorage;
@@ -35,9 +36,13 @@ class WindowsExplorerController extends Controller
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function approve(Request $request): RedirectResponse
+    public function approve(Request $request, ImpersonationSession $security): RedirectResponse
     {
         $user = $this->browserUser($request);
+        if (! $security->hasRecentMfa($request->session(), $user)) {
+            return to_route('admin.windows-explorer.setup', ['verbinden' => 1])
+                ->withErrors(['code' => 'Melden Sie sich für die Gerätefreigabe erneut mit Ihrer Authenticator-App an.']);
+        }
         $code = $request->validate(['code' => ['required', 'regex:/\A[a-fA-F0-9]{12}\z/']])['code'];
         [, $root] = $this->storage->scope($user);
 

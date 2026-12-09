@@ -170,13 +170,16 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::get('/homepage/load_schools_for_tool', [HomepageController::class, 'loadSchoolsForTool']);
     Route::get('/homepage/restaurant/menu-plans', [HomepageController::class, 'restaurantMenuPlans']);
     Route::get('/homepage/restaurant/menu-plans/{id}/print', [HomepageController::class, 'restaurantMenuPlanPrint']);
-    Route::post('/homepage/restaurant/check_email', [HomepageController::class, 'restaurantCheckEmail'])->middleware(['tool-licensed:Restaurant', 'throttle:authentication']);
+    Route::post('/homepage/restaurant/check_email', [HomepageController::class, 'restaurantCheckEmail'])
+        ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
     Route::post('/homepage/restaurant/send_login_code', [HomepageController::class, 'restaurantSendLoginCode'])->middleware(['tool-licensed:Restaurant', 'throttle:authentication']);
     Route::post('/homepage/restaurant/login_with_code', [HomepageController::class, 'restaurantLoginWithCode'])->middleware(['tool-licensed:Restaurant', 'throttle:authentication']);
     Route::post('/homepage/restaurant/login_with_password', [HomepageController::class, 'restaurantLoginWithPassword'])->middleware(['tool-licensed:Restaurant', 'throttle:authentication']);
     Route::post('/homepage/restaurant/change_password', [HomepageController::class, 'restaurantChangePassword'])->middleware(['auth:sanctum', 'tool-licensed:Restaurant', 'throttle:authentication']);
-    Route::post('/homepage/restaurant/register', [HomepageController::class, 'restaurantRegisterUser'])->middleware(['tool-licensed:Restaurant', 'throttle:authentication']);
-    Route::post('/homepage/restaurant/confirm_email', [HomepageController::class, 'restaurantConfirmEmail'])->middleware(['tool-licensed:Restaurant', 'throttle:authentication']);
+    Route::post('/homepage/restaurant/register', [HomepageController::class, 'restaurantRegisterUser'])
+        ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
+    Route::post('/homepage/restaurant/confirm_email', [HomepageController::class, 'restaurantConfirmEmail'])
+        ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
     Route::post('/homepage/restaurant/sepa/store', [HomepageController::class, 'restaurantStoreSepaMandate'])->middleware(['tool-licensed:Restaurant', 'throttle:sepa-flow']);
     Route::post('/homepage/restaurant/sepa/confirm_code', [HomepageController::class, 'restaurantConfirmSepaMandateCode'])->middleware(['tool-licensed:Restaurant', 'throttle:sepa-flow']);
     Route::post('/homepage/restaurant/sepa/resend_code', [HomepageController::class, 'restaurantResendSepaMandateCode'])->middleware(['tool-licensed:Restaurant', 'throttle:sepa-flow']);
@@ -529,6 +532,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::post('/admin/login_step_3', [AdminController::class, 'loginStep3'])->middleware([StartSession::class, 'throttle:authentication']);
     Route::post('/admin/two-factor-challenge', TwoFactorChallengeController::class)
         ->middleware([StartSession::class, 'throttle:two-factor-challenge']);
+    Route::post('/admin/authenticator-enrollment', [AdminController::class, 'confirmAuthenticatorEnrollment'])
+        ->middleware([StartSession::class, 'throttle:authentication', 'throttle:two-factor-management']);
 
     Route::post('/admin/new_teacher_step_email', [AdminController::class, 'newTeacherStepEmail'])->middleware('throttle:authentication');
     Route::post('/admin/new_teacher_step_school', [AdminController::class, 'newTeacherStepSchool'])->middleware('throttle:authentication');

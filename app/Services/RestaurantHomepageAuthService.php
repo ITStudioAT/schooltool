@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Middleware\RestrictRestaurantParentSession;
 use App\Models\Import116;
@@ -29,13 +30,69 @@ class RestaurantHomepageAuthService
         public Import116Service $import116Service,
         public RestaurantSepaMandateService $restaurantSepaMandateService,
         public TeacherListService $teacherListService,
-        public UserService $userService,
+        private readonly AdminEmailCodes $codes,
+        private readonly AdminService $admin,
     ) {}
 
     /**
      * @param  array{school_id:int|string, email:string}  $data
      * @return array<string, mixed>
      */
+    public function verifyEmailForAccountLookup(array $data): array
+    {
+        $schoolId = (int) $data['school_id'];
+        $email = $this->normalizeEmail($data['email']);
+        abort_unless(request()->hasSession(), 419, 'Bitte öffnen Sie die Restaurant-Anmeldung erneut.');
+        $session = request()->session();
+        $code = $data['code'] ?? null;
+        if ($code === null) {
+            $school = School::query()->findOrFail($schoolId);
+            $code = (string) random_int(100000, 999999);
+            $session->forget('restaurant.verified_lookup');
+            $session->put('restaurant.lookup_challenge', [
+                'school_id' => $schoolId,
+                'email' => $email,
+                'digest' => Hash::make($code),
+                'expires_at' => now()->addMinutes(10)->timestamp,
+                'attempts' => 0,
+            ]);
+            Notification::route('mail', EmailAliasResolver::resolveConfigured($email))->notify(new StandardEmail([
+                'from_address' => config('schooltool.noreply_email'),
+                'from_name' => $school->long_name,
+                'logo' => asset('/storage/images/'.$school->logo),
+                'subject' => 'E-Mail für Schooltool Restaurant bestätigen',
+                'markdown' => 'mails.homepage.sendCode',
+                'token_2fa' => $code,
+                'token-expire-time' => 10,
+            ]));
+
+            return ['status' => 'VERIFY_EMAIL', 'email' => $email];
+        }
+
+        $challenge = $session->get('restaurant.lookup_challenge', []);
+        abort_unless(($challenge['school_id'] ?? null) === $schoolId && ($challenge['email'] ?? null) === $email
+            && ($challenge['expires_at'] ?? 0) > now()->timestamp && ($challenge['attempts'] ?? 5) < 5, 422,
+            'Der Code ist falsch oder abgelaufen.');
+        $session->increment('restaurant.lookup_challenge.attempts');
+        abort_unless(Hash::check($code, $challenge['digest']), 422, 'Der Code ist falsch oder abgelaufen.');
+
+        $session->forget('restaurant.lookup_challenge');
+        $session->regenerate(true);
+        $session->put('restaurant.verified_lookup', [
+            'school_id' => $schoolId, 'email' => $email, 'expires_at' => now()->addMinutes(15)->timestamp,
+        ]);
+
+        return $this->checkEmail(['school_id' => $schoolId, 'email' => $email]);
+    }
+
+    public function assertVerifiedLookup(array $data): void
+    {
+        $proof = request()->hasSession() ? request()->session()->get('restaurant.verified_lookup', []) : [];
+        abort_unless(($proof['school_id'] ?? null) === (int) $data['school_id']
+            && ($proof['email'] ?? null) === $this->normalizeEmail($data['email'])
+            && ($proof['expires_at'] ?? 0) > now()->timestamp, 428, 'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.');
+    }
+
     public function checkEmail(array $data): array
     {
         $schoolId = (int) $data['school_id'];
@@ -209,7 +266,7 @@ class RestaurantHomepageAuthService
             if ($registrationSource === 'existing_user' && $user->hasRole('lunch_candidate') && ! $user->hasRole('lunch_user')) {
                 if ($this->newUsersMustConfirmEmail($schoolId) && ! $this->userCanSkipRestaurantConfirmation($user)) {
                     $this->preparePendingRestaurantUser($user);
-                    $this->userService->sendCode($user, 'E-Mail bestaetigen', (string) $user->email);
+                    $this->sendPendingRegistrationCode($user);
 
                     return [
                         'status' => 'CONFIRM_EMAIL',
@@ -271,7 +328,7 @@ class RestaurantHomepageAuthService
 
             if ($this->newUsersMustConfirmEmail($schoolId) && ! in_array($registrationSource, ['teacher_list', 'import116_student', 'import116_parent'], true)) {
                 $this->preparePendingRestaurantUser($user);
-                $this->userService->sendCode($user, 'E-Mail bestaetigen', (string) $user->email);
+                $this->sendPendingRegistrationCode($user);
 
                 return [
                     'status' => 'CONFIRM_EMAIL',
@@ -321,16 +378,18 @@ class RestaurantHomepageAuthService
         $payload = $this->manualRegistrationPayload($schoolId, $normalizedEmail);
 
         if (! $payload || ($payload['status'] ?? null) !== 'pending_email_confirmation') {
-            abort(401, 'Der Code ist falsch oder abgelaufen.');
-        }
-
-        if (($payload['token_2fa'] ?? null) !== $token) {
-            abort(401, 'Der Code ist falsch oder abgelaufen.');
+            return $this->confirmPendingRegistration($schoolId, $normalizedEmail, $token);
         }
 
         $expiresAt = $payload['token_2fa_expires_at'] ?? null;
-        if (! is_string($expiresAt) || now()->greaterThan(Carbon::parse($expiresAt))) {
+        if (! is_string($expiresAt) || now()->greaterThanOrEqualTo(Carbon::parse($expiresAt))
+            || ($payload['session_id'] ?? null) !== session()->getId() || ($payload['attempts'] ?? 5) >= 5) {
             $this->forgetManualRegistration($schoolId, $normalizedEmail);
+            abort(401, 'Der Code ist falsch oder abgelaufen.');
+        }
+        if (! Hash::check($token, (string) ($payload['token_hash'] ?? ''))) {
+            $payload['attempts']++;
+            $this->storeManualRegistrationPayload($schoolId, $normalizedEmail, $payload);
             abort(401, 'Der Code ist falsch oder abgelaufen.');
         }
 
@@ -341,8 +400,7 @@ class RestaurantHomepageAuthService
             $normalizedEmail,
             [
                 'status' => 'email_confirmed',
-                'token_2fa' => null,
-                'token_2fa_expires_at' => null,
+                'session_id' => session()->getId(),
                 'confirmation_token' => $confirmationToken,
                 'confirmation_token_expires_at' => now()->addMinutes($this->manualRegistrationTtlMinutes())->toIso8601String(),
             ]
@@ -399,7 +457,9 @@ class RestaurantHomepageAuthService
             $this->sendParentLoginCode($user, $normalizedEmail);
         } else {
             session()->forget(self::PARENT_CHALLENGE_SESSION_KEY);
-            $this->userService->sendCode($user, 'Ihr Login-Code für das Restaurant', $normalizedEmail);
+            $this->admin->sendEmailCode(
+                $user, AdminEmailCodePurpose::RestaurantLogin, $normalizedEmail, 'Ihr Login-Code für das Restaurant', session()->getId(), portalMail: true,
+            );
         }
 
         return [
@@ -425,7 +485,7 @@ class RestaurantHomepageAuthService
         $isParentLogin = $this->normalizeEmail((string) $user->email) !== $normalizedEmail;
         $tokenIsValid = $isParentLogin
             ? $this->consumeParentLoginCode($user, $normalizedEmail, $token)
-            : $user->consumeToken2Fa($token);
+            : $this->codes->verify($user, AdminEmailCodePurpose::RestaurantLogin, $normalizedEmail, $token, session()->getId());
 
         if (! $tokenIsValid) {
             return [
@@ -789,7 +849,7 @@ class RestaurantHomepageAuthService
     private function sendParentLoginCode(User $user, string $email): void
     {
         $token = (string) random_int(100000, 999999);
-        $expiryMinutes = (int) config('schooltool.token_expire_time');
+        $expiryMinutes = AdminEmailCodes::LIFETIME_MINUTES;
         session()->put(self::PARENT_CHALLENGE_SESSION_KEY, [
             'user_id' => (int) $user->id,
             'school_id' => (int) $user->school_id,
@@ -895,7 +955,8 @@ class RestaurantHomepageAuthService
         $payloadToken = $payload['confirmation_token'] ?? null;
         $expiresAt = $payload['confirmation_token_expires_at'] ?? null;
 
-        if (! is_string($payloadToken) || ! hash_equals($payloadToken, $confirmationToken) || ! is_string($expiresAt) || now()->greaterThan(Carbon::parse($expiresAt))) {
+        if (! is_string($payloadToken) || ! hash_equals($payloadToken, $confirmationToken) || ! is_string($expiresAt)
+            || now()->greaterThanOrEqualTo(Carbon::parse($expiresAt)) || ($payload['session_id'] ?? null) !== session()->getId()) {
             $this->forgetManualRegistration($schoolId, $normalizedEmail);
 
             throw ValidationException::withMessages([
@@ -914,8 +975,10 @@ class RestaurantHomepageAuthService
             $normalizedEmail,
             [
                 'status' => 'pending_email_confirmation',
-                'token_2fa' => $token,
+                'token_hash' => Hash::make($token),
                 'token_2fa_expires_at' => now()->addMinutes($this->manualRegistrationTtlMinutes())->toIso8601String(),
+                'session_id' => session()->getId(),
+                'attempts' => 0,
                 'confirmation_token' => null,
                 'confirmation_token_expires_at' => null,
             ]
@@ -928,8 +991,30 @@ class RestaurantHomepageAuthService
             'subject' => 'Code zur E-Mail-Bestaetigung',
             'markdown' => 'mails.homepage.sendCode',
             'token_2fa' => $token,
-            'token-expire-time' => config('schooltool.token_expire_time'),
+            'token-expire-time' => $this->manualRegistrationTtlMinutes(),
         ]));
+    }
+
+    private function sendPendingRegistrationCode(User $user): void
+    {
+        $this->admin->sendEmailCode(
+            $user, AdminEmailCodePurpose::RestaurantRegistration, $user->email, 'E-Mail bestätigen', session()->getId(), portalMail: true,
+        );
+    }
+
+    private function confirmPendingRegistration(int $schoolId, string $email, string $code): array
+    {
+        $user = User::query()->bySchoolAndRole($schoolId, 'lunch_candidate')->whereRaw('LOWER(email) = ?', [$email])->first();
+        abort_unless($user && ! $user->isExplicitlyInactive() && ! $user->email_verified_at && $this->codes->verify(
+            $user, AdminEmailCodePurpose::RestaurantRegistration, $user->email, $code, session()->getId(),
+        ), 401, 'Der Code ist falsch oder abgelaufen.');
+        $user->forceFill(['email_verified_at' => now()])->save();
+        $this->notifyPendingRestaurantConfirmation($user);
+
+        return [
+            'status' => 'PENDING_CONFIRMATION',
+            'message' => 'Die E-Mail-Adresse ist bestätigt. Die Freischaltung für das Restaurant steht noch aus.',
+        ];
     }
 
     private function notifyPendingRestaurantConfirmation(User $user): void
@@ -1034,12 +1119,12 @@ class RestaurantHomepageAuthService
 
     private function manualRegistrationCacheKey(int $schoolId, string $normalizedEmail): string
     {
-        return 'restaurant:manual-registration:'.$schoolId.':'.sha1($normalizedEmail);
+        return 'restaurant:manual-registration:'.$schoolId.':'.hash('sha256', $normalizedEmail.'|'.session()->getId());
     }
 
     private function manualRegistrationTtlMinutes(): int
     {
-        return (int) config('schooltool.token_expire_time', 15);
+        return AdminEmailCodes::LIFETIME_MINUTES;
     }
 
     private function activeSchoolyearIdForSchool(int $schoolId): ?int

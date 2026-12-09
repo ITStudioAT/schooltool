@@ -17,6 +17,7 @@ class RestaurantCheckEmailRequest extends FormRequest
             'data' => ['array'],
             'data.school_id' => ['required', 'integer', 'exists:schools,id'],
             'data.email' => ['required', 'string', 'email', 'max:255'],
+            'data.code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/'],
         ];
     }
 }

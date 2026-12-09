@@ -556,6 +556,26 @@ export const useAdminStore = defineStore('AdminAdminStore', {
             }
         },
 
+        async confirmAuthenticatorEnrollment(code) {
+            const notification = useNotificationStore()
+            this.is_loading++
+            try {
+                await ensureCsrfCookie()
+                const response = await axios.post('/api/admin/authenticator-enrollment', { code })
+                return response.data
+            } catch (error) {
+                notification.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Einrichtung konnte nicht abgeschlossen werden.',
+                    type: 'error',
+                    timeout: this.config?.timeout,
+                })
+                return false
+            } finally {
+                this.is_loading--
+            }
+        },
+
         async loginTwoFactorChallenge(payload) {
             const notification = useNotificationStore()
             this.is_loading++

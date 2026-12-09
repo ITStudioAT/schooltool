@@ -282,161 +282,20 @@ describe('deleteLog', function () {
         $response->assertStatus(403);
     });
 
-    it('backs up and clears log file successfully', function () {
+    it('preserves application logs and earlier backups even for a superadmin', function () {
         $user = User::factory()->create(['school_id' => $this->school->id]);
         $user->assignRole('super_admin');
+        file_put_contents($this->logPath, "Current log\n");
+        file_put_contents($this->backupPath, "Earlier backup\n");
 
-        // Create test log file with content
-        $originalContent = "Log line 1\nLog line 2\nLog line 3\n";
-        file_put_contents($this->logPath, $originalContent);
-
-        $response = $this->actingAs($user)->postJson('/api/admin/delete_log');
-
-        $response->assertStatus(204);
-
-        // Check that original log file is now empty
-        expect(file_get_contents($this->logPath))->toBe('');
-
-        // Check that backup contains original content
-        expect(file_exists($this->backupPath))->toBeTrue()
-            ->and(file_get_contents($this->backupPath))->toBe($originalContent);
-    });
-
-    it('overwrites existing backup file', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id]);
-        $user->assignRole('super_admin');
-
-        // Create old backup
-        file_put_contents($this->backupPath, "Old backup content\n");
-
-        // Create current log
-        $newContent = "New log content\n";
-        file_put_contents($this->logPath, $newContent);
-
-        $response = $this->actingAs($user)->postJson('/api/admin/delete_log');
-
-        $response->assertStatus(204);
-
-        // Check that backup was overwritten with new content
-        expect(file_get_contents($this->backupPath))->toBe($newContent);
-    });
-
-    it('handles empty log file deletion', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id]);
-        $user->assignRole('super_admin');
-
-        // Create empty log file
-        file_put_contents($this->logPath, '');
-
-        $response = $this->actingAs($user)->postJson('/api/admin/delete_log');
-
-        $response->assertStatus(204);
-
-        expect(file_get_contents($this->logPath))->toBe('')
-            ->and(file_get_contents($this->backupPath))->toBe('');
-    });
-
-    it('creates backup file even if it did not exist before', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id]);
-        $user->assignRole('super_admin');
-
-        // Ensure backup does not exist
-        if (file_exists($this->backupPath)) {
-            unlink($this->backupPath);
-        }
-
-        $content = "Log content to backup\n";
-        file_put_contents($this->logPath, $content);
-
-        $response = $this->actingAs($user)->postJson('/api/admin/delete_log');
-
-        $response->assertStatus(204);
-
-        expect(file_exists($this->backupPath))->toBeTrue()
-            ->and(file_get_contents($this->backupPath))->toBe($content);
-    });
-
-    it('preserves log file permissions after deletion', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id]);
-        $user->assignRole('super_admin');
-
-        file_put_contents($this->logPath, "Test content\n");
-
-        $response = $this->actingAs($user)->postJson('/api/admin/delete_log');
-
-        $response->assertStatus(204);
-
-        // File should still exist but be empty
-        expect(file_exists($this->logPath))->toBeTrue();
-    });
-
-    it('allows only super_admin to delete logs', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id]);
-        $user->assignRole('super_admin');
-
-        file_put_contents($this->logPath, "Test log\n");
-
-        $response = $this->actingAs($user)->postJson('/api/admin/delete_log');
-
-        $response->assertStatus(204);
-    });
-
-    it('handles large log file backup and deletion', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id]);
-        $user->assignRole('super_admin');
-
-        // Create large log file (1000 lines)
-        $largeContent = implode("\n", array_map(fn ($i) => "Log line $i with some content", range(1, 1000)))."\n";
-        file_put_contents($this->logPath, $largeContent);
-
-        $response = $this->actingAs($user)->postJson('/api/admin/delete_log');
-
-        $response->assertStatus(204);
-
-        expect(file_get_contents($this->logPath))->toBe('')
-            ->and(file_get_contents($this->backupPath))->toBe($largeContent);
+        $this->actingAs($user)->postJson('/api/admin/delete_log')->assertForbidden();
+        $this->postJson('/api/admin/delete_log', ['filename' => basename($this->backupPath)])->assertForbidden();
+        expect(file_get_contents($this->logPath))->toBe("Current log\n")
+            ->and(file_get_contents($this->backupPath))->toBe("Earlier backup\n");
     });
 });
 
 describe('integration tests', function () {
-    it('can delete and retrieve log after recreation', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id]);
-        $user->assignRole('super_admin');
-
-        // Create initial log
-        file_put_contents($this->logPath, "Initial log\n");
-
-        // Delete log
-        $deleteResponse = $this->actingAs($user)->postJson('/api/admin/delete_log');
-        $deleteResponse->assertStatus(204);
-
-        // Add new content to log
-        file_put_contents($this->logPath, "New log entry\n");
-
-        // Retrieve new log
-        $getResponse = $this->actingAs($user)->getJson('/api/admin/get_log');
-        $getResponse->assertStatus(200);
-
-        expect($getResponse->getContent())->toBe("New log entry\n");
-    });
-
-    it('maintains separate backup across multiple deletions', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id]);
-        $user->assignRole('super_admin');
-
-        // First deletion
-        file_put_contents($this->logPath, "First log content\n");
-        $this->actingAs($user)->postJson('/api/admin/delete_log');
-
-        expect(file_get_contents($this->backupPath))->toBe("First log content\n");
-
-        // Second deletion (should overwrite backup)
-        file_put_contents($this->logPath, "Second log content\n");
-        $this->actingAs($user)->postJson('/api/admin/delete_log');
-
-        expect(file_get_contents($this->backupPath))->toBe("Second log content\n");
-    });
-
     it('handles user switching between different roles', function () {
         $superAdmin = User::factory()->create(['school_id' => $this->school->id]);
         $superAdmin->assignRole('super_admin');
@@ -454,9 +313,9 @@ describe('integration tests', function () {
         $response2 = $this->actingAs($regularUser)->getJson('/api/admin/get_log');
         $response2->assertForbidden();
 
-        // Super admin can delete
+        // Even a super admin cannot delete
         $response3 = $this->actingAs($superAdmin)->postJson('/api/admin/delete_log');
-        $response3->assertStatus(204);
+        $response3->assertForbidden();
 
         // Regular admin cannot delete
         file_put_contents($this->logPath, "Test log\n");

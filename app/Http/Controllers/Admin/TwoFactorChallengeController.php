@@ -24,7 +24,6 @@ class TwoFactorChallengeController extends Controller
         TwoFactorChallengeRequest $request,
         TwoFactorAuthenticationProvider $provider,
         AdminService $adminService,
-        ImpersonationSession $impersonation,
     ): JsonResponse {
         abort_if(Auth::guard('web')->check(), 409, 'Sie sind bereits angemeldet.');
 
@@ -51,11 +50,11 @@ class TwoFactorChallengeController extends Controller
             'login.id',
             'login.remember',
             'login.two_factor_started_at',
+            'login.two_factor_credentials',
             'login.context',
         ]);
 
-        $adminService->completeLogin($user, $remember);
-        $impersonation->rememberMfa($request->session(), $user);
+        $adminService->completeLogin($user, $remember, authenticatorVerified: true);
 
         return response()->json([
             'step' => 'LOGIN_SUCCESS',
@@ -82,7 +81,11 @@ class TwoFactorChallengeController extends Controller
             && $user->is_active
             && $user->confirmed_at
             && $user->hasAdminShellAccess()
-            && $user->hasEnabledTwoFactorAuthentication();
+            && $user->hasEnabledTwoFactorAuthentication()
+            && hash_equals(
+                app(ImpersonationSession::class)->credentialFingerprint($user),
+                (string) $request->session()->get('login.two_factor_credentials', ''),
+            );
 
         if (! $valid) {
             $this->clearChallenge($request);
@@ -134,6 +137,7 @@ class TwoFactorChallengeController extends Controller
             'login.id',
             'login.remember',
             'login.two_factor_started_at',
+            'login.two_factor_credentials',
             'login.context',
         ]);
     }

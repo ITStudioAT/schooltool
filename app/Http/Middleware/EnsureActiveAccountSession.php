@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\User;
+use App\Services\ImpersonationSession;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -10,6 +11,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureActiveAccountSession
 {
+    public function __construct(private readonly ImpersonationSession $security) {}
+
     public function handle(Request $request, Closure $next): Response
     {
         if (! $request->hasSession()) {
@@ -26,8 +29,11 @@ class EnsureActiveAccountSession
                 continue;
             }
 
-            if (! $user->isExplicitlyInactive()
-                && (! $session->has($guard->getName()) || $user->matchesAuthSession($session, $name))) {
+            $authenticatedWithSession = $session->has($guard->getName());
+            $reauthenticate = $name === 'web' && $authenticatedWithSession && $user->requiresAuthenticator()
+                && ($guard->viaRemember() || ! $this->security->authorizePrivilegedSession($session, $user));
+            if (! $user->isExplicitlyInactive() && ! $reauthenticate
+                && (! $authenticatedWithSession || $user->matchesAuthSession($session, $name))) {
                 continue;
             }
 

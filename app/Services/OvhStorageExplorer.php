@@ -265,7 +265,7 @@ class OvhStorageExplorer
             return $ownRoot;
         }
 
-        $linkedRoots = $this->hopper->mutuallySwitchableAccountUsers($user)
+        $linkedRoots = $this->hopper->linkedAccountsWithSameVerifiedEmail($user)
             ->filter(fn (User $account): bool => $account->hasRole('super_admin'))
             ->map(fn (User $account): string => $this->rootFor($account))
             ->filter($exists);

@@ -30,6 +30,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Services\AdminNavigationService;
 use App\Services\AdminService;
+use App\Services\PrivilegedAuthenticatorEnrollment;
 use App\Services\SchoolService;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\SchoolyearService;
@@ -38,6 +39,7 @@ use App\Services\TeachingWorkEmailDelivery;
 use App\Support\HomeVersionLabel;
 use App\Traits\HasRoleTrait;
 use Composer\InstalledVersions;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
@@ -483,7 +485,7 @@ class AdminController extends Controller
         $user = $request->user();
         abort_unless($user && (int) $user->school_id === (int) $data['school_id'] && $user->email === $data['email'], 403);
 
-        $service->completeLogin($service->updatePasswordWithCode($user, $data));
+        $service->finishPasswordChange($service->updatePasswordWithCode($user, $data));
 
         return response()->json(['step' => 'PASSWORD_UNKNOWN_FINISHED'])
             ->header('Cache-Control', 'no-store, private');
@@ -520,23 +522,22 @@ class AdminController extends Controller
         return response()->json($data, 200);
     }
 
-    public function loginStep3(LoginStep3Request $request)
+    public function loginStep3(LoginStep3Request $request, AdminService $adminService, PrivilegedAuthenticatorEnrollment $enrollment): JsonResponse
     {
-        $adminService = new AdminService;
-        $validated = $request->validated();
+        $data = $adminService->checkLogin($request->validated('data'));
 
-        $data = $adminService->checkLogin($validated['data']);
-        $user = $adminService->login2Fa($data);
-        unset($data['password']);
-        unset($data['token_2fa']);
+        return response()->json($adminService->passwordEmailStep($data, $enrollment))
+            ->header('Cache-Control', 'private, no-store');
+    }
 
-        $data = [
-            'step' => 'LOGIN_SUCCESS',
-            'auth' => true,
-            'user' => $user,
-        ];
+    public function confirmAuthenticatorEnrollment(Request $request, PrivilegedAuthenticatorEnrollment $enrollment, AdminService $adminService): JsonResponse
+    {
+        $validated = $request->validate(['code' => ['required', 'string', 'regex:/\A[0-9]{6}\z/']]);
+        $user = $enrollment->confirm($validated['code']);
+        $adminService->completeLogin($user, authenticatorVerified: true);
 
-        return response()->json($data, 200);
+        return response()->json(['recovery_codes' => $user->recoveryCodes()])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function executeLogout(Request $request)

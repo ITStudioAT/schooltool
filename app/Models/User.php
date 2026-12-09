@@ -464,6 +464,11 @@ class User extends Authenticatable implements MustVerifyEmailContract
         return true;
     }
 
+    public function requiresAuthenticator(): bool
+    {
+        return $this->hasAnyRole(['admin', 'super_admin']);
+    }
+
     public function hasAdminShellAccess(): bool
     {
         if ($this->hasRole('super_admin')) {

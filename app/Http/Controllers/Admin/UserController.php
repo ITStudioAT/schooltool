@@ -401,7 +401,7 @@ class UserController extends Controller
         $user = $this->authorizedProfileUser();
         abort_unless($user, 403, 'Sie haben keine Berechtigung');
 
-        $adminService->completeLogin($adminService->updatePasswordWithCode($user, $request->validated()));
+        $adminService->finishPasswordChange($adminService->updatePasswordWithCode($user, $request->validated()));
 
         return response()->noContent();
     }

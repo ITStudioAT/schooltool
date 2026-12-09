@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Http\Resources\Homepage\RegisterDateBookingResource;
 use App\Http\Resources\Homepage\RegisterDateResource;
 use App\Http\Resources\Homepage\RegisterResource;
@@ -198,7 +199,8 @@ class RegisterService
         ]);
 
         $adminService = new AdminService;
-        $adminService->setToken2Fa($user, ['school' => $school], 'Code zur Bestätigung der E-Mail-Adresse');
+        $adminService->sendEmailCode($user, AdminEmailCodePurpose::SchoolRegistration, $user->email,
+            'Code zur Bestätigung der E-Mail-Adresse', $this->codeContext($data));
 
         $data['user_id'] = $user->id;
         $data['step'] = 'EMAIL_TOKEN';
@@ -208,10 +210,9 @@ class RegisterService
 
     public function sendTokenForLogin($user, array $data): array
     {
-        $school = School::findOrFail($data['school_id']);
-
         $adminService = new AdminService;
-        $adminService->setToken2Fa($user, ['school' => $school], 'Code zur Anmeldung');
+        $adminService->sendEmailCode($user, AdminEmailCodePurpose::SchoolRegistrationLogin, $user->email,
+            'Code zur Anmeldung', $this->codeContext($data));
 
         $data['user_id'] = $user->id;
         $data['step'] = 'LOGIN_TOKEN';
@@ -219,13 +220,16 @@ class RegisterService
         return $data;
     }
 
-    public function checkToken($user, array $data): bool
+    public function checkToken(User $user, array $data, AdminEmailCodePurpose $purpose, bool $consume = true): bool
     {
         $user = $user->fresh();
 
         return $user && ! $user->isExplicitlyInactive()
-            && $user->token_2fa === $data['token_2fa']
-            && $user->token_2fa_expires_at !== null
-            && ! $user->token_2fa_expires_at->isPast();
+            && app(AdminEmailCodes::class)->verify($user, $purpose, $user->email, $data['token_2fa'], $this->codeContext($data), $consume);
+    }
+
+    private function codeContext(array $data): string
+    {
+        return session()->getId().':'.(int) $data['register_id'];
     }
 }

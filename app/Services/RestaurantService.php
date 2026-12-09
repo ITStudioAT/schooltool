@@ -713,7 +713,7 @@ class RestaurantService
         return RestaurantIngredientIcon::query()->create([
             'school_id' => $authUser->school_id,
             'title' => trim((string) $validated['title']),
-            'image_path' => $this->storeImage($validated['image'] ?? null, 'restaurant/ingredient-icons'),
+            'image_path' => $this->storeImage($validated['image'] ?? null, 'restaurant/ingredient-icons', 'local'),
         ]);
     }
 
@@ -721,22 +721,17 @@ class RestaurantService
     {
         $this->ensureIngredientIconBelongsToSchool($authUser, $ingredientIcon);
 
-        $imagePath = $ingredientIcon->image_path;
-
-        if (! empty($validated['remove_image']) && $imagePath) {
-            $this->deleteIngredientIconImage($imagePath);
-            $imagePath = null;
-        }
-
-        if (($validated['image'] ?? null) instanceof UploadedFile) {
-            $this->deleteIngredientIconImage($imagePath);
-            $imagePath = $this->storeImage($validated['image'], 'restaurant/ingredient-icons');
-        }
+        $previousImage = $ingredientIcon->image_path;
+        $uploadedImage = $this->storeImage($validated['image'] ?? null, 'restaurant/ingredient-icons', 'local');
+        $imagePath = $uploadedImage ?? (empty($validated['remove_image']) ? $previousImage : null);
 
         $ingredientIcon->update([
             'title' => trim((string) $validated['title']),
             'image_path' => $imagePath,
         ]);
+        if ($imagePath !== $previousImage) {
+            $this->deleteIngredientIconImage($previousImage);
+        }
 
         return $ingredientIcon->refresh();
     }
@@ -958,6 +953,10 @@ class RestaurantService
         }
 
         if (Storage::disk('local')->exists($imagePath)) {
+            if (str_starts_with($imagePath, 'restaurant/ingredient-icons/')) {
+                Storage::disk('local')->delete($imagePath);
+            }
+
             return;
         }
 
@@ -1302,13 +1301,16 @@ class RestaurantService
         };
     }
 
-    private function storeImage(mixed $file, string $directory): ?string
+    private function storeImage(mixed $file, string $directory, string $disk = 'public'): ?string
     {
         if (! $file instanceof UploadedFile) {
             return null;
         }
 
-        return $file->store($directory, 'public');
+        $path = $file->store($directory, $disk);
+        abort_unless(is_string($path), 503, 'Die Bilddatei konnte nicht gespeichert werden.');
+
+        return $path;
     }
 
     private function ensureFoodBelongsToSchool(User $authUser, RestaurantFood $food): void

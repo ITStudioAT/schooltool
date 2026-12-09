@@ -408,29 +408,36 @@ test('a signed link requires an explicit confirmation and stores the confirmatio
         'email' => 'mother@example.test',
         'informed_at' => now()->subHour(),
     ]);
-    $promptUrl = URL::signedRoute('teaching-entry-notifications.confirm.show', [
+    $this->get(URL::signedRoute('teaching-entry-notifications.confirm.show', ['notification' => $notification]))
+        ->assertForbidden();
+    $expires = now()->addDay();
+    $promptUrl = URL::temporarySignedRoute('teaching-entry-notifications.confirm.show', $expires, [
         'notification' => $notification,
     ]);
 
     $this->get($promptUrl)
         ->assertOk()
-        ->assertSee('Empfang bestätigen');
+        ->assertSee('Empfang bestätigen')
+        ->assertDontSee('Maria Muster')
+        ->assertHeader('Referrer-Policy', 'no-referrer');
     expect($notification->fresh()->confirmed_at)->toBeNull();
 
     Carbon::setTestNow('2026-10-20 15:05:00');
-    $actionUrl = URL::signedRoute('teaching-entry-notifications.confirm.store', [
+    $actionUrl = URL::temporarySignedRoute('teaching-entry-notifications.confirm.store', $expires, [
         'notification' => $notification,
     ]);
     $this->post($actionUrl)
         ->assertOk()
         ->assertSee('Empfang bestätigt')
-        ->assertSee('20.10.2026, 15:05');
+        ->assertDontSee('Maria Muster');
+    $this->post($actionUrl)->assertGone();
+    $this->get($promptUrl)->assertGone();
 
     $notification->refresh();
     expect($notification->confirmed_at?->toDateTimeString())->toBe('2026-10-20 15:05:00')
         ->and($notification->confirmation_method)->toBe('email')
         ->and($notification->confirmed_by_user_id)->toBeNull()
-        ->and($notification->confirmed_by_label)->toBe('Maria Muster');
+        ->and($notification->confirmed_by_label)->toBeNull();
 });
 
 test('the signed tracking image stores when the email was opened', function () {
@@ -442,7 +449,7 @@ test('the signed tracking image stores when the email was opened', function () {
         'informed_at' => now()->subMinute(),
     ]);
     Carbon::setTestNow('2026-10-20 14:50:00');
-    $trackingUrl = URL::signedRoute('teaching-entry-notifications.open', [
+    $trackingUrl = URL::temporarySignedRoute('teaching-entry-notifications.open', now()->addHour(), [
         'notification' => $notification,
     ]);
 

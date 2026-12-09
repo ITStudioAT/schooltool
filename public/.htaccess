@@ -5,6 +5,8 @@
 
     RewriteEngine On
 
+    RewriteRule ^storage/restaurant/ingredient[-_]icons/.*\.svg$ - [F,NC,L]
+
     # Keep deployment notices available even while PHP dependencies are being replaced.
     ErrorDocument 503 /maintenance.html
     RewriteCond %{DOCUMENT_ROOT}/../storage/framework/down -f
@@ -31,6 +33,8 @@
 </IfModule>
 
 <IfModule mod_headers.c>
+    Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
+
     <Files "maintenance.html">
         Header always set Cache-Control "no-store, no-cache, must-revalidate"
         Header always set Retry-After "15"

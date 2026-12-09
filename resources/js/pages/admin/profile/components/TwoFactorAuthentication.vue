@@ -86,7 +86,7 @@
                 <div class="d-flex flex-wrap ga-2">
                     <v-btn color="primary" variant="tonal" @click="requestPassword('viewRecovery')">Wiederherstellungscodes anzeigen</v-btn>
                     <v-btn color="primary" variant="text" @click="requestPassword('regenerate')">Codes neu erzeugen</v-btn>
-                    <v-btn color="error" variant="text" @click="requestPassword('disable')">2FA deaktivieren</v-btn>
+                    <v-btn v-if="!status.required" color="error" variant="text" @click="requestPassword('disable')">2FA deaktivieren</v-btn>
                 </div>
             </template>
 
@@ -267,6 +267,7 @@ export default {
         applyStatus(response) {
             this.status = {
                 enabled: Boolean(response.enabled),
+                required: Boolean(response.required),
                 pending: Boolean(response.pending),
                 confirmed_at: response.confirmed_at || null,
             }

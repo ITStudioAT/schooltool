@@ -57,6 +57,22 @@ beforeEach(function () {
     Role::firstOrCreate(['name' => 'user', 'guard_name' => 'web']);
 });
 
+it('does not disclose registration or account details before email verification', function () {
+    $user = User::factory()->create(['school_id' => $this->school->id, 'email' => 'private@example.test']);
+    $user->assignRole('lunch_user');
+    $this->withHeader('Origin', config('app.url'));
+
+    foreach ([$user->email, 'unregistered@example.test'] as $email) {
+        $this->postJson('/api/homepage/restaurant/check_email', ['data' => [
+            'school_id' => $this->school->id, 'email' => $email,
+        ]])->assertOk()->assertExactJson(['status' => 'VERIFY_EMAIL', 'email' => $email]);
+    }
+
+    $this->postJson('/api/homepage/restaurant/send_login_code', ['data' => [
+        'school_id' => $this->school->id, 'email' => $user->email, 'user_id' => $user->id,
+    ]])->assertStatus(428);
+});
+
 it('finds a direct lunch user by email', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
@@ -67,7 +83,7 @@ it('finds a direct lunch user by email', function () {
     ]);
     $user->assignRole('lunch_user');
 
-    $this->postJson('/api/homepage/restaurant/check_email', [
+    verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'Lunch@Test.local',
@@ -114,7 +130,7 @@ it('includes all linked children when a direct lunch user logs in with a parent 
         'import_user_id' => $importingUser->id,
     ]);
 
-    $response = $this->postJson('/api/homepage/restaurant/check_email', [
+    $response = verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'parent-login@test.local',
@@ -140,7 +156,7 @@ it('sends a restaurant login code for a lunch user', function () {
     ]);
     $user->assignRole('lunch_user');
 
-    $this->postJson('/api/homepage/restaurant/send_login_code', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'login-code@test.local',
@@ -154,8 +170,8 @@ it('sends a restaurant login code for a lunch user', function () {
 
     $user->refresh();
 
-    expect($user->token_2fa)->not->toBeNull()
-        ->and($user->token_2fa_expires_at)->not->toBeNull();
+    expect($user->token_2fa)->toBeNull()
+        ->and($user->token_2fa_expires_at)->toBeNull();
 
     Notification::assertSentOnDemand(StandardEmail::class, function (StandardEmail $notification, array $channels, object $notifiable): bool {
         return ($notifiable->routes['mail'] ?? null) === 'login-code@test.local'
@@ -171,7 +187,7 @@ it('sends a manual restaurant registration code to the configured email alias ta
         ],
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'a@a.at',
@@ -201,15 +217,18 @@ it('logs a lunch user in with a restaurant login code and stores login metadata'
     ]);
     $user->assignRole('lunch_user');
 
-    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.11'])
-        ->postJson('/api/homepage/restaurant/login_with_code', [
-            'data' => [
-                'school_id' => $this->school->id,
-                'email' => 'token-login@test.local',
-                'user_id' => $user->id,
-                'token_2fa' => '123456',
-            ],
-        ])
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.11']);
+    $payload = ['data' => ['school_id' => $this->school->id, 'email' => $user->email, 'user_id' => $user->id]];
+    $response = verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', $payload)->assertOk();
+    carryAdminSessionCookie($this, $response);
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_code', [
+        'data' => [
+            'school_id' => $this->school->id,
+            'email' => 'token-login@test.local',
+            'user_id' => $user->id,
+            'token_2fa' => lastAdminEmailCode(),
+        ],
+    ])
         ->assertOk()
         ->assertJsonPath('status', 'LOGGED_IN');
 
@@ -236,7 +255,7 @@ it('rejects a different account password in restaurant login', function (string 
     ]);
     $admin->assignRole($kind === 'ordinary' ? 'lunch_user' : 'super_admin');
 
-    $this->postJson('/api/homepage/restaurant/login_with_password', ['data' => [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_password', ['data' => [
         'school_id' => $this->school->id,
         'email' => $user->email,
         'user_id' => $user->id,
@@ -263,15 +282,15 @@ it('logs a lunch user in with the restaurant password and stores login metadata'
     ]);
     $user->assignRole('lunch_user');
 
-    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.12'])
-        ->postJson('/api/homepage/restaurant/login_with_password', [
-            'data' => [
-                'school_id' => $this->school->id,
-                'email' => 'password-login@test.local',
-                'user_id' => $user->id,
-                'password' => 'secretpass123',
-            ],
-        ])
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.12']);
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_password', [
+        'data' => [
+            'school_id' => $this->school->id,
+            'email' => 'password-login@test.local',
+            'user_id' => $user->id,
+            'password' => 'secretpass123',
+        ],
+    ])
         ->assertOk()
         ->assertJsonPath('status', 'LOGGED_IN');
 
@@ -340,7 +359,7 @@ it('informs the user when the restaurant confirmation is still pending for the e
     ]);
     $user->assignRole('lunch_candidate');
 
-    $this->postJson('/api/homepage/restaurant/check_email', [
+    verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'pending@test.local',
@@ -375,7 +394,7 @@ it('finds lunch users through import116 parent email', function () {
         'import_user_id' => User::factory()->create(['school_id' => $this->school->id])->id,
     ]);
 
-    $this->postJson('/api/homepage/restaurant/check_email', [
+    verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'parent@test.local',
@@ -399,7 +418,7 @@ it('offers registration for an existing same-school user without lunch role', fu
     ]);
     $user->assignRole('user');
 
-    $this->postJson('/api/homepage/restaurant/check_email', [
+    verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'plain@test.local',
@@ -420,7 +439,7 @@ it('offers registration when the email exists in the teaching teacher list', fun
         'short' => 'TT',
     ]);
 
-    $this->postJson('/api/homepage/restaurant/check_email', [
+    verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'teacher-list@test.local',
@@ -444,7 +463,7 @@ it('offers registration when the email belongs to an import116 student', functio
         'import_user_id' => User::factory()->create(['school_id' => $this->school->id])->id,
     ]);
 
-    $this->postJson('/api/homepage/restaurant/check_email', [
+    verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'student-import@test.local',
@@ -480,7 +499,7 @@ it('offers registration when the email belongs to an import116 parent contact', 
         'import_user_id' => $importingUser->id,
     ]);
 
-    $response = $this->postJson('/api/homepage/restaurant/check_email', [
+    $response = verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'parent-import@test.local',
@@ -542,7 +561,7 @@ it('returns all lunch users linked to one parent email', function () {
         'import_user_id' => $importingUser->id,
     ]);
 
-    $this->postJson('/api/homepage/restaurant/check_email', [
+    verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'family@test.local',
@@ -554,33 +573,23 @@ it('returns all lunch users linked to one parent email', function () {
         ->assertJsonPath('matched_users_count', 2);
 });
 
-it('keeps a restaurant code session restricted even when the account also has admin rights', function () {
+it('cannot establish a restaurant code session for an account with admin rights', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'two_factor_secret' => encrypt(Str::random(32)),
         'two_factor_confirmed_at' => now(),
     ]);
     $user->assignRole(['lunch_user', Role::findOrCreate('admin', 'web')]);
-    $code = $user->setToken2Fa(10);
-    $this->withHeader('Origin', config('app.url'));
-
-    $login = $this->postJson('/api/homepage/restaurant/login_with_code', ['data' => [
+    $payload = ['data' => [
         'school_id' => $this->school->id,
         'email' => $user->email,
         'user_id' => $user->id,
-        'token_2fa' => $code,
-    ]])->assertOk()->assertCookieExpired(Auth::guard('web')->getRecallerName());
-    carryAdminSessionCookie($this, $login);
-    Auth::forgetGuards();
-    Auth::shouldUse('web');
-
-    $this->getJson('/api/homepage/restaurant/bookings')->assertOk();
-    $this->getJson('/api/admin/navigation/profile_menu')->assertForbidden();
-    $this->postJson('/api/homepage/restaurant/change_password', ['data' => [
-        'school_id' => $this->school->id,
-        'new_password' => 'different-password',
-        'confirm_password' => 'different-password',
-    ]])->assertForbidden();
+    ]];
+    $response = verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', $payload)->assertOk();
+    carryAdminSessionCookie($this, $response);
+    $payload['data']['token_2fa'] = lastAdminEmailCode();
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_code', $payload)->assertStatus(423);
+    $this->assertGuest('web');
 });
 
 it('preserves an account suspension during restaurant registration and sign-in', function () {
@@ -590,12 +599,12 @@ it('preserves an account suspension during restaurant registration and sign-in',
     ]);
 
     $data = ['school_id' => $this->school->id, 'email' => $user->email];
-    $this->postJson('/api/homepage/restaurant/register', ['data' => $data])->assertStatus(423);
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', ['data' => $data])->assertStatus(423);
     expect($user->refresh()->isExplicitlyInactive())->toBeTrue()
         ->and($user->hasRole('lunch_user'))->toBeFalse();
 
     $user->assignRole('lunch_user');
-    $this->postJson('/api/homepage/restaurant/send_login_code', ['data' => $data + ['user_id' => $user->id]])
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', ['data' => $data + ['user_id' => $user->id]])
         ->assertForbidden();
     $this->assertGuest('web');
     Notification::assertNothingSent();
@@ -610,7 +619,7 @@ it('preserves an account suspension when registering from a linked import record
         'email' => 'import-school@example.com',
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', ['data' => [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', ['data' => [
         'school_id' => $this->school->id,
         'email' => $import->email,
     ]])->assertStatus(423);
@@ -626,7 +635,7 @@ it('adds lunch_user to an existing same-school user during registration', functi
     ]);
     $user->assignRole('user');
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'existing-role@test.local',
@@ -658,7 +667,7 @@ it('keeps an existing lunch candidate pending when email confirmation is still r
     ]);
     $user->assignRole('lunch_candidate');
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'candidate@test.local',
@@ -694,7 +703,7 @@ it('allows existing dashboard users with a pending lunch role to register withou
     $user->assignRole('lunch_candidate');
     $user->assignRole('teacher');
 
-    $this->postJson('/api/homepage/restaurant/check_email', [
+    verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'dashboard-candidate@test.local',
@@ -705,7 +714,7 @@ it('allows existing dashboard users with a pending lunch role to register withou
         ->assertJsonPath('registration_source', 'existing_user')
         ->assertJsonPath('existing_user.email', 'dashboard-candidate@test.local');
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'dashboard-candidate@test.local',
@@ -744,7 +753,7 @@ it('allows existing users with pending lunch role and direct access roles to reg
     $user->assignRole('lunch_candidate');
     $user->assignRole($roleName);
 
-    $this->postJson('/api/homepage/restaurant/check_email', [
+    verifyRestaurantLookup($this, [
         'data' => [
             'school_id' => $this->school->id,
             'email' => "{$roleName}-candidate@test.local",
@@ -755,7 +764,7 @@ it('allows existing users with pending lunch role and direct access roles to reg
         ->assertJsonPath('registration_source', 'existing_user')
         ->assertJsonPath('existing_user.email', "{$roleName}-candidate@test.local");
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => "{$roleName}-candidate@test.local",
@@ -788,7 +797,7 @@ it('creates a lunch user from the teacher list when registration is confirmed im
         'short' => 'TT',
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'teacher-create@test.local',
@@ -823,7 +832,7 @@ it('creates a lunch user from the teacher list without restaurant confirmation w
         'short' => 'TS',
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'teacher-skip-confirm@test.local',
@@ -858,7 +867,7 @@ it('creates a lunch user from import116 student data when registration is confir
         'import_user_id' => User::factory()->create(['school_id' => $this->school->id])->id,
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'student-create@test.local',
@@ -895,7 +904,7 @@ it('creates a lunch user from import116 student data without restaurant confirma
         'import_user_id' => User::factory()->create(['school_id' => $this->school->id])->id,
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'student-skip-confirm@test.local',
@@ -943,7 +952,7 @@ it('creates a dedicated parent lunch user from import116 contact data', function
         'import_user_id' => $importingUser->id,
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'parent-create@test.local',
@@ -994,7 +1003,7 @@ it('creates a dedicated parent lunch user from import116 contact data without re
         'import_user_id' => $importingUser->id,
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'parent-skip-confirm@test.local',
@@ -1021,7 +1030,7 @@ it('creates a dedicated parent lunch user from import116 contact data without re
 });
 
 it('sends a confirmation code for an unknown manual registration without saving the user', function () {
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-create@test.local',
@@ -1041,7 +1050,7 @@ it('creates a lunch candidate for an unknown email only after email confirmation
     $schoolTool->restaurant_new_users_must_confirm_email = true;
     $schoolTool->save();
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-create@test.local',
@@ -1055,7 +1064,7 @@ it('creates a lunch candidate for an unknown email only after email confirmation
         return $emailToken !== '';
     });
 
-    $confirmResponse = $this->postJson('/api/homepage/restaurant/confirm_email', [
+    $confirmResponse = verifiedRestaurantPost($this, '/api/homepage/restaurant/confirm_email', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-create@test.local',
@@ -1070,7 +1079,7 @@ it('creates a lunch candidate for an unknown email only after email confirmation
 
     expect(User::query()->where('school_id', $this->school->id)->where('email', 'manual-create@test.local')->doesntExist())->toBeTrue();
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-create@test.local',
@@ -1105,7 +1114,7 @@ it('sends pending confirmation emails to the user and the configured confirmer f
     $schoolTool->restaurant_new_users_confirmer_email = 'freigabe@test.local';
     $schoolTool->save();
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-confirm@test.local',
@@ -1119,7 +1128,7 @@ it('sends pending confirmation emails to the user and the configured confirmer f
         return $emailToken !== '';
     });
 
-    $confirmResponse = $this->postJson('/api/homepage/restaurant/confirm_email', [
+    $confirmResponse = verifiedRestaurantPost($this, '/api/homepage/restaurant/confirm_email', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-confirm@test.local',
@@ -1127,7 +1136,7 @@ it('sends pending confirmation emails to the user and the configured confirmer f
         ],
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-confirm@test.local',
@@ -1269,7 +1278,7 @@ it('rejects unsigned restaurant approval links', function () {
 });
 
 it('creates and logs in a lunch user for an unknown email after email confirmation and name entry when restaurant confirmation is disabled', function () {
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-login@test.local',
@@ -1283,7 +1292,7 @@ it('creates and logs in a lunch user for an unknown email after email confirmati
         return $emailToken !== '';
     });
 
-    $confirmResponse = $this->postJson('/api/homepage/restaurant/confirm_email', [
+    $confirmResponse = verifiedRestaurantPost($this, '/api/homepage/restaurant/confirm_email', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-login@test.local',
@@ -1291,7 +1300,7 @@ it('creates and logs in a lunch user for an unknown email after email confirmati
         ],
     ]);
 
-    $response = $this->postJson('/api/homepage/restaurant/register', [
+    $response = verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-login@test.local',
@@ -1325,7 +1334,7 @@ it('creates and logs in a lunch user for an unknown email after email confirmati
 });
 
 it('stores a chosen password for an unknown email when restaurant confirmation is disabled', function () {
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-password@test.local',
@@ -1339,7 +1348,7 @@ it('stores a chosen password for an unknown email when restaurant confirmation i
         return $emailToken !== '';
     });
 
-    $confirmResponse = $this->postJson('/api/homepage/restaurant/confirm_email', [
+    $confirmResponse = verifiedRestaurantPost($this, '/api/homepage/restaurant/confirm_email', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-password@test.local',
@@ -1349,7 +1358,7 @@ it('stores a chosen password for an unknown email when restaurant confirmation i
 
     $plainPassword = 'secretpass123';
 
-    $response = $this->postJson('/api/homepage/restaurant/register', [
+    $response = verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-password@test.local',
@@ -1379,7 +1388,7 @@ it('stores a chosen password for an unknown email when restaurant confirmation i
     $schoolTool->restaurant_new_users_must_confirm_email = true;
     $schoolTool->save();
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-password-pending@test.local',
@@ -1393,7 +1402,7 @@ it('stores a chosen password for an unknown email when restaurant confirmation i
         return $emailToken !== '';
     });
 
-    $confirmResponse = $this->postJson('/api/homepage/restaurant/confirm_email', [
+    $confirmResponse = verifiedRestaurantPost($this, '/api/homepage/restaurant/confirm_email', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-password-pending@test.local',
@@ -1403,7 +1412,7 @@ it('stores a chosen password for an unknown email when restaurant confirmation i
 
     $plainPassword = 'secretpass123';
 
-    $response = $this->postJson('/api/homepage/restaurant/register', [
+    $response = verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-password-pending@test.local',
@@ -1429,7 +1438,7 @@ it('stores a chosen password for an unknown email when restaurant confirmation i
 });
 
 it('requires first and last name after an unknown email was confirmed', function () {
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-missing@test.local',
@@ -1443,7 +1452,7 @@ it('requires first and last name after an unknown email was confirmed', function
         return $emailToken !== '';
     });
 
-    $confirmResponse = $this->postJson('/api/homepage/restaurant/confirm_email', [
+    $confirmResponse = verifiedRestaurantPost($this, '/api/homepage/restaurant/confirm_email', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-missing@test.local',
@@ -1451,7 +1460,7 @@ it('requires first and last name after an unknown email was confirmed', function
         ],
     ]);
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'manual-missing@test.local',
@@ -1463,14 +1472,14 @@ it('requires first and last name after an unknown email was confirmed', function
 });
 
 it('resends the email confirmation code for unknown manual registrations without saving the user', function () {
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'confirm-create@test.local',
         ],
     ])->assertOk();
 
-    $this->postJson('/api/homepage/restaurant/register', [
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
             'school_id' => $this->school->id,
             'email' => 'confirm-create@test.local',

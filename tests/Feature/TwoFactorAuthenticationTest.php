@@ -3,10 +3,12 @@
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\ImpersonationSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -196,7 +198,8 @@ test('recovery codes require confirmation can be regenerated and old codes stop 
         ->and($this->user->fresh()->recoveryCodes())->toBe($newCodes);
 });
 
-test('a user can cancel pending setup and disable confirmed two factor authentication', function () {
+test('a non-privileged user can cancel pending setup and disable confirmed two factor authentication', function () {
+    $this->user->syncRoles([Role::findOrCreate('teacher', 'web')]);
     $this->user->forceFill([
         'two_factor_secret' => encrypt(TWO_FACTOR_SECRET),
         'two_factor_recovery_codes' => encrypt(json_encode(['pending-code'])),
@@ -230,20 +233,51 @@ test('a user can cancel pending setup and disable confirmed two factor authentic
         ->and($this->user->two_factor_confirmed_at)->toBeNull();
 });
 
-test('users without confirmed two factor authentication continue to log in normally', function () {
-    $response = $this->postJson('/api/admin/login_step_2', [
-        'data' => [
-            'step' => 'LOGIN_ENTER_PASSWORD',
-            'email' => $this->user->email,
-            'password' => 'password',
-            'remember' => true,
-            'school' => ['id' => $this->school->id, 'long_name' => $this->school->long_name],
-        ],
-    ]);
+test('privileged users enroll a real authenticator before gaining access', function (string $role) {
+    Notification::fake();
+    $this->user->syncRoles([Role::findOrCreate($role, 'web')]);
+    $this->user->forceFill(['email_verified_at' => now()])->save();
+    $credentials = [
+        'step' => 'LOGIN_ENTER_PASSWORD',
+        'email' => $this->user->email,
+        'password' => 'password',
+        'remember' => true,
+        'school' => ['id' => $this->school->id],
+    ];
 
-    $response->assertOk()->assertJson(['step' => 'LOGIN_SUCCESS'])->assertJsonMissingPath('password');
+    $this->postJson('/api/admin/password_unknown_step_school', ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL', 'email' => $this->user->email, 'school_id' => $this->school->id,
+    ]])->assertStatus(423);
+    $response = $this->postJson('/api/admin/login_step_2', ['data' => $credentials])
+        ->assertOk()->assertJsonPath('authenticator_enrollment', true);
+    $this->assertGuest('web');
+    carryAdminSessionCookie($this, $response);
+
+    $credentials['step'] = 'LOGIN_ENTER_TOKEN';
+    $credentials['token_2fa'] = lastAdminEmailCode();
+    $response = $this->postJson('/api/admin/login_step_3', ['data' => $credentials])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_ENROLL_AUTHENTICATOR')->assertJsonMissingPath('recovery_codes');
+    $this->assertGuest('web');
+    carryAdminSessionCookie($this, $response);
+    expect($this->user->fresh()->two_factor_confirmed_at)->toBeNull();
+    $this->getJson('/api/admin/two-factor-authentication')->assertUnauthorized();
+
+    $code = (new Google2FA)->getCurrentOtp($response->json('manual_key'));
+    $confirmed = $this->postJson('/api/admin/authenticator-enrollment', ['code' => $code])
+        ->assertOk()->assertJsonCount(8, 'recovery_codes');
     $this->assertAuthenticatedAs($this->user, 'web');
-});
+    expect($this->user->fresh()->remember_token)->toBeNull();
+    carryAdminSessionCookie($this, $confirmed);
+    Auth::forgetGuards();
+    $this->getJson('/api/admin/two-factor-authentication')->assertOk()->assertJsonPath('enabled', true);
+    $recentPassword = $this->postJson('/api/admin/confirm-password', ['password' => 'password'])->assertOk();
+    carryAdminSessionCookie($this, $recentPassword);
+    $this->deleteJson('/api/admin/two-factor-authentication')->assertForbidden();
+
+    $this->travel(31)->minutes();
+    Auth::forgetGuards();
+    $this->getJson('/api/admin/two-factor-authentication')->assertUnauthorized();
+})->with(['admin', 'super_admin']);
 
 test('unknown password email code still requires the configured authenticator or recovery code', function (string $factor) {
     Notification::fake();
@@ -332,6 +366,7 @@ test('a recovery code completes login once and cannot be reused', function () {
         'login.id' => $this->user->id,
         'login.remember' => false,
         'login.two_factor_started_at' => now()->timestamp,
+        'login.two_factor_credentials' => app(ImpersonationSession::class)->credentialFingerprint($this->user->fresh()),
         'login.context' => 'admin',
     ];
 
@@ -355,6 +390,7 @@ test('two factor challenge attempts are rate limited', function () {
         'login.id' => $this->user->id,
         'login.remember' => false,
         'login.two_factor_started_at' => now()->timestamp,
+        'login.two_factor_credentials' => app(ImpersonationSession::class)->credentialFingerprint($this->user->fresh()),
         'login.context' => 'admin',
     ];
 

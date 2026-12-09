@@ -171,6 +171,16 @@ test('admin shell user can switch to a stored hopper account', function () {
     expect(Auth::guard('web')->id())->toBe($this->targetUser->id);
 });
 
+test('switching to a stored privileged account requires direct authentication', function () {
+    $this->targetUser->assignRole('admin');
+    $this->currentUser->forceFill(['hopper_account_ids' => [$this->targetUser->id]])->save();
+    $this->actingAs($this->currentUser, 'web');
+
+    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $this->targetUser->id])
+        ->assertStatus(423);
+    $this->assertAuthenticatedAs($this->currentUser, 'web');
+});
+
 test('admin shell user can remove hopper accounts and clears reciprocal links', function () {
     $this->currentUser->forceFill([
         'hopper_account_ids' => [$this->targetUser->id],

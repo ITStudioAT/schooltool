@@ -64,14 +64,16 @@ class UserHopperService
     }
 
     /** @return Collection<int, User> */
-    public function mutuallySwitchableAccountUsers(User $user): Collection
+    public function linkedAccountsWithSameVerifiedEmail(User $user): Collection
     {
-        if (! $this->canUseAsHopperTarget($user) || ! $this->isActiveHopperTarget($user) || $this->requiresTwoFactor($user)) {
+        if (! $this->isActiveHopperTarget($user) || ! $user->email_verified_at) {
             return collect();
         }
 
-        return $this->switchableAccountUsers($user)
-            ->filter(fn (User $account): bool => in_array($user->id, $this->normalizeHopperAccountIds($account->hopper_account_ids), true))
+        return $this->availableHopperTargets($this->normalizeHopperAccountIds($user->hopper_account_ids))
+            ->filter(fn (User $account): bool => $this->isActiveHopperTarget($account) && $account->email_verified_at
+                && strcasecmp(trim($user->email), trim($account->email)) === 0
+                && in_array($user->id, $this->normalizeHopperAccountIds($account->hopper_account_ids), true))
             ->values();
     }
 
@@ -330,7 +332,7 @@ class UserHopperService
 
     private function requiresTwoFactor(User $target): bool
     {
-        return $target->hasEnabledTwoFactorAuthentication() || (bool) $target->is_2fa;
+        return $target->requiresAuthenticator() || $target->hasEnabledTwoFactorAuthentication() || (bool) $target->is_2fa;
     }
 
     /**

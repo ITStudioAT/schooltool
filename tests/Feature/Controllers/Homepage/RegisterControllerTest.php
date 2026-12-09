@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Models\Licence;
 use App\Models\Register;
 use App\Models\RegisterDate;
@@ -7,6 +8,8 @@ use App\Models\RegisterDateBooking;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Notifications\StandardEmail;
+use App\Services\AdminEmailCodes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -15,6 +18,14 @@ use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
+
+function registerCodeForTest($test, User $user, int $registerId, AdminEmailCodePurpose $purpose): string
+{
+    $start = $test->withHeader('Origin', config('app.url'))->get('/sanctum/csrf-cookie')->assertNoContent();
+    carryAdminSessionCookie($test, $start);
+
+    return app(AdminEmailCodes::class)->issue($user, $purpose, $user->email, session()->getId().':'.$registerId);
+}
 
 beforeEach(function () {
     // Create roles
@@ -72,12 +83,16 @@ beforeEach(function () {
 it('keeps a staff booking login out of the admin area and revokes it on account suspension', function () {
     $user = $this->user;
     $user->assignRole(Role::findOrCreate('admin', 'web'));
-    $code = $user->setToken2Fa(10);
     $user->forceFill([
         'two_factor_secret' => encrypt(Str::random(32)),
         'two_factor_confirmed_at' => now(),
     ])->save();
     $this->withHeader('Origin', config('app.url'));
+
+    $start = $this->postJson('/api/homepage/register/check_email', ['data' => [
+        'step' => 'EMAIL', 'school_id' => $user->school_id, 'register_id' => $this->register->id, 'email' => $user->email,
+    ]])->assertOk()->assertJsonPath('step', 'LOGIN_TOKEN');
+    carryAdminSessionCookie($this, $start);
 
     $response = $this->postJson('/api/homepage/register/login_token', ['data' => [
         'step' => 'LOGIN_TOKEN',
@@ -85,7 +100,7 @@ it('keeps a staff booking login out of the admin area and revokes it on account 
         'school_id' => $user->school_id,
         'register_id' => $this->register->id,
         'email' => $user->email,
-        'token_2fa' => $code,
+        'token_2fa' => lastAdminEmailCode(),
     ]])->assertOk()->assertJsonPath('step', 'OK');
     $response->assertCookieMissing(Auth::guard('web')->getRecallerName());
     carryAdminSessionCookie($this, $response);
@@ -247,8 +262,8 @@ describe('checkEmail', function () {
         ]);
 
         $user = User::where('email', 'newuser@school.com')->first();
-        expect($user->token_2fa)->not->toBeNull()
-            ->and($user->token_2fa_expires_at)->not->toBeNull();
+        Notification::assertSentOnDemand(StandardEmail::class);
+        expect($user->token_2fa)->toBeNull();
     });
 
     it('sends token for existing user', function () {
@@ -266,9 +281,8 @@ describe('checkEmail', function () {
         $response->assertStatus(200)
             ->assertJsonPath('step', 'LOGIN_TOKEN');
 
-        // User should have token set
-        $this->user->refresh();
-        expect($this->user->token_2fa)->not->toBeNull();
+        Notification::assertSentOnDemand(StandardEmail::class);
+        expect($this->user->fresh()->token_2fa)->toBeNull();
     });
 
     it('validates required fields', function () {
@@ -334,7 +348,7 @@ describe('confirmEmail', function () {
                 'school_id' => $this->school->id,
                 'register_id' => $this->register->id,
                 'email' => 'confirm@school.com',
-                'token_2fa' => '123456',
+                'token_2fa' => registerCodeForTest($this, $user, $this->register->id, AdminEmailCodePurpose::SchoolRegistration),
             ],
         ];
 
@@ -435,7 +449,7 @@ describe('saveUserData', function () {
                 'school_id' => $this->school->id,
                 'register_id' => $this->register->id,
                 'email' => 'savedata@school.com',
-                'token_2fa' => '123456',
+                'token_2fa' => registerCodeForTest($this, $user, $this->register->id, AdminEmailCodePurpose::SchoolRegistration),
                 'last_name' => 'NewLast',
                 'first_name' => 'NewFirst',
                 'phone' => '1234567890',
@@ -499,7 +513,7 @@ describe('loginToken', function () {
                 'school_id' => $this->school->id,
                 'register_id' => $this->register->id,
                 'email' => 'login@school.com',
-                'token_2fa' => '123456',
+                'token_2fa' => registerCodeForTest($this, $user, $this->register->id, AdminEmailCodePurpose::SchoolRegistrationLogin),
             ],
         ];
 

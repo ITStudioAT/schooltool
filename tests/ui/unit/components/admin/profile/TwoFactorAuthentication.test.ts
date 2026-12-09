@@ -101,6 +101,7 @@ describe('Two-factor profile component', () => {
         expect(emit).toHaveBeenCalledWith('updated', {
             enabled: true,
             pending: false,
+            required: false,
             confirmed_at: '2026-07-21T10:00:00+00:00',
         })
     })

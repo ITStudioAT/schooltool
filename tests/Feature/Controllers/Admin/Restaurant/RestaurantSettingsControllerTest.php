@@ -573,7 +573,10 @@ test('ingredient icon CRUD works with svg upload and title ordering', function (
 
     $iconId = $created->json('data.id');
     $icon = RestaurantIngredientIcon::query()->findOrFail($iconId);
-    Storage::disk('public')->assertExists($icon->image_path);
+    $imagePath = $icon->image_path;
+    Storage::disk('local')->assertExists($imagePath);
+    Storage::disk('public')->assertMissing($imagePath);
+    $created->assertJsonPath('data.image_url', route('restaurant.ingredient-icon', $icon));
 
     $updated = $this->post("/api/admin/restaurant/ingredient_icons/{$iconId}", [
         '_method' => 'PUT',
@@ -586,6 +589,7 @@ test('ingredient icon CRUD works with svg upload and title ordering', function (
 
     $icon->refresh();
     expect($icon->image_path)->toBeNull();
+    Storage::disk('local')->assertMissing($imagePath);
 
     $this->deleteJson("/api/admin/restaurant/ingredient_icons/{$iconId}")
         ->assertNoContent();

@@ -3,6 +3,7 @@
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\ImpersonationSession;
 use App\Services\OvhPersonalOperationJournal;
 use App\Services\OvhProductionStorage;
 use Aws\CommandInterface;
@@ -27,8 +28,12 @@ function windowsExplorerUser(string $role = 'super_admin'): User
         'schoolyear_id' => $year->id,
         'is_active' => true,
         'confirmed_at' => now(),
+        'email_verified_at' => now(),
     ]);
     $user->assignRole(Role::findOrCreate($role, 'web'));
+    if ($role === 'super_admin') {
+        confirmImpersonationMfaForTests($user);
+    }
 
     return $user;
 }
@@ -84,11 +89,22 @@ function windowsExplorerPair(User $browser): string
 {
     $secret = bin2hex(random_bytes(32));
     $pair = test()->postJson(route('windows-explorer.start'), ['device_hash' => hash('sha256', $secret)])->assertCreated();
+    app(ImpersonationSession::class)->rememberMfa(app('session.store'), $browser);
     test()->actingAs($browser)->post(route('admin.windows-explorer.approve'), ['code' => $pair->json('code')])->assertRedirect();
 
     return test()->postJson(route('windows-explorer.claim'), ['id' => $pair->json('id'), 'device_secret' => $secret])
         ->assertOk()->json('token');
 }
+
+it('revokes an existing device grant after a password change', function () {
+    $browser = windowsExplorerUser();
+    windowsExplorerOvh($browser);
+    $token = windowsExplorerPair($browser);
+    $browser->setPassword('synthetic-new-password');
+
+    $this->withToken($token)->getJson(route('windows-explorer.status'))
+        ->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
+});
 
 function windowsExplorerReleasePackage(string $packageVersion = '4.5.6.1', bool $withSignature = true): string
 {
@@ -119,6 +135,7 @@ function windowsExplorerReleasePackage(string $packageVersion = '4.5.6.1', bool 
 it('uses the same personal root from a directly signed-in linked account and returns the selected file bytes', function (): void {
     $owner = windowsExplorerUser();
     $linked = windowsExplorerUser();
+    $linked->forceFill(['email' => $owner->email])->save();
     $owner->forceFill(['hopper_account_ids' => [$linked->id]])->save();
     $linked->forceFill(['hopper_account_ids' => [$owner->id]])->save();
     windowsExplorerOvh($owner);
@@ -242,7 +259,7 @@ it('restricts the production MSIX to eligible signed-in accounts', function (): 
         $this->get(route('admin.windows-explorer.setup'))->assertForbidden();
 
         $inactive = windowsExplorerUser()->forceFill(['is_active' => false]);
-        $this->actingAs($inactive)->get(route('admin.windows-explorer.package'))->assertForbidden();
+        $this->actingAs($inactive)->get(route('admin.windows-explorer.package'))->assertRedirect('/admin/login');
     } finally {
         File::delete($path);
     }
@@ -292,6 +309,7 @@ it('protects another account and turns provider failures into a safe unavailable
 it('revokes access and approved pending pairings for only the addressed account', function (): void {
     $owner = windowsExplorerUser();
     $linked = windowsExplorerUser();
+    $linked->forceFill(['email' => $owner->email])->save();
     $owner->forceFill(['hopper_account_ids' => [$linked->id]])->save();
     $linked->forceFill(['hopper_account_ids' => [$owner->id]])->save();
     windowsExplorerOvh($owner);
@@ -304,6 +322,7 @@ it('revokes access and approved pending pairings for only the addressed account'
     $anonymousSecret = bin2hex(random_bytes(32));
     $anonymous = $this->postJson(route('windows-explorer.start'), ['device_hash' => hash('sha256', $anonymousSecret)])
         ->assertCreated()->json();
+    app(ImpersonationSession::class)->rememberMfa(app('session.store'), $owner);
     $this->actingAs($owner)->post(route('admin.windows-explorer.approve'), ['code' => $pending['code']])->assertRedirect();
     $this->get(route('admin.windows-explorer.setup'))->assertSee('Dein Code wurde bestätigt.');
     $this->getJson(route('windows-explorer.status'), $headers)->assertNoContent();

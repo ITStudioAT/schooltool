@@ -2,16 +2,18 @@
 
 namespace App\Http\Controllers\Student;
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Resources\Homepage\SchoolWithLicenceRecource;
 use App\Http\Resources\Teaching\UserResource;
 use App\Models\SchoolTool;
+use App\Services\AdminEmailCodes;
+use App\Services\AdminService;
 use App\Services\LicenceService;
 use App\Services\ParentStudentAccessService;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\StudentService;
-use App\Services\UserService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -60,7 +62,6 @@ class StudentController extends Controller
             abort(404, 'Keine aktive Schuljahr für die Schule gefunden. Wenden Sie sich an den Administrator.');
         }
 
-        $userService = new UserService;
         $data = $validated;
 
         // Checken, ob Email in der Schule existiert
@@ -83,7 +84,9 @@ class StudentController extends Controller
             if ($type === 'login_with_password') {
                 $data['status'] = 'enter_password';
             } elseif ($type === 'login_without_password') {
-                $userService->sendCode($user, 'Ihr Login-Code für das Unterrichtstool', $email);
+                app(AdminService::class)->sendEmailCode(
+                    $user, AdminEmailCodePurpose::TeachingStudentLogin, $email, 'Ihr Login-Code für das Unterrichtstool', session()->getId(), portalMail: true,
+                );
                 $data['status'] = 'code_sent';
             }
 
@@ -126,6 +129,7 @@ class StudentController extends Controller
         $school_id = $validated['school_id'];
         $email = $validated['email'];
         $this->ensureSchoolyearIsActive($school_id, $validated['schoolyear_id']);
+        unset($data['login_code']);
 
         if (($validated['login_context'] ?? 'student') === 'parent') {
             if (! $parentAccess->verifyChallenge(
@@ -150,7 +154,9 @@ class StudentController extends Controller
             abort(403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
         }
 
-        if (! $user->consumeToken2Fa($validated['login_code'])) {
+        if (! app(AdminEmailCodes::class)->verify(
+            $user, AdminEmailCodePurpose::TeachingStudentLogin, $email, $validated['login_code'], session()->getId(),
+        )) {
             // Code ist ungültig
             $data['status'] = 'code_not_valid';
         } else {

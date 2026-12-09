@@ -16,7 +16,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet">
 
     <title>Schooltool</title>
-    <script>
+    <script nonce="{{ Illuminate\Support\Facades\Vite::cspNonce() }}">
         window.schooltoolEchoEnvironment = {{ Illuminate\Support\Js::from(config('frontend.echo')) }};
     </script>
     @if (!app()->runningUnitTests())
@@ -62,7 +62,7 @@
         @endif
     </div>
 
-    {!! CookieConsent::scripts(options: [
+    {!! str_replace('<script ', '<script nonce="'.e(Illuminate\Support\Facades\Vite::cspNonce()).'" ', (string) CookieConsent::scripts(options: [
     'cookie_lifetime' => config('laravel-cookie-consent.cookie_lifetime', 7),
     'reject_lifetime' => config('laravel-cookie-consent.reject_lifetime', 1),
     'disable_page_interaction' => config('laravel-cookie-consent.disable_page_interaction', true),
@@ -98,7 +98,7 @@
     'cookie_reject_btn_text' => CookieConsent::translate('Alle ablehnen'),
     'cookie_preferences_btn_text' => CookieConsent::translate('Einstellungen verwalten'),
     'cookie_preferences_save_text' => CookieConsent::translate('Einstellungen speichern'),
-    ]) !!}
+    ])) !!}
 </body>
 
 </html>

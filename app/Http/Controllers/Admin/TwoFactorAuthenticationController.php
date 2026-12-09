@@ -140,6 +140,7 @@ class TwoFactorAuthenticationController extends Controller
     {
         $this->ensureNotImpersonating();
         $user = $this->user($request);
+        abort_if($user->requiresAuthenticator(), 403, 'Für Admin-Konten ist die Authenticator-App verpflichtend.');
 
         if ($user->two_factor_secret !== null && $user->two_factor_confirmed_at === null) {
             abort(409, 'Brechen Sie die unvollständige Einrichtung stattdessen ab.');
@@ -179,12 +180,13 @@ class TwoFactorAuthenticationController extends Controller
         return $user;
     }
 
-    /** @return array{enabled: bool, pending: bool, confirmed_at: string|null} */
+    /** @return array{enabled: bool, pending: bool, required: bool, confirmed_at: string|null} */
     private function statusPayload(User $user): array
     {
         return [
             'enabled' => $user->hasEnabledTwoFactorAuthentication(),
             'pending' => $user->two_factor_secret !== null && $user->two_factor_confirmed_at === null,
+            'required' => $user->requiresAuthenticator(),
             'confirmed_at' => $user->two_factor_confirmed_at?->toIso8601String(),
         ];
     }

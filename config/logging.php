@@ -51,6 +51,14 @@ return [
     */
 
     'channels' => [
+        'security' => [
+            'driver' => 'single',
+            'path' => storage_path('app/private/security/audit.log'),
+            'level' => 'notice',
+            'locking' => true,
+            'permission' => 0600,
+            'replace_placeholders' => true,
+        ],
 
         'stack' => [
             'driver' => 'stack',

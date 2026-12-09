@@ -132,6 +132,16 @@ class AdminService
         return $this->completeLogin($user, $this->resolveRemember($data));
     }
 
+    public function passwordEmailStep(array $data, PrivilegedAuthenticatorEnrollment $enrollment): array
+    {
+        $user = $this->findUserByEmailAndSchool($data['email'], $data['school']['id']);
+        if ($user->requiresAuthenticator()) {
+            return $enrollment->begin($user, $data['token_2fa']);
+        }
+
+        return ['step' => 'LOGIN_SUCCESS', 'auth' => true, 'user' => $this->login2Fa($data)];
+    }
+
     public function checkEmail(array $data): array
     {
         $users = User::where('email', $data['email'])
@@ -165,6 +175,8 @@ class AdminService
     {
         $user = $this->findUserByEmailAndSchool($data['email'], $data['school_id']);
         $this->validateAdminCanLogin($user);
+        abort_if($user->requiresAuthenticator() && ! $user->hasEnabledTwoFactorAuthentication(), 423,
+            'Bitte melden Sie sich mit Ihrem Kennwort an, um Ihre Authenticator-App einzurichten.');
         $data['school'] = $user->selectedSchool;
         $this->sendEmailCode($user, AdminEmailCodePurpose::EmailLogin, $user->email, 'Code für Login', session()->getId());
 
@@ -175,6 +187,8 @@ class AdminService
     {
         $user = $this->findUserByEmailAndSchool($data['email'], $data['school_id']);
         $this->validateAdminCanLogin($user);
+        abort_if($user->requiresAuthenticator() && ! $user->hasEnabledTwoFactorAuthentication(), 423,
+            'Bitte melden Sie sich mit Ihrem Kennwort an, um Ihre Authenticator-App einzurichten.');
         $codes = app(AdminEmailCodes::class);
         $sessionId = session()->getId();
 
@@ -234,6 +248,19 @@ class AdminService
         return $account;
     }
 
+    public function finishPasswordChange(User $user): void
+    {
+        if ($user->requiresAuthenticator()) {
+            Auth::guard('web')->logout();
+            session()->invalidate();
+            session()->regenerateToken();
+
+            return;
+        }
+
+        $this->completeLogin($user);
+    }
+
     public function check2Fa(array $data): array
     {
         $user = User::where('email', $data['email'])
@@ -243,6 +270,13 @@ class AdminService
         if ($user->hasEnabledTwoFactorAuthentication()) {
             $this->startTwoFactorChallenge($user, $this->resolveRemember($data));
             $data['step'] = 'LOGIN_ENTER_TWO_FACTOR';
+        } elseif ($user->requiresAuthenticator()) {
+            abort_if(Auth::guard('web')->check(), 409, 'Bitte melden Sie sich zuerst ab.');
+            $address = app(PrivilegedAuthenticatorEnrollment::class)->verifiedAddress($user);
+            $this->sendEmailCode($user, AdminEmailCodePurpose::AuthenticatorEnrollment, $address,
+                'Code für die Einrichtung der Authenticator-App', session()->getId());
+            $data['step'] = 'LOGIN_ENTER_TOKEN';
+            $data['authenticator_enrollment'] = true;
         } elseif ($user->is_2fa) {
             abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
             $this->sendEmailCode($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, 'Code für Login', session()->getId());
@@ -254,19 +288,28 @@ class AdminService
         return $data;
     }
 
-    public function completeLogin(User $user, bool $remember = false): User
+    public function completeLogin(User $user, bool $remember = false, bool $authenticatorVerified = false): User
     {
         $this->validateUserCanLogin($user);
+        $privileged = $user->requiresAuthenticator();
+        abort_if($privileged && (! $authenticatorVerified || ! $user->hasEnabledTwoFactorAuthentication()), 423,
+            'Bitte melden Sie sich über die Admin-Anmeldung mit Ihrer Authenticator-App an.');
         if (! $user->schoolyear_id) {
             app(SchoolyearService::class)->ensureActualSchoolyearForUser($user);
         }
 
         $user->login_at = now();
         $user->login_ip = request()->ip();
+        if ($privileged) {
+            $user->setRememberToken(null);
+        }
         $user->save();
 
-        Auth::guard('web')->login($user, $remember);
+        Auth::guard('web')->login($user, $remember && ! $privileged);
         session()->regenerate();
+        if ($authenticatorVerified) {
+            app(ImpersonationSession::class)->rememberMfa(request()->session(), $user);
+        }
 
         return $user;
     }
@@ -291,10 +334,11 @@ class AdminService
         $this->sendTokenEmail($user->email, $data['school']['long_name'], $subject, $token);
     }
 
-    public function sendEmailCode(User $user, AdminEmailCodePurpose $purpose, string $address, string $subject, ?string $context = null): void
+    public function sendEmailCode(User $user, AdminEmailCodePurpose $purpose, string $address, string $subject, ?string $context = null, bool $portalMail = false): void
     {
         $code = app(AdminEmailCodes::class)->issue($user, $purpose, $address, $context);
-        $this->sendTokenEmail($address, $user->selectedSchool->long_name, $subject, $code, AdminEmailCodes::LIFETIME_MINUTES);
+        $school = $user->selectedSchool;
+        $this->sendTokenEmail($address, $school->long_name, $subject, $code, AdminEmailCodes::LIFETIME_MINUTES, $portalMail ? $school : null);
     }
 
     private function findUserByEmailAndSchool(string $email, int $schoolId): User
@@ -308,15 +352,15 @@ class AdminService
         return $user;
     }
 
-    private function sendTokenEmail(string $email, string $fromName, string $subject, int|string $token, ?int $minutes = null): void
+    private function sendTokenEmail(string $email, string $fromName, string $subject, int|string $token, ?int $minutes = null, ?School $portalSchool = null): void
     {
 
         $mail = [
             'from_address' => config('schooltool.noreply_email'),
             'from_name' => $fromName,
-            'logo' => asset('/storage/images/'.config('schooltool.logo')),
+            'logo' => asset('/storage/images/'.($portalSchool?->logo ?? config('schooltool.logo'))),
             'subject' => $subject,
-            'markdown' => 'mails.admin.sendCode',
+            'markdown' => $portalSchool ? 'mails.homepage.sendCode' : 'mails.admin.sendCode',
             'token_2fa' => $token,
             'token-expire-time' => $minutes ?? config('schooltool.token_expire_time'),
         ];
@@ -402,6 +446,7 @@ class AdminService
             'login.id' => $user->getKey(),
             'login.remember' => $remember,
             'login.two_factor_started_at' => now()->timestamp,
+            'login.two_factor_credentials' => app(ImpersonationSession::class)->credentialFingerprint($user),
             'login.context' => 'admin',
         ]);
 

@@ -610,8 +610,7 @@ describe('passwordUnkownSendToken', function () {
             'is_active' => true,
             'confirmed_at' => now(),
         ]);
-        Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
-        $user->assignRole('admin');
+        $user->assignRole(Role::findOrCreate('teacher', 'web'));
 
         config(['schooltool.token_expire_time' => 10]);
 
@@ -647,7 +646,7 @@ describe('loginWithEmailCode', function () {
             'school_id' => $school->id,
         ]);
 
-        $user->assignRole(Role::findOrCreate('admin', 'web'));
+        $user->assignRole(Role::findOrCreate('teacher', 'web'));
         $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
         $data = [
             'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
@@ -669,7 +668,7 @@ describe('loginWithEmailCode', function () {
             'school_id' => $school->id,
         ]);
 
-        $user->assignRole(Role::findOrCreate('admin', 'web'));
+        $user->assignRole(Role::findOrCreate('teacher', 'web'));
         $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
         $data = [
             'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
@@ -688,7 +687,7 @@ describe('loginWithEmailCode', function () {
             'school_id' => $school->id,
         ]);
 
-        $user->assignRole(Role::findOrCreate('admin', 'web'));
+        $user->assignRole(Role::findOrCreate('teacher', 'web'));
         $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
         $data = [
             'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',

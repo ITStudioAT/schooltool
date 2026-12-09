@@ -58,11 +58,12 @@ it('allows a new timetable account to choose its first password after code login
 
     [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
 
-    $this->postJson('/api/homepage/students-timetables/login_step_email', [
+    $start = $this->postJson('/api/homepage/students-timetables/login_step_email', [
         'type' => 'login_without_password',
         'school_id' => $school->id,
         'email' => $import116->email,
     ])->assertSuccessful();
+    carryAdminSessionCookie($this, $start);
 
     $user = User::query()
         ->where('email', $import116->email)
@@ -73,7 +74,7 @@ it('allows a new timetable account to choose its first password after code login
         'school_id' => $school->id,
         'schoolyear_id' => $schoolyear->id,
         'email' => $import116->email,
-        'login_code' => $user->token_2fa,
+        'login_code' => lastAdminEmailCode(),
     ])
         ->assertSuccessful()
         ->assertJsonPath('status', 'login_ok')

@@ -19,6 +19,8 @@ class RestrictModuleSession
 
     public static function login(User $user, string $module): void
     {
+        abort_if($user->requiresAuthenticator(), 423, 'Bitte melden Sie sich mit Ihrer Authenticator-App über die Admin-Anmeldung an.');
+
         $guard = Auth::guard('web');
         session()->invalidate();
         Cookie::queue(Cookie::forget($guard->getRecallerName()));
@@ -34,7 +36,7 @@ class RestrictModuleSession
         }
 
         $allowed = match ($module) {
-            self::RESTAURANT => ['homepage/restaurant', 'homepage/restaurant/*', 'api/homepage/restaurant/*'],
+            self::RESTAURANT => ['homepage/restaurant', 'homepage/restaurant/*', 'api/homepage/restaurant/*', 'assets/restaurant/ingredient-icons/*'],
             self::TEACHING => [
                 'student', 'student/*', 'api/homepage/student/*', 'api/homepage/notes', 'api/homepage/notes/*',
                 'api/number-systems/*', 'api/multiple-choice/*', 'multiple-choice', 'multiple-choice/*',

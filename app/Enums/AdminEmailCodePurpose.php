@@ -6,6 +6,14 @@ enum AdminEmailCodePurpose: string
 {
     case Registration = 'registration';
     case PasswordLogin = 'password-login';
+    case AuthenticatorEnrollment = 'authenticator-enrollment';
+    case HomepageLogin = 'homepage-login';
+    case TeachingStudentLogin = 'teaching-student-login';
+    case TimetableStudentLogin = 'timetable-student-login';
+    case RestaurantLogin = 'restaurant-login';
+    case RestaurantRegistration = 'restaurant-registration';
+    case SchoolRegistration = 'school-registration';
+    case SchoolRegistrationLogin = 'school-registration-login';
     case EmailLogin = 'email-login';
     case EmailLoginSecondFactor = 'email-login-second-factor';
     case ProfileEmail = 'profile-email';

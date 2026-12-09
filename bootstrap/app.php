@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\AbaAccess;
 use App\Http\Middleware\ApiAllowed;
+use App\Http\Middleware\BrowserSecurityHeaders;
 use App\Http\Middleware\EnforceImpersonationSession;
 use App\Http\Middleware\EnsureActiveAccountSession;
 use App\Http\Middleware\RestrictModuleSession;
@@ -22,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        $middleware->prepend(BrowserSecurityHeaders::class);
         $middleware->statefulApi();
         $middleware->appendToGroup('web', EnforceImpersonationSession::class);
         $middleware->appendToGroup('api', EnforceImpersonationSession::class);

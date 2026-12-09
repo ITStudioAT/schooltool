@@ -149,7 +149,8 @@ test('imported course members receive one reusable account and sign in to their 
     $response->assertOk()->assertJsonPath('status', 'code_sent');
     Notification::assertSentOnDemand(StandardEmail::class);
     $this->assertGuest();
-    $code = (string) $linkedAccount->fresh()->token_2fa;
+    carryAdminSessionCookie($this, $response);
+    $code = lastAdminEmailCode();
     $credentials = [
         'type' => 'login_without_password', 'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id, 'email' => $email,
@@ -246,15 +247,16 @@ test('provisions an imported student without a password on the first code login'
         'email' => $import->email,
     ];
 
-    $this->postJson('/api/homepage/student/login_step_email', $credentials)
+    $start = $this->postJson('/api/homepage/student/login_step_email', $credentials)
         ->assertOk()->assertJsonPath('status', 'code_sent');
+    carryAdminSessionCookie($this, $start);
     $student = User::findOrFail($import->refresh()->user_id);
     expect($student->password)->toBeNull();
     $this->assertGuest('web');
 
     $this->postJson('/api/homepage/student/login_step_code', $credentials + [
         'schoolyear_id' => $this->schoolyear->id,
-        'login_code' => $student->token_2fa,
+        'login_code' => lastAdminEmailCode(),
     ])->assertOk()->assertJsonPath('status', 'login_ok');
     $this->assertAuthenticatedAs($student, 'web');
 });
@@ -335,7 +337,7 @@ test('matching import grants the student role to an active account or an unactiv
         'import_user_id' => $this->teacher->id,
     ]);
 
-    $this->postJson('/api/homepage/student/login_step_email', [
+    $start = $this->postJson('/api/homepage/student/login_step_email', [
         'type' => $loginType,
         'school_id' => $this->school->id,
         'email' => $this->student->email,
@@ -367,24 +369,26 @@ test('matching import grants the student role to an active account or an unactiv
         $validCredentials = [...$credentials, 'password' => 'password123'];
     } else {
         Notification::assertSentOnDemand(StandardEmail::class);
+        carryAdminSessionCookie($this, $start);
         $endpoint = '/api/homepage/student/login_step_code';
         $this->postJson($endpoint, [...$credentials, 'login_code' => '000000'])
             ->assertOk()->assertJsonPath('status', 'code_not_valid');
-        $validCredentials = [...$credentials, 'login_code' => (string) $student->token_2fa];
-        $student->token_2fa_expires_at = now()->subMinute();
-        $student->save();
+        $validCredentials = [...$credentials, 'login_code' => lastAdminEmailCode()];
+        $this->travel(11)->minutes();
         $this->postJson($endpoint, $validCredentials)
             ->assertOk()->assertJsonPath('status', 'code_not_valid');
-        $student->token_2fa_expires_at = now()->addMinute();
-        $student->save();
+        $newChallenge = $this->postJson('/api/homepage/student/login_step_email', $credentials)
+            ->assertOk()->assertJsonPath('status', 'code_sent');
+        carryAdminSessionCookie($this, $newChallenge);
+        $validCredentials['login_code'] = lastAdminEmailCode();
     }
 
     $this->assertGuest();
     $this->postJson($endpoint, $validCredentials)
         ->assertOk()->assertJsonPath('status', 'login_ok');
     $this->assertAuthenticatedAs($student, 'web');
-    expect($student->refresh()->login_at)->toBe('2026-03-30 00:05:00')
-        ->and(StudentResource::formatLoginAt($student->login_at))->toBe('30.03.2026  00:05');
+    expect($student->refresh()->login_at)->toBe(now()->toDateTimeString())
+        ->and(StudentResource::formatLoginAt($student->login_at))->toBe(now()->format('d.m.Y  H:i'));
 })->with([
     'inactive account and password' => [false, 'login_with_password'],
     'inactive account and code' => [false, 'login_without_password'],
@@ -449,35 +453,32 @@ test('changed import email does not reactivate a linked inactive student', funct
     Notification::assertNothingSent();
 });
 
-test('a teaching code gives a mixed-role account access only to the teaching module', function (): void {
+test('a teaching code cannot establish a second session for a privileged account', function (): void {
+    Notification::fake();
     $user = $this->student;
     $user->assignRole(Role::findOrCreate('admin', 'web'));
     $user->forceFill([
         'two_factor_secret' => encrypt('test-authenticator-secret'),
         'two_factor_confirmed_at' => now(),
     ])->save();
-    $code = $user->setToken2Fa(10);
     $this->withHeader('Origin', config('app.url'));
 
-    $login = $this->postJson('/api/homepage/student/login_step_code', [
+    $credentials = [
         'type' => 'login_without_password',
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => $user->email,
-        'login_code' => $code,
-    ])->assertOk()->assertJsonPath('status', 'login_ok')
-        ->assertCookieExpired(Auth::guard('web')->getRecallerName());
-    carryAdminSessionCookie($this, $login);
-    Auth::forgetGuards();
-    Auth::shouldUse('web');
-
-    $this->getJson('/api/homepage/student/user')->assertOk();
-    $this->getJson('/api/admin/navigation/profile_menu')->assertForbidden();
+    ];
+    $start = $this->postJson('/api/homepage/student/login_step_email', $credentials)->assertOk();
+    carryAdminSessionCookie($this, $start);
+    $this->postJson('/api/homepage/student/login_step_code', $credentials + ['login_code' => lastAdminEmailCode()])
+        ->assertStatus(423);
+    $this->assertGuest('web');
     $this->getJson('/api/admin/config?include_school_infos=1')->assertOk()
         ->assertJsonPath('is_auth', false)->assertJsonPath('user', null)->assertJsonMissingPath('school_infos');
     $this->postJson('/api/homepage/student/change_password', [
         'new_password' => 'different-password', 'confirm_password' => 'different-password',
-    ])->assertForbidden();
+    ])->assertUnauthorized();
 });
 
 test('login step password authenticates with valid password', function () {

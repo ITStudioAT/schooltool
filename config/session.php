@@ -2,6 +2,8 @@
 
 use Illuminate\Support\Str;
 
+$previousCookieName = env('SESSION_COOKIE', Str::slug((string) env('APP_NAME', 'laravel')).'-session');
+
 return [
 
     /*
@@ -127,10 +129,9 @@ return [
     |
     */
 
-    'cookie' => env(
-        'SESSION_COOKIE',
-        Str::slug((string) env('APP_NAME', 'laravel')).'-session'
-    ),
+    'cookie' => $previousCookieName.'-host',
+    'legacy_cookie' => $previousCookieName,
+    'legacy_cookie_domain' => env('SESSION_DOMAIN'),
 
     /*
     |--------------------------------------------------------------------------
@@ -151,12 +152,12 @@ return [
     |--------------------------------------------------------------------------
     |
     | This value determines the domain and subdomains the session cookie is
-    | available to. By default, the cookie will be available to the root
-    | domain and all subdomains. Typically, this shouldn't be changed.
+    | available to. Keep it on the issuing host and use a distinct name
+    | so browsers cannot confuse it with the older domain-wide cookie.
     |
     */
 
-    'domain' => env('SESSION_DOMAIN'),
+    'domain' => null,
 
     /*
     |--------------------------------------------------------------------------

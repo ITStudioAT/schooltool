@@ -30,7 +30,10 @@ class WindowsExplorerAccess
         return $this->active()
             ->where('approval_code', strtoupper($code))
             ->whereNull('user_id')
-            ->update(['user_id' => $user->getKey(), 'root_hash' => $this->rootHash($root)]) === 1;
+            ->update([
+                'user_id' => $user->getKey(), 'root_hash' => $this->rootHash($root),
+                'credential_hash' => $this->credentialHash($user),
+            ]) === 1;
     }
 
     public function claim(string $id, string $deviceSecret): ?string
@@ -42,13 +45,15 @@ class WindowsExplorerAccess
             if ($grant->user_id === null) {
                 return null;
             }
+            $user = User::find($grant->user_id);
+            abort_unless($user && $this->isEligible($user) && $this->matchesCredentials($grant->credential_hash, $user), 403);
 
             $token = bin2hex(random_bytes(32));
             $this->connections()->where('id', $id)->update([
                 'access_hash' => hash('sha256', $token),
                 'approval_code' => null,
                 'device_hash' => null,
-                'expires_at' => now()->addDays(30),
+                'expires_at' => now()->addDays(7),
             ]);
 
             return $token;
@@ -63,6 +68,8 @@ class WindowsExplorerAccess
         $this->requireNotRevoked($grant->revoked_at);
         $user = User::find($grant->user_id);
         abort_unless($user && $this->isEligible($user), 403);
+        abort_unless($this->matchesCredentials($grant->credential_hash, $user), 401, 'Windows-Zugriff widerrufen.',
+            ['X-Schooltool-Access' => 'revoked']);
 
         return [$user, $grant->root_hash];
     }
@@ -91,7 +98,10 @@ class WindowsExplorerAccess
     {
         $grants = $this->unexpired()->where('user_id', $user->getKey());
         $state = $grants
-            ->selectRaw('CASE WHEN revoked_at IS NOT NULL THEN 3 WHEN access_hash IS NULL THEN 2 ELSE 1 END AS access_state')
+            ->selectRaw(
+                'CASE WHEN revoked_at IS NOT NULL OR credential_hash IS NULL OR credential_hash <> ? THEN 3 WHEN access_hash IS NULL THEN 2 ELSE 1 END AS access_state',
+                [$this->credentialHash($user)],
+            )
             ->orderBy('access_state')
             ->value('access_state');
 
@@ -110,7 +120,21 @@ class WindowsExplorerAccess
 
     public function isEligible(User $user): bool
     {
-        return $user->is_active && filled($user->confirmed_at) && $user->hasRole('super_admin');
+        return $user->is_active && filled($user->confirmed_at) && $user->hasRole('super_admin')
+            && $user->hasEnabledTwoFactorAuthentication();
+    }
+
+    private function matchesCredentials(?string $hash, User $user): bool
+    {
+        return $hash !== null && hash_equals($hash, $this->credentialHash($user));
+    }
+
+    private function credentialHash(User $user): string
+    {
+        return hash_hmac('sha256', json_encode([
+            $user->id, $user->school_id, $user->getAuthPassword(), $user->auth_session_version,
+            $user->email_2fa, $user->two_factor_secret, $user->two_factor_confirmed_at, $user->two_factor_recovery_codes,
+        ], JSON_THROW_ON_ERROR), config('app.key'));
     }
 
     public function rootHash(string $root): string

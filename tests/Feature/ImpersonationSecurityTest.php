@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
+use Psr\Log\LoggerInterface;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -37,7 +38,9 @@ beforeEach(function () {
 });
 
 it('allows the super admin to use their own password and MFA before the separate takeover', function () {
+    $auditLog = Mockery::spy(LoggerInterface::class);
     Log::spy();
+    Log::shouldReceive('channel')->with('security')->andReturn($auditLog);
 
     $credentials = [
         'email' => $this->actor->email,
@@ -76,7 +79,7 @@ it('allows the super admin to use their own password and MFA before the separate
     $this->getJson('/api/admin/impersonation/status')->assertOk()->assertJsonPath('current_user.id', $this->actor->id);
     $this->assertAuthenticatedAs($this->actor, 'web');
     foreach (['impersonation_started', 'impersonation_ended'] as $event) {
-        Log::shouldHaveReceived('notice')->with('Security event', [
+        $auditLog->shouldHaveReceived('notice')->with('Security event', [
             'security_event' => $event,
             'actor_id' => $this->actor->id,
             'target_id' => $this->target->id,

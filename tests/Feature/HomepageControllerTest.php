@@ -138,11 +138,12 @@ test('the homepage email challenge completes a password-verified session with a 
     ]);
     $login = ['school_id' => $this->school->id, 'email' => $user->email];
 
-    $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])
+    $start = $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])
         ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TOKEN');
+    carryAdminSessionCookie($this, $start);
     $this->assertGuest('web');
 
-    $this->postJson('/api/homepage/login_step_2fa', $login + ['token_2fa' => $user->refresh()->token_2fa])
+    $this->postJson('/api/homepage/login_step_2fa', $login + ['token_2fa' => lastAdminEmailCode()])
         ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
 
     $this->assertAuthenticatedAs($user, 'web');
@@ -176,23 +177,27 @@ test('the homepage rejects a challenge whose account, session or code has change
         'email_2fa' => 'second-factor@example.test',
     ]);
     $login = ['school_id' => $this->school->id, 'email' => $user->email];
-    $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])
+    $start = $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])
         ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TOKEN');
+    carryAdminSessionCookie($this, $start);
+    $code = lastAdminEmailCode();
 
     $user->refresh();
     if ($change === 'session_lost') {
-        session()->invalidate();
+        $this->withUnencryptedCookie(config('session.cookie'), str_repeat('a', 40));
+    } elseif ($change === 'expired') {
+        $this->travel(11)->minutes();
+    } elseif ($change === 'code_replaced') {
+        $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])->assertOk();
     } else {
         $user->forceFill(match ($change) {
             'inactive' => ['is_active' => false],
             'authenticator' => ['two_factor_secret' => encrypt('test-secret'), 'two_factor_confirmed_at' => now()],
-            'expired' => ['token_2fa_expires_at' => now()->subSecond()],
             'password_changed' => ['password' => Hash::make('new-password')],
-            'code_replaced' => ['token_2fa' => $user->token_2fa === '123456' ? '654321' : '123456'],
         })->save();
     }
 
-    $this->postJson('/api/homepage/login_step_2fa', $login + ['token_2fa' => $user->token_2fa])
+    $this->postJson('/api/homepage/login_step_2fa', $login + ['token_2fa' => $code])
         ->assertStatus(423);
 
     $this->assertGuest('web');

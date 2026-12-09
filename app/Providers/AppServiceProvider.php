@@ -241,7 +241,8 @@ class AppServiceProvider extends ServiceProvider
             ])->save();
         });
         Sanctum::authenticateAccessTokensUsing(function (PersonalAccessToken $token, bool $isValid): bool {
-            return $isValid && (! $token->tokenable instanceof User || ! $token->tokenable->isExplicitlyInactive());
+            return $isValid && (! $token->tokenable instanceof User
+                || (! $token->tokenable->isExplicitlyInactive() && ! $token->tokenable->requiresAuthenticator()));
         });
         Event::listen([Authenticated::class, TokenAuthenticated::class], function (Authenticated|TokenAuthenticated $event): void {
             $user = $event instanceof Authenticated ? $event->user : $event->token->tokenable;

@@ -28,13 +28,43 @@ class ImpersonationSession
 
     public function rememberMfa(Session $session, User $actor): void
     {
-        if ($this->authorizedActor($actor) && $actor->hasEnabledTwoFactorAuthentication()) {
+        if ($actor->requiresAuthenticator() && $actor->hasEnabledTwoFactorAuthentication()) {
+            $proof = $session->get(self::MFA);
+            $now = now()->timestamp;
             $session->put(self::MFA, [
                 'actor_id' => $actor->id,
                 'credentials' => $this->credentialFingerprint($actor),
-                'verified_at' => now()->timestamp,
+                'verified_at' => $now,
+                'authenticated_at' => $this->matchesMfa($proof, $actor) ? ($proof['authenticated_at'] ?? $now) : $now,
+                'last_activity_at' => $now,
             ]);
         }
+    }
+
+    public function authorizePrivilegedSession(Session $session, User $user): bool
+    {
+        $now = now()->timestamp;
+        $impersonation = $session->get(self::STATE, []);
+        $proofKey = self::MFA;
+        if (($impersonation['target_id'] ?? null) === $user->id && ($impersonation['expires_at'] ?? 0) > $now) {
+            $actor = User::find($impersonation['actor_id'] ?? null);
+            if (! $this->authorizedActor($actor) || ! $actor->matchesAuthSession($session, 'web')) {
+                return false;
+            }
+            $user = $actor;
+            $proofKey = self::STATE.'.actor_mfa';
+        }
+
+        $proof = $session->get($proofKey);
+        if (! $this->matchesMfa($proof, $user)
+            || ($proof['authenticated_at'] ?? 0) <= $now - 12 * 60 * 60
+            || ($proof['last_activity_at'] ?? 0) <= $now - 30 * 60) {
+            return false;
+        }
+
+        $session->put($proofKey.'.last_activity_at', $now);
+
+        return true;
     }
 
     public function hasSessionMfa(Session $session, User $actor): bool
@@ -78,9 +108,12 @@ class ImpersonationSession
             && hash_equals($this->credentialFingerprint($actor), $proof['credentials']);
     }
 
-    private function credentialFingerprint(User $actor): string
+    public function credentialFingerprint(User $actor): string
     {
-        return hash('sha256', $actor->getAuthPassword()."\n".$actor->two_factor_secret);
+        return hash('sha256', json_encode([
+            $actor->getAuthPassword(), $actor->auth_session_version,
+            $actor->two_factor_secret, $actor->two_factor_confirmed_at,
+        ], JSON_THROW_ON_ERROR));
     }
 
     public function subscribe(Dispatcher $events): void
@@ -138,7 +171,7 @@ class ImpersonationSession
 
     public function audit(string $event, ?int $actorId, ?int $targetId): void
     {
-        Log::notice('Security event', [
+        Log::channel('security')->notice('Security event', [
             'security_event' => $event,
             'actor_id' => $actorId,
             'target_id' => $targetId,

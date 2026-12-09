@@ -28,7 +28,7 @@
         color: inherit;
     }
 </style>
-<script>
+<script nonce="{{ Illuminate\Support\Facades\Vite::cspNonce() }}">
     window.setTimeout(() => {
         const progress = document.getElementById('homepage-startup-progress');
         if (!progress) return;

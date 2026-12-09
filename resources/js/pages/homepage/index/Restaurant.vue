@@ -456,7 +456,16 @@
                         <div class="restaurant-login-email__value">{{ loginCheckResult.email }}</div>
                     </div>
 
-                    <div v-if="loginCheckResult?.status === 'USER_FOUND'" class="restaurant-login-state">
+                    <v-form v-if="loginCheckResult?.status === 'VERIFY_EMAIL'" @submit.prevent="submitLookupCode">
+                        <p>Geben Sie den sechsstelligen Code aus Ihrer E-Mail ein.</p>
+                        <v-otp-input v-model="lookupCode" length="6" type="number" autofocus />
+                        <v-btn block type="submit" color="#ea580c" :loading="loginCheckLoading">E-Mail bestätigen</v-btn>
+                        <v-btn block variant="text" :disabled="loginCheckLoading" @click="requestRestaurantLookup">
+                            Neuen Code senden
+                        </v-btn>
+                    </v-form>
+
+                    <div v-else-if="loginCheckResult?.status === 'USER_FOUND'" class="restaurant-login-state">
                         <p class="restaurant-login-state__text">
                             Möchten Sie sich per Code oder per Passwort anmelden?
                         </p>
@@ -1387,6 +1396,7 @@ export default {
             loginEmail: '',
             loginCheckLoading: false,
             loginCheckResult: null,
+            lookupCode: '',
             loginCheckError: '',
             loginSelectedUserId: null,
             loginMode: null,
@@ -2681,6 +2691,17 @@ export default {
                 return
             }
 
+            await this.requestRestaurantLookup()
+        },
+
+        async submitLookupCode() {
+            const code = String(this.lookupCode || '').trim()
+            if (/^\d{6}$/.test(code)) await this.requestRestaurantLookup(code)
+        },
+
+        async requestRestaurantLookup(code = null) {
+            if (this.loginCheckLoading) return
+
             this.loginCheckLoading = true
             this.loginCheckError = ''
 
@@ -2689,10 +2710,12 @@ export default {
                     data: {
                         school_id: this.currentSchoolId,
                         email: this.loginEmail.trim(),
+                        code: typeof code === 'string' ? code : null,
                     },
                 })
 
                 this.loginCheckResult = response.data || null
+                this.lookupCode = ''
                 this.loginSelectedUserId = this.loginCheckResult?.matched_users?.[0]?.id || null
                 this.loginMode = null
                 this.loginCodeToken = ''
@@ -2701,7 +2724,6 @@ export default {
                 this.loginAuthError = ''
                 this.loginActionMessage = ''
             } catch (error) {
-                this.loginCheckResult = null
                 this.loginCheckError = error.response?.data?.message || 'Die E-Mail-Adresse konnte nicht geprüft werden.'
             } finally {
                 this.loginCheckLoading = false
@@ -2975,6 +2997,7 @@ export default {
             this.loginEmail = ''
             this.loginCheckLoading = false
             this.loginCheckResult = null
+            this.lookupCode = ''
             this.loginCheckError = ''
             this.loginSelectedUserId = null
             this.loginMode = null

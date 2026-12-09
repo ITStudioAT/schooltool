@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Homepage;
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Homepage\RegisterBookRequest;
 use App\Http\Requests\Homepage\RegisterCheckEmailRequest;
@@ -97,7 +98,7 @@ class RegisterController extends Controller
         }
 
         // Prüfen, des Tokens
-        if (! $registerService->checkToken($user, $data)) {
+        if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration, consume: false)) {
             abort(401, 'Das Token ist falsch oder abgelaufen');
         }
 
@@ -122,11 +123,7 @@ class RegisterController extends Controller
             abort(422, 'Ungültige Anmeldedaten');
         }
 
-        if (! $registerService->checkToken($user, $data)) {
-            abort(401, 'Das Token ist falsch oder abgelaufen');
-        }
-
-        if (! $user->consumeToken2Fa($data['token_2fa'])) {
+        if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration)) {
             abort(401, 'Das Token ist falsch oder abgelaufen');
         }
 
@@ -156,11 +153,7 @@ class RegisterController extends Controller
         if (! $user = User::where('id', $data['user_id'])->where('school_id', $data['school_id'])->where('email', $data['email'])->first()) {
             abort(422, 'Ungültige Anmeldedaten');
         }
-        if (! $registerService->checkToken($user, $data)) {
-            abort(401, 'Das Token ist falsch oder abgelaufen');
-        }
-
-        if (! $user->consumeToken2Fa($data['token_2fa'])) {
+        if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistrationLogin)) {
             abort(401, 'Das Token ist falsch oder abgelaufen');
         }
 

@@ -8,6 +8,7 @@ use App\Http\Controllers\Homepage\HomepageController;
 use App\Http\Controllers\MaturaStationController;
 use App\Http\Controllers\MultipleChoiceParticipantController;
 use App\Http\Controllers\NumberSystemPlayerController;
+use App\Http\Controllers\RestaurantIngredientImageController;
 use App\Http\Controllers\SharedTeachingExplanationController;
 use App\Http\Controllers\Student\CourseController;
 use App\Http\Controllers\TeachingCourseStudentEntryNotificationConfirmationController;
@@ -22,6 +23,8 @@ require __DIR__.'/windows-explorer.php';
 
 // Alles wird gethrottlet
 Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
+    Route::get('/assets/restaurant/ingredient-icons/{icon}', RestaurantIngredientImageController::class)
+        ->whereNumber('icon')->name('restaurant.ingredient-icon');
 
     Route::middleware('can:use-matura')->group(function (): void {
         Route::get('/00-manager', [MaturaStationController::class, 'page'])->name('matura.station');

@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers\Homepage;
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Admin\Teaching\SchoolHourResource;
 use App\Http\Resources\Homepage\SchoolWithLicenceRecource;
 use App\Http\Resources\Homepage\StudentsTimetablesUserResource;
 use App\Models\SchoolTool;
 use App\Models\User;
+use App\Services\AdminEmailCodes;
+use App\Services\AdminService;
 use App\Services\LicenceService;
 use App\Services\SchoolHourService;
 use App\Services\StudentsTimetables\RobotTimetableBackendSetupService;
@@ -17,7 +20,6 @@ use App\Services\StudentsTimetables\StudentTimetableOverviewService;
 use App\Services\StudentsTimetables\StudentTimetablesStudentOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableV3StudentInformationService;
 use App\Services\StudentsTimetablesStudentService;
-use App\Services\UserService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -91,7 +93,9 @@ class StudentsTimetablesStudentController extends Controller
             return response()->json($data);
         }
 
-        (new UserService)->sendCode($user, 'Ihr Login-Code für SEPP', $email);
+        app(AdminService::class)->sendEmailCode(
+            $user, AdminEmailCodePurpose::TimetableStudentLogin, $email, 'Ihr Login-Code für SEPP', session()->getId(), portalMail: true,
+        );
         $data['status'] = 'code_sent';
 
         return response()->json($data);
@@ -110,7 +114,10 @@ class StudentsTimetablesStudentController extends Controller
         $data = $validated;
         $user = $this->validatedLoginUser($service, $validated['email'], (int) $validated['school_id']);
 
-        if (! $user->consumeToken2Fa($validated['login_code'])) {
+        unset($data['login_code']);
+        if (! app(AdminEmailCodes::class)->verify(
+            $user, AdminEmailCodePurpose::TimetableStudentLogin, $validated['email'], $validated['login_code'], session()->getId(),
+        )) {
             $data['status'] = 'code_not_valid';
 
             return response()->json($data);

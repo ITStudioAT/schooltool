@@ -82,32 +82,9 @@ class LogController extends Controller
             ->header('X-Mode', $mode);
     }
 
-    public function deleteLog(Request $request): JsonResponse|Response
+    public function deleteLog(): never
     {
-        if (! $this->userHasRole(['super_admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
-        $validated = $request->validate([
-            'filename' => ['sometimes', 'nullable', 'string', 'max:255', 'regex:/\A[A-Za-z0-9][A-Za-z0-9._-]*\.log\z/'],
-        ]);
-        $logPath = $this->resolveRequestedLogPath($validated['filename'] ?? null);
-
-        if (! $logPath) {
-            return response()->json([
-                'error' => 'Log-Datei nicht gefunden',
-            ], 404);
-        }
-
-        $backup = storage_path('logs/laravel_backup.log');
-
-        // Kopiere zu Backup (überschreibt altes Backup)
-        copy($logPath, $backup);
-
-        // Leere die Original-Datei
-        file_put_contents($logPath, '');
-
-        return response()->noContent();
+        abort(403, 'Das Löschen von Protokollen ist in Schooltool deaktiviert.');
     }
 
     public function restartQueues(): Response

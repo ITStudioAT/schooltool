@@ -101,6 +101,8 @@ class StudentsTimetablesStudentService
 
     public function performLogin(User $user): void
     {
+        abort_if($user->requiresAuthenticator(), 423, 'Bitte melden Sie sich mit Ihrer Authenticator-App über die Admin-Anmeldung an.');
+
         $this->syncUserDataFromImport116($user);
 
         $schoolTool = SchoolTool::query()
