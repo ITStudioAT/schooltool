@@ -4,8 +4,12 @@ use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\User;
+use App\Notifications\StandardEmail;
 use App\Services\ImpersonationSession;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /*
@@ -22,6 +26,33 @@ use Tests\TestCase;
 pest()->extend(TestCase::class)
     // ->use(Illuminate\Foundation\Testing\RefreshDatabase::class)
     ->in('Feature');
+
+function lastAdminEmailCode(): string
+{
+    $notification = Notification::sent(new AnonymousNotifiable, StandardEmail::class)->last();
+    expect($notification)->toBeInstanceOf(StandardEmail::class);
+
+    return (string) $notification->data['token_2fa'];
+}
+
+function carryAdminSessionCookie(TestCase $test, TestResponse $response): void
+{
+    $cookie = $response->getCookie(config('session.cookie'), false);
+    expect($cookie)->not->toBeNull();
+    $test->withCredentials()->withUnencryptedCookie($cookie->getName(), $cookie->getValue());
+}
+
+function startAdminEmailLogin(TestCase $test, User $user): string
+{
+    $response = $test->postJson('/api/admin/password_unknown_step_school', ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL',
+        'email' => $user->email,
+        'school_id' => $user->school_id,
+    ]])->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN');
+    carryAdminSessionCookie($test, $response);
+
+    return lastAdminEmailCode();
+}
 
 /**
  * Enable a licensed module explicitly for feature tests exercising its routes.

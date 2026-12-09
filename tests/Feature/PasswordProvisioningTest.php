@@ -7,7 +7,6 @@ use App\Models\User;
 use App\Services\TeacherService;
 use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
@@ -94,54 +93,47 @@ it('requires a configured account password in each regular password login', func
     'restaurant' => ['restaurant', 'lunch_user'],
 ]);
 
-it('allows a new teacher to complete email-verified password setup and then log in', function () {
+it('requires a separate confirmed password change after a teacher signs in by email', function () {
     $school = School::factory()->create();
     Role::findOrCreate('teacher', 'web');
     $teacher = app(TeacherService::class)->create($school->id, [
         'email' => 'teacher@example.test',
         'last_name' => 'Testlehrkraft',
     ]);
-    expect($teacher->refresh()->password)->toBeNull();
 
-    $this->postJson('/api/admin/password_unknown_step_email', ['data' => [
-        'step' => 'PASSWORD_UNKNOWN_ENTER_EMAIL',
-        'email' => $teacher->email,
-    ]])->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN');
+    $loginCode = startAdminEmailLogin($this, $teacher);
     $this->assertGuest('web');
-
-    $code = (string) $teacher->refresh()->token_2fa;
     $password = Str::password(24);
-    $credentials = ['email' => $teacher->email, 'school_id' => $school->id, 'password' => $password];
-    expect(Auth::guard('web')->validate($credentials))->toBeFalse();
-    $setup = [
+    $legacyRequest = [
         'step' => 'PASSWORD_UNKNOWN_ENTER_PASSWORD',
         'email' => $teacher->email,
         'school_id' => $school->id,
         'password' => $password,
     ];
-    $this->postJson('/api/admin/password_unknown_step_password', ['data' => $setup + [
-        'token_2fa' => strtr($code, '0123456789', '1234567890'),
-    ]])->assertUnauthorized();
+    $this->postJson('/api/admin/password_unknown_step_password', ['data' => $legacyRequest + ['token_2fa' => $loginCode]])
+        ->assertUnauthorized();
+
+    $login = $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
+        'email' => $teacher->email,
+        'school_id' => $school->id,
+        'token_2fa' => $loginCode,
+    ]])->assertOk()->assertJsonPath('auth', true);
+    carryAdminSessionCookie($this, $login);
+    $this->assertAuthenticatedAs($teacher, 'web');
     expect($teacher->refresh()->password)->toBeNull();
 
-    $this->postJson('/api/admin/password_unknown_step_password', ['data' => $setup + ['token_2fa' => $code]])
-        ->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_FINISHED')
-        ->assertJsonMissingPath('password')->assertJsonMissingPath('token_2fa');
-    $this->postJson('/api/admin/password_unknown_step_password', ['data' => $setup + ['token_2fa' => $code]])
+    $setup = ['password' => $password, 'password_repeat' => $password];
+    $this->postJson('/api/admin/users/save_password', $setup)->assertOk();
+    $changeCode = lastAdminEmailCode();
+    $this->postJson('/api/admin/password_unknown_step_password', ['data' => $legacyRequest + ['token_2fa' => $changeCode]])
+        ->assertOk()->assertExactJson(['step' => 'PASSWORD_UNKNOWN_FINISHED']);
+    expect(Hash::check($password, $teacher->refresh()->password))->toBeTrue();
+    $this->postJson('/api/admin/password_unknown_step_password', ['data' => $legacyRequest + ['token_2fa' => $changeCode]])
         ->assertUnauthorized();
-    $this->assertGuest('web');
-    expect(Auth::guard('web')->validate($credentials))->toBeTrue();
-
-    $this->postJson('/api/admin/login_step_2', ['data' => [
-        'step' => 'LOGIN_ENTER_PASSWORD',
-        'email' => $teacher->email,
-        'school' => ['id' => $school->id],
-        'password' => $password,
-    ]])->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
-    $this->assertAuthenticatedAs($teacher, 'web');
 });
 
-it('lets a new administrator set a password from the profile after a code login', function () {
+it('changes only the authenticated school account password from the profile', function () {
     $school = School::factory()->create();
     $role = Role::findOrCreate('admin', 'web');
     $user = app(UserService::class)->store($school->id, [
@@ -149,17 +141,16 @@ it('lets a new administrator set a password from the profile after a code login'
         'last_name' => 'Testverwaltung',
         'roles' => [['name' => $role->name, 'checked' => true]],
     ]);
-
-    $this->postJson('/api/admin/password_unknown_step_email', ['data' => [
-        'step' => 'PASSWORD_UNKNOWN_ENTER_EMAIL',
-        'email' => $user->email,
-    ]])->assertOk();
-    $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
+    $other = User::factory()->create(['email' => $user->email, 'school_id' => School::factory()->create()->id]);
+    $otherPassword = $other->password;
+    $code = startAdminEmailLogin($this, $user);
+    $login = $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
         'email' => $user->email,
         'school_id' => $school->id,
-        'token_2fa' => $user->refresh()->token_2fa,
+        'token_2fa' => $code,
     ]])->assertOk()->assertJsonPath('auth', true);
+    carryAdminSessionCookie($this, $login);
     $this->assertAuthenticatedAs($user, 'web');
     expect($user->refresh()->password)->toBeNull();
 
@@ -167,9 +158,12 @@ it('lets a new administrator set a password from the profile after a code login'
     $setup = ['password' => $password, 'password_repeat' => $password];
     $this->postJson('/api/admin/users/save_password', $setup)
         ->assertOk()->assertJsonPath('step', 'PASSWORD_ENTER_TOKEN');
-    $this->postJson('/api/admin/users/save_password_with_code', $setup + [
-        'token_2fa' => $user->refresh()->token_2fa,
-    ])->assertNoContent();
+    $changeCode = lastAdminEmailCode();
+    $different = Str::password(24);
+    $this->postJson('/api/admin/users/save_password_with_code', [
+        'password' => $different, 'password_repeat' => $different, 'token_2fa' => $changeCode,
+    ])->assertUnauthorized();
+    $this->postJson('/api/admin/users/save_password_with_code', $setup + ['token_2fa' => $changeCode])->assertNoContent();
 
     $this->postJson('/api/admin/execute_logout')->assertOk();
     $this->assertGuest('web');
@@ -178,6 +172,7 @@ it('lets a new administrator set a password from the profile after a code login'
         'email' => $user->email,
         'school' => ['id' => $school->id],
         'password' => $password,
-    ]])->assertOk();
+    ]])->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
     $this->assertAuthenticatedAs($user, 'web');
+    expect($other->refresh()->password)->toBe($otherPassword);
 });

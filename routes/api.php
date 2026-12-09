@@ -161,9 +161,11 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
     /***** HOMEPAGE ROUTES *****/
     Route::get('/homepage/login_schools', [HomepageController::class, 'loginSchools'])->middleware(StartSession::class);
-    Route::post('/homepage/login_step_email', [HomepageController::class, 'homepageLoginStepEmail'])->middleware('throttle:authentication');
-    Route::post('/homepage/login_step_password', [HomepageController::class, 'homepageLoginStepPassword'])->middleware('throttle:authentication');
-    Route::post('/homepage/login_step_2fa', [HomepageController::class, 'homepageLoginStep2fa'])->middleware('throttle:authentication');
+    Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
+        Route::post('/homepage/login_step_email', [HomepageController::class, 'homepageLoginStepEmail']);
+        Route::post('/homepage/login_step_password', [HomepageController::class, 'homepageLoginStepPassword']);
+        Route::post('/homepage/login_step_2fa', [HomepageController::class, 'homepageLoginStep2fa']);
+    });
     Route::get('/homepage/config', [HomepageController::class, 'config']);
     Route::get('/homepage/load_schools_for_tool', [HomepageController::class, 'loadSchoolsForTool']);
     Route::get('/homepage/restaurant/menu-plans', [HomepageController::class, 'restaurantMenuPlans']);
@@ -523,8 +525,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     });
 
     Route::post('/admin/login_step_email', [AdminController::class, 'loginStepEmail'])->middleware('throttle:authentication');
-    Route::post('/admin/login_step_2', [AdminController::class, 'loginStep2'])->middleware('throttle:authentication');
-    Route::post('/admin/login_step_3', [AdminController::class, 'loginStep3'])->middleware('throttle:authentication');
+    Route::post('/admin/login_step_2', [AdminController::class, 'loginStep2'])->middleware([StartSession::class, 'throttle:authentication']);
+    Route::post('/admin/login_step_3', [AdminController::class, 'loginStep3'])->middleware([StartSession::class, 'throttle:authentication']);
     Route::post('/admin/two-factor-challenge', TwoFactorChallengeController::class)
         ->middleware([StartSession::class, 'throttle:two-factor-challenge']);
 
@@ -532,11 +534,13 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::post('/admin/new_teacher_step_school', [AdminController::class, 'newTeacherStepSchool'])->middleware('throttle:authentication');
     Route::post('/admin/new_teacher_step_code', [AdminController::class, 'newTeacherStepCode'])->middleware('throttle:authentication');
 
-    Route::post('/admin/password_unknown_step_email', [AdminController::class, 'passwordUnknownStepEmail'])->middleware('throttle:authentication');
-    Route::post('/admin/password_unknown_step_school', [AdminController::class, 'passwordUnknownStepSchool'])->middleware('throttle:authentication');
-    Route::post('/admin/password_unknown_step_token', [AdminController::class, 'passwordUnknownStepToken'])->middleware('throttle:authentication');
-    Route::post('/admin/password_unknown_step_token_2', [AdminController::class, 'passwordUnknownStepToken2'])->middleware('throttle:authentication');
-    Route::post('/admin/password_unknown_step_password', [AdminController::class, 'passwordUnknownStepPassword'])->middleware('throttle:authentication');
+    Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
+        Route::post('/admin/password_unknown_step_email', [AdminController::class, 'passwordUnknownStepEmail']);
+        Route::post('/admin/password_unknown_step_school', [AdminController::class, 'passwordUnknownStepSchool']);
+        Route::post('/admin/password_unknown_step_token', [AdminController::class, 'passwordUnknownStepToken']);
+        Route::post('/admin/password_unknown_step_token_2', [AdminController::class, 'passwordUnknownStepToken2']);
+        Route::post('/admin/password_unknown_step_password', [AdminController::class, 'passwordUnknownStepPassword'])->middleware('auth:sanctum');
+    });
 
     Route::post('/admin/register_step_1', [AdminController::class, 'registerStep1'])->middleware('throttle:authentication');
     Route::post('/admin/register_step_2', [AdminController::class, 'registerStep2'])->middleware('throttle:authentication');

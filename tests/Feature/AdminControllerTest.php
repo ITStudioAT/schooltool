@@ -13,11 +13,13 @@
  * database constraints in the test environment.
  */
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\AdminEmailCodes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -720,6 +722,8 @@ test('login allows students timetables admin and moderator roles', function (str
 ]);
 
 test('login step 3 sets remember token when remember is true', function () {
+    Notification::fake();
+    $this->withHeader('Origin', config('app.url'));
     $this->user->is_2fa = true;
     $this->user->email_2fa = 'second@example.com';
     $this->user->save();
@@ -743,15 +747,15 @@ test('login step 3 sets remember token when remember is true', function () {
             'step' => 'LOGIN_ENTER_TOKEN',
         ]);
 
-    $this->user->refresh();
-    expect($this->user->token_2fa)->not->toBeNull();
+    carryAdminSessionCookie($this, $step2Response);
+    $code = lastAdminEmailCode();
 
     $step3Data = [
         'data' => [
             'step' => 'LOGIN_ENTER_TOKEN',
             'email' => $this->user->email,
             'password' => 'password123',
-            'token_2fa' => $this->user->token_2fa,
+            'token_2fa' => $code,
             'remember' => true,
             'school' => [
                 'id' => $this->school->id,
@@ -845,61 +849,56 @@ test('load roles requires authentication', function () {
 });
 
 test('unknown password code logs in without changing the password and cannot be reused', function () {
+    Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $password = $this->user->password;
-    $this->withSession(['login-test' => true]);
+    $code = startAdminEmailLogin($this, $this->user);
     $sessionId = session()->getId();
-    $this->user->token_2fa = '123456';
-    $this->user->token_2fa_expires_at = now()->addMinutes(10);
-    $this->user->save();
+    $data = ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
+        'email' => $this->user->email,
+        'school_id' => $this->school->id,
+        'token_2fa' => $code,
+    ]];
 
-    $data = [
-        'data' => [
-            'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
-            'email' => $this->user->email,
-            'school_id' => $this->school->id,
-            'token_2fa' => '123456',
-        ],
-    ];
-
-    $response = $this->postJson('/api/admin/password_unknown_step_token', $data);
-
-    $response->assertOk()
+    $this->postJson('/api/admin/password_unknown_step_token', $data)
+        ->assertOk()
         ->assertExactJson(['step' => 'LOGIN_SUCCESS', 'auth' => true, 'redirect_url' => '/admin'])
         ->assertSessionMissing('auth.password_confirmed_at');
     $this->assertAuthenticatedAs($this->user, 'web');
     expect(session()->getId())->not->toBe($sessionId);
-    expect($this->user->fresh()->password)->toBe($password)
-        ->and($this->user->fresh()->token_2fa)->toBeNull()
-        ->and($this->user->fresh()->token_2fa_expires_at)->toBeNull()
-        ->and($this->user->fresh()->login_at)->not->toBeNull();
+    expect($this->user->refresh()->password)->toBe($password)
+        ->and($this->user->token_2fa)->toBeNull()
+        ->and($this->user->login_at)->not->toBeNull();
 
     Auth::guard('web')->logout();
     $this->postJson('/api/admin/password_unknown_step_token', $data)->assertUnauthorized();
     $this->assertGuest('web');
 });
 
-test('unknown password code rejects invalid expired and missing codes', function (string $case) {
+test('unknown password code rejects invalid expired missing and out-of-session codes', function (string $case) {
+    Notification::fake();
     $this->withHeader('Origin', config('app.url'));
-    $this->user->forceFill([
-        'token_2fa' => $case === 'missing' ? null : '123456',
-        'token_2fa_expires_at' => $case === 'expired' ? now()->subMinute() : now()->addMinutes(10),
-    ])->save();
-
+    $code = $case === 'missing' ? '123456' : startAdminEmailLogin($this, $this->user);
+    if ($case === 'expired') {
+        $this->travel(AdminEmailCodes::LIFETIME_MINUTES + 1)->minutes();
+    } elseif ($case === 'other session') {
+        $this->withUnencryptedCookie(config('session.cookie'), 'different-session');
+    }
     $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
         'email' => $this->user->email,
         'school_id' => $this->school->id,
-        'token_2fa' => $case === 'invalid' ? '999999' : '123456',
+        'token_2fa' => $case === 'invalid' ? '000000' : $code,
     ]])->assertUnauthorized();
     $this->assertGuest('web');
-})->with(['invalid', 'expired', 'missing']);
+})->with(['invalid', 'expired', 'missing', 'other session']);
 
-test('unknown password code enforces account access even when email selection is skipped', function (string $case) {
+test('unknown password code enforces account access at verification', function (string $case) {
+    Notification::fake();
     $this->withHeader('Origin', config('app.url'));
+    $code = startAdminEmailLogin($this, $this->user);
     $this->user->forceFill([
-        'token_2fa' => '123456',
-        'token_2fa_expires_at' => now()->addMinutes(10),
         'is_active' => $case !== 'inactive',
         'confirmed_at' => $case === 'unconfirmed' ? null : now(),
     ])->save();
@@ -911,81 +910,65 @@ test('unknown password code enforces account access even when email selection is
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
         'email' => $this->user->email,
         'school_id' => $this->school->id,
-        'token_2fa' => '123456',
+        'token_2fa' => $code,
     ]])->assertStatus(423);
     $this->assertGuest('web');
 })->with(['inactive', 'unconfirmed', 'no admin role']);
 
 test('unknown password code belongs to the selected school account', function () {
+    Notification::fake();
     $this->withHeader('Origin', config('app.url'));
-    $this->user->forceFill(['token_2fa' => '123456', 'token_2fa_expires_at' => now()->addMinutes(10)])->save();
     $otherSchool = School::factory()->create();
     $otherUser = User::factory()->create([
         'email' => $this->user->email,
         'school_id' => $otherSchool->id,
         'confirmed_at' => now(),
         'is_active' => true,
-        'token_2fa' => '654321',
-        'token_2fa_expires_at' => now()->addMinutes(10),
     ]);
     $otherUser->assignRole('admin');
-
-    $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
+    $data = [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
         'email' => $this->user->email,
-        'school_id' => $otherSchool->id,
-        'token_2fa' => '123456',
-    ]])->assertUnauthorized();
+        'token_2fa' => startAdminEmailLogin($this, $this->user),
+    ];
+
+    $this->postJson('/api/admin/password_unknown_step_token', ['data' => $data + ['school_id' => $otherSchool->id]])
+        ->assertUnauthorized();
     $this->assertGuest('web');
-    expect($this->user->fresh()->token_2fa)->toBe('123456');
+    $this->postJson('/api/admin/password_unknown_step_token', ['data' => $data + ['school_id' => $this->school->id]])
+        ->assertOk()->assertJsonPath('auth', true);
+    $this->assertAuthenticatedAs($this->user, 'web');
 });
 
 test('unknown password code requires the second email factor before logging in', function () {
     $this->withHeader('Origin', config('app.url'));
     Notification::fake();
-    config(['schooltool.token_expire_time' => 10]);
     $password = $this->user->password;
-    $this->user->forceFill([
-        'is_2fa' => true,
-        'email_2fa' => 'second@example.test',
-        'token_2fa' => '123456',
-        'token_2fa_expires_at' => now()->addMinutes(10),
-    ])->save();
-    $data = [
+    $this->user->forceFill(['is_2fa' => true, 'email_2fa' => 'second@example.test'])->save();
+    $account = ['email' => $this->user->email, 'school_id' => $this->school->id];
+    $start = $this->postJson('/api/admin/password_unknown_step_token', ['data' => $account + [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
-        'email' => $this->user->email,
-        'school_id' => $this->school->id,
-        'token_2fa' => '123456',
-    ];
-
-    $this->postJson('/api/admin/password_unknown_step_token', ['data' => $data])
-        ->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN_2');
+        'token_2fa' => startAdminEmailLogin($this, $this->user),
+    ]])->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN_2')->assertJsonMissingPath('token_2fa');
+    carryAdminSessionCookie($this, $start);
     $this->assertGuest('web');
-    Notification::assertCount(1);
-    $secondCode = $this->user->fresh()->token_2fa_2;
-    expect($secondCode)->not->toBeNull();
+    $secondCode = lastAdminEmailCode();
 
-    $data['step'] = 'PASSWORD_UNKNOWN_ENTER_TOKEN_2';
-    $data['token_2fa_2'] = '000000';
-    $this->postJson('/api/admin/password_unknown_step_token_2', ['data' => $data])->assertUnauthorized();
-    $this->assertGuest('web');
-    expect($this->user->fresh()->token_2fa)->toBe('123456');
-
-    $data['token_2fa_2'] = $secondCode;
-    $this->user->forceFill(['token_2fa_2_expires_at' => now()->subMinute()])->save();
-    $this->postJson('/api/admin/password_unknown_step_token_2', ['data' => $data])->assertUnauthorized();
+    $data = $account + ['step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN_2'];
+    $this->postJson('/api/admin/password_unknown_step_token_2', ['data' => $data + ['token_2fa_2' => '000000']])
+        ->assertUnauthorized();
     $this->assertGuest('web');
 
-    $this->user->forceFill(['token_2fa_2_expires_at' => now()->addMinutes(10)])->save();
-    $this->postJson('/api/admin/password_unknown_step_token_2', ['data' => $data])
+    $this->postJson('/api/admin/password_unknown_step_token_2', ['data' => $data + ['token_2fa_2' => $secondCode]])
         ->assertOk()->assertExactJson(['step' => 'LOGIN_SUCCESS', 'auth' => true, 'redirect_url' => '/admin']);
     $this->assertAuthenticatedAs($this->user, 'web');
     expect($this->user->fresh()->password)->toBe($password)
-        ->and($this->user->fresh()->token_2fa)->toBeNull()
-        ->and($this->user->fresh()->token_2fa_2)->toBeNull();
+        ->and($this->user->token_2fa)->toBeNull()
+        ->and($this->user->token_2fa_2)->toBeNull();
 
     Auth::guard('web')->logout();
-    $this->postJson('/api/admin/password_unknown_step_token_2', ['data' => $data])->assertUnauthorized();
+    $this->postJson('/api/admin/password_unknown_step_token_2', ['data' => $data + ['token_2fa_2' => $secondCode]])
+        ->assertUnauthorized();
     $this->assertGuest('web');
 });
 
@@ -996,15 +979,14 @@ test('register step 2 validates token correctly', function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'register_started_at' => now(),
-        'token_2fa' => '123456',
-        'token_2fa_expires_at' => now()->addMinutes(10),
         'email_verified_at' => null,
     ]);
 
+    $code = app(AdminEmailCodes::class)->issue($registerUser, AdminEmailCodePurpose::Registration, $registerUser->email);
     $data = [
         'data' => [
             'email' => 'register@example.com',
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
             'step' => 'REGISTER_ENTER_TOKEN',
         ],
     ];
@@ -1026,14 +1008,13 @@ test('register step 2 rejects invalid token', function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'register_started_at' => now(),
-        'token_2fa' => '123456',
-        'token_2fa_expires_at' => now()->addMinutes(10),
     ]);
 
+    $code = app(AdminEmailCodes::class)->issue($registerUser, AdminEmailCodePurpose::Registration, $registerUser->email);
     $data = [
         'data' => [
             'email' => 'register@example.com',
-            'token_2fa' => '999999',
+            'token_2fa' => '000000',
             'step' => 'REGISTER_ENTER_TOKEN',
         ],
     ];
@@ -1049,18 +1030,17 @@ test('register step 3 updates user with valid data', function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'register_started_at' => now(),
-        'token_2fa' => '123456',
-        'token_2fa_expires_at' => now()->addMinutes(10),
         'email_verified_at' => now(),
         'first_name' => null,
         'last_name' => null,
         'confirmed_at' => null,
     ]);
 
+    $code = app(AdminEmailCodes::class)->issue($registerUser, AdminEmailCodePurpose::Registration, $registerUser->email);
     $data = [
         'data' => [
             'email' => 'complete@example.com',
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
             'step' => 'REGISTER_ENTER_FIELDS',
             'first_name' => 'Jane',
             'last_name' => 'Smith',

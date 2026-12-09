@@ -21,6 +21,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -88,6 +89,114 @@ test('homepage password login rejects a different account password', function (s
     'other-school super admin' => 'foreign-school',
     'same-school ordinary user' => 'ordinary-user',
 ]);
+
+test('the homepage signs in an eligible account without a second factor', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'confirmed_at' => now(),
+        'is_active' => true,
+        'is_2fa' => false,
+    ]);
+
+    $this->postJson('/api/homepage/login_step_password', [
+        'school_id' => $this->school->id,
+        'email' => $user->email,
+        'password' => 'password',
+    ])->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+
+    $this->assertAuthenticatedAs($user, 'web');
+});
+
+test('the homepage requires an eligible account even with a correct password', function (bool $active, bool $confirmed) {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'confirmed_at' => $confirmed ? now() : null,
+        'is_active' => $active,
+        'is_2fa' => false,
+    ]);
+
+    $this->postJson('/api/homepage/login_step_password', [
+        'school_id' => $this->school->id,
+        'email' => $user->email,
+        'password' => 'password',
+    ])->assertStatus(423);
+
+    $this->assertGuest('web');
+})->with([
+    'inactive' => [false, true],
+    'unconfirmed' => [true, false],
+]);
+
+test('the homepage email challenge completes a password-verified session with a single-use code', function () {
+    Notification::fake();
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'confirmed_at' => now(),
+        'is_active' => true,
+        'is_2fa' => true,
+        'email_2fa' => 'second-factor@example.test',
+    ]);
+    $login = ['school_id' => $this->school->id, 'email' => $user->email];
+
+    $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TOKEN');
+    $this->assertGuest('web');
+
+    $this->postJson('/api/homepage/login_step_2fa', $login + ['token_2fa' => $user->refresh()->token_2fa])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+
+    $this->assertAuthenticatedAs($user, 'web');
+    expect($user->refresh()->token_2fa)->toBeNull();
+});
+
+test('the homepage email challenge is refused without a verified password session', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'confirmed_at' => now(),
+        'is_active' => true,
+        'is_2fa' => true,
+    ]);
+
+    $this->postJson('/api/homepage/login_step_2fa', [
+        'school_id' => $this->school->id,
+        'email' => $user->email,
+        'token_2fa' => '000000',
+    ])->assertStatus(423);
+
+    $this->assertGuest('web');
+});
+
+test('the homepage rejects a challenge whose account, session or code has changed', function (string $change) {
+    Notification::fake();
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'confirmed_at' => now(),
+        'is_active' => true,
+        'is_2fa' => true,
+        'email_2fa' => 'second-factor@example.test',
+    ]);
+    $login = ['school_id' => $this->school->id, 'email' => $user->email];
+    $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TOKEN');
+
+    $user->refresh();
+    if ($change === 'session_lost') {
+        session()->invalidate();
+    } else {
+        $user->forceFill(match ($change) {
+            'inactive' => ['is_active' => false],
+            'authenticator' => ['two_factor_secret' => encrypt('test-secret'), 'two_factor_confirmed_at' => now()],
+            'expired' => ['token_2fa_expires_at' => now()->subSecond()],
+            'password_changed' => ['password' => Hash::make('new-password')],
+            'code_replaced' => ['token_2fa' => $user->token_2fa === '123456' ? '654321' : '123456'],
+        })->save();
+    }
+
+    $this->postJson('/api/homepage/login_step_2fa', $login + ['token_2fa' => $user->token_2fa])
+        ->assertStatus(423);
+
+    $this->assertGuest('web');
+})->with(['inactive', 'authenticator', 'expired', 'password_changed', 'session_lost', 'code_replaced']);
 
 describe('loadSchoolsForTool', function () {
     test('load schools for tool returns licence and associated schools', function () {

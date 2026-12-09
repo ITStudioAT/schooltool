@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Enums\TwoFaResult;
 use App\Models\RegisterDateBooking;
 use App\Models\Role;
@@ -10,24 +11,37 @@ use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 
 class UserService
 {
-    private const PROTECTED_SUPER_ADMIN_EMAIL = 'kron@naturwelt.at';
-
-    public function delete(int $meId, array $data, ?int $schoolId = null): void
+    public function delete(User $actor, array $ids): void
     {
-        foreach ($data as $id) {
-            $user = User::query()
-                ->when($schoolId !== null, fn ($query) => $query->where('school_id', $schoolId))
-                ->findOrFail($id);
-            if (! $user->hasDependencies() && $user->id !== $meId) {
-                $user->syncRoles([]);
-                $user->delete();
+        $ids = array_unique(array_map('intval', $ids));
+
+        DB::transaction(function () use ($actor, $ids): void {
+            $users = User::where('school_id', $actor->school_id)
+                ->whereIn('id', $ids)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            abort_unless($users->count() === count($ids), 404);
+
+            $gate = Gate::forUser($actor);
+            foreach ($users as $user) {
+                $gate->authorize('delete', $user);
             }
-        }
+
+            foreach ($users as $user) {
+                if (! $user->hasDependencies()) {
+                    $user->syncRoles([]);
+                    $user->delete();
+                }
+            }
+        });
     }
 
     public function store(int $schoolId, array $data): User
@@ -66,52 +80,46 @@ class UserService
 
     public function update(array $data, ?User $actingUser = null): User
     {
-        $user = User::query()
-            ->when($actingUser !== null, fn ($query) => $query->where('school_id', $actingUser->school_id))
-            ->findOrFail($data['id']);
-        $isProtectedSuperAdminUser = $this->isProtectedSuperAdminUser($user, $data);
-        $canManageSuperAdminRole = $this->canManageSuperAdminRole($actingUser);
-
-        $emailTaken = User::whereNot('id', $user->id)
-            ->where('school_id', $user->school_id)
-            ->where('email', $data['email'])
-            ->exists();
-
-        if ($emailTaken) {
-            abort(409, 'E-Mail existiert bereits');
-        }
-
-        $userRoles = $data['roles'] ?? [];
-        unset($data['roles']);
-
-        $user->update($data);
-
-        foreach ($userRoles as $role) {
-            if ($role['name'] === 'super_admin') {
-                if ($isProtectedSuperAdminUser) {
-                    $user->assignRole('super_admin');
-
-                    continue;
-                }
-                if (! $canManageSuperAdminRole) {
-                    continue;
-                }
-                if ($actingUser && $actingUser->id === $user->id) {
-                    continue;
-                }
-                if ($role['checked']) {
-                    $user->assignRole('super_admin');
-                } else {
-                    $user->removeRole('super_admin');
-                }
-
-                continue;
+        return DB::transaction(function () use ($data, $actingUser): User {
+            $user = User::query()
+                ->when($actingUser !== null, fn ($query) => $query->where('school_id', $actingUser->school_id))
+                ->lockForUpdate()
+                ->findOrFail($data['id']);
+            if ($actingUser !== null) {
+                Gate::forUser($actingUser)->authorize('update', [$user, $data['email']]);
             }
 
-            if ($role['checked']) {
-                $user->assignRole($role['name']);
-            } else {
-                if (in_array($role['name'], ['super_admin', 'admin']) && $actingUser && $actingUser->id === $user->id) {
+            $canManageSuperAdminRole = $this->canManageSuperAdminRole($actingUser);
+
+            $emailTaken = User::whereNot('id', $user->id)
+                ->where('school_id', $user->school_id)
+                ->where('email', $data['email'])
+                ->exists();
+
+            if ($emailTaken) {
+                abort(409, 'E-Mail existiert bereits');
+            }
+
+            $userRoles = $data['roles'] ?? [];
+            unset($data['roles']);
+
+            $user->update($data);
+
+            foreach ($userRoles as $role) {
+                if ($role['name'] === 'super_admin') {
+                    if ($canManageSuperAdminRole && $actingUser?->isNot($user) && ($role['checked'] ?? false)) {
+                        $user->assignRole('super_admin');
+                    }
+
+                    continue;
+                }
+
+                if ($role['checked']) {
+                    $user->assignRole($role['name']);
+
+                    continue;
+                }
+                if ($role['name'] === 'admin' && $actingUser?->is($user)) {
                     continue;
                 }
                 if ($role['name'] === 'register_user' && RegisterDateBooking::where('user_id', $user->id)->exists()) {
@@ -119,13 +127,9 @@ class UserService
                 }
                 $user->removeRole($role['name']);
             }
-        }
 
-        if ($isProtectedSuperAdminUser) {
-            $user->assignRole('super_admin');
-        }
-
-        return $user;
+            return $user;
+        });
     }
 
     public function setSchoolyearToNull(Schoolyear $schoolyear): bool
@@ -201,18 +205,9 @@ class UserService
             $user = User::query()
                 ->when($actingUser !== null, fn ($query) => $query->where('school_id', $actingUser->school_id))
                 ->findOrFail($id);
-            $isProtectedSuperAdminUser = $this->isProtectedSuperAdminUser($user);
-
             foreach ($roleIds as $roleId) {
-                if ($roleId['name'] === 'super_admin') {
-                    if ($isProtectedSuperAdminUser) {
-                        $user->assignRole('super_admin');
-
-                        continue;
-                    }
-                    if (! $canManageSuperAdminRole) {
-                        continue;
-                    }
+                if ($roleId['name'] === 'super_admin' && (! $canManageSuperAdminRole || $actingUser?->is($user))) {
+                    continue;
                 }
 
                 if ($roleId['role_check'] === 1) {
@@ -221,27 +216,12 @@ class UserService
                     $user->removeRole($roleId['name']);
                 }
             }
-
-            if ($isProtectedSuperAdminUser) {
-                $user->assignRole('super_admin');
-            }
         }
     }
 
     private function canManageSuperAdminRole(?User $actingUser): bool
     {
         return (bool) $actingUser?->hasRole('super_admin');
-    }
-
-    private function isProtectedSuperAdminUser(User $user, array $incomingData = []): bool
-    {
-        return $this->isProtectedSuperAdminEmail($user->email)
-            || $this->isProtectedSuperAdminEmail($incomingData['email'] ?? null);
-    }
-
-    private function isProtectedSuperAdminEmail(?string $email): bool
-    {
-        return mb_strtolower(trim((string) $email)) === self::PROTECTED_SUPER_ADMIN_EMAIL;
     }
 
     public function check2Fa($user, bool $is2fa, ?string $email2fa): TwoFaResult
@@ -269,38 +249,37 @@ class UserService
         return TwoFaResult::TWO_FA_EMAIL_IS_NEW;
     }
 
-    public function check2FaStep2(TwoFaResult $result, $user, ?string $email2fa): void
+    public function check2FaStep2(TwoFaResult $result, User $user, ?string $email2fa): void
     {
         match ($result) {
-            TwoFaResult::TWO_FA_DELETE => User::where('email', $user->email)->update([
+            TwoFaResult::TWO_FA_DELETE => $user->forceFill([
                 'is_2fa' => false,
                 'email_2fa' => null,
                 'email_2fa_verified_at' => null,
-            ]),
-            TwoFaResult::TWO_FA_OK => User::where('email', $user->email)->update([
+            ])->save(),
+            TwoFaResult::TWO_FA_OK => $user->forceFill([
                 'is_2fa' => true,
-                'email_2fa' => $user->email_2fa,
-            ]),
+            ])->save(),
             TwoFaResult::TWO_FA_EMAIL_MUST_BE_VERIFIED,
             TwoFaResult::TWO_FA_EMAIL_IS_NEW => $this->send2FaCode($user, $email2fa),
             default => null,
         };
     }
 
-    public function update2Fa($user, string $email2fa): TwoFaResult
+    public function update2Fa(User $user, string $email2fa): TwoFaResult
     {
-        User::where('email', $user->email)->update([
+        $user->forceFill([
             'is_2fa' => true,
             'email_2fa' => $email2fa,
             'email_2fa_verified_at' => now(),
-        ]);
+        ])->save();
 
         return TwoFaResult::TWO_FA_SET;
     }
 
-    private function send2FaCode($user, string $email2fa): void
+    private function send2FaCode(User $user, string $email2fa): void
     {
-        $token2fa = $user->setToken2Fa(config('spa.token_expire_time'), 1);
+        $token2fa = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::ProfileTwoFactorEmail, $email2fa);
 
         $mail = [
             'from_address' => config('mail.from.address'),
@@ -309,7 +288,7 @@ class UserService
             'subject' => 'Code zum Bestätigen der E-Mail',
             'markdown' => 'mails.admin.sendCode',
             'token_2fa' => $token2fa,
-            'token-expire-time' => config('spa.token_expire_time'),
+            'token-expire-time' => AdminEmailCodes::LIFETIME_MINUTES,
         ];
 
         Notification::route('mail', EmailAliasResolver::resolveConfigured($email2fa))->notify(new StandardEmail($mail));

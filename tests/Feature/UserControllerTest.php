@@ -164,16 +164,11 @@ test('super admin can delete users through service', function () {
         'schoolyear_id' => $this->schoolyear->id,
     ]);
 
-    $this->mock(UserService::class, function ($mock) use ($target) {
-        $mock->shouldReceive('delete')
-            ->once()
-            ->with($this->superAdmin->id, [$target->id], $this->superAdmin->school_id);
-    });
-
     $this->actingAs($this->superAdmin, 'sanctum');
 
     $this->postJson('/api/admin/users20/delete_users', ['data' => [$target->id]])
         ->assertStatus(204);
+    $this->assertModelMissing($target);
 });
 
 test('deleteUsers is allowed for admin', function () {
@@ -181,7 +176,29 @@ test('deleteUsers is allowed for admin', function () {
 
     $this->postJson('/api/admin/users20/delete_users', ['data' => [$this->standardUser->id]])
         ->assertStatus(204);
+    $this->assertModelMissing($this->standardUser);
 });
+
+test('bulk deletion validates every selected account before changing roles or deleting records', function (string $protectedAccount, int $status) {
+    $eligible = $this->standardUser;
+    $actor = $this->adminUser;
+    $protected = match ($protectedAccount) {
+        'super_admin' => $this->superAdmin,
+        'self' => $actor,
+        'another school' => User::factory()->create(['school_id' => $this->otherSchool->id]),
+    };
+
+    $this->actingAs($actor, 'sanctum')
+        ->postJson('/api/admin/users20/delete_users', ['data' => [$eligible->id, $protected->id]])
+        ->assertStatus($status);
+
+    $this->assertModelExists($protected);
+    expect($eligible->fresh()->hasRole('user'))->toBeTrue();
+})->with([
+    'super admin' => ['super_admin', 403],
+    'self' => ['self', 403],
+    'another school' => ['another school', 404],
+]);
 
 // ============================================================================
 // show / update (admin / register_admin)
@@ -714,7 +731,7 @@ test('admin cannot remove super_admin role via users20 update', function () {
         'roles' => [
             ['name' => 'super_admin', 'checked' => false],
         ],
-    ])->assertStatus(200);
+    ])->assertForbidden();
 
     expect($target->fresh()->hasRole('super_admin'))->toBeTrue();
 });
@@ -742,26 +759,18 @@ test('admin can assign regular roles via users20 update', function () {
     expect($target->fresh()->hasRole('teacher'))->toBeTrue();
 });
 
-test('kron@naturwelt.at remains super_admin even when unchecked in users20 update', function () {
-    $target = User::factory()->create([
-        'school_id' => $this->school->id,
-        'schoolyear_id' => $this->schoolyear->id,
-        'email' => 'kron@naturwelt.at',
-        'last_name' => 'Kron',
-    ]);
+test('updating the profile of an existing super admin leaves the assigned role in place', function () {
+    $target = User::factory()->create(['school_id' => $this->school->id]);
     $target->assignRole('super_admin');
 
     $this->actingAs($this->superAdmin, 'sanctum');
 
     $this->postJson('/api/admin/users20/update', [
         'id' => $target->id,
-        'last_name' => 'Kron',
-        'first_name' => $target->first_name,
-        'email' => 'kron@naturwelt.at',
-        'roles' => [
-            ['name' => 'super_admin', 'checked' => false],
-        ],
-    ])->assertStatus(200);
+        'last_name' => 'Updated',
+        'email' => $target->email,
+        'roles' => [['name' => 'super_admin', 'checked' => false]],
+    ])->assertOk();
 
     expect($target->fresh()->hasRole('super_admin'))->toBeTrue();
 });
@@ -950,21 +959,102 @@ test('admin can start 2FA setup and receive result', function () {
 });
 
 test('admin can complete 2FA with code', function () {
+    Notification::fake();
     $this->actingAs($this->adminUser, 'sanctum');
 
-    $token = $this->adminUser->setToken2Fa(5);
-
-    $this->postJson('/api/admin/users/save_2fa_with_code', [
+    $settings = [
         'id' => $this->adminUser->id,
         'is_2fa' => true,
         'email_2fa' => 'secure@test.com',
-        'token_2fa' => $token,
-    ])->assertStatus(200)
+    ];
+    $this->postJson('/api/admin/users/save_2fa', $settings)->assertOk();
+    $token = lastAdminEmailCode();
+
+    $this->postJson('/api/admin/users/save_2fa_with_code', $settings + ['token_2fa' => $token])->assertStatus(200)
         ->assertJsonFragment(['result' => TwoFaResult::TWO_FA_SET]);
 
     $refreshed = $this->adminUser->fresh();
     expect((bool) $refreshed->is_2fa)->toBeTrue();
     expect($refreshed->email_2fa)->toBe('secure@test.com');
+});
+
+test('profile names and legacy two-factor settings stay within the authenticated school account', function () {
+    Notification::fake();
+    $user = $this->adminUser;
+    $other = User::factory()->create([
+        'school_id' => $this->otherSchool->id,
+        'email' => $user->email,
+        'is_2fa' => true,
+        'email_2fa' => 'other-factor@example.test',
+    ]);
+    $otherName = $other->last_name;
+    $this->actingAs($user, 'sanctum');
+
+    $this->putJson("/api/admin/users/update_profile/{$user->id}", [
+        'id' => $user->id, 'last_name' => 'Changed', 'email' => $user->email,
+    ])->assertOk()->assertJsonPath('last_name', 'Changed');
+
+    $settings = ['id' => $user->id, 'is_2fa' => true, 'email_2fa' => 'own-factor@example.test'];
+    $this->postJson('/api/admin/users/save_2fa', $settings)->assertOk();
+    $code = lastAdminEmailCode();
+
+    $this->postJson('/api/admin/users/save_2fa_with_code', [
+        ...$settings, 'email_2fa' => 'different-factor@example.test', 'token_2fa' => $code,
+    ])->assertUnauthorized();
+    $this->postJson('/api/admin/users/save_2fa_with_code', $settings + ['token_2fa' => $code])->assertOk();
+    $this->postJson('/api/admin/users/save_2fa', ['id' => $user->id, 'is_2fa' => false])->assertOk();
+
+    expect((bool) $user->fresh()->is_2fa)->toBeFalse()
+        ->and($other->refresh()->last_name)->toBe($otherName)
+        ->and((bool) $other->is_2fa)->toBeTrue()
+        ->and($other->email_2fa)->toBe('other-factor@example.test');
+});
+
+test('email confirmation applies only to the requested address and authenticated account', function () {
+    Notification::fake();
+    $user = $this->adminUser;
+    $originalEmail = $user->email;
+    $other = User::factory()->create(['school_id' => $this->otherSchool->id, 'email' => $originalEmail]);
+    $this->actingAs($user, 'sanctum');
+    $form = ['id' => $user->id, 'last_name' => $user->last_name, 'email' => 'confirmed-address@example.test'];
+
+    $this->putJson("/api/admin/users/update_profile/{$user->id}", $form)
+        ->assertOk()->assertJsonPath('answer', 'INPUT_CODE');
+    $code = lastAdminEmailCode();
+    expect($user->fresh()->email)->toBe($originalEmail);
+
+    $this->postJson('/api/admin/users/update_with_code', [
+        ...$form, 'email' => 'different-address@example.test', 'token_2fa' => $code,
+    ])->assertUnauthorized();
+    $this->postJson('/api/admin/users/update_with_code', [
+        ...$form, 'id' => $other->id, 'token_2fa' => $code,
+    ])->assertForbidden();
+    $this->postJson('/api/admin/users/update_with_code', $form + ['token_2fa' => $code])
+        ->assertOk()->assertJsonPath('email', $form['email']);
+    expect($other->fresh()->email)->toBe($originalEmail);
+});
+
+test('a profile confirmation is single-purpose and expires after repeated invalid entries', function () {
+    Notification::fake();
+    $user = $this->adminUser;
+    $this->actingAs($user, 'sanctum');
+    $form = ['id' => $user->id, 'last_name' => $user->last_name, 'email' => 'new-profile@example.test'];
+    $originalEmail = $user->email;
+    $originalPassword = $user->password;
+    $this->putJson("/api/admin/users/update_profile/{$user->id}", $form)->assertOk();
+    $code = lastAdminEmailCode();
+
+    $this->postJson('/api/admin/users/save_password_with_code', [
+        'password' => 'DifferentPassword123!', 'password_repeat' => 'DifferentPassword123!', 'token_2fa' => $code,
+    ])->assertUnauthorized();
+
+    foreach (range(1, 5) as $attempt) {
+        $this->postJson('/api/admin/users/update_with_code', $form + ['token_2fa' => '000000'])->assertUnauthorized();
+    }
+
+    $this->postJson('/api/admin/users/update_with_code', $form + ['token_2fa' => $code])->assertUnauthorized();
+    expect($user->refresh()->email)->toBe($originalEmail)
+        ->and($user->password)->toBe($originalPassword);
 });
 
 test('lunch admin can load own profile through admin profile endpoint', function () {

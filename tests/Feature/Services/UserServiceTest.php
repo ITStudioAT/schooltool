@@ -7,6 +7,7 @@ use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Services\UserService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -198,7 +199,9 @@ describe('delete', function () {
         ]);
         $user->assignRole('teacher');
 
-        $this->service->delete(1, [$user->id]);
+        $actor = User::factory()->create(['school_id' => $school->id]);
+        $actor->assignRole(Role::findOrCreate('admin', 'web'));
+        $this->service->delete($actor, [$user->id]);
 
         expect(User::find($user->id))->toBeNull();
     });
@@ -214,7 +217,9 @@ describe('delete', function () {
 
         RegisterDateBooking::factory()->create(['user_id' => $user->id]);
 
-        $this->service->delete(1, [$user->id]);
+        $actor = User::factory()->create(['school_id' => $school->id]);
+        $actor->assignRole(Role::findOrCreate('admin', 'web'));
+        $this->service->delete($actor, [$user->id]);
 
         expect(User::find($user->id))->not->toBeNull();
     });
@@ -229,8 +234,8 @@ describe('delete', function () {
             'schoolyear_id' => $schoolyear->id,
         ]);
 
-        $this->service->delete($currentUser->id, [$currentUser->id]);
-
+        $currentUser->assignRole(Role::findOrCreate('admin', 'web'));
+        expect(fn () => $this->service->delete($currentUser, [$currentUser->id]))->toThrow(AuthorizationException::class);
         expect(User::find($currentUser->id))->not->toBeNull();
     });
 });

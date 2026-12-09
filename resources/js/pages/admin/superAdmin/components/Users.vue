@@ -161,6 +161,7 @@
                             <div class="crud-actions-secondary">
                                 <template v-if="selected_users.length == 1">
                                     <v-btn
+                                        v-if="isCurrentUserSuperAdmin() || !hasSuperAdminRole(selectedUser(selected_users[0]))"
                                         block
                                         color="primary"
                                         variant="tonal"
@@ -268,7 +269,7 @@
                                     <v-text-field v-model="data.first_name" label="Vorname" :rules="[maxLength(255)]" />
                                 </v-col>
                                 <v-col cols="12">
-                                    <v-text-field v-model="data.email" label="E-Mail" :rules="[mail(), maxLength(255)]" />
+                                    <v-text-field v-model="data.email" label="E-Mail" :readonly="hasSuperAdminRole(selectedUser(data.id))" :rules="[mail(), maxLength(255)]" />
                                 </v-col>
                                 <v-col cols="12">
                                     <v-text-field v-model="data.phone" label="Telefon" :rules="[maxLength(255)]" />
@@ -493,9 +494,7 @@ export default {
             this.is_valid = false
             await this.$refs.form.validate()
             if (!this.is_valid) { return }
-            if (this.canManageRoles()) {
-                this.enforceProtectedSuperAdminRole(data)
-            } else {
+            if (!this.canManageRoles()) {
                 delete data.roles
             }
 
@@ -515,7 +514,6 @@ export default {
             this.data = { is_selectable: true }
             if (this.canManageRoles()) {
                 this.data.roles = this.roles.map((role) => ({ ...role }))
-                this.enforceProtectedSuperAdminRole(this.data)
             }
             this.action = 'create_user'
         },
@@ -540,7 +538,6 @@ export default {
                     ...role,
                     checked: user.roles.includes(role.name),
                 }))
-                this.enforceProtectedSuperAdminRole(this.data)
             }
 
             this.action = 'edit_user'
@@ -553,10 +550,6 @@ export default {
             return (this.config?.roles || []).some((role) => ['super_admin', 'admin'].includes(role))
         },
 
-        isProtectedSuperAdminUser(userData = this.data) {
-            return (userData?.email || '').toString().trim().toLowerCase() === 'kron@naturwelt.at'
-        },
-
         isEditingSelf() {
             return this.data?.id && this.data.id === this.config?.user?.id
         },
@@ -564,22 +557,13 @@ export default {
         isSuperAdminRoleLocked(role) {
             if (role?.name !== 'super_admin') { return false }
             if (!this.isCurrentUserSuperAdmin()) { return true }
-            return this.isProtectedSuperAdminUser()
+            return this.hasSuperAdminRole(this.selectedUser(this.data?.id))
         },
 
         isRoleLocked(role) {
             if (this.isSuperAdminRoleLocked(role)) { return true }
             if (['super_admin', 'admin'].includes(role?.name) && this.isEditingSelf()) { return true }
             return false
-        },
-
-        enforceProtectedSuperAdminRole(userData = this.data) {
-            if (!Array.isArray(userData?.roles)) { return }
-            if (!this.isProtectedSuperAdminUser(userData)) { return }
-            const superAdminRole = userData.roles.find((role) => role.name === 'super_admin')
-            if (superAdminRole) {
-                superAdminRole.checked = true
-            }
         },
 
         abort() {

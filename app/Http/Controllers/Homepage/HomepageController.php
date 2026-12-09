@@ -38,12 +38,15 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\URL;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class HomepageController extends Controller
 {
+    private const EMAIL_LOGIN_CHALLENGE = 'homepage.email_login_challenge';
+
     public function index(Request $request) {}
 
     public function routing(HomepageRoutingRequest $request, HomepageRoutingService $service)
@@ -120,8 +123,10 @@ class HomepageController extends Controller
         ]);
     }
 
-    public function homepageLoginStepEmail(Request $request)
+    public function homepageLoginStepEmail(Request $request): JsonResponse
     {
+        $request->session()->forget(self::EMAIL_LOGIN_CHALLENGE);
+
         $validated = $request->validate([
             'email' => 'required|email',
             'school_id' => 'required|integer|exists:schools,id',
@@ -131,34 +136,18 @@ class HomepageController extends Controller
             ->where('school_id', $validated['school_id'])
             ->first();
 
-        if (! $user) {
-            abort(401, 'Login funktioniert mit dieser E-Mail-Adresse nicht.');
-        }
-
-        if (! $user->is_active) {
-            abort(423, 'Benutzer ist gesperrt.');
-        }
-
-        if (! $user->confirmed_at) {
-            $existsInImport = Import116::where('email', $validated['email'])
-                ->where('school_id', $validated['school_id'])
-                ->exists();
-
-            if ($existsInImport) {
-                $user->confirmed_at = now();
-                $user->save();
-            } else {
-                abort(423, 'Benutzer ist noch nicht bestätigt.');
-            }
-        }
+        abort_unless($user, 401, 'Login funktioniert mit dieser E-Mail-Adresse nicht.');
+        $this->ensureHomepageLoginEligible($user);
 
         return response()->json([
             'step' => 'LOGIN_ENTER_PASSWORD',
         ]);
     }
 
-    public function homepageLoginStepPassword(Request $request)
+    public function homepageLoginStepPassword(Request $request, AdminService $adminService): JsonResponse
     {
+        $request->session()->forget(self::EMAIL_LOGIN_CHALLENGE);
+
         $validated = $request->validate([
             'email' => 'required|email',
             'school_id' => 'required|integer|exists:schools,id',
@@ -174,16 +163,16 @@ class HomepageController extends Controller
             abort(401, 'Login funktioniert mit dieser E-Mail-Adresse nicht.');
         }
 
-        if (! Hash::check($validated['password'], $user->password)) {
+        if (! $user->password || ! Hash::check($validated['password'], $user->password)) {
             abort(401, 'Login funktioniert mit diesem Kennwort nicht.');
         }
 
-        if ($user->hasEnabledTwoFactorAuthentication()) {
-            abort(423, 'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
-        }
+        $this->ensureHomepageLoginEligible($user);
+        $this->ensureHomepageSupportsFactor($user);
 
+        $remember = (bool) ($validated['remember'] ?? false);
         if ($user->is_2fa) {
-            $adminService = new AdminService;
+            abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
             $school = School::find($validated['school_id']);
             $adminService->setToken2FaSendingTo2FaEmail(
                 $user,
@@ -191,59 +180,81 @@ class HomepageController extends Controller
                 'Code für Login'
             );
 
+            $request->session()->regenerate(true);
+            $request->session()->put(self::EMAIL_LOGIN_CHALLENGE, [
+                'user_id' => $user->id,
+                'code_proof' => $this->homepageCodeProof($user, (string) $user->token_2fa),
+                'remember' => $remember,
+            ]);
+
             return response()->json([
                 'step' => 'LOGIN_ENTER_TOKEN',
             ]);
         }
 
-        $user->login_at = now();
-        $user->login_ip = request()->ip();
-        $user->save();
-
-        Auth::guard('web')->login($user, $validated['remember'] ?? false);
-        session()->regenerate();
-
-        return response()->json([
-            'step' => 'LOGIN_SUCCESS',
-        ]);
+        return $this->completeHomepageLogin($user, $remember, $adminService);
     }
 
-    public function homepageLoginStep2fa(Request $request)
+    public function homepageLoginStep2fa(Request $request, AdminService $adminService): JsonResponse
     {
         $validated = $request->validate([
             'email' => 'required|email',
             'school_id' => 'required|integer|exists:schools,id',
             'token_2fa' => 'required|string|size:6',
-            'remember' => 'boolean',
         ]);
 
-        $user = User::where('email', $validated['email'])
+        $challenge = $request->session()->get(self::EMAIL_LOGIN_CHALLENGE);
+        abort_unless($challenge, 423, 'Bitte melden Sie sich zuerst mit Ihrem Kennwort an.');
+
+        $user = User::whereKey($challenge['user_id'])
+            ->where('email', $validated['email'])
             ->where('school_id', $validated['school_id'])
             ->first();
 
-        if (! $user) {
-            abort(401, 'Login funktioniert mit dieser E-Mail-Adresse nicht.');
+        abort_unless($user, 423, 'Die Anmeldung passt nicht zu diesem Benutzerkonto.');
+        $this->ensureHomepageLoginEligible($user);
+        $this->ensureHomepageSupportsFactor($user);
+
+        $code = $validated['token_2fa'];
+        abort_unless($user->is_2fa
+            && hash_equals($challenge['code_proof'], $this->homepageCodeProof($user, $code))
+            && $user->consumeToken2Fa($code), 423, 'Der Token ist ungültig oder abgelaufen.');
+
+        $request->session()->forget(self::EMAIL_LOGIN_CHALLENGE);
+
+        return $this->completeHomepageLogin($user, $challenge['remember'], $adminService);
+    }
+
+    private function ensureHomepageLoginEligible(User $user): void
+    {
+        abort_unless($user->is_active, 423, 'Benutzer ist gesperrt.');
+        abort_unless($user->confirmed_at || Import116::where('email', $user->email)
+            ->where('school_id', $user->school_id)
+            ->exists(), 423, 'Benutzer ist noch nicht bestätigt.');
+    }
+
+    private function ensureHomepageSupportsFactor(User $user): void
+    {
+        abort_if($user->hasEnabledTwoFactorAuthentication(), 423,
+            'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
+    }
+
+    private function homepageCodeProof(User $user, string $code): string
+    {
+        $challengeData = json_encode([$user->id, $user->password, $user->email_2fa, $code], JSON_THROW_ON_ERROR);
+
+        return hash_hmac('sha256', $challengeData, Crypt::getKey());
+    }
+
+    private function completeHomepageLogin(User $user, bool $remember, AdminService $adminService): JsonResponse
+    {
+        if (! $user->confirmed_at) {
+            $user->forceFill(['confirmed_at' => now()])->save();
         }
 
-        $tokenInvalid = $user->token_2fa !== $validated['token_2fa']
-            || $user->token_2fa_expires_at < now();
+        $adminService->completeLogin($user, $remember);
 
-        if ($tokenInvalid) {
-            abort(423, 'Der Token ist ungültig oder abgelaufen.');
-        }
-
-        $user->token_2fa = null;
-        $user->token_2fa_expires_at = null;
-        $user->login_at = now();
-        $user->login_ip = request()->ip();
-        $user->save();
-
-        Auth::guard('web')->login($user, $validated['remember'] ?? false);
-        session()->regenerate();
-
-        return response()->json([
-            'step' => 'LOGIN_SUCCESS',
-        ]);
+        return response()->json(['step' => 'LOGIN_SUCCESS']);
     }
 
     public function config(

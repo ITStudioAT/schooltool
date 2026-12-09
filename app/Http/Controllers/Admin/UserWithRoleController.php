@@ -18,7 +18,8 @@ use App\Models\User;
 use App\Services\AdminService;
 use App\Traits\PaginationTrait;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 
 class UserWithRoleController extends Controller
@@ -144,44 +145,18 @@ class UserWithRoleController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $this->ensureUserBelongsToSchool($auth_user, $user);
         $validated = $request->validated();
-
+        Gate::forUser($auth_user)->authorize('update', [$user, $validated['email']]);
         $validated = $this->convertConfirmedVerified($validated, $user);
 
-        // Extract protected fields before update since they're not fillable
-        $has_is_active = array_key_exists('is_active', $validated);
-        $has_confirmed_at = array_key_exists('confirmed_at', $validated);
-        $has_email_verified_at = array_key_exists('email_verified_at', $validated);
-
-        $is_active = $validated['is_active'] ?? null;
-        $confirmed_at = $validated['confirmed_at'] ?? null;
-        $email_verified_at = $validated['email_verified_at'] ?? null;
-
-        if ($has_is_active && ! $is_active && $user->hasRole('super_admin')) {
+        if (array_key_exists('is_active', $validated) && ! $validated['is_active'] && $user->hasRole('super_admin')) {
             abort(403, 'Super-Admins können nicht deaktiviert werden.');
         }
 
-        unset($validated['is_active'], $validated['confirmed_at'], $validated['email_verified_at'], $validated['id']);
-
-        // Update fillable fields first
-        $user->update($validated);
-
-        // Update protected fields using raw DB query if any were provided
-        if ($has_is_active || $has_confirmed_at || $has_email_verified_at) {
-            $updates = [];
-            if ($has_is_active) {
-                $updates['is_active'] = $is_active;
-            }
-            if ($has_confirmed_at) {
-                $updates['confirmed_at'] = $confirmed_at;
-            }
-            if ($has_email_verified_at) {
-                $updates['email_verified_at'] = $email_verified_at;
-            }
-            DB::table('users')->where('id', $user->id)->update($updates);
-            $user->refresh();
-        }
+        $statusFields = ['is_active', 'confirmed_at', 'email_verified_at'];
+        $user->fill(Arr::except($validated, ['id', ...$statusFields]))
+            ->forceFill(Arr::only($validated, $statusFields))
+            ->save();
 
         return response()->json(new UserWithRoleResource($user->load('roles')), 200);
     }

@@ -1,9 +1,11 @@
 <?php
 
 use App\Actions\Fortify\ResetUserPassword;
+use App\Enums\AdminEmailCodePurpose;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
@@ -53,15 +55,13 @@ it('validates hashes and announces password resets through the shared action', f
     Event::assertDispatched(PasswordReset::class, fn (PasswordReset $event): bool => $event->user->is($user));
 });
 
-it('uses the shared reset action in the existing school scoped forgot password flow', function (): void {
+it('uses the shared reset action only for the school account with a confirmed password change', function (): void {
     $sameEmail = 'shared@example.test';
     $target = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => $sameEmail,
         'password' => Hash::make('old-password'),
-        'token_2fa' => '123456',
-        'token_2fa_expires_at' => now()->addMinutes(10),
         'is_2fa' => false,
     ]);
     $otherSchool = School::factory()->create();
@@ -73,10 +73,9 @@ it('uses the shared reset action in the existing school scoped forgot password f
         'password' => Hash::make('other-password'),
     ]);
 
-    app(AdminService::class)->passwordUnkownSetPassword([
-        'email' => $sameEmail,
-        'school_id' => $this->school->id,
-        'token_2fa' => '123456',
+    $code = app(AdminEmailCodes::class)->issue($target, AdminEmailCodePurpose::ProfilePassword, $target->email, 'new-password');
+    app(AdminService::class)->updatePasswordWithCode($target, [
+        'token_2fa' => $code,
         'password' => 'new-password',
     ]);
 

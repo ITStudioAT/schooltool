@@ -1,0 +1,95 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\AdminEmailCodePurpose;
+use App\Models\User;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
+
+class AdminEmailCodes
+{
+    public const LIFETIME_MINUTES = 10;
+
+    private const MAX_ATTEMPTS = 5;
+
+    private const MAX_ISSUES = 5;
+
+    public function issue(User $user, AdminEmailCodePurpose $purpose, string $address, ?string $context = null): string
+    {
+        $key = $this->key($user, $purpose);
+        $cache = Cache::store('database');
+
+        try {
+            return $cache->lock($key, 10)->block(3, function () use ($cache, $key, $user, $address, $context): string {
+                $issueKey = $key.':issued';
+                $cache->add($issueKey, 0, now()->addMinutes(self::LIFETIME_MINUTES));
+                abort_if((int) $cache->get($issueKey) >= self::MAX_ISSUES, 429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.');
+                $cache->increment($issueKey);
+
+                $code = (string) random_int(100000, 999999);
+                $expiresAt = now()->addMinutes(self::LIFETIME_MINUTES);
+                abort_unless($cache->put($key, [
+                    'binding' => $this->digest($key, $user, $address, $context, ''),
+                    'digest' => $this->digest($key, $user, $address, $context, $code),
+                    'expires_at' => $expiresAt->timestamp,
+                    'attempts' => 0,
+                ], $expiresAt), 503, 'Der Bestätigungscode konnte nicht gespeichert werden.');
+
+                return $code;
+            });
+        } catch (LockTimeoutException) {
+            abort(429, 'Bitte versuchen Sie es erneut.');
+        }
+    }
+
+    public function verify(
+        User $user,
+        AdminEmailCodePurpose $purpose,
+        string $address,
+        string $code,
+        ?string $context = null,
+        bool $consume = true,
+    ): bool {
+        $key = $this->key($user, $purpose);
+        $cache = Cache::store('database');
+
+        try {
+            return $cache->lock($key, 10)->block(3, function () use ($cache, $key, $user, $address, $context, $code, $consume): bool {
+                $challenge = $cache->get($key);
+                if ($challenge === null || $challenge['expires_at'] <= now()->timestamp
+                    || ! hash_equals($challenge['binding'] ?? '', $this->digest($key, $user, $address, $context, ''))) {
+                    return false;
+                }
+
+                if (hash_equals($challenge['digest'], $this->digest($key, $user, $address, $context, $code))) {
+                    return ! $consume || $cache->forget($key);
+                }
+
+                $challenge['attempts']++;
+                if ($challenge['attempts'] >= self::MAX_ATTEMPTS) {
+                    $cache->forget($key);
+                } else {
+                    $cache->put($key, $challenge, now()->setTimestamp($challenge['expires_at']));
+                }
+
+                return false;
+            });
+        } catch (LockTimeoutException) {
+            abort(429, 'Bitte versuchen Sie es erneut.');
+        }
+    }
+
+    private function key(User $user, AdminEmailCodePurpose $purpose): string
+    {
+        return "admin-email-code:{$user->school_id}:{$user->getKey()}:{$purpose->value}";
+    }
+
+    private function digest(string $key, User $user, string $address, ?string $context, string $code): string
+    {
+        $data = json_encode([$key, $user->email, $user->email_2fa, $user->getAuthPassword(), $address, $context, $code], JSON_THROW_ON_ERROR);
+
+        return hash_hmac('sha256', $data, Crypt::getKey());
+    }
+}

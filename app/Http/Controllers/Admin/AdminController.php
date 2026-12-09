@@ -383,7 +383,7 @@ class AdminController extends Controller
         }
 
         // Token zusenden
-        $adminService->sendRegisterToken($user, $validated['data']['email'], 1);
+        $adminService->sendRegisterToken($user, $validated['data']['email']);
         $data = ['step' => 'REGISTER_ENTER_TOKEN'];
 
         return response()->json($data, 200);
@@ -417,7 +417,7 @@ class AdminController extends Controller
 
         $user = $adminService->checkRegister($validated['data']);
 
-        if (! $user || ! $user->consumeToken2Fa($validated['data']['token_2fa'])) {
+        if (! $user) {
             abort(401, 'Registrieren funktioniert nicht. Code falsch oder Zeit abgelaufen.');
         }
 
@@ -440,7 +440,6 @@ class AdminController extends Controller
         }
 
         if ($data['step'] == 'LOGIN_ENTER_PASSWORD') {
-            $user = User::where('school_id', $data['school_id'])->where('email', $data['email'])->first();
             $service->passwordUnkownSendToken($data);
             $data['step'] = 'PASSWORD_UNKNOWN_ENTER_TOKEN';
         }
@@ -478,23 +477,13 @@ class AdminController extends Controller
 
     public function passwordUnknownStepPassword(AdminPasswordUnknownStepPasswordRequest $request, AdminService $service)
     {
+        $data = $request->validated('data');
+        $user = $request->user();
+        abort_unless($user && (int) $user->school_id === (int) $data['school_id'] && $user->email === $data['email'], 403);
 
-        $validated = $request->validated();
+        $service->completeLogin($service->updatePasswordWithCode($user, $data));
 
-        $data = $validated['data'];
-        $data = $service->passwordUnkownCheckToken($data);
-
-        if (! $user = User::where('email', $data['email'])->where('school_id', $data['school_id'])->first()) {
-            abort(404, 'Kein Benutzer gefunden');
-        }
-        if ($user->is_2fa) {
-            $data = $service->passwordUnkownCheckToken2($data);
-        }
-        $data = $service->passwordUnkownSetPassword($data);
-        $data['step'] = 'PASSWORD_UNKNOWN_FINISHED';
-        unset($data['password'], $data['token_2fa'], $data['token_2fa_2']);
-
-        return response()->json($data)
+        return response()->json(['step' => 'PASSWORD_UNKNOWN_FINISHED'])
             ->header('Cache-Control', 'no-store, private');
     }
 

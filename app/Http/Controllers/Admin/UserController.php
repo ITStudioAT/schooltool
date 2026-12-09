@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Actions\Fortify\ResetUserPassword;
+use App\Enums\AdminEmailCodePurpose;
 use App\Enums\TwoFaResult;
 use App\Enums\VerificationResult;
 use App\Http\Controllers\Controller;
@@ -27,11 +27,13 @@ use App\Http\Requests\Admin\UserUpdateUserRequest;
 use App\Http\Resources\Admin\PaginateResource;
 use App\Http\Resources\Admin\UserResource;
 use App\Models\User;
+use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use App\Services\UserService;
 use App\Traits\PaginationTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 class UserController extends Controller
@@ -104,7 +106,7 @@ class UserController extends Controller
         }
 
         $validated = $request->validated();
-        $service->delete($auth_user->id, $validated['data'], (int) $auth_user->school_id);
+        $service->delete($auth_user, $validated['data']);
 
         return response()->noContent();
     }
@@ -134,6 +136,10 @@ class UserController extends Controller
 
         if ($users->count() !== $userIds->count()) {
             abort(404);
+        }
+
+        foreach ($users as $user) {
+            Gate::forUser($auth_user)->authorize('update', $user);
         }
 
         foreach ($users as $user) {
@@ -240,8 +246,8 @@ class UserController extends Controller
     public function update(UpdateUserRequest $request, User $user)
     {
         $this->ensureUserBelongsToSchool($request->user(), $user);
-        Gate::authorize('update', $user);
         $validated = $request->validated();
+        Gate::authorize('update', [$user, $validated['email']]);
 
         $validated = $this->convertConfirmedVerified($validated, $user);
 
@@ -320,110 +326,67 @@ class UserController extends Controller
         return $validated;
     }
 
-    public function updateProfile(UpdateProfileRequest $request, User $user, AdminService $adminService)
+    public function updateProfile(UpdateProfileRequest $request, User $user, AdminService $adminService, UserService $users)
     {
-        if (! $auth_user = $this->authorizedProfileUser()) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
-        if ((int) $auth_user->id !== (int) $user->id) {
-            abort(403, 'Sie können nur Ihr eigenes Profil bearbeiten.');
-        }
-
+        $actor = $this->authorizedProfileUser();
         $validated = $request->validated();
+        abort_unless($actor && $actor->is($user) && (int) $validated['id'] === $actor->id, 403, 'Sie können nur Ihr eigenes Profil bearbeiten.');
 
-        if ((int) $validated['id'] !== (int) $auth_user->id) {
-            abort(403, 'Sie können nur Ihr eigenes Profil bearbeiten.');
+        if ($user->email === $validated['email']) {
+            $user->update($request->safe()->only(['last_name', 'first_name']));
+
+            return response()->json(new UserResource($user));
         }
 
-        unset($validated['id']);
+        abort_unless($users->isEmailInSchoolAvailable($actor->school_id, $validated['email']), 422, 'Diese E-Mail-Adresse wird bereits verwendet.');
+        $adminService->sendEmailCode($actor, AdminEmailCodePurpose::ProfileEmail, $validated['email'], 'Code für E-Mail-Änderung');
 
-        // Keine E-Mail-Änderung => Update durchführen und zwar für alle User in allen Schulen
-        if ($user->email == $validated['email']) {
-            User::where('email', $user->email)->update($validated);
-
-            return response()->json(new UserResource($user), 200);
-        }
-
-        // Neue E-Mail-Adresse
-        // Check, ob diese frei ist
-        if (User::where('email', $validated['email'])->exists()) {
-            abort(422, 'Diese E-Mail-Adresse wird bereits verwendet.');
-        }
-
-        // Token für 2FA setzen und E-Mail senden
-        $data['school'] = $auth_user->selectedSchool;
-        $email_90 = $user->email;
-        $user->email = $validated['email'];
-        $adminService->setToken2Fa($user, $data, 'Code für E-Mail-Änderung');
-        $user->email = $email_90;
-        $user->save();
-
-        return response()->json(['answer' => 'INPUT_CODE', 'email' => $user->email, 'email_new' => $validated['email']]);
+        return response()->json(['answer' => 'INPUT_CODE', 'email' => $actor->email, 'email_new' => $validated['email']]);
     }
 
-    public function updateWithCode(UpdateUserWithCodeRequest $request)
+    public function updateWithCode(UpdateUserWithCodeRequest $request, AdminEmailCodes $codes, UserService $users)
     {
-        if (! $user = $this->authorizedProfileUser()) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        $actor = $this->authorizedProfileUser();
         $validated = $request->validated();
+        abort_unless($actor && (int) $validated['id'] === $actor->id, 403, 'Sie können nur Ihr eigenes Profil bearbeiten.');
 
-        if (! $user->consumeToken2Fa($validated['token_2fa'])) {
-            abort(401, 'Der Code ist falsch oder abgelaufen');
-        }
+        $user = DB::transaction(function () use ($request, $actor, $validated, $codes, $users): ?User {
+            $user = User::whereKey($actor->id)->where('school_id', $actor->school_id)->lockForUpdate()->firstOrFail();
+            abort_unless($users->isEmailInSchoolAvailable($user->school_id, $validated['email']), 422, 'Diese E-Mail-Adresse wird bereits verwendet.');
+            if (! $codes->verify($user, AdminEmailCodePurpose::ProfileEmail, $validated['email'], $validated['token_2fa'])) {
+                return null;
+            }
 
-        $users = User::where('email', $user->email)->get();
+            $user->fill($request->safe()->only(['last_name', 'first_name', 'email']))
+                ->forceFill(['email_verified_at' => now()])
+                ->save();
 
-        $ids = $users->pluck('id');
+            return $user;
+        });
 
-        unset($validated['id']);
-        User::whereIn('id', $ids)->update($validated);
+        abort_unless($user, 401, 'Der Code ist falsch oder abgelaufen.');
 
-        return response()->json(new UserResource($user), 200);
+        return response()->json(new UserResource($user));
     }
 
     public function savePassword(SavePasswordRequest $request, AdminService $adminService)
     {
-        if (! $user = $this->authorizedProfileUser()) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-        $validated = $request->validated();
+        $user = $this->authorizedProfileUser();
+        abort_unless($user, 403, 'Sie haben keine Berechtigung');
 
-        $data['school'] = $user->selectedSchool;
-        $adminService->setToken2Fa($user, $data, 'Code für Kennwort-Änderung');
+        $adminService->sendEmailCode(
+            $user, AdminEmailCodePurpose::ProfilePassword, $user->email, 'Code für Kennwort-Änderung', $request->validated('password'),
+        );
 
-        $data = ['step' => 'PASSWORD_ENTER_TOKEN'];
-
-        return response()->json($data, 200);
+        return response()->json(['step' => 'PASSWORD_ENTER_TOKEN']);
     }
 
-    public function savePasswordWithCode(
-        SavePasswordWithCodeRequest $request,
-        AdminService $adminService,
-        ResetUserPassword $resetUserPassword
-    ) {
-        if (! $user = $this->authorizedProfileUser()) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-        $validated = $request->validated();
+    public function savePasswordWithCode(SavePasswordWithCodeRequest $request, AdminService $adminService)
+    {
+        $user = $this->authorizedProfileUser();
+        abort_unless($user, 403, 'Sie haben keine Berechtigung');
 
-        if (! $user->consumeToken2Fa($validated['token_2fa'])) {
-            abort(401, 'Kennwort speichern funktioniert nicht. Code falsch oder Zeit abgelaufen.');
-        }
-
-        $data['email'] = $user->email;
-        $data['school'] = $user->selectedSchool;
-
-        $users = User::where('email', $user->email)->get();
-        $users->each(function (User $passwordUser) use ($resetUserPassword, $validated): void {
-            $resetUserPassword->reset($passwordUser, [
-                'password' => $validated['password'],
-                'password_confirmation' => $validated['password_repeat'],
-            ]);
-        });
-
-        $adminService->login($data);
+        $adminService->completeLogin($adminService->updatePasswordWithCode($user, $request->validated()));
 
         return response()->noContent();
     }
@@ -459,39 +422,26 @@ class UserController extends Controller
         return response()->json($data, 200);
     }
 
-    public function save2FaWithCode(Save2FaWithCodeRequest $request)
+    public function save2FaWithCode(Save2FaWithCodeRequest $request, AdminEmailCodes $codes, UserService $users)
     {
-        if (! $user = $this->authorizedProfileUser()) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
+        $actor = $this->authorizedProfileUser();
         $validated = $request->validated();
-        $validated['email_2fa'] = $validated['email_2fa'] ?? null;
+        abort_unless($actor && (int) $validated['id'] === $actor->id, 403, 'Sie haben keine Berechtigung');
 
-        if ($user->id != $validated['id']) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        $result = DB::transaction(function () use ($actor, $validated, $codes, $users): ?TwoFaResult {
+            $user = User::whereKey($actor->id)->where('school_id', $actor->school_id)->lockForUpdate()->firstOrFail();
+            $address = $validated['email_2fa'] ?? null;
+            abort_unless($validated['is_2fa'] && filled($address) && $address !== $user->email, 422, 'Die Zwei-Faktor-Adresse ist ungültig.');
+            if (! $codes->verify($user, AdminEmailCodePurpose::ProfileTwoFactorEmail, $address, $validated['token_2fa'])) {
+                return null;
+            }
 
-        $userService = new UserService;
+            return $users->update2Fa($user, $address);
+        });
 
-        $result = $userService->check2Fa($user, $validated['is_2fa'], $validated['email_2fa']);
+        abort_unless($result, 401, 'Der Code ist falsch oder abgelaufen');
 
-        if ($result == TwoFaResult::TWO_FA_EMAIL_AND_2FA_EMAIL_MUST_NOT_BE_EQUAL) {
-            abort(422, 'Die E-Mail und die E-Mail für die 2-Faktoren-Authentifizierung dürfen nicht gleich sein');
-        }
-        if ($result == TwoFaResult::TWO_FA_ERROR) {
-            abort(422, 'Fehler bei der 2-Faktoren-Authentifizierung');
-        }
-
-        if (! $user->consumeToken2Fa($validated['token_2fa'])) {
-            abort(401, 'Der Code ist falsch oder abgelaufen');
-        }
-
-        $userService->update2Fa($user, $validated['email_2fa']);
-
-        $data = ['result' => TwoFaResult::TWO_FA_SET];
-
-        return response()->json($data, 200);
+        return response()->json(['result' => $result]);
     }
 
     public function confirm(ConfirmRequest $request)

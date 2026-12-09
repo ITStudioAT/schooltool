@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Actions\Fortify\ResetUserPassword;
+use App\Enums\AdminEmailCodePurpose;
 use App\Http\Resources\Admin\SchoolResource;
 use App\Models\School;
 use App\Models\User;
@@ -52,22 +53,23 @@ class AdminService
             abort(401, 'Registrieren funktioniert mit dieser E-Mail-Adresse nicht.');
         }
 
-        if ($data['step'] === 'REGISTER_ENTER_TOKEN') {
-            if (! $user->checkToken2Fa($data['token_2fa'])) {
-                abort(401, 'Registrieren funktioniert nicht. Code falsch oder Zeit abgelaufen.');
-            }
-        }
-
         if ($data['step'] === 'REGISTER_ENTER_FIELDS') {
-            if (! $user->checkToken2Fa($data['token_2fa'])) {
-                abort(401, 'Registrieren funktioniert nicht. Code falsch oder Zeit abgelaufen.');
-            }
             if (! $data['last_name']) {
                 abort(401, 'Registrieren funktioniert nicht. Nachname darf nicht leer sein.');
             }
             if ($data['password'] !== $data['password_repeat']) {
                 abort(401, 'Kennwort zurücksetzen funktioniert nicht. Kennwort und Wiederholung Kennwort sind nicht identisch');
             }
+        }
+
+        if (in_array($data['step'], ['REGISTER_ENTER_TOKEN', 'REGISTER_ENTER_FIELDS'], true)) {
+            abort_unless(app(AdminEmailCodes::class)->verify(
+                $user,
+                AdminEmailCodePurpose::Registration,
+                $user->email,
+                $data['token_2fa'],
+                consume: $data['step'] === 'REGISTER_ENTER_FIELDS',
+            ), 401, 'Registrieren funktioniert nicht. Code falsch oder Zeit abgelaufen.');
         }
 
         return $user;
@@ -123,9 +125,9 @@ class AdminService
 
         abort_if($user->hasEnabledTwoFactorAuthentication(), 423, 'Bitte verwenden Sie die Zwei-Faktor-App für diese Anmeldung.');
 
-        if (! $user->consumeToken2Fa($data['token_2fa'])) {
-            abort(423, 'Der Token ist ungültig oder abgelaufen.');
-        }
+        abort_unless($user->is_2fa && filled($user->email_2fa) && app(AdminEmailCodes::class)->verify(
+            $user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, $data['token_2fa'], session()->getId(),
+        ), 423, 'Der Token ist ungültig oder abgelaufen.');
 
         return $this->completeLogin($user, $this->resolveRemember($data));
     }
@@ -164,7 +166,7 @@ class AdminService
         $user = $this->findUserByEmailAndSchool($data['email'], $data['school_id']);
         $this->validateAdminCanLogin($user);
         $data['school'] = $user->selectedSchool;
-        $this->setToken2Fa($user, $data, 'Code für Login');
+        $this->sendEmailCode($user, AdminEmailCodePurpose::EmailLogin, $user->email, 'Code für Login', session()->getId());
 
         return $data;
     }
@@ -173,25 +175,29 @@ class AdminService
     {
         $user = $this->findUserByEmailAndSchool($data['email'], $data['school_id']);
         $this->validateAdminCanLogin($user);
-        $this->validateToken($user->token_2fa, $data['token_2fa'], $user->token_2fa_expires_at);
+        $codes = app(AdminEmailCodes::class);
+        $sessionId = session()->getId();
 
-        if ($user->is_2fa && $data['step'] === 'PASSWORD_UNKNOWN_ENTER_TOKEN') {
-            $data['school'] = new SchoolResource($user->selectedSchool);
-            $this->setToken2FaEmail2Fa($user, $data, 'Code für Login');
-            $data['step'] = 'PASSWORD_UNKNOWN_ENTER_TOKEN_2';
+        if ($data['step'] === 'PASSWORD_UNKNOWN_ENTER_TOKEN_2') {
+            abort_unless($user->is_2fa && filled($user->email_2fa) && $codes->verify(
+                $user, AdminEmailCodePurpose::EmailLoginSecondFactor, $user->email_2fa, $data['token_2fa_2'], $sessionId,
+            ), 401, 'Token falsch oder abgelaufen');
+        } else {
+            abort_unless($codes->verify($user, AdminEmailCodePurpose::EmailLogin, $user->email, $data['token_2fa'], $sessionId),
+                401, 'Token falsch oder abgelaufen');
 
-            return $data;
+            if ($user->is_2fa) {
+                abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
+                $this->sendEmailCode($user, AdminEmailCodePurpose::EmailLoginSecondFactor, $user->email_2fa, 'Code für Login', $sessionId);
+
+                return [
+                    'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN_2',
+                    'school' => new SchoolResource($user->selectedSchool),
+                    'school_id' => $user->school_id,
+                    'email' => $user->email,
+                ];
+            }
         }
-
-        DB::transaction(function () use ($user, $data): void {
-            if (! $user->consumeToken2Fa($data['token_2fa'])) {
-                abort(401, 'Token falsch oder abgelaufen');
-            }
-
-            if ($user->is_2fa && ! $user->consumeToken2Fa2($data['token_2fa_2'] ?? null)) {
-                abort(401, 'Token falsch oder abgelaufen');
-            }
-        });
 
         if ($user->hasEnabledTwoFactorAuthentication()) {
             $this->startTwoFactorChallenge($user);
@@ -204,51 +210,28 @@ class AdminService
         return ['step' => 'LOGIN_SUCCESS', 'auth' => true, 'redirect_url' => '/admin'];
     }
 
-    public function passwordUnkownCheckToken(array $data): array
+    public function updatePasswordWithCode(User $user, array $data): User
     {
-        $user = $this->findUserByEmailAndSchool($data['email'], $data['school_id']);
-        $this->validateToken($user->token_2fa, $data['token_2fa'], $user->token_2fa_expires_at);
+        $account = DB::transaction(function () use ($user, $data): ?User {
+            $account = User::whereKey($user->id)->where('school_id', $user->school_id)->lockForUpdate()->firstOrFail();
+            $this->validateUserCanLogin($account);
+            if (! app(AdminEmailCodes::class)->verify(
+                $account, AdminEmailCodePurpose::ProfilePassword, $account->email, $data['token_2fa'], $data['password'],
+            )) {
+                return null;
+            }
 
-        return $data;
-    }
+            app(ResetUserPassword::class)->reset($account, [
+                'password' => $data['password'],
+                'password_confirmation' => $data['password'],
+            ]);
 
-    public function passwordUnkownCheckToken2(array $data): array
-    {
-        $user = $this->findUserByEmailAndSchool($data['email'], $data['school_id']);
-        $this->validateToken($user->token_2fa_2, $data['token_2fa_2'], $user->token_2fa_2_expires_at);
+            return $account;
+        });
 
-        return $data;
-    }
+        abort_unless($account, 401, 'Kennwort speichern funktioniert nicht. Code falsch oder abgelaufen.');
 
-    public function passwordUnkownIfUserIs2FaSendToken(array $data): bool
-    {
-        $user = $this->findUserByEmailAndSchool($data['email'], $data['school_id']);
-        $data['school'] = $user->selectedSchool;
-
-        if ($user->is_2fa) {
-            $this->setToken2FaEmail2Fa($user, $data, 'Code zum Neusetzen des Kennwortes');
-        }
-
-        return (bool) $user->is_2fa;
-    }
-
-    public function passwordUnkownSetPassword(array $data): array
-    {
-        $user = $this->findUserByEmailAndSchool($data['email'], $data['school_id']);
-        if (! $user->consumeToken2Fa($data['token_2fa'])) {
-            abort(401, 'Token falsch oder abgelaufen');
-        }
-
-        if ($user->is_2fa && ! $user->consumeToken2Fa2($data['token_2fa_2'] ?? null)) {
-            abort(401, 'Token falsch oder abgelaufen');
-        }
-
-        app(ResetUserPassword::class)->reset($user, [
-            'password' => $data['password'],
-            'password_confirmation' => $data['password'],
-        ]);
-
-        return $data;
+        return $account;
     }
 
     public function check2Fa(array $data): array
@@ -261,7 +244,8 @@ class AdminService
             $this->startTwoFactorChallenge($user, $this->resolveRemember($data));
             $data['step'] = 'LOGIN_ENTER_TWO_FACTOR';
         } elseif ($user->is_2fa) {
-            $this->setToken2FaSendingTo2FaEmail($user, $data, 'Code für Login');
+            abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
+            $this->sendEmailCode($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, 'Code für Login', session()->getId());
             $data['step'] = 'LOGIN_ENTER_TOKEN';
         } else {
             $data['step'] = 'LOGIN_SUCCESS';
@@ -307,14 +291,10 @@ class AdminService
         $this->sendTokenEmail($user->email, $data['school']['long_name'], $subject, $token);
     }
 
-    public function setToken2FaEmail2Fa($user, array $data, string $subject): void
+    public function sendEmailCode(User $user, AdminEmailCodePurpose $purpose, string $address, string $subject, ?string $context = null): void
     {
-        $token = random_int(100000, 999999);
-        $user->token_2fa_2 = $token;
-        $user->token_2fa_2_expires_at = now()->addMinutes(config('schooltool.token_expire_time'));
-        $user->save();
-
-        $this->sendTokenEmail($user->email_2fa, $data['school']['long_name'], $subject, $token);
+        $code = app(AdminEmailCodes::class)->issue($user, $purpose, $address, $context);
+        $this->sendTokenEmail($address, $user->selectedSchool->long_name, $subject, $code, AdminEmailCodes::LIFETIME_MINUTES);
     }
 
     private function findUserByEmailAndSchool(string $email, int $schoolId): User
@@ -328,14 +308,7 @@ class AdminService
         return $user;
     }
 
-    private function validateToken($storedToken, $providedToken, $expiresAt): void
-    {
-        if ($storedToken !== $providedToken || ! now()->isBefore($expiresAt)) {
-            abort(401, 'Token falsch oder abgelaufen');
-        }
-    }
-
-    private function sendTokenEmail(string $email, string $fromName, string $subject, int $token): void
+    private function sendTokenEmail(string $email, string $fromName, string $subject, int|string $token, ?int $minutes = null): void
     {
 
         $mail = [
@@ -345,7 +318,7 @@ class AdminService
             'subject' => $subject,
             'markdown' => 'mails.admin.sendCode',
             'token_2fa' => $token,
-            'token-expire-time' => config('schooltool.token_expire_time'),
+            'token-expire-time' => $minutes ?? config('schooltool.token_expire_time'),
         ];
 
         $notification = new StandardEmail($mail);
@@ -407,9 +380,9 @@ class AdminService
         return $user;
     }
 
-    public function sendRegisterToken($user, string $email, int $select = 1): void
+    public function sendRegisterToken(User $user, string $email): void
     {
-        $token2fa = $user->setToken2Fa(config('spa.token_expire_time'), $select);
+        $token2fa = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $email);
 
         $mail = [
             'from_address' => config('mail.from.address'),
@@ -417,7 +390,7 @@ class AdminService
             'subject' => 'Code zum Registrieren',
             'markdown' => 'spa::mails.admin.sendCode',
             'token_2fa' => $token2fa,
-            'token-expire-time' => config('spa.token_expire_time'),
+            'token-expire-time' => AdminEmailCodes::LIFETIME_MINUTES,
         ];
 
         Notification::route('mail', EmailAliasResolver::resolveConfigured($email))->notify(new StandardEmail($mail));

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Support\Facades\Gate;
 
 class TeacherService
 {
@@ -51,8 +52,8 @@ class TeacherService
         $user = User::findOrFail($data['id']);
         $short = trim((string) ($data['short'] ?? ''));
 
-        if ($user->hasRole('super_admin') && $user->id !== $data['id']) {
-            abort(401, 'Ein anderer Lehrer kann nicht gespeichert werden, wenn dieser Super-Admin ist.');
+        if ($user->hasRole('super_admin')) {
+            Gate::forUser($authUser)->authorize('update', [$user, $data['email']]);
         }
 
         if ($user->school_id !== $schoolId) {

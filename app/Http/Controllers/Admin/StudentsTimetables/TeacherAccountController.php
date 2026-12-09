@@ -18,6 +18,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -285,6 +286,9 @@ class TeacherAccountController extends Controller
         $authUser = $this->authorizedUser();
         $this->assertManageableRosterUser($authUser, $teacherUser);
         $validated = $request->validated();
+        if ($teacherUser->hasRole('super_admin')) {
+            Gate::forUser($authUser)->authorize('update', [$teacherUser, $validated['email']]);
+        }
         $previousEmail = mb_strtolower(trim($teacherUser->email));
         $this->assertTeacherEmailAvailable(
             $authUser->school_id,

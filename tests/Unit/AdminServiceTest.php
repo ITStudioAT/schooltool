@@ -1,10 +1,12 @@
 <?php
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
@@ -45,14 +47,13 @@ describe('checkRegister', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'register_started_at' => now(),
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
         ]);
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
 
         $data = [
             'email' => 'test@example.com',
             'step' => 'REGISTER_ENTER_TOKEN',
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
         ];
 
         $result = $this->service->checkRegister($data);
@@ -65,14 +66,13 @@ describe('checkRegister', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'register_started_at' => now(),
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
         ]);
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
 
         $data = [
             'email' => 'test@example.com',
             'step' => 'REGISTER_ENTER_TOKEN',
-            'token_2fa' => 'wrongtoken',
+            'token_2fa' => '000000',
         ];
 
         $this->service->checkRegister($data);
@@ -82,14 +82,13 @@ describe('checkRegister', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'register_started_at' => now(),
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
         ]);
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
 
         $data = [
             'email' => 'test@example.com',
             'step' => 'REGISTER_ENTER_FIELDS',
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
             'last_name' => 'Doe',
             'first_name' => 'John',
             'password' => 'Password123!',
@@ -105,14 +104,13 @@ describe('checkRegister', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'register_started_at' => now(),
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
         ]);
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
 
         $data = [
             'email' => 'test@example.com',
             'step' => 'REGISTER_ENTER_FIELDS',
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
             'last_name' => '',
             'password' => 'Password123!',
             'password_repeat' => 'Password123!',
@@ -125,14 +123,13 @@ describe('checkRegister', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'register_started_at' => now(),
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
         ]);
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
 
         $data = [
             'email' => 'test@example.com',
             'step' => 'REGISTER_ENTER_FIELDS',
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
             'last_name' => 'Doe',
             'password' => 'Password123!',
             'password_repeat' => 'DifferentPassword123!',
@@ -381,14 +378,15 @@ describe('login2Fa', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
+            'is_2fa' => true,
+            'email_2fa' => 'second-factor@example.test',
         ]);
 
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, session()->getId());
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
         ];
 
         $result = $this->service->login2Fa($data);
@@ -402,14 +400,15 @@ describe('login2Fa', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
+            'is_2fa' => true,
+            'email_2fa' => 'second-factor@example.test',
         ]);
 
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, session()->getId());
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
         ];
 
         $this->service->login2Fa($data);
@@ -425,10 +424,11 @@ describe('login2Fa', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
+            'is_2fa' => true,
+            'email_2fa' => 'second-factor@example.test',
         ]);
 
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, session()->getId());
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
@@ -443,16 +443,18 @@ describe('login2Fa', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->subMinutes(10),
+            'is_2fa' => true,
+            'email_2fa' => 'second-factor@example.test',
         ]);
 
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, session()->getId());
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
         ];
 
+        $this->travel(AdminEmailCodes::LIFETIME_MINUTES + 1)->minutes();
         $this->service->login2Fa($data);
     })->throws(HttpException::class, 'Der Token ist ungültig oder abgelaufen.');
 
@@ -471,15 +473,16 @@ describe('login2Fa', function () {
             'email' => 'teacher2fa@example.com',
             'school_id' => $school->id,
             'schoolyear_id' => null,
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
+            'is_2fa' => true,
+            'email_2fa' => 'second-factor@example.test',
         ]);
         $user->assignRole($role);
 
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, session()->getId());
         $data = [
             'email' => 'teacher2fa@example.com',
             'school' => ['id' => $school->id],
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
         ];
 
         $this->service->login2Fa($data);
@@ -621,9 +624,7 @@ describe('passwordUnkownSendToken', function () {
 
         expect($result['school'])->not->toBeNull();
 
-        $user->refresh();
-        expect($user->token_2fa)->not->toBeNull()
-            ->and($user->token_2fa_expires_at)->not->toBeNull();
+        expect(app(AdminEmailCodes::class)->verify($user, AdminEmailCodePurpose::EmailLogin, $user->email, lastAdminEmailCode(), session()->getId(), consume: false))->toBeTrue();
     });
 
     it('aborts when user not found', function () {
@@ -638,26 +639,27 @@ describe('passwordUnkownSendToken', function () {
     })->throws(HttpException::class, 'Kein Benutzer gefunden');
 });
 
-describe('passwordUnkownCheckToken', function () {
+describe('loginWithEmailCode', function () {
     it('validates token successfully', function () {
         $school = School::factory()->create();
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
         ]);
 
+        $user->assignRole(Role::findOrCreate('admin', 'web'));
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
         $data = [
+            'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
         ];
 
-        $result = $this->service->passwordUnkownCheckToken($data);
+        $result = $this->service->loginWithEmailCode($data);
 
         expect($result)->toBeArray()
-            ->and($result['email'])->toBe('test@example.com');
+            ->and($result['auth'])->toBeTrue();
     });
 
     it('aborts when token is wrong', function () {
@@ -665,17 +667,18 @@ describe('passwordUnkownCheckToken', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
         ]);
 
+        $user->assignRole(Role::findOrCreate('admin', 'web'));
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
         $data = [
+            'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
             'email' => 'test@example.com',
             'school_id' => $school->id,
             'token_2fa' => 'wrongtoken',
         ];
 
-        $this->service->passwordUnkownCheckToken($data);
+        $this->service->loginWithEmailCode($data);
     })->throws(HttpException::class, 'Token falsch oder abgelaufen');
 
     it('aborts when token is expired', function () {
@@ -683,17 +686,19 @@ describe('passwordUnkownCheckToken', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->subMinutes(10),
         ]);
 
+        $user->assignRole(Role::findOrCreate('admin', 'web'));
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
         $data = [
+            'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
         ];
 
-        $this->service->passwordUnkownCheckToken($data);
+        $this->travel(AdminEmailCodes::LIFETIME_MINUTES + 1)->minutes();
+        $this->service->loginWithEmailCode($data);
     })->throws(HttpException::class, 'Token falsch oder abgelaufen');
 
     it('aborts when user not found', function () {
@@ -705,35 +710,34 @@ describe('passwordUnkownCheckToken', function () {
             'token_2fa' => '123456',
         ];
 
-        $this->service->passwordUnkownCheckToken($data);
+        $this->service->loginWithEmailCode($data);
     })->throws(HttpException::class, 'Kein Benutzer gefunden');
 });
 
-describe('passwordUnkownSetPassword', function () {
+describe('updatePasswordWithCode', function () {
     it('updates user password successfully', function () {
         $school = School::factory()->create();
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
         ]);
 
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::ProfilePassword, $user->email, 'NewPassword123!');
         $data = [
             'email' => 'test@example.com',
             'school_id' => $school->id,
-            'token_2fa' => '123456',
+            'token_2fa' => $code,
             'password' => 'NewPassword123!',
         ];
 
-        $result = $this->service->passwordUnkownSetPassword($data);
+        $result = $this->service->updatePasswordWithCode($user, $data);
 
         $user->refresh();
 
         expect(Hash::check('NewPassword123!', $user->password))->toBeTrue()
             ->and($user->token_2fa)->toBeNull()
             ->and($user->token_2fa_expires_at)->toBeNull()
-            ->and($result)->toBeArray();
+            ->and($result->is($user))->toBeTrue();
     });
 
 });
@@ -760,8 +764,7 @@ describe('check2Fa', function () {
 
         expect($result['step'])->toBe('LOGIN_ENTER_TOKEN');
 
-        $user->refresh();
-        expect($user->token_2fa)->not->toBeNull();
+        expect(app(AdminEmailCodes::class)->verify($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, lastAdminEmailCode(), session()->getId(), consume: false))->toBeTrue();
     });
 
     it('skips 2FA for user without 2FA enabled', function () {
@@ -1494,7 +1497,7 @@ describe('sendRegisterToken', function () {
         config(['mail.from.address' => 'from@test.com']);
         config(['mail.from.name' => 'Test App']);
 
-        $this->service->sendRegisterToken($user, 'test@example.com', 1);
+        $this->service->sendRegisterToken($user, 'test@example.com');
 
         Notification::assertSentOnDemand(
             StandardEmail::class,
@@ -1503,17 +1506,17 @@ describe('sendRegisterToken', function () {
         );
     });
 
-    it('sets token on user model', function () {
+    it('issues a registration code without storing clear text on the user', function () {
         $user = User::factory()->create(['email' => 'test@example.com']);
 
         config(['spa.token_expire_time' => 10]);
 
-        $this->service->sendRegisterToken($user, 'test@example.com', 1);
+        $this->service->sendRegisterToken($user, 'test@example.com');
 
         $user->refresh();
 
-        expect($user->token_2fa)->not->toBeNull()
-            ->and($user->token_2fa_expires_at)->not->toBeNull();
+        expect($user->token_2fa)->toBeNull()
+            ->and(app(AdminEmailCodes::class)->verify($user, AdminEmailCodePurpose::Registration, $user->email, lastAdminEmailCode(), consume: false))->toBeTrue();
     });
 
     it('uses correct email subject', function () {
@@ -1521,7 +1524,7 @@ describe('sendRegisterToken', function () {
 
         config(['spa.token_expire_time' => 10]);
 
-        $this->service->sendRegisterToken($user, 'test@example.com', 1);
+        $this->service->sendRegisterToken($user, 'test@example.com');
 
         Notification::assertSentOnDemand(StandardEmail::class);
     });

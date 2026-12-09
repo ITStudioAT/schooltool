@@ -5,6 +5,7 @@ use App\Models\Schoolyear;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Notification;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Spatie\Permission\Models\Role;
 
@@ -228,14 +229,15 @@ test('users without confirmed two factor authentication continue to log in norma
 });
 
 test('unknown password email code still requires the configured authenticator or recovery code', function (string $factor) {
+    Notification::fake();
     confirmedTwoFactorUser($this->user);
     $password = $this->user->password;
-    $this->user->forceFill(['token_2fa' => '123456', 'token_2fa_expires_at' => now()->addMinutes(10)])->save();
+    $code = startAdminEmailLogin($this, $this->user);
     $data = ['data' => [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
         'email' => $this->user->email,
         'school_id' => $this->school->id,
-        'token_2fa' => '123456',
+        'token_2fa' => $code,
     ]];
 
     $this->postJson('/api/admin/password_unknown_step_token', $data)

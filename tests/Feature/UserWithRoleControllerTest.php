@@ -281,6 +281,28 @@ test('admin cannot deactivate a super admin', function () {
     expect((bool) $this->superAdmin->fresh()->is_active)->toBeTrue();
 });
 
+test('administrative account updates cannot change a super admin login email', function (string $actor, string $editor) {
+    $target = $this->superAdmin;
+    $email = $target->email;
+    $this->actingAs($this->{$actor}, 'sanctum');
+
+    [$method, $url] = match ($editor) {
+        'users20' => ['POST', '/api/admin/users20/update'],
+        'users_with_roles' => ['PUT', "/api/admin/users_with_roles/{$target->id}"],
+        'users' => ['PUT', "/api/admin/users/{$target->id}"],
+    };
+
+    $this->json($method, $url, [
+        'id' => $target->id,
+        'last_name' => $target->last_name,
+        'email' => 'changed@example.test',
+        'is_verified' => true,
+        'is_confirmed' => true,
+    ])->assertForbidden();
+
+    expect($target->refresh()->email)->toBe($email);
+})->with(['adminUser', 'superAdmin'])->with(['users20', 'users_with_roles', 'users']);
+
 test('admin cannot update a user from another school', function () {
     $otherSchool = School::factory()->create();
     $otherUser = User::factory()->create([

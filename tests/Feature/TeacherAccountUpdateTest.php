@@ -89,6 +89,29 @@ it('updates a registered teacher while preserving active state and timetable rol
         ->and($matchingImportedTeacher->fresh()->short)->toBe('REG');
 });
 
+it('protects super admin login identities in the school staff editors', function (string $editor) {
+    $manager = createTeacherRosterUpdateManager($editor === 'teachers' ? 'admin' : 'studentstimetables_admin');
+    $staff = User::factory()->create(['school_id' => $manager->school_id, 'is_active' => true]);
+    $staff->assignRole(collect(['teacher', 'studentstimetables_admin', 'super_admin'])->map(
+        fn (string $role) => Role::firstOrCreate(['name' => $role, 'guard_name' => 'web'])
+    )->all());
+    $email = $staff->email;
+    $route = match ($editor) {
+        'teacher roster' => "/api/admin/students-timetables/teacher-list/users/{$staff->id}",
+        'timetable staff' => "/api/admin/students-timetables/admin-users/{$staff->id}",
+        'teachers' => "/api/admin/teachers/{$staff->id}",
+    };
+
+    $this->actingAs($manager)->putJson($route, [
+        'id' => $staff->id,
+        'last_name' => $staff->last_name,
+        'first_name' => $staff->first_name,
+        'email' => 'different@example.test',
+    ])->assertForbidden();
+
+    expect($staff->refresh()->email)->toBe($email);
+})->with(['teacher roster', 'timetable staff', 'teachers']);
+
 it('rejects teacher emails already used by another roster entry in the school', function () {
     $manager = createTeacherRosterUpdateManager();
     $existingUser = User::factory()->create([

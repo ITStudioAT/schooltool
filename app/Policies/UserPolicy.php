@@ -26,20 +26,22 @@ class UserPolicy
         return $user->hasRole('admin');
     }
 
-    public function update(User $user, User $targetUser): bool
+    public function update(User $user, User $targetUser, ?string $email = null): bool
     {
-        return $this->canManage($user, $targetUser);
+        return $this->canManage($user, $targetUser)
+            && ($email === null || $email === $targetUser->email || ! $targetUser->hasRole('super_admin'));
     }
 
     public function delete(User $user, User $targetUser): bool
     {
-        return (int) $user->id !== (int) $targetUser->id
+        return $user->isNot($targetUser)
+            && ! $targetUser->hasRole('super_admin')
             && $this->canManage($user, $targetUser);
     }
 
     private function canManage(User $user, User $targetUser): bool
     {
-        if (! $user->hasRole('admin')) {
+        if (! $user->hasAnyRole(['admin', 'super_admin'])) {
             return false;
         }
 

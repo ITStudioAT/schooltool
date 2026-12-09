@@ -199,6 +199,10 @@ class User extends Authenticatable implements MustVerifyEmailContract
     protected $hidden = [
         'password',
         'remember_token',
+        'token_2fa',
+        'token_2fa_expires_at',
+        'token_2fa_2',
+        'token_2fa_2_expires_at',
         'two_factor_secret',
         'two_factor_recovery_codes',
     ];

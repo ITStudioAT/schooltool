@@ -26,7 +26,6 @@ class AdminPasswordUnknownStepToken2Request extends FormRequest
             'data.step' => 'required|string|in:PASSWORD_UNKNOWN_ENTER_TOKEN_2',
             'data.email' => 'required|email|max:255',
             'data.school_id' => 'required|integer|exists:schools,id',
-            'data.token_2fa' => 'required|string|size:6',
             'data.token_2fa_2' => 'required|string|size:6',
         ];
     }

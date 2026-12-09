@@ -12,6 +12,7 @@ use App\Models\Role;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 
 class AdminUserController extends Controller
 {
@@ -85,6 +86,9 @@ class AdminUserController extends Controller
         }
 
         $this->assertManageableUser($authUser, $adminUser, $roleName);
+        if ($adminUser->hasRole('super_admin')) {
+            Gate::forUser($authUser)->authorize('update', [$adminUser, $validated['email']]);
+        }
         $this->assertUniqueUserFields($authUser->school_id, $validated, $adminUser);
 
         $adminUser->update([
