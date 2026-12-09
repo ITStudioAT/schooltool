@@ -33,6 +33,7 @@
 
 - „Meine Daten“ bietet Ordner- und Dateiaktionen einschließlich Kopieren und Verschieben. Löschdialoge bleiben während der Verarbeitung geöffnet.
 - Auf verwalteten Windows-PCs öffnet der Explorer-Client eine gültige Verbindung direkt und startet bei Bedarf die Kopplung. Beim Trennen verschwindet der Schooltool-Eintrag, die Meldung „Windows-Verbindung getrennt“ erscheint und der Client beendet sich.
+- Der kostenlose Explorer-Direktdownload erscheint in der Einrichtung, sobald ein signiertes und für diese Schooltool-Version geprüftes MSIX bereitsteht.
 
 ### Entwicklung
 
