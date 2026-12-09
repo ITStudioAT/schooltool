@@ -329,11 +329,11 @@ class OvhPersonalFolders
         abort_if(OvhPersonalOperationJournal::active($journal->transfer()), 409, 'Setze zuerst die begonnene Datei- oder Ordneraktion fort.');
     }
 
-    public function reconcile(S3ClientInterface $client, string $root, OvhPersonalOperationJournal $journal): void
+    public function reconcile(S3ClientInterface $client, string $root, OvhPersonalOperationJournal $journal, bool $readOnly = false): bool
     {
         $receipt = $journal->transfer();
         if (($receipt['phase'] ?? null) !== 'copy' || empty($receipt['objects'])) {
-            return;
+            return false;
         }
 
         $file = $receipt['file'] ?? false;
@@ -341,7 +341,7 @@ class OvhPersonalFolders
         $target = $root.'/'.$receipt['target'];
         $deadline = microtime(true) + 22;
         if ($this->objectsAt($client, $source, $file, $deadline) !== []) {
-            return;
+            return false;
         }
 
         // A copy-phase receipt never deleted anything. Close it only when the entire
@@ -351,9 +351,14 @@ class OvhPersonalFolders
             $expected[$target.substr($path, strlen($source))] = $object['bytes'];
         }
         $actual = array_map(fn (array $object): int => $object['bytes'], $this->objectsAt($client, $target, $file, $deadline));
-        if ($this->sameObjects($actual, $expected)) {
+        if (! $this->sameObjects($actual, $expected)) {
+            return false;
+        }
+        if (! $readOnly) {
             $journal->closeObsoleteTransfer();
         }
+
+        return true;
     }
 
     private function moveObjects(

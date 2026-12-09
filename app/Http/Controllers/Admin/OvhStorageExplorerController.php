@@ -13,7 +13,11 @@ class OvhStorageExplorerController extends Controller
 {
     public function index(Request $request, OvhStorageExplorer $explorer): JsonResponse
     {
-        return response()->json($explorer->overview($request->user(), $request->boolean('refresh')))
+        $inventory = $request->boolean('personal')
+            ? $explorer->personalOverview($request->user())
+            : $explorer->overview($request->user(), $request->boolean('refresh'));
+
+        return response()->json($inventory)
             ->header('Cache-Control', 'private, no-store');
     }
 

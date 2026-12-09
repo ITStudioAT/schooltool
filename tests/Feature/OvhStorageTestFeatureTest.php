@@ -208,6 +208,56 @@ test('the production explorer only returns the signed-in superadmin’s personal
         ->assertDontSee('Konzept.txt');
 });
 
+test('Meine Daten reads and refreshes only the canonical personal prefix', function () {
+    $owner = ovhStorageTestUser();
+    $linked = ovhStorageTestUser();
+    $ordinaryAdmin = ovhStorageTestUser('admin');
+    $owner->forceFill(['hopper_account_ids' => [$linked->id], 'confirmed_at' => now()])->save();
+    $linked->forceFill(['hopper_account_ids' => [$owner->id], 'confirmed_at' => now()])->save();
+    $prefix = "Users/{$owner->id}/Explorer/";
+    $linkedPrefix = "Users/{$linked->id}/Explorer/";
+    config(['cache.stores.file' => ['driver' => 'array']]);
+    Cache::purge('file');
+
+    $list = function (string $expectedPrefix, array $result, ?string $token = null): Closure {
+        return function (CommandInterface $command) use ($expectedPrefix, $result, $token): Result {
+            expect($command->getName())->toBe('ListObjectsV2')
+                ->and($command['Prefix'])->toBe($expectedPrefix)
+                ->and($command['ContinuationToken'])->toBe($token)
+                ->and($command['@http']['timeout'])->toBeGreaterThan(0)->toBeLessThanOrEqual(4);
+
+            return new Result($result);
+        };
+    };
+    $handler = new MockHandler([
+        $list($prefix, ['Contents' => [['Key' => $prefix, 'Size' => 0]], 'IsTruncated' => true, 'NextContinuationToken' => 'next']),
+        $list($prefix, ['Contents' => [['Key' => $prefix.'Test/Alt.txt', 'Size' => 2]]], 'next'),
+        missingOvhOperationJournal(...),
+        $list($linkedPrefix, []),
+        $list($prefix, ['Contents' => [['Key' => $prefix.'Test/Neu.txt', 'Size' => 3]]]),
+        missingOvhOperationJournal(...),
+        $list($prefix, ['Contents' => [['Key' => $linkedPrefix.'Vertraulich.txt', 'Size' => 1]]]),
+    ]);
+    $disk = Storage::build([
+        'driver' => 's3', 'bucket' => OvhProductionStorage::BUCKET, 'region' => 'eu-west-par',
+        'endpoint' => 'https://storage.example.test', 'key' => 'fixture', 'secret' => 'fixture', 'handler' => $handler,
+    ]);
+    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->times(3)->andReturn($disk);
+    $url = route('admin.ovh-storage-explorer.index', ['personal' => 1, 'user_id' => $linked->id]);
+
+    $this->getJson($url)->assertUnauthorized();
+    $this->actingAs($ordinaryAdmin)->getJson($url)->assertForbidden();
+    $this->actingAs($owner)->getJson($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertJsonStructure(['captured_at'])->assertJsonPath('personal.folders', ['Test'])
+        ->assertJsonPath('personal.files.0.path', 'Test/Alt.txt')->assertJsonMissingPath('snapshot');
+    $this->actingAs($linked)->getJson($url.'&refresh=1')->assertOk()
+        ->assertJsonPath('personal.files.0.path', 'Test/Neu.txt')->assertDontSee('Alt.txt');
+    $this->actingAs($owner)->getJson($url.'&refresh=1')->assertServiceUnavailable()
+        ->assertJsonPath('message', 'Der persönliche Ordner konnte nicht gelesen werden. Versuche es erneut.')
+        ->assertDontSee('Vertraulich.txt');
+    expect(count($handler))->toBe(0);
+});
+
 test('direct logins and Hopp use the same Explorer when the school accounts are mutually linked', function () {
     $owner = ovhStorageTestUser();
     $linked = ovhStorageTestUser();

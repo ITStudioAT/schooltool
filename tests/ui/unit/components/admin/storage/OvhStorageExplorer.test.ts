@@ -775,6 +775,44 @@ it('locks the personal browser through a delayed refresh and releases it after s
     }
 })
 
+it('retries a failed personal read and keeps the tree usable when a background request times out', async () => {
+    vi.useFakeTimers()
+    let rejectPoll!: (error: object) => void
+    vi.mocked(axios.get)
+        .mockRejectedValueOnce({ response: { status: 503 } })
+        .mockResolvedValueOnce({ data: {
+            captured_at: capturedAt,
+            personal: { folders: ['Neu'], files: [] },
+            operation_status: { busy: true, phase: 'working' },
+        } })
+        .mockImplementationOnce(() => new Promise((_, reject) => { rejectPoll = reject }))
+
+    const wrapper = mount(OvhStorageExplorer, { props: { personal: true } })
+    try {
+        await flushPromises()
+        expect(axios.get).toHaveBeenLastCalledWith('/api/admin/speicher/ovh-explorer?personal=1', expect.any(Object))
+        expect(wrapper.text()).toContain('Der persönliche Ordner konnte nicht gelesen werden.')
+        const refresh = wrapper.findAll('v-btn').find(button => button.text() === 'Aktualisieren')!
+        expect(refresh.attributes('disabled')).not.toBe('true')
+        await refresh.trigger('click')
+        await flushPromises()
+        expect(axios.get).toHaveBeenLastCalledWith('/api/admin/speicher/ovh-explorer?personal=1&refresh=1', expect.any(Object))
+        const browser = wrapper.get('.ovh-explorer__layout')
+        expect(browser.text()).toContain('Neu')
+
+        await vi.advanceTimersByTimeAsync(1800)
+        expect(browser.attributes()).not.toHaveProperty('inert')
+        rejectPoll({ code: 'ECONNABORTED' })
+        await flushPromises()
+        expect(wrapper.text()).toContain('Der persönliche Speicher antwortet zu langsam.')
+        expect(refresh.attributes('disabled')).not.toBe('true')
+        await selectFolder(wrapper, 'Neu')
+        expect(browser.get('nav[aria-label="Ordner"]').get('[aria-current]').text()).toBe('Neu')
+    } finally {
+        wrapper.unmount()
+    }
+})
+
 it('keeps the expanded insertion gap stable and moves a child to the parent of the marked row', async () => {
     const snapshot = { captured_at: capturedAt, folders: [], files: [] }
     const initial = { folders: ['Oberordner', 'Oberordner/Excel'], files: [] }

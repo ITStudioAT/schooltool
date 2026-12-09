@@ -77,7 +77,61 @@ namespace Schooltool.Explorer
             interruptAfterListing = true;
             Assert(!sync() && File.Exists(previousName), "An inventory whose revision changed must not remove previous files.");
 
+            TestRevisionInventory(work);
             Console.WriteLine("Local mirror checks passed.");
+        }
+
+        private static void TestRevisionInventory(string work)
+        {
+            string root = Directory.CreateDirectory(Path.Combine(work, "inventory")).FullName;
+            string statePath = Path.Combine(work, "inventory.json");
+            string revision = "first";
+            string remotePath = "Alt/Unterordner/Datei.txt";
+            byte[] content = Encoding.UTF8.GetBytes("Synthetische Datei");
+            var mirror = LocalMirror.Create(statePath, "storage:test", root);
+            int calls = 0;
+            int checks = 0;
+            bool changeDuringApply = false;
+            Func<Action<ExplorerApi.StorageOperation>, List<ExplorerEntry>> inventory = inspect => {
+                calls++;
+                inspect(new ExplorerApi.StorageOperation { revision = revision });
+                return remotePath == null ? new List<ExplorerEntry>() : new List<ExplorerEntry> {
+                    new ExplorerEntry { name = remotePath, bytes = content.Length, version = revision }
+                };
+            };
+            Func<string> current = () => ++checks == 2 && changeDuringApply ? "newer" : revision;
+            Func<string, string, long, int, byte[]> read = (path, version, offset, length) =>
+                content.Skip((int)offset).Take(length).ToArray();
+            Func<bool> sync = () => {
+                checks = 0;
+                return mirror.RefreshInventory(revision, false, inventory, current, read, CancellationToken.None, () => { });
+            };
+
+            Assert(sync() && calls == 1, "The first inventory must be loaded.");
+            Assert(sync() && calls == 1, "An unchanged revision must not list or download files.");
+            string oldFolder = Path.Combine(root, "Alt");
+            string partialFolder = Path.Combine(root, "Zwischenstand");
+            remotePath = "Zwischenstand/Unterordner/Datei.txt";
+            revision = "second";
+            changeDuringApply = true;
+            Assert(!sync() && Directory.Exists(oldFolder) && Directory.Exists(partialFolder),
+                "A change during download must not delete the previous inventory.");
+
+            mirror = LocalMirror.Load(statePath, "storage:test", "synthetic");
+            remotePath = "Neu/Unterordner/Datei.txt";
+            revision = "third";
+            changeDuringApply = false;
+            Assert(sync() && !Directory.Exists(oldFolder) && !Directory.Exists(partialFolder) &&
+                File.Exists(Path.Combine(root, "Neu", "Unterordner", "Datei.txt")),
+                "After a restart the new inventory must replace both previous and partially applied projections.");
+
+            string local = Path.Combine(root, "Neu", "Unterordner", "Lokale-Kopie.txt");
+            File.WriteAllText(local, "unabhängige lokale Kopie");
+            string projected = Path.Combine(root, "Neu", "Unterordner", "Datei.txt");
+            remotePath = null;
+            revision = "fourth";
+            Assert(sync() && !File.Exists(projected) && File.ReadAllText(local) == "unabhängige lokale Kopie",
+                "A recursive remote deletion must preserve local copies.");
         }
     }
 }

@@ -179,8 +179,9 @@ namespace Schooltool.Explorer
             private bool busy;
             private bool checkingAccess;
             private bool exiting;
+            private bool forceMirrorRefresh;
             private DateTime nextAccessCheck;
-            private DateTime nextMirrorCheck;
+            private DateTime nextLegacyRefresh;
 
             internal Session(EventWaitHandle open, string directory)
             {
@@ -238,29 +239,27 @@ namespace Schooltool.Explorer
 
                 if (open.WaitOne(0))
                     Open();
-                else if (mirror != null)
-                {
-                    if (!checkingAccess && DateTime.UtcNow >= nextAccessCheck)
-                        CheckAccess();
-                    if ((mirrorCheck == null || mirrorCheck.IsCompleted) && DateTime.UtcNow >= nextMirrorCheck)
-                        mirrorCheck = CheckMirror();
-                }
+                else if (mirror != null && !checkingAccess && DateTime.UtcNow >= nextAccessCheck)
+                    CheckAccess();
             }
 
-            private async Task CheckMirror()
+            private async Task CheckMirror(ExplorerApi.StorageStatus status)
             {
                 var active = mirror;
                 var cancellation = mirrorCancellation.Token;
                 string token = api.Token;
+                bool force = forceMirrorRefresh;
+                forceMirrorRefresh = false;
+                bool current = false;
                 IProgress<bool> progress = new Progress<bool>(_ => {
                     if (!exiting && mirror == active && !cancellation.IsCancellationRequested)
                         SetMirrorStatus(false, "Dateien werden aktualisiert");
                 });
                 try
                 {
-                    bool current = await Task.Run(() => {
+                    current = await Task.Run(() => {
                         bool announced = false;
-                        return active.Refresh(api, token, cancellation, () => {
+                        return active.Refresh(api, token, status, force, cancellation, () => {
                             if (announced)
                                 return;
                             announced = true;
@@ -286,7 +285,12 @@ namespace Schooltool.Explorer
                 }
                 finally
                 {
-                    nextMirrorCheck = DateTime.UtcNow.AddSeconds(15);
+                    if (mirror == active)
+                    {
+                        forceMirrorRefresh |= force && !current;
+                        if (status.Revision == null)
+                            nextLegacyRefresh = DateTime.UtcNow.AddSeconds(15);
+                    }
                 }
             }
 
@@ -335,32 +339,42 @@ namespace Schooltool.Explorer
             private async void CheckAccess()
             {
                 checkingAccess = true;
+                var active = mirror;
+                var cancellation = mirrorCancellation.Token;
                 string token = api.Token;
                 try
                 {
-                    await api.CheckAccess(token);
+                    ExplorerApi.StorageStatus status = await api.Status(token, cancellation);
+                    if (exiting || mirror != active || busy)
+                        return;
+                    if (status.Revision == "busy")
+                        SetMirrorStatus(false, "Wartet auf den OVH-Speicher");
+                    else if ((mirrorCheck == null || mirrorCheck.IsCompleted) &&
+                        (status.Revision != null || forceMirrorRefresh || DateTime.UtcNow >= nextLegacyRefresh))
+                        mirrorCheck = CheckMirror(status);
                 }
                 catch (ExplorerRequestException exception)
                 {
-                    if (!exiting && token == api.Token && mirror != null && exception.IsUnauthorized)
+                    if (!exiting && mirror == active && exception.IsUnauthorized)
                     {
                         if (!busy)
                             RejectAccess(exception);
                     }
-                    else if (!exiting && token == api.Token && mirror != null)
+                    else if (!exiting && mirror == active)
                     {
                         SetMirrorStatus(false, "Zugriff konnte nicht geprüft werden");
                     }
                 }
                 catch (Exception)
                 {
-                    if (!exiting && token == api.Token && mirror != null)
+                    if (!exiting && mirror == active && !cancellation.IsCancellationRequested)
                         SetMirrorStatus(false, "Zugriff konnte nicht geprüft werden");
                 }
                 finally
                 {
                     checkingAccess = false;
-                    nextAccessCheck = DateTime.UtcNow.AddSeconds(4);
+                    if (mirror == active)
+                        nextAccessCheck = DateTime.UtcNow.AddSeconds(4);
                 }
             }
 
@@ -407,6 +421,8 @@ namespace Schooltool.Explorer
 
                     if (mirror == null)
                     {
+                        if (mirrorCheck != null)
+                            await mirrorCheck;
                         var selected = LocalMirror.Load(mirrorStatePath, identity, token);
                         if (selected == null)
                         {
@@ -424,8 +440,8 @@ namespace Schooltool.Explorer
                         }
                         ConnectMirror(selected);
                     }
-                    if (refresh)
-                        nextMirrorCheck = DateTime.MinValue;
+                    forceMirrorRefresh |= refresh;
+                    nextAccessCheck = DateTime.MinValue;
                     shell.Open();
                 }
                 catch (Exception exception)
@@ -451,8 +467,8 @@ namespace Schooltool.Explorer
                     removalRequest = new EventWaitHandle(false, EventResetMode.AutoReset, RemovalRequestName(id));
                     shell.Register(root, Path.Combine(directory, "schooltool.ico"), RemovalExecutable);
                     connectedRoot = root;
-                    nextAccessCheck = DateTime.UtcNow.AddSeconds(4);
-                    nextMirrorCheck = DateTime.MinValue;
+                    nextAccessCheck = DateTime.MinValue;
+                    nextLegacyRefresh = DateTime.MinValue;
                     SetMirrorStatus(false, "Dateien werden geprüft");
                 }
                 catch
@@ -531,6 +547,8 @@ namespace Schooltool.Explorer
                 string token = api.Token ?? ReadToken();
                 string oldRoot = connectedRoot;
                 CloseProjection();
+                if (mirrorCheck != null)
+                    await mirrorCheck;
                 api.Token = null;
                 File.Delete(tokenPath);
                 File.Delete(tokenPath + ".tmp");
@@ -651,10 +669,15 @@ namespace Schooltool.Explorer
                 shell = null;
                 if (mirrorCancellation != null)
                 {
-                    mirrorCancellation.Cancel();
-                    mirrorCancellation.Dispose();
+                    var cancellation = mirrorCancellation;
+                    cancellation.Cancel();
+                    if (mirrorCheck != null && !mirrorCheck.IsCompleted)
+                        mirrorCheck.ContinueWith(_ => cancellation.Dispose(), TaskScheduler.Default);
+                    else
+                        cancellation.Dispose();
                 }
                 mirrorCancellation = null;
+                forceMirrorRefresh = false;
                 Interlocked.Exchange(ref lastFailure, null);
                 mirror = null;
                 readyStatus = null;

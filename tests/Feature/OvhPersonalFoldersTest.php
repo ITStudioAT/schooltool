@@ -4,6 +4,7 @@ use App\Models\School;
 use App\Models\User;
 use App\Services\OvhPersonalOperationJournal;
 use App\Services\OvhProductionStorage;
+use App\Services\WindowsExplorerAccess;
 use Aws\CommandInterface;
 use Aws\Exception\AwsException;
 use Aws\MockHandler;
@@ -29,6 +30,8 @@ class PersonalFolderBucketFake
     private array $journals = [];
 
     public array $writes = [];
+
+    public array $listRequests = [];
 
     public ?string $failPut = null;
 
@@ -64,6 +67,7 @@ class PersonalFolderBucketFake
 
     private function list(CommandInterface $command): Result
     {
+        $this->listRequests[] = ['prefix' => $command['Prefix'], 'max' => $command['MaxKeys'], 'delimiter' => $command['Delimiter']];
         $contents = [];
         foreach ($this->objects + $this->journals as $key => $object) {
             if (str_starts_with($key, $command['Prefix'] ?? '')) {
@@ -356,6 +360,47 @@ it('previews and deletes only the confirmed personal subtree with files and nest
     expect(array_keys($bucket->objects))->toEqualCanonicalizing([$root, $outside, $root.'Projekte/Behalten.txt', $root.'Projekt']);
 });
 
+it('publishes the same confirmed personal changes to independent Windows devices without idle inventory scans', function (): void {
+    [$owner, $linked, $root, $bucket] = personalFolderFixture();
+    unset($bucket->objects[$root]);
+    $bucket->add($root.'Alt/Unterordner/Datei.txt', 'synthetic');
+    $bucket->add('Users/other/Explorer/extern.txt', 'outside');
+    $access = app(WindowsExplorerAccess::class);
+    $connect = static function (User $user) use ($access, $root): array {
+        $secret = bin2hex(random_bytes(32));
+        $pairing = $access->start(hash('sha256', $secret));
+        expect($access->approve($user, rtrim($root, '/'), $pairing['code']))->toBeTrue();
+
+        return ['Authorization' => 'Bearer '.$access->claim($pairing['id'], $secret)];
+    };
+    $first = $connect($owner);
+    $second = $connect($linked);
+    $status = route('windows-explorer.status');
+    $inventory = route('windows-explorer.folders');
+    $phase = 'X-Schooltool-Storage-Revision';
+    $this->getJson($status, $first)->assertNoContent()->assertHeader($phase, 'initial');
+    $this->getJson($status, $second)->assertNoContent()->assertHeader($phase, 'initial');
+    expect(array_column($bucket->listRequests, 'max'))->toBe([1, 1, 1]);
+    $this->postJson($inventory, ['recursive' => true], $first)->assertOk()
+        ->assertJsonPath('entries.0.name', 'Alt/Unterordner/Datei.txt')->assertJsonCount(1, 'entries');
+    $this->postJson($inventory, ['recursive' => true, 'path' => 'Alt'], $first)->assertUnprocessable();
+    expect(end($bucket->listRequests)['prefix'])->toBe($root);
+
+    $this->actingAs($linked)->patchJson(route('admin.ovh-storage-explorer.rename-folder'), ['source' => 'Alt', 'name' => 'Neu'])->assertOk();
+    $renamed = $this->getJson($status, $first)->assertNoContent()->headers->get($phase);
+    expect($renamed)->not->toBe('initial')->and(Str::isUuid($renamed))->toBeTrue();
+    $this->getJson($status, $second)->assertNoContent()->assertHeader($phase, $renamed);
+    $updated = $this->postJson($inventory, ['recursive' => true], $second)->assertOk()->json('entries');
+    expect(array_column($updated, 'name'))->toContain('Neu/Unterordner/Datei.txt')->not->toContain('Alt/Unterordner/Datei.txt');
+
+    $token = $this->postJson(route('admin.ovh-storage-explorer.preview-folder-deletion'), ['source' => 'Neu'])->assertOk()->json('token');
+    $this->deleteJson(route('admin.ovh-storage-explorer.delete-folder'), ['source' => 'Neu', 'token' => $token])->assertOk();
+    $deleted = $this->getJson($status, $first)->assertNoContent()->headers->get($phase);
+    expect($deleted)->not->toBe($renamed);
+    $this->getJson($status, $second)->assertNoContent()->assertHeader($phase, $deleted);
+    $this->postJson($inventory, ['recursive' => true], $first)->assertOk()->assertJsonCount(0, 'entries');
+});
+
 it('preserves significant spaces when deleting an empty folder beside a similarly named folder', function (): void {
     [$owner, , $root, $bucket] = personalFolderFixture();
     $bucket->add($root.'Leer/');
@@ -585,6 +630,11 @@ it('reconciles an obsolete shared transfer and allows the reverse move', functio
     ]);
 
     $index = route('admin.ovh-storage-explorer.index');
+    $this->actingAs($linked)->getJson($index.'?personal=1')->assertOk()->assertJsonPath('pending_rename', null)
+        ->assertJsonPath('operation_status.phase', 'conflict')->assertJsonPath('personal.folders', ['Mappe', 'Mappe/Beispiel']);
+    $client = app(OvhProductionStorage::class)->disk(app('filesystem'), [])->getClient();
+    expect((new OvhPersonalOperationJournal($client, rtrim($root, '/')))->transfer()['phase'])->toBe('copy');
+
     $this->actingAs($owner)->getJson($index)->assertOk();
     $this->actingAs($linked)->getJson($index)->assertOk()->assertJsonPath('pending_rename', null)
         ->assertJsonPath('operation_status.phase', 'conflict')

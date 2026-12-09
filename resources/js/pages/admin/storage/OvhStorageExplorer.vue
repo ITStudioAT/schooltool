@@ -15,7 +15,7 @@
                 <p role="status" class="text-body-2 text-medium-emphasis mt-2">
                     <template v-if="snapshot">
                         Stand <time :datetime="isoDate(capturedAt)">{{ formatInventoryDate(capturedAt) }}</time>
-                        <span v-if="unavailable && !manualRefresh"> · Aktualisierung fehlgeschlagen</span>
+                        <span v-if="unavailable && !manualRefresh"> · Aktualisierung fehlgeschlagen{{ personal ? `. ${errorMessage}` : '' }}</span>
                     </template>
                     <template v-else-if="unavailable && !manualRefresh">{{ errorMessage }}</template>
                     <template v-else-if="personal && capturedAt !== null && !manualRefresh">
@@ -623,9 +623,10 @@ async function loadInventory(force = false) {
     let delay = 30000
     let forceNext = false
     let keepRefreshing = false
-    inventoryRefreshing.value = props.personal
+    inventoryRefreshing.value = props.personal && (manualRefresh.value || !snapshot.value || !!awaitingInventory.value)
     try {
-        const url = force ? index.url({ query: { refresh: 1 } }) : index.url()
+        const query = { ...(props.personal && { personal: 1 }), ...(force && { refresh: 1 }) }
+        const url = index.url({ query })
         const { data } = await axios.get(url, { signal: request.signal, timeout: 15000, headers: { Accept: 'application/json' } })
         if (request.signal.aborted) return
         const previousRevision = sharedOperation.value?.revision
@@ -633,7 +634,7 @@ async function loadInventory(force = false) {
         const completedOnAnotherDevice = !force && !data.refreshing && sharedOperation.value?.phase === 'done'
             && sharedOperation.value.revision && sharedOperation.value.revision !== previousRevision
         if (data.refreshing || sharedOperation.value?.busy) delay = 1800
-        else manualRefresh.value = false
+        if (!data.refreshing) manualRefresh.value = false
         unavailable.value = data.failed_at != null
         errorMessage.value = readErrorMessage
         if (unavailable.value && !data.refreshing) failInventoryConfirmation()
@@ -642,10 +643,10 @@ async function loadInventory(force = false) {
             forceNext = true
             delay = 1200
         }
-        keepRefreshing = !!data.refreshing || forceNext
-        if (data.snapshot) {
-            capturedAt.value = data.snapshot.captured_at
-            const inventory = props.personal ? data.personal : data.snapshot
+        keepRefreshing = (inventoryRefreshing.value && !!data.refreshing) || (forceNext && !!awaitingInventory.value)
+        const inventory = props.personal ? data.personal : data.snapshot
+        if (data.snapshot || data.captured_at != null) {
+            capturedAt.value = data.captured_at ?? data.snapshot?.captured_at
             pendingRename.value = props.personal ? data.pending_rename ?? null : null
             if (!inventory) {
                 clearInventory()
@@ -666,6 +667,9 @@ async function loadInventory(force = false) {
         unavailable.value = true
         retry = ![401, 403, 419].includes(error.response?.status)
         errorMessage.value = retry ? readErrorMessage : 'Die Superadmin-Sitzung ist abgelaufen oder der Zugriff fehlt.'
+        if (props.personal && ['ECONNABORTED', 'ETIMEDOUT'].includes(error.code)) {
+            errorMessage.value = 'Der persönliche Speicher antwortet zu langsam. Versuche es erneut.'
+        }
         if (!retry) {
             sharedOperation.value = null
             capturedAt.value = null
@@ -681,6 +685,7 @@ async function loadInventory(force = false) {
             dropError.value = ''
             clearInventory()
         } else {
+            if (sharedOperation.value?.busy) sharedOperation.value = { phase: 'unavailable' }
             failInventoryConfirmation()
         }
     } finally {

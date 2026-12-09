@@ -3,11 +3,17 @@
 namespace App\Services;
 
 use App\Models\User;
+use Aws\CommandInterface;
+use Aws\Exception\AwsException;
+use Aws\Middleware;
+use Aws\ResultInterface;
+use Aws\S3\S3ClientInterface;
 use Closure;
 use DateTimeInterface;
 use Illuminate\Cache\Repository;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Filesystem\FilesystemManager;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -17,6 +23,8 @@ use function Illuminate\Support\defer;
 class OvhStorageExplorer
 {
     private const REFRESH_SECONDS = 30;
+
+    private const PERSONAL_READ_SECONDS = 10;
 
     public function __construct(
         private OvhProductionStorage $storage,
@@ -59,6 +67,73 @@ class OvhStorageExplorer
         ];
     }
 
+    public function personalOverview(User $user): array
+    {
+        $deadline = hrtime(true) + self::PERSONAL_READ_SECONDS * 1_000_000_000;
+        try {
+            $client = $this->client(['retries' => 0]);
+            $client->getHandlerList()->prependInit(Middleware::mapCommand(static function (CommandInterface $command) use ($deadline): CommandInterface {
+                $remaining = ($deadline - hrtime(true)) / 1_000_000_000;
+                if ($remaining <= 0) {
+                    throw new RuntimeException('Personal inventory deadline reached.');
+                }
+                $command['@http'] = array_replace($command['@http'] ?? [], [
+                    'connect_timeout' => min(2, $remaining),
+                    'timeout' => min(4, $remaining),
+                ]);
+
+                return $command;
+            }));
+
+            $firstPages = [];
+            $root = $this->personalRoot($user, function (string $root) use ($client, &$firstPages): bool {
+                $page = $client->listObjectsV2(['Bucket' => OvhProductionStorage::BUCKET, 'Prefix' => $root.'/']);
+                if (empty($page['Contents'])) {
+                    if ($page['IsTruncated'] ?? false) {
+                        throw new RuntimeException('Incomplete personal root listing.');
+                    }
+
+                    return false;
+                }
+                $firstPages[$root] = $page;
+
+                return true;
+            });
+            if ($root === null) {
+                return ['personal' => null, 'captured_at' => now()->timestamp, 'pending_rename' => null, 'operation_status' => null];
+            }
+
+            $prefix = $root.'/';
+            $inventory = $this->inventory($this->personalPages($client, $prefix, $firstPages[$root]), prefix: $prefix);
+
+            return ['personal' => $inventory, 'captured_at' => now()->timestamp] + $this->operationView($root, $inventory, $client);
+        } catch (Throwable $exception) {
+            $context = ['exception' => $exception::class];
+            if ($exception instanceof AwsException) {
+                $context += ['operation' => $exception->getCommand()->getName(), 'status' => $exception->getStatusCode()];
+            }
+            Log::warning('Personal OVH inventory read failed.', $context);
+
+            abort(503, 'Der persönliche Ordner konnte nicht gelesen werden. Versuche es erneut.');
+        }
+    }
+
+    private function personalPages(S3ClientInterface $client, string $prefix, ResultInterface $firstPage): iterable
+    {
+        $page = $firstPage;
+        while (true) {
+            yield $page;
+            if (! ($page['IsTruncated'] ?? false)) {
+                return;
+            }
+            $page = $client->listObjectsV2([
+                'Bucket' => OvhProductionStorage::BUCKET,
+                'Prefix' => $prefix,
+                'ContinuationToken' => $page['NextContinuationToken'],
+            ]);
+        }
+    }
+
     private function visibleSnapshots(?array $snapshot, User $user): array
     {
         if ($snapshot === null) {
@@ -92,28 +167,33 @@ class OvhStorageExplorer
         ] + $this->operationView($personalRoot, $personal);
     }
 
-    private function operationView(?string $root, array $personal): array
+    private function operationView(?string $root, array $personal, ?S3ClientInterface $client = null): array
     {
         if ($root === null) {
             return ['pending_rename' => null, 'operation_status' => null];
         }
 
         try {
-            $disk = $this->storage->disk($this->filesystems, [
-                'throw' => true,
+            $readOnly = $client !== null;
+            $client ??= $this->client([
                 'http' => ['connect_timeout' => 3, 'timeout' => 8],
                 'retries' => 0,
             ]);
-            if (! $disk instanceof AwsS3V3Adapter) {
-                throw new RuntimeException;
-            }
-            $client = $disk->getClient();
             $journal = new OvhPersonalOperationJournal($client, $root);
             $receipt = $journal->transfer();
             if (($receipt['phase'] ?? null) === 'copy' && ! $journal->busy()) {
                 $paths = ($receipt['file'] ?? false) ? array_column($personal['files'], 'path') : $personal['folders'];
                 if (! in_array($receipt['source'], $paths, true)) {
-                    $journal->locked(fn () => app(OvhPersonalFolders::class)->reconcile($client, $root, $journal));
+                    $folders = app(OvhPersonalFolders::class);
+                    if (! $readOnly) {
+                        $journal->locked(fn (): bool => $folders->reconcile($client, $root, $journal));
+                    } elseif ($folders->reconcile($client, $root, $journal, readOnly: true)) {
+                        $view = $journal->view();
+                        $view['pending_rename'] = null;
+                        $view['operation_status']['phase'] = 'conflict';
+
+                        return $view;
+                    }
                 }
             }
 
@@ -166,22 +246,23 @@ class OvhStorageExplorer
 
     private function listInventory(): array
     {
-        $disk = $this->storage->disk($this->filesystems, [
-            'throw' => true,
+        $client = $this->client([
             'http' => ['connect_timeout' => 4, 'timeout' => 12],
             'retries' => 1,
         ]);
-        if (! $disk instanceof AwsS3V3Adapter) {
-            throw new RuntimeException;
-        }
-        $pages = $disk->getClient()->getPaginator('ListObjectsV2', ['Bucket' => OvhProductionStorage::BUCKET]);
+        $pages = $client->getPaginator('ListObjectsV2', ['Bucket' => OvhProductionStorage::BUCKET]);
+
+        return $this->inventory($pages, deadline: microtime(true) + 60) + ['captured_at' => now()->timestamp];
+    }
+
+    private function inventory(iterable $pages, string $prefix = '', ?float $deadline = null): array
+    {
         $folders = [];
         $files = [];
         $tokens = [];
-        $deadline = microtime(true) + 60;
         foreach ($pages as $page) {
             $token = $page['NextContinuationToken'];
-            if (microtime(true) >= $deadline
+            if (($deadline !== null && microtime(true) >= $deadline)
                 || (($page['IsTruncated'] ?? false) && (! is_string($token) || $token === '' || isset($tokens[$token])))) {
                 throw new RuntimeException;
             }
@@ -194,7 +275,14 @@ class OvhStorageExplorer
                 if (! is_string($path) || $path === '' || $bytes === false) {
                     throw new RuntimeException;
                 }
+                if (! str_starts_with($path, $prefix)) {
+                    throw new RuntimeException('Object outside inventory prefix.');
+                }
                 if (str_starts_with($path, OvhPersonalOperationJournal::PREFIX)) {
+                    continue;
+                }
+                $path = substr($path, strlen($prefix));
+                if ($path === '') {
                     continue;
                 }
                 for ($slash = strpos($path, '/'); $slash !== false; $slash = strpos($path, '/', $slash + 1)) {
@@ -213,7 +301,17 @@ class OvhStorageExplorer
             }
         }
 
-        return ['folders' => array_map('strval', array_keys($folders)), 'files' => array_values($files), 'captured_at' => now()->timestamp];
+        return ['folders' => array_map('strval', array_keys($folders)), 'files' => array_values($files)];
+    }
+
+    private function client(array $settings): S3ClientInterface
+    {
+        $disk = $this->storage->disk($this->filesystems, $settings + ['throw' => true]);
+        if (! $disk instanceof AwsS3V3Adapter) {
+            throw new RuntimeException;
+        }
+
+        return $disk->getClient();
     }
 
     private function cache(): Repository

@@ -17,18 +17,19 @@ class WindowsExplorerStorage
         private OvhProductionStorage $storage,
         private OvhStorageExplorer $explorer,
         private FilesystemManager $filesystems,
+        private WindowsExplorerAccess $access,
     ) {}
 
     /** @return array{S3ClientInterface, string} */
-    public function scope(User $user): array
+    public function scope(User $user, ?string $boundRootHash = null): array
     {
-        $scope = $this->request(function () use ($user): array {
+        $scope = $this->request(function () use ($user, $boundRootHash): array {
             $disk = $this->storage->disk($this->filesystems, []);
             abort_unless($disk instanceof AwsS3V3Adapter, 503, 'Der persönliche Speicher ist gerade nicht erreichbar.');
             $client = $disk->getClient();
             $root = $this->explorer->personalRoot(
                 $user,
-                fn (string $prefix): bool => $this->directoryExists($client, $prefix),
+                fn (string $prefix): bool => $this->directoryExists($client, $prefix, $boundRootHash),
             );
 
             return [$client, $root];
@@ -38,15 +39,28 @@ class WindowsExplorerStorage
         return $scope;
     }
 
-    public function listing(S3ClientInterface $client, string $root, string $path, ?string $cursor): array
+    public function revision(S3ClientInterface $client, string $root): string
+    {
+        return $this->request(function () use ($client, $root): string {
+            $status = (new OvhPersonalOperationJournal($client, $root))->view()['operation_status'];
+            if (($status['busy'] ?? false) || in_array($status['phase'] ?? null, ['working', 'copy', 'delete'], true)) {
+                return 'busy';
+            }
+
+            return $status['revision'] ?? 'initial';
+        });
+    }
+
+    public function listing(S3ClientInterface $client, string $root, string $path, ?string $cursor, bool $recursive = false): array
     {
         $prefix = $path === '' ? "{$root}/" : "{$root}/{$path}/";
 
-        return $this->request(function () use ($client, $root, $prefix, $cursor): array {
+        return $this->request(function () use ($client, $root, $prefix, $cursor, $recursive): array {
+            $status = (new OvhPersonalOperationJournal($client, $root))->view();
             $page = $client->listObjectsV2(array_filter([
                 'Bucket' => OvhProductionStorage::BUCKET,
                 'Prefix' => $prefix,
-                'Delimiter' => '/',
+                'Delimiter' => $recursive ? null : '/',
                 'MaxKeys' => 500,
                 'ContinuationToken' => $cursor,
             ], static fn (mixed $value): bool => $value !== null));
@@ -63,12 +77,16 @@ class WindowsExplorerStorage
                     continue;
                 }
                 $name = substr($object['Key'], strlen($prefix));
-                if ($name !== '' && ! str_contains($name, '/')) {
-                    $entries[] = ['name' => $name, 'directory' => false, 'bytes' => (int) $object['Size'], 'version' => $object['ETag'] ?? null];
+                if ($name !== '' && ($recursive || ! str_contains($name, '/'))) {
+                    $directory = $recursive && str_ends_with($name, '/');
+                    $entries[] = [
+                        'name' => $directory ? substr($name, 0, -1) : $name,
+                        'directory' => $directory,
+                        'bytes' => $directory ? 0 : (int) $object['Size'],
+                        'version' => $directory ? null : ($object['ETag'] ?? null),
+                    ];
                 }
             }
-
-            $status = (new OvhPersonalOperationJournal($client, $root))->view();
 
             return ['entries' => $entries, 'next' => $page['NextContinuationToken'] ?? null, 'operation_status' => $status['operation_status']];
         });
@@ -116,7 +134,7 @@ class WindowsExplorerStorage
         });
     }
 
-    private function directoryExists(S3ClientInterface $client, string $root): bool
+    private function directoryExists(S3ClientInterface $client, string $root, ?string $boundRootHash): bool
     {
         $result = $client->listObjectsV2([
             'Bucket' => OvhProductionStorage::BUCKET,
@@ -124,7 +142,20 @@ class WindowsExplorerStorage
             'MaxKeys' => 1,
         ]);
 
-        return ($result['Contents'] ?? []) !== [];
+        if (($result['Contents'] ?? []) !== []) {
+            return true;
+        }
+
+        if ($boundRootHash === null || ! hash_equals($boundRootHash, $this->access->rootHash($root))) {
+            return false;
+        }
+
+        // An implicit root has no directory marker after its final object is deleted.
+        // Accept it only for an existing grant to this very root and a recorded deletion.
+        $status = (new OvhPersonalOperationJournal($client, $root))->view()['operation_status'];
+
+        return ($status['action'] ?? null) === 'delete'
+            && (($status['busy'] ?? false) || ($status['phase'] ?? null) === 'done');
     }
 
     private function request(callable $operation): mixed

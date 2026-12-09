@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -88,6 +89,12 @@ namespace Schooltool.Explorer
             public string revision { get; set; }
         }
 
+        internal sealed class StorageStatus
+        {
+            public string Identity { get; set; }
+            public string Revision { get; set; }
+        }
+
         private readonly HttpClient http;
         private readonly Action<Exception> report;
         internal string Token { get; set; }
@@ -132,20 +139,35 @@ namespace Schooltool.Explorer
 
         internal async Task<string> CheckAccess(string token)
         {
-            using (var response = await Send(HttpMethod.Get, "status", null, token, CancellationToken.None).ConfigureAwait(false))
+            return (await Status(token, CancellationToken.None).ConfigureAwait(false)).Identity;
+        }
+
+        internal async Task<StorageStatus> Status(string token, CancellationToken cancellation)
+        {
+            using (var response = await Send(HttpMethod.Get, "status", null, token, cancellation).ConfigureAwait(false))
             {
                 if (response.StatusCode != HttpStatusCode.NoContent)
                     throw new IOException("Schooltool hat den Verbindungsstatus nicht bestätigt.");
-                IEnumerable<string> values;
-                if (response.Headers.TryGetValues("X-Schooltool-Storage-Id", out values))
+                string identity = "device:" + token;
+                string storageId = Header(response, "X-Schooltool-Storage-Id");
+                if (storageId != null)
                 {
-                    foreach (string value in values)
-                        if (System.Text.RegularExpressions.Regex.IsMatch(value, "\\A[0-9a-f]{64}\\z"))
-                            return "storage:" + value;
-                    throw new IOException("Schooltool hat eine ungültige Speicherzuordnung geliefert.");
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(storageId, "\\A[0-9a-f]{64}\\z"))
+                        throw new IOException("Schooltool hat eine ungültige Speicherzuordnung geliefert.");
+                    identity = "storage:" + storageId;
                 }
-                return "device:" + token;
+                string revision = Header(response, "X-Schooltool-Storage-Revision");
+                Guid parsed;
+                if (revision != null && revision != "initial" && revision != "busy" && !Guid.TryParseExact(revision, "D", out parsed))
+                    throw new IOException("Schooltool hat einen ungültigen Bestandsstand geliefert.");
+                return new StorageStatus { Identity = identity, Revision = revision };
             }
+        }
+
+        private static string Header(HttpResponseMessage response, string name)
+        {
+            IEnumerable<string> values;
+            return response.Headers.TryGetValues(name, out values) ? values.Single() : null;
         }
 
         internal async Task Disconnect(string token)
@@ -162,7 +184,7 @@ namespace Schooltool.Explorer
             return List(path, Token, null, CancellationToken.None);
         }
 
-        internal List<ExplorerEntry> List(string path, string token, Action<StorageOperation> check, CancellationToken cancellation)
+        internal List<ExplorerEntry> List(string path, string token, Action<StorageOperation> check, CancellationToken cancellation, bool recursive = false)
         {
             var entries = new List<ExplorerEntry>();
             var cursors = new HashSet<string>();
@@ -170,7 +192,7 @@ namespace Schooltool.Explorer
             do
             {
                 cancellation.ThrowIfCancellationRequested();
-                Folder page = WithRateLimitRetry(() => Json<Folder>("folders", new { path, cursor }, token, cancellation)
+                Folder page = WithRateLimitRetry(() => Json<Folder>("folders", new { path, cursor, recursive }, token, cancellation)
                     .GetAwaiter().GetResult(), cancellation);
                 if (page == null || page.entries == null)
                     throw new IOException("Schooltool hat eine unvollständige Ordnerliste geliefert.");

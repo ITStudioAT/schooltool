@@ -97,20 +97,27 @@ class WindowsExplorerController extends Controller
     public function listing(Request $request): JsonResponse
     {
         [$client, $root] = $this->clientScope($request);
-        $input = $this->jsonInput($request, ['path' => ['nullable', 'string', 'max:1024'], 'cursor' => ['nullable', 'string', 'max:8192']]);
+        $input = $this->jsonInput($request, [
+            'path' => ['nullable', 'string', 'max:1024'],
+            'cursor' => ['nullable', 'string', 'max:8192'],
+            'recursive' => ['sometimes', 'boolean'],
+        ]);
         $path = $this->relativePath($input['path'] ?? '');
+        $recursive = (bool) ($input['recursive'] ?? false);
+        abort_if($recursive && $path !== '', 422, 'Die Bestandsabfrage beginnt im persönlichen Windows-Ordner.');
 
-        return response()->json($this->storage->listing($client, $root, $path, $input['cursor'] ?? null))
+        return response()->json($this->storage->listing($client, $root, $path, $input['cursor'] ?? null, $recursive))
             ->header('Cache-Control', 'private, no-store');
     }
 
     public function status(Request $request): Response
     {
-        [, $root] = $this->clientScope($request);
+        [$client, $root] = $this->clientScope($request);
 
         return response()->noContent()->withHeaders([
             'Cache-Control' => 'private, no-store',
             'X-Schooltool-Storage-Id' => hash_hmac('sha256', 'windows-explorer:'.$root, config('app.key')),
+            'X-Schooltool-Storage-Revision' => $this->storage->revision($client, $root),
         ]);
     }
 
@@ -138,7 +145,7 @@ class WindowsExplorerController extends Controller
     private function clientScope(Request $request): array
     {
         [$user, $rootHash] = $this->access->owner($request->bearerToken());
-        [$client, $root] = $this->storage->scope($user);
+        [$client, $root] = $this->storage->scope($user, $rootHash);
         abort_unless(hash_equals($rootHash, $this->access->rootHash($root)), 403, 'Die Zuordnung hat sich geändert. Verbinde Schooltool erneut.');
 
         return [$client, $root];
