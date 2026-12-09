@@ -10,6 +10,7 @@ use Illuminate\Cache\Repository;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -286,7 +287,19 @@ class OvhPersonalFolders
             return $result;
         } catch (ValidationException|HttpExceptionInterface $exception) {
             throw $exception;
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
+            // Exception messages can contain signed requests or private object keys.
+            $context = ['exception' => $exception::class];
+            if ($exception instanceof AwsException) {
+                $context += [
+                    'operation' => $exception->getCommand()->getName(),
+                    'status' => $exception->getStatusCode(),
+                    'provider_code' => $exception->getAwsErrorCode(),
+                    'provider_request_id' => $exception->getAwsRequestId(),
+                ];
+            }
+            Log::warning('Personal OVH storage operation interrupted.', $context);
+
             abort(503, 'OVH hat die Aktion unterbrochen. Versuche es im selben Ordner erneut.');
         }
     }
@@ -473,6 +486,8 @@ class OvhPersonalFolders
                 'Key' => $target,
                 'Body' => $body,
                 'ContentLength' => $object['bytes'],
+                // Send the checksum computed over the staged source bytes without an additional SDK checksum.
+                '@context' => ['request_checksum_calculation' => 'when_required'],
                 'ContentMD5' => base64_encode(hash_final($checksum, true)),
                 'IfNoneMatch' => '*',
                 'ServerSideEncryption' => 'AES256',

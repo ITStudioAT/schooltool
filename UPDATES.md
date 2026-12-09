@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.55.7
+
+### Speicher
+
+- Beim Kopieren und Verschieben in „Meine Daten“ sendet Schooltool die berechnete Prüfsumme pro Objekt. Bei einem Abbruch protokolliert Schooltool die Fehlerdetails zur Diagnose ohne private Dateipfade.
+
 ## 3.55.6
 
 ### Windows-Explorer

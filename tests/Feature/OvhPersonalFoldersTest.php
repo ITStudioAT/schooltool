@@ -108,7 +108,8 @@ class PersonalFolderBucketFake
         $contents = (string) $request->getBody();
         expect((int) $command['ContentLength'])->toBe(strlen($contents));
         if ($command['ContentMD5'] !== null) {
-            expect($command['ContentMD5'])->toBe(base64_encode(md5($contents, true)));
+            expect($request->getHeaderLine('Content-MD5'))->toBe(base64_encode(md5($contents, true)))
+                ->and($request->hasHeader('x-amz-checksum-crc32'))->toBeFalse();
         }
         $this->writes[] = ['put', $key];
         $this->add($key, $contents, $command['Metadata'] ?? []);
