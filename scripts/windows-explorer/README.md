@@ -1,6 +1,6 @@
 # Schooltool im Windows-Explorer
 
-Der Windows-x64-Client zeigt „Meine Daten“ mit der eingebauten Windows-Cloud-Files-API an. Er registriert „Schooltool“ mit dem Originalsymbol im persönlichen Explorer-Navigationsbereich. Der aktuelle Umfang ist der lesende Zugriff. Änderungen im lokalen Explorer werden niemals zu Schooltool geschrieben.
+Der Windows-x64-Client speichert „Meine Daten“ als lokale Kopien und zeigt den ausgewählten Ordner unter „Schooltool“ im Explorer an. Der Client übernimmt Änderungen aus dem OVH-Speicher automatisch. Änderungen im lokalen Explorer werden niemals zu Schooltool geschrieben.
 
 ## Paket für einen lokalen Pilotversuch
 
@@ -12,7 +12,7 @@ Das unsignierte ZIP entsteht unter `storage/app/private/windows-explorer/Schoolt
 
 Der Server benötigt die Migrationen `2026_12_09_120000_create_windows_explorer_access_table.php` und `2026_12_09_130000_add_revocation_to_windows_explorer_access.php`. Beide gehören in den regulären Migrationslauf des Releases. Für eine Abnahme eine isolierte Testdatenbank und synthetische Dateien verwenden.
 
-Die ZIP-Datei vollständig entpacken und **Schooltool-Explorer.exe** starten. Der Client bietet die Einrichtung für das aktuelle Windows-Konto an und zeigt einen kurz gültigen Code. In Schooltool normal anmelden und den Code bei **Meine Daten freigeben** bestätigen. Danach öffnet der Client den Ordner im Explorer. Bei Änderungen am Webbestand die Ansicht über das Schooltool-Symbol im Infobereich aktualisieren. Namen, die sich unter Windows nicht eindeutig darstellen lassen, erscheinen unter einem Ersatznamen. Das OVH-Original behält seinen Namen.
+Die ZIP-Datei vollständig entpacken und **Schooltool-Explorer.exe** starten. Der Client bietet die Einrichtung für das aktuelle Windows-Konto an und zeigt einen kurz gültigen Code. In Schooltool normal anmelden und den Code bei **Meine Daten freigeben** bestätigen. Anschließend einmal einen leeren lokalen Ordner auswählen. Der Client merkt sich diesen Ordner für denselben Schooltool-Speicher und gleicht ihn im Hintergrund ab. Das grüne Häkchen am Schooltool-Symbol bestätigt den Abgleich. Der orange Pfeil zeigt an, dass der Abgleich noch aussteht. Ein überlappender lokaler Dateistand bleibt als „lokale Kopie“ erhalten. Namen, die sich unter Windows nicht eindeutig darstellen lassen, erscheinen unter einem Ersatznamen. Das OVH-Original behält seinen Namen.
 
 **Windows-Zugriffe für dieses Konto widerrufen** sperrt alle bisherigen Zugänge und bereits bestätigten Kopplungen dieses Schooltool-Kontos. Der laufende Client prüft den Zugang im Hintergrund. Nach erkannter Sperre entfernt er die bisherige Ansicht aus der Explorer-Seitenleiste. Gespeicherte lokale Kopien bleiben verfügbar.
 

@@ -13,6 +13,7 @@ namespace Schooltool.Explorer
         private const string HideDesktop = @"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel";
         private const string Handler = Classes + "schooltool-explorer";
         private const string OwnerValue = "SchooltoolExplorerOwner";
+        private const string IconOwnerValue = "SchooltoolExplorerIcon";
         private readonly string id;
         private string registeredPath;
 
@@ -31,6 +32,7 @@ namespace Schooltool.Explorer
             }
 
             Write(key, OwnerValue, directory);
+            Write(key, IconOwnerValue, icon);
             registeredPath = directory;
             Write(key, "", "Schooltool");
             Write(key, "System.IsPinnedToNameSpaceTree", 1);
@@ -151,6 +153,26 @@ namespace Schooltool.Explorer
                 return null;
             RemoveRegistration(key);
             return target;
+        }
+
+        internal void RemoveSavedMirrorRegistration(string target, string icon)
+        {
+            string key = Classes + @"CLSID\" + id;
+            using (var existing = Registry.CurrentUser.OpenSubKey(key))
+            {
+                if (existing == null || !String.Equals(existing.GetValue(OwnerValue) as string, target, StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(existing.GetValue(IconOwnerValue) as string, icon, StringComparison.OrdinalIgnoreCase))
+                    return;
+            }
+            RemoveRegistration(key);
+        }
+
+        internal void ShowStatus(string icon)
+        {
+            if (registeredPath == null)
+                return;
+            Write(Classes + @"CLSID\" + id + @"\DefaultIcon", "", icon + ",0");
+            NotifyShell();
         }
 
         private void RemoveRegistration(string key)

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -66,6 +67,7 @@ it('allows the super admin to use their own password and MFA before the separate
         ->assertJsonPath('is_impersonating', true)
         ->assertJsonPath('impersonator.id', $this->actor->id)
         ->assertJsonPath('current_user.id', $this->target->id);
+    $this->travel(9)->minutes();
     $response = $this->postJson('/api/admin/impersonation/stop')->assertOk()->assertJsonPath('redirect', '/admin/settings');
     $cookie = $response->getCookie(config('session.cookie'), false);
     $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue());
@@ -81,17 +83,61 @@ it('allows the super admin to use their own password and MFA before the separate
         ])->once();
     }
 
-    $this->travel(11)->minutes();
+    $this->travel(1)->minutes();
     $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])
-        ->assertOk()->assertSessionMissing('impersonation.verified_mfa');
+        ->assertStatus(428)
+        ->assertJsonPath('code', 'impersonation_mfa_required')
+        ->assertJsonPath('requires_password', false);
+    $this->assertAuthenticatedAs($this->actor, 'web');
 });
 
 it('requires a current MFA proof for the actor for either takeover entry point', function () {
     $this->actingAs($this->actor, 'web');
-    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])->assertStatus(428);
-    $this->postJson('/api/admin/students-timetables/robot/students/impersonate', [])->assertStatus(428);
+    $this->postJson('/api/admin/impersonation/start', ['user_id' => $this->target->id])
+        ->assertStatus(428)->assertJsonPath('requires_password', true);
+    $this->postJson('/api/admin/students-timetables/robot/students/impersonate', [])
+        ->assertStatus(428)->assertJsonPath('requires_password', true);
 
     $this->assertAuthenticatedAs($this->actor, 'web');
+});
+
+it('opens the requested account immediately after a valid code renews an expired confirmation', function () {
+    $this->actingAs($this->actor, 'web');
+    app(ImpersonationSession::class)->rememberMfa(app('session.store'), $this->actor);
+    $this->travel(10)->minutes();
+    $this->mock(TwoFactorAuthenticationProvider::class, function ($provider) {
+        $provider->shouldReceive('verify')->once()->withArgs(fn ($secret, $code) => $code === '100000')->andReturn(false);
+        $provider->shouldReceive('verify')->once()->withArgs(fn ($secret, $code) => $code === '200000')->andReturn(true);
+    });
+
+    $target = ['user_id' => $this->target->id];
+    $this->postJson('/api/admin/impersonation/start', $target)
+        ->assertStatus(428)->assertJsonPath('requires_password', false);
+    $this->postJson('/api/admin/impersonation/start', $target + ['code' => '100000'])
+        ->assertUnprocessable()->assertJsonValidationErrors('code');
+    $this->assertAuthenticatedAs($this->actor, 'web');
+
+    $this->postJson('/api/admin/impersonation/start', $target + ['code' => '200000'])
+        ->assertOk()->assertJsonMissingPath('code')->assertJsonMissingPath('password');
+    $this->assertAuthenticatedAs($this->target, 'web');
+});
+
+it('requires the current account password and code when the session has no matching MFA proof', function () {
+    $this->actingAs($this->actor, 'web');
+    $this->mock(TwoFactorAuthenticationProvider::class, function ($provider) {
+        $provider->shouldReceive('verify')->once()->andReturn(true);
+    });
+
+    $target = ['user_id' => $this->target->id, 'code' => '200000'];
+    $this->postJson('/api/admin/impersonation/start', $target)
+        ->assertStatus(428)->assertJsonPath('requires_password', true);
+    $this->postJson('/api/admin/impersonation/start', $target + ['password' => Str::password(24)])
+        ->assertUnprocessable();
+    $this->assertAuthenticatedAs($this->actor, 'web');
+
+    $this->postJson('/api/admin/impersonation/start', $target + ['password' => $this->password])
+        ->assertOk()->assertJsonMissingPath('password')->assertJsonMissingPath('code');
+    $this->assertAuthenticatedAs($this->target, 'web');
 });
 
 it('requires a new confirmation after the authenticator changes', function () {

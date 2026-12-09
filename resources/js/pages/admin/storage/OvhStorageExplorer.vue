@@ -24,19 +24,13 @@
                     <template v-else>{{ personal ? 'Persönlicher Ordner wird geladen …' : 'OVH-Bestand wird geladen …' }}</template>
                 </p>
                 <p role="status" class="ovh-explorer__statistics-status text-body-2 text-medium-emphasis">
-                    {{ statisticsMessage }}
+                    {{ displayedOperationStatus || statisticsMessage }}
                 </p>
+                <v-progress-linear v-if="displayedOperationStatus" absolute location="top"
+                    indeterminate color="primary" aria-hidden="true" />
             </section>
 
             <p v-if="folderFeedback" role="status" class="mb-3 text-success">{{ folderFeedback }}</p>
-            <div v-if="visibleOperationStatus && !inventoryRefreshing" role="status" class="mb-4">
-                <p class="font-weight-medium mb-2">{{ visibleOperationStatus }}</p>
-                <v-progress-linear indeterminate color="primary" aria-hidden="true" />
-            </div>
-            <div v-if="inventoryRefreshing" role="status" class="mb-4">
-                <p class="font-weight-medium mb-2">{{ operationStatus || 'Wird aktualisiert …' }}</p>
-                <v-progress-linear indeterminate color="primary" aria-hidden="true" />
-            </div>
             <input v-if="personal" ref="filePicker" type="file" multiple hidden :disabled="mutationLocked" @change="filesSelected" />
 
             <div :aria-busy="personal ? inventoryRefreshing : undefined">
@@ -143,6 +137,10 @@
             <v-card-text class="ovh-folder-action__title">
                 <p class="mb-1"><strong>Quelle</strong> {{ folderLabel(transferAction.source) }}</p>
                 <p><strong>Zielordner</strong> {{ folderLabel(transferAction.parent) }}</p>
+                <div v-if="savingTransfer" role="status" class="mt-3">
+                    <p class="mb-2">{{ operationStatus }}</p>
+                    <v-progress-linear indeterminate color="primary" aria-hidden="true" />
+                </div>
                 <p v-if="transferError" role="alert" class="mt-3 text-error">{{ transferError }}</p>
             </v-card-text>
             <v-card-actions class="flex-wrap ga-1">
@@ -213,6 +211,11 @@ const visibleOperationStatus = computed(() => {
     if (sharedOperation.value?.phase === 'conflict') return 'Die ältere Übertragung ist überholt. Du kannst im Ordner weiterarbeiten.'
     if (sharedOperation.value?.phase === 'interrupted') return 'Eine Speicheraktion wurde unterbrochen.'
     return ''
+})
+const displayedOperationStatus = computed(() => {
+    if (savingTransfer.value) return ''
+    if (inventoryRefreshing.value) return operationStatus.value || 'Wird aktualisiert …'
+    return visibleOperationStatus.value
 })
 let timer
 let inventoryRequest
@@ -317,7 +320,6 @@ async function sendTransfer(action) {
     transferRequest = request
     savingTransfer.value = true
     transferError.value = ''
-    transferAction.value = null
     operationStatus.value = `„${lastSegment(source)}“ wird ${action === 'copy' ? 'kopiert' : 'verschoben'} nach ${folderLabel(parent)} …`
     pauseInventory()
     try {
@@ -327,6 +329,7 @@ async function sendTransfer(action) {
         if (request.signal.aborted) return
         const expected = parent ? `${parent}/${lastSegment(source)}` : lastSegment(source)
         if (data?.path !== expected) throw new Error('Das Speicherziel konnte nicht bestätigt werden.')
+        transferAction.value = null
         waitForInventory({ file, present: expected, absent: action === 'move' ? source : undefined, open: parent,
             feedback: `${file ? 'Die Datei' : 'Der Ordner'} wurde ${action === 'copy' ? 'kopiert' : 'verschoben'}.` })
         refreshInventory(true)
@@ -701,7 +704,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ovh-explorer__statistics-status {
-    min-block-size: 1lh;
+    block-size: 2lh;
 }
 
 .ovh-folder-action__title {
@@ -742,7 +745,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 720px) {
     .ovh-explorer__statistics-status {
-        min-block-size: 2lh;
+        block-size: 3lh;
     }
 }
 </style>

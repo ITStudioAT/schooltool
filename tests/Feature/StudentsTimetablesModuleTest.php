@@ -43,6 +43,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
+use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Spatie\LaravelPdf\Facades\Pdf;
 use Spatie\Permission\Models\Role;
 
@@ -227,11 +228,18 @@ it('lets a verified super admin open the linked students timetables account', fu
         ->assertJsonPath('is_students_timetables_restricted', false)
         ->assertJsonPath('current_user.id', $admin->id);
 
-    confirmImpersonationMfaForTests($admin);
-    $this->postJson('/api/admin/students-timetables/robot/students/impersonate', [
+    $this->travel(10)->minutes();
+    $this->mock(TwoFactorAuthenticationProvider::class, function ($provider) {
+        $provider->shouldReceive('verify')->once()->andReturn(true);
+    });
+    $takeover = [
         'student_code' => 'student-view-1001',
         'return_url' => '//evil.example/admin/students-timetables/timetable-v3/adoption',
-    ])->assertSuccessful();
+    ];
+    $this->postJson('/api/admin/students-timetables/robot/students/impersonate', $takeover)
+        ->assertStatus(428)->assertJsonPath('requires_password', false);
+    $this->postJson('/api/admin/students-timetables/robot/students/impersonate', $takeover + ['code' => '200000'])
+        ->assertSuccessful();
 
     $this->app['auth']->forgetGuards();
 

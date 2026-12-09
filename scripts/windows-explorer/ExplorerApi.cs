@@ -31,13 +31,15 @@ namespace Schooltool.Explorer
     {
         private readonly HttpStatusCode status;
 
-        internal ExplorerRequestException(HttpStatusCode status, bool wasRevoked = false)
+        internal ExplorerRequestException(HttpStatusCode status, bool wasRevoked = false, TimeSpan? retryAfter = null)
             : base(wasRevoked ? "Zugriff widerrufen. Du kannst Schooltool erneut verbinden." : MessageFor(status))
         {
             this.status = status;
             WasRevoked = wasRevoked;
+            RetryAfter = retryAfter;
         }
         internal bool WasRevoked { get; private set; }
+        internal TimeSpan? RetryAfter { get; private set; }
         internal bool IsUnauthorized { get { return status == HttpStatusCode.Unauthorized || status == HttpStatusCode.Forbidden; } }
         internal bool RequiresRefresh { get { return status == HttpStatusCode.Conflict || status == HttpStatusCode.NotFound; } }
 
@@ -76,6 +78,14 @@ namespace Schooltool.Explorer
         {
             public List<ExplorerEntry> entries { get; set; }
             public string next { get; set; }
+            public StorageOperation operation_status { get; set; }
+        }
+
+        internal sealed class StorageOperation
+        {
+            public bool busy { get; set; }
+            public string phase { get; set; }
+            public string revision { get; set; }
         }
 
         private readonly HttpClient http;
@@ -120,12 +130,21 @@ namespace Schooltool.Explorer
             throw new IOException("Der Verbindungscode ist abgelaufen. Starte die Einrichtung erneut.");
         }
 
-        internal async Task CheckAccess(string token)
+        internal async Task<string> CheckAccess(string token)
         {
             using (var response = await Send(HttpMethod.Get, "status", null, token, CancellationToken.None).ConfigureAwait(false))
             {
                 if (response.StatusCode != HttpStatusCode.NoContent)
                     throw new IOException("Schooltool hat den Verbindungsstatus nicht bestätigt.");
+                IEnumerable<string> values;
+                if (response.Headers.TryGetValues("X-Schooltool-Storage-Id", out values))
+                {
+                    foreach (string value in values)
+                        if (System.Text.RegularExpressions.Regex.IsMatch(value, "\\A[0-9a-f]{64}\\z"))
+                            return "storage:" + value;
+                    throw new IOException("Schooltool hat eine ungültige Speicherzuordnung geliefert.");
+                }
+                return "device:" + token;
             }
         }
 
@@ -140,12 +159,23 @@ namespace Schooltool.Explorer
 
         public List<ExplorerEntry> List(string path)
         {
+            return List(path, Token, null, CancellationToken.None);
+        }
+
+        internal List<ExplorerEntry> List(string path, string token, Action<StorageOperation> check, CancellationToken cancellation)
+        {
             var entries = new List<ExplorerEntry>();
             var cursors = new HashSet<string>();
             string cursor = null;
             do
             {
-                Folder page = Json<Folder>("folders", new { path, cursor }, Token, CancellationToken.None).GetAwaiter().GetResult();
+                cancellation.ThrowIfCancellationRequested();
+                Folder page = WithRateLimitRetry(() => Json<Folder>("folders", new { path, cursor }, token, cancellation)
+                    .GetAwaiter().GetResult(), cancellation);
+                if (page == null || page.entries == null)
+                    throw new IOException("Schooltool hat eine unvollständige Ordnerliste geliefert.");
+                if (check != null)
+                    check(page.operation_status);
                 entries.AddRange(page.entries);
                 cursor = page.next;
                 if (cursor != null && !cursors.Add(cursor))
@@ -156,8 +186,36 @@ namespace Schooltool.Explorer
 
         public byte[] Read(string path, string version, long offset, int length)
         {
-            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25)))
-            using (var response = Post("file", new { path, version, offset, length }, Token, timeout.Token).GetAwaiter().GetResult())
+            return Read(path, version, offset, length, Token, CancellationToken.None);
+        }
+
+        internal byte[] Read(string path, string version, long offset, int length, string token, CancellationToken cancellation)
+        {
+            return WithRateLimitRetry(() => {
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
+                {
+                    timeout.CancelAfter(TimeSpan.FromSeconds(25));
+                    return ReadRange(path, version, offset, length, token, timeout.Token);
+                }
+            }, cancellation);
+        }
+
+        private static T WithRateLimitRetry<T>(Func<T> request, CancellationToken cancellation)
+        {
+            try { return request(); }
+            catch (ExplorerRequestException failure)
+            {
+                if (!failure.RetryAfter.HasValue || !cancellation.CanBeCanceled)
+                    throw;
+                if (cancellation.WaitHandle.WaitOne(failure.RetryAfter.Value))
+                    cancellation.ThrowIfCancellationRequested();
+                return request();
+            }
+        }
+
+        private byte[] ReadRange(string path, string version, long offset, int length, string token, CancellationToken cancellation)
+        {
+            using (var response = Post("file", new { path, version, offset, length }, token, cancellation).GetAwaiter().GetResult())
             using (var stream = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
             {
                 if (response.Content.Headers.ContentLength != length)
@@ -167,7 +225,7 @@ namespace Schooltool.Explorer
                 int position = 0;
                 while (position < bytes.Length)
                 {
-                    int read = stream.ReadAsync(bytes, position, bytes.Length - position, timeout.Token).GetAwaiter().GetResult();
+                    int read = stream.ReadAsync(bytes, position, bytes.Length - position, cancellation).GetAwaiter().GetResult();
                     if (read == 0)
                         throw new IOException("Die Verbindung wurde während des Lesens unterbrochen.");
                     position += read;
@@ -215,7 +273,11 @@ namespace Schooltool.Explorer
                 IEnumerable<string> access;
                 bool wasRevoked = response.Headers.TryGetValues("X-Schooltool-Access", out access) &&
                     new HashSet<string>(access, StringComparer.Ordinal).Contains("revoked");
-                var error = new ExplorerRequestException(response.StatusCode, wasRevoked);
+                var retry = response.Headers.RetryAfter;
+                double delay = retry != null && retry.Delta.HasValue ? retry.Delta.Value.TotalSeconds : 60;
+                TimeSpan? retryAfter = response.StatusCode == (HttpStatusCode)429
+                    ? TimeSpan.FromSeconds(Math.Max(1, Math.Min(65, delay))) : (TimeSpan?)null;
+                var error = new ExplorerRequestException(response.StatusCode, wasRevoked, retryAfter);
                 response.Dispose();
                 throw error;
             }

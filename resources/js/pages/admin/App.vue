@@ -1,6 +1,7 @@
 <template>
     <v-app>
         <ImpersonationTransitionOverlay />
+        <ImpersonationMfaDialog />
         <admin-navigation-drawer
             v-model="show_navigation_drawer"
             :is-visible="isAdminShellVisible"
@@ -67,6 +68,7 @@ import AdminImpersonationAlert from '@/pages/admin/components/AdminImpersonation
 import AdminNavigationDrawer from '@/pages/admin/components/AdminNavigationDrawer.vue'
 import ItsNotification from '@/pages/components/ItsNotification.vue'
 import ImpersonationTransitionOverlay from '@/pages/components/ImpersonationTransitionOverlay.vue'
+import ImpersonationMfaDialog from '@/pages/admin/components/ImpersonationMfaDialog.vue'
 import { useAdminRouteNavigation } from '@/composables/useAdminRouteNavigation'
 import { resolveSelectedSchoolLogoSrc } from '@/helpers/adminSchoolLogo'
 import { resolveAdminShellColor, resolveAdminShellTextColor } from '@/helpers/adminShellTheme'
@@ -83,6 +85,7 @@ export default {
         AdminNavigationDrawer,
         ItsNotification,
         ImpersonationTransitionOverlay,
+        ImpersonationMfaDialog,
     },
 
     data() {

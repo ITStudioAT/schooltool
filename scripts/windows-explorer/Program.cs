@@ -159,12 +159,19 @@ namespace Schooltool.Explorer
             private readonly string tokenPath;
             private readonly string accessProblemPath;
             private readonly string explorerEntryPath;
+            private readonly string mirrorStatePath;
             private readonly NotifyIcon tray;
             private readonly EventWaitHandle open;
             private readonly ToolStripMenuItem reconnectItem;
             private readonly System.Windows.Forms.Timer timer;
             private readonly ExplorerApi api;
-            private CloudProjection projection;
+            private LocalMirror mirror;
+            private CancellationTokenSource mirrorCancellation;
+            private Task mirrorCheck;
+            private Icon readyIcon;
+            private Icon pendingIcon;
+            private readonly Icon logoIcon;
+            private bool? readyStatus;
             private ExplorerShell shell;
             private EventWaitHandle removalRequest;
             private string connectedRoot;
@@ -173,6 +180,7 @@ namespace Schooltool.Explorer
             private bool checkingAccess;
             private bool exiting;
             private DateTime nextAccessCheck;
+            private DateTime nextMirrorCheck;
 
             internal Session(EventWaitHandle open, string directory)
             {
@@ -181,6 +189,7 @@ namespace Schooltool.Explorer
                 tokenPath = Path.Combine(directory, "connection.dat");
                 accessProblemPath = Path.Combine(directory, "connection-state.txt");
                 explorerEntryPath = Path.Combine(directory, "explorer-entry.txt");
+                mirrorStatePath = Path.Combine(directory, "status.json");
                 CleanPreviousExplorerEntries();
                 api = new ExplorerApi(exception => Interlocked.Exchange(ref lastFailure, exception));
                 var menu = new ContextMenuStrip();
@@ -192,13 +201,18 @@ namespace Schooltool.Explorer
                 menu.Items.Add("Verbindung verwalten", null, (sender, args) => ExplorerShell.Start(BuildSettings.SetupUrl));
                 menu.Items.Add("Schooltool-Verknüpfung entfernen", null, (sender, args) => Disconnect());
                 menu.Items.Add("Beenden", null, (sender, args) => ExitThread());
+                logoIcon = new Icon(Path.Combine(directory, "schooltool.ico"));
                 tray = new NotifyIcon {
                     Text = "Schooltool",
-                    Icon = new Icon(Path.Combine(directory, "schooltool.ico")),
+                    Icon = logoIcon,
                     ContextMenuStrip = menu,
                     Visible = true
                 };
                 tray.DoubleClick += (sender, args) => Open();
+                readyIcon = StatusIcon(logoIcon, true);
+                pendingIcon = StatusIcon(logoIcon, false);
+                SaveIcon(readyIcon, "schooltool-aktuell.ico");
+                SaveIcon(pendingIcon, "schooltool-wartet.ico");
 
                 timer = new System.Windows.Forms.Timer { Interval = 300 };
                 timer.Tick += (sender, args) => UpdateSession();
@@ -217,16 +231,106 @@ namespace Schooltool.Explorer
 
                 var failure = Interlocked.Exchange(ref lastFailure, null);
                 var accessFailure = failure as ExplorerRequestException;
-                if (projection != null && accessFailure != null && accessFailure.IsUnauthorized)
+                if (mirror != null && accessFailure != null && accessFailure.IsUnauthorized)
                     RejectAccess(accessFailure);
                 else if (failure != null)
                     tray.ShowBalloonTip(5000, "Schooltool", ErrorMessage(failure), ToolTipIcon.Warning);
 
                 if (open.WaitOne(0))
                     Open();
-                else if (projection != null && !checkingAccess && DateTime.UtcNow >= nextAccessCheck)
-                    CheckAccess();
+                else if (mirror != null)
+                {
+                    if (!checkingAccess && DateTime.UtcNow >= nextAccessCheck)
+                        CheckAccess();
+                    if ((mirrorCheck == null || mirrorCheck.IsCompleted) && DateTime.UtcNow >= nextMirrorCheck)
+                        mirrorCheck = CheckMirror();
+                }
             }
+
+            private async Task CheckMirror()
+            {
+                var active = mirror;
+                var cancellation = mirrorCancellation.Token;
+                string token = api.Token;
+                IProgress<bool> progress = new Progress<bool>(_ => {
+                    if (!exiting && mirror == active && !cancellation.IsCancellationRequested)
+                        SetMirrorStatus(false, "Dateien werden aktualisiert");
+                });
+                try
+                {
+                    bool current = await Task.Run(() => {
+                        bool announced = false;
+                        return active.Refresh(api, token, cancellation, () => {
+                            if (announced)
+                                return;
+                            announced = true;
+                            progress.Report(false);
+                        });
+                    });
+                    if (mirror == active && !exiting)
+                        SetMirrorStatus(current, current ? "Aktuell" : "Wartet auf den OVH-Speicher");
+                }
+                catch (ExplorerRequestException failure)
+                {
+                    if (mirror != active || exiting)
+                        return;
+                    if (failure.IsUnauthorized && !busy)
+                        RejectAccess(failure);
+                    else
+                        SetMirrorStatus(false, failure.RequiresRefresh ? "Änderung wird erneut geprüft" : "Abgleich wird erneut versucht");
+                }
+                catch (Exception)
+                {
+                    if (mirror == active && !exiting && !cancellation.IsCancellationRequested)
+                        SetMirrorStatus(false, "Abgleich fehlerhaft – lokalen Ordner prüfen");
+                }
+                finally
+                {
+                    nextMirrorCheck = DateTime.UtcNow.AddSeconds(15);
+                }
+            }
+
+            private void SetMirrorStatus(bool current, string label)
+            {
+                tray.Text = "Schooltool – " + label;
+                if (readyStatus == current)
+                    return;
+                tray.Icon = current ? readyIcon : pendingIcon;
+                shell.ShowStatus(Path.Combine(directory, current ? "schooltool-aktuell.ico" : "schooltool-wartet.ico"));
+                readyStatus = current;
+            }
+
+            private void SaveIcon(Icon icon, string name)
+            {
+                using (var stream = new FileStream(Path.Combine(directory, name), FileMode.Create, FileAccess.Write))
+                    icon.Save(stream);
+            }
+
+            private static Icon StatusIcon(Icon source, bool ready)
+            {
+                using (var bitmap = new Bitmap(32, 32))
+                using (var graphics = Graphics.FromImage(bitmap))
+                using (var background = new SolidBrush(ready ? Color.SeaGreen : Color.DarkOrange))
+                using (var line = new Pen(Color.White, 2.5f))
+                {
+                    graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    graphics.DrawIcon(source, new Rectangle(0, 0, 30, 30));
+                    graphics.FillEllipse(background, 13, 13, 19, 19);
+                    if (ready)
+                        graphics.DrawLines(line, new[] { new Point(17, 22), new Point(21, 26), new Point(28, 19) });
+                    else
+                    {
+                        graphics.DrawArc(line, 17, 17, 11, 11, 30, 265);
+                        graphics.DrawLines(line, new[] { new Point(19, 17), new Point(23, 18), new Point(20, 21) });
+                    }
+                    IntPtr handle = bitmap.GetHicon();
+                    try { return (Icon)Icon.FromHandle(handle).Clone(); }
+                    finally { DestroyIcon(handle); }
+                }
+            }
+
+            [DllImport("user32.dll")]
+            private static extern bool DestroyIcon(IntPtr icon);
 
             private async void CheckAccess()
             {
@@ -235,25 +339,23 @@ namespace Schooltool.Explorer
                 try
                 {
                     await api.CheckAccess(token);
-                    if (!exiting && token == api.Token && projection != null)
-                        tray.Text = "Schooltool";
                 }
                 catch (ExplorerRequestException exception)
                 {
-                    if (!exiting && token == api.Token && projection != null && exception.IsUnauthorized)
+                    if (!exiting && token == api.Token && mirror != null && exception.IsUnauthorized)
                     {
                         if (!busy)
                             RejectAccess(exception);
                     }
-                    else if (!exiting && token == api.Token && projection != null)
+                    else if (!exiting && token == api.Token && mirror != null)
                     {
-                        tray.Text = "Schooltool – Zugriff konnte nicht geprüft werden";
+                        SetMirrorStatus(false, "Zugriff konnte nicht geprüft werden");
                     }
                 }
                 catch (Exception)
                 {
-                    if (!exiting && token == api.Token && projection != null)
-                        tray.Text = "Schooltool – Zugriff konnte nicht geprüft werden";
+                    if (!exiting && token == api.Token && mirror != null)
+                        SetMirrorStatus(false, "Zugriff konnte nicht geprüft werden");
                 }
                 finally
                 {
@@ -270,10 +372,11 @@ namespace Schooltool.Explorer
                 try
                 {
                     string token = ReadToken();
+                    string identity = null;
                     if (token != null)
                     {
                         api.Token = token;
-                        try { await Task.Run(() => api.List("")); }
+                        try { identity = await api.CheckAccess(token); }
                         catch (ExplorerRequestException exception)
                         {
                             if (!exception.IsUnauthorized)
@@ -294,7 +397,7 @@ namespace Schooltool.Explorer
                             token = dialog.Token;
                         }
 
-                        await api.CheckAccess(token);
+                        identity = await api.CheckAccess(token);
                         CloseProjection();
                         SaveToken(token);
                         File.Delete(accessProblemPath);
@@ -302,12 +405,27 @@ namespace Schooltool.Explorer
                         api.Token = token;
                     }
 
+                    if (mirror == null)
+                    {
+                        var selected = LocalMirror.Load(mirrorStatePath, identity, token);
+                        if (selected == null)
+                        {
+                            using (var chooser = new FolderBrowserDialog {
+                                Description = "Wähle einmal einen leeren Ordner für deine lokalen Schooltool-Dateien.",
+                                RootFolder = Environment.SpecialFolder.Desktop,
+                                SelectedPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                                ShowNewFolderButton = true,
+                            })
+                            {
+                                if (chooser.ShowDialog() != DialogResult.OK)
+                                    return;
+                                selected = LocalMirror.Create(mirrorStatePath, identity, chooser.SelectedPath);
+                            }
+                        }
+                        ConnectMirror(selected);
+                    }
                     if (refresh)
-                        CloseProjection();
-
-                    if (projection == null)
-                        ConnectProjection();
-                    tray.Text = "Schooltool";
+                        nextMirrorCheck = DateTime.MinValue;
                     shell.Open();
                 }
                 catch (Exception exception)
@@ -320,21 +438,22 @@ namespace Schooltool.Explorer
                 }
             }
 
-            private void ConnectProjection()
+            private void ConnectMirror(LocalMirror selected)
             {
-                string root = Path.Combine(directory, "Ansichten", Guid.NewGuid().ToString("N"));
-                // Explorer caches a namespace target by CLSID. A new connection gets a fresh target and ID.
+                string root = selected.Root;
                 Guid id = Guid.NewGuid();
-                File.WriteAllText(explorerEntryPath, id.ToString("D"));
-                projection = new CloudProjection(root, api);
+                File.WriteAllLines(explorerEntryPath, new[] { id.ToString("D"), root });
+                mirror = selected;
+                mirrorCancellation = new CancellationTokenSource();
                 shell = new ExplorerShell(id);
                 try
                 {
-                    projection.Connect();
                     removalRequest = new EventWaitHandle(false, EventResetMode.AutoReset, RemovalRequestName(id));
                     shell.Register(root, Path.Combine(directory, "schooltool.ico"), RemovalExecutable);
                     connectedRoot = root;
                     nextAccessCheck = DateTime.UtcNow.AddSeconds(4);
+                    nextMirrorCheck = DateTime.MinValue;
+                    SetMirrorStatus(false, "Dateien werden geprüft");
                 }
                 catch
                 {
@@ -346,8 +465,18 @@ namespace Schooltool.Explorer
             private void CleanPreviousExplorerEntries()
             {
                 Guid previous;
-                if (File.Exists(explorerEntryPath) && Guid.TryParse(File.ReadAllText(explorerEntryPath), out previous))
-                    DetachSavedEntry(previous);
+                if (File.Exists(explorerEntryPath))
+                {
+                    string[] registration = File.ReadAllLines(explorerEntryPath);
+                    if (registration.Length > 0 && Guid.TryParse(registration[0], out previous))
+                    {
+                        if (registration.Length == 2)
+                            new ExplorerShell(previous).RemoveSavedMirrorRegistration(registration[1],
+                                Path.Combine(directory, "schooltool.ico"));
+                        else
+                            DetachSavedEntry(previous);
+                    }
+                }
                 File.Delete(explorerEntryPath);
                 DetachSavedEntry(LegacyExplorerId);
             }
@@ -520,10 +649,16 @@ namespace Schooltool.Explorer
                 if (shell != null)
                     shell.Dispose();
                 shell = null;
-                if (projection != null)
-                    projection.Dispose();
+                if (mirrorCancellation != null)
+                {
+                    mirrorCancellation.Cancel();
+                    mirrorCancellation.Dispose();
+                }
+                mirrorCancellation = null;
                 Interlocked.Exchange(ref lastFailure, null);
-                projection = null;
+                mirror = null;
+                readyStatus = null;
+                tray.Icon = logoIcon;
                 connectedRoot = null;
                 File.Delete(explorerEntryPath);
             }
@@ -534,8 +669,10 @@ namespace Schooltool.Explorer
                 timer.Dispose();
                 CloseProjection();
                 tray.Visible = false;
-                tray.Icon.Dispose();
                 tray.Dispose();
+                readyIcon.Dispose();
+                pendingIcon.Dispose();
+                logoIcon.Dispose();
                 api.Dispose();
                 base.ExitThreadCore();
             }

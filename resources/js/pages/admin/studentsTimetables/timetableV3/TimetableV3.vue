@@ -2434,6 +2434,7 @@ import {
     schoolHours as loadStudentTimetableSchoolHours,
 } from '@/actions/App/Http/Controllers/Admin/StudentsTimetables/StudentsTimetablesController'
 import { useAdminStore } from '@/stores/admin/AdminStore'
+import { postImpersonation } from '@/helpers/impersonationMfa'
 import {
     show as loadV3StudentInformation,
     updateSchoolLevel as updateV3StudentSchoolLevel,
@@ -7137,10 +7138,12 @@ export default {
             this.studentViewOpenError = ''
 
             try {
-                const response = await axios.post(openStudentTimetableView.url(), {
+                const payload = {
                     student_code: this.selectedStudentCode,
                     return_url: `${window.location.pathname}${window.location.search}${window.location.hash}`,
-                })
+                }
+                const response = await postImpersonation(credentials => axios.post(openStudentTimetableView.url(), { ...payload, ...credentials }))
+                if (!response) return
 
                 this.redirectToStudentTimetable(response.data?.redirect)
             } catch (error) {

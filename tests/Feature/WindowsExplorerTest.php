@@ -309,11 +309,13 @@ it('disconnects only the Windows device presenting its own access', function ():
     windowsExplorerOvh($owner);
     $first = ['Authorization' => 'Bearer '.windowsExplorerPair($owner)];
     $second = ['Authorization' => 'Bearer '.windowsExplorerPair($owner)];
+    $storageId = $this->getJson(route('windows-explorer.status'), $first)->assertNoContent()->headers->get('X-Schooltool-Storage-Id');
+    expect($storageId)->toMatch('/\A[0-9a-f]{64}\z/');
 
     $this->postJson(route('windows-explorer.disconnect'), ['target' => $second['Authorization']], $first)->assertNoContent();
     $this->postJson(route('windows-explorer.disconnect'), [], $first)->assertNoContent();
     $this->getJson(route('windows-explorer.status'), $first)->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
-    $this->getJson(route('windows-explorer.status'), $second)->assertNoContent();
+    $this->getJson(route('windows-explorer.status'), $second)->assertNoContent()->assertHeader('X-Schooltool-Storage-Id', $storageId);
     $this->postJson(route('windows-explorer.folders'), [], $second)->assertOk();
     $this->get(route('admin.windows-explorer.setup'))->assertSee('Windows-Zugriff aktiv');
 });

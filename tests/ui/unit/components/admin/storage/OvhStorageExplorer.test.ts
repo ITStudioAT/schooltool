@@ -566,6 +566,13 @@ it('supports transfers between both panes and sends a request only for a valid d
         await selectFolder(wrapper, 'Hauptordner')
         await transfer(tableRow('Wurzel.txt').get('span[draggable="true"]'), tree('Rechts'))
         await choose('Verschieben')
+        const movingDialog = wrapper.get('[role="dialog"]')
+        expect(movingDialog.attributes('data-persistent')).toBe('true')
+        for (const button of movingDialog.findAll('v-btn')) {
+            expect(button.attributes('disabled')).toBe('true')
+            await button.trigger('click')
+        }
+        expect(axios.post).toHaveBeenCalledTimes(2)
         expect(wrapper.text()).toContain('wird verschoben nach Hauptordner / Rechts')
         expect(wrapper.text()).not.toContain('Die Datei wurde verschoben.')
         confirmMove()
@@ -626,6 +633,9 @@ it('waits for the server and replaces a stale inventory after copying from the t
             source: 'Zwischenordner/Beispielordner', parent: '', file: false, action: 'copy',
         }, expect.any(Object))
         expect(wrapper.text()).toContain('wird kopiert nach Hauptordner')
+        const copyingDialog = wrapper.get('[role="dialog"]')
+        expect(copyingDialog.attributes('data-persistent')).toBe('true')
+        expect(copyingDialog.findAll('v-btn').every(button => button.attributes('disabled') === 'true')).toBe(true)
         await vi.advanceTimersByTimeAsync(30000)
         expect(axios.get).toHaveBeenCalledTimes(1)
         expect(wrapper.text()).not.toContain('Der Ordner wurde kopiert.')

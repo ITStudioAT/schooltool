@@ -244,7 +244,7 @@ namespace Schooltool.Explorer
             return !System.Text.RegularExpressions.Regex.IsMatch(stem, @"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])$");
         }
 
-        private static string AvailableWindowsName(ExplorerEntry entry, string relative, HashSet<string> used, HashSet<string> existing)
+        internal static string AvailableWindowsName(ExplorerEntry entry, string relative, HashSet<string> used, HashSet<string> existing)
         {
             int extensionStart = entry.name.LastIndexOf('.');
             string extension = entry.directory || extensionStart <= 0 ? "" : entry.name.Substring(extensionStart);

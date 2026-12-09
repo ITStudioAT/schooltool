@@ -106,9 +106,12 @@ class WindowsExplorerController extends Controller
 
     public function status(Request $request): Response
     {
-        $this->clientScope($request);
+        [, $root] = $this->clientScope($request);
 
-        return response()->noContent()->header('Cache-Control', 'private, no-store');
+        return response()->noContent()->withHeaders([
+            'Cache-Control' => 'private, no-store',
+            'X-Schooltool-Storage-Id' => hash_hmac('sha256', 'windows-explorer:'.$root, config('app.key')),
+        ]);
     }
 
     public function disconnect(Request $request): Response

@@ -3,6 +3,7 @@ import { update as updateAdminShellColorPreference } from '@/actions/App/Http/Co
 import { start as startImpersonation, stop as stopImpersonation } from '@/actions/App/Http/Controllers/Admin/ImpersonationController'
 import { createResourceStore } from './ResourceStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
+import { postImpersonation } from '@/helpers/impersonationMfa'
 
 const resourceStore = createResourceStore('users') // <-- first create it
 
@@ -192,13 +193,16 @@ export const useAdminStore = defineStore('AdminAdminStore', {
 
         async startImpersonation(user_id, options = {}) {
             const notification = useNotificationStore()
+            const url = startImpersonation.url()
+            const payload = {
+                user_id,
+                return_url: options.returnUrl ?? `${window.location.pathname}${window.location.search}${window.location.hash}`,
+                ...(options.teachingCourseId ? { teaching_course_id: options.teachingCourseId } : {}),
+            }
             this.is_loading++
             try {
-                const response = await axios.post(startImpersonation.url(), {
-                    user_id,
-                    return_url: options.returnUrl ?? `${window.location.pathname}${window.location.search}${window.location.hash}`,
-                    ...(options.teachingCourseId ? { teaching_course_id: options.teachingCourseId } : {}),
-                })
+                const response = await postImpersonation(credentials => axios.post(url, { ...payload, ...credentials }))
+                if (!response) return false
                 notification.notify({
                     message: 'Benutzer-Übernahme gestartet.',
                     type: 'success',
