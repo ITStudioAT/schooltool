@@ -51,7 +51,7 @@ describe('create', function () {
             ->and($teacher->email)->toBe('max@example.com')
             ->and($teacher->email_verified_at)->not->toBeNull()
             ->and($teacher->confirmed_at)->not->toBeNull()
-            ->and($teacher->password)->not->toBeNull();
+            ->and($teacher->refresh()->password)->toBeNull();
     });
 
     it('assigns teacher role to created user', function () {
@@ -145,18 +145,18 @@ describe('create', function () {
             ->and($teacher->school_id)->toBe($this->school->id);
     });
 
-    it('hashes the password', function () {
+    it('discards a password supplied with teacher data', function () {
         $data = [
             'short' => 'KRO',
             'first_name' => 'Max',
             'last_name' => 'Mustermann',
             'email' => 'max@example.com',
+            'password' => 'Synthetisches Testkennwort 83712',
         ];
 
         $teacher = $this->service->create($this->school->id, $data);
 
-        expect($teacher->password)->not->toBeNull()
-            ->and(strlen($teacher->password))->toBeGreaterThan(20); // Hashed password is long
+        expect($teacher->refresh()->password)->toBeNull();
     });
 });
 

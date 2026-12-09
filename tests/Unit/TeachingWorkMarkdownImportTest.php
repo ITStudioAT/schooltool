@@ -211,7 +211,9 @@ test('work evaluation PDFs and dispatch logs survive both backups and synchronis
         $archiveFiles[$pdf['file_path']] = ['exists' => true, 'base64' => base64_encode($disk->get($pdf['file_path']))];
     }
     $archiveFiles[$logPath] = ['exists' => true, 'base64' => base64_encode('Dispatch')];
-    $restoredSchool = json_decode((new ReflectionMethod($backup, 'restoreWorkEvaluationFiles'))->invoke($backup, $tables['teaching_course_works'][0]['status'], $archiveFiles, 1, [1 => 11]), true);
+    $work = $tables['teaching_course_works'][0];
+    $restore = new ReflectionMethod($backup, 'restoreWorkEvaluationFiles');
+    $restoredSchool = json_decode($restore->invoke($backup, $work['status'], $archiveFiles, 1, $work['id'], [1 => 11]), true);
     expect($restoredSchool['evaluation_pdfs'][1]['student_id'])->toBe(11)
         ->and($disk->get($restoredSchool['evaluation_pdfs'][1]['file_path']))->toBe('PDF 1');
     expect($restoredSchool['dispatch_notifications'][0]['student_id'])->toBe(11)

@@ -112,7 +112,7 @@ describe('store', function () {
             ->and($user->is_active)->toBeTrue()
             ->and((bool) $user->fresh()->is_active)->toBeTrue()
             ->and($user->confirmed_at)->not->toBeNull()
-            ->and($user->password)->not->toBeNull();
+            ->and($user->refresh()->password)->toBeNull();
     });
 
     it('aborts when email already exists in school', function () {
