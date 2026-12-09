@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { createResourceStore } from './ResourceStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
+import { confirmProfileSecurity } from '@/actions/App/Http/Controllers/Admin/UserController'
 
 const resourceStore = createResourceStore('users')
 
@@ -135,8 +136,8 @@ export const useUserStore = defineStore('AdminUserStore', {
             return this.twoFactorRequest('get', '/api/admin/two-factor-authentication')
         },
 
-        confirmCurrentPassword(password) {
-            return this.twoFactorRequest('post', '/api/admin/confirm-password', { password })
+        confirmProfileSecurity(purpose, password, code) {
+            return this.twoFactorRequest('post', confirmProfileSecurity.url(), { purpose, password, code })
         },
 
         enableTwoFactorAuthentication() {

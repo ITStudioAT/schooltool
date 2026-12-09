@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Http\Resources\Admin\LicenceResource;
-use App\Http\Resources\Admin\UserResource;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
@@ -376,16 +375,25 @@ class SchoolService
             'licences' => $licenceRows,
         ];
 
-        $roles = ['admin', 'register_admin', 'super_admin', 'teaching_admin', 'materials_admin'];
-        $users = User::where('school_id', $schoolId)
-            ->whereHas('roles', fn ($query) => $query
-                ->whereIn('name', $roles)
-                ->where('guard_name', 'web'))
-            ->with('roles')
-            ->orderBy('last_name')
-            ->get();
-
-        $data['admins'] = UserResource::collection($users);
+        $data['admins'] = [];
+        if ($authUser?->hasAnyRole(['admin', 'super_admin'])) {
+            $roles = ['admin', 'register_admin', 'super_admin', 'teaching_admin', 'materials_admin'];
+            $data['admins'] = User::where('school_id', $schoolId)
+                ->whereHas('roles', fn ($query) => $query
+                    ->whereIn('name', $roles)
+                    ->where('guard_name', 'web'))
+                ->with('roles:id,name')
+                ->orderBy('last_name')
+                ->get(['id', 'short', 'first_name', 'last_name', 'email'])
+                ->map(fn (User $admin): array => [
+                    'id' => $admin->id,
+                    'short' => $admin->short,
+                    'first_name' => $admin->first_name,
+                    'last_name' => $admin->last_name,
+                    'email' => $admin->email,
+                    'roles' => $admin->roles->sortBy('name')->pluck('name')->values(),
+                ]);
+        }
 
         $data['teachers']['count_active'] = User::where('school_id', $schoolId)
             ->whereHas('roles', fn ($query) => $query

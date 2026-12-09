@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfirmCurrentPasswordRequest;
 use App\Http\Requests\Admin\ConfirmTwoFactorAuthenticationRequest;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,8 @@ use Laravel\Fortify\Fortify;
 
 class TwoFactorAuthenticationController extends Controller
 {
+    public function __construct(private readonly ProfileSecurityConfirmation $profileSecurity) {}
+
     public function status(Request $request): JsonResponse
     {
         $this->ensureNotImpersonating();
@@ -51,8 +54,9 @@ class TwoFactorAuthenticationController extends Controller
             abort(409, 'Die Zwei-Faktor-Authentifizierung ist bereits aktiviert.');
         }
 
-        DB::transaction(function () use ($enable, $user): void {
+        DB::transaction(function () use ($enable, $user, $request): void {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            $this->profileSecurity->requireExistingFactorConfirmation($request, $lockedUser);
             $enable($lockedUser);
         });
 
@@ -77,6 +81,7 @@ class TwoFactorAuthenticationController extends Controller
 
         DB::transaction(function () use ($confirm, $request, $user): void {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            $this->profileSecurity->requireExistingFactorConfirmation($request, $lockedUser);
             $confirm($lockedUser, $request->validated('code'));
         });
 
@@ -110,6 +115,7 @@ class TwoFactorAuthenticationController extends Controller
     {
         $this->ensureNotImpersonating();
         $user = $this->confirmedUser($request);
+        $this->profileSecurity->assertConfirmed($request, $user, ProfileSecurityConfirmation::TWO_FACTOR);
 
         return $this->secureJson(['recovery_codes' => $user->recoveryCodes()]);
     }
@@ -121,8 +127,9 @@ class TwoFactorAuthenticationController extends Controller
         $this->ensureNotImpersonating();
         $user = $this->confirmedUser($request);
 
-        DB::transaction(function () use ($generate, $user): void {
+        DB::transaction(function () use ($generate, $user, $request): void {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            $this->profileSecurity->assertConfirmed($request, $lockedUser, ProfileSecurityConfirmation::TWO_FACTOR);
             $generate($lockedUser);
         });
 
@@ -139,7 +146,11 @@ class TwoFactorAuthenticationController extends Controller
         }
 
         if ($user->two_factor_confirmed_at !== null) {
-            DB::transaction(fn () => $disable(User::query()->lockForUpdate()->findOrFail($user->id)));
+            DB::transaction(function () use ($request, $user, $disable): void {
+                $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+                $this->profileSecurity->assertConfirmed($request, $lockedUser, ProfileSecurityConfirmation::TWO_FACTOR);
+                $disable($lockedUser);
+            });
         }
 
         $this->clearSetupState($request);

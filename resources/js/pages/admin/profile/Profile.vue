@@ -335,6 +335,7 @@
                 </v-card>
 
                 <TwoFactorAuthentication v-if="step === 'CHANGE_2FA'" @updated="updateTwoFactorStatus" />
+                <ProfileSecurityConfirmation v-model="emailConfirmation" purpose="email" @confirmed="save(data, true)" />
 
                 <HopperSchools v-if="step === 'HOPPER_SCHOOLS'" />
 
@@ -352,6 +353,7 @@ import { useUserStore } from '@/stores/admin/UserStore'
 import { useNavigationStore } from '@/stores/admin/NavigationStore'
 import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
 import HopperSchools from '@/pages/admin/profile/components/HopperSchools.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import TwoFactorAuthentication from '@/pages/admin/profile/components/TwoFactorAuthentication.vue'
 
 export default {
@@ -359,7 +361,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { AdminPageHeader, HopperSchools, TwoFactorAuthentication },
+    components: { AdminPageHeader, HopperSchools, ProfileSecurityConfirmation, TwoFactorAuthentication },
 
     props: {
         embedded: { type: Boolean, default: false },
@@ -392,6 +394,7 @@ export default {
             is_password_visible: false,
             is_password_visible_repeat: false,
             appearanceSaving: false,
+            emailConfirmation: false,
         }
     },
 
@@ -471,9 +474,14 @@ export default {
             this.step = 'HOPPER_SCHOOLS'
         },
 
-        async save(data) {
+        async save(data, confirmed = false) {
             await this.$refs.form.validate()
             if (!this.is_valid) return
+
+            if (data.email !== this.item.email && !confirmed) {
+                this.emailConfirmation = true
+                return
+            }
 
             this.userStore.api_answer = null
             if (!(await this.userStore.updateProfile(data))) return

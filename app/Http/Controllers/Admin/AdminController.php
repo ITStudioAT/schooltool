@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Requests\Admin\AdminNewTeacherStepCodeRequest;
 use App\Http\Requests\Admin\AdminNewTeacherStepEmailRequest;
 use App\Http\Requests\Admin\AdminNewTeacherStepSchoolRequest;
@@ -70,17 +71,18 @@ class AdminController extends Controller
         $data = $this->getConfigData(
             $request->boolean('include_school_infos'),
             $request->boolean('include_environment_versions'),
+            $request->hasSession() && $request->session()->has(RestrictModuleSession::SESSION_KEY),
         );
 
         return response()->json($data, 200);
     }
 
-    private function getConfigData(bool $includeSchoolInfos = false, bool $includeEnvironmentVersions = false)
+    private function getConfigData(bool $includeSchoolInfos = false, bool $includeEnvironmentVersions = false, bool $guestOnly = false)
     {
         $navigationService = new AdminNavigationService;
 
         /** @var User|null $user */
-        $user = Auth::check() ? Auth::user() : null;
+        $user = $guestOnly ? null : Auth::user();
         if ($user && ! $user->schoolyear_id) {
             app(SchoolyearService::class)->ensureActualSchoolyearForUser($user);
         }
@@ -126,7 +128,7 @@ class AdminController extends Controller
             'timeout' => config('spa.timeout', 3000),
             'payment_active' => config('schooltool.payment_active', false),
             'licence_renewal_days' => (int) config('schooltool.licence_renewal_days', 30),
-            'is_auth' => Auth::check(),
+            'is_auth' => $user !== null,
             'teaching_email_delivery' => $user ? app(TeachingWorkEmailDelivery::class)->context() : null,
             'user' => $user ? new UserWithRoleResource($user) : null,
             'selected_school' => $user && $user->selectedSchool ? new SchoolResource($user->selectedSchool) : null,

@@ -4,6 +4,7 @@ use App\Http\Middleware\AbaAccess;
 use App\Http\Middleware\ApiAllowed;
 use App\Http\Middleware\EnforceImpersonationSession;
 use App\Http\Middleware\EnsureActiveAccountSession;
+use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Middleware\RestrictRestaurantParentSession;
 use App\Http\Middleware\RestrictStudentsTimetablesImpersonation;
 use App\Http\Middleware\ToolLicensed;
@@ -28,6 +29,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->appendToGroup('web', EnsureActiveAccountSession::class);
         $middleware->appendToGroup('api', EnsureActiveAccountSession::class);
         $middleware->appendToPriorityList(EnforceImpersonationSession::class, EnsureActiveAccountSession::class);
+        $middleware->appendToGroup('web', RestrictModuleSession::class);
+        $middleware->appendToGroup('api', RestrictModuleSession::class);
+        $middleware->appendToPriorityList(EnsureActiveAccountSession::class, RestrictModuleSession::class);
         $middleware->appendToGroup('web', RestrictRestaurantParentSession::class);
         $middleware->appendToGroup('api', RestrictRestaurantParentSession::class);
         $middleware->appendToPriorityList(StartSession::class, RestrictRestaurantParentSession::class);

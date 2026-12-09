@@ -111,37 +111,17 @@
             </template>
         </v-card-text>
 
-        <v-dialog v-model="passwordDialog" persistent max-width="460">
-            <v-card rounded="xl">
-                <v-card-title class="pt-5 px-5">Kennwort bestätigen</v-card-title>
-                <v-card-text class="px-5">
-                    <p class="text-body-2 text-medium-emphasis mb-4">Bestätigen Sie aus Sicherheitsgründen Ihr aktuelles Kennwort.</p>
-                    <v-form @submit.prevent="confirmPassword">
-                        <v-text-field
-                            v-model="password"
-                            label="Aktuelles Kennwort"
-                            type="password"
-                            variant="outlined"
-                            autocomplete="current-password"
-                            autofocus
-                            :error-messages="passwordError ? [passwordError] : []" />
-                    </v-form>
-                </v-card-text>
-                <v-card-actions class="px-5 pb-5">
-                    <v-spacer />
-                    <v-btn variant="text" :disabled="submitting" @click="closePasswordDialog">Abbrechen</v-btn>
-                    <v-btn color="primary" variant="flat" :loading="submitting" @click="confirmPassword">Bestätigen</v-btn>
-                </v-card-actions>
-            </v-card>
-        </v-dialog>
+        <ProfileSecurityConfirmation v-model="passwordDialog" purpose="two-factor" @confirmed="confirmAction" />
     </v-card>
 </template>
 
 <script>
 import { useUserStore } from '@/stores/admin/UserStore'
+import ProfileSecurityConfirmation from './ProfileSecurityConfirmation.vue'
 
 export default {
     emits: ['updated'],
+    components: { ProfileSecurityConfirmation },
 
     data() {
         return {
@@ -150,13 +130,11 @@ export default {
             setup: { qrCodeSvg: '', manualKey: '' },
             recoveryCodes: [],
             confirmationCode: '',
-            password: '',
             pendingAction: null,
             passwordDialog: false,
             submitting: false,
             errorMessage: '',
             fieldError: '',
-            passwordError: '',
             successMessage: '',
         }
     },
@@ -189,39 +167,21 @@ export default {
 
         requestPassword(action) {
             this.errorMessage = ''
-            this.passwordError = ''
-            this.password = ''
             this.pendingAction = action
             this.passwordDialog = true
         },
 
-        closePasswordDialog() {
-            this.password = ''
-            this.passwordError = ''
-            this.pendingAction = null
-            this.passwordDialog = false
-        },
-
-        async confirmPassword() {
-            if (!this.password || this.submitting) return
-
-            this.submitting = true
-            this.passwordError = ''
+        async confirmAction() {
             const action = this.pendingAction
-
             try {
-                await this.userStore.confirmCurrentPassword(this.password)
-                this.password = ''
-                this.passwordDialog = false
-                this.submitting = false
                 if (action === 'confirmSetup') {
                     await this.confirmSetup()
                 } else {
+                    this.submitting = true
                     await this.performAction(action)
                 }
             } catch (error) {
-                this.passwordError = this.validationMessage(error, 'password')
-                if (!this.passwordError) this.handleError(error)
+                this.handleError(error)
             } finally {
                 this.submitting = false
             }
@@ -274,7 +234,7 @@ export default {
                 this.recoveryCodes = response.recovery_codes || []
                 this.successMessage = 'Die Zwei-Faktor-Authentifizierung wurde aktiviert.'
             } catch (error) {
-                if (error.response?.status === 423) {
+                if ([423, 428].includes(error.response?.status)) {
                     this.requestPassword('confirmSetup')
                 } else {
                     this.fieldError = this.validationMessage(error, 'code') || 'Der eingegebene Code ist ungültig.'
@@ -325,7 +285,6 @@ export default {
         },
 
         clearSensitiveState() {
-            this.password = ''
             this.confirmationCode = ''
             this.setup = { qrCodeSvg: '', manualKey: '' }
             this.recoveryCodes = []

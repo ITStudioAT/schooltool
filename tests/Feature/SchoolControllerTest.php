@@ -671,6 +671,27 @@ test('lunch admin can load school infos for dashboard licences', function () {
         ->assertJson($expectedData);
 });
 
+test('school staff cannot load foreign school details and their own dashboard receives only permitted fields', function () {
+    $other = School::factory()->create();
+    $otherAdmin = User::factory()->create(['school_id' => $other->id, 'email_2fa' => 'private-second-factor@example.test']);
+    $otherAdmin->assignRole('admin');
+
+    $this->actingAs($this->lunchAdmin, 'sanctum')
+        ->postJson('/api/admin/schools/load_school_infos', ['school_id' => $other->id])->assertForbidden();
+    $this->postJson('/api/admin/schools/load_school_infos', ['school_id' => $this->school->id])
+        ->assertOk()->assertJsonPath('admins', []);
+
+    $this->actingAs($this->adminUser, 'sanctum')
+        ->postJson('/api/admin/schools/load_school_infos', ['school_id' => $other->id])->assertForbidden();
+
+    $this->actingAs($this->superAdmin, 'sanctum')
+        ->postJson('/api/admin/schools/load_school_infos', ['school_id' => $other->id])
+        ->assertOk()->assertJsonPath('admins.0.email', $otherAdmin->email)
+        ->assertJsonMissingPath('admins.0.email_2fa')
+        ->assertJsonMissingPath('admins.0.login_ip')
+        ->assertJsonMissingPath('admins.0.import116_children');
+});
+
 test('load school infos blocks unauthorized user', function () {
     $this->actingAs($this->registerAdmin, 'sanctum');
 

@@ -173,6 +173,16 @@ test('recovery codes require confirmation can be regenerated and old codes stop 
 
     $this->withSession(['auth.password_confirmed_at' => now()->timestamp])
         ->getJson('/api/admin/two-factor-authentication/recovery-codes')
+        ->assertStatus(428);
+
+    fakeTwoFactorProvider()->shouldReceive('verify')->once()
+        ->with(TWO_FACTOR_SECRET, '123456')->andReturnTrue();
+    $credentials = ['purpose' => 'two-factor', 'password' => 'password'];
+    $this->postJson('/api/admin/users/confirm-security', $credentials)->assertOk()
+        ->assertJsonPath('confirmed', false)->assertJsonPath('factor', 'authenticator');
+    $this->postJson('/api/admin/users/confirm-security', $credentials + ['code' => '123456'])
+        ->assertOk()->assertJsonPath('confirmed', true);
+    $this->getJson('/api/admin/two-factor-authentication/recovery-codes')
         ->assertOk()
         ->assertJson(['recovery_codes' => $oldCodes]);
 
@@ -201,6 +211,13 @@ test('a user can cancel pending setup and disable confirmed two factor authentic
     expect($this->user->fresh()->two_factor_secret)->toBeNull();
 
     confirmedTwoFactorUser($this->user);
+
+    $this->deleteJson('/api/admin/two-factor-authentication')->assertStatus(428);
+    fakeTwoFactorProvider()->shouldReceive('verify')->once()
+        ->with(TWO_FACTOR_SECRET, '123456')->andReturnTrue();
+    $this->postJson('/api/admin/users/confirm-security', [
+        'purpose' => 'two-factor', 'password' => 'password', 'code' => '123456',
+    ])->assertOk()->assertJsonPath('confirmed', true);
 
     $this->deleteJson('/api/admin/two-factor-authentication')
         ->assertOk()

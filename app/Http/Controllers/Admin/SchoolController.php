@@ -307,7 +307,11 @@ class SchoolController extends Controller
 
         $validated = $request->validated();
 
-        $data = $service->schoolInfos($validated['school_id']);
+        $schoolId = (int) $validated['school_id'];
+        abort_unless($schoolId === (int) $auth_user->school_id || $auth_user->hasRole('super_admin'), 403,
+            'Sie haben keine Berechtigung für diese Schule.');
+
+        $data = $service->schoolInfos($schoolId);
 
         return response()->json($data, 200);
     }

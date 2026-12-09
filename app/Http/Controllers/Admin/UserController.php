@@ -29,6 +29,7 @@ use App\Http\Resources\Admin\UserResource;
 use App\Models\User;
 use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\UserService;
 use App\Traits\PaginationTrait;
 use Illuminate\Http\JsonResponse;
@@ -39,6 +40,18 @@ use Illuminate\Support\Facades\Gate;
 class UserController extends Controller
 {
     use PaginationTrait;
+
+    public function __construct(private readonly ProfileSecurityConfirmation $profileSecurity) {}
+
+    public function confirmProfileSecurity(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User
+            && ($request->input('purpose') === ProfileSecurityConfirmation::TWO_FACTOR || $user->hasAdminShellAccess()),
+            403, 'Sie haben keine Berechtigung.');
+
+        return response()->json($this->profileSecurity->confirm($request, $user))->header('Cache-Control', 'no-store');
+    }
 
     public function loadUsers(UserIndexRequest $request)
     {
@@ -338,6 +351,7 @@ class UserController extends Controller
             return response()->json(new UserResource($user));
         }
 
+        $this->profileSecurity->assertConfirmed($request, $actor, ProfileSecurityConfirmation::EMAIL);
         abort_unless($users->isEmailInSchoolAvailable($actor->school_id, $validated['email']), 422, 'Diese E-Mail-Adresse wird bereits verwendet.');
         $adminService->sendEmailCode($actor, AdminEmailCodePurpose::ProfileEmail, $validated['email'], 'Code für E-Mail-Änderung');
 
@@ -352,6 +366,7 @@ class UserController extends Controller
 
         $user = DB::transaction(function () use ($request, $actor, $validated, $codes, $users): ?User {
             $user = User::whereKey($actor->id)->where('school_id', $actor->school_id)->lockForUpdate()->firstOrFail();
+            $this->profileSecurity->assertConfirmed($request, $user, ProfileSecurityConfirmation::EMAIL);
             abort_unless($users->isEmailInSchoolAvailable($user->school_id, $validated['email']), 422, 'Diese E-Mail-Adresse wird bereits verwendet.');
             if (! $codes->verify($user, AdminEmailCodePurpose::ProfileEmail, $validated['email'], $validated['token_2fa'])) {
                 return null;
@@ -404,18 +419,21 @@ class UserController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $userService = new UserService;
+        $result = DB::transaction(function () use ($request, $user, $validated): TwoFaResult {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            $this->profileSecurity->assertConfirmed($request, $lockedUser, ProfileSecurityConfirmation::TWO_FACTOR);
+            $userService = new UserService;
+            $result = $userService->check2Fa($lockedUser, $validated['is_2fa'], $validated['email_2fa']);
+            if ($result === TwoFaResult::TWO_FA_EMAIL_AND_2FA_EMAIL_MUST_NOT_BE_EQUAL) {
+                abort(422, 'Die E-Mail und die E-Mail für die 2-Faktoren-Authentifizierung dürfen nicht gleich sein');
+            }
+            if ($result === TwoFaResult::TWO_FA_ERROR) {
+                abort(422, 'Fehler bei der 2-Faktoren-Authentifizierung');
+            }
+            $userService->check2FaStep2($result, $lockedUser, $validated['email_2fa']);
 
-        $result = $userService->check2Fa($user, $validated['is_2fa'], $validated['email_2fa']);
-
-        if ($result == TwoFaResult::TWO_FA_EMAIL_AND_2FA_EMAIL_MUST_NOT_BE_EQUAL) {
-            abort(422, 'Die E-Mail und die E-Mail für die 2-Faktoren-Authentifizierung dürfen nicht gleich sein');
-        }
-        if ($result == TwoFaResult::TWO_FA_ERROR) {
-            abort(422, 'Fehler bei der 2-Faktoren-Authentifizierung');
-        }
-
-        $userService->check2FaStep2($result, $user, $validated['email_2fa']);
+            return $result;
+        });
 
         $data = ['result' => $result];
 
@@ -428,8 +446,9 @@ class UserController extends Controller
         $validated = $request->validated();
         abort_unless($actor && (int) $validated['id'] === $actor->id, 403, 'Sie haben keine Berechtigung');
 
-        $result = DB::transaction(function () use ($actor, $validated, $codes, $users): ?TwoFaResult {
+        $result = DB::transaction(function () use ($request, $actor, $validated, $codes, $users): ?TwoFaResult {
             $user = User::whereKey($actor->id)->where('school_id', $actor->school_id)->lockForUpdate()->firstOrFail();
+            $this->profileSecurity->assertConfirmed($request, $user, ProfileSecurityConfirmation::TWO_FACTOR);
             $address = $validated['email_2fa'] ?? null;
             abort_unless($validated['is_2fa'] && filled($address) && $address !== $user->email, 422, 'Die Zwei-Faktor-Adresse ist ungültig.');
             if (! $codes->verify($user, AdminEmailCodePurpose::ProfileTwoFactorEmail, $address, $validated['token_2fa'])) {

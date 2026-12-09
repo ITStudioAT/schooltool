@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Http\Middleware\RestrictModuleSession;
 use App\Listeners\StudentTimetableV3SessionSubscriber;
 use App\Listeners\TwoFactorSecuritySubscriber;
 use App\Models\McAttempt;
@@ -9,6 +10,7 @@ use App\Models\User;
 use App\Services\EmailAliasResolver;
 use App\Services\ImpersonationSession;
 use App\Services\OvhProductionStorage;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\SchoolUserLicenceAssignmentService;
 use App\Services\SchoolyearService;
@@ -221,7 +223,12 @@ class AppServiceProvider extends ServiceProvider
             }
 
             if (request()->hasSession()) {
-                request()->session()->put($event->user->authSessionKey($event->guard), $event->user->auth_session_version);
+                $session = request()->session();
+                if ($event->guard === 'web') {
+                    $session->forget(RestrictModuleSession::SESSION_KEY);
+                    ProfileSecurityConfirmation::clear($session);
+                }
+                $session->put($event->user->authSessionKey($event->guard), $event->user->auth_session_version);
             }
 
             if ($event->guard !== 'web' || ! Auth::guard('web')->viaRemember()) {

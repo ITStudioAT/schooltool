@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Student;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Resources\Homepage\SchoolWithLicenceRecource;
 use App\Http\Resources\Teaching\UserResource;
 use App\Models\SchoolTool;
@@ -259,6 +260,8 @@ class StudentController extends Controller
         if (! $auth_user = $parentAccess->authenticatedStudent()) {
             abort(403, 'Sie haben keine Berechtigung');
         }
+        abort_unless(RestrictModuleSession::canChangePassword($auth_user, ['student', 'user']), 403,
+            'Ändern Sie das Kennwort nach der regulären Anmeldung im Profil.');
 
         $validated = $request->validate([
             'new_password' => 'required|string|min:8|max:255',

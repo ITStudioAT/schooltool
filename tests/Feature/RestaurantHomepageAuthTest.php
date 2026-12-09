@@ -554,6 +554,35 @@ it('returns all lunch users linked to one parent email', function () {
         ->assertJsonPath('matched_users_count', 2);
 });
 
+it('keeps a restaurant code session restricted even when the account also has admin rights', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'two_factor_secret' => encrypt(Str::random(32)),
+        'two_factor_confirmed_at' => now(),
+    ]);
+    $user->assignRole(['lunch_user', Role::findOrCreate('admin', 'web')]);
+    $code = $user->setToken2Fa(10);
+    $this->withHeader('Origin', config('app.url'));
+
+    $login = $this->postJson('/api/homepage/restaurant/login_with_code', ['data' => [
+        'school_id' => $this->school->id,
+        'email' => $user->email,
+        'user_id' => $user->id,
+        'token_2fa' => $code,
+    ]])->assertOk()->assertCookieExpired(Auth::guard('web')->getRecallerName());
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+
+    $this->getJson('/api/homepage/restaurant/bookings')->assertOk();
+    $this->getJson('/api/admin/navigation/profile_menu')->assertForbidden();
+    $this->postJson('/api/homepage/restaurant/change_password', ['data' => [
+        'school_id' => $this->school->id,
+        'new_password' => 'different-password',
+        'confirm_password' => 'different-password',
+    ]])->assertForbidden();
+});
+
 it('preserves an account suspension during restaurant registration and sign-in', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,

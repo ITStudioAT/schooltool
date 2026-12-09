@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Middleware\RestrictRestaurantParentSession;
 use App\Models\Import116;
 use App\Models\RestaurantSepaMandate;
@@ -11,8 +12,6 @@ use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Rules\Iban;
 use App\Support\SafeHtml;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -275,13 +274,14 @@ class RestaurantSepaMandateService
 
         if ($user->hasRole('lunch_user')) {
             $isParentLogin = (int) session(RestrictRestaurantParentSession::SESSION_KEY, 0) === (int) $user->id;
-            if ($isParentLogin) {
-                Cookie::queue(Cookie::forget(Auth::guard('web')->getRecallerName()));
-            }
-
+            $parentEmail = session('restaurant.parent_email');
             $user->rememberLogin();
-            Auth::guard('web')->login($user, ! $isParentLogin);
-            session()->regenerate();
+            RestrictModuleSession::login($user, RestrictModuleSession::RESTAURANT);
+
+            if ($isParentLogin) {
+                session()->put(RestrictRestaurantParentSession::SESSION_KEY, (int) $user->id);
+                session()->put('restaurant.parent_email', $parentEmail);
+            }
             $loggedIn = true;
         }
 

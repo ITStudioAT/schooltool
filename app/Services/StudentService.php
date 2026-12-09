@@ -2,10 +2,10 @@
 
 namespace App\Services;
 
+use App\Http\Middleware\RestrictModuleSession;
 use App\Models\Import116;
 use App\Models\SchoolTool;
 use App\Models\User;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 
 class StudentService
@@ -121,8 +121,7 @@ class StudentService
         $user->login_ip = request()->ip();
         $user->save();
 
-        Auth::guard('web')->login($user, true);
-        session()->regenerate();
+        RestrictModuleSession::login($user, RestrictModuleSession::TEACHING);
     }
 
     /**

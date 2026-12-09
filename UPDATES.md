@@ -1,6 +1,6 @@
 # UPDATES
 
-## 3.56.1 - 3.56.1.
+## 3.56.1 - 3.56.2
 
 Sicherheitsupdates
 

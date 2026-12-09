@@ -948,7 +948,9 @@ test('email verification succeeds with valid uuid', function () {
 test('admin can start 2FA setup and receive result', function () {
     Notification::fake();
 
-    $this->actingAs($this->adminUser, 'sanctum');
+    $this->actingAs($this->adminUser, 'web');
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'two-factor', 'password' => 'password'])
+        ->assertOk()->assertJsonPath('confirmed', true);
 
     $this->postJson('/api/admin/users/save_2fa', [
         'id' => $this->adminUser->id,
@@ -960,7 +962,9 @@ test('admin can start 2FA setup and receive result', function () {
 
 test('admin can complete 2FA with code', function () {
     Notification::fake();
-    $this->actingAs($this->adminUser, 'sanctum');
+    $this->actingAs($this->adminUser, 'web');
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'two-factor', 'password' => 'password'])
+        ->assertOk()->assertJsonPath('confirmed', true);
 
     $settings = [
         'id' => $this->adminUser->id,
@@ -988,13 +992,15 @@ test('profile names and legacy two-factor settings stay within the authenticated
         'email_2fa' => 'other-factor@example.test',
     ]);
     $otherName = $other->last_name;
-    $this->actingAs($user, 'sanctum');
+    $this->actingAs($user, 'web');
 
     $this->putJson("/api/admin/users/update_profile/{$user->id}", [
         'id' => $user->id, 'last_name' => 'Changed', 'email' => $user->email,
     ])->assertOk()->assertJsonPath('last_name', 'Changed');
 
     $settings = ['id' => $user->id, 'is_2fa' => true, 'email_2fa' => 'own-factor@example.test'];
+    $credentials = ['purpose' => 'two-factor', 'password' => 'password'];
+    $this->postJson('/api/admin/users/confirm-security', $credentials)->assertOk()->assertJsonPath('confirmed', true);
     $this->postJson('/api/admin/users/save_2fa', $settings)->assertOk();
     $code = lastAdminEmailCode();
 
@@ -1002,6 +1008,11 @@ test('profile names and legacy two-factor settings stay within the authenticated
         ...$settings, 'email_2fa' => 'different-factor@example.test', 'token_2fa' => $code,
     ])->assertUnauthorized();
     $this->postJson('/api/admin/users/save_2fa_with_code', $settings + ['token_2fa' => $code])->assertOk();
+    $this->postJson('/api/admin/users/save_2fa', ['id' => $user->id, 'is_2fa' => false])->assertStatus(428);
+    $this->postJson('/api/admin/users/confirm-security', $credentials)->assertOk()
+        ->assertJsonPath('confirmed', false)->assertJsonPath('factor', 'email');
+    $this->postJson('/api/admin/users/confirm-security', $credentials + ['code' => lastAdminEmailCode()])
+        ->assertOk()->assertJsonPath('confirmed', true);
     $this->postJson('/api/admin/users/save_2fa', ['id' => $user->id, 'is_2fa' => false])->assertOk();
 
     expect((bool) $user->fresh()->is_2fa)->toBeFalse()
@@ -1015,9 +1026,15 @@ test('email confirmation applies only to the requested address and authenticated
     $user = $this->adminUser;
     $originalEmail = $user->email;
     $other = User::factory()->create(['school_id' => $this->otherSchool->id, 'email' => $originalEmail]);
-    $this->actingAs($user, 'sanctum');
+    $this->actingAs($user, 'web');
     $form = ['id' => $user->id, 'last_name' => $user->last_name, 'email' => 'confirmed-address@example.test'];
 
+    $this->putJson("/api/admin/users/update_profile/{$user->id}", $form)->assertStatus(428);
+    Notification::assertNothingSent();
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'email', 'password' => 'wrong'])
+        ->assertUnprocessable();
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'email', 'password' => 'password'])
+        ->assertOk()->assertJsonPath('confirmed', true);
     $this->putJson("/api/admin/users/update_profile/{$user->id}", $form)
         ->assertOk()->assertJsonPath('answer', 'INPUT_CODE');
     $code = lastAdminEmailCode();
@@ -1037,7 +1054,9 @@ test('email confirmation applies only to the requested address and authenticated
 test('a profile confirmation is single-purpose and expires after repeated invalid entries', function () {
     Notification::fake();
     $user = $this->adminUser;
-    $this->actingAs($user, 'sanctum');
+    $this->actingAs($user, 'web');
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'email', 'password' => 'password'])
+        ->assertOk()->assertJsonPath('confirmed', true);
     $form = ['id' => $user->id, 'last_name' => $user->last_name, 'email' => 'new-profile@example.test'];
     $originalEmail = $user->email;
     $originalPassword = $user->password;
@@ -1070,7 +1089,9 @@ test('lunch admin can load own profile through admin profile endpoint', function
 test('lunch admin can start 2FA setup for own profile', function () {
     Notification::fake();
 
-    $this->actingAs($this->lunchAdmin, 'sanctum');
+    $this->actingAs($this->lunchAdmin, 'web');
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'two-factor', 'password' => 'password'])
+        ->assertOk()->assertJsonPath('confirmed', true);
 
     $this->postJson('/api/admin/users/save_2fa', [
         'id' => $this->lunchAdmin->id,

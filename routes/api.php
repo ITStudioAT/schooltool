@@ -651,12 +651,15 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     /* SANCTUM - admin shell profile */
     Route::middleware(['auth:sanctum'])->group(function () {
         Route::put('/admin/user-preferences/admin-shell-color', [AdminShellColorPreferenceController::class, 'update']);
-        Route::put('/admin/users/update_profile/{user}', [UserController::class, 'updateProfile']);
-        Route::post('/admin/users/update_with_code', [UserController::class, 'updateWithCode']);
+        Route::put('/admin/users/update_profile/{user}', [UserController::class, 'updateProfile'])->middleware(StartSession::class);
+        Route::post('/admin/users/confirm-security', [UserController::class, 'confirmProfileSecurity'])
+            ->middleware([StartSession::class, 'throttle:password-confirmation'])
+            ->name('admin.profile.confirm-security');
+        Route::post('/admin/users/update_with_code', [UserController::class, 'updateWithCode'])->middleware(StartSession::class);
         Route::post('/admin/users/save_password', [UserController::class, 'savePassword']);
         Route::post('/admin/users/save_password_with_code', [UserController::class, 'savePasswordWithCode']);
-        Route::post('/admin/users/save_2fa', [UserController::class, 'save2Fa']);
-        Route::post('/admin/users/save_2fa_with_code', [UserController::class, 'save2FaWithCode']);
+        Route::post('/admin/users/save_2fa', [UserController::class, 'save2Fa'])->middleware(StartSession::class);
+        Route::post('/admin/users/save_2fa_with_code', [UserController::class, 'save2FaWithCode'])->middleware(StartSession::class);
         Route::get('/admin/hopper_accounts', [UserHopperAccountController::class, 'index']);
         Route::post('/admin/hopper_accounts', [UserHopperAccountController::class, 'store']);
         Route::delete('/admin/hopper_accounts', [UserHopperAccountController::class, 'destroy']);

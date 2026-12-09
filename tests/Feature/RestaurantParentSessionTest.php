@@ -183,7 +183,7 @@ it('restricts parent password sessions without changing the child password or di
         'password' => 'student-password',
     ]])->assertOk()->assertSessionMissing(RestrictRestaurantParentSession::SESSION_KEY);
 
-    $this->get('/student/overview')->assertOk();
+    $this->get('/student/overview')->assertRedirect('/admin/login');
 });
 
 it('preserves parent confinement when the restaurant SEPA flow logs the child in again', function () {

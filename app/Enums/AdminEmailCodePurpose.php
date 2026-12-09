@@ -11,4 +11,5 @@ enum AdminEmailCodePurpose: string
     case ProfileEmail = 'profile-email';
     case ProfilePassword = 'profile-password';
     case ProfileTwoFactorEmail = 'profile-two-factor-email';
+    case ProfileSecurityConfirmation = 'profile-security-confirmation';
 }

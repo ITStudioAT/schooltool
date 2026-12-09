@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Middleware\RestrictRestaurantParentSession;
 use App\Models\Import116;
 use App\Models\School;
@@ -13,7 +14,6 @@ use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -374,6 +374,8 @@ class RestaurantHomepageAuthService
         if ((int) $authUser->school_id !== (int) $data['school_id']) {
             abort(403, 'Sie haben keine Berechtigung.');
         }
+        abort_unless(RestrictModuleSession::canChangePassword($authUser, ['lunch_user', 'lunch_candidate', 'user']), 403,
+            'Ändern Sie das Kennwort nach der regulären Anmeldung im Profil.');
 
         $authUser->setPassword((string) $data['new_password']);
 
@@ -775,18 +777,13 @@ class RestaurantHomepageAuthService
     {
         $isParentLogin = $loginEmail !== null && $this->normalizeEmail((string) $user->email) !== $loginEmail;
 
+        $user->rememberLogin();
+        RestrictModuleSession::login($user, RestrictModuleSession::RESTAURANT);
+
         if ($isParentLogin) {
             session()->put(RestrictRestaurantParentSession::SESSION_KEY, (int) $user->id);
             session()->put('restaurant.parent_email', $loginEmail);
-            Cookie::queue(Cookie::forget(Auth::guard('web')->getRecallerName()));
-        } else {
-            session()->forget(RestrictRestaurantParentSession::SESSION_KEY);
-            session()->forget('restaurant.parent_email');
         }
-
-        $user->rememberLogin();
-        Auth::guard('web')->login($user, ! $isParentLogin);
-        session()->regenerate();
     }
 
     private function sendParentLoginCode(User $user, string $email): void

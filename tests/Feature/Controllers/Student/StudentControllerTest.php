@@ -449,6 +449,37 @@ test('changed import email does not reactivate a linked inactive student', funct
     Notification::assertNothingSent();
 });
 
+test('a teaching code gives a mixed-role account access only to the teaching module', function (): void {
+    $user = $this->student;
+    $user->assignRole(Role::findOrCreate('admin', 'web'));
+    $user->forceFill([
+        'two_factor_secret' => encrypt('test-authenticator-secret'),
+        'two_factor_confirmed_at' => now(),
+    ])->save();
+    $code = $user->setToken2Fa(10);
+    $this->withHeader('Origin', config('app.url'));
+
+    $login = $this->postJson('/api/homepage/student/login_step_code', [
+        'type' => 'login_without_password',
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => $user->email,
+        'login_code' => $code,
+    ])->assertOk()->assertJsonPath('status', 'login_ok')
+        ->assertCookieExpired(Auth::guard('web')->getRecallerName());
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+
+    $this->getJson('/api/homepage/student/user')->assertOk();
+    $this->getJson('/api/admin/navigation/profile_menu')->assertForbidden();
+    $this->getJson('/api/admin/config?include_school_infos=1')->assertOk()
+        ->assertJsonPath('is_auth', false)->assertJsonPath('user', null)->assertJsonMissingPath('school_infos');
+    $this->postJson('/api/homepage/student/change_password', [
+        'new_password' => 'different-password', 'confirm_password' => 'different-password',
+    ])->assertForbidden();
+});
+
 test('login step password authenticates with valid password', function () {
     $response = $this->postJson('/api/homepage/student/login_step_password', [
         'type' => 'login_with_password',
