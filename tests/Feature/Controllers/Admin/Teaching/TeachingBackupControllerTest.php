@@ -167,7 +167,7 @@ test('school backup contains local and OVH portal submissions and restores them 
     }
     $restoredNotice = $restored->teachingCourse->teachingCourseStudentEntries()->where('type', 'FW')->sole();
     expect($restoredNotice->sokrates_pdf_disk)->toBe($targetDisk)
-        ->and($restoredNotice->sokrates_pdf_path)->toContain("/documents/sokrates/{$restoredNotice->id}/")
+        ->and($restoredNotice->sokrates_pdf_path)->toContain("/documents/mahnungen/{$restoredNotice->id}/")
         ->and(Storage::disk($targetDisk)->get($restoredNotice->sokrates_pdf_path))->toBe('%PDF-1.4 Synthetic original');
 })->with([['local', false], ['local', true], ['ovh_submissions', false], ['ovh_submissions', true]]);
 

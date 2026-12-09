@@ -42,11 +42,15 @@
                         <v-btn variant="tonal" prepend-icon="mdi-pencil-outline" min-height="44" class="mb-3" :disabled="mutationLocked"
                             @click="resumeRename">{{ pendingRename.action === 'rename' ? 'Umbenennung fortsetzen' : 'Übertragung fortsetzen' }}</v-btn>
                     </template>
-                    <template v-if="personal" #row-actions="{ path, file }">
-                        <v-btn icon="mdi-pencil-outline" variant="text" size="36" :disabled="!!pendingRename || mutationLocked"
+                    <template #row-actions="{ path, file }">
+                        <v-btn v-if="file" icon="mdi-download-outline" variant="text" size="36" :disabled="inventoryRefreshing"
+                            :href="downloadFile.url({ query: { path, personal: personal ? 1 : 0 } })"
+                            referrerpolicy="same-origin" :aria-label="rowLabel(path, file, 'herunterladen')"
+                            :title="rowLabel(path, file, 'herunterladen')" @click.stop />
+                        <v-btn v-if="personal" icon="mdi-pencil-outline" variant="text" size="36" :disabled="!!pendingRename || mutationLocked"
                             :aria-label="rowLabel(path, file, 'umbenennen')" :title="rowLabel(path, file, 'umbenennen')"
                             @click.stop="openFolderAction('rename', path, file)" />
-                        <v-btn icon="mdi-trash-can-outline" variant="text" color="error" size="36" :disabled="!!pendingRename || mutationLocked"
+                        <v-btn v-if="personal" icon="mdi-trash-can-outline" variant="text" color="error" size="36" :disabled="!!pendingRename || mutationLocked"
                             :aria-label="rowLabel(path, file, 'löschen')" :title="rowLabel(path, file, 'löschen')"
                             @click.stop="openFolderAction('delete', path, file)" />
                     </template>
@@ -159,7 +163,7 @@
 import axios from 'axios'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import {
-    createFolder, deleteFile, deleteFolder, index, previewFileDeletion, previewFolderDeletion, renameFile, renameFolder, transferEntry, uploadFile,
+    createFolder, deleteFile, deleteFolder, downloadFile, index, previewFileDeletion, previewFolderDeletion, renameFile, renameFolder, transferEntry, uploadFile,
 } from '@/actions/App/Http/Controllers/Admin/OvhStorageExplorerController'
 import OvhInventoryTotals from './OvhInventoryTotals.vue'
 import OvhStorageFolderBrowser from './OvhStorageFolderBrowser.vue'

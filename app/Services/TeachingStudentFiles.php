@@ -15,11 +15,22 @@ use Throwable;
 
 class TeachingStudentFiles
 {
+    public const DocumentFolders = ['documents', 'mahnungen', 'leistungsabfall', 'nichtbeurteilung'];
+
+    public const WarningFolders = ['mahnungen', 'leistungsabfall', 'nichtbeurteilung'];
+
+    public const WarningFilename = '[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-f0-9]{64}\.pdf';
+
     public function __construct(private TeachingCourseStudentActivity $activity) {}
 
     public static function submissionDirectory(int $schoolId, int $studentId, int $workId): string
     {
         return "teaching/students/{$schoolId}/user-{$studentId}/submissions/{$workId}";
+    }
+
+    public static function directWarningDirectory(int $schoolId, int $studentId, int $courseId, string $folder): string
+    {
+        return "teaching/students/{$schoolId}/user-{$studentId}/documents/{$folder}/kurs-{$courseId}";
     }
 
     public static function originalName(UploadedFile $upload, string $fallback): string
@@ -48,23 +59,29 @@ class TeachingStudentFiles
         return ['account' => $account, 'owners' => $owners];
     }
 
-    public function documents(int $schoolId, array $owners): Builder
+    public function documents(int $schoolId, array $owners, int $courseId): Builder
     {
-        return DB::table('teaching_student_documents')->where('school_id', $schoolId)->whereIn('owner_key', $owners);
+        return DB::table('teaching_student_documents')
+            ->where('school_id', $schoolId)
+            ->whereIn('owner_key', $owners)
+            ->where(fn (Builder $query) => $query->whereNull('teaching_course_id')->orWhere('teaching_course_id', $courseId));
     }
 
-    public function store(int $schoolId, string $owner, UploadedFile $upload): object
+    public function store(int $schoolId, string $owner, int $courseId, UploadedFile $upload, string $folder): object
     {
         $name = self::originalName($upload, 'Dokument');
         $size = $upload->getSize();
         $digest = hash_file('sha256', $upload->getPathname());
         abort_unless($digest !== false, 422, 'Die Datei konnte nicht gelesen werden.');
-        $id = Uuid::uuid5(Uuid::NAMESPACE_URL, json_encode(['teaching-student-document', $schoolId, $owner, $name, $digest], JSON_THROW_ON_ERROR))->toString();
+        $identity = ['teaching-student-document', $schoolId, $owner, $name, $digest];
+        $category = $folder === 'documents' ? [] : ['folder' => $folder, 'teaching_course_id' => $courseId];
+        $identity = [...$identity, ...array_values($category)];
+        $id = Uuid::uuid5(Uuid::NAMESPACE_URL, json_encode($identity, JSON_THROW_ON_ERROR))->toString();
         $disk = TeachingWorkSubmissions::writeDisk();
-        $path = $this->documentPath($schoolId, $owner, $id);
+        $path = $this->documentPath($schoolId, $owner, $id, $folder);
 
-        return DB::transaction(function () use ($schoolId, $owner, $upload, $name, $size, $digest, $id, $disk, $path): object {
-            $documents = $this->documents($schoolId, [$owner]);
+        return DB::transaction(function () use ($schoolId, $owner, $courseId, $upload, $name, $size, $digest, $id, $disk, $path, $category): object {
+            $documents = $this->documents($schoolId, [$owner], $courseId);
             $documents->upsert([[
                 'id' => $id,
                 'school_id' => $schoolId,
@@ -74,6 +91,7 @@ class TeachingStudentFiles
                 'sha256' => $digest,
                 'storage_disk' => $disk,
                 'created_at' => now(),
+                ...$category,
             ]], ['id'], ['id']);
             $record = $documents->where('id', $id)->first();
             $disk = $record->storage_disk;
@@ -89,8 +107,15 @@ class TeachingStudentFiles
         });
     }
 
-    public function documentPath(int $schoolId, string $owner, string $id): string
+    public function documentPath(int $schoolId, string $owner, string $id, ?string $folder = null): string
     {
-        return "teaching/students/{$schoolId}/{$owner}/documents/{$id}";
+        $directory = "teaching/students/{$schoolId}/{$owner}/documents";
+        if ($folder === null || $folder === 'documents') {
+            return "{$directory}/{$id}";
+        }
+
+        abort_unless(in_array($folder, self::DocumentFolders, true), 404);
+
+        return "{$directory}/{$folder}/{$id}";
     }
 }

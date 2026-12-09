@@ -13,7 +13,7 @@ const capturedAt = 1796566220
 const totals = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('dl dd').map(value => value.text())
 const row = (wrapper: ReturnType<typeof mount>, name: string) => {
     const match = wrapper.findAll('tbody tr').find(entry => entry.get('td').text() === name)
-    return match?.findAll('td').map(cell => cell.text())
+    return match?.findAll('td').slice(0, 3).map(cell => cell.text())
 }
 const selectFolder = (wrapper: ReturnType<typeof mount>, name: string) => wrapper.get('nav[aria-label="Ordner"]')
     .findAll('button').find(button => button.text() === name)!.trigger('click')
@@ -53,6 +53,23 @@ async function openStorage(path: string) {
 
     return { router, wrapper }
 }
+
+it.each([false, true])('offers downloads on file rows in either inventory (personal: %s)', async (personal) => {
+    const snapshot = { captured_at: capturedAt, folders: ['Ablage'], files: [{ path: 'Übung + Original.pdf', bytes: 42, modified_at: null }] }
+    vi.mocked(axios.get).mockResolvedValue({ data: { captured_at: capturedAt, [personal ? 'personal' : 'snapshot']: snapshot } })
+    const wrapper = mount(OvhStorageExplorer, { props: { personal } })
+    try {
+        await flushPromises()
+        const download = wrapper.get('[aria-label="Datei „Übung + Original.pdf“ herunterladen"]')
+        const url = new URL(download.attributes('href'), 'https://fixture.invalid')
+        expect(url.pathname).toBe('/api/admin/speicher/ovh-explorer/download')
+        expect(url.searchParams.get('path')).toBe('Übung + Original.pdf')
+        expect(url.searchParams.get('personal')).toBe(personal ? '1' : '0')
+        expect(wrapper.find('[aria-label="Ordner „Ablage“ herunterladen"]').exists()).toBe(false)
+    } finally {
+        wrapper.unmount()
+    }
+})
 
 it('opens Meine Daten from the admin menu and switches between the three storage tabs', async () => {
     const { router, wrapper } = await openStorage('/admin/speicher')
@@ -130,7 +147,7 @@ it('browses only personal files and folders from Hauptordner in Meine Daten', as
         await tree.get('[aria-label="Aufklappen Notizen"]').trigger('click')
         await selectFolder(wrapper, 'Entwürfe')
         expect(breadcrumbs.findAll('button').map(button => button.text())).toEqual(['Hauptordner', 'Notizen', 'Entwürfe'])
-        expect(row(wrapper, 'Konzept.txt')).toEqual(['Konzept.txt', '42 Byte', '–', ''])
+        expect(row(wrapper, 'Konzept.txt')).toEqual(['Konzept.txt', '42 Byte', '–'])
 
         await breadcrumbs.get('button').trigger('click')
         expect(tree.get('[aria-current]').text()).toBe('Hauptordner')

@@ -123,7 +123,7 @@ class MoveLegacyTeachingSubmissions extends Command
                     if (! $source || ! User::query()->where('school_id', $school)->whereKey($locked->user_id)->exists()) {
                         throw new RuntimeException('Invalid Sokrates reference.');
                     }
-                    $directory = TeachingSokratesPdf::directory($school, (int) $locked->user_id, $locked->id);
+                    $directory = TeachingSokratesPdf::directory($school, (int) $locked->user_id, $locked->id, $locked->type);
                     $move = $this->transfer($school, 'sokrates', $locked->id, null, $source, $directory, $disk, '.pdf', [], $apply, $ovh);
                     if ($apply) {
                         $locked->forceFill(['sokrates_pdf_disk' => $disk, 'sokrates_pdf_path' => $move['target_path']])->save();

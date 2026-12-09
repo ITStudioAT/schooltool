@@ -10,6 +10,10 @@
                     <span v-if="emailCopyMessage" class="text-caption" role="status">{{ emailCopyMessage }}</span>
                 </div>
                 <v-spacer />
+                <v-btn v-if="student.course_student_id" variant="tonal" size="small" height="44"
+                    prepend-icon="mdi-folder-lock-outline" :disabled="saving" @click="openFiles(student)">
+                    Zugehörige Dateien
+                </v-btn>
                 <v-btn icon="mdi-close" aria-label="Schließen" variant="text" size="small" :disabled="saving" @click="close" />
             </v-card-title>
             <v-card-text>
@@ -80,11 +84,15 @@
             </v-card-actions>
         </v-card>
     </v-dialog>
+    <CourseStudentFiles v-if="filesStudent && course?.id"
+        :key="`${course.id}:${filesStudent.course_student_id}`"
+        :course-id="course.id" :student="filesStudent" @close="filesStudent = null" />
 </template>
 
 <script>
 import axios from 'axios'
 import { defineAsyncComponent } from 'vue'
+import CourseStudentFiles from './CourseStudentFiles.vue'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
 import { useCourseBehaviourEntryStore } from '@/stores/admin/teaching/CourseBehaviourEntryStore'
 
@@ -94,12 +102,13 @@ function today() {
 }
 
 export default {
-    components: { ItsRichTextEditor: defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue')) },
+    components: { CourseStudentFiles, ItsRichTextEditor: defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue')) },
     props: { course: { type: Object, default: null } },
     data() {
         return {
             isOpen: false,
             selectedStudent: null,
+            filesStudent: null,
             courseId: null,
             section: 'comment',
             saving: false,
@@ -159,6 +168,11 @@ export default {
         this.reset()
     },
     methods: {
+        openFiles(student) {
+            if (this.saving || !student?.course_student_id || !this.course?.id) return
+
+            this.filesStudent = student
+        },
         async copyStudentEmail() {
             if (!this.studentEmail) return
             const version = this.requestVersion
@@ -187,6 +201,7 @@ export default {
             this.emailCopyMessage = ''
             this.isOpen = false
             this.selectedStudent = null
+            this.filesStudent = null
             this.specialInformation = ''
             this.specialLoaded = false
             this.specialLoading = false

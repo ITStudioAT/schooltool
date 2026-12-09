@@ -302,7 +302,8 @@ test('personal restore reinstates all rows references files and settings while p
     expect(Storage::disk('local')->get($graph['attachment']->fresh()->file_path))->toBe('Arbeitsblattinhalt');
     expect(Storage::disk('local')->get($graph['imported']->fresh()->materials['archive_path']))->toBe('Importarchiv');
     $restoredNotice = $notice->fresh();
-    expect($restoredNotice->sokrates_pdf_path)->toStartWith($directory.'/')->not->toBe($original)
+    expect($restoredNotice->sokrates_pdf_path)
+        ->toStartWith(TeachingSokratesPdf::directory($this->school->id, $notice->user_id, $notice->id, 'FW').'/')->not->toBe($original)
         ->and(Storage::disk('local')->get($restoredNotice->sokrates_pdf_path))->toBe('%PDF-1.4 Synthetic original');
     expect($this->owner->fresh()->first_name)->toBe('Profil bleibt')
         ->and($this->owner->fresh()->getRawOriginal('password'))->toBe($password)

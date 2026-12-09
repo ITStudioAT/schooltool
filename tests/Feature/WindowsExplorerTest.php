@@ -162,7 +162,7 @@ it('offers only the verified pilot ZIP to signed-in users on the local localhost
 
         File::put($package.'.sha256', hash_file('sha256', $package)."\n");
         $this->get($localSetup)
-            ->assertSee('Kopplungscode eingeben')
+            ->assertSee('Code eingeben')
             ->assertDontSee($download, escape: false);
         $this->head($localDownload)->assertOk()->assertHeader('Content-Type', 'application/zip');
         $this->get($localDownload)->assertDownload($name)->assertHeader('Content-Type', 'application/zip');
@@ -187,7 +187,7 @@ it('offers the approved MSIX of the current Schooltool release as a private dire
         app()->instance('env', 'production');
         $this->actingAs(windowsExplorerUser());
         $this->get(route('admin.windows-explorer.setup'))
-            ->assertSee('Kopplungscode eingeben')
+            ->assertSee('Code eingeben')
             ->assertDontSee(route('admin.windows-explorer.package', absolute: false), escape: false);
 
         $url = route('admin.windows-explorer.package');
@@ -220,7 +220,8 @@ it('withholds the production download when the release checks fail', function (s
 
         $this->get(route('admin.windows-explorer.setup'))
             ->assertOk()
-            ->assertSee('Windows-App öffnen')
+            ->assertSee('Windows-PC verbinden')
+            ->assertSee('Code eingeben')
             ->assertDontSee(route('admin.windows-explorer.package', absolute: false), escape: false);
         $this->get(route('admin.windows-explorer.package'))->assertNotFound();
     } finally {
@@ -343,6 +344,8 @@ it('disconnects only the Windows device presenting its own access', function ():
     $this->get(route('admin.windows-explorer.setup'))
         ->assertSee('Windows-Zugriff aktiv')
         ->assertSee('Im Windows-Explorer öffnen')
-        ->assertSee('Windows-Zugriffe für dieses Konto widerrufen')
+        ->assertSee('Weiteren PC verbinden')
+        ->assertSee('Windows-Zugriff verwalten')
+        ->assertSee('Alle Windows-Geräte trennen')
         ->assertDontSee(route('admin.windows-explorer.package', absolute: false), escape: false);
 });

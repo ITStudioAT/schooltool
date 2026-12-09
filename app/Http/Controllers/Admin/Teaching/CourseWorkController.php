@@ -33,6 +33,7 @@ use App\Services\TeachingWorkDeletion;
 use App\Services\TeachingWorkDispatchImport;
 use App\Services\TeachingWorkExerciseGeneration;
 use App\Services\TeachingWorkFolderImport;
+use App\Services\TeachingWorkGroupRoster;
 use App\Services\TeachingWorkJsonImport;
 use App\Services\TeachingWorkMarkdownImport;
 use App\Services\TeachingWorkMultipleChoice;
@@ -62,7 +63,7 @@ class CourseWorkController extends Controller
     public function groupsPdf(
         TeachingCourseWork $course_work,
         TeachingCourseWorkEntrySyncService $workEntries,
-        TeachingCourseStudentActivity $studentActivity,
+        TeachingWorkGroupRoster $groupRoster,
         TeachingCourseStudentEntryService $studentEntries,
         PdfTableGenerator $pdf,
     ): Responsable {
@@ -72,41 +73,12 @@ class CourseWorkController extends Controller
         $this->authorizeTeachingCourseAccess($course, $actor);
         abort_unless($course_work->is_group_work, 404);
 
-        $names = [];
-        $activeNames = [];
-        $registeredIds = [];
-        $importIds = [];
-        foreach ($course->teachingCourseStudents()->with(['user', 'import116.user'])->get() as $membership) {
-            $user = $studentActivity->resolve($membership, $course);
-            $import = $membership->import116;
-            $validImport = $import && (int) $import->school_id === (int) $course->school_id
-                && (int) $import->schoolyear_id === (int) $course->schoolyear_id;
-            if (! $user && ! $validImport) {
-                continue;
-            }
-
-            $person = $user ?? $import;
-            $personKey = $user ? "user:{$user->id}" : "import:{$import->id}";
-            $name = implode(', ', array_filter([trim((string) $person->last_name), trim((string) $person->first_name)]));
-            $names[$personKey] = $name !== '' ? $name : 'Schüler:in ohne Namen';
-            if ($membership->canceled_at === null && ($user?->is_active === null || (bool) $user->is_active)) {
-                $activeNames[$personKey] = $names[$personKey];
-            }
-            if ($user) {
-                $registeredIds[$user->id] = $personKey;
-            }
-            if ($validImport) {
-                $importIds[$import->id] = $personKey;
-            }
-        }
-
-        $studentIds = $registeredIds + $importIds;
+        ['names' => $names, 'active' => $activeNames, 'source_ids' => $studentIds] = $groupRoster->forCourse($course);
         $groups = $workEntries->groupsForWork($course_work);
         $rows = [];
         $assigned = [];
         foreach ($groups as $index => $group) {
-            $memberIds = array_intersect_key($studentIds, array_fill_keys($group['student_ids'] ?? [], true));
-            $members = array_intersect_key($names, array_fill_keys($memberIds, true));
+            $members = $groupRoster->members($group, $studentIds, $names);
             $assigned += $members;
             $groupName = trim((string) ($group['name'] ?? '')) ?: 'Gruppe '.($index + 1);
             $groupDate = filled($group['date'] ?? null) ? CarbonImmutable::parse($group['date']) : $course_work->date_for_all_groups;
@@ -1728,7 +1700,7 @@ class CourseWorkController extends Controller
 
                     return $locked;
                 });
-            } catch (HttpExceptionInterface|ValidationException $exception) {
+            } catch (HttpExceptionInterface|HttpResponseException|ValidationException $exception) {
                 throw $exception;
             } catch (Throwable $exception) {
                 report($exception);

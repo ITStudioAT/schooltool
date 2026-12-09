@@ -167,6 +167,46 @@ test('only superadmins can refresh the production explorer and a failed refresh 
     expect(count($handler))->toBe(0);
 });
 
+test('downloads general and personal files without exposing another personal folder', function (): void {
+    $owner = ovhStorageTestUser();
+    $other = ovhStorageTestUser();
+    $ordinaryAdmin = ovhStorageTestUser('admin');
+    $path = 'Materialien/Übung + Original.pdf ';
+    $body = str_repeat('original', 12000);
+    $download = fn (string $key): Closure => function (CommandInterface $command) use ($key, $body): Result {
+        expect($command->getName())->toBe('GetObject')->and($command['Key'])->toBe($key);
+
+        return new Result(['Body' => Utils::streamFor($body), 'ContentLength' => strlen($body)]);
+    };
+    $root = "Users/{$owner->id}/Explorer/";
+    $handler = ovhInventoryFixture([
+        $download($path),
+        function (CommandInterface $command) use ($root): Result {
+            expect($command->getName())->toBe('ListObjectsV2')->and($command['Prefix'])->toBe($root);
+
+            return new Result(['Contents' => [['Key' => $root.'Ordner/']]]);
+        },
+        $download($root.$path),
+    ]);
+    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->twice()
+        ->andReturn(Storage::disk(OvhStorageTest::DISK));
+    $general = route('admin.ovh-storage-explorer.download-file', ['path' => $path]);
+    $personal = route('admin.ovh-storage-explorer.download-file', ['path' => $path, 'personal' => 1]);
+    $this->getJson($general)->assertUnauthorized();
+    $this->actingAs($ordinaryAdmin)->getJson($general)->assertForbidden();
+    $this->actingAs($owner)->getJson(route('admin.ovh-storage-explorer.download-file', ['path' => "Users/{$other->id}/Explorer/Datei.txt"]))
+        ->assertNotFound();
+    $this->getJson(route('admin.ovh-storage-explorer.download-file', ['path' => '../Datei.txt', 'personal' => 1]))
+        ->assertNotFound();
+    foreach ([$general, $personal] as $url) {
+        $response = $this->get($url)->assertOk()->assertDownload()
+            ->assertHeader('Cache-Control', 'no-store, private')->assertStreamedContent($body);
+        expect($response->headers->get('Content-Disposition'))
+            ->toContain("filename*=utf-8''".rawurlencode(basename($path)));
+    }
+    expect(count($handler))->toBe(0);
+});
+
 test('the production explorer only returns the signed-in superadmin’s personal folder from the shared inventory', function () {
     $owner = ovhStorageTestUser();
     $other = ovhStorageTestUser();

@@ -118,7 +118,7 @@ class CourseStudentEntryController extends Controller
         }
 
         $actor = $this->teachingCourseActor($auth_user, $course);
-        $this->validateEduflowInfo($validated, $course, $actor, $entryService);
+        $this->validateEduflowInfo($validated, $course, $actor, $entryService, $pdfs);
         $this->validateLinkedWorkMaximumPlus($validated, $course, $actor, $entryService);
         $entry = $this->saveEntry(new TeachingCourseStudentEntry, $validated, $student, $course, $actor, $entryService, $pdfs);
         $this->loadPendingNotificationConfirmationState($entry);
@@ -216,7 +216,7 @@ class CourseStudentEntryController extends Controller
         }
 
         $actor = $this->teachingCourseActor($auth_user, $course);
-        $this->validateEduflowInfo($validated, $course, $actor, $entryService);
+        $this->validateEduflowInfo($validated, $course, $actor, $entryService, $pdfs, $course_student_entry);
         if ($validated['type'] !== $course_student_entry->type && ! array_key_exists('eduflow_info', $validated)) {
             $validated['eduflow_info'] = null;
         }
@@ -273,7 +273,17 @@ class CourseStudentEntryController extends Controller
         return $pdfs->download($course_student_entry);
     }
 
-    private function validateEduflowInfo(array $validated, TeachingCourse $course, User $actor, TeachingCourseStudentEntryService $entryService): void
+    public function sokratesPdfStatus(TeachingCourseStudentEntry $course_student_entry, TeachingSokratesPdf $pdfs): JsonResponse
+    {
+        $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
+        $course = $course_student_entry->teachingCourse;
+        abort_unless($actor && $course && $course_student_entry->user?->school_id === $actor->school_id, 403, 'Sie haben keine Berechtigung');
+        $this->authorizeTeachingCourseAccess($course, $actor);
+
+        return response()->json(['ready' => $pdfs->hasStoredOriginal($course_student_entry)])->header('Cache-Control', 'private, no-store');
+    }
+
+    private function validateEduflowInfo(array $validated, TeachingCourse $course, User $actor, TeachingCourseStudentEntryService $entryService, TeachingSokratesPdf $pdfs, ?TeachingCourseStudentEntry $entry = null): void
     {
         if (! array_key_exists('eduflow_info', $validated)) {
             return;
@@ -283,6 +293,14 @@ class CourseStudentEntryController extends Controller
         if (! $definition?->eduflow_info) {
             throw ValidationException::withMessages(['eduflow_info' => 'edu.FLOW ist für diesen Eintragstyp nicht vorgesehen.']);
         }
+        if (! $validated['eduflow_info'] || ! $definition->sokratesEarlyWarning() || isset($validated['sokrates_pdf'])) {
+            return;
+        }
+
+        abort_unless($entry, 409, 'Warten auf PDF-Datei.');
+        $pending = clone $entry;
+        $pending->fill(array_intersect_key($validated, array_flip(['type', 'date'])));
+        abort_unless($pdfs->hasStoredOriginal($pending), 409, 'Warten auf PDF-Datei.');
     }
 
     private function validateLinkedWorkMaximumPlus(array $validated, TeachingCourse $course, User $actor, TeachingCourseStudentEntryService $entryService): void

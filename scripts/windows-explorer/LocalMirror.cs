@@ -29,6 +29,7 @@ namespace Schooltool.Explorer
         internal sealed class LocalEntry
         {
             public bool directory { get; set; }
+            public string remotePath { get; set; }
             public string version { get; set; }
             public string hash { get; set; }
             public long writtenAt { get; set; }
@@ -107,9 +108,11 @@ namespace Schooltool.Explorer
             if (!force && state.inventoryVerified && state.revision == revision)
                 return true;
 
+            ExplorerApi.StorageOperation operation = null;
             Action<ExplorerApi.StorageOperation> inspect = status => {
                 if (IsChanging(status) || (status == null ? "initial" : status.revision ?? "initial") != revision)
                     throw new StorageChangingException();
+                operation = status;
             };
             Func<bool> stable = () => currentRevision() == revision;
             try
@@ -117,7 +120,7 @@ namespace Schooltool.Explorer
                 var folders = GroupInventory(inventory(inspect));
                 var remote = new List<RemoteEntry>();
                 ListTree("", "", (path, _) => folders[path], inspect, remote, cancellation);
-                return stable() && Apply(remote, revision, true, stable, read, cancellation, applying);
+                return stable() && Apply(remote, revision, true, operation, stable, read, cancellation, applying);
             }
             catch (StorageChangingException)
             {
@@ -131,19 +134,22 @@ namespace Schooltool.Explorer
             CheckDirectory(Root);
             string revision = null;
             bool hasRevision = false;
+            ExplorerApi.StorageOperation operation = null;
             Action<ExplorerApi.StorageOperation> inspect = status => {
                 string current = status == null ? null : status.revision;
                 if (IsChanging(status) || hasRevision && current != revision)
                     throw new StorageChangingException();
                 revision = current;
                 hasRevision = true;
+                operation = status;
             };
 
             var remote = new List<RemoteEntry>();
             try
             {
                 ListTree("", "", list, inspect, remote, cancellation);
-                return Apply(remote, revision, false, () => { list("", inspect); return true; }, read, cancellation, applying);
+                Func<bool> stable = () => { list("", inspect); return true; };
+                return stable() && Apply(remote, revision, false, operation, stable, read, cancellation, applying);
             }
             catch (StorageChangingException)
             {
@@ -151,7 +157,8 @@ namespace Schooltool.Explorer
             }
         }
 
-        private bool Apply(List<RemoteEntry> remote, string revision, bool verified, Func<bool> stillCurrent,
+        private bool Apply(List<RemoteEntry> remote, string revision, bool verified,
+            ExplorerApi.StorageOperation operation, Func<bool> stillCurrent,
             Func<string, string, long, int, byte[]> read, CancellationToken cancellation, Action applying)
         {
             var managed = new Dictionary<string, LocalEntry>(state.entries, StringComparer.OrdinalIgnoreCase);
@@ -160,6 +167,8 @@ namespace Schooltool.Explorer
             bool complete = false;
             try
             {
+                cancellation.ThrowIfCancellationRequested();
+                touched = ApplyFolderRename(operation, remote, managed, remotePaths, applying);
                 foreach (RemoteEntry item in remote)
                 {
                     cancellation.ThrowIfCancellationRequested();
@@ -179,7 +188,10 @@ namespace Schooltool.Explorer
                         }
                         // Existing local directories that were never created by this client stay unowned.
                         if (installed != null && installed.directory)
+                        {
+                            installed.remotePath = item.RemotePath;
                             Track(managed, item.LocalPath, installed);
+                        }
                         else if (installed != null)
                         {
                             managed.Remove(item.LocalPath);
@@ -204,6 +216,7 @@ namespace Schooltool.Explorer
                             installed = Download(item, destination, installed, read, cancellation);
                             touched = true;
                         }
+                        installed.remotePath = item.RemotePath;
                         Track(managed, item.LocalPath, installed);
                     }
                 }
@@ -251,6 +264,43 @@ namespace Schooltool.Explorer
                     Save();
                 }
             }
+        }
+
+        private bool ApplyFolderRename(ExplorerApi.StorageOperation operation, List<RemoteEntry> remote,
+            Dictionary<string, LocalEntry> managed, HashSet<string> remotePaths, Action applying)
+        {
+            if (operation == null || operation.phase != "done" || operation.action != "rename" ||
+                String.IsNullOrEmpty(operation.source) || String.IsNullOrEmpty(operation.target))
+                return false;
+
+            var target = remote.FirstOrDefault(entry => entry.Entry.directory && entry.RemotePath == operation.target);
+            if (target == null)
+                return false;
+
+            string originalRelative = operation.source.Replace('/', Path.DirectorySeparatorChar);
+            string source = managed.Where(entry => entry.Value.directory &&
+                (entry.Value.remotePath == operation.source || entry.Value.remotePath == null && entry.Key == originalRelative))
+                .Select(entry => entry.Key).FirstOrDefault();
+            if (source == null || remotePaths.Contains(source))
+                return false;
+
+            string oldPath = PhysicalPath(source);
+            string newPath = PhysicalPath(target.LocalPath);
+            if (!Directory.Exists(oldPath) || Directory.Exists(newPath) || File.Exists(newPath)
+                || !Directory.Exists(Path.GetDirectoryName(newPath)))
+                return false;
+
+            string prefix = source + Path.DirectorySeparatorChar;
+            var moved = managed.Where(entry => entry.Key == source ||
+                entry.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+            applying();
+            Directory.Move(oldPath, newPath);
+            foreach (var entry in moved)
+            {
+                managed.Remove(entry.Key);
+                managed.Add(target.LocalPath + entry.Key.Substring(source.Length), entry.Value);
+            }
+            return true;
         }
 
         private static bool IsChanging(ExplorerApi.StorageOperation status)

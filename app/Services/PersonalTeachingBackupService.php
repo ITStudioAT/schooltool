@@ -557,7 +557,7 @@ class PersonalTeachingBackupService
             if ($isSokrates) {
                 $entry = collect($tables['teaching_course_student_entries'])->firstWhere('id', $file['id']);
                 $course = collect($tables['teaching_courses'])->firstWhere('id', $entry['teaching_course_id']);
-                $directory = TeachingSokratesPdf::directory((int) $course['school_id'], (int) $entry['user_id'], (int) $entry['id']).'/';
+                $directory = TeachingSokratesPdf::directory((int) $course['school_id'], (int) $entry['user_id'], (int) $entry['id'], $entry['type'] ?? null).'/';
             }
             $path = $file['column'] === 'materials.archive_path' ? 'teaching/imported_curricula/'.Str::uuid().'.zip'
                 : $directory.Str::uuid().($isSokrates ? '.pdf' : '');

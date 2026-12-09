@@ -8,6 +8,7 @@ use App\Services\OvhStorageExplorer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class OvhStorageExplorerController extends Controller
 {
@@ -19,6 +20,14 @@ class OvhStorageExplorerController extends Controller
 
         return response()->json($inventory)
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function downloadFile(Request $request, OvhStorageExplorer $explorer): StreamedResponse
+    {
+        parse_str($request->getQueryString() ?? '', $query);
+        $input = Validator::make($query, ['path' => ['required', 'string', 'max:1024']])->validate();
+
+        return $explorer->download($request->user(), $input['path'], $request->boolean('personal'));
     }
 
     public function createFolder(Request $request, OvhPersonalFolders $folders): JsonResponse

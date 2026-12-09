@@ -40,6 +40,7 @@ function setupNotes(email = '') {
         props: { course: store.selected_course },
         global: { stubs: {
             ItsRichTextEditor: true,
+            CourseStudentFiles: true,
             'v-textarea': true,
             'v-checkbox': {
                 props: ['modelValue', 'label', 'disabled'],
@@ -81,6 +82,22 @@ describe('Course student quick notes', () => {
         vm.open(student)
         await flushPromises()
         expect(wrapper.find('[data-testid="student-notes-email"]').exists()).toBe(false)
+        wrapper.unmount()
+    })
+
+    it('opens the files of the student whose name dialog is selected', async () => {
+        const { wrapper, vm, student } = setupNotes()
+        vm.open(student)
+        await flushPromises()
+        const button = wrapper.findAll('v-btn').find(item => item.text() === 'Zugehörige Dateien')
+        expect(button).toBeDefined()
+        await button!.trigger('click')
+        const files = wrapper.getComponent({ name: 'CourseStudentFiles' })
+        expect(files.props('courseId')).toBe(18)
+        expect(files.props('student')).toMatchObject({ course_student_id: 71 })
+        files.vm.$emit('close')
+        await flushPromises()
+        expect(wrapper.findComponent({ name: 'CourseStudentFiles' }).exists()).toBe(false)
         wrapper.unmount()
     })
 

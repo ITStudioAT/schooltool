@@ -55,7 +55,7 @@ test('stores a private original PDF only for the selected Sokrates entry', funct
     $entry = TeachingCourseStudentEntry::findOrFail($created->json('data.id'));
     $originalPath = $entry->sokrates_pdf_path;
     expect(Storage::disk($diskName)->get($originalPath))->toBe($bytes)
-        ->and($originalPath)->toContain("/user-{$this->student->id}/documents/sokrates/{$entry->id}/");
+        ->and($originalPath)->toContain("/user-{$this->student->id}/documents/mahnungen/{$entry->id}/");
 
     $entryUrl = "$url/{$entry->id}";
     $this->putJson($entryUrl, ['type' => 'FW', 'description' => 'Bearbeitet'])
@@ -76,21 +76,21 @@ test('stores a private original PDF only for the selected Sokrates entry', funct
     $revised = str_replace('synthetic original', 'synthetic replacement', $bytes);
     $replacement = UploadedFile::fake()->createWithContent('Ersatz.pdf', $revised);
     $this->post($entryUrl, ['_method' => 'PUT', 'type' => 'FW', 'sokrates_pdf' => $replacement], ['Accept' => 'application/json'])
-        ->assertOk()->assertJsonPath('data.has_sokrates_pdf', true);
-    $newPath = $entry->fresh()->sokrates_pdf_path;
-    expect($newPath)->not->toBe($originalPath);
-    expect($this->get("$entryUrl/sokrates-pdf")->assertOk()->streamedContent())->toBe($revised);
-    Storage::disk($diskName)->assertMissing($originalPath);
+        ->assertConflict();
+    expect($entry->fresh()->sokrates_pdf_path)->toBe($originalPath);
+    expect($this->get("$entryUrl/sokrates-pdf")->assertOk()->streamedContent())->toBe($bytes);
+    Storage::disk($diskName)->assertExists($originalPath);
 
+    $unattached = TeachingCourseStudentEntry::where('type', 'FW')->whereNull('sokrates_pdf_path')->firstOrFail();
     $disk = Mockery::mock(FilesystemAdapter::class);
     $disk->shouldReceive('putFileAs')->twice()->andReturn(false);
     $disk->shouldReceive('delete')->twice()->andReturn(true);
     Storage::shouldReceive('disk')->with($diskName)->andReturn($disk);
     $this->post($url, [...$payload, 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
         ->assertServiceUnavailable();
-    $this->post($entryUrl, ['_method' => 'PUT', 'type' => 'FW', 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
+    $this->post("$url/{$unattached->id}", ['_method' => 'PUT', 'type' => 'FW', 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
         ->assertServiceUnavailable();
-    expect($entry->fresh()->sokrates_pdf_path)->toBe($newPath);
+    expect($unattached->fresh()->sokrates_pdf_path)->toBeNull();
     $this->assertDatabaseCount('teaching_course_student_entries', 4);
 })->with(['local', 'ovh_submissions']);
 

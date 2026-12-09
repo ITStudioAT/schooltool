@@ -1271,10 +1271,11 @@
                                 <v-icon icon="mdi-bell-outline" color="primary" />
                                 <strong>Verständigungen</strong>
                             </div>
-                            <v-switch v-model="entryForm.has_notifications" color="primary" hide-details inset aria-label="Verständigungen aktivieren" />
+                            <v-switch v-if="!entryUsesSokrates" v-model="entryForm.has_notifications" color="primary"
+                                hide-details inset aria-label="Verständigungen aktivieren" />
                         </div>
                         <div class="notification-options mt-4">
-                            <template v-if="entryForm.has_notifications">
+                            <template v-if="!entryUsesSokrates && entryForm.has_notifications">
                                 <v-checkbox
                                     v-model="entryForm.notification_recipients"
                                     value="class_teacher"
@@ -1302,7 +1303,7 @@
                             </template>
                             <v-checkbox
                                 v-model="entryForm.eduflow_info"
-                                label="edu.FLOW"
+                                :label="entryUsesSokrates ? 'edu.FLOW (inklusive KV, Eltern, Schüler)' : 'edu.FLOW'"
                                 color="primary"
                                 density="compact"
                                 :disabled="isSaving"
@@ -2098,6 +2099,9 @@ export default {
         availableSourceAreas() {
             return this.areas.filter((area) => area.id !== this.activeAreaId && this.entries.some((entry) => entry.teaching_entry_area_id === area.id))
         },
+        entryUsesSokrates() {
+            return this.entryForm.category === 'Weitere' && ['FW', 'LA', 'NB'].includes(String(this.entryForm.short_name).trim().toUpperCase())
+        },
         canSaveEntry() {
             if (this.entryMaximumPointsError) return false
             if (this.entryPropertyValuesError) return false
@@ -2833,7 +2837,7 @@ export default {
             }
             this.normalizeShortName(this.entryForm)
             const hasProperties = this.entryForm.category === 'Benotung'
-            const hasNotifications = this.entryForm.category !== 'Benotung' && this.entryForm.has_notifications
+            const hasNotifications = this.entryForm.category !== 'Benotung' && !this.entryUsesSokrates && this.entryForm.has_notifications
             const hasTableMarking = this.entryForm.category === 'Benotung' && this.entryForm.has_table_marking
             const allowedTableMarkingColors = tableMarkingColors.map((colorOption) => colorOption.value)
             const allowedNotificationRecipients = ['class_teacher', 'parents', 'student']

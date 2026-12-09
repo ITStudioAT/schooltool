@@ -190,6 +190,10 @@
                                                 <span class="student-name-text">
                                                     {{ student.last_name }}, {{ student.first_name }}
                                                 </span>
+                                                <v-btn v-if="student.course_student_id" icon="mdi-folder-lock-outline"
+                                                    variant="text" size="small" title="Zugehörige Dateien"
+                                                    :aria-label="`Zugehörige Dateien von ${student.first_name} ${student.last_name}`"
+                                                    @click.stop="$refs.studentNotes.openFiles(student)" />
                                                 <v-btn
                                                     v-if="canImpersonateStudents && canOpenCourseStudentAccount(student, config?.user?.id)"
                                                     size="x-small"
@@ -307,6 +311,10 @@
                                         <div class="text-body-2 font-weight-medium">
                                             {{ item.student.last_name }}, {{ item.student.first_name }}
                                         </div>
+                                        <v-btn v-if="item.student.course_student_id" icon="mdi-folder-lock-outline"
+                                            variant="text" size="small" title="Zugehörige Dateien"
+                                            :aria-label="`Zugehörige Dateien von ${item.student.first_name} ${item.student.last_name}`"
+                                            @click.stop="$refs.studentNotes.openFiles(item.student)" />
                                         <v-btn
                                             v-if="canImpersonateStudents && canOpenCourseStudentAccount(item.student, config?.user?.id)"
                                             size="x-small"

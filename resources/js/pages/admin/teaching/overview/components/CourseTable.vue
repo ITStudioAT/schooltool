@@ -1072,7 +1072,7 @@
                         <WorkFinalDeadline v-if="workDialogFormOpen" :key="workDialogForm.id || 'new'"
                             class="course-table-final-deadline" :date="workDialogForm.finish_until_date" :time="workDialogForm.finish_until_time"
                             :color="workDeadlineColor(workDialogForm, deadlineNow)" :disabled="assessmentLocked || workSaving || workDeleting"
-                            :pending="finalDeadlinePending"
+                            :pending="finalDeadlinePending" :conflict="workDialogDeadlineConflict"
                             @change="applyWorkDialogFinalDeadline" />
                     </div>
                     <div v-if="workDialogFormOpen && savedWorkDialogWork" class="course-table-work-actions">
@@ -2097,15 +2097,6 @@
                                     <v-icon icon="mdi-comment-text-outline" size="14" class="mt-1" />
                                     <span>{{ cellEntryListComment(entry) }}</span>
                                 </div>
-                                <v-btn
-                                    v-if="entry.has_sokrates_pdf"
-                                    :href="sokratesPdfUrl(entry.id)"
-                                    size="small"
-                                    variant="text"
-                                    prepend-icon="mdi-file-pdf-box"
-                                    @click.stop>
-                                    Original-PDF herunterladen
-                                </v-btn>
                                 <WorkEvaluationPdf
                                     v-if="entry.source === 'course_work'"
                                     :work="courseWorkForCellEntry(entry)"
@@ -2362,15 +2353,24 @@
                                         :counter="1024"
                                         :maxlength="1024" />
 
-                                    <v-file-input
-                                        v-if="sokratesEntryKind"
-                                        v-model="entryForm.sokratesPdf"
-                                        :label="entry.has_sokrates_pdf ? 'Neue Original-PDF (optional)' : 'Original-PDF (optional)'"
-                                        accept=".pdf,application/pdf"
-                                        :disabled="entrySaving" />
+                                    <div v-if="sokratesEntryKind" class="mb-3">
+                                        <v-btn v-if="warningPdfReadyEntryId === entry.id"
+                                            :href="sokratesPdfUrl(entry.id)" height="44" variant="tonal" prepend-icon="mdi-file-pdf-box">
+                                            Original-PDF herunterladen
+                                        </v-btn>
+                                        <v-file-input v-else v-model="entryForm.sokratesPdf"
+                                            label="Original-PDF hochladen (optional)"
+                                            accept=".pdf,application/pdf" :disabled="entrySaving || warningPdfLoading" />
+                                    </div>
 
+                                    <v-alert v-if="!entryNotificationAllowed(entry)" type="info" variant="tonal" density="compact"
+                                        class="mb-4" role="status" data-testid="course-table-waiting-for-warning-pdf">
+                                        Warten auf PDF-Datei
+                                        <v-btn size="small" variant="text" :loading="warningPdfLoading"
+                                            @click="loadSokratesPdfStatus(entry)">PDF-Status prüfen</v-btn>
+                                    </v-alert>
                                     <section
-                                        v-if="entryCanUseEduflow(entry) || entryHasNotificationWorkflow(entry)"
+                                        v-else-if="entryCanUseEduflow(entry) || entryHasNotificationWorkflow(entry)"
                                         class="course-table-entry-notifications mb-4"
                                         :data-testid="`course-table-entry-notifications-${entry.id}`">
                                         <v-divider class="mb-3" />
@@ -2397,6 +2397,10 @@
                                             hide-details
                                             :disabled="entrySaving"
                                             @update:model-value="entryForm.eduflowInfo = $event" />
+                                        <p v-if="sokratesEntryKind && entryCanUseEduflow(entry)" class="text-caption">
+                                            Beide Erziehungsberechtigten erhalten die Frühwarnung.
+                                            Klassenvorstände und Schüler:in erhalten eine Informationskopie.
+                                        </p>
                                         <template v-if="entryHasNotificationWorkflow(entry)">
                                             <div class="text-caption text-medium-emphasis mb-2">
                                                 Alle verfügbaren Personen sind standardmäßig ausgewählt.
@@ -2581,6 +2585,7 @@
                                 v-if="isSokratesEarlyWarningCreation"
                                 :warning="sokratesEntryKind"
                                 :student="entryCreationStudent"
+                                :student-account-id="registeredEntryStudentId"
                                 :student-class="studentClassValue(entryCreationStudent)"
                                 :course="selected_course"
                                 :date="normalizeDateKey(entryCreationDate) || ''"
@@ -2716,7 +2721,7 @@ import CourseStudentPerformance from './CourseStudentPerformance.vue'
 import axios from 'axios'
 import { mapWritableState } from 'pinia'
 import { courseOverviewPdf } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
-import { downloadSokratesPdf } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseStudentEntryController'
+import { downloadSokratesPdf, sokratesPdfStatus } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseStudentEntryController'
 import { setCurriculumFileVisibility as curriculumFileVisibility } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseDateController'
 import { applicationDate, parseLocalDate, formatViennaDateTime, scheduledWorkIconColor, viennaDateTime, workDeadlineExpired, workDeadlineColor } from '@/helpers/date'
 import { currentAssessmentRecord } from '@/helpers/workAssessmentTimes'
@@ -2903,6 +2908,11 @@ export default {
             entryNotificationRequestId: 0,
             entryNotificationRecipients: [],
             entryNotificationSending: false,
+            warningPdfReadyEntryId: null,
+            warningPdfReadyDate: null,
+            warningPdfLoading: false,
+            warningPdfTimer: null,
+            warningPdfRequestId: 0,
             selectedCellEntryUid: null,
             selectedEntryNotificationRecipientKeys: [],
             randomGroupsDialog: {
@@ -2929,6 +2939,7 @@ export default {
             workDialogProgressCheck: null,
             workDialogDateEditing: false,
             workDialogExpectedFinalDeadline: null,
+            workDialogDeadlineConflict: null,
             workDialogForm: {
                 maximum_plus: null,
                 date_for_all_groups: '',
@@ -3008,6 +3019,7 @@ export default {
 
     beforeUnmount() {
         clearInterval(this.deadlineClockInterval)
+        this.resetWarningPdfStatus()
         document.removeEventListener('visibilitychange', this.refreshDeadlineClock)
         this.entryTransferDisposed = true
         this.closeCurriculumFilePreview()
@@ -5030,6 +5042,7 @@ export default {
             this.workDialogForm = this.emptyDateWorkForm()
             this.workDialogForm.automation_enabled = null
             this.workDialogExpectedFinalDeadline = null
+            this.workDialogDeadlineConflict = null
             this.workDialogDateEditing = false
             this.workDialogModeDraft = false
             this.workDialogModeEditing = false
@@ -5043,6 +5056,7 @@ export default {
             this.workDialogGradingSnapshot = null
             this.workMetadataNotice = ''
             this.workDialogExpectedFinalDeadline = { date: this.normalizeDateKey(work.finish_until_date) || null, time: work.finish_until_time || null }
+            this.workDialogDeadlineConflict = null
 
             const groups = this.cloneDateWorkGroups(work.groups)
 
@@ -5375,7 +5389,15 @@ export default {
                     type: this.workDialogForm.type || null,
                 }
                 if (this.workDialogForm.id) delete payload.title
-                if (payload.id && this.workDialogExpectedFinalDeadline) payload.expected_final_deadline = this.workDialogExpectedFinalDeadline
+                const hasDeadlineDraft = this.finalDeadlinePending
+                if (payload.id && this.workDialogExpectedFinalDeadline) {
+                    if (hasDeadlineDraft || this.savedWorkDialogWork?.status?.final_deadline_sync_pending) {
+                        payload.expected_final_deadline = this.workDialogExpectedFinalDeadline
+                    } else {
+                        delete payload.finish_until_date
+                        delete payload.finish_until_time
+                    }
+                }
                 if (requiresMaximum) payload.maximum_plus = Number(this.workDialogForm.maximum_plus)
                 else delete payload.maximum_plus
                 let response
@@ -5399,7 +5421,18 @@ export default {
                         return
                     }
                 } else {
-                    response = await this.courseWorkStore.update(payload)
+                    const onDeadlineConflict = deadline => {
+                        if (String(this.workDialogForm.id) !== String(payload.id)) return
+                        this.workDialogExpectedFinalDeadline = deadline
+                        this.workDialogDeadlineConflict = deadline
+                        if (!hasDeadlineDraft) {
+                            this.workDialogForm.finish_until_date = deadline.date
+                            this.workDialogForm.finish_until_time = deadline.time
+                        }
+                    }
+                    response = payload.expected_final_deadline
+                        ? await this.courseWorkStore.update(payload, onDeadlineConflict)
+                        : await this.courseWorkStore.update(payload)
                 }
 
                 if (!response) return
@@ -6116,6 +6149,7 @@ export default {
         },
         entryShowsEduflow(entry) {
             return Boolean(entry.id) && entry.kind === 'assessment' && entry.source !== 'course_work'
+                && this.entryNotificationAllowed(entry)
                 && (entry.eduflow_info ?? this.entryDefinition(entry)?.eduflow_info) === true
         },
         entryCanUseEduflow(entry) {
@@ -6124,13 +6158,50 @@ export default {
         sokratesPdfUrl(entryId) {
             return downloadSokratesPdf.url(entryId)
         },
+        entryNotificationAllowed(entry) {
+            return !this.entryDefinition(entry)?.sokrates_early_warning || (
+                this.warningPdfReadyEntryId === entry.id
+                && (!this.entryForm.date || this.normalizeDateKey(this.entryForm.date) === this.warningPdfReadyDate)
+            )
+        },
+        resetWarningPdfStatus() {
+            clearTimeout(this.warningPdfTimer)
+            this.warningPdfRequestId += 1
+            this.warningPdfReadyEntryId = null
+            this.warningPdfReadyDate = null
+            this.warningPdfLoading = false
+        },
+        async loadSokratesPdfStatus(entry) {
+            clearTimeout(this.warningPdfTimer)
+            const requestId = ++this.warningPdfRequestId
+            this.warningPdfLoading = true
+            let ready = false
+            try {
+                const { data } = await axios.get(sokratesPdfStatus.url(entry.id))
+                ready = data.ready === true
+            } catch {
+                // A failed check must keep the action unavailable.
+            }
+            if (requestId !== this.warningPdfRequestId || this.entryForm.id !== entry.id) return
+
+            this.warningPdfLoading = false
+            if (ready) {
+                this.warningPdfReadyEntryId = entry.id
+                this.warningPdfReadyDate = this.normalizeDateKey(entry.date)
+                this.entryForm.sokratesPdf = null
+                await this.loadEntryNotificationRecipients(entry)
+            } else if (this.entryDialog.open) {
+                this.warningPdfTimer = setTimeout(() => this.loadSokratesPdfStatus(entry), 10000)
+            }
+        },
         entryHasNotificationWorkflow(entry) {
             const definition = this.entryDefinition(entry)
 
-            return this.canModifyCellEntry(entry)
+            return this.canModifyCellEntry(entry) && !definition?.sokrates_early_warning
                 && Boolean(definition?.has_notifications && definition.notification_recipients?.length)
         },
         resetEntryNotificationState() {
+            this.resetWarningPdfStatus?.()
             this.entryNotificationRequestId += 1
             this.entryNotificationConfirmingId = null
             this.entryNotificationLoading = false
@@ -6139,7 +6210,7 @@ export default {
             this.selectedEntryNotificationRecipientKeys = []
         },
         async loadEntryNotificationRecipients(entry) {
-            if (!this.entryHasNotificationWorkflow(entry) || !entry?.id) return
+            if (!this.entryHasNotificationWorkflow(entry) || !entry?.id || !this.entryNotificationAllowed(entry)) return
 
             const requestId = ++this.entryNotificationRequestId
             this.entryNotificationLoading = true
@@ -6162,7 +6233,7 @@ export default {
             }
         },
         async sendEntryNotificationEmails(entry) {
-            if (this.entryForm.id !== entry?.id || !this.entryHasNotificationWorkflow(entry)
+            if (this.entryForm.id !== entry?.id || !this.entryHasNotificationWorkflow(entry) || !this.entryNotificationAllowed(entry)
                 || this.entryNotificationLoading || this.entryNotificationSending
                 || !this.selectedEntryNotificationRecipientKeys.length) return
 
@@ -6183,7 +6254,7 @@ export default {
             }
         },
         async confirmEntryNotificationManually(entry, recipient) {
-            if (!entry?.id || !recipient?.notification_id || recipient.confirmed_at) return
+            if (!entry?.id || !recipient?.notification_id || recipient.confirmed_at || !this.entryNotificationAllowed(entry)) return
 
             this.entryNotificationConfirmingId = recipient.notification_id
             try {
@@ -6727,6 +6798,7 @@ export default {
         startEditingCellEntry(entry) {
             if (!this.canModifyCellEntry(entry)) return
 
+            this.resetEntryNotificationState?.()
             this.selectedCellEntryUid = entry.uid
             this.entryForm = {
                 description: String(entry.description || ''),
@@ -6746,7 +6818,9 @@ export default {
             }
             this.entryFormOpen = true
 
-            if (this.entryHasNotificationWorkflow?.(entry)) {
+            if (this.entryDefinition?.(entry)?.sokrates_early_warning) {
+                this.loadSokratesPdfStatus?.(entry)
+            } else if (this.entryHasNotificationWorkflow?.(entry)) {
                 this.loadEntryNotificationRecipients?.(entry)
             }
         },
@@ -6915,7 +6989,7 @@ export default {
                         ...sokratesPdf,
                     })
                 } else if (this.entryForm.kind === 'assessment') {
-                    const eduflowInfo = this.entryCanUseEduflow(this.entryForm)
+                    const eduflowInfo = this.entryCanUseEduflow(this.entryForm) && this.entryNotificationAllowed(this.entryForm)
                         ? { eduflow_info: this.entryForm.eduflowInfo ?? true }
                         : {}
                     response = await this.entryStore.update({

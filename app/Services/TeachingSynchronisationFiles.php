@@ -219,7 +219,7 @@ class TeachingSynchronisationFiles
         $sokratesPaths = [];
         foreach ($tables['teaching_course_student_entries'] ?? [] as $row) {
             if (! empty($row['sokrates_pdf_path'])) {
-                $sokratesPaths[$row['sokrates_pdf_path']] = TeachingSokratesPdf::directory($schoolId, (int) $row['user_id'], (int) $row['id']);
+                $sokratesPaths[$row['sokrates_pdf_path']] = TeachingSokratesPdf::directory($schoolId, (int) $row['user_id'], (int) $row['id'], $row['type'] ?? null);
             }
         }
         foreach ($tables['import116_runs'] ?? [] as $run) {

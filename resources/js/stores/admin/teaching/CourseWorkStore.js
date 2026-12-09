@@ -125,7 +125,7 @@ export const useCourseWorkStore = defineStore('AdminCourseWorkStore', {
             }
         },
 
-        async update(data) {
+        async update(data, onDeadlineConflict) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             if (!data?.id) {
@@ -151,6 +151,11 @@ export const useCourseWorkStore = defineStore('AdminCourseWorkStore', {
                 }
                 return response.data
             } catch (error) {
+                const deadline = error.response?.data?.current_final_deadline
+                if (error.response?.status === 409 && deadline && onDeadlineConflict) {
+                    onDeadlineConflict(deadline)
+                    return false
+                }
                 notification.notify({
                     status: error.response?.status,
                     message: Object.values(error.response?.data?.errors || {}).flat()[0] || error.response?.data?.message || 'Fehler passiert.',

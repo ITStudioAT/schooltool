@@ -168,6 +168,52 @@ test('one successful portal upload counts for every member of its work group and
     expect(array_column($this->work->fresh()->status['portal_submissions'], 'student_id'))->toBe([$this->peer->id, $other->id]);
 });
 
+test('a student can see and download their own group on a visible group work', function (): void {
+    $this->student->update(['first_name' => 'Ada', 'last_name' => 'Öster']);
+    $this->peer->update(['first_name' => 'Ben', 'last_name' => 'Muster']);
+    $other = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id,
+        'first_name' => 'Mia', 'last_name' => 'Anders'])->assignRole('student');
+    $this->course->teachingCourseStudents()->create(['user_id' => $other->id]);
+    $this->work->update(['is_group_work' => true, 'groups' => [
+        ['name' => 'Team Alpha', 'date' => '2026-10-29', 'student_ids' => [$this->student->id, $this->peer->id]],
+        ['name' => 'Team Beta', 'student_ids' => [$other->id]],
+    ]]);
+    $url = route('student.course-work.groups-pdf', ['courseId' => $this->course->id, 'course_work' => $this->work]);
+    $this->actingAs($this->teacher, 'web')->get($url)->assertNotFound();
+
+    $this->actingAs($this->student, 'web')->getJson($this->tasksUrl)->assertOk()
+        ->assertJsonPath('tasks.0.is_group_work', true)
+        ->assertJsonPath('tasks.0.group_overview.name', 'Team Alpha')
+        ->assertJsonPath('tasks.0.group_overview.date', '2026-10-29')
+        ->assertJsonPath('tasks.0.group_overview.members', ['Muster, Ben', 'Öster, Ada'])
+        ->assertDontSee('Anders, Mia');
+    $response = $this->get($url)->assertOk()->assertDownload('dateimanagement-meine-gruppe.pdf')->assertHeader('Content-Type', 'application/pdf');
+    expect($response->headers->get('Cache-Control'))->toContain('no-store', 'private');
+    $text = (new Parser)->parseContent($response->getContent())->getText();
+    expect($text)->toContain('Dateimanagement', 'Team Alpha', 'Gruppenarbeit', '29.10.2026', '05.11.2026', 'Muster, Ben', 'Öster, Ada')
+        ->not->toContain('Team Beta', 'Anders, Mia', 'Feedback bleibt privat');
+
+    $this->actingAs($other, 'web')->getJson($this->tasksUrl)->assertOk()
+        ->assertJsonPath('tasks.0.group_overview.members', ['Anders, Mia']);
+    $otherPdf = $this->get($url)->assertOk()->getContent();
+    expect((new Parser)->parseContent($otherPdf)->getText())->not->toContain('Team Alpha', 'Muster, Ben');
+
+    $this->actingAs($this->student, 'web');
+    $version = $this->getJson($this->tasksUrl.'?view=deadlines')->assertOk()->json('version');
+    $groups = $this->work->groups;
+    $groups[0]['name'] = 'Team Neu';
+    $this->work->update(['groups' => $groups]);
+    $this->getJson($this->tasksUrl.'?view=deadlines&version='.$version)->assertOk()
+        ->assertJsonStructure(['version', 'tasks' => [['group_overview_version']]])
+        ->assertJsonMissingPath('tasks.0.group_overview');
+
+    $this->work->update(['status' => ['student_distribution' => [
+        'prepared_at' => now()->toIso8601String(), 'student_ids' => [$this->student->id],
+    ]]]);
+    $this->getJson($this->tasksUrl)->assertOk()->assertJsonPath('tasks.0.group_overview', null);
+    $this->get($url)->assertNotFound();
+});
+
 test('existing multiple portal receipts in a group are preserved and count as submitted', function (): void {
     config(['filesystems.teaching_work_submissions' => 'local']);
     $this->work->update(['is_group_work' => true, 'groups' => [['student_ids' => [$this->student->id, $this->peer->id]]],
@@ -2034,7 +2080,8 @@ test('normal saving shortens a historical work and provides only the final deadl
         'expected_final_deadline' => ['date' => '2026-11-05', 'time' => '12:00'],
     ])->assertOk()->assertJsonMissingPath('data.status.communicated_deadline_date')->assertJsonPath('data.finish_until_time', null);
     expect($this->work->fresh()->status['communicated_deadline_date'])->toBe('2026-11-04');
-    $this->putJson($updateUrl, ['finish_until_time' => '13:30', 'expected_final_deadline' => ['date' => '2026-11-05', 'time' => '12:00']])->assertConflict();
+    $this->putJson($updateUrl, ['finish_until_time' => '13:30', 'expected_final_deadline' => ['date' => '2026-11-05', 'time' => '12:00']])
+        ->assertConflict()->assertJsonPath('current_final_deadline', ['date' => '2026-11-03', 'time' => null]);
     $this->putJson($updateUrl, ['finish_until_date' => null, 'finish_until_time' => '13:30'])->assertUnprocessable()->assertJsonValidationErrors('finish_until_date');
 
     $this->actingAs($this->student, 'web')->getJson($this->tasksUrl)->assertOk()

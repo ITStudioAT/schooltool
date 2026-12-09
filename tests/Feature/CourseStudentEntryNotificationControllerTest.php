@@ -17,6 +17,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Spatie\Permission\Models\Role;
 
@@ -118,6 +119,36 @@ beforeEach(function () {
     ]);
 
     $this->actingAs($this->admin, 'sanctum');
+});
+
+test('a Sokrates warning keeps notifications locked until its dated OVH original exists', function (): void {
+    Mail::fake();
+    $disk = Storage::fake('ovh_submissions');
+    $this->definition->update(['short_name' => 'FW', 'category' => 'Weitere', 'eduflow_info' => true]);
+    $this->entry->update(['type' => 'FW']);
+    $base = "/api/admin/teaching/course_student_entries/{$this->entry->id}";
+    $notifications = "$base/notifications";
+    $pdf = "%PDF-1.7\nSynthetic\n%%EOF\n";
+    $digest = hash('sha256', $pdf);
+    $selectedRecipients = ['recipients' => [hash('sha256', 'student|lena@example.test')]];
+    $prefix = "teaching/students/{$this->school->id}/user-{$this->student->id}/documents/mahnungen/kurs-{$this->course->id}";
+    $disk->put("$prefix/2026-10-19-$digest.pdf", $pdf);
+    $disk->put("$prefix/2026-10-20-".str_repeat('0', 64).'.pdf', '');
+
+    $this->getJson("$base/sokrates-pdf/status")->assertOk()->assertJsonPath('ready', false);
+    $this->getJson($notifications)->assertOk()->assertJsonCount(0, 'data');
+    $this->postJson($notifications, $selectedRecipients)->assertConflict();
+    $this->putJson($base, ['type' => 'FW', 'eduflow_info' => true])->assertConflict();
+    Mail::assertNothingSent();
+
+    $disk->put("$prefix/2026-10-20-$digest.pdf", $pdf);
+    $this->getJson("$base/sokrates-pdf/status")->assertOk()->assertJsonPath('ready', true);
+    expect($this->get("$base/sokrates-pdf")->assertDownload('Sokrates-Fruehwarnung.pdf')->streamedContent())->toBe($pdf);
+    $this->getJson($notifications)->assertOk()->assertJsonCount(0, 'data');
+    $this->postJson($notifications, $selectedRecipients)->assertUnprocessable();
+    $this->putJson($base, ['type' => 'FW', 'eduflow_info' => true])->assertOk()
+        ->assertJsonPath('data.eduflow_info', true);
+    Mail::assertNothingSent();
 });
 
 test('configured recipients are listed individually and available by default', function () {

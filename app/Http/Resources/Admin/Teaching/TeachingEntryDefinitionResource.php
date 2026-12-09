@@ -54,8 +54,8 @@ class TeachingEntryDefinitionResource extends JsonResource
                     },
                 ])
                 ->all(),
-            'has_notifications' => $this->has_notifications,
-            'notification_recipients' => $this->notification_recipients ?? [],
+            'has_notifications' => $this->resource->sokratesEarlyWarning() ? false : $this->has_notifications,
+            'notification_recipients' => $this->resource->sokratesEarlyWarning() ? [] : ($this->notification_recipients ?? []),
             'eduflow_info' => $this->eduflow_info,
             'sokrates_early_warning' => $this->resource->sokratesEarlyWarning(),
             'has_table_marking' => $this->has_table_marking,

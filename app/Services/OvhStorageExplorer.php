@@ -16,6 +16,8 @@ use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 use function Illuminate\Support\defer;
@@ -65,6 +67,58 @@ class OvhStorageExplorer
             'refreshing' => $refreshing,
             'failed_at' => $record['failed_at'] ?? null,
         ];
+    }
+
+    public function download(User $user, string $path, bool $personal): StreamedResponse
+    {
+        abort_if(str_starts_with($path, '/') || str_ends_with($path, '/') || str_contains($path, '\\')
+            || preg_match('/[\x00-\x1F\x7F]/', $path) || preg_match('~(?:^|/)\.{1,2}(?:/|$)~', $path), 404);
+        abort_if(! $personal && ($path === 'Users' || str_starts_with($path, 'Users/')
+            || str_starts_with($path, OvhPersonalOperationJournal::PREFIX)), 404);
+
+        try {
+            $client = $this->client(['http' => ['connect_timeout' => 3, 'timeout' => 12], 'retries' => 0]);
+            $key = $path;
+            if ($personal) {
+                $root = $this->personalRoot($user, fn (string $prefix): bool => ! empty($client->listObjectsV2([
+                    'Bucket' => OvhProductionStorage::BUCKET, 'Prefix' => $prefix.'/', 'MaxKeys' => 1,
+                ])['Contents']));
+                abort_if($root === null, 404);
+                $key = $root.'/'.$path;
+            }
+            $object = $client->getObject([
+                'Bucket' => OvhProductionStorage::BUCKET, 'Key' => $key,
+                '@http' => ['stream' => true, 'read_timeout' => 15],
+            ]);
+        } catch (HttpExceptionInterface $exception) {
+            throw $exception;
+        } catch (AwsException $exception) {
+            abort_if($exception->getStatusCode() === 404, 404, 'Die Datei ist nicht mehr verfügbar.');
+            abort(503, 'Die Datei konnte gerade nicht aus OVH geladen werden.');
+        } catch (Throwable) {
+            abort(503, 'Die Datei konnte gerade nicht aus OVH geladen werden.');
+        }
+
+        $body = $object['Body'];
+
+        return response()->streamDownload(static function () use ($body): void {
+            try {
+                while (! $body->eof()) {
+                    $chunk = $body->read(65536);
+                    if ($chunk === '') {
+                        break;
+                    }
+                    echo $chunk;
+                }
+            } finally {
+                $body->close();
+            }
+        }, basename($path), [
+            'Content-Type' => 'application/octet-stream',
+            'Content-Length' => (string) $object['ContentLength'],
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function personalOverview(User $user): array

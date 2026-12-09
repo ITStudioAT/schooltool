@@ -1,18 +1,17 @@
 <template>
     <div class="d-flex flex-column align-start ga-1 mb-3">
-        <div class="text-subtitle-2 font-weight-bold">Erstellen</div>
         <v-btn
             type="button"
             size="small"
+            height="44"
             variant="tonal"
             prepend-icon="mdi-content-copy"
-            aria-label="KI-Auftrag kopieren"
             :disabled="!prompt || disabled"
             :loading="copying"
             @click="copyPrompt">
-            KI
+            KI-Auftrag kopieren
         </v-btn>
-        <span v-if="!prompt" class="text-caption">Für den KI-Auftrag werden Name, Klasse, Fach und Datum benötigt.</span>
+        <span v-if="!prompt" class="text-caption">Für den KI-Auftrag müssen Person, Kurs, Art und Datum eindeutig feststehen.</span>
         <span v-else-if="message" role="status" class="text-caption">{{ message }}</span>
         <textarea
             v-if="manualCopy"
@@ -31,6 +30,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 const props = defineProps({
     warning: { type: String, required: true },
     student: { type: Object, required: true },
+    studentAccountId: { type: [Number, String], required: true },
     studentClass: { type: String, required: true },
     course: { type: Object, required: true },
     date: { type: String, default: '' },
@@ -41,6 +41,11 @@ const copying = ref(false)
 const message = ref('')
 const manualCopy = ref(false)
 const copyText = ref(null)
+const warningFolders = {
+    'Frühwarnung: Mahnung': 'mahnungen',
+    'Frühwarnung: Leistungsabfall': 'leistungsabfall',
+    'Frühwarnung: Nicht beurteilt': 'nichtbeurteilung',
+}
 
 function singleLine(value) {
     return String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -56,19 +61,35 @@ const prompt = computed(() => {
     const subject = courseGroupTitle && classes.map(singleLine).includes(courseGroupTitle[2])
         ? courseGroupTitle[1]
         : title
-    if (!firstName || !lastName || !studentClass || !subject || !/^\d{4}-\d{2}-\d{2}$/.test(props.date)) return ''
+    const schoolId = singleLine(props.course.school_id)
+    const studentId = singleLine(props.studentAccountId)
+    const courseId = singleLine(props.course.id)
+    const warningFolder = Object.hasOwn(warningFolders, props.warning) ? warningFolders[props.warning] : null
+    if (!firstName || !lastName || !studentClass || !subject || !warningFolder || !/^\d{4}-\d{2}-\d{2}$/.test(props.date)
+        || ![schoolId, studentId, courseId].every((id) => /^[1-9]\d*$/.test(id))) return ''
+
+    const folder = `teaching/students/${schoolId}/user-${studentId}/documents/${warningFolder}/kurs-${courseId}/`
 
     return [
+        'Verwende für diesen Auftrag den Chat „Sokrates Bund“. Falls er schon existiert, führe den Auftrag in diesem Chat aus. Lege ihn nur an, wenn er noch fehlt.',
         'Nutze den Skill sokrates-fruehwarnung unter /AI 2027/10_Arbeitsbereiche/Schule/Skills/Sokrates/Frühwarnung/SKILL.md in Dropbox.',
+        'Nutze für die direkte Ablage den Skill ovh-object-storage unter /AI 2027/.agents/skills/ovh-object-storage/SKILL.md in Dropbox.',
         'Prüfe in Sokrates Bund den passenden Eintrag. Lege ihn gemäß Skill an, falls er noch fehlt. Bearbeite ausschließlich die folgende Person.',
         '',
         `Name: ${firstName} ${lastName}`,
         `Klasse: ${studentClass}`,
         `Fach: ${subject}`,
+        `Schooltool-Kurs: ${title}`,
         `Art: ${props.warning}`,
         `Datum: ${props.date.split('-').reverse().join('.')}`,
         '',
-        'Exportiere die unveränderte Original-PDF. Verwende den ausdrücklich benannten Ablageordner. Falls er fehlt, frage einmal gezielt danach.',
+        'Exportiere und prüfe die unveränderte Original-PDF gemäß Skill.',
+        'Speichere die unveränderte Original-PDF direkt über den separaten OVH-S3-Zugang.',
+        'OVH-Bucket: schooltool-prod-eu-par',
+        `OVH-Zielordner: ${folder}`,
+        `Ablagedatum für put-pdf: ${props.date}`,
+        'Verwende put-pdf aus dem OVH-Skill. Der Helfer prüft die gespeicherten Bytes und erkennt identische Originale.',
+        'Falls die Zuordnung nicht eindeutig ist oder die Ablage fehlschlägt, melde den konkreten Grund. Verwende keinen anderen Ablageort.',
     ].join('\n')
 })
 
@@ -86,7 +107,7 @@ async function copyPrompt() {
     manualCopy.value = false
     try {
         await navigator.clipboard.writeText(text)
-        if (prompt.value === text) message.value = 'KI-Auftrag kopiert.'
+        if (prompt.value === text) message.value = 'Kopiert. Füge den KI-Auftrag im Chat „Sokrates Bund“ ein.'
     } catch {
         if (prompt.value !== text) return
         manualCopy.value = true

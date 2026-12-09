@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\Mail;
 
 class TeachingCourseStudentEntryNotificationService
 {
+    public function __construct(private TeachingSokratesPdf $pdfs) {}
+
     /**
      * @return array<int, array{
      *     key: string,
@@ -41,6 +43,9 @@ class TeachingCourseStudentEntryNotificationService
         abort_unless($student, 422, 'Die Schülerdaten für diesen Eintrag sind nicht verfügbar.');
 
         $definition = $this->notificationDefinition($course, $entry->type);
+        if ($definition->sokratesEarlyWarning()) {
+            return [];
+        }
         $availableRecipients = collect($this->resolveRecipients(
             $course,
             $student,
@@ -99,6 +104,9 @@ class TeachingCourseStudentEntryNotificationService
     public function preview(TeachingCourse $course, User $student, string $type): array
     {
         $definition = $this->notificationDefinition($course, $type);
+        if ($definition->sokratesEarlyWarning()) {
+            return [];
+        }
 
         return collect($this->resolveRecipients(
             $course,
@@ -120,6 +128,10 @@ class TeachingCourseStudentEntryNotificationService
         abort_unless($student, 422, 'Die Schülerdaten für diesen Eintrag sind nicht verfügbar.');
 
         $definition = $this->notificationDefinition($course, $entry->type);
+        if ($definition->sokratesEarlyWarning()) {
+            abort_unless($this->pdfs->hasStoredOriginal($entry), 409, 'Warten auf PDF-Datei.');
+            abort(422, 'Für Frühwarnungen ist edu.FLOW vorgesehen.');
+        }
         $recipients = collect($this->resolveRecipients(
             $course,
             $student,

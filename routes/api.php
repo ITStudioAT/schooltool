@@ -143,6 +143,7 @@ use App\Http\Controllers\Student\StudentController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
 use App\Http\Middleware\RequireImpersonationMfa;
+use App\Services\TeachingStudentFiles;
 use Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
@@ -219,6 +220,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/homepage/student/courses/{courseId}/works/{course_work}/submissions', [CourseWorkTaskController::class, 'submit'])->middleware(['auth:sanctum', 'tool-licensed:Lehrertool', 'throttle:30,1'])->name('student.course-work.submissions.store');
         Route::delete('/homepage/student/courses/{courseId}/works/{course_work}/submissions/{fileId}', [CourseWorkTaskController::class, 'submit'])->whereUuid('fileId')->middleware(['auth:sanctum', 'tool-licensed:Lehrertool', 'throttle:30,1'])->name('student.course-work.submissions.withdraw');
         Route::get('/homepage/student/courses/{courseId}/works/{course_work}/tasks/{fileId}', [CourseWorkTaskController::class, 'download'])->middleware('tool-licensed:Lehrertool')->name('student.course-work.task-file');
+        Route::get('/homepage/student/courses/{courseId}/works/{course_work}/groups-pdf', [CourseWorkTaskController::class, 'groupsPdf'])->whereNumber('courseId')->middleware('tool-licensed:Lehrertool')->name('student.course-work.groups-pdf');
         Route::get('/homepage/student/courses/{courseId}/works/{course_work}/evaluations/{sha256}', [CourseStudentEntryController::class, 'evaluationPdf'])->middleware('tool-licensed:Lehrertool')->name('student.course-work.evaluation-pdf');
         Route::get('/homepage/student/course-date-materials/attachments/{attachment}/preview', [CourseController::class, 'previewAdoptedAttachment'])->middleware('tool-licensed:Lehrertool');
         Route::get('/homepage/student/course-date-materials/attachments/{attachment}/download', [CourseController::class, 'downloadAdoptedAttachment'])->middleware('tool-licensed:Lehrertool');
@@ -957,6 +959,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/course_student_entries/{course_student_entry}/transfer', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'transfer']);
         Route::get('/admin/teaching/course_student_entries/{course_student_entry}/sokrates-pdf', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'downloadSokratesPdf'])
             ->name('teaching.course-student-entries.sokrates-pdf');
+        Route::get('/admin/teaching/course_student_entries/{course_student_entry}/sokrates-pdf/status', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'sokratesPdfStatus'])
+            ->name('teaching.course-student-entries.sokrates-pdf-status');
         Route::apiResource('/admin/teaching/course_student_entries', App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class)->only(['index', 'store', 'update', 'destroy']);
         Route::apiResource('/admin/teaching/course_student_category_evaluations', CourseStudentCategoryEvaluationController::class)->only(['index', 'store']);
         Route::post('/admin/teaching/course_behaviour_entries/{course_behaviour_entry}/transfer', [CourseBehaviourEntryController::class, 'transfer']);
@@ -969,6 +973,11 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware('throttle:30,1')->name('teaching.course-student-files.store');
         Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/files/{documentId}', [CourseStudentFileController::class, 'download'])
             ->whereUuid('documentId')->name('teaching.course-student-files.download');
+        Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/warnings/{folder}', [CourseStudentFileController::class, 'directWarnings'])
+            ->whereIn('folder', TeachingStudentFiles::WarningFolders)->name('teaching.course-student-files.direct-warnings');
+        Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/warnings/{folder}/{filename}', [CourseStudentFileController::class, 'downloadDirectWarning'])
+            ->whereIn('folder', TeachingStudentFiles::WarningFolders)
+            ->where('filename', TeachingStudentFiles::WarningFilename)->name('teaching.course-student-files.direct-warning');
     });
 
     Route::middleware(['auth:sanctum', 'api-allowed:scope:materials_access', 'tool-licensed:Materialientool,auto,scope:materials_access'])->group(function () {
@@ -1241,6 +1250,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::middleware(['auth:sanctum', 'api-allowed:scope:super_admin_access'])->group(function () {
         Route::get('/admin/speicher/ovh-explorer', [OvhStorageExplorerController::class, 'index'])
             ->name('admin.ovh-storage-explorer.index');
+        Route::get('/admin/speicher/ovh-explorer/download', [OvhStorageExplorerController::class, 'downloadFile'])
+            ->name('admin.ovh-storage-explorer.download-file');
         Route::post('/admin/speicher/meine-daten/ordner', [OvhStorageExplorerController::class, 'createFolder'])
             ->name('admin.ovh-storage-explorer.create-folder');
         Route::patch('/admin/speicher/meine-daten/ordner', [OvhStorageExplorerController::class, 'renameFolder'])

@@ -350,7 +350,7 @@
                         <WorkFinalDeadline v-if="work_form.id" :key="work_form.id" class="mt-4"
                             :date="work_form.finish_until_date" :time="work_form.finish_until_time"
                             :color="workDeadlineColor(work_form, deadlineNow)" :disabled="assessmentLocked || is_saving"
-                            :pending="finalDeadlinePending" @change="applyFinalDeadline" />
+                            :pending="finalDeadlinePending" :conflict="workDeadlineConflict" @change="applyFinalDeadline" />
                     </v-card>
 
                     <div v-show="work_form.id || creationReady" ref="workGrading" tabindex="-1"
@@ -1056,6 +1056,7 @@ export default {
             comment_dialog_student_id: null,
             comment_dialog_value: '',
             is_saving: false,
+            workDeadlineConflict: null,
             workChecking: false,
             workExerciseBusy: false,
             workExerciseStatus: null,
@@ -1925,6 +1926,7 @@ export default {
         },
         editWork(work) {
             this.is_initializing_form = true
+            this.workDeadlineConflict = null
             this.workExerciseStatus = null
             this.workflowSelectedDate = null
             this.workflowProgressCheck = null
@@ -2158,6 +2160,13 @@ export default {
                     teaching_course_id: this.selected_course?.id || this.work_form.teaching_course_id,
                 }
                 if (this.work_form.id) delete payload.title
+                const hasDeadlineDraft = this.finalDeadlinePending
+                if (payload.id && payload.expected_final_deadline && !hasDeadlineDraft
+                    && !this.savedWorkForTitle?.status?.final_deadline_sync_pending) {
+                    delete payload.expected_final_deadline
+                    delete payload.finish_until_date
+                    delete payload.finish_until_time
+                }
 
                 let ok = false
                 if (requiresMaximum) payload.maximum_plus = Number(this.work_form.maximum_plus)
@@ -2167,7 +2176,18 @@ export default {
                 let openedCreatedWorkflow = false
                 if (this.work_form.id) {
                     // Update existing work
-                    ok = await this.courseWorkStore.update(payload)
+                    const onDeadlineConflict = deadline => {
+                        if (String(this.work_form.id) !== String(payload.id)) return
+                        this.work_form.expected_final_deadline = deadline
+                        this.workDeadlineConflict = deadline
+                        if (!hasDeadlineDraft) {
+                            this.work_form.finish_until_date = deadline.date
+                            this.work_form.finish_until_time = deadline.time
+                        }
+                    }
+                    ok = payload.expected_final_deadline
+                        ? await this.courseWorkStore.update(payload, onDeadlineConflict)
+                        : await this.courseWorkStore.update(payload)
                 } else {
                     try {
                         this.handshakePendingCreation ||= JSON.parse(JSON.stringify({ ...payload, creation_request_id: workCreationRequest(this.config?.user?.id, payload.teaching_course_id) }))

@@ -4123,7 +4123,7 @@ class TeachingBackupService
         abort_unless($studentId > 0, 422, 'Die Schülerzuordnung der Sokrates-Original-PDF fehlt.');
         $reference = $this->sokratesReference($row, $schoolId);
         $disk = TeachingWorkSubmissions::writeDisk();
-        $path = $this->restoreFilePath($reference['path'], $files, TeachingSokratesPdf::directory($schoolId, $studentId, $entryId),
+        $path = $this->restoreFilePath($reference['path'], $files, TeachingSokratesPdf::directory($schoolId, $studentId, $entryId, $row['type'] ?? null),
             $disk, $reference['disk'], requireArchive: true, suffix: '.pdf');
         DB::table('teaching_course_student_entries')->where('id', $entryId)
             ->update(['sokrates_pdf_path' => $path, 'sokrates_pdf_disk' => $disk]);

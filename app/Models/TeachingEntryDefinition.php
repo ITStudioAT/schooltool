@@ -12,11 +12,16 @@ class TeachingEntryDefinition extends Model
 {
     public function sokratesEarlyWarning(): ?string
     {
-        if ($this->category !== 'Weitere') {
+        return self::sokratesEarlyWarningFor((string) $this->category, (string) $this->short_name);
+    }
+
+    public static function sokratesEarlyWarningFor(string $category, string $type): ?string
+    {
+        if ($category !== 'Weitere') {
             return null;
         }
 
-        return match ($this->short_name) {
+        return match ($type) {
             'FW' => 'Frühwarnung: Mahnung',
             'LA' => 'Frühwarnung: Leistungsabfall',
             'NB' => 'Frühwarnung: Nicht beurteilt',

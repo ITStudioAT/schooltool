@@ -87,6 +87,9 @@ namespace Schooltool.Explorer
             public bool busy { get; set; }
             public string phase { get; set; }
             public string revision { get; set; }
+            public string action { get; set; }
+            public string source { get; set; }
+            public string target { get; set; }
         }
 
         internal sealed class StorageStatus

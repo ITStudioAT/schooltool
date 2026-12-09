@@ -8,6 +8,7 @@ use App\Models\McTest;
 use App\Models\TeachingCourseWork;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
@@ -20,8 +21,12 @@ class TeachingWorkDeadlineSync
     public function saveWorkWithDeadline(TeachingCourseWork $work, array $attributes, bool $manuallySaved = true, ?array $expected = null): void
     {
         $current = $work->finalDeadline();
-        abort_unless($expected === null || ($expected['date'] === $current['date'] && $expected['time'] === $current['time']),
-            409, 'Die Abgabefrist wurde inzwischen geändert. Bitte die Arbeit erneut öffnen.');
+        if ($expected !== null && ($expected['date'] !== $current['date'] || $expected['time'] !== $current['time'])) {
+            throw new HttpResponseException(response()->json([
+                'message' => 'Die Abgabefrist wurde inzwischen geändert.',
+                'current_final_deadline' => $current,
+            ], 409));
+        }
         $previous = $work->finalDeadlineInstant();
         if (isset($attributes['status'])) {
             foreach (['student_distribution', 'student_task_files', 'multiple_choice_tests', 'communicated_deadline_at',

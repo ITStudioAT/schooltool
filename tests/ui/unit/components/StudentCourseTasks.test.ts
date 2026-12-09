@@ -32,6 +32,25 @@ it('shows a manual work and its scheduled date in Arbeiten', async () => {
     } finally { wrapper.unmount() }
 })
 
+it('lists the work form and own group beside the dates and offers the group PDF', async () => {
+    vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { tasks: [{
+        id: 21, title: 'Gemeinsame Arbeit', status: 'manual', dates: ['2026-12-15'],
+        deadline: { date: '2027-01-19' }, is_group_work: true,
+        group_overview: { name: 'Team Alpha', date: '2026-12-15', members: ['Muster, Ben', 'Öster, Ada'] },
+    }] } }) })
+    const wrapper = mount(StudentCourseTasks, { props: { courseId: 4 } })
+    try {
+        await flushPromises()
+        const details = wrapper.get('.task-announcement-details')
+        expect(details.text()).toContain('Durchführung15.12.2026')
+        expect(details.text()).toContain('Endgültige Abgabefrist19.1.2027')
+        expect(details.text()).toContain('ArtGruppenarbeit')
+        expect(details.get('.task-group-overview').text()).toContain('Gruppenmitglieder', 'Muster, Ben · Öster, Ada')
+        expect(details.get('[href]').attributes('href')).toBe('/api/homepage/student/courses/4/works/21/groups-pdf')
+        expect(details.get('[href]').text()).toBe('Meine Gruppe als PDF herunterladen')
+    } finally { wrapper.unmount() }
+})
+
 it('renders a released zero and personal PDF after the deadline and removes the result when the list is refreshed', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     vi.setSystemTime(new Date('2026-11-25T13:00:00Z'))

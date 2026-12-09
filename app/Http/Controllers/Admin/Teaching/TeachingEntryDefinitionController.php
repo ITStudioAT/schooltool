@@ -143,7 +143,10 @@ class TeachingEntryDefinitionController extends Controller
                 ->values()
                 ->all()
             : [];
-        $hasNotifications = ! $isGradingEntry && (bool) $validated['has_notifications'];
+        $shortName = Str::of($validated['short_name'])->trim()->upper()->toString();
+        $hasNotifications = ! $isGradingEntry
+            && ! TeachingEntryDefinition::sokratesEarlyWarningFor($validated['category'], $shortName)
+            && (bool) $validated['has_notifications'];
         $notificationRecipients = $hasNotifications
             ? collect($validated['notification_recipients'] ?? [])
                 ->unique()
@@ -158,7 +161,7 @@ class TeachingEntryDefinitionController extends Controller
             ...(array_key_exists('standard_grade_occurrences', $validated) ? ['standard_grade_occurrences' => TeachingEntryDefinition::normalizeStandardGradeOccurrences($validated['standard_grade_occurrences'])] : []),
             ...(array_key_exists('enabled_special_properties', $validated) ? ['enabled_special_properties' => $validated['enabled_special_properties']] : []),
             'teaching_entry_area_id' => (int) $validated['teaching_entry_area_id'],
-            'short_name' => Str::of($validated['short_name'])->trim()->upper()->toString(),
+            'short_name' => $shortName,
             'name' => Str::of($validated['name'])->trim()->toString(),
             'description' => $validated['description'] ?? null,
             'category' => $validated['category'],

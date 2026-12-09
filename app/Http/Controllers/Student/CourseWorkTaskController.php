@@ -10,17 +10,22 @@ use App\Models\TeachingCourseWork;
 use App\Models\TeachingEntryDefinition;
 use App\Models\User;
 use App\Services\ParentStudentAccessService;
+use App\Services\PdfTableGenerator;
 use App\Services\TeachingCourseStudentEntryService;
 use App\Services\TeachingFileRollback;
+use App\Services\TeachingWorkGroupRoster;
 use App\Services\TeachingWorkMarkdownImport;
 use App\Services\TeachingWorkPortalReopening;
 use App\Services\TeachingWorkStudentDistribution;
 use App\Services\TeachingWorkSubmissions;
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Spatie\LaravelPdf\Facades\Pdf;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -29,13 +34,14 @@ use Throwable;
 class CourseWorkTaskController extends Controller
 {
     public function index(Request $request, int $courseId, ParentStudentAccessService $access, TeachingWorkStudentDistribution $distribution,
-        TeachingCourseStudentEntryService $entryService, TeachingWorkMarkdownImport $importer): JsonResponse
+        TeachingCourseStudentEntryService $entryService, TeachingWorkMarkdownImport $importer, TeachingWorkGroupRoster $groupRoster): JsonResponse
     {
         $student = $access->currentStudent();
         abort_unless($student, 403);
         $course = $this->authorizedCourse($courseId, $student);
+        $ownStudentView = $access->authenticatedStudent()?->is($student) === true;
         if ($request->query('view') === 'deadlines') {
-            return $this->deadlineSnapshot($request, $course, $student, $distribution);
+            return $this->deadlineSnapshot($request, $course, $student, $distribution, $ownStudentView);
         }
 
         $works = $course->teachingCourseWorks()->orderByDesc('date_for_all_groups')->get();
@@ -46,10 +52,18 @@ class CourseWorkTaskController extends Controller
         $definitions = $entries->isNotEmpty()
             ? $entryService->entryDefinitionsForCourse($course->user ?: $student, $course)->keyBy('short_name')
             : collect();
-        $tasks = $works->map(function (TeachingCourseWork $work) use ($course, $student, $distribution, $entries, $definitions, $importer): ?array {
+        $tasks = $works->map(function (TeachingCourseWork $work) use ($course, $student, $distribution, $entries, $definitions, $importer, $groupRoster, $ownStudentView): ?array {
             $task = $distribution->taskForStudent($work->setRelation('teachingCourse', $course), $student);
+            if ($task === null) {
+                return null;
+            }
+            if ($ownStudentView && $work->is_group_work) {
+                $task['is_group_work'] = true;
+                $task['group_overview_version'] = $this->groupOverviewVersion($work);
+                $task['group_overview'] = $this->groupOverview($work, $student, $task['status'] ?? 'released', $groupRoster);
+            }
             $entry = $entries->get($work->id);
-            if ($task === null || ! $entry?->setRelation('teachingCourseWork', $work)->visibleInStudentResults()) {
+            if (! $entry?->setRelation('teachingCourseWork', $work)->visibleInStudentResults()) {
                 return $task;
             }
             $result = $this->taskResult($work, $entry, $definitions->get($entry->type), $task['grading_points'] ?? null, $importer);
@@ -59,11 +73,80 @@ class CourseWorkTaskController extends Controller
             ->filter()->values();
 
         $response = response()->json(['tasks' => $tasks])->header('Cache-Control', 'private, no-store');
-        if ($access->authenticatedStudent()?->is($student)) {
+        if ($ownStudentView) {
             $response->header('X-Schooltool-Deadline-Channel', 'user.'.$student->id);
         }
 
         return $response;
+    }
+
+    public function groupsPdf(int $courseId, TeachingCourseWork $course_work, ParentStudentAccessService $access,
+        TeachingWorkStudentDistribution $distribution, TeachingWorkGroupRoster $groupRoster, PdfTableGenerator $pdf): Responsable
+    {
+        $student = $access->authenticatedStudent();
+        abort_unless($student && $course_work->is_group_work, 404);
+        $course = $this->authorizedCourse($courseId, $student);
+        abort_unless((int) $course_work->teaching_course_id === $courseId, 404);
+        $task = $distribution->taskForStudent($course_work->setRelation('teachingCourse', $course), $student);
+        abort_unless($task, 404);
+        $group = $this->groupOverview($course_work, $student, $task['status'] ?? 'released', $groupRoster);
+        abort_unless($group, 404);
+
+        return $pdf->generate([
+            'title' => trim((string) $course_work->title) ?: 'Gruppenarbeit',
+            'subtitle' => 'Meine Gruppe · '.$course->title,
+            'user_name' => $student->full_name,
+            'print_date_time' => now('Europe/Vienna')->format('d.m.Y · H:i'),
+            'metadata' => [
+                'Art' => 'Gruppenarbeit',
+                'Durchführung' => $group['date'] ? CarbonImmutable::parse($group['date'])->format('d.m.Y') : '—',
+                'Endgültige Abgabefrist' => $course_work->finalDeadlineLabel() ?? '—',
+            ],
+            'columns' => [
+                ['key' => 'group', 'label' => 'Gruppe', 'width' => '34%'],
+                ['key' => 'members', 'label' => 'Gruppenmitglieder', 'width' => '66%'],
+            ],
+            'rows' => array_map(fn (array $members): array => ['group' => $group['name'], 'members' => $members],
+                array_chunk($group['members'], 12)),
+        ])->download((Str::slug((string) $course_work->title) ?: 'gruppenarbeit').'-meine-gruppe.pdf')
+            ->headers(['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
+    }
+
+    /** @return array{name: string, date: ?string, members: list<string>}|null */
+    private function groupOverview(TeachingCourseWork $work, User $student, string $status, TeachingWorkGroupRoster $groupRoster): ?array
+    {
+        if (! in_array($status, ['manual', 'released', 'email_delivery', 'ended'], true)) {
+            return null;
+        }
+
+        ['active' => $names, 'source_ids' => $sourceIds] = $groupRoster->forCourse($work->teachingCourse);
+        $studentKey = "user:{$student->id}";
+        $overview = null;
+        foreach ($work->groups ?? [] as $index => $group) {
+            $members = $groupRoster->members($group, $sourceIds, $names);
+            if (! isset($members[$studentKey])) {
+                continue;
+            }
+            if ($overview !== null) {
+                return null;
+            }
+            natcasesort($members);
+            $overview = [
+                'name' => trim((string) ($group['name'] ?? '')) ?: 'Gruppe '.($index + 1),
+                'date' => $group['date'] ?? $work->date_for_all_groups?->format('Y-m-d'),
+                'members' => array_values($members),
+            ];
+        }
+
+        return $overview;
+    }
+
+    private function groupOverviewVersion(TeachingCourseWork $work): string
+    {
+        return hash('sha256', serialize(array_map(
+            fn (array $group): array => array_intersect_key($group, ['name' => true, 'date' => true, 'student_ids' => true]),
+            $work->groups ?? [],
+        )));
     }
 
     /** @return array{points: ?float, maximum_points: ?float, grade: ?string, comment: ?string, evaluation_pdf: ?array{name: string, sha256: string}}|null */
@@ -92,7 +175,8 @@ class CourseWorkTaskController extends Controller
             'grade' => $pointScale ? null : $grade, 'comment' => $comment, 'evaluation_pdf' => $pdf];
     }
 
-    private function deadlineSnapshot(Request $request, TeachingCourse $course, User $student, TeachingWorkStudentDistribution $distribution): JsonResponse
+    private function deadlineSnapshot(Request $request, TeachingCourse $course, User $student, TeachingWorkStudentDistribution $distribution,
+        bool $ownStudentView): JsonResponse
     {
         $works = $course->teachingCourseWorks()
             ->where(fn (Builder $query) => $query->whereJsonContains('status->student_distribution->student_ids', (int) $student->id)
@@ -141,9 +225,14 @@ class CourseWorkTaskController extends Controller
         $version = hash('sha256', serialize([$course->id, $student->id, $works->map->getAttributes()->all()]));
         $data = ['version' => $version];
         if ($request->query('version') !== $version) {
-            $data['tasks'] = $works->map(fn (TeachingCourseWork $work): ?array => $distribution->deadlineSummaryForStudent(
-                $work->setRelation('teachingCourse', $course), $student
-            ))->filter()->values();
+            $data['tasks'] = $works->map(function (TeachingCourseWork $work) use ($course, $student, $distribution, $ownStudentView): ?array {
+                $task = $distribution->deadlineSummaryForStudent($work->setRelation('teachingCourse', $course), $student);
+                if ($task !== null && $ownStudentView && $work->is_group_work) {
+                    $task['group_overview_version'] = $this->groupOverviewVersion($work);
+                }
+
+                return $task;
+            })->filter()->values();
         }
 
         return response()->json($data)->header('Cache-Control', 'private, no-store');

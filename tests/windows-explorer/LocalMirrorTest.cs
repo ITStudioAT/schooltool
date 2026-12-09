@@ -23,6 +23,8 @@ namespace Schooltool.Explorer
             string directory = "Oberordner";
             string file = "Vorlage.txt";
             string revision = "initial";
+            string renameSource = null;
+            string renameTarget = null;
             bool busy = false;
             bool interruptAfterListing = false;
             byte[] content = Encoding.UTF8.GetBytes("Synthetische Office-Datei");
@@ -30,7 +32,8 @@ namespace Schooltool.Explorer
             var mirror = LocalMirror.Create(statusPath, Identity, root);
 
             Func<string, Action<ExplorerApi.StorageOperation>, List<ExplorerEntry>> list = (path, inspect) => {
-                inspect(new ExplorerApi.StorageOperation { revision = revision, busy = busy });
+                inspect(new ExplorerApi.StorageOperation { revision = revision, busy = busy,
+                    phase = busy ? "copy" : "done", action = "rename", source = renameSource, target = renameTarget });
                 if (path.Length == 0)
                     return new List<ExplorerEntry> { new ExplorerEntry { name = directory, directory = true } };
                 if (interruptAfterListing)
@@ -55,7 +58,18 @@ namespace Schooltool.Explorer
 
             busy = false;
             revision = "done";
-            Assert(sync() && File.Exists(syncedPath()) && !Directory.Exists(originalDirectory), "The renamed folder must replace the old view.");
+            renameSource = "Oberordner";
+            renameTarget = directory;
+            string newDirectory = Path.Combine(root, directory);
+            Assert(mirror.Refresh(list, (path, version, offset, length) => {
+                    throw new InvalidOperationException("Unchanged files must not be downloaded again to rename a folder.");
+                }, CancellationToken.None, () => {
+                    Assert(!Directory.Exists(originalDirectory) || !Directory.Exists(newDirectory),
+                        "A refresh must not show both names at once.");
+                }) && File.Exists(syncedPath()) && !Directory.Exists(originalDirectory),
+                "The renamed folder must replace the old view.");
+            renameSource = null;
+            renameTarget = null;
 
             string oldFile = syncedPath();
             File.WriteAllText(oldFile, "Lokale Bearbeitung");

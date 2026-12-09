@@ -707,12 +707,15 @@ describe('CourseTable manual work completion', () => {
         })
     })
 
-    it('carries the pencil edit through the ordinary work save and keeps the draft after a failed save', async () => {
+    it('keeps the deadline draft and retries against the current saved deadline without closing the work', async () => {
         const { wrapper, works, courses, date, first } = mountCompletionTable(false, true)
         const work = { ...first, finish_until_date: '2026-10-22', finish_until_time: '12:00' }
         courses.uses_entry_areas_for_grading_schema = true
         works.courseWorks = [work] as never
-        vi.mocked(works.update).mockResolvedValueOnce(false).mockResolvedValueOnce({ data: {
+        vi.mocked(works.update).mockImplementationOnce(async (_payload, onConflict) => {
+            onConflict({ date: '2026-10-23', time: '13:00' })
+            return false
+        }).mockResolvedValueOnce({ data: {
             ...work, finish_until_date: '2026-10-21', finish_until_time: '15:30',
         } })
         try {
@@ -734,11 +737,16 @@ describe('CourseTable manual work completion', () => {
             expect(works.update).toHaveBeenCalledWith(expect.objectContaining({
                 id: work.id, finish_until_date: '2026-10-21', finish_until_time: '15:30',
                 expected_final_deadline: { date: '2026-10-22', time: '12:00' },
-            }))
+            }), expect.any(Function))
             expect(vm.workDialog.open).toBe(true)
             expect(deadline.text()).toContain('21.10.2026 · 15:30 Uhr')
+            expect(deadline.get('[role="alert"]').text()).toContain('23.10.2026 um 13:00 Uhr')
             await save.trigger('click')
             await flushPromises()
+            expect(works.update).toHaveBeenNthCalledWith(2, expect.objectContaining({
+                id: work.id, finish_until_date: '2026-10-21', finish_until_time: '15:30',
+                expected_final_deadline: { date: '2026-10-23', time: '13:00' },
+            }), expect.any(Function))
             expect(vm.workDialog.open).toBe(false)
         } finally { wrapper.unmount() }
     })
@@ -6638,7 +6646,7 @@ describe('CourseTable', () => {
     it.each([
         ['FW', 'Frühwarnung', 'Frühwarnung: Mahnung', true],
         ['V', 'Vereinbarung', null, false],
-    ])('offers configured notifications for %s only after a real save', async (type, name, sokrates, fromStudents) => {
+    ])('offers configured notifications for %s after saving and confirming required PDFs', async (type, name, sokrates, fromStudents) => {
         const definition = { category: 'Weitere', short_name: type, name, sokrates_early_warning: sokrates,
             eduflow_info: true, has_notifications: true, notification_recipients: ['parents'] }
         const { wrapper, entries, student, courseDate } = mountStudentEntryDialog([definition], null, fromStudents)
@@ -6656,6 +6664,7 @@ describe('CourseTable', () => {
         const eduflow = () => wrapper.find('input[aria-label="edu.FLOW"]')
         const form = () => wrapper.get('[data-testid="course-table-cell-entry-form"]')
         const findButton = (text: string) => wrapper.findAll('button').find(button => button.text() === text)!
+        const pdfStatus = sokrates ? vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: { ready: false } }) : null
 
         try {
             await flushPromises()
@@ -6684,30 +6693,52 @@ describe('CourseTable', () => {
             await findButton('Speichern').trigger('click')
             await flushPromises()
             expect(wrapper.find('[data-testid="course-table-cell-entry-form"]').exists()).toBe(false)
-            expect(notifications().exists()).toBe(true)
+            if (pdfStatus) {
+                expect(wrapper.get('[data-testid="course-table-waiting-for-warning-pdf"]').text()).toContain('Warten auf PDF-Datei')
+                expect(notifications().exists()).toBe(false)
+                expect(eduflow().exists()).toBe(false)
+                expect(findButton('Per E-Mail informieren')).toBeUndefined()
+                expect(entries.notificationRecipients).not.toHaveBeenCalled()
+                pdfStatus.mockResolvedValueOnce({ data: { ready: true } })
+                await findButton('PDF-Status prüfen').trigger('click')
+                await flushPromises()
+                expect(wrapper.find('[data-testid="course-table-waiting-for-warning-pdf"]').exists()).toBe(false)
+            }
             expect(eduflow().element.checked).toBe(true)
-            expect(findButton('Per E-Mail informieren').attributes('disabled')).toBeUndefined()
-            expect(entries.notificationRecipients).toHaveBeenCalledExactlyOnceWith(12)
             expect(entries.store).toHaveBeenLastCalledWith({
                 teaching_course_id: 18, user_id: 38, type, date: courseDate.date, grade: null, description: null,
             })
             expect(entries.sendNotifications).not.toHaveBeenCalled()
 
-            vi.mocked(entries.sendNotifications).mockResolvedValue([
-                { key: 'parent', informed_at: '2026-10-19T10:00:00Z' },
-            ] as never)
-            await findButton('Per E-Mail informieren').trigger('click')
-            await flushPromises()
-            expect(entries.sendNotifications).toHaveBeenCalledExactlyOnceWith(12, ['parent'])
-            expect(notifications().text()).toContain('Informiert:')
+            if (sokrates) {
+                expect(notifications().text()).toContain('Erziehungsberechtigten')
+                expect(notifications().findAll('input[type="checkbox"]')).toHaveLength(1)
+                expect(findButton('Per E-Mail informieren')).toBeUndefined()
+                expect(entries.notificationRecipients).not.toHaveBeenCalled()
+                expect(wrapper.text()).toContain('Original-PDF herunterladen')
+            } else {
+                expect(notifications().exists()).toBe(true)
+                expect(findButton('Per E-Mail informieren').attributes('disabled')).toBeUndefined()
+                expect(entries.notificationRecipients).toHaveBeenCalledExactlyOnceWith(12)
+                vi.mocked(entries.sendNotifications).mockResolvedValue([
+                    { key: 'parent', informed_at: '2026-10-19T10:00:00Z' },
+                ] as never)
+                await findButton('Per E-Mail informieren').trigger('click')
+                await flushPromises()
+                expect(entries.sendNotifications).toHaveBeenCalledExactlyOnceWith(12, ['parent'])
+                expect(notifications().text()).toContain('Informiert:')
+            }
 
             await eduflow().setValue(false)
             vi.mocked(entries.update).mockResolvedValue({ data: { ...saved, eduflow_info: false } } as never)
             await findButton('Speichern').trigger('click')
             await flushPromises()
             expect(entries.update).toHaveBeenCalledWith(expect.objectContaining({ id: 12, eduflow_info: false }))
-            expect(entries.sendNotifications).toHaveBeenCalledTimes(1)
-        } finally { wrapper.unmount() }
+            expect(entries.sendNotifications).toHaveBeenCalledTimes(sokrates ? 0 : 1)
+        } finally {
+            pdfStatus?.mockRestore()
+            wrapper.unmount()
+        }
     })
 
     it.each([
@@ -8278,6 +8309,7 @@ describe('CourseTable', () => {
         const ctx: any = {
             entryForm: { id: 42 },
             entryHasNotificationWorkflow: vi.fn().mockReturnValue(true),
+            entryNotificationAllowed: vi.fn().mockReturnValue(true),
             entryNotificationLoading: false,
             entryNotificationRequestId: 0,
             entryNotificationRecipients: [],
@@ -8322,6 +8354,7 @@ describe('CourseTable', () => {
         const ctx: any = {
             entryForm: { id: 42 },
             entryNotificationConfirmingId: null,
+            entryNotificationAllowed: vi.fn().mockReturnValue(true),
             entryNotificationRecipients: [],
             entryStore: {
                 confirmNotification: vi.fn().mockResolvedValue(recipients),

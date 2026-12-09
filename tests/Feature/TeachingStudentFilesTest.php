@@ -88,3 +88,66 @@ test('an original document uploaded before account linkage stays available after
     $this->getJson(route('teaching.course-student-files.index', $scope))->assertJsonPath('documents.0.id', $created['id']);
     expect($this->get($created['url'])->assertOk()->streamedContent())->toBe('Original');
 });
+
+test('warning folders store originals unchanged and remain scoped to the current course', function (): void {
+    $disk = Storage::fake('ovh_submissions');
+    config(['filesystems.teaching_work_submissions' => 'ovh_submissions']);
+    $this->actingAs($this->teacher, 'sanctum');
+    $store = route('teaching.course-student-files.store', $this->params);
+    $index = route('teaching.course-student-files.index', $this->params);
+    $bytes = "%PDF-1.4\n% synthetic original\n%%EOF\n";
+    $upload = fn (string $folder): array => [
+        'file' => UploadedFile::fake()->createWithContent('Original.pdf', $bytes),
+        'folder' => $folder,
+    ];
+
+    $this->postJson($store, $upload('../other'))->assertUnprocessable()->assertJsonValidationErrors('folder');
+    $this->postJson($store, $upload('submissions'))->assertUnprocessable()->assertJsonValidationErrors('folder');
+    $document = $this->postJson($store, $upload('mahnungen'))->assertCreated()->assertJsonPath('folder', 'mahnungen')->json();
+    $this->postJson($store, $upload('mahnungen'))->assertCreated()->assertJsonPath('id', $document['id']);
+    $otherFolder = $this->postJson($store, $upload('leistungsabfall'))->assertCreated()->assertJsonPath('folder', 'leistungsabfall')->json();
+    expect($document['id'])->not->toBe($otherFolder['id']);
+    $disk->assertExists("teaching/students/{$this->school->id}/user-{$this->student->id}/documents/mahnungen/{$document['id']}");
+    expect($this->get($document['url'])->assertDownload('Original.pdf')->streamedContent())->toBe($bytes);
+
+    $otherCourse = TeachingCourse::factory()->create($this->scope + ['user_id' => $this->teacher->id]);
+    $otherMembership = $otherCourse->teachingCourseStudents()->create(['user_id' => $this->student->id]);
+    $otherParams = ['course' => $otherCourse, 'courseStudent' => $otherMembership];
+    $this->getJson(route('teaching.course-student-files.index', $otherParams))->assertOk()->assertJsonCount(0, 'documents');
+    $this->getJson(route('teaching.course-student-files.download', $otherParams + ['documentId' => $document['id']]))->assertNotFound();
+
+    $entry = $this->course->teachingCourseStudentEntries()->create([
+        'user_id' => $this->student->id, 'type' => 'NB', 'date' => '2026-01-02',
+    ]);
+    $entry->forceFill(['sokrates_pdf_path' => "teaching/sokrates/{$this->course->id}/{$entry->id}/663dca05-3b01-419e-9ef7-567db60999b5.pdf"])->save();
+    $this->getJson($index)->assertJsonCount(2, 'documents')->assertJsonPath('notices.0.folder', 'nichtbeurteilung')
+        ->assertJsonMissingPath('notices.0.sokrates_pdf_path');
+});
+
+test('direct OVH originals can only be listed and downloaded within their course and student scope', function (): void {
+    $disk = Storage::fake('ovh_submissions');
+    $this->actingAs($this->teacher, 'sanctum');
+    $scope = $this->params + ['folder' => 'mahnungen'];
+    $base = "teaching/students/{$this->school->id}/user-{$this->student->id}/documents/mahnungen";
+    $bytes = "%PDF-1.7\nSynthetic\n%%EOF\n";
+    $filename = '2026-12-09-'.hash('sha256', $bytes).'.pdf';
+    $path = "{$base}/kurs-{$this->course->id}/{$filename}";
+    $disk->put($path, $bytes);
+    $disk->put("{$base}/kurs-{$this->course->id}/unrelated.pdf", $bytes);
+
+    $other = TeachingCourse::factory()->create($this->scope + ['user_id' => $this->teacher->id]);
+    $membership = $other->teachingCourseStudents()->create(['user_id' => $this->student->id]);
+    $disk->put("{$base}/kurs-{$other->id}/2026-12-10-".hash('sha256', $bytes).'.pdf', $bytes);
+    $otherScope = ['course' => $other, 'courseStudent' => $membership, 'folder' => 'mahnungen'];
+
+    $this->getJson(route('teaching.course-student-files.direct-warnings', $scope))->assertOk()->assertJsonCount(1)
+        ->assertJsonPath('0.date', '2026-12-09');
+    $url = route('teaching.course-student-files.direct-warning', $scope + ['filename' => $filename]);
+    expect($this->get($url)->assertDownload('Sokrates-Original-2026-12-09.pdf')->streamedContent())->toBe($bytes);
+    $this->getJson(route('teaching.course-student-files.direct-warning', $otherScope + ['filename' => $filename]))->assertNotFound();
+    $this->getJson(route('teaching.course-student-files.direct-warnings', [...$scope, 'courseStudent' => $membership]))->assertNotFound();
+
+    $disk->put($path, 'Beschädigt');
+    $this->getJson($url)->assertConflict();
+    $this->actingAs($this->student, 'sanctum')->getJson($url)->assertForbidden();
+});

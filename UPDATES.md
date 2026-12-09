@@ -1,5 +1,21 @@
 # UPDATES
 
+## 3.55.10
+
+### Speicher und Windows-Explorer
+
+- In „Meine Daten“ und im „OVH Explorer“ steht der Download bei jeder Datei direkt in der Zeile.
+- Die Windows-Einrichtung zeigt bei aktiver Verbindung „Im Windows-Explorer öffnen“ und bündelt die Verwaltung der Zugriffe.
+- Der aktualisierte Windows-Client benennt synchronisierte Ordner direkt um, sobald Schooltool die Änderung bestätigt.
+
+### Unterricht
+
+- Schüler:innen sehen bei freigegebenen Gruppenarbeiten ihre Gruppe, die Gruppenmitglieder sowie Durchführung und Abgabefrist. Sie können die Übersicht als PDF herunterladen.
+- Wenn sich eine Abgabefrist parallel geändert hat, bleibt der Arbeitsdialog offen und zeigt die aktuell gespeicherte Frist für den nächsten Speicherversuch.
+- Die privaten Schülerdateien sind über das Ordnersymbol beim Namen erreichbar. Frühwarnungen und Abgaben sind nach Kurs und Dokumentart auffindbar.
+- Bei Frühwarnungen ersetzt der Download der Original-PDF das Upload-Feld, sobald das Dokument vorliegt. Bis dahin steht „Warten auf PDF-Datei“. Danach ist edu.FLOW der einzige vorgesehene Verständigungsweg.
+- „KI-Auftrag kopieren“ übernimmt das passende OVH-Ziel der Original-PDF und verweist auf den Chat „Sokrates Bund“.
+
 ## 3.55.9
 
 ### Unterricht

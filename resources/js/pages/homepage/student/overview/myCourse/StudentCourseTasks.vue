@@ -58,6 +58,18 @@
                             <dd>{{ dateLabel(task.deadline.date) }}<template v-if="task.deadline.time"> · {{ task.deadline.time }} Uhr</template></dd>
                             <dd v-if="deadlineExpired(task.deadline)" class="task-deadline-expired">Abgelaufen</dd>
                         </div>
+                        <div v-if="task.is_group_work">
+                            <dt>Art</dt>
+                            <dd>Gruppenarbeit</dd>
+                        </div>
+                        <div v-if="task.group_overview" class="task-group-overview">
+                            <dt>Gruppenmitglieder</dt>
+                            <dd>{{ task.group_overview.members.join(' · ') }}</dd>
+                            <dd>
+                                <v-btn class="mt-2" min-height="44" variant="tonal" prepend-icon="mdi-file-pdf-box"
+                                    :href="groupsPdf.url({ courseId, course_work: task.id })">Meine Gruppe als PDF herunterladen</v-btn>
+                            </dd>
+                        </div>
                     </dl>
                     <div v-if="mustOpenTask(task)" class="task-materials">
                         <v-btn min-height="44" variant="tonal" prepend-icon="mdi-file-document-outline"
@@ -131,7 +143,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { configureEcho, echo, echoIsConfigured } from '@laravel/echo-vue'
 import { resolveAdminEchoConfig } from '@/apps/adminEchoConfig'
-import { download, index, start } from '@/actions/App/Http/Controllers/Student/CourseWorkTaskController'
+import { download, groupsPdf, index, start } from '@/actions/App/Http/Controllers/Student/CourseWorkTaskController'
 import { evaluationPdf } from '@/actions/App/Http/Controllers/Student/CourseStudentEntryController'
 import { workDeadlineExpired } from '@/helpers/date'
 import CurriculumPdfPreview from '@/pages/admin/teaching/curricula/CurriculumPdfPreview.vue'
@@ -381,6 +393,7 @@ async function refreshDeadlines() {
                     || saved?.submission_method?.email !== task.submission_method?.email
                     || (saved?.submission_deadline_at || null) !== (task.submission_deadline_at || null)
                     || saved?.group_submission?.revision !== task.group_submission?.revision
+                    || saved?.group_overview_version !== task.group_overview_version
                     || (task.group_submission && saved?.can_submit !== task.can_submit)
                     || ((task.tests?.length || task.submission_method?.channel === 'portal') && (saved.deadline?.date !== task.deadline?.date || saved.deadline?.time !== task.deadline?.time))
             })
@@ -479,6 +492,7 @@ onBeforeUnmount(() => {
 .task-announcement-details:empty { display: none; }
 .task-announcement-details dt { color: #53617a; font-size: .78rem; font-weight: 700; }
 .task-announcement-details dd { font-weight: 700; }
+.task-group-overview { min-width: 0; overflow-wrap: anywhere; }
 .task-deadline-expired { color: #9a2525; font-size: .78rem; }
 .task-description { padding: 0 24px 22px; }
 .task-description h4, .task-materials h4, .task-result h4 { color: #53617a; font-size: .8rem; font-weight: 800; margin-bottom: 7px; }

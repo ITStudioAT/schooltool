@@ -27,7 +27,7 @@
             font: 1rem/1.5 "Segoe UI", system-ui, sans-serif;
         }
         main {
-            width: min(100% - 2rem, 42rem);
+            width: min(100% - 2rem, 35rem);
             margin: clamp(2rem, 8vh, 5rem) auto;
             padding: clamp(1.25rem, 5vw, 2.5rem);
             background: var(--paper);
@@ -86,13 +86,12 @@
         }
         .button:hover { background: #14434d; border-color: #14434d; }
         :focus-visible { outline: 3px solid #217d8b; outline-offset: 3px; }
-        details { margin-top: 1.25rem; padding-top: .6rem; border-top: 1px solid var(--line); }
+        details { margin-top: 1rem; padding-top: .45rem; border-top: 1px solid var(--line); }
         summary { width: fit-content; padding: .5rem 0; font-weight: 600; cursor: pointer; }
-        details .confirm { margin-top: 1rem; }
         details p { font-size: .925rem; }
+        .next-step { margin-top: .8rem; }
         a:not(.button) { color: var(--petrol); text-underline-offset: .15em; }
         .error { color: var(--warning-ink); font-size: .925rem; }
-        .management { margin-top: 1.35rem; padding-top: .85rem; border-top: 1px solid var(--line); }
         .revoke {
             min-height: 44px;
             padding: .25rem 0;
@@ -121,7 +120,7 @@
     <header>
         <img src="{{ asset('documentation/img/schooltool.ico') }}" alt="" width="44" height="44">
         <div>
-            <h1>Windows-Explorer verbinden</h1>
+            <h1>Schooltool im Windows-Explorer</h1>
             @if ($user)
                 <p class="account">{{ $user->email }}</p>
             @endif
@@ -142,8 +141,6 @@
                     <h2>Windows-Zugriff aktiv</h2>
                     @if ($justApproved)
                         <p>Dein Code wurde bestätigt. Wechsle zurück zum Windows-Client.</p>
-                    @else
-                        <p>Für dieses Konto ist mindestens eine Windows-Verbindung freigegeben.</p>
                     @endif
                     @unless ($showCode)
                         <a class="button" href="schooltool-explorer:open">Im Windows-Explorer öffnen</a>
@@ -155,17 +152,16 @@
                     @break
                 @case('revoked')
                     <h2>Windows-Zugriff widerrufen</h2>
-                    <p>Dieses Konto kann über bisherige Windows-Verbindungen keine Ordner mehr auflisten oder Dateien abrufen.</p>
-                    <p>Der Client trennt die Explorer-Ansicht. Er bleibt installiert. Lokal gespeicherte Kopien bleiben verfügbar.</p>
+                    <p>Alle Windows-Geräte sind getrennt. Lokal gespeicherte Kopien bleiben verfügbar.</p>
                     @unless ($showCode)
                         <a class="button" href="schooltool-explorer:reconnect">Erneut verbinden</a>
                     @endunless
                     @break
                 @default
-                    <h2>Kein Windows-Zugriff aktiv</h2>
-                    <p>Mit dem Code aus dem Windows-Client gibst du „Meine Daten“ frei.</p>
+                    <h2>Windows-PC verbinden</h2>
+                    <p>Starte die Schooltool-App auf dem PC. Sie zeigt dir den Code.</p>
                     @unless ($showCode)
-                        <a class="button" href="schooltool-explorer:open">Windows-App öffnen</a>
+                        <a class="button" href="{{ route('admin.windows-explorer.setup', ['verbinden' => 1]) }}">Code eingeben</a>
                     @endunless
             @endswitch
         </section>
@@ -188,18 +184,22 @@
         @endif
 
         @if ($accessState !== 'pending' && ! $showCode)
-            <details>
-                <summary>{{ $hasGrant ? 'Weiteren Windows-PC einrichten' : 'Windows-Client einrichten' }}</summary>
-                <p>Den Windows-Explorer-Client findest du unter <a href="{{ route('admin.storage') }}">Speicher</a>.</p>
-                <p><a href="{{ route('admin.windows-explorer.setup', ['verbinden' => 1]) }}">Kopplungscode eingeben</a></p>
-            </details>
+            @if ($hasGrant || $accessState === 'revoked')
+                <p class="next-step"><a href="{{ route('admin.windows-explorer.setup', ['verbinden' => 1]) }}">{{ $hasGrant ? 'Weiteren PC verbinden' : 'Code eingeben' }}</a></p>
+            @endif
+            @unless ($hasGrant)
+                <p><a href="{{ route('admin.storage') }}">Zum App-Download unter Speicher</a></p>
+            @endunless
         @endif
 
-        @if ($hasGrant)
-            <form class="management" method="post" action="{{ route('admin.windows-explorer.revoke') }}">
-                @csrf
-                <button class="revoke" type="submit">Windows-Zugriffe für dieses Konto widerrufen</button>
-            </form>
+        @if ($hasGrant && ! $showCode)
+            <details>
+                <summary>Windows-Zugriff verwalten</summary>
+                <form method="post" action="{{ route('admin.windows-explorer.revoke') }}">
+                    @csrf
+                    <button class="revoke" type="submit">Alle Windows-Geräte trennen</button>
+                </form>
+            </details>
         @endif
     @endif
 </main>
