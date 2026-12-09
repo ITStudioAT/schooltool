@@ -2,6 +2,7 @@
 
 return [
     'version' => '3.55.5',
+    'windows_explorer_msix_sha256' => null,
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),
         'npm' => env('APP_NPM_VERSION'),

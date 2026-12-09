@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\WindowsExplorerAccess;
+use App\Services\WindowsExplorerPackage;
 use App\Services\WindowsExplorerStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -16,7 +17,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class WindowsExplorerController extends Controller
 {
-    public function __construct(private WindowsExplorerAccess $access, private WindowsExplorerStorage $storage) {}
+    public function __construct(
+        private WindowsExplorerAccess $access,
+        private WindowsExplorerStorage $storage,
+        private WindowsExplorerPackage $packages,
+    ) {}
 
     public function setup(Request $request): Response
     {
@@ -25,6 +30,7 @@ class WindowsExplorerController extends Controller
         return response()->view('admin.windows-explorer-setup', [
             'user' => $user,
             'pilotPackageAvailable' => $user !== null && $this->pilotPackageAvailable(),
+            'releasePackageAvailable' => $user !== null && $this->packages->productionRelease() !== null,
             'accessState' => $user === null ? 'none' : $this->access->state($user),
             'justApproved' => $request->session()->get('explorer_approved') === true,
             'showCode' => $request->boolean('verbinden') || $request->session()->get('errors')?->has('code'),
@@ -55,9 +61,18 @@ class WindowsExplorerController extends Controller
     public function package(Request $request): BinaryFileResponse
     {
         $this->browserUser($request);
-        abort_unless($this->pilotPackageAvailable(), 404);
+        if ($this->pilotPackageAvailable()) {
+            return response()->download($this->pilotPackagePath(), 'Schooltool-Explorer.zip', ['Cache-Control' => 'private, no-store']);
+        }
 
-        return response()->download($this->packagePath(), 'Schooltool-Explorer.zip', ['Cache-Control' => 'private, no-store']);
+        $release = $this->packages->productionRelease();
+        abort_if($release === null, 404);
+
+        return response()->download($release['path'], $release['name'], [
+            'Cache-Control' => 'private, no-store',
+            'Content-Type' => 'application/msix',
+            'X-Content-Type-Options' => 'nosniff',
+        ])->setPrivate();
     }
 
     public function start(Request $request): JsonResponse
@@ -159,13 +174,13 @@ class WindowsExplorerController extends Controller
         return $user;
     }
 
-    private function packagePath(): string
+    private function pilotPackagePath(): string
     {
         return storage_path('app/private/windows-explorer/Schooltool-Explorer.zip');
     }
 
     private function pilotPackageAvailable(): bool
     {
-        return app()->isLocal() && is_file($this->packagePath());
+        return app()->isLocal() && is_file($this->pilotPackagePath());
     }
 }

@@ -192,6 +192,10 @@
                 <summary>{{ $hasGrant ? 'Weiteren Windows-PC einrichten' : 'Windows-Client einrichten' }}</summary>
                 @if ($pilotPackageAvailable)
                     <p><a href="{{ route('admin.windows-explorer.package') }}">Windows-Client für den lokalen Test herunterladen</a>. Entpacke das ZIP und starte Schooltool-Explorer.exe.</p>
+                @elseif ($releasePackageAvailable)
+                    <p><a href="{{ route('admin.windows-explorer.package') }}">Windows-Client kostenlos herunterladen</a>. Öffne anschließend die heruntergeladene MSIX-Datei.</p>
+                @elseif (app()->isProduction())
+                    <p>Der Windows-Client steht noch nicht zum Download bereit.</p>
                 @else
                     <p>Die Schul-IT stellt die freigegebene Windows-App bereit. Öffne anschließend „Schooltool“ im Startmenü.</p>
                 @endif

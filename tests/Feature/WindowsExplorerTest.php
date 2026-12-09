@@ -82,6 +82,32 @@ function windowsExplorerPair(User $browser): string
         ->assertOk()->json('token');
 }
 
+function windowsExplorerReleasePackage(string $packageVersion = '4.5.6.1', bool $withSignature = true): string
+{
+    $directory = storage_path('app/private/windows-explorer/releases');
+    File::ensureDirectoryExists($directory);
+
+    $temp = tempnam($directory, 'msix-');
+    $archive = new ZipArchive;
+    expect($archive->open($temp, ZipArchive::OVERWRITE))->toBeTrue();
+    $archive->addFromString('AppxManifest.xml', <<<XML
+        <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+            <Identity Name="Schooltool.Explorer" Publisher="CN=Fixture" Version="{$packageVersion}" />
+        </Package>
+        XML);
+    if ($withSignature) {
+        $archive->addFromString('AppxSignature.p7x', 'PKCX synthetic signature marker');
+    }
+    expect($archive->close())->toBeTrue();
+
+    $hash = hash_file('sha256', $temp);
+    $path = $directory."/4.5.6-{$hash}.msix";
+    expect(File::move($temp, $path))->toBeTrue();
+    config(['schooltool.version' => '4.5.6', 'schooltool.windows_explorer_msix_sha256' => strtoupper($hash)]);
+
+    return $path;
+}
+
 it('uses the same personal root from a directly signed-in linked account and returns the selected file bytes', function (): void {
     $owner = windowsExplorerUser();
     $linked = windowsExplorerUser();
@@ -123,6 +149,69 @@ it('offers the unsigned pilot package only in the local environment', function (
         $this->get(route('admin.windows-explorer.package'))->assertDownload('Schooltool-Explorer.zip');
     } finally {
         File::delete($package);
+    }
+});
+
+it('offers the approved MSIX of the current Schooltool release as a private direct download', function (): void {
+    $path = windowsExplorerReleasePackage();
+    try {
+        app()->instance('env', 'production');
+        $this->actingAs(windowsExplorerUser());
+        $this->get(route('admin.windows-explorer.setup'))->assertSee('Windows-Client kostenlos herunterladen');
+
+        $url = route('admin.windows-explorer.package');
+        $download = $this->get($url)
+            ->assertDownload('Schooltool-Explorer-4.5.6.msix')
+            ->assertHeader('Content-Type', 'application/msix')
+            ->assertHeader('Content-Length', (string) filesize($path));
+        expect($download->headers->get('Cache-Control'))->toContain('private', 'no-store');
+        expect($download->baseResponse->getFile()->getContent())->toBe(File::get($path));
+        $this->head($url)->assertOk()->assertHeader('Content-Length', (string) filesize($path));
+    } finally {
+        File::delete($path);
+    }
+});
+
+it('withholds the production download when the release checks fail', function (string $problem): void {
+    $path = windowsExplorerReleasePackage(
+        packageVersion: $problem === 'different version' ? '4.5.60.0' : '4.5.6.0',
+        withSignature: $problem !== 'unsigned',
+    );
+    try {
+        app()->instance('env', 'production');
+        $this->actingAs(windowsExplorerUser());
+        match ($problem) {
+            'no approved hash' => config(['schooltool.windows_explorer_msix_sha256' => null]),
+            'missing file' => File::delete($path),
+            'modified file' => File::append($path, 'altered bytes'),
+            default => null,
+        };
+
+        $this->get(route('admin.windows-explorer.setup'))
+            ->assertOk()
+            ->assertSee('Der Windows-Client steht noch nicht zum Download bereit.')
+            ->assertDontSee('Windows-Client kostenlos herunterladen');
+        $this->get(route('admin.windows-explorer.package'))->assertNotFound();
+    } finally {
+        File::delete($path);
+    }
+})->with(['no approved hash', 'missing file', 'modified file', 'unsigned', 'different version']);
+
+it('restricts the production MSIX to eligible signed-in accounts', function (): void {
+    $path = windowsExplorerReleasePackage();
+    try {
+        app()->instance('env', 'production');
+        $this->get(route('admin.windows-explorer.setup'))->assertDontSee('Windows-Client kostenlos herunterladen');
+        $this->get(route('admin.windows-explorer.package'))->assertUnauthorized();
+
+        $teacher = windowsExplorerUser('teacher');
+        $this->actingAs($teacher)->get(route('admin.windows-explorer.package'))->assertForbidden();
+        $this->get(route('admin.windows-explorer.setup'))->assertForbidden();
+
+        $inactive = windowsExplorerUser()->forceFill(['is_active' => false]);
+        $this->actingAs($inactive)->get(route('admin.windows-explorer.package'))->assertForbidden();
+    } finally {
+        File::delete($path);
     }
 });
 
