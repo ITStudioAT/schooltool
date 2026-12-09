@@ -204,6 +204,7 @@ class RestaurantHomepageAuthService
                     'data.email' => 'Die E-Mail-Adresse kann nicht verarbeitet werden.',
                 ]),
             };
+            abort_if($user->isExplicitlyInactive(), 423, 'Dieses Benutzerkonto ist gesperrt.');
 
             if ($registrationSource === 'existing_user' && $user->hasRole('lunch_candidate') && ! $user->hasRole('lunch_user')) {
                 if ($this->newUsersMustConfirmEmail($schoolId) && ! $this->userCanSkipRestaurantConfirmation($user)) {
@@ -575,7 +576,7 @@ class RestaurantHomepageAuthService
         /** @var User $user */
         $user = $context['user'];
 
-        return $user;
+        return User::query()->lockForUpdate()->findOrFail($user->id);
     }
 
     private function registerTeacherUser(int $schoolId, string $normalizedEmail): User
@@ -694,13 +695,13 @@ class RestaurantHomepageAuthService
         if (! $user->hasRole('lunch_candidate')
             || ! $user->email_verified_at
             || $user->restaurant_confirmed_at
+            || $user->isExplicitlyInactive()
             || ! $user->consumeToken2Fa2($token)) {
             return false;
         }
 
         $user->confirmed_at = $user->confirmed_at ?? now();
         $user->restaurant_confirmed_at = $user->restaurant_confirmed_at ?? now();
-        $user->is_active = 1;
         $user->save();
 
         if ($this->assignConfirmedRestaurantRole($user)) {
@@ -847,7 +848,7 @@ class RestaurantHomepageAuthService
             ->whereKey($userId)
             ->first();
 
-        if (! $user) {
+        if (! $user || $user->isExplicitlyInactive()) {
             abort(403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
         }
 

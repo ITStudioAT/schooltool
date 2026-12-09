@@ -100,6 +100,11 @@ class ImpersonationSession
     public function started(TakeImpersonation $event): void
     {
         $actorProof = session()->pull(self::MFA);
+        foreach ([$event->impersonator, $event->impersonated] as $user) {
+            if ($user instanceof User) {
+                session()->put($user->authSessionKey('web'), $user->auth_session_version);
+            }
+        }
         $this->syncPasswordHash($event->impersonated->getAuthPassword());
         $state = [
             'actor_id' => (int) $event->impersonator->getAuthIdentifier(),
@@ -117,6 +122,9 @@ class ImpersonationSession
     {
         $state = session()->pull(self::STATE, []);
         session()->forget(self::MFA);
+        if ($event->impersonated instanceof User) {
+            session()->forget($event->impersonated->authSessionKey('web'));
+        }
         if ($event->impersonator instanceof User && $this->matchesMfa($state['actor_mfa'] ?? null, $event->impersonator)) {
             session()->put(self::MFA, $state['actor_mfa']);
         }

@@ -124,14 +124,23 @@ class TeacherAccountController extends Controller
                     });
             }
 
+            $registeredUsers = 0;
+            $teacherUsers->lockForUpdate()->eachById(function (User $user) use ($isActive, &$registeredUsers): void {
+                $user->forceFill([
+                    'is_active' => $isActive,
+                    'students_timetables_teacher_listed' => true,
+                ]);
+                if ($user->isDirty()) {
+                    $user->save();
+                    $registeredUsers++;
+                }
+            });
+
             return [
                 'imported_teachers' => Teacher::query()
                     ->where('school_id', $authUser->school_id)
                     ->update(['is_active' => $isActive]),
-                'registered_users' => $teacherUsers->update([
-                    'is_active' => $isActive,
-                    'students_timetables_teacher_listed' => true,
-                ]),
+                'registered_users' => $registeredUsers,
             ];
         }, attempts: 3);
 

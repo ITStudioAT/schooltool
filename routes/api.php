@@ -551,14 +551,22 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::post('/admin/users/email_verification', [UserController::class, 'emailVerification'])->middleware('throttle:authentication');
 
     /* homepage/register */
-    Route::get('/homepage/register/config', [RegisterController::class, 'config'])->middleware('tool-licensed:Anmeldetool');
-    Route::post('/homepage/register/check_email', [RegisterController::class, 'checkEmail'])->middleware(['tool-licensed:Anmeldetool', 'throttle:authentication']);
-    Route::post('/homepage/register/confirm_email', [RegisterController::class, 'confirmEmail'])->middleware(['tool-licensed:Anmeldetool', 'throttle:authentication']);
-    Route::post('/homepage/register/save_user_data', [RegisterController::class, 'saveUserData'])->middleware(['tool-licensed:Anmeldetool', 'throttle:authentication']);
-    Route::post('/homepage/register/login_token', [RegisterController::class, 'loginToken'])->middleware(['tool-licensed:Anmeldetool', 'throttle:authentication']);
-    Route::get('/homepage/register/load_register_and_user', [RegisterController::class, 'loadRegisterAndUser'])->middleware(['auth:sanctum', 'tool-licensed:Anmeldetool']);
-    Route::post('/homepage/register/book', [RegisterController::class, 'book'])->middleware(['auth:sanctum', 'tool-licensed:Anmeldetool']);
-    Route::post('/homepage/register/delete_booking', [RegisterController::class, 'deleteBooking'])->middleware(['auth:sanctum', 'tool-licensed:Anmeldetool']);
+    Route::prefix('homepage/register')->middleware(StartSession::class)->group(function (): void {
+        Route::get('/config', [RegisterController::class, 'config'])->middleware('tool-licensed:Anmeldetool');
+
+        Route::middleware(['tool-licensed:Anmeldetool', 'throttle:authentication'])->group(function (): void {
+            Route::post('/check_email', [RegisterController::class, 'checkEmail']);
+            Route::post('/confirm_email', [RegisterController::class, 'confirmEmail']);
+            Route::post('/save_user_data', [RegisterController::class, 'saveUserData']);
+            Route::post('/login_token', [RegisterController::class, 'loginToken']);
+        });
+
+        Route::middleware(['auth:register,sanctum', 'tool-licensed:Anmeldetool,auth'])->group(function (): void {
+            Route::get('/load_register_and_user', [RegisterController::class, 'loadRegisterAndUser']);
+            Route::post('/book', [RegisterController::class, 'book']);
+            Route::post('/delete_booking', [RegisterController::class, 'deleteBooking']);
+        });
+    });
 
     // Public: returns a guest-safe "not impersonating" response when unauthenticated.
     Route::get('/admin/impersonation/status', [ImpersonationController::class, 'status'])

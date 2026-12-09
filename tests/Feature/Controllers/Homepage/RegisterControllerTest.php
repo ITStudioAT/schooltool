@@ -8,7 +8,10 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -64,6 +67,60 @@ beforeEach(function () {
     $this->user->assignRole('register_user');
 
     Notification::fake();
+});
+
+it('keeps a staff booking login out of the admin area and revokes it on account suspension', function () {
+    $user = $this->user;
+    $user->assignRole(Role::findOrCreate('admin', 'web'));
+    $code = $user->setToken2Fa(10);
+    $user->forceFill([
+        'two_factor_secret' => encrypt(Str::random(32)),
+        'two_factor_confirmed_at' => now(),
+    ])->save();
+    $this->withHeader('Origin', config('app.url'));
+
+    $response = $this->postJson('/api/homepage/register/login_token', ['data' => [
+        'step' => 'LOGIN_TOKEN',
+        'user_id' => $user->id,
+        'school_id' => $user->school_id,
+        'register_id' => $this->register->id,
+        'email' => $user->email,
+        'token_2fa' => $code,
+    ]])->assertOk()->assertJsonPath('step', 'OK');
+    $response->assertCookieMissing(Auth::guard('web')->getRecallerName());
+    carryAdminSessionCookie($this, $response);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+
+    $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
+    $this->getJson('/api/homepage/register/load_register_and_user')->assertOk()
+        ->assertJsonPath('config.user.id', $user->id);
+    $this->postJson('/api/homepage/register/book', ['data' => [
+        'register_id' => $this->register->id,
+        'register_date_id' => $this->registerDate->id,
+        'student_first_name' => 'Test',
+        'student_last_name' => 'Buchung',
+    ]])->assertOk();
+    $booking = RegisterDateBooking::query()->where('user_id', $user->id)->firstOrFail();
+    $this->postJson('/api/homepage/register/delete_booking', ['booking_id' => $booking->id])->assertOk();
+
+    $user->forceFill(['is_active' => false])->save();
+    $user->forceFill(['is_active' => true])->save();
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson('/api/homepage/register/load_register_and_user')->assertUnauthorized();
+});
+
+it('returns only safe formatted descriptions from legacy storage in both public responses', function () {
+    $allowed = '<p>Bitte <strong>Unterlagen</strong> mitnehmen.</p>';
+    DB::table('registers')->where('id', $this->register->id)->update([
+        'description_on_website' => $allowed.'<script>ignored</script>',
+    ]);
+
+    $this->getJson("/api/homepage/register/config?school={$this->school->short_name}")
+        ->assertOk()->assertJsonPath('registers.0.description_on_website', $allowed);
+    $this->actingAs($this->user)->getJson('/api/homepage/register/load_register_and_user')
+        ->assertOk()->assertJsonPath('register.description_on_website', $allowed);
 });
 
 describe('config', function () {
@@ -395,6 +452,8 @@ describe('saveUserData', function () {
             ->and($user->first_name)->toBe('NewFirst')
             ->and($user->phone)->toBe('1234567890')
             ->and($user->hasRole('register_user'))->toBeTrue();
+        $this->assertAuthenticatedAs($user, 'register');
+        $this->assertGuest('web');
     });
 
     it('returns 401 with invalid token', function () {

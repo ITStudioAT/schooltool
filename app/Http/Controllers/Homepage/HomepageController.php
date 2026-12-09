@@ -594,6 +594,7 @@ class HomepageController extends Controller
         if (Auth::check()) {
             Auth::guard('web')->logout();
         }
+        Auth::guard('register')->logoutCurrentDevice();
 
         session()->invalidate();
         session()->regenerateToken();

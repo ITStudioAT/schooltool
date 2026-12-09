@@ -37,6 +37,8 @@ class StudentService
         $resolvedEmail = $importEmail !== '' ? $importEmail : "import116.{$import116User->id}@schooltool.noemail";
 
         $user = $this->existingUserForImport116($import116User);
+        abort_if($user?->isExplicitlyInactive() && $user->auth_session_version !== null, 403, 'Dieses Benutzerkonto ist gesperrt.');
+
         if ($user && $preserveExistingProfile) {
             $user->schoolyear_id = $import116User->schoolyear_id;
             $user->is_active = 1;

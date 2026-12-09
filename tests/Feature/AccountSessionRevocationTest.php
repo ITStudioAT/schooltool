@@ -1,0 +1,88 @@
+<?php
+
+use App\Models\School;
+use App\Models\Schoolyear;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Spatie\Permission\Models\Role;
+
+uses(RefreshDatabase::class);
+
+beforeEach(function () {
+    $this->school = School::factory()->create();
+    $schoolyear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+    $this->password = Str::password(24);
+    $this->user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'password' => Hash::make($this->password),
+        'confirmed_at' => now(),
+        'email_verified_at' => now(),
+        'is_active' => true,
+        'is_2fa' => false,
+    ]);
+    $this->user->assignRole(Role::findOrCreate('teacher', 'web'));
+});
+
+it('requires a new login after an administrator suspends and reactivates an account', function () {
+    $this->withHeader('Origin', config('app.url'));
+    $credentials = ['data' => [
+        'step' => 'LOGIN_ENTER_PASSWORD',
+        'email' => $this->user->email,
+        'password' => $this->password,
+        'remember' => true,
+        'school' => ['id' => $this->school->id],
+    ]];
+    $login = $this->postJson('/api/admin/login_step_2', $credentials)
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    expect($this->user->refresh()->remember_token)->not->toBeNull();
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson('/api/admin/navigation/profile_menu')->assertOk();
+
+    $admin = User::factory()->create(['school_id' => $this->school->id, 'is_active' => true]);
+    $admin->assignRole(Role::findOrCreate('admin', 'web'));
+    session()->flush();
+    Auth::forgetGuards();
+    $this->withUnencryptedCookie(config('session.cookie'), '')->actingAs($admin, 'web');
+    $this->postJson('/api/admin/users20/toggle_is_active', ['user_id' => $this->user->id, 'is_active' => false])
+        ->assertOk();
+    expect($this->user->refresh()->remember_token)->toBeNull()
+        ->and($this->user->auth_session_version)->not->toBeNull();
+    $this->postJson('/api/admin/users20/toggle_is_active', ['user_id' => $this->user->id, 'is_active' => true])
+        ->assertOk();
+
+    session()->flush();
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
+    session()->flush();
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->withUnencryptedCookie(config('session.cookie'), '');
+    $freshLogin = $this->postJson('/api/admin/login_step_2', $credentials)
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    carryAdminSessionCookie($this, $freshLogin);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson('/api/admin/navigation/profile_menu')->assertOk();
+});
+
+it('revokes API tokens on account suspension and does not restore them on reactivation', function () {
+    $token = $this->user->createToken('test-client')->plainTextToken;
+    $this->withToken($token)->getJson('/api/admin/navigation/profile_menu')->assertOk();
+    $this->user->forceFill(['is_active' => false])->save();
+    expect($this->user->tokens()->exists())->toBeFalse();
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
+    $this->user->forceFill(['is_active' => true])->save();
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
+});

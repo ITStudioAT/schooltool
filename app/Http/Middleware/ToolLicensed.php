@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\School;
+use App\Models\User;
 use App\Services\AccessScopeService;
 use App\Services\LicenceService;
 use App\Services\ParentStudentAccessService;
@@ -23,7 +24,10 @@ class ToolLicensed
         $licenceService = app(LicenceService::class);
         $moduleStatusService = app(SchoolToolModuleStatusService::class);
 
-        $school = $this->resolveSchool($request, $schoolSource);
+        $user = $request->is('api/homepage/register/*')
+            ? (Auth::guard('register')->user() ?? Auth::user())
+            : Auth::user();
+        $school = $this->resolveSchool($request, $schoolSource, $user);
         $moduleKey = $moduleStatusService->moduleKeyForLicence($licenceName);
         if ($moduleKey) {
             $usesAdminModuleVisibility = $request->is('admin/*')
@@ -43,7 +47,7 @@ class ToolLicensed
         }
 
         $candidateRoleNames = $this->normalizeCandidateRoleNames($candidateRoleNames);
-        $status = $licenceService->toolAccessStatusForUser(Auth::user(), $school, $licenceName, $candidateRoleNames);
+        $status = $licenceService->toolAccessStatusForUser($user, $school, $licenceName, $candidateRoleNames);
         if ($status !== 'active') {
             return $this->deny($request, $status);
         }
@@ -51,10 +55,8 @@ class ToolLicensed
         return $next($request);
     }
 
-    private function resolveSchool(Request $request, string $schoolSource): ?School
+    private function resolveSchool(Request $request, string $schoolSource, ?User $user): ?School
     {
-        $user = Auth::user();
-
         if ($schoolSource === 'auth') {
             return $user?->selectedSchool;
         }

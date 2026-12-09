@@ -13,7 +13,6 @@ use App\Http\Resources\Homepage\LicenceResource;
 use App\Http\Resources\Homepage\RegisterResource;
 use App\Http\Resources\Homepage\SchoolResource;
 use App\Models\Register;
-use App\Models\School;
 use App\Models\User;
 use App\Services\AdminService;
 use App\Services\RegisterDateBookingService;
@@ -30,11 +29,8 @@ class RegisterController extends Controller
         $school_short = $request->query('school');
 
         if (! is_string($school_short) || trim($school_short) === '') {
-            if (Auth::check()) {
-                $user = Auth::user();
-                $school = School::findOrFail($user->school_id);
-                $school_short = $school->short_name;
-            }
+            $user = Auth::guard('register')->user() ?? Auth::guard('web')->user();
+            $school_short = $user?->selectedSchool?->short_name ?? '';
         }
 
         $app = 'Anmeldetool';
@@ -143,8 +139,7 @@ class RegisterController extends Controller
 
         // User einloggen
         $user->assignRole('register_user');
-        Auth::guard('web')->login($user, true);
-        session()->regenerate();
+        Auth::guard('register')->login($user);
 
         $data['step'] = 'OK';
 
@@ -161,9 +156,6 @@ class RegisterController extends Controller
         if (! $user = User::where('id', $data['user_id'])->where('school_id', $data['school_id'])->where('email', $data['email'])->first()) {
             abort(422, 'Ungültige Anmeldedaten');
         }
-        $user->register_id = $data['register_id'];
-        $user->save();
-
         if (! $registerService->checkToken($user, $data)) {
             abort(401, 'Das Token ist falsch oder abgelaufen');
         }
@@ -172,10 +164,9 @@ class RegisterController extends Controller
             abort(401, 'Das Token ist falsch oder abgelaufen');
         }
 
-        // User einloggen
+        $registerService->setToUser($user, (int) $data['register_id']);
         $user->assignRole('register_user');
-        Auth::guard('web')->login($user, true);
-        session()->regenerate();
+        Auth::guard('register')->login($user);
 
         $data['step'] = 'OK';
 

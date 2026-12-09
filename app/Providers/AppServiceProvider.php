@@ -36,6 +36,8 @@ use Illuminate\Support\Str;
 use Laravel\Fortify\Fortify;
 use Laravel\Pulse\Facades\Pulse;
 use Laravel\Sanctum\Events\TokenAuthenticated;
+use Laravel\Sanctum\PersonalAccessToken;
+use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -214,7 +216,15 @@ class AppServiceProvider extends ServiceProvider
         Event::subscribe(TwoFactorSecuritySubscriber::class);
         Event::subscribe(StudentTimetableV3SessionSubscriber::class);
         Event::listen(Login::class, function (Login $event): void {
-            if ($event->guard !== 'web' || ! $event->user instanceof User || ! Auth::guard('web')->viaRemember()) {
+            if (! $event->user instanceof User || ! in_array($event->guard, ['web', 'register'], true)) {
+                return;
+            }
+
+            if (request()->hasSession()) {
+                request()->session()->put($event->user->authSessionKey($event->guard), $event->user->auth_session_version);
+            }
+
+            if ($event->guard !== 'web' || ! Auth::guard('web')->viaRemember()) {
                 return;
             }
 
@@ -222,6 +232,9 @@ class AppServiceProvider extends ServiceProvider
                 'login_at' => now(),
                 'login_ip' => request()->ip(),
             ])->save();
+        });
+        Sanctum::authenticateAccessTokensUsing(function (PersonalAccessToken $token, bool $isValid): bool {
+            return $isValid && (! $token->tokenable instanceof User || ! $token->tokenable->isExplicitlyInactive());
         });
         Event::listen([Authenticated::class, TokenAuthenticated::class], function (Authenticated|TokenAuthenticated $event): void {
             $user = $event instanceof Authenticated ? $event->user : $event->token->tokenable;

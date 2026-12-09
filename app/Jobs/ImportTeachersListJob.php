@@ -206,7 +206,11 @@ class ImportTeachersListJob implements ShouldQueue
 
             User::teachers($this->schoolId)
                 ->whereDoesntHave('roles', fn ($query) => $query->whereIn('name', ['admin', 'super_admin']))
-                ->update(['is_active' => false]);
+                ->where(fn ($query) => $query->whereNull('email')
+                    ->orWhereNotIn(DB::raw('LOWER(TRIM(email))'), array_keys($importedTeachers)))
+                ->where(fn ($query) => $query->whereNull('is_active')->orWhere('is_active', true))
+                ->lockForUpdate()
+                ->eachById(fn (User $user) => $user->forceFill(['is_active' => false])->save());
 
             $registeredUsersByEmail = User::query()
                 ->where('school_id', $this->schoolId)

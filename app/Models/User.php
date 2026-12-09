@@ -9,6 +9,7 @@ use App\Traits\UserTrait;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Auth\MustVerifyEmail as MustVerifyEmailContract;
+use Illuminate\Contracts\Session\Session;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -37,6 +38,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property Carbon|null $email_verified_at
  * @property string|null $password
  * @property string|null $remember_token
+ * @property string|null $auth_session_version
  * @property string|null $two_factor_secret
  * @property string|null $two_factor_recovery_codes
  * @property Carbon|null $two_factor_confirmed_at
@@ -199,6 +201,7 @@ class User extends Authenticatable implements MustVerifyEmailContract
     protected $hidden = [
         'password',
         'remember_token',
+        'auth_session_version',
         'token_2fa',
         'token_2fa_expires_at',
         'token_2fa_2',
@@ -206,6 +209,48 @@ class User extends Authenticatable implements MustVerifyEmailContract
         'two_factor_secret',
         'two_factor_recovery_codes',
     ];
+
+    protected static function booted(): void
+    {
+        static::updating(function (User $user): void {
+            if (! $user->isDirty('is_active')) {
+                return;
+            }
+
+            if ($user->isExplicitlyInactive()) {
+                $user->forceFill([
+                    'auth_session_version' => (string) Str::uuid(),
+                    'remember_token' => null,
+                    'token_2fa' => null,
+                    'token_2fa_expires_at' => null,
+                    'token_2fa_2' => null,
+                    'token_2fa_2_expires_at' => null,
+                ]);
+            }
+
+            $previous = $user->getOriginal('is_active');
+            if ($user->isExplicitlyInactive() || ($previous !== null && ! (bool) $previous)) {
+                $user->tokens()->delete();
+            }
+        });
+    }
+
+    public function isExplicitlyInactive(): bool
+    {
+        return $this->is_active !== null && ! (bool) $this->is_active;
+    }
+
+    public function authSessionKey(string $guard): string
+    {
+        return 'auth.session_version.'.$guard.'.'.$this->getAuthIdentifier();
+    }
+
+    public function matchesAuthSession(Session $session, string $guard): bool
+    {
+        $key = $this->authSessionKey($guard);
+
+        return $session->exists($key) && $session->get($key) === $this->auth_session_version;
+    }
 
     /**
      * Get the attributes that should be cast.

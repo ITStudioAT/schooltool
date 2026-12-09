@@ -90,7 +90,9 @@ class RegisterService
     public function loadRegisterAndUser($user): array
     {
         $school = School::findOrFail($user->school_id);
-        $register = Register::findOrFail($user->register_id);
+        $register = Register::query()
+            ->where('school_id', $user->school_id)
+            ->findOrFail($user->register_id);
 
         $licenceCheck = $this->checkLicenceAndSchool($school->short_name, 'Anmeldetool');
 
@@ -221,7 +223,7 @@ class RegisterService
     {
         $user = $user->fresh();
 
-        return $user
+        return $user && ! $user->isExplicitlyInactive()
             && $user->token_2fa === $data['token_2fa']
             && $user->token_2fa_expires_at !== null
             && ! $user->token_2fa_expires_at->isPast();

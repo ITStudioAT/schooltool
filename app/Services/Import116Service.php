@@ -23,6 +23,7 @@ class Import116Service
         $resolvedEmail = $importEmail !== '' ? $importEmail : "import116.{$import116User->id}@schooltool.noemail";
 
         $user = $this->resolveExistingUser($import116User);
+        abort_if($user?->isExplicitlyInactive(), 423, 'Dieses Benutzerkonto ist gesperrt.');
 
         if (! $user) {
             $user = new User;
@@ -85,6 +86,7 @@ class Import116Service
         if ((int) ($import116User->user_id ?? 0) > 0) {
             $directUser = User::where('id', (int) $import116User->user_id)
                 ->where('school_id', $schoolId)
+                ->lockForUpdate()
                 ->first();
             if ($directUser) {
                 return $directUser;
@@ -94,6 +96,7 @@ class Import116Service
         $linkedUser = User::where('school_id', $schoolId)
             ->where('import116_id', $importId)
             ->orderByDesc('id')
+            ->lockForUpdate()
             ->first();
         if ($linkedUser) {
             return $linkedUser;
@@ -103,6 +106,7 @@ class Import116Service
         if ($importEmail !== '') {
             return User::where('school_id', $schoolId)
                 ->where('email', $importEmail)
+                ->lockForUpdate()
                 ->first();
         }
 

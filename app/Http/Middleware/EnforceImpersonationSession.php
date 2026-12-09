@@ -31,7 +31,7 @@ class EnforceImpersonationSession
         $matches = ($state['actor_id'] ?? null) === $actorId
             && $targetId !== null && ($state['target_id'] ?? null) === (int) $targetId;
         $actor = $matches ? User::query()->find($actorId) : null;
-        $canReturn = $this->security->authorizedActor($actor);
+        $canReturn = $this->security->authorizedActor($actor) && $actor->matchesAuthSession($session, 'web');
 
         $mfaEnabled = $actor?->hasEnabledTwoFactorAuthentication();
         if ($canReturn && $mfaEnabled && ($state['expires_at'] ?? 0) > now()->timestamp) {

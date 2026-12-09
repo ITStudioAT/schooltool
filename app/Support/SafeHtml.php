@@ -71,7 +71,7 @@ class SafeHtml
         try {
             $document->loadHTML(
                 '<?xml encoding="utf-8" ?><div data-safe-html-root="1">'.$html.'</div>',
-                LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD,
+                LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NONET,
             );
 
             $root = $document->getElementsByTagName('div')->item(0);

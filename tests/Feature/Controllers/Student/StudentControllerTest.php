@@ -290,15 +290,40 @@ test('student import does not reactivate an inactive account with the student ro
     'using a code' => 'login_without_password',
 ]);
 
-test('matching import grants the student role and activates an existing account before identity verification', function (bool $isActive, string $loginType): void {
+test('student import does not reactivate a suspended account without the student role', function (): void {
+    Notification::fake();
+    $this->student->removeRole('student');
+    $this->student->forceFill(['is_active' => true])->save();
+    $this->student->forceFill(['is_active' => false])->save();
+    Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => $this->student->email,
+        'user_id' => $this->student->id,
+        'import_user_id' => $this->teacher->id,
+    ]);
+
+    $this->postJson('/api/homepage/student/login_step_email', [
+        'type' => 'login_without_password',
+        'school_id' => $this->school->id,
+        'email' => $this->student->email,
+    ])->assertForbidden();
+
+    expect($this->student->refresh()->isExplicitlyInactive())->toBeTrue()
+        ->and($this->student->hasRole('student'))->toBeFalse();
+    Notification::assertNothingSent();
+});
+
+test('matching import grants the student role to an active account or an unactivated placeholder', function (bool $isActive, string $loginType): void {
     $this->travelTo(Carbon::parse('2026-03-29 22:05:00', 'UTC')->setTimezone('Europe/Vienna'));
     Notification::fake();
     $this->student->removeRole('student');
     if ($isActive) {
         $this->student->assignRole('teacher');
     }
-    $this->student->is_active = $isActive;
-    $this->student->save();
+    // Load the historical placeholder state without simulating an administrative suspension.
+    User::query()->whereKey($this->student->id)->update(['is_active' => $isActive]);
+    $this->student->refresh();
     $originalPassword = $this->student->password;
     $usersBefore = User::query()->count();
 

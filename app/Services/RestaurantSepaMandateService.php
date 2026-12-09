@@ -32,10 +32,7 @@ class RestaurantSepaMandateService
     public function bootstrapFlow(User $user, string $entryPoint = 'login'): ?array
     {
         $flow = DB::transaction(function () use ($entryPoint, $user): ?array {
-            $lockedUser = User::query()
-                ->whereKey($user->id)
-                ->lockForUpdate()
-                ->firstOrFail();
+            $lockedUser = $this->lockActor($user);
 
             if (! $this->requiresMandate($lockedUser)) {
                 return null;
@@ -55,7 +52,7 @@ class RestaurantSepaMandateService
         if ($flow !== null) {
             session()->put(
                 'restaurant.sepa_flow_bindings.'.(string) $flow['flow_uuid'],
-                (int) $user->id,
+                ['user_id' => $user->id, 'auth_session_version' => $user->auth_session_version],
             );
         }
 
@@ -68,13 +65,13 @@ class RestaurantSepaMandateService
             return $authenticatedUser;
         }
 
-        $boundUserId = session()->get('restaurant.sepa_flow_bindings.'.$flowUuid);
+        $binding = session()->get('restaurant.sepa_flow_bindings.'.$flowUuid);
+        abort_unless(is_array($binding) && isset($binding['user_id']) && array_key_exists('auth_session_version', $binding), 401);
 
-        if (! is_numeric($boundUserId)) {
-            abort(401);
-        }
+        $user = User::query()->find($binding['user_id']);
+        abort_unless($user && ! $user->isExplicitlyInactive() && $user->auth_session_version === $binding['auth_session_version'], 401);
 
-        return User::query()->findOrFail((int) $boundUserId);
+        return $user;
     }
 
     public function requiresMandate(User $user): bool
@@ -467,10 +464,13 @@ class RestaurantSepaMandateService
 
     private function lockActor(User $actor): User
     {
-        return User::query()
+        $user = User::query()
             ->whereKey($actor->id)
             ->lockForUpdate()
             ->firstOrFail();
+        abort_if($user->isExplicitlyInactive() || $user->auth_session_version !== $actor->auth_session_version, 401);
+
+        return $user;
     }
 
     private function requireState(RestaurantSepaMandate $mandate, string $expectedState, string $message): void

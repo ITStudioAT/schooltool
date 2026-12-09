@@ -554,6 +554,41 @@ it('returns all lunch users linked to one parent email', function () {
         ->assertJsonPath('matched_users_count', 2);
 });
 
+it('preserves an account suspension during restaurant registration and sign-in', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'is_active' => false,
+    ]);
+
+    $data = ['school_id' => $this->school->id, 'email' => $user->email];
+    $this->postJson('/api/homepage/restaurant/register', ['data' => $data])->assertStatus(423);
+    expect($user->refresh()->isExplicitlyInactive())->toBeTrue()
+        ->and($user->hasRole('lunch_user'))->toBeFalse();
+
+    $user->assignRole('lunch_user');
+    $this->postJson('/api/homepage/restaurant/send_login_code', ['data' => $data + ['user_id' => $user->id]])
+        ->assertForbidden();
+    $this->assertGuest('web');
+    Notification::assertNothingSent();
+});
+
+it('preserves an account suspension when registering from a linked import record', function () {
+    $user = User::factory()->create(['school_id' => $this->school->id, 'is_active' => false]);
+    $import = Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $user->id,
+        'email' => 'import-school@example.com',
+    ]);
+
+    $this->postJson('/api/homepage/restaurant/register', ['data' => [
+        'school_id' => $this->school->id,
+        'email' => $import->email,
+    ]])->assertStatus(423);
+    expect($user->refresh()->isExplicitlyInactive())->toBeTrue();
+    $this->assertGuest('web');
+});
+
 it('adds lunch_user to an existing same-school user during registration', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,

@@ -1,0 +1,52 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use App\Models\User;
+use Closure;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Symfony\Component\HttpFoundation\Response;
+
+class EnsureActiveAccountSession
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        if (! $request->hasSession()) {
+            return $next($request);
+        }
+
+        $session = $request->session();
+        $guards = $request->is('api/homepage/register/*') ? ['web', 'register'] : ['web'];
+
+        foreach ($guards as $name) {
+            $guard = Auth::guard($name);
+            $user = $guard->user();
+            if (! $user instanceof User) {
+                continue;
+            }
+
+            if (! $user->isExplicitlyInactive()
+                && (! $session->has($guard->getName()) || $user->matchesAuthSession($session, $name))) {
+                continue;
+            }
+
+            $guard->logoutCurrentDevice();
+            $session->forget($user->authSessionKey($name));
+            if ($name === 'web') {
+                $session->invalidate();
+                $session->regenerateToken();
+            } else {
+                $session->regenerate(true);
+            }
+
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json(['message' => 'Bitte melden Sie sich erneut an.'], 401);
+            }
+
+            return redirect('/admin/login');
+        }
+
+        return $next($request);
+    }
+}

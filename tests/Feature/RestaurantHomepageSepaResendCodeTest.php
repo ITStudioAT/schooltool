@@ -47,6 +47,23 @@ beforeEach(function () {
     Role::firstOrCreate(['name' => 'lunch_user', 'guard_name' => 'web']);
 });
 
+test('requires a new restaurant mandate session after an account has been suspended', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+    ]);
+    $user->assignRole('lunch_user');
+    $flow = app(RestaurantSepaMandateService::class)->bootstrapFlow($user);
+    expect($flow)->not->toBeNull();
+
+    $user->forceFill(['is_active' => false])->save();
+    $user->forceFill(['is_active' => true])->save();
+
+    $this->postJson('/api/homepage/restaurant/sepa/complete', ['data' => ['flow_uuid' => $flow['flow_uuid']]])
+        ->assertUnauthorized();
+    $this->assertGuest('web');
+});
+
 test('resends the restaurant sepa confirmation code for an active pending flow', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
