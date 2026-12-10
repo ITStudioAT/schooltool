@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 function assertRestaurantConfirmationMailSent(string $email): void
@@ -118,22 +119,144 @@ it('signs a lunch user in after verifying the first email code', function () {
     Notification::assertCount(1);
 });
 
-it('requires the regular MFA login for a lunch account protected by email MFA', function () {
+it('verifies a lunch user password before requesting the configured second factor', function (bool $authenticator, bool $privileged) {
+    $google2fa = new Google2FA;
+    $secret = $authenticator ? $google2fa->generateSecretKey() : null;
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
-        'is_2fa' => true,
+        'password' => Hash::make('restaurant-secret'),
+        'is_active' => true,
+        'is_2fa' => ! $authenticator,
+        'email_2fa' => 'second-factor@example.test',
+        'two_factor_secret' => $secret ? encrypt($secret) : null,
+        'two_factor_confirmed_at' => $secret ? now() : null,
     ]);
     $user->assignRole('lunch_user');
+    if ($privileged) {
+        $user->assignRole(Role::findOrCreate('admin', 'web'));
+    }
+    $data = ['school_id' => $this->school->id, 'email' => $user->email];
+    $passwordUrl = '/api/homepage/restaurant/login_with_password';
+    $codeUrl = '/api/homepage/restaurant/verify_password_code';
+    $this->withHeader('Origin', config('app.url'));
 
-    verifyRestaurantLookup($this, ['data' => [
-        'school_id' => $this->school->id,
-        'email' => $user->email,
-        'login_after_verification' => true,
-    ]])->assertStatus(423);
+    $this->postJson('/api/homepage/restaurant/check_email', ['data' => $data])
+        ->assertOk()->assertExactJson(['status' => 'VERIFY_EMAIL', 'email' => $user->email]);
+    $this->postJson($passwordUrl, ['data' => $data + ['password' => 'wrong-restaurant-secret']])
+        ->assertOk()->assertJsonPath('status', 'RETRY_PASSWORD');
+    $this->postJson($codeUrl, ['data' => $data + ['token_2fa' => '000000']])->assertStatus(423);
+    Notification::assertNothingSent();
+    $this->assertGuest('web');
+
+    $response = $this->postJson($passwordUrl, ['data' => $data + ['password' => 'restaurant-secret']])
+        ->assertOk()->assertExactJson(['status' => 'VERIFY_PASSWORD_CODE', 'email' => $user->email, 'authenticator' => $authenticator]);
+    carryAdminSessionCookie($this, $response);
 
     $this->assertGuest('web');
     expect($user->fresh()->login_at)->toBeNull();
+
+    if ($authenticator) {
+        Notification::assertNothingSent();
+        $code = $google2fa->getCurrentOtp($secret);
+    } else {
+        Notification::assertCount(1);
+        Notification::assertSentOnDemand(StandardEmail::class, fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === $user->email_2fa);
+        $code = lastAdminEmailCode();
+    }
+
+    $wrongCode = $code === '000000' ? '000001' : '000000';
+    $this->postJson($codeUrl, ['data' => $data + ['token_2fa' => $wrongCode]])->assertUnprocessable();
+    $this->assertGuest('web');
+
+    $login = $this->postJson($codeUrl, ['data' => $data + ['token_2fa' => $code]])
+        ->assertOk()->assertJsonPath('status', 'LOGGED_IN')
+        ->assertSessionHas('auth.module', 'restaurant')
+        ->assertSessionMissing('restaurant.password_challenge');
+    $this->assertAuthenticatedAs($user, 'web');
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    $this->getJson('/api/homepage/restaurant/bookings')->assertOk();
+    $this->getJson('/api/admin/restaurant/bookings')->assertForbidden();
+})->with([
+    'email MFA' => [false, false],
+    'authenticator MFA' => [true, false],
+    'privileged authenticator MFA' => [true, true],
+]);
+
+it('enrolls a privileged lunch user and finishes login entirely in the restaurant', function (bool $legacyMfa) {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'password' => Hash::make('restaurant-secret'),
+        'is_active' => true,
+        'is_2fa' => $legacyMfa,
+        'email_2fa' => $legacyMfa ? 'restaurant-factor@example.test' : null,
+        'email_2fa_verified_at' => $legacyMfa ? now() : null,
+    ]);
+    $user->assignRole(['lunch_user', Role::findOrCreate('admin', 'web')]);
+    $data = ['school_id' => $this->school->id, 'email' => $user->email];
+    $codeUrl = '/api/homepage/restaurant/verify_password_code';
+    $this->withHeader('Origin', config('app.url'));
+
+    $response = $this->postJson('/api/homepage/restaurant/login_with_password', [
+        'data' => $data + ['password' => 'restaurant-secret'],
+    ])->assertOk()->assertJsonPath('status', 'VERIFY_PASSWORD_CODE')
+        ->assertJsonPath('enrollment', true)->assertJsonMissingPath('manual_key');
+    carryAdminSessionCookie($this, $response);
+    $expectedMail = $legacyMfa ? $user->email_2fa : $user->email;
+    Notification::assertCount(1);
+    Notification::assertSentOnDemand(StandardEmail::class, fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === $expectedMail);
+    $this->assertGuest('web');
+
+    $emailCode = lastAdminEmailCode();
+    $setup = $this->postJson($codeUrl, ['data' => $data + ['token_2fa' => $emailCode]])
+        ->assertOk()->assertJsonPath('status', 'ENROLL_PASSWORD_AUTHENTICATOR')
+        ->assertJsonMissingPath('recovery_codes');
+    carryAdminSessionCookie($this, $setup);
+    $this->assertGuest('web');
+    expect($user->fresh()->two_factor_confirmed_at)->toBeNull();
+
+    $code = (new Google2FA)->getCurrentOtp($setup->json('manual_key'));
+    $wrongCode = $code === '000000' ? '000001' : '000000';
+    $this->postJson($codeUrl, ['data' => $data + ['token_2fa' => $wrongCode]])->assertUnprocessable();
+    $this->postJson('/api/admin/authenticator-enrollment', ['code' => $code])->assertUnauthorized();
+    $this->assertGuest('web');
+
+    $login = $this->postJson($codeUrl, ['data' => $data + ['token_2fa' => $code]])
+        ->assertOk()->assertJsonPath('status', 'LOGGED_IN')
+        ->assertJsonCount(8, 'recovery_codes')
+        ->assertJsonMissingPath('manual_key')
+        ->assertSessionHas('auth.module', 'restaurant');
+    expect($user->fresh()->hasEnabledTwoFactorAuthentication())->toBeTrue();
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    $this->getJson('/api/homepage/restaurant/bookings')->assertOk();
+    $this->getJson('/api/admin/restaurant/bookings')->assertForbidden();
+})->with(['primary address' => false, 'verified legacy MFA address' => true]);
+
+it('requires a new password check when the credentials change before the second factor', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'password' => Hash::make('restaurant-secret'),
+        'is_active' => true,
+        'is_2fa' => true,
+        'email_2fa' => 'second-factor@example.test',
+    ]);
+    $user->assignRole('lunch_user');
+    $data = ['school_id' => $this->school->id, 'email' => $user->email];
+    $this->withHeader('Origin', config('app.url'));
+    $response = $this->postJson('/api/homepage/restaurant/login_with_password', [
+        'data' => $data + ['password' => 'restaurant-secret'],
+    ])->assertOk()->assertJsonPath('status', 'VERIFY_PASSWORD_CODE');
+    carryAdminSessionCookie($this, $response);
+    $user->forceFill(['password' => Hash::make('new-restaurant-secret')])->save();
+
+    $this->postJson('/api/homepage/restaurant/verify_password_code', [
+        'data' => $data + ['token_2fa' => lastAdminEmailCode()],
+    ])->assertStatus(423);
+    $this->assertGuest('web');
 });
 
 it('requires a fresh login when the account credentials change after the email was sent', function () {
@@ -644,10 +767,10 @@ it('cannot establish a restaurant code session for an account with admin rights'
         'email' => $user->email,
         'user_id' => $user->id,
     ]];
-    $response = verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', $payload)->assertOk();
-    carryAdminSessionCookie($this, $response);
-    $payload['data']['token_2fa'] = lastAdminEmailCode();
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', $payload)->assertStatus(423);
+    $payload['data']['token_2fa'] = '000000';
     verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_code', $payload)->assertStatus(423);
+    Notification::assertNothingSent();
     $this->assertGuest('web');
 });
 
