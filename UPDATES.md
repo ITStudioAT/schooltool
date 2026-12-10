@@ -1,5 +1,15 @@
 # UPDATES
 
+## 3.56.8
+
+### Sicherheit
+
+- Lizenzrollen und Schuladmin-Rechte lassen sich nur nach einer Bestätigung für die konkrete Änderung bearbeiten. Die Stundenplanverwaltung schützt die Login-Adressen privilegierter Konten.
+- Hopp wechselt zwischen bestätigten Konten. Bei geschützten Zielkonten kann Schooltool eine frische Authenticator-Bestätigung aus demselben Browser verwenden.
+- Nach einem bestätigten Wechsel der Login-Adresse erneuert Schooltool die aktuelle Sitzung und widerruft ältere Sitzungen und API-Tokens.
+- Neue Unterrichtssicherungen sind verschlüsselt und signiert. Altarchive können nach einer Wiederherstellungsprüfung in das geschützte Format migriert werden.
+- Schulen können mit einer Vorschau und Sicherheitsbestätigung archiviert und wiederhergestellt werden. Änderungen an Konten und Lehrerliste werden protokolliert.
+
 ## 3.56.6
 
 ### Sicherheit

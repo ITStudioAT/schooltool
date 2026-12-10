@@ -101,6 +101,8 @@ return [
             'secret' => env('SCHOOLTOOL_SECURITY_AUDIT_S3_SECRET'),
             'region' => env('SCHOOLTOOL_SECURITY_AUDIT_S3_REGION'),
             'bucket' => env('SCHOOLTOOL_SECURITY_AUDIT_S3_BUCKET'),
+            'endpoint' => env('SCHOOLTOOL_SECURITY_AUDIT_S3_ENDPOINT'),
+            'use_path_style_endpoint' => env('SCHOOLTOOL_SECURITY_AUDIT_S3_USE_PATH_STYLE_ENDPOINT', false),
             'http' => ['connect_timeout' => 3, 'timeout' => 6],
             'retries' => 1,
             'throw' => true,
