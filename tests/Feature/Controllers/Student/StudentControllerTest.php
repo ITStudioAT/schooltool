@@ -481,6 +481,42 @@ test('a teaching code cannot establish a second session for a privileged account
     ])->assertUnauthorized();
 });
 
+test('teaching module logins reject accounts protected by legacy email MFA', function (): void {
+    Notification::fake();
+    $this->student->forceFill([
+        'is_2fa' => true,
+        'email_2fa' => 'student-secondary@example.test',
+        'email_2fa_verified_at' => now(),
+    ])->save();
+
+    $this->postJson('/api/homepage/student/login_step_password', [
+        'type' => 'login_with_password',
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => $this->student->email,
+        'password' => 'password123',
+    ])->assertStatus(423);
+    $this->assertGuest('web');
+
+    $credentials = [
+        'type' => 'login_without_password',
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => $this->student->email,
+        'login_context' => 'student',
+    ];
+    $start = $this->postJson('/api/homepage/student/login_step_email', $credentials)
+        ->assertOk()
+        ->assertJsonPath('status', 'code_sent');
+    carryAdminSessionCookie($this, $start);
+
+    $this->postJson('/api/homepage/student/login_step_code', [
+        ...$credentials,
+        'login_code' => lastAdminEmailCode(),
+    ])->assertStatus(423);
+    $this->assertGuest('web');
+});
+
 test('login step password authenticates with valid password', function () {
     $response = $this->postJson('/api/homepage/student/login_step_password', [
         'type' => 'login_with_password',

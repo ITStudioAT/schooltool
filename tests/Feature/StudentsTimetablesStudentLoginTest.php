@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\RestrictModuleSession;
 use App\Models\Import116;
 use App\Models\Licence;
 use App\Models\School;
@@ -19,6 +20,7 @@ use App\Models\TeachingSchoolHour;
 use App\Models\User;
 use App\Services\StudentsTimetables\StudentTimetableV3TimetableService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
@@ -148,6 +150,87 @@ it('logs in an existing students timetables user with a password', function () {
         ->assertJsonMissingPath('password');
 
     $this->assertAuthenticatedAs($user);
+});
+
+it('restricts timetable password sessions to timetable routes', function () {
+    [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
+
+    $user = User::factory()->create([
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'password' => Hash::make('secret123'),
+        'import116_id' => $import116->id,
+    ]);
+    $user->assignRole('studentstimetables_user');
+    $import116->forceFill(['user_id' => $user->id])->save();
+
+    $response = $this->withHeader('Origin', config('app.url'))->postJson('/api/homepage/students-timetables/login_step_password', [
+        'type' => 'login_with_password',
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'password' => 'secret123',
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('status', 'login_ok')
+        ->assertSessionHas(RestrictModuleSession::SESSION_KEY, RestrictModuleSession::STUDENTS_TIMETABLES);
+    carryAdminSessionCookie($this, $response);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+
+    $this->getJson('/api/homepage/students-timetables/user')
+        ->assertOk()
+        ->assertJsonPath('user.id', $user->id);
+    $this->getJson('/api/homepage/student/user')->assertForbidden();
+    $this->getJson('/api/admin/config?include_school_infos=1')
+        ->assertOk()
+        ->assertJsonPath('is_auth', false)
+        ->assertJsonPath('user', null)
+        ->assertJsonMissingPath('school_infos');
+});
+
+it('rejects legacy email MFA for timetable password and primary mailbox code logins', function () {
+    Notification::fake();
+    [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
+
+    $user = User::factory()->create([
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'password' => Hash::make('secret123'),
+        'import116_id' => $import116->id,
+        'is_2fa' => true,
+        'email_2fa' => 'timetable-secondary@example.test',
+        'email_2fa_verified_at' => now(),
+    ]);
+    $user->assignRole('studentstimetables_user');
+    $import116->forceFill(['user_id' => $user->id])->save();
+
+    $this->postJson('/api/homepage/students-timetables/login_step_password', [
+        'type' => 'login_with_password',
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'password' => 'secret123',
+    ])->assertStatus(423);
+    $this->assertGuest('web');
+
+    $start = $this->postJson('/api/homepage/students-timetables/login_step_email', [
+        'type' => 'login_without_password',
+        'school_id' => $school->id,
+        'email' => $import116->email,
+    ])->assertOk()->assertJsonPath('status', 'code_sent');
+    carryAdminSessionCookie($this, $start);
+
+    $this->postJson('/api/homepage/students-timetables/login_step_code', [
+        'type' => 'login_without_password',
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'login_code' => lastAdminEmailCode(),
+    ])->assertStatus(423);
+    $this->assertGuest('web');
 });
 
 it('rejects an active same-school super admin password for a timetable user', function () {
