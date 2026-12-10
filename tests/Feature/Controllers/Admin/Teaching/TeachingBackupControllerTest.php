@@ -1623,6 +1623,103 @@ test('restore job stores a sanitized failure result when backup json is unreadab
         ]);
 });
 
+test('queued full restore rejects an actor whose access was revoked', function (string $revocation) {
+    $course = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->admin->id,
+    ]);
+    $backup = TeachingBackup::query()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->admin->id,
+        'disk' => 'local',
+        'path' => 'teaching-backups/queued-full-restore.json',
+        'filename' => 'queued-full-restore.json',
+        'summary' => ['total_rows' => 1],
+    ]);
+    $run = TeachingBackupRestoreRun::query()->create([
+        'teaching_backup_id' => $backup->id,
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->admin->id,
+        'type' => 'full',
+        'status' => 'pending',
+        'progress_current' => 0,
+        'progress_total' => 3,
+        'selection' => [],
+        'started_at' => now(),
+    ]);
+
+    if ($revocation === 'role removed') {
+        $this->admin->removeRole('admin');
+    } else {
+        $this->admin->forceFill(['is_active' => false])->save();
+    }
+
+    (new RestoreTeachingBackupJob($run->id, $this->school->id, $this->schoolyear->id))
+        ->handle(app(TeachingBackupService::class));
+
+    $run->refresh();
+
+    expect($run->status)->toBe('failed')
+        ->and($run->result['reason'])->toBe('forbidden')
+        ->and($run->pre_restore_backup_id)->toBeNull()
+        ->and(TeachingBackup::query()->count())->toBe(1);
+    $this->assertModelExists($course);
+})->with(['role removed', 'account deactivated']);
+
+test('queued full restore rejects an actor whose scope changed', function (string $reassignment) {
+    $course = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->admin->id,
+    ]);
+    $backup = TeachingBackup::query()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->admin->id,
+        'disk' => 'local',
+        'path' => 'teaching-backups/queued-scope-restore.json',
+        'filename' => 'queued-scope-restore.json',
+        'summary' => ['total_rows' => 1],
+    ]);
+    $run = TeachingBackupRestoreRun::query()->create([
+        'teaching_backup_id' => $backup->id,
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->admin->id,
+        'type' => 'full',
+        'status' => 'pending',
+        'progress_current' => 0,
+        'progress_total' => 3,
+        'selection' => [],
+        'started_at' => now(),
+    ]);
+
+    if ($reassignment === 'school changed') {
+        $otherSchool = School::factory()->create();
+        $otherSchoolyear = Schoolyear::factory()->create(['school_id' => $otherSchool->id]);
+        $this->admin->update([
+            'school_id' => $otherSchool->id,
+            'schoolyear_id' => $otherSchoolyear->id,
+        ]);
+    } else {
+        $this->admin->update(['schoolyear_id' => $this->otherSchoolyear->id]);
+    }
+
+    (new RestoreTeachingBackupJob($run->id, $this->school->id, $this->schoolyear->id))
+        ->handle(app(TeachingBackupService::class));
+
+    $run->refresh();
+
+    expect($run->status)->toBe('failed')
+        ->and($run->result['reason'])->toBe('restore_scope_mismatch')
+        ->and($run->pre_restore_backup_id)->toBeNull()
+        ->and(TeachingBackup::query()->count())->toBe(1);
+    $this->assertModelExists($course);
+})->with(['school changed', 'schoolyear changed']);
+
 test('restore run is marked failed when partial restore throws unexpectedly', function () {
     Storage::fake('local');
     $this->actingAs($this->admin, 'sanctum');

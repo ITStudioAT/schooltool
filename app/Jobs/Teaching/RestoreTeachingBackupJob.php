@@ -2,11 +2,14 @@
 
 namespace App\Jobs\Teaching;
 
+use App\Models\TeachingBackup;
 use App\Models\TeachingBackupRestoreRun;
+use App\Models\User;
 use App\Services\TeachingBackupService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use JsonException;
 use Throwable;
@@ -46,7 +49,14 @@ class RestoreTeachingBackupJob implements ShouldQueue
 
     public function handle(TeachingBackupService $service): void
     {
-        $run = $this->restoreRun();
+        DB::transaction(function () use ($service): void {
+            $this->handleLocked($service);
+        });
+    }
+
+    private function handleLocked(TeachingBackupService $service): void
+    {
+        $run = $this->restoreRunForUpdate();
 
         if (! $run || ! in_array($run->status, ['pending', 'running'], true)) {
             return;
@@ -59,8 +69,8 @@ class RestoreTeachingBackupJob implements ShouldQueue
             'message' => 'Wiederherstellung wird geprüft.',
         ]);
 
-        $backup = $run->backup;
-        $user = $run->user;
+        $backup = TeachingBackup::query()->lockForUpdate()->find($run->teaching_backup_id);
+        $user = User::query()->lockForUpdate()->find($run->user_id);
 
         if (! $backup || ! $user) {
             $this->markFailed($run, 'Wiederherstellung fehlgeschlagen.', 'missing_restore_context');
@@ -68,13 +78,22 @@ class RestoreTeachingBackupJob implements ShouldQueue
             return;
         }
 
+        $this->lockUserRoles($user);
+
+        if ($user->isExplicitlyInactive() || ! $user->hasAnyRole(['admin', 'teaching_admin', 'super_admin'])) {
+            $this->markFailed($run, 'Keine Berechtigung für die Wiederherstellung.', 'forbidden');
+
+            return;
+        }
+
+        if (! $this->restoreScopeMatches($run, $backup, $user)) {
+            $this->markFailed($run, 'Keine Berechtigung für die Wiederherstellung.', 'restore_scope_mismatch');
+
+            return;
+        }
+
         try {
             if ($run->type === TeachingBackupService::PORTAL_RECOVERY) {
-                if (! $user->hasAnyRole(['admin', 'teaching_admin', 'super_admin'])) {
-                    $this->markFailed($run, 'Keine Berechtigung für die Wiederherstellung.', 'forbidden');
-
-                    return;
-                }
                 $counts = $service->recoverMissingPortalSubmissions($backup, $user);
                 $failed = $counts['failed'] > 0;
                 $message = sprintf('%d OVH-Abgaben ergänzt, %d vorhanden, %d übersprungen.', $counts['recovered'], $counts['present'], $counts['skipped']);
@@ -90,8 +109,8 @@ class RestoreTeachingBackupJob implements ShouldQueue
             }
 
             $service->assertRestorable($backup);
-            $preRestoreBackup = $service->createForUser($user, 'pre_restore');
-            $service->pruneBackupRetention((int) $user->school_id, (int) $user->schoolyear_id);
+            $preRestoreBackup = $service->createForRestoreRun($run, $user);
+            $service->pruneBackupRetention((int) $run->school_id, (int) $run->schoolyear_id);
             $run->update([
                 'pre_restore_backup_id' => $preRestoreBackup->id,
                 'progress_current' => 2,
@@ -120,6 +139,25 @@ class RestoreTeachingBackupJob implements ShouldQueue
         ]);
     }
 
+    private function restoreScopeMatches(TeachingBackupRestoreRun $run, TeachingBackup $backup, User $user): bool
+    {
+        return (int) $backup->school_id === (int) $run->school_id
+            && (int) $backup->schoolyear_id === (int) $run->schoolyear_id
+            && (int) $user->school_id === (int) $run->school_id
+            && (int) $user->schoolyear_id === (int) $run->schoolyear_id;
+    }
+
+    private function lockUserRoles(User $user): void
+    {
+        DB::table((string) config('permission.table_names.model_has_roles'))
+            ->where('model_type', $user->getMorphClass())
+            ->where('model_id', $user->getKey())
+            ->lockForUpdate()
+            ->get(['role_id']);
+
+        $user->load('roles');
+    }
+
     public function failed(?Throwable $exception): void
     {
         $run = $this->restoreRun();
@@ -138,6 +176,16 @@ class RestoreTeachingBackupJob implements ShouldQueue
             ->where('id', $this->restoreRunId)
             ->where('school_id', $this->schoolId)
             ->where('schoolyear_id', $this->schoolyearId)
+            ->first();
+    }
+
+    private function restoreRunForUpdate(): ?TeachingBackupRestoreRun
+    {
+        return TeachingBackupRestoreRun::query()
+            ->where('id', $this->restoreRunId)
+            ->where('school_id', $this->schoolId)
+            ->where('schoolyear_id', $this->schoolyearId)
+            ->lockForUpdate()
             ->first();
     }
 
