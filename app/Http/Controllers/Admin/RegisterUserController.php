@@ -8,6 +8,7 @@ use App\Http\Requests\Admin\RegisterUserIndexRequest;
 use App\Http\Resources\Admin\PaginateResource;
 use App\Http\Resources\Admin\RegisterUserResource;
 use App\Models\User;
+use App\Services\RegisterService;
 use App\Services\RegisterUserService;
 
 class RegisterUserController extends Controller
