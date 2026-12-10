@@ -7,7 +7,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Resources\Homepage\SchoolWithLicenceRecource;
 use App\Http\Resources\Teaching\UserResource;
+use App\Models\Import116;
 use App\Models\SchoolTool;
+use App\Models\User;
 use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use App\Services\LicenceService;
@@ -63,28 +65,16 @@ class StudentController extends Controller
 
         $data = $validated;
 
-        // Checken, ob Email in der Schule existiert
-        $user = $service->isEmailValidForSchool($email, $school_id);
-
-        $import_user = $service->isStudentInImport116($email, $school_id, $schoolyear_id);
-
-        if ($import_user && (! $user || ! $user->hasRole('student'))) {
-            $importAccount = $service->existingUserForImport116($import_user);
-            if ($importAccount && $importAccount->hasRole('student') && ! $parentAccess->isActiveStudentUser($importAccount)) {
-                abort(403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
-            }
-
-            $user = $service->createUserFromImport116($import_user);
-        }
-
-        if ($user && $parentAccess->isActiveStudentUser($user)) {
+        [$user, $import] = $service->loginCandidate($email, (int) $school_id, (int) $schoolyear_id);
+        if ($user) {
             $parentAccess->clear();
 
             if ($type === 'login_with_password') {
                 $data['status'] = 'enter_password';
             } elseif ($type === 'login_without_password') {
                 app(AdminService::class)->sendEmailCode(
-                    $user, AdminEmailCodePurpose::TeachingStudentLogin, $email, 'Ihr Login-Code für das Unterrichtstool', session()->getId(), portalMail: true,
+                    $user, AdminEmailCodePurpose::TeachingStudentLogin, $email, 'Ihr Login-Code für das Unterrichtstool',
+                    $service->loginCodeContext($user, $import, (int) $schoolyear_id, $request->session()->getId()), portalMail: true,
                 );
                 $data['status'] = 'code_sent';
             }
@@ -93,10 +83,6 @@ class StudentController extends Controller
             $data['schoolyear_id'] = $schoolyear_id;
 
             return response()->json($data, 200);
-        }
-
-        if ($import_user || ($user && $user->hasRole('student'))) {
-            abort(403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
         }
 
         if ($parentAccess->eligibleStudents($email, $school_id, $schoolyear_id)->isEmpty()) {
@@ -147,15 +133,14 @@ class StudentController extends Controller
             return response()->json($data, 200);
         }
 
-        // Checken, ob Email in der Schule existiert
-        $user = $service->isEmailValidForSchool($email, $school_id);
-        if (! $user || ! $parentAccess->isActiveStudentUser($user)) {
-            abort(403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
-        }
+        $schoolyearId = (int) $validated['schoolyear_id'];
+        $user = $service->verifyLogin($email, (int) $school_id, $schoolyearId,
+            fn (User $candidate, ?Import116 $import): bool => app(AdminEmailCodes::class)->verify(
+                $candidate, AdminEmailCodePurpose::TeachingStudentLogin, $email, $validated['login_code'],
+                $service->loginCodeContext($candidate, $import, $schoolyearId, $request->session()->getId()),
+            ));
 
-        if (! app(AdminEmailCodes::class)->verify(
-            $user, AdminEmailCodePurpose::TeachingStudentLogin, $email, $validated['login_code'], session()->getId(),
-        )) {
+        if (! $user) {
             // Code ist ungültig
             $data['status'] = 'code_not_valid';
         } else {
@@ -187,20 +172,13 @@ class StudentController extends Controller
         $email = $validated['email'];
         $this->ensureSchoolyearIsActive($school_id, $validated['schoolyear_id']);
 
-        // Checken, ob Email in der Schule existiert
-        $user = $service->isEmailValidForSchool($email, $school_id);
-        if (! $user || ! $parentAccess->isActiveStudentUser($user)) {
-            abort(403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
-        }
+        $user = $service->verifyLogin($email, (int) $school_id, (int) $validated['schoolyear_id'],
+            fn (User $candidate): bool => $service->isPasswordValid($candidate, $validated['password']));
 
-        if (! $service->isPasswordValid($user, $validated['password'])) {
+        if (! $user) {
             // Code ist ungültig
             $data['status'] = 'password_not_valid';
         } else {
-            if ($user->hasEnabledTwoFactorAuthentication()) {
-                abort(423, 'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
-            }
-
             // Code ist gültig
             $parentAccess->clear();
             $service->performLogin($user);

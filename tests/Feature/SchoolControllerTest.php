@@ -1022,7 +1022,12 @@ test('super admin only loads assigned user licence users for user licences card'
             ],
             'meta' => ['per_page', 'current_page', 'last_page'],
             'roles',
-        ]);
+        ])
+        ->assertHeader('Cache-Control', 'no-store, private')
+        ->assertJsonMissingPath('data.0.email_2fa')
+        ->assertJsonMissingPath('data.0.login_ip')
+        ->assertJsonMissingPath('data.0.phone')
+        ->assertJsonMissingPath('data.0.import116_children');
 
     $ids = collect($response->json('data'))->pluck('id')->all();
 

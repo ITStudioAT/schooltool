@@ -34,6 +34,7 @@ use App\Services\PrivilegedAuthenticatorEnrollment;
 use App\Services\SchoolService;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\SchoolyearService;
+use App\Services\SpecialistAdminSetup;
 use App\Services\TeacherListService;
 use App\Services\TeachingWorkEmailDelivery;
 use App\Support\HomeVersionLabel;
@@ -45,6 +46,7 @@ use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rules\Password;
 use Lab404\Impersonate\Services\ImpersonateManager;
 
 class AdminController extends Controller
@@ -432,35 +434,19 @@ class AdminController extends Controller
         return response()->json($data, 200);
     }
 
-    public function passwordUnknownStepEmail(PasswordUnknownStepEmailRequest $request, AdminService $service)
+    public function passwordUnknownStepEmail(PasswordUnknownStepEmailRequest $request, AdminService $service): JsonResponse
     {
-        $adminService = new AdminService;
-        $validated = $request->validated();
-
-        $data = $adminService->checkEmail($validated['data']);
-
-        if ($data['users_count'] == 0) {
-            abort(401, 'Login funktioniert mit dieser E-Mail-Adresse nicht.');
-        }
-
-        if ($data['step'] == 'LOGIN_ENTER_PASSWORD') {
-            $service->passwordUnkownSendToken($data);
-            $data['step'] = 'PASSWORD_UNKNOWN_ENTER_TOKEN';
-        }
-        if ($data['step'] == 'LOGIN_SELECT_SCHOOL') {
-            $data['step'] = 'PASSWORD_UNKNOWN_SELECT_SCHOOL';
-        }
-
-        return response()->json($data, 200);
+        return response()->json([
+            'step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL',
+            'email' => $request->validated('data.email'),
+            'schools' => $service->loginSchools(),
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function passwordUnknownStepSchool(AdminPasswordUnknownStepSchoolRequest $request, AdminService $service)
     {
-        $validated = $request->validated();
-        $data = $service->passwordUnkownSendToken($validated['data']);
-        $data['step'] = 'PASSWORD_UNKNOWN_ENTER_TOKEN';
-
-        return response()->json($data, 200);
+        return response()->json($service->passwordUnkownSendToken($request->validated('data')))
+            ->header('Cache-Control', 'no-store');
     }
 
     public function passwordUnknownStepToken(AdminPasswordUnknownStepTokenRequest $request, AdminService $service)
@@ -485,24 +471,19 @@ class AdminController extends Controller
         $user = $request->user();
         abort_unless($user && (int) $user->school_id === (int) $data['school_id'] && $user->email === $data['email'], 403);
 
-        $service->finishPasswordChange($service->updatePasswordWithCode($user, $data));
+        $service->finishPasswordChange($service->setInitialPasswordWithCode($request, $user, $data));
 
         return response()->json(['step' => 'PASSWORD_UNKNOWN_FINISHED'])
             ->header('Cache-Control', 'no-store, private');
     }
 
-    public function loginStepEmail(LoginStepEmailRequest $request)
+    public function loginStepEmail(LoginStepEmailRequest $request, AdminService $service): JsonResponse
     {
-        $adminService = new AdminService;
-        $validated = $request->validated();
-
-        $data = $adminService->checkEmail($validated['data']);
-
-        if ($data['users_count'] == 0) {
-            abort(401, 'Login funktioniert mit dieser E-Mail-Adresse nicht.');
-        }
-
-        return response()->json($data, 200);
+        return response()->json([
+            'step' => 'LOGIN_SELECT_SCHOOL',
+            'email' => $request->validated('data.email'),
+            'schools' => $service->loginSchools(),
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function loginStep2(LoginStep2Request $request)
@@ -538,6 +519,33 @@ class AdminController extends Controller
 
         return response()->json(['recovery_codes' => $user->recoveryCodes()])
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function startSpecialistSetup(Request $request, SpecialistAdminSetup $setup): JsonResponse
+    {
+        abort_if(Auth::guard('web')->check(), 403);
+        $data = $request->validate([
+            'user_id' => ['required', 'integer', 'min:1'],
+            'token' => ['required', 'string', 'regex:/\A[A-Za-z0-9]{48}\z/'],
+        ]);
+        $setup->start((int) $data['user_id'], $data['token'], $request->session()->getId());
+
+        return response()->json(['code_sent' => true])->header('Cache-Control', 'no-store');
+    }
+
+    public function finishSpecialistSetup(Request $request, SpecialistAdminSetup $setup): JsonResponse
+    {
+        abort_if(Auth::guard('web')->check(), 403);
+        $data = $request->validate([
+            'user_id' => ['required', 'integer', 'min:1'],
+            'token' => ['required', 'string', 'regex:/\A[A-Za-z0-9]{48}\z/'],
+            'code' => ['required', 'string', 'regex:/\A[0-9]{6}\z/'],
+            'password' => ['required', 'string', 'confirmed', 'max:255', Password::default()],
+        ]);
+        $user = $setup->finish((int) $data['user_id'], $data['token'], $request->session()->getId(), $data['code'], $data['password']);
+        $request->session()->regenerate(true);
+
+        return response()->json(['email' => $user->email, 'school_id' => $user->school_id])->header('Cache-Control', 'no-store');
     }
 
     public function executeLogout(Request $request)

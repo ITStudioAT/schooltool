@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\Fortify\ResetUserPassword;
 use App\Enums\AdminEmailCodePurpose;
 use App\Enums\TwoFaResult;
 use App\Enums\VerificationResult;
@@ -25,11 +26,13 @@ use App\Http\Requests\Admin\UserIndexRequest;
 use App\Http\Requests\Admin\UserStoreUserRequest;
 use App\Http\Requests\Admin\UserUpdateUserRequest;
 use App\Http\Resources\Admin\PaginateResource;
+use App\Http\Resources\Admin\UserListResource;
 use App\Http\Resources\Admin\UserResource;
 use App\Models\User;
 use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use App\Services\ProfileSecurityConfirmation;
+use App\Services\SpecialistAdminSetup;
 use App\Services\UserService;
 use App\Traits\PaginationTrait;
 use Illuminate\Http\JsonResponse;
@@ -50,6 +53,15 @@ class UserController extends Controller
         abort_unless($user instanceof User
             && ($request->input('purpose') === ProfileSecurityConfirmation::TWO_FACTOR || $user->hasAdminShellAccess()),
             403, 'Sie haben keine Berechtigung.');
+        if ($request->input('purpose') === ProfileSecurityConfirmation::SEPA_EXPORT) {
+            abort_unless($user->hasAnyRole(['admin', 'lunch_admin']), 403);
+        }
+        if ($request->input('purpose') === ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT) {
+            abort_unless($user->hasAnyRole(['admin', 'teaching_admin']), 403);
+        }
+        if ($request->input('purpose') === ProfileSecurityConfirmation::SPECIALIST_ADMIN_INVITATION) {
+            abort_unless($user->hasAnyRole(['admin', 'super_admin']), 403);
+        }
 
         return response()->json($this->profileSecurity->confirm($request, $user))->header('Cache-Control', 'no-store');
     }
@@ -84,9 +96,33 @@ class UserController extends Controller
             ->paginate(config('schooltool.pagination'));
 
         return response()->json([
-            'data' => UserResource::collection($users),
+            'data' => UserListResource::collection($users),
             'meta' => new PaginateResource($users),
         ]);
+    }
+
+    public function editDetails(Request $request, User $user, SpecialistAdminSetup $setup): JsonResponse
+    {
+        $this->ensureUserBelongsToSchool($request->user(), $user);
+        Gate::authorize('update', $user);
+
+        return response()->json([
+            ...UserListResource::make($user->loadMissing('roles'))->toArray($request),
+            'phone' => $user->phone,
+            'login_ip' => $user->login_ip,
+            'can_invite_specialist' => $setup->eligible($user),
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    public function inviteSpecialist(Request $request, User $user, SpecialistAdminSetup $setup): JsonResponse
+    {
+        $actor = $request->user();
+        $this->ensureUserBelongsToSchool($actor, $user);
+        Gate::authorize('update', $user);
+        $this->profileSecurity->assertConfirmed($request, $actor, ProfileSecurityConfirmation::SPECIALIST_ADMIN_INVITATION);
+
+        return response()->json(['token' => $setup->issue($actor, $user)])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function updateUser(UserUpdateUserRequest $request, UserService $service)
@@ -164,7 +200,7 @@ class UserController extends Controller
         }
 
         return response()->json([
-            'data' => UserResource::collection($users->fresh('roles')),
+            'data' => UserListResource::collection($users->fresh('roles')),
         ], 200);
     }
 
@@ -227,7 +263,7 @@ class UserController extends Controller
             });
         }
 
-        $pagination = UserResource::collection($query->paginate(config('schooltool.pagination')));
+        $pagination = UserListResource::collection($query->paginate(config('schooltool.pagination')));
 
         return response()->json($this->makePagination($pagination), 200);
     }
@@ -254,7 +290,17 @@ class UserController extends Controller
         $this->ensureUserBelongsToSchool(request()->user(), $user);
         Gate::authorize('view', $user);
 
-        return response()->json(new UserResource($user->load('roles')), 200);
+        $request = request();
+        $user->load('roles');
+
+        if ($request->user()->is($user)) {
+            return response()->json([
+                ...UserResource::make($user)->toArray($request),
+                'has_password' => $user->getAuthPassword() !== null,
+            ])->header('Cache-Control', 'no-store');
+        }
+
+        return response()->json(UserListResource::make($user))->header('Cache-Control', 'no-store');
     }
 
     public function update(UpdateUserRequest $request, User $user)
@@ -394,16 +440,39 @@ class UserController extends Controller
         return response()->json(new UserResource($user));
     }
 
-    public function savePassword(SavePasswordRequest $request, AdminService $adminService)
+    public function savePassword(SavePasswordRequest $request, AdminService $adminService, ResetUserPassword $reset): JsonResponse
     {
-        $user = $this->authorizedProfileUser();
-        abort_unless($user, 403, 'Sie haben keine Berechtigung');
+        $actor = $this->authorizedProfileUser();
+        abort_unless($actor, 403, 'Sie haben keine Berechtigung');
 
-        $adminService->sendEmailCode(
-            $user, AdminEmailCodePurpose::ProfilePassword, $user->email, 'Code für Kennwort-Änderung', $request->validated('password'),
-        );
+        $this->profileSecurity->ensureBrowserIdentity($request, $actor);
+        $password = $request->validated('password');
+        $changed = DB::transaction(function () use ($request, $actor, $password, $adminService, $reset): ?User {
+            $user = User::whereKey($actor->id)->where('school_id', $actor->school_id)->lockForUpdate()->firstOrFail();
+            $this->profileSecurity->ensureBrowserIdentity($request, $user);
 
-        return response()->json(['step' => 'PASSWORD_ENTER_TOKEN']);
+            if ($user->getAuthPassword() === null) {
+                abort_if($user->requiresAuthenticator(), 428, 'Wenden Sie sich für die Kontoeinrichtung an die zuständige Administration.');
+                $adminService->sendEmailCode(
+                    $user, AdminEmailCodePurpose::ProfilePassword, $user->email, 'Code für Kennwort-Einrichtung',
+                    $adminService->passwordSetupContext($request, $password),
+                );
+
+                return null;
+            }
+
+            $this->profileSecurity->assertConfirmed($request, $user, ProfileSecurityConfirmation::PASSWORD);
+            $reset->reset($user, ['password' => $password, 'password_confirmation' => $password]);
+
+            return $user;
+        });
+
+        if ($changed) {
+            $adminService->finishPasswordChange($changed);
+        }
+
+        return response()->json(['step' => $changed ? 'PASSWORD_CHANGED' : 'PASSWORD_ENTER_TOKEN'])
+            ->header('Cache-Control', 'no-store');
     }
 
     public function savePasswordWithCode(SavePasswordWithCodeRequest $request, AdminService $adminService)
@@ -411,7 +480,7 @@ class UserController extends Controller
         $user = $this->authorizedProfileUser();
         abort_unless($user, 403, 'Sie haben keine Berechtigung');
 
-        $adminService->finishPasswordChange($adminService->updatePasswordWithCode($user, $request->validated()));
+        $adminService->finishPasswordChange($adminService->setInitialPasswordWithCode($request, $user, $request->validated()));
 
         return response()->noContent();
     }

@@ -81,13 +81,20 @@
                             density="comfortable"
                             data-testid="admin-login-school-select"
                             class="mb-3" />
-                        <v-btn block color="success" flat size="large" data-testid="admin-login-continue-school" @click="loginStepSchool()" v-if="school" class="mb-3">Weiter</v-btn>
+                        <v-text-field v-if="!selected_school_id" v-model="manualSchoolId" label="Schul-ID für nicht gelistete Schulen" inputmode="numeric" />
+                        <v-btn block color="success" flat size="large" data-testid="admin-login-continue-school" @click="loginStepSchool()" :disabled="!school && !validManualSchoolId" class="mb-3">Weiter</v-btn>
                         <v-btn block variant="text" color="warning" data-testid="admin-login-back-from-school" @click="restartLogin">Zurück</v-btn>
                     </div>
+
+                    <SpecialistSetup v-if="step === 'SPECIALIST_SETUP'" :invitation="setupInvitation"
+                        @cancel="restartLogin" @completed="completeSpecialistSetup" />
 
                     <!-- Step: Enter Password -->
                     <div class="card-body" v-if="step == 'LOGIN_ENTER_PASSWORD'">
                         <h2 class="step-title">Kennwort eingeben</h2>
+                        <v-alert v-if="setupCompleted" type="success" class="mb-3">
+                            Kennwort gesetzt. Melden Sie sich an, um Ihre Authenticator-App einzurichten.
+                        </v-alert>
                         <p class="step-hint school-name">{{ data?.school?.long_name }}</p>
                         <v-form ref="form" v-model="is_valid" @submit.prevent="loginStep2()" class="mb-3">
                             <v-text-field
@@ -264,13 +271,14 @@
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
+import SpecialistSetup from './SpecialistSetup.vue'
 
 export default {
     setup() {
         return useValidationRulesSetup()
     },
 
-    components: {},
+    components: { SpecialistSetup },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -286,6 +294,12 @@ export default {
         }
 
         this.restartLogin()
+        const invitation = /^#onboarding=(\d+)\.([a-z0-9]{48})$/i.exec(window.location.hash)
+        if (invitation) {
+            this.setupInvitation = { user_id: Number(invitation[1]), token: invitation[2] }
+            history.replaceState(history.state, '', window.location.pathname + window.location.search)
+            this.step = 'SPECIALIST_SETUP'
+        }
     },
 
     data() {
@@ -298,6 +312,9 @@ export default {
             twoFactorCode: '',
             enrollment: null,
             recoveryCode: '',
+            manualSchoolId: '',
+            setupInvitation: null,
+            setupCompleted: false,
         }
     },
 
@@ -306,12 +323,15 @@ export default {
         isPasswordUnknownAvailable() {
             return this.config?.health?.queue_working !== false
         },
+        validManualSchoolId() {
+            return /^[1-9]\d{0,14}$/.test(String(this.manualSchoolId))
+        },
     },
 
     watch: {
         selected_school_id() {
             if (this.selected_school_id) {
-                this.school = this.data.schools.find((s) => s.id === this.selected_school_id)
+                this.school = this.data.schools?.find((school) => school.id === this.selected_school_id) ?? null
                 this.data.school = this.school
             } else {
                 this.school = null
@@ -375,11 +395,24 @@ export default {
             this.recoveryCode = ''
             this.twoFactorMode = 'code'
             this.data.remember = true
+            this.setupInvitation = null
+            this.setupCompleted = false
+            this.selected_school_id = null
+            this.manualSchoolId = ''
             this.step = 'LOGIN_ENTER_EMAIL'
         },
 
+        completeSpecialistSetup({ email, school_id }) {
+            this.restartLogin()
+            this.data.email = email
+            this.data.school = { id: school_id }
+            this.setupCompleted = true
+            this.step = 'LOGIN_ENTER_PASSWORD'
+        },
+
         loginStepSchool() {
-            if (!this.school) return
+            if (!this.school && !this.validManualSchoolId) return
+            this.data.school = this.school ?? { id: Number(this.manualSchoolId) }
             this.step = 'LOGIN_ENTER_PASSWORD'
         },
 

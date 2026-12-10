@@ -537,6 +537,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         ->middleware([StartSession::class, 'throttle:two-factor-challenge']);
     Route::post('/admin/authenticator-enrollment', [AdminController::class, 'confirmAuthenticatorEnrollment'])
         ->middleware([StartSession::class, 'throttle:authentication', 'throttle:two-factor-management']);
+    Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
+        Route::post('/admin/specialist-setup/start', [AdminController::class, 'startSpecialistSetup']);
+        Route::post('/admin/specialist-setup/finish', [AdminController::class, 'finishSpecialistSetup']);
+    });
 
     Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
         Route::post('/admin/new_teacher_step_email', [AdminController::class, 'newTeacherStepEmail']);
@@ -666,8 +670,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware([StartSession::class, 'throttle:password-confirmation'])
             ->name('admin.profile.confirm-security');
         Route::post('/admin/users/update_with_code', [UserController::class, 'updateWithCode'])->middleware(StartSession::class);
-        Route::post('/admin/users/save_password', [UserController::class, 'savePassword']);
-        Route::post('/admin/users/save_password_with_code', [UserController::class, 'savePasswordWithCode']);
+        Route::post('/admin/users/save_password', [UserController::class, 'savePassword'])->middleware(StartSession::class);
+        Route::post('/admin/users/save_password_with_code', [UserController::class, 'savePasswordWithCode'])->middleware(StartSession::class);
         Route::post('/admin/users/save_2fa', [UserController::class, 'save2Fa'])->middleware(StartSession::class);
         Route::post('/admin/users/save_2fa_with_code', [UserController::class, 'save2FaWithCode'])->middleware(StartSession::class);
         Route::get('/admin/hopper_accounts', [UserHopperAccountController::class, 'index']);
@@ -688,6 +692,9 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     /* SANCTUM - admin */
     Route::middleware(['auth:sanctum', 'api-allowed:scope:admin_access'])->group(function () {
         Route::get('/admin/users20/load_users', [UserController::class, 'loadUsers']);
+        Route::get('/admin/users20/{user}', [UserController::class, 'editDetails'])->whereNumber('user');
+        Route::post('/admin/users20/{user}/specialist-invitation', [UserController::class, 'inviteSpecialist'])
+            ->middleware([StartSession::class, 'throttle:password-confirmation'])->whereNumber('user');
         Route::post('/admin/users20/update', [UserController::class, 'updateUser']);
         Route::post('/admin/users20/store', [UserController::class, 'storeUser']);
         Route::post('/admin/users20/delete_users', [UserController::class, 'deleteUsers']);
@@ -728,8 +735,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/restaurant/cdgym/legacy-stats', RestaurantCdgymLegacyStatsController::class);
         Route::post('/admin/restaurant/cdgym/legacy-import', RestaurantCdgymLegacyImportController::class);
         Route::get('/admin/restaurant/users', [RestaurantUserController::class, 'index']);
+        Route::get('/admin/restaurant/users/{user}/children', [RestaurantUserController::class, 'children']);
         Route::get('/admin/restaurant/sepa-users', [RestaurantUserController::class, 'sepaUsers']);
-        Route::get('/admin/restaurant/sepa-users/{flowUuid}/print', [RestaurantUserController::class, 'printSepaMandate']);
+        Route::get('/admin/restaurant/sepa-users/{flowUuid}/print', [RestaurantUserController::class, 'printSepaMandate'])
+            ->middleware(StartSession::class);
         Route::put('/admin/restaurant/users/{user}/confirm', [RestaurantUserController::class, 'confirm']);
         Route::delete('/admin/restaurant/users/{user}', [RestaurantUserController::class, 'destroy']);
         Route::put('/admin/restaurant/users/{user}/sepa', [RestaurantUserController::class, 'updateSepa']);
@@ -823,7 +832,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/backups/{backup}/restore-full', [TeachingBackupController::class, 'restoreFull']);
         Route::post('/admin/teaching/backups/{backup}/recover-portal-files', [TeachingBackupController::class, 'recoverPortalFiles']);
         Route::delete('/admin/teaching/backups/{backup}', [TeachingBackupController::class, 'destroy']);
-        Route::get('/admin/teaching/backups/{backup}/download', [TeachingBackupController::class, 'download']);
+        Route::get('/admin/teaching/backups/{backup}/download', [TeachingBackupController::class, 'download'])
+            ->middleware(StartSession::class);
         Route::get('/admin/teaching/courses/{course}/performances_pdf', [TeachingCourseController::class, 'coursePerformancesPdf']);
         Route::get('/admin/teaching/courses/{course}/grades_pdf', [TeachingCourseController::class, 'courseGradesPdf']);
         Route::get('/admin/teaching/courses/{course}/overview_pdf', [TeachingCourseController::class, 'courseOverviewPdf']);

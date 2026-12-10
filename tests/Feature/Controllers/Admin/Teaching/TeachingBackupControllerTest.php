@@ -30,6 +30,7 @@ use App\Models\User;
 use App\Models\UserGroup;
 use App\Models\UserGroupMember;
 use App\Services\OvhProductionStorage;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingBackupArchiveReader;
 use App\Services\TeachingBackupArchiveWriter;
 use App\Services\TeachingBackupService;
@@ -41,8 +42,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
+use Laravel\Fortify\Fortify;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Tests\TestCase;
 
 uses(RefreshDatabase::class);
 
@@ -110,6 +115,28 @@ beforeEach(function () {
     ]);
     $this->regularUser->assignRole('user');
 });
+
+function prepareTeachingBackupAuthenticator(TestCase $test, User $actor): string
+{
+    $secret = app(TwoFactorAuthenticationProvider::class)->generateSecretKey();
+    $actor->forceFill([
+        'two_factor_secret' => Fortify::currentEncrypter()->encrypt($secret),
+        'two_factor_confirmed_at' => now(),
+    ])->save();
+    $test->actingAs($actor, 'web');
+
+    return (new Google2FA)->getCurrentOtp($secret);
+}
+
+function confirmTeachingBackupExport(TestCase $test, User $actor): void
+{
+    $code = prepareTeachingBackupAuthenticator($test, $actor);
+    $test->postJson('/api/admin/users/confirm-security', [
+        'purpose' => ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT,
+        'password' => 'password',
+        'code' => $code,
+    ])->assertOk()->assertJsonPath('confirmed', true);
+}
 
 test('school backup contains local and OVH portal submissions and restores them without the source objects', function (string $targetDisk, bool $rollBack) {
     Storage::fake('local');
@@ -621,7 +648,7 @@ test('index and download are scoped to the active school and schoolyear', functi
         'filename' => 'current.json',
         'summary' => ['total_rows' => 1],
     ]);
-    TeachingBackup::query()->create([
+    $other = TeachingBackup::query()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->otherSchoolyear->id,
         'user_id' => $this->admin->id,
@@ -636,14 +663,17 @@ test('index and download are scoped to the active school and schoolyear', functi
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $current->id);
 
+    confirmTeachingBackupExport($this, $this->admin);
+
     $this->get("/api/admin/teaching/backups/{$current->id}/download")
         ->assertOk()
         ->assertDownload('current.json');
+    $this->getJson("/api/admin/teaching/backups/{$other->id}/download")->assertForbidden();
 });
 
 test('download uses an ascii filename for imported backup names', function () {
     Storage::fake('local');
-    $this->actingAs($this->admin, 'sanctum');
+    confirmTeachingBackupExport($this, $this->admin);
 
     Storage::disk('local')->put('teaching-backups/current.json', '{"ok":true}');
     $backup = TeachingBackup::query()->create([
@@ -663,7 +693,7 @@ test('download uses an ascii filename for imported backup names', function () {
 
 test('download streams the stored backup without loading it into the controller response', function () {
     Storage::fake('local');
-    $this->actingAs($this->admin, 'sanctum');
+    confirmTeachingBackupExport($this, $this->admin);
 
     $content = '{"streamed":true}';
     Storage::disk('local')->put('teaching-backups/streamed.json', $content);
@@ -686,7 +716,7 @@ test('download streams the stored backup without loading it into the controller 
 
 test('download returns not found when the stored backup file is missing', function () {
     Storage::fake('local');
-    $this->actingAs($this->admin, 'sanctum');
+    confirmTeachingBackupExport($this, $this->admin);
 
     $backup = TeachingBackup::query()->create([
         'school_id' => $this->school->id,
@@ -700,6 +730,37 @@ test('download returns not found when the stored backup file is missing', functi
 
     $this->getJson("/api/admin/teaching/backups/{$backup->id}/download")
         ->assertNotFound();
+});
+
+test('a teaching administrator needs a recent password and authenticator confirmation to export a backup', function () {
+    Storage::fake('local');
+    Storage::disk('local')->put('teaching-backups/current.json', '{"ok":true}');
+    $backup = TeachingBackup::query()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teachingAdmin->id,
+        'disk' => 'local',
+        'path' => 'teaching-backups/current.json',
+        'filename' => 'current.json',
+        'summary' => ['total_rows' => 1],
+    ]);
+
+    $code = prepareTeachingBackupAuthenticator($this, $this->teachingAdmin);
+    $confirmation = ['purpose' => ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT, 'password' => 'password'];
+    $url = "/api/admin/teaching/backups/{$backup->id}/download";
+
+    $this->getJson($url)->assertStatus(428);
+    $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'wrong', 'code' => $code])
+        ->assertUnprocessable()->assertJsonValidationErrors('password');
+    $this->postJson('/api/admin/users/confirm-security', $confirmation)
+        ->assertOk()->assertJson(['confirmed' => false, 'factor' => 'authenticator']);
+    $this->getJson($url)->assertStatus(428);
+
+    $this->postJson('/api/admin/users/confirm-security', $confirmation + ['code' => $code])
+        ->assertOk()->assertJsonPath('confirmed', true);
+    $this->get($url)->assertDownload('current.json');
+    $this->travel(11)->minutes();
+    $this->getJson($url)->assertStatus(428);
 });
 
 test('delete removes a scoped backup file and database record', function () {

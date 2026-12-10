@@ -1,23 +1,52 @@
 <?php
 
 use App\Models\RestaurantIngredientIcon;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
-it('sends an enforced nonce policy and HSTS on the two public entry pages', function (string $path) {
+it('sends an enforced nonce policy and HSTS on Schooltool application shells', function (string $path) {
     $response = $this->get('https://localhost'.$path)->assertOk()
         ->assertHeader('Strict-Transport-Security', 'max-age=31536000')
         ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
-        ->assertHeader('X-Content-Type-Options', 'nosniff');
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertHeaderMissing('Content-Security-Policy-Report-Only');
     $policy = $response->headers->get('Content-Security-Policy');
     expect($policy)->toContain("frame-ancestors 'self'", "script-src 'self'");
     preg_match("/'nonce-([^']+)'/", $policy, $match);
     expect($match[1] ?? '')->not->toBeEmpty();
-    $response->assertSee('nonce="'.$match[1].'"', false);
+    preg_match_all('/<script\b[^>]*>/', $response->getContent(), $tags);
+    expect($tags[0])->not->toBeEmpty();
+    foreach ($tags[0] as $tag) {
+        expect($tag)->toContain('nonce="'.$match[1].'"');
+    }
+
     expect($response->getCookie(config('session.cookie'), false)->getDomain())->toBeNull();
-})->with(['/', '/admin/login']);
+})->with(['/', '/admin/login', '/admin/unknown_password', '/homepage/restaurant', '/student', '/students-timetables', '/multiple-choice']);
+
+it('gives the authenticated administration shell a fresh nonce and also enforces CSP on the application shell', function () {
+    $user = User::factory()->create(['is_active' => true]);
+    $user->assignRole(Role::findOrCreate('teacher', 'web'));
+    $this->actingAs($user, 'web');
+
+    $first = $this->get('/admin/profile')->assertOk()->assertHeaderMissing('Content-Security-Policy-Report-Only');
+    $second = $this->get('/admin/profile')->assertOk()->assertHeaderMissing('Content-Security-Policy-Report-Only');
+    $firstPolicy = $first->headers->get('Content-Security-Policy');
+    $secondPolicy = $second->headers->get('Content-Security-Policy');
+
+    preg_match("/'nonce-([^']+)'/", $firstPolicy, $firstMatch);
+    preg_match("/'nonce-([^']+)'/", $secondPolicy, $secondMatch);
+    expect($firstMatch[1] ?? '')->not->toBeEmpty();
+    expect($secondMatch[1] ?? '')->not->toBeEmpty()->not->toBe($firstMatch[1]);
+    $first->assertSee('nonce="'.$firstMatch[1].'"', false);
+    $second->assertSee('nonce="'.$secondMatch[1].'"', false);
+
+    $app = $this->get('/application')->assertOk()->assertHeaderMissing('Content-Security-Policy-Report-Only');
+    expect($app->headers->get('Content-Security-Policy'))->toContain("script-src 'self' 'nonce-");
+});
 
 it('issues no HSTS header on plain HTTP', function () {
     $this->get('http://localhost/')->assertOk()->assertHeaderMissing('Strict-Transport-Security');

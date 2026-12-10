@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Homepage;
 
 use App\Enums\AdminEmailCodePurpose;
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Resources\Admin\Teaching\SchoolHourResource;
 use App\Http\Resources\Homepage\SchoolWithLicenceRecource;
 use App\Http\Resources\Homepage\StudentsTimetablesUserResource;
@@ -109,6 +110,7 @@ class StudentsTimetablesStudentController extends Controller
             return response()->json($data);
         }
 
+        RestrictModuleSession::assertLoginAllowed($loginCandidate);
         $user = $service->createOrUpdateUserFromImport116($import116User);
         $service->performLogin($user);
         $data['user'] = new StudentsTimetablesUserResource($user);
@@ -144,10 +146,7 @@ class StudentsTimetablesStudentController extends Controller
             return response()->json($data);
         }
 
-        if ($loginCandidate->hasEnabledTwoFactorAuthentication()) {
-            abort(423, 'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
-        }
-
+        RestrictModuleSession::assertLoginAllowed($loginCandidate);
         $user = $service->createOrUpdateUserFromImport116($import116User);
         $service->performLogin($user);
         $data['user'] = new StudentsTimetablesUserResource($user);

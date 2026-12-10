@@ -38,6 +38,7 @@ beforeEach(function () {
         'long_name' => 'Test School',
         'short_name' => 'TS',
         'logo' => 'test-logo.png',
+        'is_selectable' => true,
     ]);
 
     $this->schoolyear = Schoolyear::factory()->create([
@@ -502,7 +503,7 @@ test('config includes health check data', function () {
 });
 
 // Login Tests
-test('login step email returns correct data for valid email', function () {
+test('login step email offers the public school directory without account information', function () {
     $data = [
         'data' => [
             'step' => 'LOGIN_ENTER_EMAIL',
@@ -514,11 +515,12 @@ test('login step email returns correct data for valid email', function () {
 
     $response->assertStatus(200)
         ->assertJsonStructure([
-            'users_count',
-        ]);
+            'step', 'schools' => [['id', 'long_name']],
+        ])->assertJsonPath('step', 'LOGIN_SELECT_SCHOOL')
+        ->assertJsonMissingPath('users_count')->assertJsonMissingPath('school_id');
 });
 
-test('login step email rejects non-existent email', function () {
+test('login step email gives the same school directory for an unknown email', function () {
     $data = [
         'data' => [
             'step' => 'LOGIN_ENTER_EMAIL',
@@ -528,10 +530,14 @@ test('login step email rejects non-existent email', function () {
 
     $response = $this->postJson('/api/admin/login_step_email', $data);
 
-    $response->assertStatus(401);
+    $response->assertOk()->assertJsonPath('step', 'LOGIN_SELECT_SCHOOL');
+    $known = $this->postJson('/api/admin/login_step_email', ['data' => [
+        'step' => 'LOGIN_ENTER_EMAIL', 'email' => $this->user->email,
+    ]])->assertOk();
+    expect($response->json('schools'))->toBe($known->json('schools'));
 });
 
-test('login step email rejects an inactive admin user', function () {
+test('login does not disclose an inactive admin during the public email step', function () {
     $this->user->forceFill(['is_active' => false])->save();
 
     $this->postJson('/api/admin/login_step_email', [
@@ -539,9 +545,33 @@ test('login step email rejects an inactive admin user', function () {
             'step' => 'LOGIN_ENTER_EMAIL',
             'email' => $this->user->email,
         ],
-    ])->assertUnauthorized();
+    ])->assertOk()->assertJsonPath('step', 'LOGIN_SELECT_SCHOOL')->assertJsonMissingPath('users_count');
+    $this->postJson('/api/admin/login_step_2', ['data' => [
+        'step' => 'LOGIN_ENTER_PASSWORD', 'email' => $this->user->email,
+        'school' => ['id' => $this->school->id], 'password' => 'password123',
+    ]])->assertUnauthorized()->assertJsonPath('message', 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
     $this->assertGuest('web');
+});
+
+test('code login starts uniformly for known, inactive and unknown accounts', function () {
+    Notification::fake();
+    $this->user->syncRoles(['teacher']);
+    $known = ['step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL', 'school_id' => $this->school->id, 'email' => $this->user->email];
+    $unknown = [...$known, 'email' => 'missing@example.test'];
+    $start = '/api/admin/password_unknown_step_school';
+    $this->postJson($start, ['data' => $unknown])->assertOk()->assertExactJson([...$unknown, 'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN']);
+    Notification::assertNothingSent();
+    $this->postJson($start, ['data' => $known])->assertOk()->assertExactJson([...$known, 'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN']);
+    expect(lastAdminEmailCode())->toHaveLength(6);
+    $this->user->forceFill(['is_active' => false])->save();
+    $this->postJson($start, ['data' => $known])->assertOk()->assertExactJson([...$known, 'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN']);
+
+    foreach ([$known, $unknown] as $entry) {
+        $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
+            ...$entry, 'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN', 'token_2fa' => '000000',
+        ]])->assertUnauthorized()->assertExactJson(['message' => 'Token falsch oder abgelaufen']);
+    }
 });
 
 test('login step 2 authenticates user with correct credentials', function () {
@@ -706,8 +736,10 @@ test('login step 2 allows lunch admin role', function () {
 
     $response->assertSuccessful()
         ->assertJson([
-            'step' => 'LOGIN_SUCCESS',
+            'step' => 'LOGIN_ENTER_TOKEN',
+            'authenticator_enrollment' => true,
         ]);
+    $this->assertGuest('web');
 });
 
 test('login allows students timetables admin and moderator roles', function (string $roleName) {
@@ -732,9 +764,7 @@ test('login allows students timetables admin and moderator roles', function (str
     ])
         ->assertSuccessful()
         ->assertJson([
-            'users_count' => 1,
-            'school_id' => $this->school->id,
-            'step' => 'LOGIN_ENTER_PASSWORD',
+            'step' => 'LOGIN_SELECT_SCHOOL',
         ]);
 
     $this->postJson('/api/admin/login_step_2', [
@@ -750,7 +780,7 @@ test('login allows students timetables admin and moderator roles', function (str
     ])
         ->assertSuccessful()
         ->assertJson([
-            'step' => 'LOGIN_SUCCESS',
+            'step' => $roleName === 'studentstimetables_admin' ? 'LOGIN_ENTER_TOKEN' : 'LOGIN_SUCCESS',
         ]);
 })->with([
     'studentstimetables_admin',
@@ -951,7 +981,7 @@ test('unknown password code enforces account access at verification', function (
         'email' => $this->user->email,
         'school_id' => $this->school->id,
         'token_2fa' => $code,
-    ]])->assertStatus(423);
+    ]])->assertUnauthorized()->assertExactJson(['message' => 'Token falsch oder abgelaufen']);
     $this->assertGuest('web');
 })->with(['inactive', 'unconfirmed', 'no admin role']);
 

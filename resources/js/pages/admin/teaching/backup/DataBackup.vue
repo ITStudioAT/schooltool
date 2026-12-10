@@ -520,13 +520,21 @@
                 </v-card-actions>
             </v-card>
         </v-dialog>
+        <ProfileSecurityConfirmation
+            v-model="export_confirmation_open"
+            purpose="teaching-backup-export"
+            title="Backup-Download bestätigen"
+            @confirmed="downloadConfirmedBackup" />
     </v-col>
 </template>
 
 <script>
 import axios from 'axios'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
+    components: { ProfileSecurityConfirmation },
+
     data() {
         return {
             backups: [],
@@ -535,6 +543,8 @@ export default {
             loading: false,
             creating: false,
             importing: false,
+            export_confirmation_open: false,
+            pending_download_url: '',
             error: '',
             import_notice: '',
             delete_confirm_open: false,
@@ -688,7 +698,7 @@ export default {
         },
 
         downloadBackup(backup) {
-            this.openDownloadUrl(this.backupDownloadUrl(backup))
+            this.confirmBackupDownload(this.backupDownloadUrl(backup))
         },
 
         backupDownloadUrl(backup) {
@@ -709,6 +719,19 @@ export default {
             }
 
             window.location.href = downloadUrl
+        },
+
+        confirmBackupDownload(downloadUrl) {
+            if (!downloadUrl) return
+
+            this.pending_download_url = downloadUrl
+            this.export_confirmation_open = true
+        },
+
+        downloadConfirmedBackup() {
+            const downloadUrl = this.pending_download_url
+            this.pending_download_url = ''
+            this.openDownloadUrl(downloadUrl)
         },
 
         openDeleteDialog(backup) {
@@ -1082,7 +1105,7 @@ export default {
         },
 
         downloadRestoreRunBackup(run, type) {
-            this.openDownloadUrl(this.restoreRunBackupDownloadUrl(run, type))
+            this.confirmBackupDownload(this.restoreRunBackupDownloadUrl(run, type))
         },
 
         async openRollbackPreview(run) {

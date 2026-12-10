@@ -291,6 +291,7 @@ POWERSHELL;
 it('deploys only a smoke-checked unchanged release without prompting or waiting for CI', function (string $scenario, bool $allowed, string $shell): void {
     $command = '$script:scenario = '.var_export($scenario, true)."\n".<<<'POWERSHELL'
 $script:remoteUpdates = 0
+$script:auditPassed = $false
 $script:smokePassed = $false
 function Assert-SchooltoolRepository {}
 function Assert-SchooltoolClean {}
@@ -317,9 +318,15 @@ function Assert-SchooltoolReleasePackage {
     if ($Commit -cne ('a'*40) -or $SourceCommit -cne ('b'*40)) { throw 'Unpinned package.' }
     if ($script:scenario -eq 'bad package') { throw 'Package rejected.' }
 }
+function Assert-SchooltoolReleaseDependencyAudit {
+    param([string]$Commit)
+    if ($Commit -cne ('a'*40) -or $script:remoteUpdates -ne 1) { throw 'Unpinned or late dependency audit.' }
+    if ($script:scenario -eq 'audit failed') { throw 'Dependency audit rejected the release.' }
+    $script:auditPassed = $true
+}
 function Invoke-SchooltoolReleaseSmoke {
     param([string]$Commit)
-    if ($Commit -cne ('a'*40) -or $script:remoteUpdates -ne 1) { throw 'Unpinned or late smoke.' }
+    if ($Commit -cne ('a'*40) -or $script:remoteUpdates -ne 1 -or -not $script:auditPassed) { throw 'Unpinned or late smoke.' }
     if ($script:scenario -eq 'smoke failed') { throw 'Smoke failed.' }
     $script:smokePassed = $true
 }
@@ -344,12 +351,13 @@ POWERSHELL;
     } else {
         expect($process->getOutput())->toContain('DEPLOYMENT_BLOCKED')->not->toContain('PINNED_LIVE_DEPLOYMENT');
     }
-    if (in_array($scenario, ['bad package', 'smoke failed'], true)) {
+    if (in_array($scenario, ['bad package', 'audit failed', 'smoke failed'], true)) {
         expect($process->getOutput())->not->toContain('READ_ONLY_PREFLIGHT');
     }
 })->with([
     'pending failed or missing CI cannot block' => ['ci irrelevant', true],
     'package failed' => ['bad package', false],
+    'dependency audit failed' => ['audit failed', false],
     'smoke failed' => ['smoke failed', false],
     'remote main advanced' => ['main changed', false],
     'local checkout changed' => ['checkout changed', false],

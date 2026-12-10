@@ -4,11 +4,11 @@ namespace App\Services\MaterialsV2;
 
 use App\Models\MaterialV2Attachment;
 use App\Services\OfficeDocumentArchiveValidator;
+use App\Services\PdfTextExtractor;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory as SpreadsheetIOFactory;
 use RuntimeException;
-use Smalot\PdfParser\Parser as PdfParser;
 use ZipArchive;
 
 class MaterialV2DocumentTextExtractor
@@ -52,6 +52,7 @@ class MaterialV2DocumentTextExtractor
 
     public function __construct(
         private readonly OfficeDocumentArchiveValidator $archiveValidator,
+        private readonly PdfTextExtractor $pdfTextExtractor,
     ) {}
 
     public function supports(MaterialV2Attachment $attachment): bool
@@ -74,7 +75,7 @@ class MaterialV2DocumentTextExtractor
             $this->assertSafeOfficeDocument($localFile['path'], $extension);
 
             $text = match (true) {
-                $extension === 'pdf' || $mimeType === 'application/pdf' => $this->extractPdf($localFile['path']),
+                $extension === 'pdf' || $mimeType === 'application/pdf' => $this->pdfTextExtractor->extractFile($localFile['path']),
                 in_array($extension, ['docx', 'odt'], true) => $this->extractXmlArchive($localFile['path'], ['word/document.xml', 'content.xml']),
                 in_array($extension, ['pptx', 'odp'], true) => $this->extractPresentation($localFile['path']),
                 in_array($extension, ['xlsx', 'xls', 'ods'], true) => $this->extractSpreadsheet($localFile['path']),
@@ -169,11 +170,6 @@ class MaterialV2DocumentTextExtractor
             'path' => $temporaryPath,
             'temporary' => true,
         ];
-    }
-
-    private function extractPdf(string $path): string
-    {
-        return (new PdfParser)->parseFile($path)->getText();
     }
 
     /**

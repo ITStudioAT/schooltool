@@ -8,6 +8,7 @@ use App\Models\Schoolyear;
 use App\Models\TeachingBackup;
 use App\Models\TeachingBackupRestoreRun;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingBackupService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -123,7 +124,7 @@ class TeachingBackupController extends Controller
         ], $result['imported'] ? 201 : 200);
     }
 
-    public function download(TeachingBackup $backup): StreamedResponse
+    public function download(Request $request, TeachingBackup $backup, ProfileSecurityConfirmation $profileSecurity): StreamedResponse
     {
         if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -132,6 +133,8 @@ class TeachingBackupController extends Controller
         if ($backup->school_id !== $authUser->school_id || $backup->schoolyear_id !== $authUser->schoolyear_id) {
             abort(403, 'Sie haben keine Berechtigung');
         }
+
+        $profileSecurity->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT);
 
         try {
             $disk = Storage::disk($backup->disk);

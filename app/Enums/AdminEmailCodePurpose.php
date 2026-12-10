@@ -7,6 +7,7 @@ enum AdminEmailCodePurpose: string
     case Registration = 'registration';
     case PasswordLogin = 'password-login';
     case AuthenticatorEnrollment = 'authenticator-enrollment';
+    case SpecialistAdminSetup = 'specialist-admin-setup';
     case TeacherEnrollment = 'teacher-enrollment';
     case HomepageLogin = 'homepage-login';
     case TeachingStudentLogin = 'teaching-student-login';

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import Profile from '@/pages/admin/profile/Profile.vue'
 import { useAdminStore } from '@/stores/admin/AdminStore'
+import { useUserStore } from '@/stores/admin/UserStore'
 
 const vuetifyStubs = {
     'v-container': { template: '<div><slot /></div>' },
@@ -105,6 +106,66 @@ describe('Admin profile page', () => {
 
         await waitFor(() => {
             expect(screen.getByText('HopperSchools Component')).toBeInTheDocument()
+        })
+    })
+
+    it('confirms the current credentials before submitting an existing password change', async () => {
+        const account = { id: 1, last_name: 'Teacher', email: 'anna@example.test', has_password: true }
+        const pinia = createTestingPinia({
+            stubActions: true,
+            initialState: {
+                AdminAdminStore: { config: { user: account } },
+                AdminUserStore: { item: account },
+            },
+        })
+        const userStore = useUserStore(pinia)
+        vi.mocked(userStore.savePassword).mockResolvedValue('PASSWORD_CHANGED')
+        const formStub = {
+            emits: ['update:modelValue'],
+            methods: {
+                validate() {
+                    this.$emit('update:modelValue', true)
+                    return Promise.resolve({ valid: true })
+                },
+            },
+            template: '<form><slot /></form>',
+        }
+        const fieldStub = {
+            props: ['label', 'modelValue'],
+            emits: ['update:modelValue'],
+            template: '<input :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+        }
+        render(Profile, {
+            props: { embedded: true },
+            global: {
+                plugins: [pinia],
+                stubs: {
+                    ...vuetifyStubs,
+                    'v-form': formStub,
+                    VForm: formStub,
+                    'v-text-field': fieldStub,
+                    VTextField: fieldStub,
+                    ProfileSecurityConfirmation: {
+                        props: ['modelValue', 'purpose'],
+                        emits: ['update:modelValue', 'confirmed'],
+                        template: '<button v-if="modelValue" @click="$emit(\'update:modelValue\', false); $emit(\'confirmed\')">Bestätigen: {{ purpose }}</button>',
+                    },
+                },
+            },
+        })
+
+        await fireEvent.click(screen.getByText('Kennwort'))
+        await fireEvent.update(screen.getByLabelText('Neues Kennwort'), 'new-secret-123')
+        await fireEvent.update(screen.getByLabelText('Kennwort wiederholen'), 'new-secret-123')
+        await fireEvent.click(screen.getByText('Weiter'))
+        expect(userStore.savePassword).not.toHaveBeenCalled()
+
+        await fireEvent.click(await screen.findByRole('button', { name: 'Bestätigen: password' }))
+        await waitFor(() => {
+            expect(userStore.savePassword).toHaveBeenCalledWith({
+                password: 'new-secret-123',
+                password_repeat: 'new-secret-123',
+            })
         })
     })
 

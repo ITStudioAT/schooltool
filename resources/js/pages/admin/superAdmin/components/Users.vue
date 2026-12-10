@@ -111,7 +111,7 @@
                                                         class="person-email-copy"
                                                         :aria-label="`E-Mail-Adresse kopieren: ${item.email}`"
                                                         :title="`E-Mail-Adresse kopieren: ${item.email}`"
-                                                        @click.stop="copyEmail(item.email)" />
+                                                        @click.stop="copyText(item.email)" />
                                                 </div>
                                                 <div class="person-account-meta">
                                                     <span class="person-account-meta__item" :class="{ 'is-missing': !item.email_verified_at }">
@@ -122,9 +122,6 @@
                                                     </span>
                                                     <span class="person-account-meta__item">
                                                         Letztes Login: {{ item.login_at || 'Nie' }}
-                                                    </span>
-                                                    <span class="person-account-meta__item">
-                                                        Login-IP: {{ item.login_ip || '-' }}
                                                     </span>
                                                 </div>
                                             </div>
@@ -259,6 +256,15 @@
 
             <v-card-text class="crud-dialog-body">
                 <template v-if="action == 'create_user' || action == 'edit_user'">
+                    <div v-if="action === 'edit_user' && data.can_invite_specialist" class="mb-4">
+                        <v-btn variant="tonal" color="primary" :loading="invitationBusy" @click="inviteConfirmation = true">
+                            Einladung zur Ersteinrichtung erstellen
+                        </v-btn>
+                        <v-alert v-if="invitationUrl" type="info" class="mt-2">
+                            Geben Sie die Einladung innerhalb von 30 Minuten direkt an die überprüfte Person weiter.
+                            <v-btn variant="text" @click="copyText(invitationUrl)">Einladungslink kopieren</v-btn>
+                        </v-alert>
+                    </div>
                     <v-form ref="form" v-model="is_valid" @submit.prevent="saveUser(data)" class="mb-2 crud-form" :disabled="is_uploading">
                         <div class="empty-state crud-form-section">
                             <v-row dense>
@@ -273,6 +279,9 @@
                                 </v-col>
                                 <v-col cols="12">
                                     <v-text-field v-model="data.phone" label="Telefon" :rules="[maxLength(255)]" />
+                                </v-col>
+                                <v-col v-if="action === 'edit_user' && data.login_ip" cols="12" class="text-body-small">
+                                    Letzte Login-IP: {{ data.login_ip }}
                                 </v-col>
                             </v-row>
                         </div>
@@ -332,6 +341,8 @@
             </v-card-text>
         </v-card>
     </v-dialog>
+    <ProfileSecurityConfirmation v-model="inviteConfirmation" purpose="specialist-admin-invitation"
+        title="Einladung bestätigen" @confirmed="createSpecialistInvitation" />
 </template>
 
 <script>
@@ -343,6 +354,9 @@ import Pagination from '@/pages/components/Pagination.vue'
 import { useUserStore } from '@/stores/admin/UserStore20'
 import { useRoleStore } from '@/stores/admin/RoleStore'
 import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
+import { inviteSpecialist } from '@/actions/App/Http/Controllers/Admin/UserController'
+import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { accountReturnQuery, accountReturnSelection } from '@/helpers/accountReturn'
 
 export default {
@@ -350,7 +364,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { Pagination, SearchField, ImpersonateAccountButton },
+    components: { Pagination, SearchField, ImpersonateAccountButton, ProfileSecurityConfirmation },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -367,7 +381,7 @@ export default {
         await this.roleStore.loadRoles()
         if (selection && this.selectedUser(selection.id)) {
             this.selected_users = [selection.id]
-            if (selection.editing) this.editUser(selection.id)
+            if (selection.editing) await this.editUser(selection.id)
         }
     },
 
@@ -378,6 +392,9 @@ export default {
             roleStore: null,
             is_valid: false,
             is_uploading: false,
+            inviteConfirmation: false,
+            invitationBusy: false,
+            invitationUrl: '',
         }
     },
 
@@ -390,7 +407,7 @@ export default {
                 return ['create_user', 'edit_user', 'delete_user'].includes(this.action)
             },
             set(value) {
-                if (!value) { this.action = '' }
+                if (!value) { this.abort() }
             },
         },
         userDialogMaxWidth() {
@@ -436,17 +453,17 @@ export default {
             await this.userStore.index(this.meta.current_page)
         },
 
-        async copyEmail(email) {
-            const emailAddress = (email || '').toString().trim()
-            if (!emailAddress) { return }
+        async copyText(value) {
+            const text = (value || '').toString().trim()
+            if (!text) { return }
 
             if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(emailAddress)
+                await navigator.clipboard.writeText(text)
                 return
             }
 
             const textArea = document.createElement('textarea')
-            textArea.value = emailAddress
+            textArea.value = text
             textArea.setAttribute('readonly', '')
             textArea.style.position = 'fixed'
             textArea.style.opacity = '0'
@@ -454,6 +471,30 @@ export default {
             textArea.select()
             document.execCommand('copy')
             document.body.removeChild(textArea)
+        },
+
+        async createSpecialistInvitation() {
+            const userId = this.data.id
+            if (this.action !== 'edit_user' || !this.data.can_invite_specialist || this.invitationBusy) return
+
+            this.invitationBusy = true
+            try {
+                const { data } = await axios.post(inviteSpecialist.url(userId))
+                if (this.action === 'edit_user' && this.data.id === userId) {
+                    const url = new URL('/admin/login', window.location.origin)
+                    url.hash = `onboarding=${userId}.${data.token}`
+                    this.invitationUrl = url.href
+                }
+            } catch (error) {
+                useNotificationStore().notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Einladung konnte nicht erstellt werden.',
+                    type: 'error',
+                    timeout: 3000,
+                })
+            } finally {
+                this.invitationBusy = false
+            }
         },
 
         selectedUser(user_id) {
@@ -529,9 +570,12 @@ export default {
             this.action = ''
         },
 
-        editUser(user_id) {
-            const user = this.users.find((s) => s.id === user_id)
-            this.data = JSON.parse(JSON.stringify(user))
+        async editUser(userId) {
+            const user = await this.userStore.editDetails(userId)
+            if (!user || this.selected_users.length !== 1 || this.selected_users[0] !== userId) return
+
+            this.data = user
+            this.invitationUrl = ''
 
             if (this.canManageRoles()) {
                 this.data.roles = this.roles.map((role) => ({
@@ -567,6 +611,8 @@ export default {
         },
 
         abort() {
+            this.inviteConfirmation = false
+            this.invitationUrl = ''
             this.action = ''
         },
 

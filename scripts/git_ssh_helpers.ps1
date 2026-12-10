@@ -421,6 +421,17 @@ function Send-SchooltoolLiveRelease {
     }
 }
 
+function Assert-SchooltoolReleaseDependencyAudit {
+    param([Parameter(Mandatory = $true)][string]$Commit)
+
+    $result = & php (Join-Path $PSScriptRoot 'release-policy.php') audit --base $Commit --head $Commit
+    if ($LASTEXITCODE -ne 0) { throw "Release dependency audit failed: $($result -join ' ')" }
+    $audit = ($result -join "`n") | ConvertFrom-Json -ErrorAction Stop
+    if ($audit.commit -cne $Commit -or $audit.audit -cne 'composer-locked' -or $audit.lock_sha256 -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'Dependency audit result does not match the exact release.'
+    }
+}
+
 function Invoke-SchooltoolReleaseSmoke {
     param([string]$Commit)
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -460,11 +471,12 @@ function gitdeploy {
         throw 'main does not contain a valid release artifact. Publish it with gitsave or gitrelease first.'
     }
     Assert-SchooltoolReleasePackage -Commit $mainCommit -SourceCommit $sourceCommit
+    Assert-SchooltoolReleaseDependencyAudit -Commit $mainCommit
     Invoke-SchooltoolReleaseSmoke -Commit $mainCommit
     Invoke-SchooltoolRemote -Target $target -Command 'test -f scripts/pdeploy_cloudways.sh; test -d storage/framework; command -v php >/dev/null; command -v bash >/dev/null; command -v sha256sum >/dev/null'
     Write-Host "Live target: $($target.Ssh) $($target.Path)" -ForegroundColor Yellow
     Write-Host "GitHub main: $mainCommit. The application update includes its planned live database migrations." -ForegroundColor Yellow
-    Write-Host 'Package integrity verified. GitHub tests run in the background; deployment does not wait for their result.' -ForegroundColor Cyan
+    Write-Host 'Package integrity and dependency audit verified. GitHub tests continue in the background.' -ForegroundColor Cyan
     Assert-SchooltoolCiMain -Commit $mainCommit
     Update-SchooltoolRemote
     if ((Invoke-SchooltoolGit rev-parse refs/remotes/origin/main) -ne $mainCommit) { throw 'main changed during deployment checks. Review the new version and rerun gitdeploy.' }

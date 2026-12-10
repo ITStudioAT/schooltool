@@ -66,23 +66,58 @@ test('renews a MySQL module lock twice in the same second and releases it', func
 });
 
 test('keeps an assessment ready for Redis after an outage without forwarding assignment mail', function (): void {
+    $this->freezeTime();
     $database = Queue::connection('database');
     $runId = '11111111-1111-4111-8111-111111111111';
-    $database->push((new CreateTeachingAssessment($this->work->id, $runId))->beforeCommit(), queue: CreateTeachingAssessment::QUEUE);
+    $jobId = $database->push((new CreateTeachingAssessment($this->work->id, $runId))->beforeCommit(), queue: CreateTeachingAssessment::QUEUE);
     $database->push((new SendTeachingWorkAssignments($this->work->id, 'all', $runId, 'example'))->beforeCommit(), queue: CreateTeachingAssessment::QUEUE);
     $redis = Mockery::mock(Illuminate\Contracts\Queue\Queue::class);
     Queue::shouldReceive('connection')->with('redis')->andReturn($redis);
     $relay = app(TeachingAssessmentQueue::class);
     $redis->shouldReceive('push')->once()->withAnyArgs()->andThrow(new RuntimeException('Redis unavailable'));
 
-    expect(fn () => $relay->publishPending())->toThrow(RuntimeException::class, 'Redis unavailable');
+    $relay->publishPending();
     expect($database->size(CreateTeachingAssessment::QUEUE))->toBe(2);
+    expect(DB::table('jobs')->where('id', $jobId)->value('available_at'))->toBe(now()->addMinute()->timestamp);
+    $relay->publishPending();
 
+    $this->travel(61)->seconds();
     $redis->shouldReceive('push')->once()->withArgs(fn (CreateTeachingAssessment $job, string $data, string $queue): bool => $job->runId === $runId && $queue === CreateTeachingAssessment::QUEUE)->andReturn($runId);
     $relay->publishPending();
     $relay->publishPending();
 
     expect($database->size(CreateTeachingAssessment::QUEUE))->toBe(1);
+});
+
+test('isolates a corrupt teaching queue record and reports it without blocking the next job', function (): void {
+    $database = Queue::connection('database');
+    $record = 'incomplete application record';
+    $badJobId = DB::table('jobs')->insertGetId([
+        'queue' => CreateTeachingAssessment::QUEUE,
+        'payload' => $record,
+        'attempts' => 0,
+        'available_at' => now()->timestamp,
+        'created_at' => now()->timestamp,
+    ]);
+    $incompleteJobId = DB::table('jobs')->insertGetId([
+        'queue' => CreateTeachingAssessment::QUEUE,
+        'payload' => '{"data":{}}',
+        'attempts' => 0,
+        'available_at' => now()->timestamp,
+        'created_at' => now()->timestamp,
+    ]);
+    $runId = '11111111-1111-4111-8111-111111111111';
+    $jobId = $database->push((new CreateTeachingAssessment($this->work->id, $runId))->beforeCommit(), queue: CreateTeachingAssessment::QUEUE);
+    $redis = Mockery::mock(Illuminate\Contracts\Queue\Queue::class);
+    Queue::shouldReceive('connection')->with('redis')->andReturn($redis);
+    $redis->shouldReceive('push')->once()->withArgs(fn (CreateTeachingAssessment $job, string $data, string $queue): bool => $job->runId === $runId && $queue === CreateTeachingAssessment::QUEUE)->andReturn($runId);
+
+    app(TeachingAssessmentQueue::class)->publishPending();
+
+    $this->assertDatabaseHas('jobs', ['id' => $badJobId, 'queue' => 'teaching-relay-quarantine', 'payload' => $record]);
+    $this->assertDatabaseHas('jobs', ['id' => $incompleteJobId, 'queue' => 'teaching-relay-quarantine', 'payload' => '{"data":{}}']);
+    $this->assertDatabaseMissing('jobs', ['id' => $jobId]);
+    $this->artisan('teaching:assessment-relay-quarantine')->assertSuccessful();
 });
 
 test('publishes a newly accepted assessment to Redis after storing its waiting status', function (): void {

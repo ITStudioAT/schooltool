@@ -333,6 +333,7 @@ it('rejects legacy email MFA for timetable password and primary mailbox code log
         'email' => $import116->email,
         'password' => Hash::make('secret123'),
         'import116_id' => $import116->id,
+        'last_name' => 'Unchanged legacy account name',
         'is_2fa' => true,
         'email_2fa' => 'timetable-secondary@example.test',
         'email_2fa_verified_at' => now(),
@@ -364,6 +365,7 @@ it('rejects legacy email MFA for timetable password and primary mailbox code log
         'login_code' => lastAdminEmailCode(),
     ])->assertStatus(423);
     $this->assertGuest('web');
+    expect($user->fresh()->last_name)->toBe('Unchanged legacy account name');
 });
 
 it('rejects an active same-school super admin password for a timetable user', function () {

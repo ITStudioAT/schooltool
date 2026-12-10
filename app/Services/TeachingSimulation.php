@@ -11,14 +11,15 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Smalot\PdfParser\Parser;
+use RuntimeException;
 use ZipArchive;
 
 class TeachingSimulation
 {
     public function __construct(private TeachingWorkAiExport $export, private DropboxModuleLinks $modules,
         private DropboxWorkImport $dropbox, private DropboxFolderContents $folders,
-        private TeachingSimulationAnswers $answers, private TeachingSimulationMailpit $mailpit) {}
+        private TeachingSimulationAnswers $answers, private TeachingSimulationMailpit $mailpit,
+        private PdfTextExtractor $pdfTextExtractor) {}
 
     public function create(TeachingCourseWork $work, User $actor, string $profile, ?string $date): array
     {
@@ -58,7 +59,11 @@ class TeachingSimulation
             abort_unless(is_string($folderId), 422, 'Zuerst den bestehenden Leistungsfeststellungsordner bestätigen.');
             $task = $this->folders->assignment($connection, $folderId);
         }
-        $assignment = (new Parser)->parseContent($task['bytes'])->getText();
+        try {
+            $assignment = $this->pdfTextExtractor->extractBytes($task['bytes']);
+        } catch (RuntimeException) {
+            abort(422, 'Das Aufgaben-PDF konnte nicht gelesen werden.');
+        }
         $variants = $this->answers->generate($assignment);
         preg_match_all('/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/', $assignment, $matches);
         $addresses = array_values(array_unique($matches[0]));

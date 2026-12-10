@@ -95,15 +95,19 @@
                     </div>
                 </template>
             </div>
+            <ProfileSecurityConfirmation v-model="exportConfirmation" purpose="sepa-export" @confirmed="downloadMandate" />
         </ItsGridBox>
     </v-col>
 </template>
 
 <script>
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
+import { printSepaMandate } from '@/actions/App/Http/Controllers/Admin/Restaurant/RestaurantUserController'
+import { useNotificationStore } from '@/stores/spa/NotificationStore'
 
 export default {
-    components: { ItsGridBox },
+    components: { ItsGridBox, ProfileSecurityConfirmation },
 
     data() {
         return {
@@ -115,6 +119,8 @@ export default {
             pageTo: 0,
             isLoading: false,
             errorMessage: '',
+            exportConfirmation: false,
+            mandateToPrint: null,
         }
     },
 
@@ -138,14 +144,38 @@ export default {
         },
 
         openPrint(flowUuid) {
-            if (!flowUuid) {
-                return
-            }
+            if (!flowUuid) return
 
-            const url = `/api/admin/restaurant/sepa-users/${encodeURIComponent(flowUuid)}/print`
+            this.mandateToPrint = flowUuid
+            this.exportConfirmation = true
+        },
 
-            if (typeof window !== 'undefined' && typeof window.open === 'function') {
-                window.open(url, '_blank', 'noopener')
+        async downloadMandate() {
+            const flowUuid = this.mandateToPrint
+            this.mandateToPrint = null
+            if (!flowUuid) return
+
+            try {
+                const response = await axios.get(printSepaMandate.url(flowUuid), {
+                    responseType: 'blob',
+                    headers: { Accept: 'application/pdf, application/json' },
+                })
+                const url = URL.createObjectURL(response.data)
+                try {
+                    const link = document.createElement('a')
+                    link.href = url
+                    link.download = 'SEPA-Mandat.pdf'
+                    link.click()
+                } finally {
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+                }
+            } catch (error) {
+                useNotificationStore().notify({
+                    status: error.response?.status,
+                    message: 'Das SEPA-Mandat konnte nicht heruntergeladen werden.',
+                    type: 'error',
+                    timeout: 3000,
+                })
             }
         },
 

@@ -77,6 +77,9 @@ export const useUserStore = defineStore('AdminUserStore', {
             this.api_answer = null
             try {
                 const response = await axios.post('/api/admin/users/save_password', data)
+                if (response.data.step === 'PASSWORD_CHANGED') {
+                    notification.notify({ message: 'Das Kennwort wurde gespeichert.', type: 'success', timeout: resourceStore.timeout })
+                }
                 if (response.data.step) {
                     return response.data.step
                 }

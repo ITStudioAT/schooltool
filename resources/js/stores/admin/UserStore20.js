@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
+import { editDetails } from '@/actions/App/Http/Controllers/Admin/UserController'
 
 export const useUserStore = defineStore('AdminUser20Store', {
     state: () => ({
@@ -35,6 +36,26 @@ export const useUserStore = defineStore('AdminUser20Store', {
                     timeout: 3000,
                 })
                 return false
+            } finally {
+                adminStore.is_loading--
+            }
+        },
+
+        async editDetails(id) {
+            const notification = useNotificationStore()
+            const adminStore = useAdminStore()
+            adminStore.is_loading++
+            try {
+                const response = await axios.get(editDetails.url(id))
+                return response.data
+            } catch (error) {
+                notification.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Benutzerdetails konnten nicht geladen werden.',
+                    type: 'error',
+                    timeout: 3000,
+                })
+                return null
             } finally {
                 adminStore.is_loading--
             }

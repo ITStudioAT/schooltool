@@ -6,29 +6,76 @@ use App\Http\Middleware\RestrictModuleSession;
 use App\Models\Import116;
 use App\Models\SchoolTool;
 use App\Models\User;
+use Closure;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
 class StudentService
 {
-    public function isEmailValidForSchool(string $email, int $school_id): ?User
+    /** @return array{0: ?User, 1: ?Import116} */
+    public function loginCandidate(string $email, int $schoolId, int $schoolyearId, bool $lock = false): array
     {
-
         $user = User::where('email', $email)
-            ->where('school_id', $school_id)
+            ->where('school_id', $schoolId)
+            ->when($lock, fn ($query) => $query->lockForUpdate())
             ->first();
 
-        return $user;
+        if ($user?->hasRole('student')) {
+            $this->rejectBlockedAccount($user);
+
+            return [$user, null];
+        }
+
+        $import = Import116::where('email', $email)
+            ->where('school_id', $schoolId)
+            ->where('schoolyear_id', $schoolyearId)
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->first();
+        if (! $import) {
+            return [null, null];
+        }
+
+        $user = $this->existingUserForImport116($import, $lock);
+        $this->rejectBlockedAccount($user);
+
+        return [
+            $user ?? (new User)->forceFill([
+                'id' => -((int) $import->id),
+                'school_id' => $schoolId,
+                'email' => $email,
+            ]),
+            $import,
+        ];
     }
 
-    public function isStudentInImport116(string $email, int $school_id, int $schoolyear_id): ?Import116
+    public function loginCodeContext(User $user, ?Import116 $import, int $schoolyearId, string $sessionId): string
     {
+        return implode(':', [$sessionId, $schoolyearId, $import?->id ?? 0, $user->auth_session_version ?? '']);
+    }
 
-        $student = Import116::where('email', $email)
-            ->where('school_id', $school_id)
-            ->where('schoolyear_id', $schoolyear_id)
-            ->first();
+    /** @param Closure(User, ?Import116): bool $verify */
+    public function verifyLogin(string $email, int $schoolId, int $schoolyearId, Closure $verify): ?User
+    {
+        return DB::transaction(function () use ($email, $schoolId, $schoolyearId, $verify): ?User {
+            $activeSchoolyearId = SchoolTool::query()->where('school_id', $schoolId)->sharedLock()->value('active_schoolyear_id');
+            abort_unless((int) $activeSchoolyearId === $schoolyearId, 403, 'Das Schuljahr ist für diese Schule nicht aktiv.');
+            [$user, $import] = $this->loginCandidate($email, $schoolId, $schoolyearId, lock: true);
+            abort_unless($user, 403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
 
-        return $student;
+            if (! $verify($user, $import)) {
+                return null;
+            }
+
+            RestrictModuleSession::assertLoginAllowed($user);
+
+            return $import ? $this->createUserFromImport116($import) : $user;
+        }, attempts: 3);
+    }
+
+    private function rejectBlockedAccount(?User $user): void
+    {
+        abort_if($user?->isExplicitlyInactive() && ($user->auth_session_version !== null || $user->hasRole('student')),
+            403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
     }
 
     public function createUserFromImport116(Import116 $import116User, bool $preserveExistingProfile = false): User
@@ -103,7 +150,7 @@ class StudentService
 
     public function isPasswordValid(User $user, string $password): bool
     {
-        return Hash::check($password, $user->password);
+        return $user->exists && filled($user->getAuthPassword()) && Hash::check($password, $user->getAuthPassword());
     }
 
     public function performLogin($user): void
@@ -198,7 +245,7 @@ class StudentService
         return $user;
     }
 
-    public function existingUserForImport116(Import116 $import116User): ?User
+    public function existingUserForImport116(Import116 $import116User, bool $lock = false): ?User
     {
         $schoolId = (int) $import116User->school_id;
         $importId = (int) $import116User->id;
@@ -206,6 +253,7 @@ class StudentService
         if ((int) ($import116User->user_id ?? 0) > 0) {
             $directUser = User::where('id', (int) $import116User->user_id)
                 ->where('school_id', $schoolId)
+                ->when($lock, fn ($query) => $query->lockForUpdate())
                 ->first();
             if ($directUser) {
                 return $directUser;
@@ -215,6 +263,7 @@ class StudentService
         $linkedUser = User::where('school_id', $schoolId)
             ->where('import116_id', $importId)
             ->orderByDesc('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
             ->first();
         if ($linkedUser) {
             return $linkedUser;
@@ -224,6 +273,7 @@ class StudentService
         if ($importEmail !== '') {
             return User::where('school_id', $schoolId)
                 ->where('email', $importEmail)
+                ->when($lock, fn ($query) => $query->lockForUpdate())
                 ->first();
         }
 

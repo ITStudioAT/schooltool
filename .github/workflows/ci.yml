@@ -111,7 +111,7 @@ jobs:
       - name: Reject invalid UTF-8 and mojibake
         run: php scripts/check-encoding.php
 
-      - name: Reject Laravel keys introduced anywhere in commit history
+      - name: Reject credentials introduced anywhere in the commit range
         if: github.event_name != 'schedule'
         env:
           SECRET_SCAN_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

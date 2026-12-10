@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\ImpersonationSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use PragmaRX\Google2FA\Google2FA;
@@ -247,7 +248,8 @@ test('privileged users enroll a real authenticator before gaining access', funct
 
     $this->postJson('/api/admin/password_unknown_step_school', ['data' => [
         'step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL', 'email' => $this->user->email, 'school_id' => $this->school->id,
-    ]])->assertStatus(423);
+    ]])->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN');
+    Notification::assertNothingSent();
     $response = $this->postJson('/api/admin/login_step_2', ['data' => $credentials])
         ->assertOk()->assertJsonPath('authenticator_enrollment', true);
     $this->assertGuest('web');
@@ -277,7 +279,7 @@ test('privileged users enroll a real authenticator before gaining access', funct
     $this->travel(31)->minutes();
     Auth::forgetGuards();
     $this->getJson('/api/admin/two-factor-authentication')->assertUnauthorized();
-})->with(['admin', 'super_admin']);
+})->with(['admin', 'super_admin', 'register_admin', 'teaching_admin', 'materials_admin', 'lunch_admin', 'studentstimetables_admin']);
 
 test('unknown password email code still requires the configured authenticator or recovery code', function (string $factor) {
     Notification::fake();
@@ -315,6 +317,95 @@ test('unknown password email code still requires the configured authenticator or
     $this->assertAuthenticatedAs($this->user, 'web');
     expect($this->user->fresh()->password)->toBe($password);
 })->with(['authenticator', 'recovery']);
+
+test('changing an existing profile password requires a fresh dedicated password and authenticator confirmation', function () {
+    Notification::fake();
+    $this->user->syncRoles([Role::findOrCreate('teaching_admin', 'web')]);
+    $user = confirmedTwoFactorUser($this->user);
+    fakeTwoFactorProvider()->shouldReceive('verify')->with(TWO_FACTOR_SECRET, '000000')->andReturn(false);
+    $this->actingAs($user, 'web');
+    $newPassword = 'Completely-New-Password27!';
+    $form = ['password' => $newPassword, 'password_repeat' => $newPassword];
+    $confirmation = ['purpose' => 'password', 'password' => 'password'];
+    $original = $user->password;
+
+    $this->postJson('/api/admin/users/save_password', $form)->assertStatus(428);
+    $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'incorrect'])
+        ->assertUnprocessable()->assertJsonValidationErrors('password');
+    $this->postJson('/api/admin/users/confirm-security', $confirmation)
+        ->assertOk()->assertJson(['confirmed' => false, 'factor' => 'authenticator']);
+    $this->postJson('/api/admin/users/confirm-security', $confirmation + ['code' => '000000'])
+        ->assertUnprocessable()->assertJsonValidationErrors('code');
+
+    $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'purpose' => 'email', 'code' => '123456'])
+        ->assertOk()->assertJsonPath('confirmed', true);
+    $this->postJson('/api/admin/users/save_password', $form)->assertStatus(428);
+    $this->postJson('/api/admin/users/save_password_with_code', $form + ['token_2fa' => '123456'])->assertStatus(428);
+    expect($user->fresh()->password)->toBe($original);
+
+    $this->postJson('/api/admin/users/confirm-security', $confirmation + ['code' => '123456'])
+        ->assertOk()->assertJsonPath('confirmed', true);
+    $this->postJson('/api/admin/users/save_password', $form)->assertOk()->assertJsonPath('step', 'PASSWORD_CHANGED');
+    $this->assertGuest('web');
+    expect(Hash::check($newPassword, $user->fresh()->password))->toBeTrue();
+    Notification::assertNothingSent();
+});
+
+test('a same-school admin can invite a passwordless specialist without granting a session before MFA enrollment', function () {
+    Notification::fake();
+    $actor = confirmedTwoFactorUser($this->user);
+    $role = Role::findOrCreate('teaching_admin', 'web');
+    $specialist = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'password' => null,
+        'email_verified_at' => null,
+        'confirmed_at' => now(),
+        'is_active' => true,
+    ])->assignRole($role);
+    $other = User::factory()->create([
+        'school_id' => School::factory()->create()->id, 'password' => null,
+    ])->assignRole($role);
+    $this->actingAs($actor, 'web');
+    $issue = "/api/admin/users20/{$specialist->id}/specialist-invitation";
+    $this->postJson($issue)->assertStatus(428);
+
+    $code = (new Google2FA)->getCurrentOtp(TWO_FACTOR_SECRET);
+    $proof = $this->postJson('/api/admin/users/confirm-security', [
+        'purpose' => 'specialist-admin-invitation', 'password' => 'password', 'code' => $code,
+    ])->assertOk()->assertJsonPath('confirmed', true);
+    carryAdminSessionCookie($this, $proof);
+    $this->postJson("/api/admin/users20/{$other->id}/specialist-invitation")->assertNotFound();
+    $invitation = [
+        'user_id' => $specialist->id,
+        'token' => $this->postJson($issue)->assertOk()->json('token'),
+    ];
+    $logout = $this->postJson('/api/admin/execute_logout')->assertOk();
+    carryAdminSessionCookie($this, $logout);
+    Auth::forgetGuards();
+
+    $start = $this->postJson('/api/admin/specialist-setup/start', $invitation)->assertOk()->assertJson(['code_sent' => true]);
+    carryAdminSessionCookie($this, $start);
+    $firstCode = lastAdminEmailCode();
+    $password = 'New-Specialist-Password-27!';
+    $form = $invitation + ['password' => $password, 'password_confirmation' => $password];
+    $this->postJson('/api/admin/specialist-setup/finish', $form + ['code' => '000000'])->assertUnprocessable();
+    expect($specialist->fresh()->password)->toBeNull();
+    $this->assertGuest('web');
+
+    $finish = $this->postJson('/api/admin/specialist-setup/finish', $form + ['code' => $firstCode])
+        ->assertOk()->assertJsonPath('school_id', $this->school->id);
+    carryAdminSessionCookie($this, $finish);
+    $this->assertGuest('web');
+    expect($specialist->fresh()->email_verified_at)->not->toBeNull()
+        ->and($specialist->fresh()->hasEnabledTwoFactorAuthentication())->toBeFalse();
+    $this->postJson('/api/admin/specialist-setup/start', $invitation)->assertUnprocessable();
+    $this->postJson('/api/admin/login_step_2', ['data' => [
+        'step' => 'LOGIN_ENTER_PASSWORD', 'email' => $specialist->email, 'school' => ['id' => $this->school->id],
+        'password' => $password,
+    ]])->assertOk()->assertJsonPath('authenticator_enrollment', true);
+    $this->assertGuest('web');
+});
 
 test('confirmed users are staged and must provide a valid authenticator code', function () {
     confirmedTwoFactorUser($this->user);

@@ -6,7 +6,6 @@ use App\Models\DropboxConnection;
 use App\Models\TeachingWorkModuleLink;
 use App\Models\User;
 use App\Services\MultipleChoice\McModuleTemplateSource;
-use Smalot\PdfParser\Parser;
 use Throwable;
 
 /** Finds candidate documents for a teacher to review, without writing to Dropbox. */
@@ -16,6 +15,7 @@ class TeachingAssessmentTemplate
         private DropboxWorkImport $dropbox,
         private DropboxModuleLinks $modules,
         private McModuleTemplateSource $points,
+        private PdfTextExtractor $pdfTextExtractor,
     ) {}
 
     /** @return array<string, mixed> */
@@ -118,7 +118,7 @@ class TeachingAssessmentTemplate
             abort_unless(mb_check_encoding($bytes, 'UTF-8') && trim($bytes) !== '', 422, 'Eine Markdown-Vorlage ist nicht lesbar.');
         } else {
             try {
-                $text = str_starts_with($bytes, '%PDF-') ? (new Parser)->parseContent($bytes)->getText() : '';
+                $text = str_starts_with($bytes, '%PDF-') ? $this->pdfTextExtractor->extractBytes($bytes) : '';
             } catch (Throwable) {
                 $text = '';
             }

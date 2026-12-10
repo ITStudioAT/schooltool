@@ -28,7 +28,9 @@ class LoginStep2Request extends FormRequest
             'data.email' => 'required|email|max:255',
             'data.password' => 'required|string|min:8|max:255',
             'data.remember' => 'sometimes|boolean',
-            'data.school' => 'required',
+            'data.school' => 'required|array',
+            'data.school.id' => 'required|integer|min:1',
+            'data.school.long_name' => 'sometimes|nullable|string|max:255',
         ];
     }
 }

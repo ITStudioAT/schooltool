@@ -25,7 +25,7 @@ class AdminPasswordUnknownStepSchoolRequest extends FormRequest
         return [
             'data.step' => 'required|in:PASSWORD_UNKNOWN_SELECT_SCHOOL',
             'data.email' => 'required|email|max:255',
-            'data.school_id' => 'required|integer|exists:schools,id',
+            'data.school_id' => 'required|integer|min:1',
         ];
     }
 }

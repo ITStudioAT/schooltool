@@ -88,7 +88,7 @@ it('does not commit Laravel application keys', function () {
     expect($committedKeyLocations)->toBeEmpty();
 });
 
-it('scans every commit in the CI range for Laravel application keys', function () {
+it('scans every commit in the CI range for recognized credentials', function () {
     $basePath = dirname(__DIR__, 2);
     $script = file_get_contents($basePath.'/scripts/check-secret-history.php');
     $workflow = file_get_contents($basePath.'/.github/workflows/ci.yml');
@@ -108,7 +108,7 @@ it('scans every commit in the CI range for Laravel application keys', function (
     ], $basePath);
     $process->mustRun();
 
-    expect($process->getOutput())->toContain('No Laravel APP_KEY was introduced');
+    expect($process->getOutput())->toContain('No recognized credentials were introduced');
 });
 
 it('cancels superseded CI workflows per event and branch revision with bounded job timeouts', function () {
@@ -124,11 +124,14 @@ it('cancels superseded CI workflows per event and branch revision with bounded j
         ->toContain('timeout-minutes: 45');
 });
 
-it('detects a Laravel application key that was removed in a later commit', function () {
+it('detects multiple credential types removed in a later commit without printing them', function () {
     $basePath = dirname(__DIR__, 2);
     $filesystem = new Filesystem;
     $temporaryRepository = sys_get_temp_dir().DIRECTORY_SEPARATOR.'schooltool-secret-scan-'.bin2hex(random_bytes(8));
     $generatedTestKey = 'base64:'.base64_encode(random_bytes(32));
+    $generatedGitHub = 'ghp_'.bin2hex(random_bytes(18));
+    $generatedApiKey = bin2hex(random_bytes(24));
+    $privateKeyHeader = '-----BEGIN '.'OPENSSH PRIVATE KEY-----';
 
     $filesystem->makeDirectory($temporaryRepository);
 
@@ -151,7 +154,7 @@ it('detects a Laravel application key that was removed in a later commit', funct
 
         $filesystem->put(
             $temporaryRepository.DIRECTORY_SEPARATOR.'.env',
-            "APP_KEY={$generatedTestKey}\n",
+            "APP_KEY={$generatedTestKey}\nGITHUB_TOKEN={$generatedGitHub}\nOVH_API_KEY={$generatedApiKey}\n{$privateKeyHeader}\n",
         );
         $runGit(['add', '.env']);
         $runGit(['commit', '-m', 'Introduce key']);
@@ -170,7 +173,10 @@ it('detects a Laravel application key that was removed in a later commit', funct
         expect($scan->getExitCode())->toBe(1)
             ->and($scan->getErrorOutput())
             ->toContain('Potential Laravel APP_KEY introduced in commit')
-            ->not->toContain($generatedTestKey);
+            ->toContain('Potential GitHub token introduced')
+            ->toContain('Potential API credential introduced')
+            ->toContain('Potential Private key introduced')
+            ->not->toContain($generatedTestKey, $generatedGitHub, $generatedApiKey, $privateKeyHeader);
     } finally {
         if (is_dir($temporaryRepository)) {
             $iterator = new RecursiveIteratorIterator(

@@ -93,10 +93,7 @@ function isDocumentationRoot(path) {
 export function findDocumentationRoot({
     configuredRoot = process.env.SCHOOLTOOL_DOCUMENTATION_ROOT,
     defaultRoot = 'C:/docusaurus/schooltool',
-    searchRoots = [
-        resolve(`${process.env.SystemDrive || 'C:'}/`, 'Dropbox'),
-        process.env.USERPROFILE ? resolve(process.env.USERPROFILE, 'Dropbox') : null,
-    ].filter(Boolean),
+    searchRoots = [],
 } = {}) {
     if (configuredRoot) {
         if (!isDocumentationRoot(configuredRoot)) {

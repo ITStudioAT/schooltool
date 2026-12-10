@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\DropboxModuleLinks;
 use App\Services\DropboxWorkImport;
 use App\Services\MultipleChoice\McModuleTemplateSource;
+use App\Services\PdfTextExtractor;
 use App\Services\TeachingAssessmentTemplate;
 use Dompdf\Dompdf;
 use GuzzleHttp\Psr7\Response;
@@ -56,7 +57,7 @@ function assessmentTemplateFixture(string $folderName = 'Prüfungsvorlage', bool
     $modules->shouldReceive('inspect')->andReturn(['folder_id' => 'id:module', 'module_id' => 'module', 'folder_path' => '/modul', 'handshake_revision' => 'one']);
     $points = Mockery::mock(McModuleTemplateSource::class);
     $points->shouldReceive('assessmentPoints')->andReturn(35.0);
-    $fixture->service = new TeachingAssessmentTemplate($dropbox, $modules, $points);
+    $fixture->service = new TeachingAssessmentTemplate($dropbox, $modules, $points, app(PdfTextExtractor::class));
     $fixture->link = $link;
     $fixture->user = new User;
 

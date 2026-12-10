@@ -1,5 +1,13 @@
 # UPDATES
 
+## 3.56.5
+
+### Sicherheit
+
+- Fachadmins richten das erste Kennwort mit einer Einladung und einem E-Mail-Code ein. Die Authenticator-App bleibt für den Zugang erforderlich.
+- Für Kennwortänderungen sowie Downloads von SEPA-Mandaten und schulweiten Unterrichtssicherungen ist eine Sicherheitsbestätigung erforderlich.
+- Die Anmeldung und Verwaltungslisten zeigen weniger persönliche Daten. Die Verarbeitung von PDFs und Prüfungsaufträgen sowie die Release-Prüfungen wurden abgesichert.
+
 ## 3.56.4
 
 ### Sicherheit 3.56.1 ff

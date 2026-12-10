@@ -29,7 +29,9 @@ class LoginStep3Request extends FormRequest
             'data.password' => 'required|string|min:8|max:255',
             'data.token_2fa' => 'required|string|size:6',
             'data.remember' => 'sometimes|boolean',
-            'data.school' => 'required',
+            'data.school' => 'required|array',
+            'data.school.id' => 'required|integer|min:1',
+            'data.school.long_name' => 'sometimes|nullable|string|max:255',
         ];
     }
 }

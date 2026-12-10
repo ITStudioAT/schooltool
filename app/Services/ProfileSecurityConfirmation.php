@@ -18,6 +18,14 @@ class ProfileSecurityConfirmation
 {
     public const EMAIL = 'email';
 
+    public const PASSWORD = 'password';
+
+    public const SEPA_EXPORT = 'sepa-export';
+
+    public const TEACHING_BACKUP_EXPORT = 'teaching-backup-export';
+
+    public const SPECIALIST_ADMIN_INVITATION = 'specialist-admin-invitation';
+
     public const TWO_FACTOR = 'two-factor';
 
     private const PROOF = 'auth.profile_confirmation';
@@ -38,7 +46,9 @@ class ProfileSecurityConfirmation
         $user = $user->fresh() ?? abort(403);
         $this->ensureBrowserIdentity($request, $user);
         $data = $request->validate([
-            'purpose' => ['required', 'in:'.self::EMAIL.','.self::TWO_FACTOR],
+            'purpose' => ['required', 'in:'.implode(',', [
+                self::EMAIL, self::PASSWORD, self::SEPA_EXPORT, self::TEACHING_BACKUP_EXPORT, self::SPECIALIST_ADMIN_INVITATION, self::TWO_FACTOR,
+            ])],
             'password' => ['required', 'string', 'max:255'],
             'code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/'],
         ]);
@@ -50,6 +60,9 @@ class ProfileSecurityConfirmation
         $code = $data['code'] ?? null;
         $session = $request->session();
         $factor = $this->factor($user);
+        abort_if((in_array($purpose, [self::SEPA_EXPORT, self::TEACHING_BACKUP_EXPORT, self::SPECIALIST_ADMIN_INVITATION], true)
+            || ($purpose === self::PASSWORD && $user->requiresAuthenticator()))
+            && $factor !== 'authenticator', 428, 'Richten Sie zuerst Ihre Authenticator-App ein.');
         if ($factor === 'authenticator') {
             if ($code === null) {
                 return ['confirmed' => false, 'factor' => $factor];
@@ -108,7 +121,7 @@ class ProfileSecurityConfirmation
         $session->forget([self::PROOF, self::CHALLENGE]);
     }
 
-    private function ensureBrowserIdentity(Request $request, User $user): void
+    public function ensureBrowserIdentity(Request $request, User $user): void
     {
         abort_unless($request->hasSession() && ! $this->impersonation->isImpersonating()
             && Auth::guard('web')->id() === $user->getAuthIdentifier() && ! $user->isExplicitlyInactive(),

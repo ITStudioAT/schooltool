@@ -3,8 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Reject Laravel application keys introduced anywhere in a commit range,
- * including keys that are added and removed again before the final diff.
+ * Reject recognized credentials introduced anywhere in a commit range.
  */
 $options = getopt('', ['base:', 'head::']);
 $base = trim((string) ($options['base'] ?? ''));
@@ -53,8 +52,8 @@ function runGit(array $command): string
     return (string) $output;
 }
 
-runGit(['rev-parse', '--verify', "{$base}^{commit}"]);
-runGit(['rev-parse', '--verify', "{$head}^{commit}"]);
+$base = trim(runGit(['rev-parse', '--verify', '--end-of-options', "{$base}^{commit}"]));
+$head = trim(runGit(['rev-parse', '--verify', '--end-of-options', "{$head}^{commit}"]));
 
 $commits = array_values(array_filter(array_map(
     'trim',
@@ -62,6 +61,14 @@ $commits = array_values(array_filter(array_map(
 )));
 
 $findings = [];
+$patterns = [
+    'Laravel APP_KEY' => '/^\+(?!\+\+)\s*APP_KEY\s*[:=]\s*["\']?(?:base64:)?[A-Za-z0-9+\/=]{20,}["\']?\s*$/m',
+    'Private key' => '/^\+(?!\+\+)(?:\s*["\']?)-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----/m',
+    'GitHub token' => '/^\+(?!\+\+).*?\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})\b/m',
+    'Cloud access key' => '/^\+(?!\+\+).*?\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/m',
+    'Service token' => '/^\+(?!\+\+).*?\b(?:xox[baprs]-[A-Za-z0-9-]{15,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}|sk_live_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{35})\b/m',
+    'API credential' => '/^\+(?!\+\+)\s*(?:export\s+)?["\']?[A-Z][A-Z0-9_]*(?:API_KEY|API_TOKEN|ACCESS_TOKEN|CLIENT_SECRET|SECRET_ACCESS_KEY)["\']?\s*[:=]\s*["\']?(?!example\b|placeholder\b|changeme\b|your[_-]|test[_-]|dummy[_-])[A-Za-z0-9+\/_.=-]{24,}["\']?\s*,?\s*$/mi',
+];
 
 foreach ($commits as $commit) {
     $patch = runGit([
@@ -70,24 +77,24 @@ foreach ($commits as $commit) {
         '--no-ext-diff',
         '--unified=0',
         '--no-renames',
+        '--diff-merges=first-parent',
         $commit,
     ]);
 
-    if (preg_match(
-        '/^\+(?!\+\+)\s*APP_KEY\s*[:=]\s*["\']?(?:base64:)?[A-Za-z0-9+\/=]{20,}["\']?\s*$/m',
-        $patch,
-    ) === 1) {
-        $findings[] = substr($commit, 0, 12);
+    foreach ($patterns as $kind => $pattern) {
+        if (preg_match($pattern, $patch) === 1) {
+            $findings[$kind][] = substr($commit, 0, 12);
+        }
     }
 }
 
 if ($findings !== []) {
-    fwrite(
-        STDERR,
-        'Potential Laravel APP_KEY introduced in commit(s): '.implode(', ', $findings).". Values were intentionally not printed.\n"
-    );
+    foreach ($findings as $kind => $commitsWithFindings) {
+        fwrite(STDERR, 'Potential '.$kind.' introduced in commit(s): '.implode(', ', $commitsWithFindings).".\n");
+    }
+    fwrite(STDERR, "Values were intentionally not printed.\n");
 
     exit(1);
 }
 
-fwrite(STDOUT, 'No Laravel APP_KEY was introduced in the scanned commit range.'.PHP_EOL);
+fwrite(STDOUT, 'No recognized credentials were introduced in the scanned commit range.'.PHP_EOL);

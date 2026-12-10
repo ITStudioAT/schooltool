@@ -120,18 +120,27 @@ describe('Users roles list item UI helpers', () => {
         expect(screen.getByText('E-Mail: 01.04.2026')).toBeInTheDocument()
         expect(screen.getByText('Bestätigt: 02.04.2026')).toBeInTheDocument()
         expect(screen.getByText('Letztes Login: 03.04.2026 08:15')).toBeInTheDocument()
-        expect(screen.getByText('Login-IP: 127.0.0.1')).toBeInTheDocument()
+        expect(screen.queryByText(/Login-IP/)).not.toBeInTheDocument()
         expect(screen.getAllByText('E-Mail: Nein')).toHaveLength(1)
         expect(screen.getAllByText('Bestätigt: Nein')).toHaveLength(1)
         expect(screen.getAllByText('Letztes Login: Nie')).toHaveLength(1)
-        expect(screen.getAllByText('Login-IP: -')).toHaveLength(1)
         expect(screen.getByText('Letztes Login: Nie')).not.toHaveClass('is-missing')
-        expect(screen.getByText('Login-IP: -')).not.toHaveClass('is-missing')
         expect(screen.queryByText(/^Klasse\s+$/)).not.toBeInTheDocument()
 
         await fireEvent.click(screen.getByRole('button', { name: 'E-Mail-Adresse kopieren: anna@test.local' }))
 
         expect(writeText).toHaveBeenCalledWith('anna@test.local')
+
+        const userStore = useUserStore(pinia)
+        vi.mocked(userStore.editDetails).mockResolvedValue({
+            id: 11,
+            roles: ['super_admin', 'teaching_admin'],
+            login_ip: '127.0.0.1',
+        })
+        userStore.selected_users = [11]
+        await fireEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+        expect(userStore.editDetails).toHaveBeenCalledWith(11)
+        expect(await screen.findByText('Letzte Login-IP: 127.0.0.1')).toBeInTheDocument()
     })
 
     it('does not offer locking an active super admin', async () => {

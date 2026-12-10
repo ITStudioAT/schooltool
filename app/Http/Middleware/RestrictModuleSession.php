@@ -19,11 +19,16 @@ class RestrictModuleSession
 
     public const TEACHING = 'teaching';
 
-    public static function login(User $user, string $module): void
+    public static function assertLoginAllowed(User $user): void
     {
         abort_if($user->requiresAuthenticator(), 423, 'Bitte melden Sie sich mit Ihrer Authenticator-App über die Admin-Anmeldung an.');
         abort_if($user->is_2fa || $user->hasEnabledTwoFactorAuthentication(), 423,
             'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
+    }
+
+    public static function login(User $user, string $module): void
+    {
+        self::assertLoginAllowed($user);
 
         $guard = Auth::guard('web');
         session()->invalidate();

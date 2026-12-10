@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\DropboxFolderContents;
 use App\Services\DropboxModuleLinks;
 use App\Services\DropboxWorkImport;
+use App\Services\PdfTextExtractor;
 use App\Services\TeachingSimulation;
 use App\Services\TeachingSimulationAnswers;
 use App\Services\TeachingSimulationMailpit;
@@ -91,7 +92,10 @@ function simulationFixture(bool $localCopy = false): array
     }
     $mailpit = Mockery::mock(TeachingSimulationMailpit::class);
     $mailpit->shouldReceive('assertSafe')->andReturnNull();
-    $service = new TeachingSimulation($export, Mockery::mock(DropboxModuleLinks::class), $dropbox, $folders, app(TeachingSimulationAnswers::class), $mailpit);
+    $service = new TeachingSimulation(
+        $export, Mockery::mock(DropboxModuleLinks::class), $dropbox, $folders, app(TeachingSimulationAnswers::class), $mailpit,
+        app(PdfTextExtractor::class),
+    );
 
     return [$service, $mailpit, $work, $actor];
 }

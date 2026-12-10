@@ -15,6 +15,25 @@ describe('Teaching data backup page', () => {
         vi.clearAllMocks()
     })
 
+    it('waits for the security confirmation before loading a backup download', () => {
+        const { methods } = DataBackup as any
+        const ctx = {
+            backupDownloadUrl: methods.backupDownloadUrl,
+            confirmBackupDownload: methods.confirmBackupDownload,
+            openDownloadUrl: vi.fn(),
+            export_confirmation_open: false,
+            pending_download_url: '',
+        }
+
+        methods.downloadBackup.call(ctx, { id: 12 })
+        expect(ctx.export_confirmation_open).toBe(true)
+        expect(ctx.openDownloadUrl).not.toHaveBeenCalled()
+
+        methods.downloadConfirmedBackup.call(ctx)
+        expect(ctx.openDownloadUrl).toHaveBeenCalledWith('/api/admin/teaching/backups/12/download')
+        expect(ctx.pending_download_url).toBe('')
+    })
+
     it('loads existing backups from the teaching backups endpoint', async () => {
         vi.mocked(axios.get).mockResolvedValueOnce({
             data: {

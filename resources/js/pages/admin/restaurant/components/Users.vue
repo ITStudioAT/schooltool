@@ -192,18 +192,10 @@
                             </div>
                         </div>
 
-                        <div class="restaurant-users-card__children" v-if="user.import116_children?.length">
-                            <div class="restaurant-users-card__children-label">Kinder</div>
-
-                            <div class="restaurant-users-card__children-list">
-                                <div v-for="(child, index) in user.import116_children" :key="`${user.id}-child-${index}`" class="restaurant-users-card__children-item">
-                                    <span class="restaurant-users-card__children-name">{{ child.name || 'Unbekannt' }}</span>
-                                    <span v-if="child.email" class="restaurant-users-card__children-email">
-                                        {{ child.email }}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
+                        <v-btn v-if="originLabels(user).includes('Eltern')" variant="text" size="small"
+                            prepend-icon="mdi-account-child-outline" @click="showChildrenOf(user)">
+                            Zugeordnete Kinder
+                        </v-btn>
                     </v-card-text>
                 </v-card>
             </div>
@@ -213,6 +205,25 @@
 
                 <v-pagination v-if="lastPage > 1" v-model="currentPage" :length="lastPage" :total-visible="6" density="comfortable" @update:model-value="handlePageChange" />
             </div>
+
+            <v-dialog v-if="childrenParent" :model-value="true" max-width="460" @update:model-value="closeChildren">
+                <v-card rounded="xl">
+                    <v-card-title>Zugeordnete Kinder</v-card-title>
+                    <v-card-text>
+                        <div v-if="childrenLoading" role="status">Kinder werden geladen …</div>
+                        <div v-else-if="childrenList === null">Die Kinderliste konnte nicht geladen werden.</div>
+                        <div v-else-if="childrenList.length === 0">Keine Kinder im aktuellen Import zugeordnet.</div>
+                        <v-list v-else density="compact">
+                            <v-list-item v-for="(child, index) in childrenList" :key="index"
+                                :title="child.name || 'Unbekannt'" :subtitle="child.class" />
+                        </v-list>
+                    </v-card-text>
+                    <v-card-actions>
+                        <v-spacer />
+                        <v-btn variant="text" @click="closeChildren">Schließen</v-btn>
+                    </v-card-actions>
+                </v-card>
+            </v-dialog>
 
             <v-dialog v-model="deleteDialog" max-width="460" persistent>
                 <v-card rounded="xl">
@@ -305,6 +316,10 @@ export default {
             sepaDialog: false,
             pendingDeleteUser: null,
             pendingSepaRemovalUser: null,
+            childrenParent: null,
+            childrenList: null,
+            childrenLoading: false,
+            childrenRequest: 0,
         }
     },
 
@@ -375,6 +390,23 @@ export default {
             const labels = Array.isArray(user?.origin_labels) ? user.origin_labels : []
 
             return labels.length > 0 ? labels : ['Extern']
+        },
+        async showChildrenOf(user) {
+            const request = ++this.childrenRequest
+            this.childrenParent = user
+            this.childrenList = null
+            this.childrenLoading = true
+            const children = await this.restaurantUserStore.loadChildren(user.id)
+            if (request === this.childrenRequest) {
+                this.childrenList = children
+                this.childrenLoading = false
+            }
+        },
+        closeChildren() {
+            this.childrenRequest++
+            this.childrenParent = null
+            this.childrenList = null
+            this.childrenLoading = false
         },
         async applySearch() {
             this.restaurantUserStore.search_string = String(this.searchDraft || '').trim()
@@ -787,49 +819,6 @@ export default {
     display: flex;
     gap: 0.3rem;
     flex-wrap: wrap;
-}
-
-.restaurant-users-card__children {
-    display: grid;
-    gap: 0.35rem;
-    padding: 0.65rem 0.75rem;
-    border-radius: 0.8rem;
-    background: rgba(248, 250, 252, 0.96);
-    border: 1px solid rgba(148, 163, 184, 0.16);
-}
-
-.restaurant-users-card__children-label {
-    font-size: 0.76rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: rgba(71, 85, 105, 0.92);
-}
-
-.restaurant-users-card__children-list {
-    display: flex;
-    gap: 0.45rem;
-    flex-wrap: wrap;
-}
-
-.restaurant-users-card__children-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.32rem 0.55rem;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.94);
-    border: 1px solid rgba(148, 163, 184, 0.18);
-    font-size: 0.82rem;
-}
-
-.restaurant-users-card__children-name {
-    font-weight: 600;
-    color: rgb(15, 23, 42);
-}
-
-.restaurant-users-card__children-email {
-    color: rgba(71, 85, 105, 0.92);
 }
 
 .restaurant-users-pagination {

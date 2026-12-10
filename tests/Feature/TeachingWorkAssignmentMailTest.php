@@ -233,6 +233,7 @@ test('the database rolls back both recipients and jobs on an interrupted second 
 });
 
 test('relays only new durable assignment mail jobs to Redis and preserves them through an outage', function (): void {
+    $this->freezeTime();
     config(['queue.default' => 'redis']);
     Queue::swap($this->realQueue);
     $database = Queue::connection('database');
@@ -258,6 +259,10 @@ test('relays only new durable assignment mail jobs to Redis and preserves them t
         return (string) Str::uuid();
     });
     $relay = app(TeachingAssessmentQueue::class);
+    $relay->publishPending();
+    expect($database->size($outbox))->toBe(2)->and($relayed)->toBeEmpty();
+
+    $this->travel(61)->seconds();
     $relay->publishPending();
     $relay->publishPending();
     expect($database->size($outbox))->toBe(0)->and($database->size($queue))->toBe(1)->and($relayed)->toHaveCount(2);

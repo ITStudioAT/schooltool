@@ -20,16 +20,6 @@ function mountUsers(storeOverrides: Record<string, unknown> = {}, routeQuery: Re
                 phone: '0664 123456',
                 import116_id: 42,
                 origin_labels: ['Import116', 'Eltern'],
-                import116_children: [
-                    {
-                        name: 'Lena Mittag',
-                        email: 'lena.schueler@example.test',
-                    },
-                    {
-                        name: 'Paul Mittag',
-                        email: 'paul.schueler@example.test',
-                    },
-                ],
                 has_sepa: true,
                 login_at: '26.03.2026  08:30',
                 is_verified: true,
@@ -50,6 +40,7 @@ function mountUsers(storeOverrides: Record<string, unknown> = {}, routeQuery: Re
         only_pending_confirmation: false,
         only_without_sepa: false,
         index: vi.fn().mockResolvedValue(true),
+        loadChildren: vi.fn().mockResolvedValue([{ name: 'Lena Mittag', class: '3A' }, { name: 'Paul Mittag', class: '4A' }]),
         updateSepa: vi.fn().mockResolvedValue(true),
         confirmUser: vi.fn().mockResolvedValue(true),
         destroyCandidate: vi.fn().mockResolvedValue(true),
@@ -79,6 +70,8 @@ function mountUsers(storeOverrides: Record<string, unknown> = {}, routeQuery: Re
                 'v-card-text': { template: '<div><slot /></div>' },
                 'v-card-title': { template: '<div><slot /></div>' },
                 'v-card-actions': { template: '<div><slot /></div>' },
+                'v-list': { template: '<ul><slot /></ul>' },
+                'v-list-item': { props: ['title', 'subtitle'], template: '<li>{{ title }} {{ subtitle }}</li>' },
                 'v-btn': { template: '<button @click="$emit(\'click\')"><slot /></button>' },
                 'v-chip': { template: '<span><slot /></span>' },
                 'v-icon': { template: '<i />' },
@@ -124,12 +117,28 @@ describe('Restaurant users component', () => {
         expect(wrapper.text()).toContain('Import116')
         expect(wrapper.text()).toContain('Eltern')
         expect(wrapper.text()).toContain('SEPA')
-        expect(wrapper.text()).toContain('Kinder')
-        expect(wrapper.text()).toContain('Lena Mittag')
-        expect(wrapper.text()).toContain('lena.schueler@example.test')
+        expect(wrapper.text()).toContain('Zugeordnete Kinder')
+        expect(wrapper.text()).not.toContain('Lena Mittag')
+        expect(store.loadChildren).not.toHaveBeenCalled()
         expect(wrapper.text()).toContain('Restaurant offen')
         expect(wrapper.text()).toContain('SEPA entfernen')
         expect(wrapper.text()).toContain('1 - 10 von 21')
+    })
+
+    it('fetches child names only when the operator opens the detail dialog', async () => {
+        const { wrapper, store } = mountUsers()
+
+        const showButton = wrapper.findAll('button').find((button) => button.text() === 'Zugeordnete Kinder')!
+        await showButton.trigger('click')
+
+        expect(store.loadChildren).toHaveBeenCalledWith(1)
+        expect(wrapper.text()).toContain('Lena Mittag')
+        expect(wrapper.text()).toContain('Paul Mittag')
+        expect(wrapper.text()).not.toContain('lena.schueler@example.test')
+
+        const closeButton = wrapper.findAll('button').find((button) => button.text() === 'Schließen')!
+        await closeButton.trigger('click')
+        expect(wrapper.text()).not.toContain('Lena Mittag')
     })
 
     it('reads the pending confirmation filter from the route on mount', async () => {

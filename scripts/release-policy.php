@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\Process\ExecutableFinder;
+use Symfony\Component\Process\Process;
+
 /** Classifies immutable Git objects; the caller must authenticate the checked base and release artifacts. */
 class SchooltoolReleasePolicy
 {
@@ -140,6 +144,67 @@ class SchooltoolReleasePolicy
         }
 
         return ['commit' => $commit, 'php_files' => $count, 'runtime' => 'bootstrap-and-health', 'elapsed_seconds' => round(microtime(true) - $started, 3)];
+    }
+
+    /** @return array{commit: string, audit: string, lock_sha256: string} */
+    public static function auditDependencies(string $repository, string $commit): array
+    {
+        self::validateRevisions($repository, $commit, $commit);
+        $lock = self::git($repository, ['show', "{$commit}:composer.lock"]);
+        $locked = json_decode($lock, true, flags: JSON_THROW_ON_ERROR);
+        if (! is_array($locked['packages'] ?? null) || ! is_array($locked['packages-dev'] ?? null)) {
+            throw new RuntimeException('The exact release does not have a valid Composer lock file.');
+        }
+
+        require_once dirname(__DIR__).'/vendor/autoload.php';
+        $executables = new ExecutableFinder;
+        $composer = PHP_OS_FAMILY === 'Windows'
+            ? $executables->find('composer.bat') ?? $executables->find('composer.cmd') ?? $executables->find('composer.exe')
+            : $executables->find('composer');
+        if ($composer === null) {
+            throw new RuntimeException('Composer is required for the release dependency audit.');
+        }
+        if (getenv('COMPOSER_DISABLE_NETWORK')) {
+            throw new RuntimeException('Composer networking is disabled; the release dependency audit requires current advisories.');
+        }
+
+        $temporaryDirectory = sys_get_temp_dir().'/schooltool-release-audit-'.bin2hex(random_bytes(16));
+        if (! mkdir($temporaryDirectory, 0700)) {
+            throw new RuntimeException('Could not create an isolated workspace for the release dependency audit.');
+        }
+
+        try {
+            if (file_put_contents($temporaryDirectory.'/composer.lock', $lock) !== strlen($lock)
+                || file_put_contents($temporaryDirectory.'/composer.json', '{"name":"schooltool/release-audit","require":{}}') === false) {
+                throw new RuntimeException('Could not stage the exact release dependency lock file for auditing.');
+            }
+
+            // Use only Packagist and the pinned lock. Project and user configuration cannot suppress findings.
+            $process = new Process(
+                [$composer, '--no-interaction', '--no-plugins', '--no-scripts', '--no-cache', 'audit', '--locked', '--format=json'],
+                $temporaryDirectory,
+                [
+                    'COMPOSER' => false,
+                    'COMPOSER_AUTH' => false,
+                    'COMPOSER_REPO_PACKAGIST' => false,
+                    'COMPOSER_HOME' => $temporaryDirectory.'/composer-home',
+                    'COMPOSER_CACHE_DIR' => $temporaryDirectory.'/composer-cache',
+                ],
+                timeout: 35,
+            );
+            $process->run();
+            $audit = json_decode($process->getOutput(), true);
+            if (! $process->isSuccessful() || ! is_array($audit) || ($audit['advisories'] ?? null) !== []
+                || ($audit['abandoned'] ?? null) !== [] || ($audit['filter'] ?? []) !== []) {
+                $blockedPackages = array_keys((array) ($audit['advisories'] ?? []) + (array) ($audit['abandoned'] ?? []));
+                $reason = $blockedPackages ? ' Findings for: '.implode(', ', $blockedPackages).'.' : '';
+                throw new RuntimeException('Composer dependency audit did not pass for the exact release.'.$reason);
+            }
+
+            return ['commit' => $commit, 'audit' => 'composer-locked', 'lock_sha256' => hash('sha256', $lock)];
+        } finally {
+            (new Filesystem)->remove($temporaryDirectory);
+        }
     }
 
     private static function runtimeSmoke(string $repository, string $snapshot): void
@@ -518,8 +583,8 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
     $head = '';
 
     try {
-        if (count($argv) !== 6 || ! in_array($argv[1], ['classify', 'assets', 'smoke'], true) || $argv[2] !== '--base' || $argv[4] !== '--head') {
-            throw new RuntimeException('Usage: release-policy.php classify|assets|smoke --base <exact-commit> --head <exact-commit>');
+        if (count($argv) !== 6 || ! in_array($argv[1], ['classify', 'assets', 'smoke', 'audit'], true) || $argv[2] !== '--base' || $argv[4] !== '--head') {
+            throw new RuntimeException('Usage: release-policy.php classify|assets|smoke|audit --base <exact-commit> --head <exact-commit>');
         }
 
         $base = $argv[3];
@@ -527,6 +592,7 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
         $result = match ($argv[1]) {
             'assets' => SchooltoolReleasePolicy::verifyFrontendEquivalence(getcwd(), $base, $head),
             'smoke' => SchooltoolReleasePolicy::smoke(getcwd(), $head),
+            'audit' => SchooltoolReleasePolicy::auditDependencies(getcwd(), $head),
             default => SchooltoolReleasePolicy::classify(getcwd(), $base, $head),
         };
         echo json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES).PHP_EOL;

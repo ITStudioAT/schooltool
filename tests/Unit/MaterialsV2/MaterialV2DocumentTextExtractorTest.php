@@ -56,6 +56,26 @@ it('extracts text from PDF documents without OCR', function () {
         ->toContain('Chlorophyll');
 });
 
+it('treats an unreadable PDF as an extraction error and can still process the next file', function () {
+    Storage::fake('local');
+    $attachment = new MaterialV2Attachment([
+        'disk' => 'local',
+        'path' => 'materials-v2/test/example.pdf',
+        'original_name' => 'example.pdf',
+        'mime_type' => 'application/pdf',
+    ]);
+    $disk = Storage::disk('local');
+    $disk->put($attachment->path, 'No PDF document');
+    $extractor = app(MaterialV2DocumentTextExtractor::class);
+    expect(fn () => $extractor->extract($attachment))->toThrow(RuntimeException::class, 'Die PDF-Textextraktion ist fehlgeschlagen');
+
+    $pdf = new Dompdf;
+    $pdf->loadHtml('<p>Lesbares Dokument nach einem Fehler.</p>');
+    $pdf->render();
+    $disk->put($attachment->path, $pdf->output());
+    expect($extractor->extract($attachment))->toContain('Lesbares Dokument');
+});
+
 it('extracts paragraphs and German umlauts from DOCX documents', function () {
     Storage::fake('local');
     $archive = createOfficeArchive([

@@ -234,7 +234,7 @@ test('login step email returns enter_password for existing student', function ()
         ->assertJsonPath('schoolyear_id', $this->schoolyear->id);
 });
 
-test('provisions an imported student without a password on the first code login', function (): void {
+test('provisions an imported student only after confirming the first login code', function (): void {
     Notification::fake();
     $import = Import116::factory()->create([
         'email' => 'first-course-login@example.test',
@@ -251,14 +251,23 @@ test('provisions an imported student without a password on the first code login'
     $start = $this->postJson('/api/homepage/student/login_step_email', $credentials)
         ->assertOk()->assertJsonPath('status', 'code_sent');
     carryAdminSessionCookie($this, $start);
-    $student = User::findOrFail($import->refresh()->user_id);
-    expect($student->password)->toBeNull();
+    $validCode = lastAdminEmailCode();
+    $credentials['schoolyear_id'] = $this->schoolyear->id;
+    expect($import->refresh()->user_id)->toBeNull()
+        ->and(User::where('email', $import->email)->exists())->toBeFalse();
     $this->assertGuest('web');
 
     $this->postJson('/api/homepage/student/login_step_code', $credentials + [
-        'schoolyear_id' => $this->schoolyear->id,
-        'login_code' => lastAdminEmailCode(),
+        'login_code' => $validCode === '000000' ? '111111' : '000000',
+    ])->assertOk()->assertJsonPath('status', 'code_not_valid');
+    expect($import->refresh()->user_id)->toBeNull()
+        ->and(User::where('email', $import->email)->exists())->toBeFalse();
+
+    $this->postJson('/api/homepage/student/login_step_code', $credentials + [
+        'login_code' => $validCode,
     ])->assertOk()->assertJsonPath('status', 'login_ok');
+    $student = User::findOrFail($import->refresh()->user_id);
+    expect($student->password)->toBeNull()->and($student->hasRole('student'))->toBeTrue();
     $this->assertAuthenticatedAs($student, 'web');
 });
 
@@ -281,7 +290,8 @@ test('student import does not reactivate an inactive account with the student ro
         'type' => $loginType,
         'school_id' => $this->school->id,
         'email' => $this->student->email,
-    ])->assertForbidden();
+    ])->assertForbidden()
+        ->assertJsonPath('message', 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
 
     $student = $this->student->fresh();
     expect((bool) $student->is_active)->toBeFalse()
@@ -317,7 +327,7 @@ test('student import does not reactivate a suspended account without the student
     Notification::assertNothingSent();
 });
 
-test('matching import grants the student role to an active account or an unactivated placeholder', function (bool $isActive, string $loginType): void {
+test('matching import grants the student role to an existing account only after authentication', function (bool $isActive, string $loginType): void {
     $this->travelTo(Carbon::parse('2026-03-29 22:05:00', 'UTC')->setTimezone('Europe/Vienna'));
     Notification::fake();
     $this->student->removeRole('student');
@@ -348,11 +358,11 @@ test('matching import grants the student role to an active account or an unactiv
         ->assertJsonPath('schoolyear_id', $this->schoolyear->id);
 
     $student = $this->student->fresh();
-    expect((bool) $student->is_active)->toBeTrue()
-        ->and($student->hasRole('student'))->toBeTrue()
+    expect((bool) $student->is_active)->toBe($isActive)
+        ->and($student->hasRole('student'))->toBeFalse()
         ->and($student->hasRole('teacher'))->toBe($isActive)
         ->and($student->password)->toBe($originalPassword)
-        ->and((int) $student->import116_id)->toBe($import->id)
+        ->and($student->import116_id)->toBeNull()
         ->and(User::query()->count())->toBe($usersBefore);
     $this->assertGuest();
 
@@ -385,10 +395,16 @@ test('matching import grants the student role to an active account or an unactiv
     }
 
     $this->assertGuest();
+    expect($student->fresh()->hasRole('student'))->toBeFalse()
+        ->and((bool) $student->fresh()->is_active)->toBe($isActive);
     $this->postJson($endpoint, $validCredentials)
         ->assertOk()->assertJsonPath('status', 'login_ok');
     $this->assertAuthenticatedAs($student, 'web');
     expect($student->refresh()->login_at)->toBe(now()->toDateTimeString())
+        ->and($student->hasRole('student'))->toBeTrue()
+        ->and((bool) $student->is_active)->toBeTrue()
+        ->and((int) $student->import116_id)->toBe($import->id)
+        ->and($student->password)->toBe($originalPassword)
         ->and(StudentResource::formatLoginAt($student->login_at))->toBe(now()->format('d.m.Y  H:i'));
 })->with([
     'inactive account and password' => [false, 'login_with_password'],
@@ -703,7 +719,7 @@ test('change password revokes authentication material for student and blocks oth
         ->assertStatus(403);
 });
 
-test('login step email reuses existing import-linked user when import email changed', function () {
+test('valid password is required before changing an import-linked account email', function () {
     $importRow = Import116::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -739,8 +755,24 @@ test('login step email reuses existing import-linked user when import email chan
     $importRow->refresh();
 
     expect(User::query()->count())->toBe($usersBefore)
-        ->and($existingLinkedUser->email)->toBe('new.import.email@student.test')
-        ->and((int) $importRow->user_id)->toBe($existingLinkedUser->id);
+        ->and($existingLinkedUser->email)->toBe('old.import.email@student.test')
+        ->and($importRow->user_id)->toBeNull();
+
+    $credentials = [
+        'type' => 'login_with_password',
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => $importRow->email,
+    ];
+    $this->postJson('/api/homepage/student/login_step_password', $credentials + ['password' => 'incorrect-password'])
+        ->assertOk()->assertJsonPath('status', 'password_not_valid');
+    expect($existingLinkedUser->fresh()->email)->toBe('old.import.email@student.test');
+
+    $this->postJson('/api/homepage/student/login_step_password', $credentials + ['password' => 'password123'])
+        ->assertOk()->assertJsonPath('status', 'login_ok')->assertJsonPath('user.id', $existingLinkedUser->id);
+    expect(User::query()->count())->toBe($usersBefore)
+        ->and($existingLinkedUser->refresh()->email)->toBe('new.import.email@student.test')
+        ->and((int) $importRow->refresh()->user_id)->toBe($existingLinkedUser->id);
 });
 
 test('parent verifies its email and selects one of multiple eligible children without authenticating as the child', function () {

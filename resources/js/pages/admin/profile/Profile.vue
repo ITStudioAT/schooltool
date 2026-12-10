@@ -336,6 +336,7 @@
 
                 <TwoFactorAuthentication v-if="step === 'CHANGE_2FA'" @updated="updateTwoFactorStatus" />
                 <ProfileSecurityConfirmation v-model="emailConfirmation" purpose="email" @confirmed="save(data, true)" />
+                <ProfileSecurityConfirmation v-model="passwordConfirmation" purpose="password" @confirmed="savePassword(data, true)" />
 
                 <HopperSchools v-if="step === 'HOPPER_SCHOOLS'" />
 
@@ -395,6 +396,7 @@ export default {
             is_password_visible_repeat: false,
             appearanceSaving: false,
             emailConfirmation: false,
+            passwordConfirmation: false,
         }
     },
 
@@ -511,21 +513,36 @@ export default {
             }
         },
 
-        async savePassword(data) {
+        async savePassword(data, confirmed = false) {
             await this.$refs.form.validate()
             if (!this.is_valid) return
-            const answer = await this.userStore.savePassword(data)
-            if (answer) {
-                this.step = answer
-            } else {
+
+            if (this.item?.has_password !== false && !confirmed) {
+                this.passwordConfirmation = true
+                return
+            }
+
+            const answer = await this.userStore.savePassword({
+                password: data.password,
+                password_repeat: data.password_repeat,
+            })
+            if (answer === 'PASSWORD_CHANGED') {
                 this.abort()
+                await this.adminStore.loadConfig()
+            } else if (answer === 'PASSWORD_ENTER_TOKEN') {
+                this.step = answer
             }
         },
 
         async savePasswordWithCode(data) {
-            if (this.data.token_2fa.length != 6) return
-            if (await this.userStore.savePasswordWithCode(data)) {
+            if (data.token_2fa?.length !== 6) return
+            if (await this.userStore.savePasswordWithCode({
+                password: data.password,
+                password_repeat: data.password_repeat,
+                token_2fa: data.token_2fa,
+            })) {
                 await this.adminStore.loadConfig()
+                await this.userStore.show(this.config.user.id)
                 this.abort()
             }
         },

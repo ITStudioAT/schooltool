@@ -9,6 +9,9 @@ use App\Models\User;
 use App\Services\RestaurantSepaMandatePdfService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
+use Laravel\Fortify\Fortify;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -92,11 +95,28 @@ test('restaurant sepa mandate print downloads the stored pdf for the current sch
 
     $this->app->instance(RestaurantSepaMandatePdfService::class, $service);
 
-    $this->actingAs($this->admin, 'sanctum')
-        ->get("/api/admin/restaurant/sepa-users/{$mandate->flow_uuid}/print")
+    $operator = $this->admin;
+    $operator->syncRoles(['lunch_admin']);
+    $secret = app(TwoFactorAuthenticationProvider::class)->generateSecretKey();
+    $operator->forceFill([
+        'two_factor_secret' => Fortify::currentEncrypter()->encrypt($secret),
+        'two_factor_confirmed_at' => now(),
+    ])->save();
+    $this->actingAs($operator, 'web');
+    $url = "/api/admin/restaurant/sepa-users/{$mandate->flow_uuid}/print";
+    $this->getJson($url)->assertStatus(428);
+    $code = (new Google2FA)->getCurrentOtp($secret);
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'sepa-export', 'password' => 'password'])
+        ->assertOk()->assertJson(['confirmed' => false, 'factor' => 'authenticator']);
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'sepa-export', 'password' => 'password', 'code' => $code])
+        ->assertOk()->assertJsonPath('confirmed', true);
+
+    $this->get($url)
         ->assertSuccessful()
         ->assertDownload('sepa-mandate-test.pdf')
         ->assertHeader('content-type', 'application/pdf');
+    $this->travel(11)->minutes();
+    $this->getJson($url)->assertStatus(428);
 });
 
 test('restaurant sepa users endpoint paginates completed mandates', function (): void {

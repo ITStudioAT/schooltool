@@ -1,7 +1,7 @@
 <template>
     <v-dialog :model-value="modelValue" persistent max-width="460">
         <v-card rounded="xl">
-            <v-card-title class="pt-5 px-5">Sicherheitsänderung bestätigen</v-card-title>
+            <v-card-title class="pt-5 px-5">{{ title }}</v-card-title>
             <v-form @submit.prevent="submit">
                 <v-card-text class="px-5">
                     <v-text-field
@@ -40,6 +40,7 @@ import { useUserStore } from '@/stores/admin/UserStore'
 const props = defineProps({
     modelValue: Boolean,
     purpose: { type: String, required: true },
+    title: { type: String, default: 'Sicherheitsänderung bestätigen' },
 })
 const emit = defineEmits(['update:modelValue', 'confirmed'])
 const userStore = useUserStore()

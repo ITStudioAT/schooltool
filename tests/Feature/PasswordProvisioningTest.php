@@ -155,7 +155,7 @@ it('requires a separate confirmed password change after a teacher signs in by em
         ->assertOk()->assertExactJson(['step' => 'PASSWORD_UNKNOWN_FINISHED']);
     expect(Hash::check($password, $teacher->refresh()->password))->toBeTrue();
     $this->postJson('/api/admin/password_unknown_step_password', ['data' => $legacyRequest + ['token_2fa' => $changeCode]])
-        ->assertUnauthorized();
+        ->assertStatus(428);
 });
 
 it('changes only the authenticated school account password from the profile', function () {

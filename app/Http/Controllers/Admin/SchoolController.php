@@ -19,6 +19,7 @@ use App\Http\Requests\Admin\SchoolSwitchSchoolRequest;
 use App\Http\Requests\Admin\SchoolUpdateRequest;
 use App\Http\Resources\Admin\LicenceResource;
 use App\Http\Resources\Admin\PaginateResource;
+use App\Http\Resources\Admin\SchoolLicenceUserResource;
 use App\Http\Resources\Admin\SchoolResource;
 use App\Http\Resources\Admin\UserResource;
 use App\Models\School;
@@ -471,7 +472,7 @@ class SchoolController extends Controller
             ->all();
 
         $usersQuery = User::query()
-            ->with('roles')
+            ->with(['roles' => fn ($query) => $query->whereIn('name', $licenceFilterRoles)])
             ->where('school_id', $school_licence->school_id)
             ->when($search_string, function ($query, $search_string) {
                 $query->where(function ($q) use ($search_string) {
@@ -535,7 +536,7 @@ class SchoolController extends Controller
         $users = $usersQuery
             ->orderBy('last_name')
             ->orderBy('first_name')
-            ->paginate(config('schooltool.pagination'));
+            ->paginate(config('schooltool.pagination'), ['id', 'first_name', 'last_name', 'email']);
 
         $roleStatusesByUser = $users->getCollection()
             ->mapWithKeys(function (User $user) use ($licenceFilterRoles, $requiredByRole, $assignments, $school_licence, $schoolLicenceRequired) {
@@ -584,12 +585,12 @@ class SchoolController extends Controller
             ->all();
 
         return response()->json([
-            'data' => UserResource::collection($users),
+            'data' => SchoolLicenceUserResource::collection($users),
             'meta' => new PaginateResource($users),
             'roles' => $licenceModelRoles,
             'active_role_filters' => $activeRoleFilters,
             'role_statuses_by_user' => $roleStatusesByUser,
-        ], 200);
+        ], 200)->header('Cache-Control', 'private, no-store');
     }
 
     public function loadSchoolLicenceUserRoles(SchoolLicence $school_licence, User $user, LicenceService $service)
@@ -1413,7 +1414,7 @@ class SchoolController extends Controller
             ->all();
 
         return [
-            'user' => new UserResource($user->loadMissing('roles')),
+            'user' => new SchoolLicenceUserResource($user->loadMissing('roles')),
             'school_licence_valid_until' => $school_licence->valid_until,
             'roles' => $roles,
         ];

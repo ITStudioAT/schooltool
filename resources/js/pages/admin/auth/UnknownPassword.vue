@@ -34,7 +34,9 @@
                 </v-card-subtitle>
                 <div class="text-h6">Bitte die Schule auswählen</div>
                 <v-autocomplete v-model="selected_school_id" :items="schools" item-title="long_name" item-value="id" label="Auswahl Schule" />
-                <v-btn block color="success" slim flat rounded="0" @click="passwordUnknownStepSchool()" v-if="selected_school_id">Weiter</v-btn>
+                <v-text-field v-if="!selected_school_id" v-model="manualSchoolId" label="Schul-ID für nicht gelistete Schulen" inputmode="numeric" />
+                <v-btn block color="success" slim flat rounded="0" @click="passwordUnknownStepSchool()"
+                    :disabled="!selected_school_id && !validManualSchoolId">Weiter</v-btn>
                 <div class="text-caption text-center font-weight-light">oder</div>
                 <v-btn block color="warning" slim flat rounded="0" variant="text" @click="restartPasswordUnknown">Zurück</v-btn>
             </v-card-text>
@@ -46,7 +48,7 @@
                     <div>{{ data?.school?.long_name }}</div>
                 </v-card-subtitle>
                 <v-form ref="form" v-model="is_valid" @submit.prevent="passwordUnknownStepToken()" class="mb-4">
-                    <v-alert closable color="success" type="info" text="Bitte prüfen Sie Ihre E-Mails" />
+                    <v-alert closable color="success" type="info" text="Wenn für diese Schule eine Code-Anmeldung möglich ist, erhalten Sie eine E-Mail." />
                     <div class="text-caption text-text">Bitte den Code laut E-Mail eingeben</div>
                     <v-otp-input autofocus v-model="data.token_2fa" />
                     <v-btn block color="success" slim flat rounded="0" type="submit">Weiter</v-btn>
@@ -134,11 +136,15 @@ export default {
             twoFactorMode: 'code',
             twoFactorCode: '',
             recoveryCode: '',
+            manualSchoolId: '',
         }
     },
 
     computed: {
         ...mapWritableState(useAdminStore, ['config', 'is_loading', 'error', 'api_response', 'load_config', 'school', 'selected_school_id', 'data', 'schools']),
+        validManualSchoolId() {
+            return /^[1-9]\d{0,14}$/.test(String(this.manualSchoolId))
+        },
     },
 
     watch: {},
@@ -164,6 +170,7 @@ export default {
             this.recoveryCode = ''
             this.twoFactorMode = 'code'
             this.selected_school_id = null
+            this.manualSchoolId = ''
             this.step = 'PASSWORD_UNKNOWN_ENTER_EMAIL'
         },
 
@@ -178,9 +185,9 @@ export default {
         },
 
         async passwordUnknownStepSchool() {
-            if (!this.selected_school_id) return
+            if (!this.selected_school_id && !this.validManualSchoolId) return
             delete this.data.schools
-            this.data['school_id'] = this.selected_school_id
+            this.data['school_id'] = this.selected_school_id ?? Number(this.manualSchoolId)
             if (!(await this.adminStore.passwordUnknownStepSchool(this.data))) return
             this.step = this.data['step']
         },

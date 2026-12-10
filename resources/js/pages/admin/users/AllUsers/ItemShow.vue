@@ -22,7 +22,6 @@
             <div class="d-flex flex-row align-center ga-2 my-4 text-text" v-if="data.login_at">
                 <div>Letztes Login:</div>
                 <div>{{ data.login_at }}</div>
-                <div>IP: {{ data.login_ip }}</div>
             </div>
 
             <v-row no-gutters>

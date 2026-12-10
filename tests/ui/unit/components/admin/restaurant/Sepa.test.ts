@@ -1,12 +1,13 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RestaurantSepa from '@/pages/admin/restaurant/components/RestaurantSepa.vue'
 
 describe('Restaurant SEPA page', () => {
     const axiosMock = {
         get: vi.fn(),
     }
-    let openMock: ReturnType<typeof vi.fn>
+    const createObjectURL = vi.fn(() => 'blob:sepa-test')
+    const revokeObjectURL = vi.fn()
 
     function makeUser(index: number, overrides: Record<string, unknown> = {}) {
         return {
@@ -25,8 +26,12 @@ describe('Restaurant SEPA page', () => {
     beforeEach(() => {
         axiosMock.get.mockReset()
         globalThis.axios = axiosMock as never
-        openMock = vi.fn()
-        vi.stubGlobal('open', openMock)
+        vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }))
+    })
+
+    afterEach(() => {
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
     })
 
     it('loads and renders the online SEPA users', async () => {
@@ -79,6 +84,9 @@ describe('Restaurant SEPA page', () => {
                 },
             })
             .mockResolvedValueOnce({
+                data: new Blob(['PDF'], { type: 'application/pdf' }),
+            })
+            .mockResolvedValueOnce({
                 data: {
                     data: secondPageUsers,
                     meta: {
@@ -106,6 +114,11 @@ describe('Restaurant SEPA page', () => {
                         template: '<button class="pagination" @click="$emit(\'update:modelValue\', Number(modelValue || 1) + 1)">Seite {{ modelValue }} von {{ length }}</button>',
                     },
                     'v-progress-linear': { template: '<div />' },
+                    ProfileSecurityConfirmation: {
+                        props: ['modelValue', 'purpose'],
+                        emits: ['confirmed'],
+                        template: '<button v-if="modelValue" class="confirm-export" @click="$emit(\'confirmed\')">{{ purpose }}</button>',
+                    },
                     ItsGridBox: {
                         props: ['title'],
                         template: '<section><h3>{{ title }}</h3><slot /></section>',
@@ -133,12 +146,17 @@ describe('Restaurant SEPA page', () => {
         expect(printButtons).toHaveLength(30)
 
         await printButtons[0].trigger('click')
-
-        expect(openMock).toHaveBeenCalledWith(
+        expect(axiosMock.get).toHaveBeenCalledTimes(1)
+        const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+        const confirmation = wrapper.get('.confirm-export')
+        expect(confirmation.text()).toBe('sepa-export')
+        await confirmation.trigger('click')
+        await flushPromises()
+        expect(axiosMock.get).toHaveBeenLastCalledWith(
             '/api/admin/restaurant/sepa-users/flow-register-uuid-002/print',
-            '_blank',
-            'noopener',
+            expect.objectContaining({ responseType: 'blob' }),
         )
+        expect(anchorClick).toHaveBeenCalledOnce()
 
         await wrapper.find('button.pagination').trigger('click')
         await flushPromises()

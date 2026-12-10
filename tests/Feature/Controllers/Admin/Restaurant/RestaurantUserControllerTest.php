@@ -47,6 +47,7 @@ test('restaurant users endpoint returns paginated lunch users for the current sc
             'last_name' => 'Mittag',
             'email' => 'lena.schueler@example.test',
             'mother_email' => 'anna@example.test',
+            'class' => '3A',
         ]);
 
     Import116::factory()
@@ -57,6 +58,7 @@ test('restaurant users endpoint returns paginated lunch users for the current sc
             'last_name' => 'Mittag',
             'email' => 'paul.schueler@example.test',
             'father_email' => 'anna@example.test',
+            'class' => '4A',
         ]);
 
     $matchingUser = User::factory()->create([
@@ -71,6 +73,8 @@ test('restaurant users endpoint returns paginated lunch users for the current sc
         'confirmed_at' => now(),
         'restaurant_confirmed_at' => now(),
         'email_verified_at' => now(),
+        'email_2fa' => 'private-second-factor@example.test',
+        'login_ip' => '192.0.2.123',
     ]);
     $matchingUser->assignRole('lunch_user');
 
@@ -86,6 +90,15 @@ test('restaurant users endpoint returns paginated lunch users for the current sc
     $secondUser->assignRole('lunch_admin');
 
     $otherSchool = School::factory()->create();
+    Import116::factory()
+        ->forSchool($otherSchool)
+        ->importedBy($this->admin)
+        ->create(['first_name' => 'Fremder', 'last_name' => 'Eintrag', 'mother_email' => 'anna@example.test']);
+    Import116::factory()
+        ->forSchool($this->school)
+        ->importedBy($this->admin)
+        ->deleted()
+        ->create(['first_name' => 'Alter', 'last_name' => 'Eintrag', 'mother_email' => 'anna@example.test']);
     $otherSchoolUser = User::factory()->create([
         'school_id' => $otherSchool->id,
         'schoolyear_id' => null,
@@ -118,21 +131,24 @@ test('restaurant users endpoint returns paginated lunch users for the current sc
         ->assertJsonPath('data.0.is_verified', true)
         ->assertJsonPath('data.0.is_confirmed', true)
         ->assertJsonPath('data.0.is_restaurant_confirmed', true)
+        ->assertJsonMissingPath('data.0.import116_children')
+        ->assertJsonMissingPath('data.0.email_2fa')
+        ->assertJsonMissingPath('data.0.login_ip')
         ->assertJsonPath('meta.total', 1)
         ->assertJsonPath('meta.pending_confirmation_total', 0)
         ->assertJsonPath('meta.only_pending_confirmation', false)
         ->assertJsonPath('meta.current_page', 1);
 
-    expect(collect($response->json('data.0.import116_children')))
-        ->toHaveCount(2)
-        ->toContain([
-            'name' => 'Lena Mittag',
-            'email' => 'lena.schueler@example.test',
-        ])
-        ->toContain([
-            'name' => 'Paul Mittag',
-            'email' => 'paul.schueler@example.test',
-        ]);
+    $this->getJson("/api/admin/restaurant/users/{$matchingUser->id}/children")
+        ->assertOk()
+        ->assertHeader('Cache-Control', 'no-store, private')
+        ->assertExactJson(['data' => [
+            ['name' => 'Lena Mittag', 'class' => '3A'],
+            ['name' => 'Paul Mittag', 'class' => '4A'],
+        ]]);
+    $this->getJson("/api/admin/restaurant/users/{$otherSchoolUser->id}/children")->assertNotFound();
+    $this->getJson("/api/admin/restaurant/users/{$teacherOnly->id}/children")->assertNotFound();
+    $this->actingAs($teacherOnly, 'sanctum')->getJson("/api/admin/restaurant/users/{$matchingUser->id}/children")->assertForbidden();
 });
 
 test('restaurant users endpoint exposes origin labels for teacher list, import116, parents, and extern users', function () {

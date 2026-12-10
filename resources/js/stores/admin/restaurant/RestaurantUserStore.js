@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
+import { children } from '@/actions/App/Http/Controllers/Admin/Restaurant/RestaurantUserController'
 
 export const useRestaurantUserStore = defineStore('AdminRestaurantUserStore', {
     state: () => ({
@@ -45,6 +46,23 @@ export const useRestaurantUserStore = defineStore('AdminRestaurantUserStore', {
                 return false
             } finally {
                 adminStore.is_loading--
+            }
+        },
+
+        async loadChildren(userId) {
+            const notification = useNotificationStore()
+
+            try {
+                const response = await axios.get(children.url(userId))
+                return response.data.data
+            } catch (error) {
+                notification.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die zugeordneten Kinder konnten nicht geladen werden.',
+                    type: 'error',
+                    timeout: 3000,
+                })
+                return null
             }
         },
 
@@ -99,7 +117,7 @@ export const useRestaurantUserStore = defineStore('AdminRestaurantUserStore', {
 
                 if (updatedUser) {
                     this.users = this.users.map((user) => {
-                        return Number(user.id) === Number(userId) ? updatedUser : user
+                        return Number(user.id) === Number(userId) ? { ...user, ...updatedUser } : user
                     })
                 }
 
@@ -137,7 +155,7 @@ export const useRestaurantUserStore = defineStore('AdminRestaurantUserStore', {
 
                 if (updatedUser) {
                     this.users = this.users.map((user) => {
-                        return Number(user.id) === Number(userId) ? updatedUser : user
+                        return Number(user.id) === Number(userId) ? { ...user, ...updatedUser } : user
                     })
                 }
 

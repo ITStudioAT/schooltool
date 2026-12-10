@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '3.56.4',
+    'version' => '3.56.5',
     'windows_explorer_msix_sha256' => null,
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),

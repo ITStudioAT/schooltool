@@ -382,6 +382,8 @@ test('super admin can load users for their school with pagination and sorting', 
         'confirmed_at' => '2026-04-02 00:00:00',
         'login_at' => '2026-04-03 08:15:00',
         'login_ip' => '127.0.0.1',
+        'email_2fa' => 'private-second-factor@example.test',
+        'phone' => '555-0101',
     ]);
     $beta = User::factory()->create([
         'school_id' => $this->school->id,
@@ -405,7 +407,7 @@ test('super admin can load users for their school with pagination and sorting', 
     $response->assertStatus(200)
         ->assertJsonStructure([
             'data' => [
-                ['id', 'first_name', 'last_name', 'email', 'email_verified_at', 'confirmed_at', 'login_at', 'login_ip', 'roles'],
+                ['id', 'first_name', 'last_name', 'email', 'email_verified_at', 'confirmed_at', 'login_at', 'roles'],
             ],
             'meta' => ['current_page', 'per_page', 'total', 'last_page', 'from', 'to'],
         ])
@@ -414,9 +416,21 @@ test('super admin can load users for their school with pagination and sorting', 
             'email_verified_at' => '01.04.2026',
             'confirmed_at' => '02.04.2026',
             'login_at' => '03.04.2026  08:15',
-            'login_ip' => '127.0.0.1',
         ])
-        ->assertJsonMissing(['email' => $otherSchoolUser->email]);
+        ->assertJsonMissing(['email' => $otherSchoolUser->email])
+        ->assertJsonMissingPath('data.0.login_ip')
+        ->assertJsonMissingPath('data.0.phone')
+        ->assertJsonMissingPath('data.0.email_2fa')
+        ->assertJsonMissingPath('data.0.import116_children');
+
+    $this->getJson("/api/admin/users20/{$alpha->id}")
+        ->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertJsonPath('login_ip', '127.0.0.1')
+        ->assertJsonPath('phone', '555-0101')
+        ->assertJsonMissingPath('email_2fa');
+    $this->getJson("/api/admin/users20/{$otherSchoolUser->id}")->assertNotFound();
+    $this->actingAs($this->standardUser->assignRole('teacher'), 'sanctum');
+    $this->getJson("/api/admin/users20/{$alpha->id}")->assertForbidden();
 
     $lastNames = collect($response->json('data'))->pluck('last_name')->all();
     $sorted = collect($lastNames)->sort()->values()->all();
@@ -1170,7 +1184,7 @@ test('a profile confirmation is single-purpose and expires after repeated invali
 
     $this->postJson('/api/admin/users/save_password_with_code', [
         'password' => 'DifferentPassword123!', 'password_repeat' => 'DifferentPassword123!', 'token_2fa' => $code,
-    ])->assertUnauthorized();
+    ])->assertStatus(428);
 
     foreach (range(1, 5) as $attempt) {
         $this->postJson('/api/admin/users/update_with_code', $form + ['token_2fa' => '000000'])->assertUnauthorized();

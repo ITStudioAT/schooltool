@@ -492,12 +492,12 @@ describe('login2Fa', function () {
     });
 });
 
-describe('checkEmail', function () {
-    it('returns schools for email with multiple schools', function () {
+describe('loginSchools', function () {
+    it('returns the same public schools for accounts with multiple schools', function () {
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 
-        $school1 = School::factory()->create(['long_name' => 'School A']);
-        $school2 = School::factory()->create(['long_name' => 'School B']);
+        $school1 = School::factory()->create(['long_name' => 'School A', 'is_selectable' => true]);
+        $school2 = School::factory()->create(['long_name' => 'School B', 'is_selectable' => true]);
 
         $user1 = User::factory()->create([
             'email' => 'test@example.com',
@@ -511,57 +511,41 @@ describe('checkEmail', function () {
         ]);
         $user2->assignRole('admin');
 
-        $data = ['email' => 'test@example.com'];
-
-        $result = $this->service->checkEmail($data);
-
-        expect($result['users_count'])->toBe(2)
-            ->and($result['schools'])->toHaveCount(2)
-            ->and($result['school'])->toBeNull();
+        $result = collect($this->service->loginSchools())->pluck('id');
+        expect($result)->toContain($school1->id, $school2->id);
     });
 
-    it('sends token for email with single school', function () {
+    it('includes public schools when they have only one account', function () {
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 
-        $school = School::factory()->create(['long_name' => 'School A']);
+        $school = School::factory()->create(['long_name' => 'School A', 'is_selectable' => true]);
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
         ]);
         $user->assignRole('admin');
 
-        config(['schooltool.token_expire_time' => 10]);
-
-        $data = ['email' => 'test@example.com'];
-
-        $result = $this->service->checkEmail($data);
-
-        expect($result['users_count'])->toBe(1)
-            ->and($result['school_id'])->toBe($school->id)
-            ->and($result['school'])->not->toBeNull();
+        $entry = collect($this->service->loginSchools())->firstWhere('id', $school->id);
+        expect($entry)->toBe(['id' => $school->id, 'long_name' => 'School A']);
     });
 
-    it('finds students timetables moderator users during the email login step', function () {
+    it('includes public schools independent of account roles', function () {
         Role::firstOrCreate(['name' => 'studentstimetables_moderator', 'guard_name' => 'web']);
 
-        $school = School::factory()->create(['long_name' => 'School A']);
+        $school = School::factory()->create(['long_name' => 'School A', 'is_selectable' => true]);
         $user = User::factory()->create([
             'email' => 'moderator@example.com',
             'school_id' => $school->id,
         ]);
         $user->assignRole('studentstimetables_moderator');
 
-        $result = $this->service->checkEmail(['email' => 'moderator@example.com']);
-
-        expect($result['users_count'])->toBe(1)
-            ->and($result['school_id'])->toBe($school->id)
-            ->and($result['step'])->toBe('LOGIN_ENTER_PASSWORD');
+        expect(collect($this->service->loginSchools())->pluck('id'))->toContain($school->id);
     });
 
-    it('does not offer inactive users during the email login step', function () {
+    it('never exposes a nonselectable school in the directory', function () {
         Role::firstOrCreate(['name' => 'studentstimetables_moderator', 'guard_name' => 'web']);
 
-        $school = School::factory()->create(['long_name' => 'School A']);
+        $school = School::factory()->create(['long_name' => 'School A', 'is_selectable' => false]);
         $user = User::factory()->create([
             'email' => 'inactive-moderator@example.com',
             'school_id' => $school->id,
@@ -569,18 +553,15 @@ describe('checkEmail', function () {
         ]);
         $user->assignRole('studentstimetables_moderator');
 
-        $result = $this->service->checkEmail(['email' => 'inactive-moderator@example.com']);
-
-        expect($result['users_count'])->toBe(0)
-            ->and($result)->not->toHaveKeys(['school_id', 'school', 'schools']);
+        expect(collect($this->service->loginSchools())->pluck('id'))->not->toContain($school->id);
     });
 
     it('orders schools alphabetically by long_name', function () {
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
 
-        $schoolZ = School::factory()->create(['long_name' => 'Z School']);
-        $schoolA = School::factory()->create(['long_name' => 'A School']);
-        $schoolM = School::factory()->create(['long_name' => 'M School']);
+        $schoolZ = School::factory()->create(['long_name' => 'Z School', 'is_selectable' => true]);
+        $schoolA = School::factory()->create(['long_name' => 'A School', 'is_selectable' => true]);
+        $schoolM = School::factory()->create(['long_name' => 'M School', 'is_selectable' => true]);
 
         $userZ = User::factory()->create(['email' => 'test@example.com', 'school_id' => $schoolZ->id]);
         $userZ->assignRole('admin');
@@ -591,18 +572,13 @@ describe('checkEmail', function () {
         $userM = User::factory()->create(['email' => 'test@example.com', 'school_id' => $schoolM->id]);
         $userM->assignRole('admin');
 
-        $data = ['email' => 'test@example.com'];
-
-        $result = $this->service->checkEmail($data);
-
-        expect($result['schools'][0]->long_name)->toBe('A School')
-            ->and($result['schools'][1]->long_name)->toBe('M School')
-            ->and($result['schools'][2]->long_name)->toBe('Z School');
+        $result = collect($this->service->loginSchools())->whereIn('id', [$schoolZ->id, $schoolA->id, $schoolM->id]);
+        expect($result->pluck('long_name')->values()->all())->toBe(['A School', 'M School', 'Z School']);
     });
 });
 
 describe('passwordUnkownSendToken', function () {
-    it('sends token to user and returns data with school', function () {
+    it('sends token to user without returning account-linked school information', function () {
         $school = School::factory()->create(['long_name' => 'Test School']);
         $user = User::factory()->create([
             'email' => 'test@example.com',
@@ -621,12 +597,12 @@ describe('passwordUnkownSendToken', function () {
 
         $result = $this->service->passwordUnkownSendToken($data);
 
-        expect($result['school'])->not->toBeNull();
+        expect($result)->toBe($data + ['step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN']);
 
         expect(app(AdminEmailCodes::class)->verify($user, AdminEmailCodePurpose::EmailLogin, $user->email, lastAdminEmailCode(), session()->getId(), consume: false))->toBeTrue();
     });
 
-    it('aborts when user not found', function () {
+    it('returns the same response without sending mail when the account does not exist', function () {
         $school = School::factory()->create();
 
         $data = [
@@ -634,8 +610,9 @@ describe('passwordUnkownSendToken', function () {
             'school_id' => $school->id,
         ];
 
-        $this->service->passwordUnkownSendToken($data);
-    })->throws(HttpException::class, 'Kein Benutzer gefunden');
+        expect($this->service->passwordUnkownSendToken($data))->toBe($data + ['step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN']);
+        Notification::assertNothingSent();
+    });
 });
 
 describe('loginWithEmailCode', function () {
@@ -710,18 +687,23 @@ describe('loginWithEmailCode', function () {
         ];
 
         $this->service->loginWithEmailCode($data);
-    })->throws(HttpException::class, 'Kein Benutzer gefunden');
+    })->throws(HttpException::class, 'Token falsch oder abgelaufen');
 });
 
-describe('updatePasswordWithCode', function () {
-    it('updates user password successfully', function () {
+describe('setInitialPasswordWithCode', function () {
+    it('sets the first user password with the code from the same browser session', function () {
         $school = School::factory()->create();
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
+            'password' => null,
         ]);
 
-        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::ProfilePassword, $user->email, 'NewPassword123!');
+        $this->actingAs($user, 'web');
+        $request = request();
+        $request->setLaravelSession(session()->driver());
+        $context = $this->service->passwordSetupContext($request, 'NewPassword123!');
+        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::ProfilePassword, $user->email, $context);
         $data = [
             'email' => 'test@example.com',
             'school_id' => $school->id,
@@ -729,7 +711,7 @@ describe('updatePasswordWithCode', function () {
             'password' => 'NewPassword123!',
         ];
 
-        $result = $this->service->updatePasswordWithCode($user, $data);
+        $result = $this->service->setInitialPasswordWithCode($request, $user, $data);
 
         $user->refresh();
 
@@ -871,7 +853,7 @@ describe('checkLogin', function () {
         ];
 
         $this->service->checkLogin($data);
-    })->throws(HttpException::class, 'Login funktioniert mit dieser E-Mail-Adresse nicht.');
+    })->throws(HttpException::class, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
     it('aborts when user is not confirmed', function () {
         $school = School::factory()->create();
@@ -889,7 +871,7 @@ describe('checkLogin', function () {
         ];
 
         $this->service->checkLogin($data);
-    })->throws(HttpException::class, 'Benutzer ist noch nicht bestätigt.');
+    })->throws(HttpException::class, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
     it('aborts when user is not active', function () {
         $school = School::factory()->create();
@@ -907,7 +889,7 @@ describe('checkLogin', function () {
         ];
 
         $this->service->checkLogin($data);
-    })->throws(HttpException::class, 'Benutzer ist gesperrt.');
+    })->throws(HttpException::class, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
     it('aborts when user lacks required roles', function () {
         $school = School::factory()->create();
@@ -925,7 +907,7 @@ describe('checkLogin', function () {
         ];
 
         $this->service->checkLogin($data);
-    })->throws(HttpException::class, 'Login aufgrund fehlender Berechtigungen nicht möglich.');
+    })->throws(HttpException::class, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
     it('aborts when password is incorrect', function () {
         $school = School::factory()->create();
@@ -946,7 +928,7 @@ describe('checkLogin', function () {
         ];
 
         $this->service->checkLogin($data);
-    })->throws(HttpException::class, 'Login funktioniert mit diesem Kennwort nicht.');
+    })->throws(HttpException::class, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
     it('rejects an inactive same-school super admin password', function () {
         $school = School::factory()->create();
@@ -975,7 +957,7 @@ describe('checkLogin', function () {
             'password' => 'inactive-super-admin-password',
             'step' => 'LOGIN_ENTER_PASSWORD',
         ]);
-    })->throws(HttpException::class, 'Login funktioniert mit diesem Kennwort nicht.');
+    })->throws(HttpException::class, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
     it('rejects a super admin password from another school', function () {
         $school = School::factory()->create();
@@ -1005,7 +987,7 @@ describe('checkLogin', function () {
             'password' => 'other-school-super-admin-password',
             'step' => 'LOGIN_ENTER_PASSWORD',
         ]);
-    })->throws(HttpException::class, 'Login funktioniert mit diesem Kennwort nicht.');
+    })->throws(HttpException::class, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
     it('accepts admin role for login', function () {
         $school = School::factory()->create();

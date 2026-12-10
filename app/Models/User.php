@@ -152,6 +152,15 @@ class User extends Authenticatable implements MustVerifyEmailContract
     use ImpersonateTrait;
     use MustVerifyEmail;
     use Notifiable;
+
+    public const SPECIALIST_ADMIN_ROLES = [
+        'register_admin',
+        'teaching_admin',
+        'materials_admin',
+        'lunch_admin',
+        'studentstimetables_admin',
+    ];
+
     use TwoFactorAuthenticatable;
     use UserTrait;
 
@@ -466,7 +475,7 @@ class User extends Authenticatable implements MustVerifyEmailContract
 
     public function requiresAuthenticator(): bool
     {
-        return $this->hasAnyRole(['admin', 'super_admin']);
+        return $this->hasAnyRole(['admin', 'super_admin', ...self::SPECIALIST_ADMIN_ROLES]);
     }
 
     public function hasAdminShellAccess(): bool

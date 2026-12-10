@@ -11,7 +11,23 @@ class BrowserSecurityHeaders
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $enforceScripts = $request->is('/', 'admin/login');
+        $enforceScripts = $request->is(
+            '/',
+            'admin',
+            'admin/*',
+            'application',
+            'application/*',
+            'homepage',
+            'homepage/*',
+            'student',
+            'student/*',
+            'students-timetables',
+            'students-timetables/*',
+            'multiple-choice',
+            '00-manager',
+            'learning-materials/*',
+            'explanations/*',
+        );
         $nonce = $enforceScripts ? Vite::useCspNonce() : null;
         $response = $next($request);
         $response->headers->set('X-Content-Type-Options', 'nosniff');

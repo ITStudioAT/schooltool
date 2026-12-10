@@ -6,15 +6,18 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\Restaurant\RestaurantUserIndexRequest;
 use App\Http\Requests\Admin\Restaurant\RestaurantUserSepaUpdateRequest;
 use App\Http\Resources\Admin\PaginateResource;
-use App\Http\Resources\Admin\UserResource;
+use App\Http\Resources\Admin\RestaurantUserListResource;
 use App\Models\Import116;
 use App\Models\RestaurantSepaMandate;
+use App\Models\SchoolTool;
 use App\Models\Teacher;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\RestaurantHomepageAuthService;
 use App\Services\RestaurantSepaMandatePdfService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
@@ -61,16 +64,9 @@ class RestaurantUserController extends Controller
             ->orderBy('email')
             ->paginate(config('schooltool.pagination'));
 
-        $childrenByEmail = $this->import116ChildrenByParentEmail($authUser->school_id, $users->getCollection()->pluck('email'));
         $teacherEmails = $this->teacherEmailsBySchool($authUser->school_id, $users->getCollection()->pluck('email'));
         $parentEmails = $this->parentEmailsBySchool($authUser->school_id, $users->getCollection()->pluck('email'));
 
-        $users->getCollection()->transform(function (User $user) use ($childrenByEmail): User {
-            $normalizedEmail = mb_strtolower(trim((string) $user->email));
-            $user->setAttribute('import116_children', $childrenByEmail[$normalizedEmail] ?? []);
-
-            return $user;
-        });
         $users->getCollection()->transform(function (User $user) use ($teacherEmails, $parentEmails): User {
             $normalizedEmail = mb_strtolower(trim((string) $user->email));
             $originKeys = [];
@@ -91,7 +87,6 @@ class RestaurantUserController extends Controller
                 $originKeys[] = 'external';
             }
 
-            $user->setAttribute('origin_keys', $originKeys);
             $user->setAttribute('origin_labels', array_map(
                 fn (string $key): string => $this->originLabelForKey($key),
                 $originKeys
@@ -101,14 +96,41 @@ class RestaurantUserController extends Controller
         });
 
         return response()->json([
-            'data' => UserResource::collection($users),
+            'data' => RestaurantUserListResource::collection($users),
             'meta' => [
                 ...(new PaginateResource($users))->toArray($request),
                 'pending_confirmation_total' => $pendingConfirmationTotal,
                 'only_pending_confirmation' => $onlyPendingConfirmation,
                 'only_without_sepa' => $onlyWithoutSepa,
             ],
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function children(User $user): JsonResponse
+    {
+        if (! $authUser = $this->userHasRole(['admin', 'lunch_admin'])) {
+            abort(403, 'Sie haben keine Berechtigung.');
+        }
+
+        $parent = $this->restaurantUsersQuery($authUser->school_id)->whereKey($user->id)->firstOrFail(['email']);
+        $email = mb_strtolower(trim((string) $parent->email));
+        $schoolyearId = SchoolTool::query()->where('school_id', $authUser->school_id)->value('active_schoolyear_id');
+        $children = $email === '' ? collect() : Import116::query()
+            ->where('school_id', $authUser->school_id)
+            ->when($schoolyearId, fn (Builder $query) => $query->where('schoolyear_id', $schoolyearId))
+            ->whereNotNull('exists_date')
+            ->where(fn (Builder $query) => $query->where('mother_email', $email)->orWhere('father_email', $email))
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->get(['first_name', 'last_name', 'class'])
+            ->map(fn (Import116 $child): array => [
+                'name' => trim(implode(' ', array_filter([$child->first_name, $child->last_name]))),
+                'class' => $child->class,
+            ])
+            ->unique()
+            ->values();
+
+        return response()->json(['data' => $children])->header('Cache-Control', 'private, no-store');
     }
 
     private function restaurantUsersQuery(int $schoolId): Builder
@@ -172,7 +194,7 @@ class RestaurantUserController extends Controller
         });
 
         return response()->json([
-            'data' => new UserResource($targetUser->fresh()->load('roles')),
+            'data' => new RestaurantUserListResource($targetUser->fresh()->load('roles')),
         ]);
     }
 
@@ -195,8 +217,10 @@ class RestaurantUserController extends Controller
     }
 
     public function printSepaMandate(
+        Request $request,
         string $flowUuid,
-        RestaurantSepaMandatePdfService $pdfService
+        RestaurantSepaMandatePdfService $pdfService,
+        ProfileSecurityConfirmation $profileSecurity,
     ): BinaryFileResponse {
         if (! $authUser = $this->userHasRole(['admin', 'lunch_admin'])) {
             abort(403, 'Sie haben keine Berechtigung.');
@@ -207,6 +231,7 @@ class RestaurantUserController extends Controller
             ->firstOrFail();
 
         Gate::authorize('viewSensitive', $mandate);
+        $profileSecurity->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::SEPA_EXPORT);
 
         $path = $pdfService->createPdf($mandate);
 
@@ -325,7 +350,7 @@ class RestaurantUserController extends Controller
         $restaurantHomepageAuthService->sendRestaurantConfirmationEmail($targetUser);
 
         return response()->json([
-            'data' => new UserResource($targetUser->fresh()->load('roles')),
+            'data' => new RestaurantUserListResource($targetUser->fresh()->load('roles')),
         ]);
     }
 
@@ -360,66 +385,6 @@ class RestaurantUserController extends Controller
         });
 
         return response()->noContent();
-    }
-
-    /**
-     * @param  Collection<int, string|null>  $emails
-     * @return array<string, array<int, array{name: string, email: string}>>
-     */
-    private function import116ChildrenByParentEmail(int $schoolId, $emails): array
-    {
-        $normalizedEmails = $emails
-            ->filter(fn (?string $email): bool => filled($email))
-            ->map(fn (string $email): string => mb_strtolower(trim($email)))
-            ->filter(fn (string $email): bool => $email !== '')
-            ->unique()
-            ->values();
-
-        if ($normalizedEmails->isEmpty()) {
-            return [];
-        }
-
-        $childrenByEmail = [];
-
-        Import116::query()
-            ->where('school_id', $schoolId)
-            ->where(function ($query) use ($normalizedEmails): void {
-                $query->whereIn('mother_email', $normalizedEmails)
-                    ->orWhereIn('father_email', $normalizedEmails);
-            })
-            ->orderBy('class')
-            ->orderBy('last_name')
-            ->orderBy('first_name')
-            ->get([
-                'first_name',
-                'last_name',
-                'email',
-                'mother_email',
-                'father_email',
-            ])
-            ->each(function (Import116 $importRow) use (&$childrenByEmail): void {
-                $child = [
-                    'name' => trim(implode(' ', array_filter([
-                        trim((string) $importRow->first_name),
-                        trim((string) $importRow->last_name),
-                    ]))),
-                    'email' => trim((string) ($importRow->email ?? '')),
-                ];
-
-                collect([$importRow->mother_email, $importRow->father_email])
-                    ->filter(fn (?string $email): bool => filled($email))
-                    ->map(fn (string $email): string => mb_strtolower(trim($email)))
-                    ->unique()
-                    ->each(function (string $email) use (&$childrenByEmail, $child): void {
-                        $childrenByEmail[$email] ??= [];
-
-                        if (! in_array($child, $childrenByEmail[$email], true)) {
-                            $childrenByEmail[$email][] = $child;
-                        }
-                    });
-            });
-
-        return $childrenByEmail;
     }
 
     /**

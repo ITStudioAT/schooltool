@@ -3,6 +3,8 @@
 use App\Http\Controllers\Admin\Teaching\TeachingBackupController;
 use App\Models\TeachingBackup;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -12,11 +14,14 @@ uses(TestCase::class);
 
 beforeEach(function () {
     Storage::fake('local');
+    $this->request = Request::create('/download');
+    $this->actor = new User(['school_id' => 10, 'schoolyear_id' => 20]);
+    $this->profileSecurity = Mockery::mock(ProfileSecurityConfirmation::class);
     $this->controller = Mockery::mock(TeachingBackupController::class)->makePartial();
     $this->controller->shouldReceive('userHasRole')
         ->once()
         ->with(['admin', 'teaching_admin'])
-        ->andReturn(new User(['school_id' => 10, 'schoolyear_id' => 20]));
+        ->andReturn($this->actor);
     $this->backup = new TeachingBackup([
         'school_id' => 10,
         'schoolyear_id' => 20,
@@ -34,8 +39,10 @@ test('backup downloads preserve binary bytes across multiple chunks and private 
     $this->backup->filename = "Sicherung.{$format}";
     $this->backup->summary = ['container_format' => $format];
     Storage::disk('local')->put($this->backup->path, $content);
+    $this->profileSecurity->shouldReceive('assertConfirmed')->once()
+        ->with($this->request, $this->actor, ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT);
 
-    $response = TestResponse::fromBaseResponse($this->controller->download($this->backup));
+    $response = TestResponse::fromBaseResponse($this->controller->download($this->request, $this->backup, $this->profileSecurity));
 
     $response->assertOk()
         ->assertDownload("Sicherung.{$format}")
@@ -51,9 +58,10 @@ test('backup downloads preserve binary bytes across multiple chunks and private 
 
 test('backup downloads reject another school or schoolyear', function (string $scope) {
     $this->backup->{$scope} = 99;
+    $this->profileSecurity->shouldNotReceive('assertConfirmed');
 
     try {
-        $this->controller->download($this->backup);
+        $this->controller->download($this->request, $this->backup, $this->profileSecurity);
         $this->fail('A backup outside the active scope was downloadable.');
     } catch (HttpException $exception) {
         expect($exception->getStatusCode())->toBe(403);
@@ -61,8 +69,10 @@ test('backup downloads reject another school or schoolyear', function (string $s
 })->with(['school_id', 'schoolyear_id']);
 
 test('backup downloads return not found for a missing file', function () {
+    $this->profileSecurity->shouldReceive('assertConfirmed')->once()
+        ->with($this->request, $this->actor, ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT);
     try {
-        $this->controller->download($this->backup);
+        $this->controller->download($this->request, $this->backup, $this->profileSecurity);
         $this->fail('A missing backup did not return 404.');
     } catch (HttpException $exception) {
         expect($exception->getStatusCode())->toBe(404);

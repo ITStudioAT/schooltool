@@ -54,6 +54,54 @@ afterEach(function (): void {
     expect((new Filesystem)->deleteDirectory($directory))->toBeTrue();
 });
 
+it('audits the exact committed lock file and blocks an unavailable or failing dependency audit', function (string $fixture): void {
+    $lock = '{"packages":[{"name":"example/fixture","version":"2.0.0"}],"packages-dev":[]}';
+    releasePolicyWrite($this->policyDirectory, 'composer.lock', $lock);
+    releasePolicyWrite($this->policyDirectory, 'composer.json', '{"config":{"audit":{"ignore":["fixture-advisory"]}}}');
+    $commit = releasePolicyCommit($this->policyDirectory);
+    releasePolicyWrite($this->policyDirectory, 'composer.lock', '{"packages":[],"packages-dev":[]}');
+
+    $fakeComposer = <<<'PHP'
+        <?php
+        $stagedLock = json_decode(file_get_contents('composer.lock'), true);
+        $manifest = json_decode(file_get_contents('composer.json'), true);
+        if (($stagedLock['packages'][0]['version'] ?? null) !== '2.0.0'
+            || isset($manifest['config']) || !in_array('--locked', $argv, true)
+            || !in_array('--no-plugins', $argv, true) || !in_array('--no-scripts', $argv, true)) {
+            exit(9);
+        }
+        $fixture = FIXTURE_RESULT;
+        if ($fixture === 'unavailable') {
+            exit(1);
+        }
+        echo $fixture === 'finding'
+            ? '{"advisories":{"example/fixture":[{"advisoryId":"fixture-advisory"}]},"abandoned":[]}'
+            : '{"advisories":[],"abandoned":[]}';
+        PHP;
+    $bin = $this->policyDirectory.'/bin';
+    $fakeScript = $bin.'/audit-fixture.php';
+    releasePolicyWrite($this->policyDirectory, 'bin/audit-fixture.php', str_replace('FIXTURE_RESULT', var_export($fixture, true), $fakeComposer));
+    if (PHP_OS_FAMILY === 'Windows') {
+        releasePolicyWrite($this->policyDirectory, 'bin/composer.bat', '@"'.PHP_BINARY.'" "'.$fakeScript.'" %*');
+    } else {
+        releasePolicyWrite($this->policyDirectory, 'bin/composer', "#!/bin/sh\nexec ".escapeshellarg(PHP_BINARY).' '.escapeshellarg($fakeScript).' "$@"');
+        chmod($bin.'/composer', 0700);
+    }
+
+    $originalPath = getenv('PATH');
+    putenv('PATH='.$bin.PATH_SEPARATOR.$originalPath);
+    try {
+        $audit = fn (): array => SchooltoolReleasePolicy::auditDependencies($this->policyDirectory, $commit);
+        if ($fixture === 'clean') {
+            expect($audit())->toBe(['commit' => $commit, 'audit' => 'composer-locked', 'lock_sha256' => hash('sha256', $lock)]);
+        } else {
+            expect($audit)->toThrow(RuntimeException::class, 'Composer dependency audit did not pass');
+        }
+    } finally {
+        $originalPath === false ? putenv('PATH') : putenv('PATH='.$originalPath);
+    }
+})->with(['clean', 'finding', 'unavailable']);
+
 it('classifies version notes and generated documentation together', function (): void {
     releasePolicyWrite($this->policyDirectory, 'config/schooltool.php', str_replace('3.48.7', '3.49.0', $this->policyConfig));
     releasePolicyWrite($this->policyDirectory, 'UPDATES.md', "## 3.49.0\nRelease notes");
