@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Spatie\LaravelPdf\Facades\Pdf;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -49,6 +50,8 @@ beforeEach(function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
     ]);
+    Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
+    $this->user->assignRole('admin');
 
     $this->data = [
         'register_id' => $this->register->id,
@@ -56,6 +59,23 @@ beforeEach(function () {
 
     // Mock Pdf facade to avoid actual PDF generation
     Pdf::fake();
+});
+
+test('job rejects another school register before generating or notifying', function () {
+    Notification::fake();
+    $otherSchool = School::factory()->create();
+    $otherSchoolyear = Schoolyear::factory()->create([
+        'school_id' => $otherSchool->id,
+    ]);
+    $otherRegister = Register::factory()->create([
+        'school_id' => $otherSchool->id,
+        'schoolyear_id' => $otherSchoolyear->id,
+    ]);
+
+    $job = new PrintRegisterDateJob($this->user, ['register_id' => $otherRegister->id]);
+
+    expect(fn () => $job->handle())->toThrow(ModelNotFoundException::class);
+    Notification::assertNothingSent();
 });
 
 test('job can be instantiated', function () {
