@@ -2,10 +2,10 @@
 
 namespace App\Services;
 
+use App\Http\Middleware\RestrictModuleSession;
 use App\Models\Import116;
 use App\Models\SchoolTool;
 use App\Models\User;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
 
@@ -101,8 +101,6 @@ class StudentsTimetablesStudentService
 
     public function performLogin(User $user): void
     {
-        abort_if($user->requiresAuthenticator(), 423, 'Bitte melden Sie sich mit Ihrer Authenticator-App über die Admin-Anmeldung an.');
-
         $this->syncUserDataFromImport116($user);
 
         $schoolTool = SchoolTool::query()
@@ -117,8 +115,7 @@ class StudentsTimetablesStudentService
         $user->login_ip = request()->ip();
         $user->save();
 
-        Auth::guard('web')->login($user, true);
-        session()->regenerate();
+        RestrictModuleSession::login($user, RestrictModuleSession::STUDENTS_TIMETABLES);
     }
 
     public function syncUserDataFromImport116(User $user): User
