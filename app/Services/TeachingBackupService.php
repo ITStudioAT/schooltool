@@ -52,17 +52,36 @@ class TeachingBackupService
      */
     public function createForUser(User $user, string $kind = 'manual'): TeachingBackup
     {
-        $payload = $this->payloadForUser($user);
+        return $this->createForScope($user, (int) $user->school_id, (int) $user->schoolyear_id, $kind);
+    }
+
+    /**
+     * @throws JsonException
+     */
+    public function createForRestoreRun(TeachingBackupRestoreRun $run, User $user): TeachingBackup
+    {
+        $backup = $this->createForScope($user, (int) $run->school_id, (int) $run->schoolyear_id, 'pre_restore');
+        $this->fileRollback->track($backup->disk, $backup->path);
+
+        return $backup;
+    }
+
+    /**
+     * @throws JsonException
+     */
+    private function createForScope(User $user, int $schoolId, int $schoolyearId, string $kind): TeachingBackup
+    {
+        $payload = $this->payloadForScope($user, $schoolId, $schoolyearId);
         $filename = sprintf(
             'teaching-backup-school-%d-schoolyear-%d-%s.zip',
-            $user->school_id,
-            $user->schoolyear_id,
+            $schoolId,
+            $schoolyearId,
             now()->format('Ymd-His')
         );
         $path = sprintf(
             'teaching-backups/%d/%d/%s-%s.zip',
-            $user->school_id,
-            $user->schoolyear_id,
+            $schoolId,
+            $schoolyearId,
             pathinfo($filename, PATHINFO_FILENAME),
             Str::lower(Str::random(8))
         );
@@ -71,8 +90,8 @@ class TeachingBackupService
 
         try {
             return TeachingBackup::query()->create([
-                'school_id' => $user->school_id,
-                'schoolyear_id' => $user->schoolyear_id,
+                'school_id' => $schoolId,
+                'schoolyear_id' => $schoolyearId,
                 'user_id' => $user->id,
                 'disk' => 'local',
                 'path' => $path,
@@ -2435,11 +2454,8 @@ class TeachingBackupService
     /**
      * @return array<string, mixed>
      */
-    private function payloadForUser(User $user): array
+    private function payloadForScope(User $user, int $schoolId, int $schoolyearId): array
     {
-        $schoolId = (int) $user->school_id;
-        $schoolyearId = (int) $user->schoolyear_id;
-
         $tables = [];
         $tables['schools'] = $this->rows('schools', fn (Builder $query): Builder => $query->where('id', $schoolId));
         $tables['schoolyears'] = $this->rows('schoolyears', fn (Builder $query): Builder => $query
