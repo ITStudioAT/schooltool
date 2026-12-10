@@ -528,13 +528,21 @@ it('requires the second factor after password verification for a selected restau
 });
 
 it('changes the password for an authenticated lunch user on the restaurant homepage', function () {
+    $authSessionVersion = (string) Str::uuid();
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => 'change-password@test.local',
         'password' => Hash::make('old-secret-123'),
+        'remember_token' => 'restaurant-remember-token',
+        'auth_session_version' => $authSessionVersion,
+        'token_2fa' => '123456',
+        'token_2fa_expires_at' => now()->addMinutes(10),
+        'token_2fa_2' => '654321',
+        'token_2fa_2_expires_at' => now()->addMinutes(10),
     ]);
     $user->assignRole('lunch_user');
+    $user->createToken('compromised-restaurant-client');
 
     $this->actingAs($user)
         ->postJson('/api/homepage/restaurant/change_password', [
@@ -548,7 +556,16 @@ it('changes the password for an authenticated lunch user on the restaurant homep
         ->assertJsonPath('status', 'PASSWORD_CHANGED')
         ->assertJsonPath('message', 'Passwort erfolgreich geändert.');
 
-    expect(Hash::check('new-secret-123', (string) $user->fresh()->password))->toBeTrue();
+    $user->refresh();
+
+    expect(Hash::check('new-secret-123', (string) $user->password))->toBeTrue();
+    expect($user->remember_token)->toBeNull()
+        ->and($user->auth_session_version)->not->toBe($authSessionVersion)
+        ->and($user->token_2fa)->toBeNull()
+        ->and($user->token_2fa_expires_at)->toBeNull()
+        ->and($user->token_2fa_2)->toBeNull()
+        ->and($user->token_2fa_2_expires_at)->toBeNull();
+    expect($user->tokens()->exists())->toBeFalse();
 });
 
 it('forbids changing the restaurant password for users without the lunch role', function () {

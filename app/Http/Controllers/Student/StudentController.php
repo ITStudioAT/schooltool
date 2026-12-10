@@ -18,7 +18,6 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Hash;
 
 class StudentController extends Controller
 {
@@ -274,9 +273,7 @@ class StudentController extends Controller
             'confirm_password' => 'required|string|min:8|max:255|same:new_password',
         ]);
 
-        // Update password
-        $auth_user->password = Hash::make($validated['new_password']);
-        $auth_user->save();
+        $auth_user->setPassword($validated['new_password']);
 
         return response()->json([
             'status' => 'success',

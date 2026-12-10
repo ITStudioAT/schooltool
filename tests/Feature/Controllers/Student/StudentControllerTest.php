@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -664,7 +665,18 @@ test('user endpoint returns user only for authenticated students', function () {
         ->assertJsonPath('user.id', $this->student->id);
 });
 
-test('change password updates password for student and blocks other roles', function () {
+test('change password revokes authentication material for student and blocks other roles', function () {
+    $authSessionVersion = (string) Str::uuid();
+    $this->student->forceFill([
+        'remember_token' => 'student-remember-token',
+        'auth_session_version' => $authSessionVersion,
+        'token_2fa' => '123456',
+        'token_2fa_expires_at' => now()->addMinutes(10),
+        'token_2fa_2' => '654321',
+        'token_2fa_2_expires_at' => now()->addMinutes(10),
+    ])->save();
+    $this->student->createToken('compromised-student-client');
+
     $this->actingAs($this->student)
         ->postJson('/api/homepage/student/change_password', [
             'new_password' => 'new-password-123',
@@ -675,6 +687,13 @@ test('change password updates password for student and blocks other roles', func
 
     $this->student->refresh();
     expect(Hash::check('new-password-123', $this->student->password))->toBeTrue();
+    expect($this->student->remember_token)->toBeNull()
+        ->and($this->student->auth_session_version)->not->toBe($authSessionVersion)
+        ->and($this->student->token_2fa)->toBeNull()
+        ->and($this->student->token_2fa_expires_at)->toBeNull()
+        ->and($this->student->token_2fa_2)->toBeNull()
+        ->and($this->student->token_2fa_2_expires_at)->toBeNull();
+    expect($this->student->tokens()->exists())->toBeFalse();
 
     $this->actingAs($this->teacher, 'web')
         ->postJson('/api/homepage/student/change_password', [

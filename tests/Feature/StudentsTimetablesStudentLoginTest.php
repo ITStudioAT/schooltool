@@ -419,12 +419,20 @@ it('denies an email that is not registered in import116', function () {
 it('changes the password for an authenticated students timetables user', function () {
     [$school, $schoolyear] = studentsTimetablesStudentLoginSetup();
 
+    $authSessionVersion = (string) Str::uuid();
     $user = User::factory()->create([
         'school_id' => $school->id,
         'schoolyear_id' => $schoolyear->id,
         'password' => Hash::make('oldsecret'),
+        'remember_token' => 'timetable-remember-token',
+        'auth_session_version' => $authSessionVersion,
+        'token_2fa' => '123456',
+        'token_2fa_expires_at' => now()->addMinutes(10),
+        'token_2fa_2' => '654321',
+        'token_2fa_2_expires_at' => now()->addMinutes(10),
     ]);
     $user->assignRole('studentstimetables_user');
+    $user->createToken('compromised-timetable-client');
 
     $this->actingAs($user)
         ->postJson('/api/homepage/students-timetables/change_password', [
@@ -434,7 +442,16 @@ it('changes the password for an authenticated students timetables user', functio
         ->assertSuccessful()
         ->assertJsonPath('status', 'success');
 
-    expect(Hash::check('newsecret123', $user->refresh()->password))->toBeTrue();
+    $user->refresh();
+
+    expect(Hash::check('newsecret123', $user->password))->toBeTrue();
+    expect($user->remember_token)->toBeNull()
+        ->and($user->auth_session_version)->not->toBe($authSessionVersion)
+        ->and($user->token_2fa)->toBeNull()
+        ->and($user->token_2fa_expires_at)->toBeNull()
+        ->and($user->token_2fa_2)->toBeNull()
+        ->and($user->token_2fa_2_expires_at)->toBeNull();
+    expect($user->tokens()->exists())->toBeFalse();
 });
 
 it('lets an authenticated students timetables user persist evaluation criteria', function () {

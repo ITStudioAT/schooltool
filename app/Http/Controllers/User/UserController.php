@@ -22,7 +22,6 @@ use App\Models\User;
 use App\Services\AdminService;
 use App\Services\UserService;
 use App\Traits\PaginationTrait;
-use Illuminate\Support\Facades\Hash;
 
 class UserController extends Controller
 {
@@ -161,11 +160,7 @@ class UserController extends Controller
             abort(401, 'Kennwort speichern funktioniert nicht. Code falsch oder Zeit abgelaufen.');
         }
 
-        $user->update(
-            [
-                'password' => Hash::make($validated['password']),
-            ]
-        );
+        $user->setPassword($validated['password']);
     }
 
     public function save2Fa(Save2FaRequest $request)

@@ -2,7 +2,7 @@
 
 namespace App\Traits;
 
-use Illuminate\Support\Facades\Hash;
+use App\Services\CredentialRotationService;
 
 trait UserTrait
 {
@@ -88,9 +88,8 @@ trait UserTrait
         $this->save();
     }
 
-    public function setPassword($password)
+    public function setPassword(string $password): void
     {
-        $this->password = Hash::make($password);
-        $this->save();
+        app(CredentialRotationService::class)->replacePassword($this, $password);
     }
 }
