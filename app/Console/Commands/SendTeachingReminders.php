@@ -38,6 +38,11 @@ class SendTeachingReminders extends Command
 
                         $entry->load(['teachingCourse.user', 'user']);
                         $course = $entry->teachingCourse;
+                        $student = $entry->user;
+                        if (! $course || ! $student || ! $course->hasActiveStudentAccount($student)) {
+                            return 0;
+                        }
+
                         $teacher = $course?->user;
 
                         if (! $teacher || ! $teacher->is_active
@@ -46,7 +51,7 @@ class SendTeachingReminders extends Command
                             return 0;
                         }
 
-                        $recipient = $recipientType === 'teacher' ? $teacher : $entry->user;
+                        $recipient = $recipientType === 'teacher' ? $teacher : $student;
 
                         if (! $recipient || blank($recipient->email) || ! filter_var($recipient->email, FILTER_VALIDATE_EMAIL)) {
                             return 0;

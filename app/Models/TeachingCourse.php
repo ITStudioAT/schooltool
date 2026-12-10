@@ -81,6 +81,18 @@ class TeachingCourse extends Model
         return $this->teachingCourseStudents()->exists();
     }
 
+    public function hasActiveStudentAccount(User $student): bool
+    {
+        if ((int) $student->school_id !== (int) $this->school_id) {
+            return false;
+        }
+
+        return $this->teachingCourseStudents()
+            ->whereNull('canceled_at')
+            ->forStudentAccount($student, $this->schoolyear_id === null ? null : (int) $this->schoolyear_id)
+            ->exists();
+    }
+
     public function calculationsEnabled(): bool
     {
         $owner = $this->user()->first(['id', 'teaching_grade_columns_by_schoolyear']);

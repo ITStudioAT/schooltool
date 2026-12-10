@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Import116;
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
@@ -32,7 +33,6 @@ test('stores a private original PDF only for the selected Sokrates entry', funct
             'category' => 'Weitere', 'short_name' => $type]);
     }
     $this->course->update(['teaching_entry_area_id' => $area->id]);
-    $this->course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
     $this->actingAs($this->admin, 'sanctum');
 
     $url = '/api/admin/teaching/course_student_entries';
@@ -46,7 +46,7 @@ test('stores a private original PDF only for the selected Sokrates entry', funct
         ->assertUnprocessable()->assertJsonValidationErrors('sokrates_pdf');
     $unrelatedStudent = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
     $this->post($url, [...$payload, 'user_id' => $unrelatedStudent->id, 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
-        ->assertUnprocessable()->assertJsonValidationErrors('sokrates_pdf');
+        ->assertForbidden();
     $this->post($url, [...$payload, 'sokrates_pdf' => UploadedFile::fake()->createWithContent('falsch.pdf', 'Keine PDF')], ['Accept' => 'application/json'])
         ->assertUnprocessable()->assertJsonValidationErrors('sokrates_pdf');
 
@@ -342,6 +342,7 @@ beforeEach(function () {
         'teaching_schema_id' => $this->schemaId,
         'classes' => ['1A'],
     ]);
+    $this->course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
 
     $this->otherCourse = TeachingCourse::factory()->create([
         'school_id' => $this->otherSchool->id,
@@ -583,6 +584,46 @@ describe('store update destroy', function () {
         ])->assertStatus(403);
     });
 
+    test('store returns 403 when the selected student is not an active course member', function (string $membershipState) {
+        $this->actingAs($this->admin, 'sanctum');
+        $student = User::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+        ]);
+        if ($membershipState === 'canceled') {
+            $this->course->teachingCourseStudents()->create([
+                'user_id' => $student->id,
+                'canceled_at' => now(),
+            ]);
+        }
+        if ($membershipState === 'other_schoolyear') {
+            $otherSchoolyear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+            $import = Import116::factory()->create([
+                'school_id' => $this->school->id,
+                'schoolyear_id' => $otherSchoolyear->id,
+                'user_id' => $student->id,
+                'import_user_id' => $this->admin->id,
+            ]);
+            $this->course->teachingCourseStudents()->create(['import116_id' => $import->id]);
+        }
+
+        $this->postJson('/api/admin/teaching/course_student_entries', [
+            'teaching_course_id' => $this->course->id,
+            'user_id' => $student->id,
+            'type' => 'MA',
+            'grade' => '1',
+        ])->assertForbidden();
+
+        $this->assertDatabaseMissing('teaching_course_student_entries', [
+            'teaching_course_id' => $this->course->id,
+            'user_id' => $student->id,
+        ]);
+    })->with([
+        'same-school nonmember' => 'missing',
+        'canceled member' => 'canceled',
+        'other-schoolyear imported member' => 'other_schoolyear',
+    ]);
+
     test('store uses the course owner schema definitions for admins', function () {
         $this->actingAs($this->admin, 'sanctum');
 
@@ -593,6 +634,7 @@ describe('store update destroy', function () {
             'teaching_schema_id' => $this->schemaId,
             'classes' => ['2A'],
         ]);
+        $teacherCourse->teachingCourseStudents()->create(['user_id' => $this->student->id]);
 
         $this->postJson('/api/admin/teaching/course_student_entries', [
             'teaching_course_id' => $teacherCourse->id,
@@ -639,6 +681,7 @@ describe('store update destroy', function () {
             'teaching_schema_id' => $this->schemaId,
             'classes' => ['2B'],
         ]);
+        $course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
         $this->admin->update(['schoolyear_id' => $schoolyear->id]);
         $this->actingAs($this->admin->refresh(), 'sanctum');
 
@@ -680,6 +723,30 @@ describe('store update destroy', function () {
         $entry->refresh();
         expect($entry->type)->toBe('SA')
             ->and($entry->grade)->toBe('4');
+    });
+
+    test('update returns 403 for a same-school nonmember entry', function () {
+        $this->actingAs($this->admin, 'sanctum');
+        $nonmember = User::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+        ]);
+        $entry = TeachingCourseStudentEntry::query()->create([
+            'teaching_course_id' => $this->course->id,
+            'user_id' => $nonmember->id,
+            'type' => 'MA',
+            'grade' => '2',
+            'source' => 'manual',
+        ]);
+
+        $this->putJson("/api/admin/teaching/course_student_entries/{$entry->id}", [
+            'type' => 'SA',
+            'grade' => '4',
+        ])->assertForbidden();
+
+        $entry->refresh();
+        expect($entry->type)->toBe('MA')
+            ->and($entry->grade)->toBe('2');
     });
 
     test('update and destroy reject course_work sourced entries', function () {
@@ -725,7 +792,7 @@ describe('transfer saved entries', function () {
     beforeEach(function () {
         $this->target = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
         foreach ([$this->student, $this->target] as $student) {
-            $this->course->teachingCourseStudents()->create(['user_id' => $student->id]);
+            $this->course->teachingCourseStudents()->firstOrCreate(['user_id' => $student->id]);
         }
         $this->courseDate = $this->course->teachingCourseDates()->create(['date' => '2026-03-03', 'status' => []]);
         $this->sourceEntry = TeachingCourseStudentEntry::query()->create([

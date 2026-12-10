@@ -108,6 +108,7 @@ beforeEach(function () {
         'user_id' => $this->admin->id,
         'classes' => ['1A'],
     ]);
+    $this->course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
 
     $this->otherCourse = TeachingCourse::factory()->create([
         'school_id' => $this->otherSchool->id,
@@ -426,6 +427,7 @@ describe('store update destroy', function () {
             'user_id' => $this->teacher->id,
             'classes' => ['2A'],
         ]);
+        $teacherCourse->teachingCourseStudents()->create(['user_id' => $this->student->id]);
 
         $this->postJson('/api/admin/teaching/course_behaviour_entries', [
             'teaching_course_id' => $teacherCourse->id,
@@ -516,6 +518,31 @@ describe('store update destroy', function () {
             ->and($entry->done_date)->toBeNull();
     });
 
+    test('update returns 403 for a same-school nonmember entry', function () {
+        $this->actingAs($this->admin, 'sanctum');
+        $nonmember = User::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+        ]);
+        $entry = TeachingCourseBehaviourEntry::query()->create([
+            'teaching_course_id' => $this->course->id,
+            'user_id' => $nonmember->id,
+            'kind' => 'behaviour',
+            'type' => 'BZ',
+            'description' => 'Unzulässiger Eintrag',
+        ]);
+
+        $this->putJson("/api/admin/teaching/course_behaviour_entries/{$entry->id}", [
+            'kind' => 'notification',
+            'type' => 'INF',
+            'description' => 'Geändert',
+        ])->assertForbidden();
+
+        $entry->refresh();
+        expect($entry->kind)->toBe('behaviour')
+            ->and($entry->description)->toBe('Unzulässiger Eintrag');
+    });
+
     test('destroy deletes entry', function () {
         $this->actingAs($this->admin, 'sanctum');
 
@@ -555,13 +582,36 @@ describe('store update destroy', function () {
             'type' => 'BZ',
         ])->assertStatus(403);
     });
+
+    test('store returns 403 for a reminder targeting a same-school nonmember', function () {
+        $this->actingAs($this->admin, 'sanctum');
+        $nonmember = User::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+        ]);
+
+        $this->postJson('/api/admin/teaching/course_behaviour_entries', [
+            'teaching_course_id' => $this->course->id,
+            'user_id' => $nonmember->id,
+            'kind' => 'notification',
+            'type' => null,
+            'due_date' => '2026-03-10',
+            'description' => 'Unzulässige Erinnerung',
+            'remind_student_by_email' => true,
+        ])->assertForbidden();
+
+        $this->assertDatabaseMissing('teaching_course_behaviour_entries', [
+            'teaching_course_id' => $this->course->id,
+            'user_id' => $nonmember->id,
+        ]);
+    });
 });
 
 describe('transfer legacy entries', function () {
     beforeEach(function () {
         $this->target = User::factory()->create(['school_id' => $this->school->id]);
         foreach ([$this->student, $this->target] as $student) {
-            $this->course->teachingCourseStudents()->create(['user_id' => $student->id]);
+            $this->course->teachingCourseStudents()->firstOrCreate(['user_id' => $student->id]);
         }
         $this->courseDate = $this->course->teachingCourseDates()->create(['date' => '2026-03-03', 'status' => []]);
         $this->sourceEntry = TeachingCourseBehaviourEntry::query()->create([

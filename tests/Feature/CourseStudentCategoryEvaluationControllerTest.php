@@ -119,6 +119,7 @@ beforeEach(function () {
         'teaching_schema_id' => $this->schemaId,
         'classes' => ['1A'],
     ]);
+    $this->course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
 });
 
 describe('course student category evaluation controller', function () {
@@ -240,5 +241,26 @@ describe('course student category evaluation controller', function () {
             'category_name' => 'Fernunterricht - Digitale Grundlagen',
             'value' => 'Offen',
         ])->assertStatus(403);
+    });
+
+    test('store returns 403 for a same-school nonmember', function () {
+        $this->actingAs($this->admin, 'sanctum');
+        $nonmember = User::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+        ]);
+
+        $this->postJson('/api/admin/teaching/course_student_category_evaluations', [
+            'teaching_course_id' => $this->course->id,
+            'user_id' => $nonmember->id,
+            'semester' => 1,
+            'category_name' => 'Fernunterricht - Digitale Grundlagen',
+            'value' => 'Offen',
+        ])->assertForbidden();
+
+        $this->assertDatabaseMissing('teaching_course_student_category_evaluations', [
+            'teaching_course_id' => $this->course->id,
+            'user_id' => $nonmember->id,
+        ]);
     });
 });

@@ -30,6 +30,11 @@ class Controller extends BaseController
         }
     }
 
+    protected function authorizeTeachingCourseStudent(TeachingCourse $course, User $student): void
+    {
+        abort_unless($course->hasActiveStudentAccount($student), 403, 'Sie haben keine Berechtigung');
+    }
+
     protected function teachingCourseActor(User $authUser, TeachingCourse $course): User
     {
         return $course->user ?: $authUser;
