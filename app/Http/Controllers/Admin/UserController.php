@@ -551,7 +551,7 @@ class UserController extends Controller
 
     public function toggleIsActive(Request $request, AdminService $service)
     {
-        if (! $auth_user = $this->userHasRole(['super_admin', 'admin', 'teacher'])) {
+        if (! $auth_user = $this->userHasRole(['super_admin', 'admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 

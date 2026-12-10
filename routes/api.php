@@ -764,10 +764,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     /* SANCTUM - admin, register_admin */
     Route::middleware(['auth:sanctum', 'api-allowed:scope:school_tool_access'])->group(function () {
         Route::get('/admin/school_tools/load_config', [SchoolToolController::class, 'loadConfig']);
-        Route::post('/admin/users20/toggle_is_active', [UserController::class, 'toggleIsActive']);
     });
 
     Route::middleware(['auth:sanctum', 'api-allowed:scope:admin_or_super_admin_access'])->group(function () {
+        Route::post('/admin/users20/toggle_is_active', [UserController::class, 'toggleIsActive']);
         Route::post('/admin/school_tools/save_module_statuses', [SchoolToolController::class, 'saveModuleStatuses']);
     });
 
