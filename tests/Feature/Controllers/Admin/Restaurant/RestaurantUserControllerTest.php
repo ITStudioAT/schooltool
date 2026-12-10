@@ -484,6 +484,26 @@ test('restaurant lunch candidate confirmation requires a verified email', functi
         ->and($user->fresh()->restaurant_confirmed_at)->toBeNull();
 });
 
+test('restaurant approval cannot reactivate a suspended account or confirm unrelated roles', function () {
+    $staffRole = Role::findOrCreate('teacher', 'web');
+    $staff = User::factory()->create([
+        'school_id' => $this->school->id,
+        'confirmed_at' => null,
+        'is_active' => false,
+    ]);
+    $staff->assignRole($staffRole, 'lunch_candidate');
+
+    $this->actingAs($this->admin, 'sanctum')->putJson("/api/admin/restaurant/users/{$staff->id}/confirm")
+        ->assertUnprocessable();
+    expect($staff->fresh()->isExplicitlyInactive())->toBeTrue()
+        ->and($staff->fresh()->restaurant_confirmed_at)->toBeNull();
+
+    $staff->forceFill(['is_active' => true])->save();
+    $this->putJson("/api/admin/restaurant/users/{$staff->id}/confirm")->assertOk();
+    expect($staff->fresh()->confirmed_at)->toBeNull()
+        ->and($staff->fresh()->restaurant_confirmed_at)->not->toBeNull();
+});
+
 test('restaurant lunch candidate can be deleted for the same school', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,

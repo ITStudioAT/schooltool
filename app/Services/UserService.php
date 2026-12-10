@@ -10,11 +10,13 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 
 class UserService
 {
@@ -163,32 +165,57 @@ class UserService
         ];
     }
 
-    public function sendVerificationEmail(array|int $parIds): void
+    public function sendVerificationEmail(array|int $parIds, ?User $actor = null): void
     {
-        $ids = is_array($parIds) ? $parIds : [$parIds];
-
-        foreach ($ids as $id) {
-            $user = User::findOrFail($id);
+        foreach ($this->managedUsers((array) $parIds, $actor) as $user) {
             $user->sendVerificationEmail();
         }
     }
 
-    public function confirm(array|int $parIds): void
+    public function resendUnverifiedEmail(string $email): void
     {
-        $ids = is_array($parIds) ? $parIds : [$parIds];
+        $email = mb_strtolower($email);
+        RateLimiter::attempt('resend-verification:'.hash('sha256', $email), 1, function () use ($email): void {
+            $users = User::where('email', $email)->whereNull('email_verified_at')->get();
+            foreach ($users as $user) {
+                if (! $user->isExplicitlyInactive()) {
+                    $user->sendVerificationEmail();
+                }
+            }
+        }, 60);
+    }
 
-        $unconfirmedCount = User::whereIn('id', $ids)
-            ->whereNull('confirmed_at')
-            ->count();
+    public function confirm(array|int $parIds, ?User $actor = null): void
+    {
+        $users = $this->managedUsers((array) $parIds, $actor);
 
-        if ($unconfirmedCount === 0) {
+        if ($users->whereNull('confirmed_at')->isEmpty()) {
             abort(422, 'Alle Benutzer sind bereits bestätigt!');
         }
 
-        foreach ($ids as $id) {
-            $user = User::findOrFail($id);
+        foreach ($users as $user) {
             $user->sendVerificationEmail();
         }
+    }
+
+    private function managedUsers(array $ids, ?User $actor, bool $lock = false): Collection
+    {
+        $ids = array_unique(array_map('intval', $ids));
+        $users = User::query()->whereIn('id', $ids)
+            ->when($actor !== null, fn ($query) => $query->where('school_id', $actor->school_id))
+            ->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get();
+        abort_unless($users->count() === count($ids), 404);
+
+        if ($actor !== null) {
+            $gate = Gate::forUser($actor);
+            foreach ($users as $user) {
+                $gate->authorize('update', $user);
+            }
+        }
+
+        return $users;
     }
 
     public function setNewUserRoles(array $userIds, array $roleIds, ?User $actingUser = null): void
@@ -201,22 +228,21 @@ class UserService
         }
         unset($roleId);
 
-        foreach ($userIds as $id) {
-            $user = User::query()
-                ->when($actingUser !== null, fn ($query) => $query->where('school_id', $actingUser->school_id))
-                ->findOrFail($id);
-            foreach ($roleIds as $roleId) {
-                if ($roleId['name'] === 'super_admin' && (! $canManageSuperAdminRole || $actingUser?->is($user))) {
-                    continue;
-                }
+        DB::transaction(function () use ($userIds, $roleIds, $actingUser, $canManageSuperAdminRole): void {
+            foreach ($this->managedUsers($userIds, $actingUser, lock: true) as $user) {
+                foreach ($roleIds as $roleId) {
+                    if ($roleId['name'] === 'super_admin' && (! $canManageSuperAdminRole || $actingUser?->is($user))) {
+                        continue;
+                    }
 
-                if ($roleId['role_check'] === 1) {
-                    $user->assignRole($roleId['name']);
-                } elseif ($roleId['role_check'] === 2) {
-                    $user->removeRole($roleId['name']);
+                    if ($roleId['role_check'] === 1) {
+                        $user->assignRole($roleId['name']);
+                    } elseif ($roleId['role_check'] === 2) {
+                        $user->removeRole($roleId['name']);
+                    }
                 }
             }
-        }
+        });
     }
 
     private function canManageSuperAdminRole(?User $actingUser): bool

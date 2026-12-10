@@ -157,23 +157,34 @@ test('delete_log rejects unsafe filenames without changing the current log', fun
         ->postJson('/api/admin/delete_log', [
             'filename' => '../laravel.log',
         ])
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors('filename');
+        ->assertForbidden();
 
     expect(file_get_contents($this->logPath))->toBe($content);
 });
 
-test('delete_log clears file and writes backup', function () {
+test('delete_log preserves the file for super administrators', function () {
     $content = "first\nsecond\n";
     file_put_contents($this->logPath, $content);
 
     $this->actingAs($this->superAdmin, 'sanctum');
 
     $this->postJson('/api/admin/delete_log')
-        ->assertStatus(204);
+        ->assertForbidden();
 
-    expect(file_get_contents($this->logPath))->toBe('');
-    expect(file_get_contents($this->backupPath))->toBe($content);
+    expect(file_get_contents($this->logPath))->toBe($content);
+});
+
+test('log previews use bounded reads and prevent browser caching', function () {
+    file_put_contents($this->logPath, "first\nsecond\nlast");
+    $this->actingAs($this->superAdmin, 'sanctum')->get('/api/admin/get_log?mode=last&lines=1')
+        ->assertOk()->assertContent('last')->assertHeader('X-Total-Lines', '3')
+        ->assertHeader('Cache-Control', 'no-store, private');
+
+    file_put_contents($this->logPath, "first\n".str_repeat('a', 2 * 1024 * 1024)."\nlast\n");
+    $this->get('/api/admin/get_log?mode=first&lines=1')->assertOk()->assertContent("first\n")
+        ->assertHeader('X-Log-Truncated', 'true')->assertHeaderMissing('X-Total-Lines');
+    $this->get('/api/admin/get_log?mode=last&lines=1')->assertOk()->assertContent("last\n")
+        ->assertHeader('X-Log-Truncated', 'true')->assertHeaderMissing('X-Total-Lines');
 });
 
 test('restart_queues restarts workers and terminates Horizon without clearing application cache', function () {

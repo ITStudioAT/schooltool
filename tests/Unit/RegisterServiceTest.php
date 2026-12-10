@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Models\Register;
 use App\Models\RegisterDate;
 use App\Models\RegisterDateBooking;
@@ -7,7 +8,6 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\RegisterService;
-use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
@@ -392,6 +392,7 @@ describe('sendTokenForLogin', function () {
     it('returns user_id and step LOGIN_TOKEN', function () {
         $data = [
             'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
         ];
 
         $result = $this->service->sendTokenForLogin($this->user, $data);
@@ -404,6 +405,7 @@ describe('sendTokenForLogin', function () {
     it('preserves original data', function () {
         $data = [
             'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
             'email' => 'test@example.com',
             'custom_field' => 'custom_value',
         ];
@@ -414,9 +416,10 @@ describe('sendTokenForLogin', function () {
             ->and($result['custom_field'])->toBe('custom_value');
     });
 
-    it('throws exception for non-existent school', function () {
+    it('throws an exception for a missing register', function () {
         $data = [
-            'school_id' => 99999,
+            'school_id' => $this->school->id,
+            'register_id' => 99999,
         ];
 
         $this->service->sendTokenForLogin($this->user, $data);
@@ -424,69 +427,24 @@ describe('sendTokenForLogin', function () {
 });
 
 describe('checkToken', function () {
-    it('returns true for valid token and future expiry', function () {
-        // Use direct assignment since token_2fa fields are not fillable
-        $this->user->token_2fa = '123456';
-        $this->user->token_2fa_expires_at = Carbon::now()->addMinutes(10);
-        $this->user->save();
+    it('accepts a current login code for its register exactly once', function () {
+        $data = ['register_id' => $this->register->id];
+        $this->service->sendTokenForLogin($this->user, $data);
+        $data['token_2fa'] = lastAdminEmailCode();
 
-        $data = ['token_2fa' => '123456'];
-
-        $result = $this->service->checkToken($this->user, $data);
-
-        expect($result)->toBeTrue();
+        expect($this->service->checkToken($this->user, $data, AdminEmailCodePurpose::SchoolRegistration))->toBeFalse()
+            ->and($this->service->checkToken($this->user, $data, AdminEmailCodePurpose::SchoolRegistrationLogin))->toBeTrue()
+            ->and($this->service->checkToken($this->user, $data, AdminEmailCodePurpose::SchoolRegistrationLogin))->toBeFalse();
     });
 
-    it('returns false for invalid token', function () {
-        // Use direct assignment since token_2fa fields are not fillable
-        $this->user->token_2fa = '123456';
-        $this->user->token_2fa_expires_at = Carbon::now()->addMinutes(10);
-        $this->user->save();
+    it('rejects a login code at its expiration boundary', function () {
+        $data = ['register_id' => $this->register->id];
+        $this->freezeTime();
+        $this->service->sendTokenForLogin($this->user, $data);
+        $data['token_2fa'] = lastAdminEmailCode();
+        $this->travel(10)->minutes();
 
-        $data = ['token_2fa' => '999999'];
-
-        $result = $this->service->checkToken($this->user, $data);
-
-        expect($result)->toBeFalse();
-    });
-
-    it('returns false for expired token', function () {
-        // Use direct assignment since token_2fa fields are not fillable
-        $this->user->token_2fa = '123456';
-        $this->user->token_2fa_expires_at = Carbon::now()->subMinutes(10);
-        $this->user->save();
-
-        $data = ['token_2fa' => '123456'];
-
-        $result = $this->service->checkToken($this->user, $data);
-
-        expect($result)->toBeFalse();
-    });
-
-    it('returns false when token matches but is expired', function () {
-        // Use direct assignment since token_2fa fields are not fillable
-        $this->user->token_2fa = '123456';
-        $this->user->token_2fa_expires_at = Carbon::now()->subSeconds(1);
-        $this->user->save();
-
-        $data = ['token_2fa' => '123456'];
-
-        $result = $this->service->checkToken($this->user, $data);
-
-        expect($result)->toBeFalse();
-    });
-
-    it('returns true when token is exactly at expiry boundary', function () {
-        // Use direct assignment since token_2fa fields are not fillable
-        $this->user->token_2fa = '123456';
-        $this->user->token_2fa_expires_at = Carbon::now()->addSeconds(1);
-        $this->user->save();
-
-        $data = ['token_2fa' => '123456'];
-
-        $result = $this->service->checkToken($this->user, $data);
-
-        expect($result)->toBeTrue();
+        expect($this->service->checkToken($this->user, $data, AdminEmailCodePurpose::SchoolRegistrationLogin))->toBeFalse();
     });
 });
 
@@ -573,18 +531,9 @@ describe('edge cases', function () {
         expect($final)->not->toBe($original);
     });
 
-    it('checks token returns false with null expiry', function () {
-        $this->user->update([
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => null,
-        ]);
+    it('rejects a code if no challenge was issued', function () {
+        $data = ['register_id' => $this->register->id, 'token_2fa' => '123456'];
 
-        $data = ['token_2fa' => '123456'];
-
-        // With null expiry, Carbon::parse will work but isFuture might fail
-        // Test that it handles gracefully
-        $result = $this->service->checkToken($this->user, $data);
-
-        expect($result)->toBeIn([true, false]); // Either outcome is acceptable
+        expect($this->service->checkToken($this->user, $data, AdminEmailCodePurpose::SchoolRegistrationLogin))->toBeFalse();
     });
 });

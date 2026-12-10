@@ -27,8 +27,7 @@ class RegisterConfirmEmailRequest extends FormRequest
             'data.step' => ['required', 'string', 'in:EMAIL_TOKEN'],
             'data.school_id' => ['required', 'integer', 'exists:schools,id'],
             'data.register_id' => ['required', 'integer', 'exists:registers,id'],
-            'data.email' => ['required', 'string', 'max:255', 'email', 'exists:users,email'],
-            'data.user_id' => ['required', 'integer', 'exists:users,id'],
+            'data.email' => ['required', 'string', 'max:255', 'email'],
             'data.token_2fa' => ['required', 'string', 'size:6'],
         ];
     }

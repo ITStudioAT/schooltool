@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Teacher;
@@ -123,7 +124,7 @@ class TeacherListService
         }
 
         $schoolIds = $teachers->pluck('school_id')->unique();
-        $schools = School::whereIn('id', $schoolIds)->get();
+        $schools = School::whereIn('id', $schoolIds)->get(['id', 'long_name']);
 
         if ($schools->count() === 1) {
             $school = $schools->first();
@@ -148,15 +149,14 @@ class TeacherListService
 
     public function sendCode(int $schoolId, string $email): void
     {
+        abort_if(User::where('school_id', $schoolId)->where('email', $email)->exists(), 404);
         $teacher = Teacher::where('school_id', $schoolId)
             ->where('email', $email)
-            ->first();
+            ->firstOrFail();
 
         $school = School::findOrFail($schoolId);
 
-        $teacher->token = str_pad(random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $teacher->token_expires_at = now()->addMinutes(config('schooltool.token_expire_time'));
-        $teacher->save();
+        $code = app(AdminEmailCodes::class)->issue($teacher, AdminEmailCodePurpose::TeacherEnrollment, $teacher->email, session()->getId());
 
         $mail = [
             'from_address' => config('schooltool.noreply_email'),
@@ -164,39 +164,31 @@ class TeacherListService
             'logo' => asset('/storage/images/logos/'.$school->logo),
             'subject' => 'Code zum Bestätigen Ihrer Anmeldung',
             'markdown' => 'mails.admin.sendCode',
-            'token_2fa' => $teacher->token,
-            'token-expire-time' => config('spa.token_expire_time'),
+            'token_2fa' => $code,
+            'token-expire-time' => AdminEmailCodes::LIFETIME_MINUTES,
         ];
 
         Notification::route('mail', EmailAliasResolver::resolveConfigured($email))->notify(new StandardEmail($mail));
     }
 
-    public function checkToken($user, string $shouldToken): bool
+    public function checkToken(Teacher $teacher, string $code, bool $consume = false): bool
     {
-        return $user->token === $shouldToken
-            && $user->token_expires_at
-            && ! $user->token_expires_at->isPast();
+        return app(AdminEmailCodes::class)->verify($teacher, AdminEmailCodePurpose::TeacherEnrollment, $teacher->email, $code, session()->getId(), $consume);
     }
 
     public function consumeToken(Teacher $teacher, string $token): bool
     {
-        $consumed = Teacher::query()
-            ->whereKey($teacher->id)
-            ->where('token', $token)
-            ->where('token_expires_at', '>', now())
-            ->update([
-                'token' => null,
-                'token_expires_at' => null,
-            ]);
-
-        return $consumed === 1;
+        return $this->checkToken($teacher, $token, consume: true);
     }
 
     public function createUserFromTeacher(array $data): User
     {
         $teacher = Teacher::where('school_id', $data['school_id'])
             ->where('email', $data['email'])
-            ->first();
+            ->firstOrFail();
+
+        abort_if(User::where('school_id', $teacher->school_id)->where('email', $teacher->email)->exists(), 409,
+            'Für diese E-Mail-Adresse besteht bereits ein Konto an dieser Schule.');
 
         $activeSchoolyearId = SchoolTool::query()
             ->where('school_id', $teacher->school_id)

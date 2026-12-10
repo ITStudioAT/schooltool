@@ -18,6 +18,7 @@ use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
+use App\Models\Teacher;
 use App\Models\User;
 use App\Services\AdminEmailCodes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -70,6 +71,39 @@ beforeEach(function () {
 
     // Assign role to user
     $this->user->assignRole('admin');
+});
+
+test('new teachers can log in with the emailed code in the requesting session', function () {
+    Notification::fake();
+    $teacher = Teacher::create([
+        'school_id' => $this->school->id,
+        'short' => 'T1',
+        'first_name' => 'Test',
+        'last_name' => 'Teacher',
+        'email' => 'new-teacher@example.test',
+    ]);
+
+    $this->withHeader('Origin', config('app.url'));
+    $start = $this->postJson('/api/admin/new_teacher_step_email', ['step' => 'NEW_TEACHER', 'email' => $teacher->email])
+        ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_INPUT_CODE')
+        ->assertJsonPath('school', ['id' => $this->school->id, 'long_name' => $this->school->long_name]);
+
+    $payload = [
+        'step' => 'NEW_TEACHER_INPUT_CODE',
+        'school_id' => $teacher->school_id,
+        'email' => $teacher->email,
+        'token' => lastAdminEmailCode(),
+    ];
+    $this->postJson('/api/admin/new_teacher_step_code', $payload)
+        ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_TOKEN_WRONG')->assertJsonMissingPath('token');
+    $this->assertDatabaseMissing('users', ['email' => $teacher->email]);
+
+    carryAdminSessionCookie($this, $start);
+    $this->postJson('/api/admin/new_teacher_step_code', $payload)
+        ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_OK')->assertJsonMissingPath('token');
+    $user = User::where('school_id', $this->school->id)->where('email', $teacher->email)->firstOrFail();
+    expect($user->hasRole('teacher'))->toBeTrue();
+    $this->assertAuthenticatedAs($user, 'web');
 });
 
 // Config Tests

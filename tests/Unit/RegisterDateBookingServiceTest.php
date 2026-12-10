@@ -38,6 +38,8 @@ beforeEach(function () {
     ]);
 
     $this->registerDate = RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => '2024-12-15',
         'from' => '10:00',
@@ -259,7 +261,7 @@ describe('updateOrCreateUser', function () {
             ->and($user->school_id)->toBe($this->school->id);
     });
 
-    it('sets email_verified_at and confirmed_at for new user', function () {
+    it('confirms a booking contact without verifying mailbox ownership', function () {
         $validated = [
             'email' => 'newuser@example.com',
             'first_name' => 'John',
@@ -268,7 +270,7 @@ describe('updateOrCreateUser', function () {
 
         $user = $this->service->updateOrCreateUser($this->school->id, $validated);
 
-        expect($user->email_verified_at)->not->toBeNull()
+        expect($user->email_verified_at)->toBeNull()
             ->and($user->confirmed_at)->not->toBeNull();
     });
 
@@ -319,7 +321,7 @@ describe('updateOrCreateUser', function () {
             ->and($user->phone)->toBe('1111111111');
     });
 
-    it('sets email_verified_at if null on existing user', function () {
+    it('leaves email_verified_at unset on existing users', function () {
         $existingUser = User::factory()->create([
             'school_id' => $this->school->id,
             'email' => 'existing@example.com',
@@ -334,10 +336,10 @@ describe('updateOrCreateUser', function () {
 
         $user = $this->service->updateOrCreateUser($this->school->id, $validated);
 
-        expect($user->email_verified_at)->not->toBeNull();
+        expect($user->email_verified_at)->toBeNull();
     });
 
-    it('sets confirmed_at if null on existing user', function () {
+    it('leaves account confirmation unchanged on existing users', function () {
         $existingUser = User::factory()->create([
             'school_id' => $this->school->id,
             'email' => 'existing@example.com',
@@ -352,7 +354,7 @@ describe('updateOrCreateUser', function () {
 
         $user = $this->service->updateOrCreateUser($this->school->id, $validated);
 
-        expect($user->confirmed_at)->not->toBeNull();
+        expect($user->confirmed_at)->toBeNull();
     });
 
     it('does not overwrite email_verified_at if already set', function () {

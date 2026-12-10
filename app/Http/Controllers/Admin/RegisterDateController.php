@@ -7,6 +7,7 @@ use App\Http\Requests\Admin\RegisterDateCreateDatesRequest;
 use App\Http\Requests\Admin\RegisterDateIndexRequest;
 use App\Http\Resources\Admin\RegisterDateResource;
 use App\Models\RegisterDate;
+use App\Services\RegisterDateBookingService;
 use App\Services\RegisterDateService;
 use Illuminate\Http\Request;
 
@@ -15,23 +16,22 @@ class RegisterDateController extends Controller
     /**
      * Display a listing of the resource.
      */
-    public function index(RegisterDateIndexRequest $request)
+    public function index(RegisterDateIndexRequest $request, RegisterDateBookingService $bookings)
     {
 
         if (! $auth_user = $this->userHasRole(['admin', 'register_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $register_id = $auth_user->register_id;
         $validated = $request->validated();
         $date = $validated['date'];
 
-        $registerDates = RegisterDate::where('register_id', $register_id)->where('date', $date)->orderBy('from')->orderBy('supervisor')->get();
+        $registerDates = $bookings->adminDates($auth_user)->where('date', $date)->orderBy('from')->orderBy('supervisor')->get();
 
         return response()->json(RegisterDateResource::collection($registerDates), 200);
     }
 
-    public function filterRegisterDates(Request $request)
+    public function filterRegisterDates(Request $request, RegisterDateBookingService $bookings)
     {
 
         if (! $auth_user = $this->userHasRole(['admin', 'register_admin'])) {
@@ -42,33 +42,24 @@ class RegisterDateController extends Controller
             'search_string' => 'required|max:255',
         ]);
 
-        $register_id = $auth_user->register_id;
-
-        // $registerDates = RegisterDate::where('register_id', $register_id)->where('supervisor', 'like', '%' . $search_string . '%')->orderBy('date')->orderBy('from')->orderBy('supervisor')->get();
-
         $term = trim($validated['search_string']);
 
         // OPTIONAL: escape %/_ so they’re literal in LIKE; keeps user input safe for LIKE
         $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\%', '\_'], $term).'%';
 
-        $registerDates = RegisterDate::query()
-            ->with(['bookings.user']) // eager load to avoid N+1
-            ->where('register_id', $register_id)
-            ->where(function ($q) use ($like) {
-                // Search on RegisterDate
+        $registerDates = $bookings->adminDates($auth_user)
+            ->where(function ($q) use ($like, $bookings, $auth_user) {
                 $q->where('supervisor', 'like', $like);
 
-                // Search on related RegisterDateBooking
-                $q->orWhereHas('bookings', function ($b) use ($like) {
-                    $b->where('student_first_name', 'like', $like)
-                        ->orWhere('student_last_name', 'like', $like);
-                });
-
-                // Search on related User (via RegisterDateBooking->user)
-                $q->orWhereHas('bookings.user', function ($u) use ($like) {
-                    $u->where('first_name', 'like', $like)
-                        ->orWhere('last_name', 'like', $like)
-                        ->orWhere('email', 'like', $like);
+                $q->orWhereHas('bookings', function ($booking) use ($like, $bookings, $auth_user) {
+                    $bookings->scopeBookings($booking, $auth_user)->where(function ($booking) use ($like, $auth_user) {
+                        $booking->where('student_first_name', 'like', $like)
+                            ->orWhere('student_last_name', 'like', $like)
+                            ->orWhereHas('user', fn ($user) => $user->where('school_id', $auth_user->school_id)
+                                ->where(fn ($user) => $user->where('first_name', 'like', $like)
+                                    ->orWhere('last_name', 'like', $like)
+                                    ->orWhere('email', 'like', $like)));
+                    });
                 });
             })
             ->orderBy('date')

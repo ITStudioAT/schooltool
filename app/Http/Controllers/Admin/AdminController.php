@@ -589,7 +589,7 @@ class AdminController extends Controller
         $email = $validated['email'];
         $school_id = $validated['school_id'];
         $school = School::findOrFail($school_id);
-        $validated['school'] = new SchoolResource($school);
+        $validated['school'] = ['id' => $school->id, 'long_name' => $school->long_name];
 
         $service->sendCode($school_id, $email);
 
@@ -605,6 +605,7 @@ class AdminController extends Controller
         $email = $validated['email'];
         $school_id = $validated['school_id'];
         $code = $validated['token'];
+        unset($validated['token']);
 
         if (! $teacher = Teacher::where('school_id', $school_id)->where('email', $email)->first()) {
             abort(404, 'Kein passender Lehrer in der Liste gefunden.');
@@ -622,6 +623,6 @@ class AdminController extends Controller
             $validated['step'] = 'NEW_TEACHER_OK';
         }
 
-        return response()->json($validated, 200);
+        return response()->json($validated, 200)->header('Cache-Control', 'no-store');
     }
 }

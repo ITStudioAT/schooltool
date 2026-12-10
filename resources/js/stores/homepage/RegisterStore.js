@@ -138,6 +138,7 @@ export const useRegisterStore = defineStore('HomepageRegisterStore', {
             try {
                 const response = await axios.post('/api/homepage/register/confirm_email', { data })
                 this.data = response.data
+                if (this.data.step === 'ENTER_USER_DATA') this.data.token_2fa = data.token_2fa
                 return true
             } catch (error) {
                 notification.notify({

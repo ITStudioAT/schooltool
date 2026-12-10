@@ -23,7 +23,7 @@ class SendVerificationEmailInitializedFromUserRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'email' => 'required|max:255|exists:users,email',
+            'email' => 'required|email|max:255',
         ];
     }
 }

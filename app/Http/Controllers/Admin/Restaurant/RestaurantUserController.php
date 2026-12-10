@@ -306,9 +306,12 @@ class RestaurantUserController extends Controller
             abort(422, 'Die E-Mail-Adresse muss zuerst bestätigt werden.');
         }
 
-        $targetUser->confirmed_at = $targetUser->confirmed_at ?? now();
+        abort_if($targetUser->isExplicitlyInactive(), 422, 'Dieses Benutzerkonto ist gesperrt.');
+
+        if ($targetUser->roles->every(fn ($role) => $role->name === 'lunch_candidate')) {
+            $targetUser->confirmed_at ??= now();
+        }
         $targetUser->restaurant_confirmed_at = $targetUser->restaurant_confirmed_at ?? now();
-        $targetUser->is_active = 1;
         $targetUser->save();
 
         if ($targetUser->hasRole('lunch_candidate')) {

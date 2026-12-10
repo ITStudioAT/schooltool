@@ -535,9 +535,11 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::post('/admin/authenticator-enrollment', [AdminController::class, 'confirmAuthenticatorEnrollment'])
         ->middleware([StartSession::class, 'throttle:authentication', 'throttle:two-factor-management']);
 
-    Route::post('/admin/new_teacher_step_email', [AdminController::class, 'newTeacherStepEmail'])->middleware('throttle:authentication');
-    Route::post('/admin/new_teacher_step_school', [AdminController::class, 'newTeacherStepSchool'])->middleware('throttle:authentication');
-    Route::post('/admin/new_teacher_step_code', [AdminController::class, 'newTeacherStepCode'])->middleware('throttle:authentication');
+    Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
+        Route::post('/admin/new_teacher_step_email', [AdminController::class, 'newTeacherStepEmail']);
+        Route::post('/admin/new_teacher_step_school', [AdminController::class, 'newTeacherStepSchool']);
+        Route::post('/admin/new_teacher_step_code', [AdminController::class, 'newTeacherStepCode']);
+    });
 
     Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
         Route::post('/admin/password_unknown_step_email', [AdminController::class, 'passwordUnknownStepEmail']);

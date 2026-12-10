@@ -242,7 +242,7 @@ class UserController extends Controller
         $validated = $request->validated();
 
         $userService = new UserService;
-        $userService->confirm($validated['ids']);
+        $userService->confirm($validated['ids'], $user);
 
         // XXXXXXX
         return response()->json(VerificationResult::EMAIL_SENT, 200);
@@ -256,7 +256,7 @@ class UserController extends Controller
         $validated = $request->validated();
 
         $userService = new UserService;
-        $userService->sendVerificationEmail($validated['ids']);
+        $userService->sendVerificationEmail($validated['ids'], $user);
 
         return response()->json(VerificationResult::EMAIL_SENT, 200);
     }
@@ -285,10 +285,7 @@ class UserController extends Controller
     public function sendVerificationEmailInitializedFromUser(SendVerificationEmailInitializedFromUserRequest $request)
     {
         $validated = $request->validated();
-        $user = User::where('email', $validated['email'])->first();
-
-        $userService = new UserService;
-        $userService->sendVerificationEmail($user->id);
+        app(UserService::class)->resendUnverifiedEmail($validated['email']);
 
         return response()->json(VerificationResult::EMAIL_SENT, 200);
     }

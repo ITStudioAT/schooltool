@@ -488,9 +488,8 @@ describe('sendCode', function () {
 
         $teacher->refresh();
 
-        expect($teacher->token)->not->toBeNull()
-            ->and($teacher->token)->toHaveLength(6)
-            ->and($teacher->token_expires_at)->not->toBeNull();
+        expect($teacher->token)->toBeNull()
+            ->and($teacher->token_expires_at)->toBeNull();
 
         Notification::assertSentTo(
             [Notification::route('mail', 'teacher@example.com')],
@@ -510,12 +509,10 @@ describe('sendCode', function () {
 
         $teacher->refresh();
 
-        expect($teacher->token)->toMatch('/^\d{6}$/');
+        expect(lastAdminEmailCode())->toMatch('/^\d{6}$/');
     });
 
     it('sets token expiration time', function () {
-        config(['schooltool.token_expire_time' => 120]);
-
         $teacher = Teacher::create([
             'school_id' => $this->school->id,
             'short' => 'T1',
@@ -523,14 +520,12 @@ describe('sendCode', function () {
             'email' => 'teacher@example.com',
         ]);
 
-        $beforeSend = now();
         $this->service->sendCode($this->school->id, 'teacher@example.com');
-        $afterSend = now();
-
-        $teacher->refresh();
-
-        expect($teacher->token_expires_at)->toBeGreaterThan($beforeSend->addMinutes(119))
-            ->and($teacher->token_expires_at)->toBeLessThan($afterSend->addMinutes(121));
+        $code = lastAdminEmailCode();
+        $this->travel(9)->minutes();
+        expect($this->service->checkToken($teacher, $code))->toBeTrue();
+        $this->travel(2)->minutes();
+        expect($this->service->checkToken($teacher, $code))->toBeFalse();
     });
 });
 
@@ -541,14 +536,11 @@ describe('checkToken', function () {
             'short' => 'T1',
             'last_name' => 'Teacher',
             'email' => 'teacher@example.com',
-            'token' => '123456',
-            'token_expires_at' => now()->addMinutes(10),
         ]);
 
-        $result = $this->service->checkToken($teacher, '123456');
+        $this->service->sendCode($this->school->id, $teacher->email);
 
-        // Method returns string due to type hint, but boolean value
-        expect($result)->toBeTruthy();
+        expect($this->service->checkToken($teacher, lastAdminEmailCode()))->toBeTrue();
     });
 
     it('returns falsy value when token does not match', function () {
@@ -557,30 +549,24 @@ describe('checkToken', function () {
             'short' => 'T1',
             'last_name' => 'Teacher',
             'email' => 'teacher@example.com',
-            'token' => '123456',
-            'token_expires_at' => now()->addMinutes(10),
         ]);
 
-        $result = $this->service->checkToken($teacher, '999999');
+        $this->service->sendCode($this->school->id, $teacher->email);
 
-        // Method returns string due to type hint, but boolean value
-        expect($result)->toBeFalsy();
+        expect($this->service->checkToken($teacher, '000000'))->toBeFalse();
     });
 
-    it('returns falsy value when token is expired', function () {
+    it('ignores previously stored teacher tokens', function () {
         $teacher = Teacher::create([
             'school_id' => $this->school->id,
             'short' => 'T1',
             'last_name' => 'Teacher',
             'email' => 'teacher@example.com',
             'token' => '123456',
-            'token_expires_at' => now()->subMinutes(10),
+            'token_expires_at' => now()->addMinutes(10),
         ]);
 
-        $result = $this->service->checkToken($teacher, '123456');
-
-        // Method returns string due to type hint, but boolean value
-        expect($result)->toBeFalsy();
+        expect($this->service->checkToken($teacher, '123456'))->toBeFalse();
     });
 });
 
@@ -591,17 +577,18 @@ describe('consumeToken', function () {
             'short' => 'T1',
             'last_name' => 'Teacher',
             'email' => 'teacher@example.com',
-            'token' => '123456',
-            'token_expires_at' => now()->addMinutes(10),
         ]);
 
-        expect($this->service->consumeToken($teacher, '123456'))->toBeTrue()
-            ->and($this->service->consumeToken($teacher, '123456'))->toBeFalse();
+        $this->service->sendCode($this->school->id, $teacher->email);
+        $code = lastAdminEmailCode();
 
-        $teacher->refresh();
+        $originalSessionId = session()->getId();
+        session()->regenerate();
+        expect($this->service->consumeToken($teacher, $code))->toBeFalse();
+        session()->setId($originalSessionId);
 
-        expect($teacher->token)->toBeNull()
-            ->and($teacher->token_expires_at)->toBeNull();
+        expect($this->service->consumeToken($teacher, $code))->toBeTrue()
+            ->and($this->service->consumeToken($teacher, $code))->toBeFalse();
     });
 });
 

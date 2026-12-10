@@ -36,6 +36,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Validator;
 
 class UserController extends Controller
 {
@@ -284,22 +285,31 @@ class UserController extends Controller
         if (! $auth_user = $this->userHasRole(['admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
-        $ids = $request->all();
+        $validated = Validator::make(['ids' => $request->all()], [
+            'ids' => ['present', 'array', 'list'],
+            'ids.*' => ['required', 'integer'],
+        ])->validate();
+        $ids = array_unique(array_map('intval', $validated['ids']));
 
-        $users = User::query()
-            ->where('school_id', $auth_user->school_id)
-            ->whereIn('id', $ids)
-            ->get();
+        DB::transaction(function () use ($ids, $auth_user): void {
+            $users = User::query()
+                ->where('school_id', $auth_user->school_id)
+                ->whereIn('id', $ids)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            abort_unless($users->count() === count($ids), 403, 'Mindestens ein Benutzer gehört nicht zu Ihrer Schule.');
 
-        if ($users->count() !== collect($ids)->unique()->count()) {
-            abort(403, 'Mindestens ein Benutzer gehört nicht zu Ihrer Schule.');
-        }
-
-        $users->each(function ($user) use ($auth_user) {
-            if ($user->id == $auth_user->id) {
-                abort(403, 'Man kann sich selbst nicht löschen');
+            $gate = Gate::forUser($auth_user);
+            foreach ($users as $user) {
+                $gate->authorize('delete', $user);
+                abort_if($user->roles()->exists(), 403, 'Benutzer kann nicht gelöscht werden, da er noch Rollen inne hat.');
+                abort_if($user->hasDependencies(), 403, 'Benutzer kann nicht gelöscht werden, da noch Daten verknüpft sind.');
             }
-            $user->shouldDelete();
+
+            foreach ($users as $user) {
+                $user->shouldDelete();
+            }
         });
 
         return response()->noContent();
@@ -472,7 +482,7 @@ class UserController extends Controller
         $validated = $request->validated();
 
         $userService = new UserService;
-        $userService->confirm($validated['ids']);
+        $userService->confirm($validated['ids'], $user);
 
         // XXXXXXX
         return response()->json(VerificationResult::EMAIL_SENT, 200);
@@ -486,7 +496,7 @@ class UserController extends Controller
         $validated = $request->validated();
 
         $userService = new UserService;
-        $userService->sendVerificationEmail($validated['ids']);
+        $userService->sendVerificationEmail($validated['ids'], $user);
 
         return response()->json(VerificationResult::EMAIL_SENT, 200);
     }
@@ -518,10 +528,7 @@ class UserController extends Controller
     public function sendVerificationEmailInitializedFromUser(SendVerificationEmailInitializedFromUserRequest $request)
     {
         $validated = $request->validated();
-        $user = User::where('email', $validated['email'])->first();
-
-        $userService = new UserService;
-        $userService->sendVerificationEmail($user->id);
+        app(UserService::class)->resendUnverifiedEmail($validated['email']);
 
         return response()->json(VerificationResult::EMAIL_SENT, 200);
     }

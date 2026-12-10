@@ -6,10 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\RegisterDateBookingDeleteBookingsRequest;
 use App\Http\Requests\Admin\RegisterDateBookingStoreRequest;
 use App\Http\Requests\Admin\RegisterDateBookingUpdateOrCreateUserRequest;
+use App\Http\Resources\Admin\RegisterBookingContactResource;
 use App\Http\Resources\Admin\RegisterDateBookingResource;
 use App\Http\Resources\Admin\RegisterDateResource;
-use App\Http\Resources\Admin\UserResource;
-use App\Models\RegisterDate;
 use App\Models\RegisterDateBooking;
 use App\Models\User;
 use App\Services\RegisterDateBookingService;
@@ -20,7 +19,7 @@ class RegisterDateBookingController extends Controller
     /**
      * Display a listing of the resource.
      */
-    public function index(Request $request)
+    public function index(Request $request, RegisterDateBookingService $service)
     {
         if (! $auth_user = $this->userHasRole(['admin', 'register_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -28,11 +27,10 @@ class RegisterDateBookingController extends Controller
 
         $validated = $request->validate([
             'dates' => ['required', 'array'],
-            'dates.*' => ['integer', 'exists:register_dates,id'],
+            'dates.*' => ['integer'],
         ]);
 
-        $registerDates = RegisterDate::whereIn('id', $validated['dates'])
-            ->where('school_id', $auth_user->school_id)
+        $registerDates = $service->adminDates($auth_user)->whereIn('id', $validated['dates'])
             ->orderBy('date')
             ->orderBy('from')
             ->orderBy('supervisor')
@@ -57,9 +55,8 @@ class RegisterDateBookingController extends Controller
             abort(404, 'Benutzer wurde nicht gefunden');
         }
 
-        $user->assignRole('register_user');
-
         $booking = $service->createBooking($auth_user->school_id, $auth_user->schoolyear_id, $auth_user->register_id, $user->id, $validated);
+        $user->assignRole('register_user');
 
         return response()->json(new RegisterDateBookingResource($booking), 200);
     }
@@ -103,7 +100,7 @@ class RegisterDateBookingController extends Controller
             return response()->json(null, 200);
         }
 
-        return response()->json($user ? new UserResource($user) : null, 200);
+        return response()->json(new RegisterBookingContactResource($user), 200);
     }
 
     public function updateOrCreateUser(RegisterDateBookingUpdateOrCreateUserRequest $request, RegisterDateBookingService $service)
@@ -118,7 +115,7 @@ class RegisterDateBookingController extends Controller
         // UPDATE OR CREATE USER
         $user = $service->updateOrCreateUser($school_id, $validated);
 
-        return response()->json(new UserResource($user), 200);
+        return response()->json(new RegisterBookingContactResource($user), 200);
     }
 
     public function deleteBookings(RegisterDateBookingDeleteBookingsRequest $request, RegisterDateBookingService $service)

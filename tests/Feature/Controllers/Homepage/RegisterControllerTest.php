@@ -80,6 +80,39 @@ beforeEach(function () {
     Notification::fake();
 });
 
+it('does not open a registration session or send mail for a foreign or closed registration', function () {
+    $foreign = Register::factory()->create([
+        'school_id' => School::factory()->create()->id,
+        'is_active' => true,
+    ]);
+    $closed = Register::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'is_active' => false,
+    ]);
+    $email = 'new-contact@example.test';
+
+    foreach ([$foreign, $closed] as $register) {
+        $this->postJson('/api/homepage/register/check_email', ['data' => [
+            'step' => 'EMAIL',
+            'school_id' => $this->school->id,
+            'register_id' => $register->id,
+            'email' => $email,
+        ]])->assertNotFound();
+    }
+
+    $this->assertDatabaseMissing('users', ['email' => $email]);
+    Notification::assertNothingSent();
+});
+
+it('sanitizes existing descriptions before exposing them on the public homepage', function () {
+    DB::table('registers')->where('id', $this->register->id)
+        ->update(['description_on_website' => '<p>Termin <strong>vor Ort</strong></p><iframe title="Test"></iframe>']);
+
+    $this->getJson('/api/homepage/register/config?school='.$this->school->short_name)
+        ->assertOk()->assertJsonPath('registers.0.description_on_website', '<p>Termin <strong>vor Ort</strong></p>');
+});
+
 it('keeps a staff booking login out of the admin area and revokes it on account suspension', function () {
     $user = $this->user;
     $user->assignRole(Role::findOrCreate('admin', 'web'));
@@ -91,17 +124,16 @@ it('keeps a staff booking login out of the admin area and revokes it on account 
 
     $start = $this->postJson('/api/homepage/register/check_email', ['data' => [
         'step' => 'EMAIL', 'school_id' => $user->school_id, 'register_id' => $this->register->id, 'email' => $user->email,
-    ]])->assertOk()->assertJsonPath('step', 'LOGIN_TOKEN');
+    ]])->assertOk()->assertJsonPath('step', 'EMAIL_TOKEN')->assertJsonMissingPath('user_id');
     carryAdminSessionCookie($this, $start);
 
-    $response = $this->postJson('/api/homepage/register/login_token', ['data' => [
-        'step' => 'LOGIN_TOKEN',
-        'user_id' => $user->id,
+    $response = $this->postJson('/api/homepage/register/confirm_email', ['data' => [
+        'step' => 'EMAIL_TOKEN',
         'school_id' => $user->school_id,
         'register_id' => $this->register->id,
         'email' => $user->email,
         'token_2fa' => lastAdminEmailCode(),
-    ]])->assertOk()->assertJsonPath('step', 'OK');
+    ]])->assertOk()->assertJsonPath('step', 'OK')->assertJsonMissingPath('token_2fa');
     $response->assertCookieMissing(Auth::guard('web')->getRecallerName());
     carryAdminSessionCookie($this, $response);
     Auth::forgetGuards();
@@ -252,7 +284,7 @@ describe('checkEmail', function () {
         $response = $this->postJson('/api/homepage/register/check_email', $data);
 
         $response->assertStatus(200)
-            ->assertJsonPath('step', 'EMAIL_TOKEN');
+            ->assertJsonPath('step', 'EMAIL_TOKEN')->assertJsonMissingPath('user_id');
 
         // User should be created
         $this->assertDatabaseHas('users', [
@@ -279,7 +311,7 @@ describe('checkEmail', function () {
         $response = $this->postJson('/api/homepage/register/check_email', $data);
 
         $response->assertStatus(200)
-            ->assertJsonPath('step', 'LOGIN_TOKEN');
+            ->assertJsonPath('step', 'EMAIL_TOKEN')->assertJsonMissingPath('user_id');
 
         Notification::assertSentOnDemand(StandardEmail::class);
         expect($this->user->fresh()->token_2fa)->toBeNull();
@@ -412,7 +444,7 @@ describe('confirmEmail', function () {
         $response->assertStatus(401);
     });
 
-    it('returns 422 when user does not exist', function () {
+    it('returns the same response for missing accounts and invalid codes', function () {
         $data = [
             'data' => [
                 'step' => 'EMAIL_TOKEN',
@@ -426,7 +458,7 @@ describe('confirmEmail', function () {
 
         $response = $this->postJson('/api/homepage/register/confirm_email', $data);
 
-        $response->assertStatus(422);
+        $response->assertUnauthorized()->assertJsonPath('message', 'Das Token ist falsch oder abgelaufen');
     });
 });
 

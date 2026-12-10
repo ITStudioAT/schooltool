@@ -762,8 +762,10 @@ class RestaurantHomepageAuthService
             return false;
         }
 
-        $user->confirmed_at = $user->confirmed_at ?? now();
-        $user->restaurant_confirmed_at = $user->restaurant_confirmed_at ?? now();
+        if ($user->roles->every(fn ($role) => $role->name === 'lunch_candidate')) {
+            $user->confirmed_at ??= now();
+        }
+        $user->restaurant_confirmed_at ??= now();
         $user->save();
 
         if ($this->assignConfirmedRestaurantRole($user)) {

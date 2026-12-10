@@ -2,23 +2,63 @@
 
 namespace App\Services;
 
+use App\Models\RegisterDate;
 use App\Models\RegisterDateBooking;
 use App\Models\School;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 
 class RegisterDateBookingService
 {
-    public function deleteBookings($user, $bookings, $notify, bool $enforceOwnership = false)
+    public function adminDates(User $user): Builder
     {
+        return RegisterDate::query()
+            ->where('school_id', $user->school_id)
+            ->where('schoolyear_id', $user->schoolyear_id)
+            ->where('register_id', $user->register_id)
+            ->with(['bookings' => fn ($query) => $this->scopeBookings($query, $user)
+                ->with(['user' => fn ($query) => $query->where('school_id', $user->school_id)])]);
+    }
 
-        $school_id = $user->school_id;
-        $schoolyear_id = $user->schoolyear_id;
-        $register_id = $user->register_id;
+    public function scopeBookings(Builder|Relation $query, User $user): Builder|Relation
+    {
+        return $query->where('school_id', $user->school_id)
+            ->where('schoolyear_id', $user->schoolyear_id)
+            ->where('register_id', $user->register_id);
+    }
 
-        $school = School::findOrFail($school_id);
+    public function deleteBookings(User $user, array $bookingIds, bool $notify, bool $enforceOwnership = false): void
+    {
+        $bookingIds = array_unique(array_map('intval', $bookingIds));
+        $bookings = DB::transaction(function () use ($user, $bookingIds, $enforceOwnership) {
+            $bookings = RegisterDateBooking::query()
+                ->where('school_id', $user->school_id)
+                ->where('register_id', $user->register_id)
+                ->whereHas('user', fn ($query) => $query->where('school_id', $user->school_id))
+                ->when($enforceOwnership, fn ($query) => $query->where('user_id', $user->id))
+                ->whereIn('id', $bookingIds)
+                ->with(['register', 'registerDate', 'user'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            abort_unless($bookings->count() === count($bookingIds), 404);
 
+            foreach ($bookings as $booking) {
+                $booking->delete();
+            }
+
+            return $bookings;
+        });
+
+        if (! $notify || $bookings->isEmpty()) {
+            return;
+        }
+
+        $school = School::findOrFail($user->school_id);
         $mail = [
             'from_address' => config('schooltool.noreply_email'),
             'from_name' => $school->long_name,
@@ -27,29 +67,16 @@ class RegisterDateBookingService
             'markdown' => 'mails.admin.deleteRegisterDateBooking',
         ];
 
-        // Bookings durchlesen
-        foreach ($bookings as $register_date_booking_id) {
-            $booking = RegisterDateBooking::query()
-                ->where('school_id', $school_id)
-                ->where('register_id', $register_id)
-                ->when($enforceOwnership, fn ($query) => $query->where('user_id', $user->id))
-                ->findOrFail($register_date_booking_id);
-
-            if ($notify) {
-                // Wenn gewünscht Abmelde-E-Mail schicken
-                $mail['register_name'] = $booking->register->name;
-                $mail['student_last_name'] = $booking->student_last_name;
-                $mail['student_first_name'] = $booking->student_first_name;
-                $mail['note'] = $booking->note;
-                $mail['siblings'] = $booking->siblings ?? [];
-                $mail['date'] = $booking->registerDate->date;
-                $mail['from'] = $booking->registerDate->from;
-                $mail['to'] = $booking->registerDate->to;
-                Notification::route('mail', EmailAliasResolver::resolveConfigured($booking->user->email))->notify(new StandardEmail($mail));
-            }
-
-            // Buchung löschen
-            $booking->delete();
+        foreach ($bookings as $booking) {
+            $mail['register_name'] = $booking->register->name;
+            $mail['student_last_name'] = $booking->student_last_name;
+            $mail['student_first_name'] = $booking->student_first_name;
+            $mail['note'] = $booking->note;
+            $mail['siblings'] = $booking->siblings ?? [];
+            $mail['date'] = $booking->registerDate->date;
+            $mail['from'] = $booking->registerDate->from;
+            $mail['to'] = $booking->registerDate->to;
+            Notification::route('mail', EmailAliasResolver::resolveConfigured($booking->user->email))->notify((new StandardEmail($mail))->afterCommit());
         }
     }
 
@@ -61,20 +88,13 @@ class RegisterDateBookingService
             $validated['password'] = null;
             $user = User::create($validated);
 
-            $user->email_verified_at = now();
             $user->confirmed_at = now();
             $user->is_active = 1;
             $user->save();
         } else {
-            $user->update($validated);
-
-            if (! $user->email_verified_at) {
-                $user->email_verified_at = now();
+            if ($user->roles()->where('name', '!=', 'register_user')->doesntExist()) {
+                $user->update($validated);
             }
-            if (! $user->confirmed_at) {
-                $user->confirmed_at = now();
-            }
-            $user->save();
         }
         $user->assignRole('register_user');
 
@@ -83,6 +103,10 @@ class RegisterDateBookingService
 
     public function createBooking($school_id, $schoolyear_id, $register_id, $user_id, $validated): RegisterDateBooking
     {
+        RegisterDate::query()->where('school_id', $school_id)
+            ->where('schoolyear_id', $schoolyear_id)->where('register_id', $register_id)
+            ->findOrFail($validated['register_date_id']);
+
         $validated['school_id'] = $school_id;
         $validated['schoolyear_id'] = $schoolyear_id;
         $validated['register_id'] = $register_id;

@@ -147,7 +147,7 @@
                 </div>
             </div>
 
-            <!-- Step: Email Token Verification (New User) -->
+            <!-- Step: Email Token Verification -->
             <div class="content-card" v-if="active_register && data.step == 'EMAIL_TOKEN'" data-testid="register-step-email-token">
                 <div class="card-glow"></div>
                 <div class="card-inner">
@@ -347,6 +347,7 @@ export default {
 
         async confirmEmail(data) {
             if (!(await this.registerStore.confirmEmail(data))) return
+            if (this.data.step === 'OK') this.$router.push('/homepage/register2')
         },
 
         async loginToken(data) {

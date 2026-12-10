@@ -182,6 +182,8 @@ test('index sorts dates by from time and supervisor', function () {
     $testDate = '2024-03-15';
 
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => $testDate,
         'from' => '10:00',
@@ -190,6 +192,8 @@ test('index sorts dates by from time and supervisor', function () {
     ]);
 
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => $testDate,
         'from' => '08:00',
@@ -198,6 +202,8 @@ test('index sorts dates by from time and supervisor', function () {
     ]);
 
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => $testDate,
         'from' => '08:00',
@@ -228,6 +234,8 @@ test('filterRegisterDates searches by supervisor name', function () {
     $testDate = '2024-03-15';
 
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => $testDate,
         'supervisor' => 'John Smith',
@@ -236,6 +244,8 @@ test('filterRegisterDates searches by supervisor name', function () {
     ]);
 
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => $testDate,
         'supervisor' => 'Jane Doe',
@@ -255,6 +265,8 @@ test('filterRegisterDates searches by supervisor name', function () {
 
 test('filterRegisterDates searches by student first name in bookings', function () {
     $registerDate = RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => '2024-03-15',
         'supervisor' => 'Supervisor A',
@@ -263,6 +275,9 @@ test('filterRegisterDates searches by student first name in bookings', function 
     ]);
 
     RegisterDateBooking::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
         'register_date_id' => $registerDate->id,
         'student_first_name' => 'Alice',
         'student_last_name' => 'Johnson',
@@ -281,6 +296,8 @@ test('filterRegisterDates searches by student first name in bookings', function 
 
 test('filterRegisterDates searches by student last name in bookings', function () {
     $registerDate = RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => '2024-03-15',
         'supervisor' => 'Supervisor B',
@@ -289,6 +306,9 @@ test('filterRegisterDates searches by student last name in bookings', function (
     ]);
 
     RegisterDateBooking::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
         'register_date_id' => $registerDate->id,
         'student_first_name' => 'Bob',
         'student_last_name' => 'Williams',
@@ -315,6 +335,8 @@ test('filterRegisterDates searches by user first name', function () {
     ]);
 
     $registerDate = RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => '2024-03-15',
         'supervisor' => 'Supervisor C',
@@ -323,6 +345,9 @@ test('filterRegisterDates searches by user first name', function () {
     ]);
 
     RegisterDateBooking::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
         'register_date_id' => $registerDate->id,
         'student_first_name' => 'Student',
         'student_last_name' => 'Name',
@@ -349,6 +374,8 @@ test('filterRegisterDates searches by user email', function () {
     ]);
 
     $registerDate = RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => '2024-03-15',
         'supervisor' => 'Supervisor D',
@@ -357,6 +384,9 @@ test('filterRegisterDates searches by user email', function () {
     ]);
 
     RegisterDateBooking::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
         'register_date_id' => $registerDate->id,
         'student_first_name' => 'Student',
         'student_last_name' => 'Name',
@@ -383,6 +413,8 @@ test('filterRegisterDates requires search_string parameter', function () {
 
 test('filterRegisterDates escapes special characters in search', function () {
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => '2024-03-15',
         'supervisor' => 'Test % Supervisor',
@@ -567,6 +599,24 @@ test('createDates generates dates for single day', function () {
     expect($dates)->toHaveCount(4);
     expect($dates->first()->date)->toBe('2024-03-15');
     expect($dates->first()->supervisor)->toBe('Supervisor A');
+});
+
+test('createDates rejects negative pauses and oversized batches without saving dates', function () {
+    $payload = [
+        'date_from' => '2025-01-01',
+        'date_until' => '2025-12-31',
+        'time_from' => '08:00',
+        'time_until' => '16:00',
+        'min_per_date' => 1,
+        'max_registrations' => 1,
+        'monday' => true,
+        'supervisor_1' => 'Test Supervisor',
+    ];
+
+    $this->actingAs($this->registerAdmin)->postJson('/api/admin/register_dates/create_dates', $payload + ['pause' => -1])
+        ->assertUnprocessable()->assertJsonValidationErrors('pause');
+    $this->postJson('/api/admin/register_dates/create_dates', $payload + ['pause' => 0])->assertUnprocessable();
+    $this->assertDatabaseMissing('register_dates', ['register_id' => $this->register->id]);
 });
 
 test('createDates generates dates with pause between slots', function () {
@@ -945,6 +995,8 @@ test('index only returns dates for users register', function () {
 
     // Create date for user's register
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'date' => $testDate,
         'supervisor' => 'Own Supervisor',
@@ -952,6 +1004,8 @@ test('index only returns dates for users register', function () {
 
     // Create date for other register
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $otherRegister->id,
         'date' => $testDate,
         'supervisor' => 'Other Supervisor',
@@ -973,12 +1027,16 @@ test('filterRegisterDates only searches within users register', function () {
 
     // Create date for user's register
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
         'supervisor' => 'John Smith',
     ]);
 
     // Create date for other register
     RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $otherRegister->id,
         'supervisor' => 'John Doe',
     ]);

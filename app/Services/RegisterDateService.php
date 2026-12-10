@@ -5,9 +5,12 @@ namespace App\Services;
 use App\Models\RegisterDate;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
+use Illuminate\Support\Facades\DB;
 
 class RegisterDateService
 {
+    private const MAX_GENERATED_SLOTS = 10000;
+
     public function loadDays($register_id): array
     {
         Carbon::setLocale(app()->getLocale()); // or explicitly 'de', 'fr', etc.
@@ -77,6 +80,8 @@ class RegisterDateService
             return false;
         }
 
+        abort_if($pause < 0 || $pause > 1440 || $min_per_date > 1440, 422, 'Die Dauer oder Pause liegt außerhalb des erlaubten Bereichs.');
+
         $tz = config('app.timezone') ?? 'Europe/Vienna';
         $startDate = Carbon::parse($date_from, $tz)->startOfDay();
         $endDate = Carbon::parse($date_until, $tz)->endOfDay();
@@ -85,6 +90,8 @@ class RegisterDateService
         if ($endDate->lt($startDate)) {
             [$startDate, $endDate] = [$endDate, $startDate];
         }
+
+        abort_if($startDate->diffInDays($endDate) >= 366, 422, 'Es können Termine für höchstens 366 Tage auf einmal erstellt werden.');
 
         $entries = [];
 
@@ -106,6 +113,8 @@ class RegisterDateService
                 $slotEnd = $cursor->copy()->addMinutes($min_per_date);
 
                 foreach ($supervisors as $supervisor) {
+                    abort_if(count($entries) >= self::MAX_GENERATED_SLOTS, 422, 'Es können höchstens 10.000 Termine auf einmal erstellt werden.');
+
                     $entries[] = [
                         // your requested shape includes the base fields + single supervisor
                         'school_id' => $school_id,
@@ -123,11 +132,11 @@ class RegisterDateService
             }
         }
 
-        RegisterDate::upsert(
-            $entries,
-            ['school_id', 'schoolyear_id', 'register_id', 'supervisor', 'date', 'from', 'to'], // unique fields
-            [] // don't update anything on duplicate — just skip
-        );
+        DB::transaction(function () use ($entries): void {
+            foreach (array_chunk($entries, 1000) as $batch) {
+                RegisterDate::upsert($batch, ['school_id', 'schoolyear_id', 'register_id', 'supervisor', 'date', 'from', 'to'], []);
+            }
+        });
 
         return true;
     }

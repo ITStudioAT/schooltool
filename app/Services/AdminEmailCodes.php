@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\AdminEmailCodePurpose;
+use App\Models\Teacher;
 use App\Models\User;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
@@ -16,7 +17,7 @@ class AdminEmailCodes
 
     private const MAX_ISSUES = 5;
 
-    public function issue(User $user, AdminEmailCodePurpose $purpose, string $address, ?string $context = null): string
+    public function issue(User|Teacher $user, AdminEmailCodePurpose $purpose, string $address, ?string $context = null): string
     {
         $key = $this->key($user, $purpose);
         $cache = Cache::store('database');
@@ -45,7 +46,7 @@ class AdminEmailCodes
     }
 
     public function verify(
-        User $user,
+        User|Teacher $user,
         AdminEmailCodePurpose $purpose,
         string $address,
         string $code,
@@ -81,14 +82,24 @@ class AdminEmailCodes
         }
     }
 
-    private function key(User $user, AdminEmailCodePurpose $purpose): string
+    private function key(User|Teacher $user, AdminEmailCodePurpose $purpose): string
     {
-        return "admin-email-code:{$user->school_id}:{$user->getKey()}:{$purpose->value}";
+        $prefix = $user instanceof Teacher ? 'teacher-email-code' : 'admin-email-code';
+
+        return "{$prefix}:{$user->school_id}:{$user->getKey()}:{$purpose->value}";
     }
 
-    private function digest(string $key, User $user, string $address, ?string $context, string $code): string
+    private function digest(string $key, User|Teacher $user, string $address, ?string $context, string $code): string
     {
-        $data = json_encode([$key, $user->email, $user->email_2fa, $user->getAuthPassword(), $address, $context, $code], JSON_THROW_ON_ERROR);
+        $data = json_encode([
+            $key,
+            $user->email,
+            $user instanceof User ? $user->email_2fa : null,
+            $user instanceof User ? $user->getAuthPassword() : null,
+            $address,
+            $context,
+            $code,
+        ], JSON_THROW_ON_ERROR);
 
         return hash_hmac('sha256', $data, Crypt::getKey());
     }

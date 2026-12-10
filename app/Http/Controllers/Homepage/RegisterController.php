@@ -15,10 +15,10 @@ use App\Http\Resources\Homepage\RegisterResource;
 use App\Http\Resources\Homepage\SchoolResource;
 use App\Models\Register;
 use App\Models\User;
-use App\Services\AdminService;
 use App\Services\RegisterDateBookingService;
 use App\Services\RegisterService;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -48,7 +48,9 @@ class RegisterController extends Controller
         $licence = $register_data['licence'];
 
         // Laden der Registers
-        $registers = Register::where('school_id', $school->id)->where('is_active', 1)->orderBy('name')->get();
+        $registers = $school
+            ? Register::where('school_id', $school->id)->where('is_active', true)->orderBy('name')->get()
+            : collect();
 
         $data = [
             'logo' => $school ? $school->logo : null,
@@ -68,7 +70,7 @@ class RegisterController extends Controller
         return response()->json($data, 200);
     }
 
-    public function checkEmail(RegisterCheckEmailRequest $request, AdminService $adminService, RegisterService $registerService)
+    public function checkEmail(RegisterCheckEmailRequest $request, RegisterService $registerService)
     {
         $validated = $request->validated();
         $data = $validated['data'];
@@ -78,12 +80,14 @@ class RegisterController extends Controller
 
         // User existiert noch nicht,
         if (! $user) {
-            $data = $registerService->createUserAndSendToken($data);
+            $registerService->createUserAndSendToken($data);
         } else {
-            $data = $registerService->sendTokenForLogin($user, $data);
+            $registerService->sendTokenForLogin($user, $data);
         }
 
-        return response()->json($data, 200);
+        $data['step'] = 'EMAIL_TOKEN';
+
+        return response()->json($data, 200)->header('Cache-Control', 'no-store');
     }
 
     public function confirmEmail(RegisterConfirmEmailRequest $request, RegisterService $registerService)
@@ -92,14 +96,11 @@ class RegisterController extends Controller
         $validated = $request->validated();
         $data = $validated['data'];
 
-        // Prüfen, ob es den User wirklich gibt, wenn nein, kann etwas nicht stimmen
-        if (! $user = User::where('id', $data['user_id'])->where('school_id', $data['school_id'])->where('email', $data['email'])->first()) {
-            abort(422, 'Ungültige Anmeldedaten');
-        }
+        $user = User::where('school_id', $data['school_id'])->where('email', $data['email'])->first();
+        abort_unless($user, 401, 'Das Token ist falsch oder abgelaufen');
 
-        // Prüfen, des Tokens
         if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration, consume: false)) {
-            abort(401, 'Das Token ist falsch oder abgelaufen');
+            return $this->completeExistingAccountLogin($user, $data, $registerService);
         }
 
         // E-Mail verified_at  und confirmed_at setzen
@@ -108,8 +109,10 @@ class RegisterController extends Controller
         $user->save();
 
         $data['step'] = 'ENTER_USER_DATA';
+        $data['user_id'] = $user->id;
+        unset($data['token_2fa']);
 
-        return response()->json($data, 200);
+        return response()->json($data, 200)->header('Cache-Control', 'no-store');
     }
 
     public function saveUserData(RegisterSaveUserDataRequest $request, RegisterService $registerService)
@@ -120,7 +123,7 @@ class RegisterController extends Controller
 
         // Prüfen, ob es den User wirklich gibt, wenn nein, kann etwas nicht stimmen
         if (! $user = User::where('id', $data['user_id'])->where('school_id', $data['school_id'])->where('email', $data['email'])->first()) {
-            abort(422, 'Ungültige Anmeldedaten');
+            abort(401, 'Das Token ist falsch oder abgelaufen');
         }
 
         if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration)) {
@@ -139,8 +142,9 @@ class RegisterController extends Controller
         Auth::guard('register')->login($user);
 
         $data['step'] = 'OK';
+        unset($data['token_2fa']);
 
-        return response()->json($data, 200);
+        return response()->json($data, 200)->header('Cache-Control', 'no-store');
     }
 
     public function loginToken(RegisterLoginTokenRequest $request, RegisterService $registerService)
@@ -151,8 +155,14 @@ class RegisterController extends Controller
 
         // Prüfen, ob es den User wirklich gibt, wenn nein, kann etwas nicht stimmen
         if (! $user = User::where('id', $data['user_id'])->where('school_id', $data['school_id'])->where('email', $data['email'])->first()) {
-            abort(422, 'Ungültige Anmeldedaten');
+            abort(401, 'Das Token ist falsch oder abgelaufen');
         }
+
+        return $this->completeExistingAccountLogin($user, $data, $registerService);
+    }
+
+    private function completeExistingAccountLogin(User $user, array $data, RegisterService $registerService): JsonResponse
+    {
         if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistrationLogin)) {
             abort(401, 'Das Token ist falsch oder abgelaufen');
         }
@@ -162,8 +172,9 @@ class RegisterController extends Controller
         Auth::guard('register')->login($user);
 
         $data['step'] = 'OK';
+        unset($data['token_2fa']);
 
-        return response()->json($data, 200);
+        return response()->json($data, 200)->header('Cache-Control', 'no-store');
     }
 
     public function loadRegisterAndUser(RegisterService $service)

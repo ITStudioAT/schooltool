@@ -193,11 +193,59 @@ test('index requires dates parameter as array', function () {
         ->assertJsonValidationErrors(['dates']);
 });
 
-test('index requires valid register date IDs', function () {
+test('index omits unknown register date IDs', function () {
     $response = $this->actingAs($this->adminUser)->getJson('/api/admin/register_date_bookings?dates[]=999999');
 
-    $response->assertStatus(422)
-        ->assertJsonValidationErrors(['dates.0']);
+    $response->assertOk()->assertExactJson([]);
+});
+
+test('booking administrators only see and book dates for their active register', function () {
+    $otherRegister = Register::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+    ]);
+    $date = RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $otherRegister->id,
+    ]);
+
+    $this->actingAs($this->registerAdmin)
+        ->getJson('/api/admin/register_date_bookings?dates[]='.$date->id)
+        ->assertOk()->assertExactJson([]);
+
+    $this->postJson('/api/admin/register_date_bookings', [
+        'register_date_id' => $date->id,
+        'email' => $this->registerUser->email,
+        'student_last_name' => 'Testkontakt',
+    ])->assertUnprocessable()->assertJsonValidationErrors('register_date_id');
+
+    $this->assertDatabaseMissing('register_date_bookings', ['register_date_id' => $date->id]);
+});
+
+test('a cancellation batch containing a foreign booking does not change either booking', function () {
+    Notification::fake();
+    $date = RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
+    ]);
+    $booking = RegisterDateBooking::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
+        'register_date_id' => $date->id,
+        'user_id' => $this->registerUser->id,
+    ]);
+    $foreign = RegisterDateBooking::factory()->create(['school_id' => School::factory()->create()->id]);
+
+    $this->actingAs($this->registerAdmin)->postJson('/api/admin/register_date_bookings/delete_bookings', [
+        'bookings' => [$booking->id, $foreign->id],
+        'notify' => true,
+    ])->assertNotFound();
+
+    expect($booking->fresh())->not->toBeNull()->and($foreign->fresh())->not->toBeNull();
+    Notification::assertNothingSent();
 });
 
 // Store Tests
@@ -460,7 +508,7 @@ test('updateOrCreateUser creates new user for admin', function () {
 
     $user = User::where('email', 'newuser@example.com')->first();
     expect($user->hasRole('register_user'))->toBeTrue();
-    expect($user->email_verified_at)->not->toBeNull();
+    expect($user->email_verified_at)->toBeNull();
     expect($user->confirmed_at)->not->toBeNull();
 });
 
@@ -497,7 +545,7 @@ test('updateOrCreateUser updates existing user', function () {
     ]);
 });
 
-test('updateOrCreateUser verifies email if not already verified', function () {
+test('updateOrCreateUser preserves the verification status of existing accounts', function () {
     $unverifiedUser = User::factory()->create([
         'email' => 'unverified@example.com',
         'school_id' => $this->school->id,
@@ -514,8 +562,28 @@ test('updateOrCreateUser verifies email if not already verified', function () {
     $response->assertStatus(200);
 
     $user = $unverifiedUser->fresh();
-    expect($user->email_verified_at)->not->toBeNull();
-    expect($user->confirmed_at)->not->toBeNull();
+    expect($user->email_verified_at)->toBeNull();
+    expect($user->confirmed_at)->toBeNull();
+});
+
+test('booking contact updates preserve staff accounts and limit the response fields', function () {
+    $user = $this->adminUser;
+    $this->actingAs($this->registerAdmin)->postJson('/api/admin/register_date_bookings/update_or_create_user', [
+        'email' => $user->email,
+        'last_name' => 'Changed',
+        'first_name' => 'Name',
+        'phone' => '1234567890',
+    ])->assertOk()->assertExactJson([
+        'id' => $user->id,
+        'email' => $user->email,
+        'first_name' => $user->first_name,
+        'last_name' => $user->last_name,
+        'phone' => $user->phone,
+    ]);
+
+    expect($user->fresh()->last_name)->toBe($user->last_name)
+        ->and($user->fresh()->first_name)->toBe($user->first_name)
+        ->and($user->fresh()->phone)->toBe($user->phone);
 });
 
 test('updateOrCreateUser works for register_admin', function () {

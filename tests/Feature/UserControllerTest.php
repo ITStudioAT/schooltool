@@ -14,6 +14,7 @@ use App\Enums\VerificationResult;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Notifications\StandardEmail;
 use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -331,6 +332,39 @@ test('admin can confirm users', function () {
         ->assertSee(VerificationResult::EMAIL_SENT->value);
 
     expect(User::find($unconfirmed->id)->uuid)->not->toBeNull();
+});
+
+test('admin invitation batches authorize every account before sending emails', function () {
+    Notification::fake();
+    $other = User::factory()->unverified()->create(['school_id' => $this->otherSchool->id]);
+
+    $this->actingAs($this->adminUser, 'sanctum');
+    foreach (['confirm', 'send_verification_email'] as $action) {
+        $this->postJson('/api/admin/users/'.$action, ['ids' => [$this->standardUser->id, $other->id]])
+            ->assertNotFound();
+    }
+    $this->postJson('/api/admin/users/send_verification_email', [
+        'ids' => [$this->standardUser->id, $this->superAdmin->id],
+    ])->assertForbidden();
+
+    Notification::assertNothingSent();
+    expect($this->standardUser->fresh()->uuid)->toBeNull()->and($other->fresh()->uuid)->toBeNull();
+});
+
+test('bulk deletion and role updates preserve authorized targets when a batch is rejected', function () {
+    $local = User::factory()->create(['school_id' => $this->school->id]);
+    $other = User::factory()->create(['school_id' => $this->otherSchool->id]);
+
+    $this->actingAs($this->adminUser, 'sanctum')->postJson('/api/admin/users/destroy_multiple', [
+        $local->id, $this->standardUser->id,
+    ])->assertForbidden();
+    expect($local->fresh())->not->toBeNull();
+
+    $this->actingAs($this->superAdmin, 'sanctum')->postJson('/api/admin/users/save_user_roles', [
+        'user_ids' => [$local->id, $other->id],
+        'role_ids' => [['id' => Role::findByName('teacher', 'web')->id, 'role_check' => 1]],
+    ])->assertNotFound();
+    expect($local->fresh()->hasRole('teacher'))->toBeFalse();
 });
 
 // ============================================================================
@@ -907,16 +941,25 @@ test('save user roles requires super admin role', function () {
 test('user can request verification email without authentication', function () {
     Notification::fake();
 
-    $user = User::factory()->create([
+    $user = User::factory()->unverified()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => 'verifyme@test.com',
     ]);
 
-    $this->postJson('/api/admin/users/send_verification_email_initialized_from_user', [
+    $endpoint = '/api/admin/users/send_verification_email_initialized_from_user';
+    $sent = $this->postJson($endpoint, [
         'email' => $user->email,
-    ])->assertStatus(200)
+    ])->assertOk()
         ->assertSee(VerificationResult::EMAIL_SENT->value);
+    $uuid = $user->fresh()->uuid;
+
+    $this->postJson($endpoint, ['email' => $user->email])->assertOk()->assertContent($sent->getContent());
+    $this->postJson($endpoint, ['email' => 'unknown-verification@example.test'])
+        ->assertOk()->assertContent($sent->getContent());
+
+    expect($uuid)->not->toBeNull()->and($user->fresh()->uuid)->toBe($uuid);
+    Notification::assertSentTimes(StandardEmail::class, 1);
 });
 
 // ============================================================================

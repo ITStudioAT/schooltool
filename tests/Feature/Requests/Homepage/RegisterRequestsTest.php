@@ -266,19 +266,18 @@ describe('RegisterConfirmEmailRequest', function () {
         expect($validator->fails())->toBeTrue();
     });
 
-    it('fails when user_id does not exist', function () {
+    it('leaves account lookup to the confirmation handler', function () {
         $validator = validateHomepageRegisterRequest(RegisterConfirmEmailRequest::class, [
             'data' => [
                 'step' => 'EMAIL_TOKEN',
                 'school_id' => $this->school->id,
                 'register_id' => $this->register->id,
                 'email' => 'test@example.com',
-                'user_id' => 99999,
                 'token_2fa' => '123456',
             ],
         ]);
 
-        expect($validator->fails())->toBeTrue();
+        expect($validator->passes())->toBeTrue();
     });
 });
 
@@ -384,7 +383,7 @@ describe('RegisterLoginTokenRequest', function () {
             ->and($validator->errors()->has('data.user_id'))->toBeTrue();
     });
 
-    it('fails when user_id does not exist', function () {
+    it('leaves account lookup to the login handler', function () {
         $validator = validateHomepageRegisterRequest(RegisterLoginTokenRequest::class, [
             'data' => [
                 'step' => 'LOGIN_TOKEN',
@@ -396,7 +395,7 @@ describe('RegisterLoginTokenRequest', function () {
             ],
         ]);
 
-        expect($validator->fails())->toBeTrue();
+        expect($validator->passes())->toBeTrue();
     });
 });
 

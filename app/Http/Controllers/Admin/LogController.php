@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\Log;
 
 class LogController extends Controller
 {
+    private const MAX_LOG_BYTES = 2 * 1024 * 1024;
+
     public function listLogs(): JsonResponse
     {
         if (! $this->userHasRole(['super_admin'])) {
@@ -32,7 +34,7 @@ class LogController extends Controller
             ->sortByDesc('name')
             ->values();
 
-        return response()->json($logs);
+        return response()->json($logs)->header('Cache-Control', 'private, no-store');
     }
 
     public function getLog(Request $request): JsonResponse|Response
@@ -57,29 +59,59 @@ class LogController extends Controller
         $maxLines = $validated['lines'] ?? 500;
         $mode = $validated['mode'] ?? 'first';
 
-        $allLines = file($logPath);
-
-        if ($allLines === false) {
+        $file = fopen($logPath, 'rb');
+        if ($file === false) {
             return response()->json([
                 'error' => 'Log-Datei konnte nicht gelesen werden',
             ], 500);
         }
 
-        $totalLines = count($allLines);
-
-        if ($mode === 'first') {
-            $lines = array_slice($allLines, 0, $maxLines);
-        } else {
-            $lines = array_slice($allLines, -$maxLines);
+        try {
+            $size = fstat($file)['size'] ?? 0;
+            if ($mode === 'last' && $size > self::MAX_LOG_BYTES && fseek($file, $size - self::MAX_LOG_BYTES) !== 0) {
+                return response()->json(['error' => 'Log-Datei konnte nicht gelesen werden'], 500);
+            }
+            $logContent = stream_get_contents($file, self::MAX_LOG_BYTES + 1);
+        } finally {
+            fclose($file);
         }
 
-        $logContent = implode('', $lines);
+        if ($logContent === false) {
+            return response()->json(['error' => 'Log-Datei konnte nicht gelesen werden'], 500);
+        }
+        $truncated = $size > self::MAX_LOG_BYTES || strlen($logContent) > self::MAX_LOG_BYTES;
+        $logContent = substr($logContent, 0, self::MAX_LOG_BYTES);
 
-        return response($logContent, 200)
+        $totalLines = substr_count($logContent, "\n");
+        if ($logContent !== '' && ! str_ends_with($logContent, "\n")) {
+            $totalLines++;
+        }
+        if ($totalLines > $maxLines) {
+            $logContent = $this->sliceLines($logContent, $maxLines, $mode === 'last');
+        }
+
+        $response = response($logContent, 200)
             ->header('Content-Type', 'text/plain')
-            ->header('X-Lines-Count', count($lines))
-            ->header('X-Total-Lines', $totalLines)
+            ->header('Cache-Control', 'private, no-store')
+            ->header('X-Lines-Count', min($totalLines, $maxLines))
             ->header('X-Mode', $mode);
+
+        return $truncated
+            ? $response->header('X-Log-Truncated', 'true')
+            : $response->header('X-Total-Lines', $totalLines);
+    }
+
+    private function sliceLines(string $text, int $count, bool $fromEnd): string
+    {
+        if ($fromEnd) {
+            $text = strrev($text);
+        }
+        $offset = $fromEnd && str_starts_with($text, "\n") ? 1 : 0;
+        for ($line = 0; $line < $count; $line++) {
+            $offset = strpos($text, "\n", $offset) + 1;
+        }
+
+        return $fromEnd ? strrev(substr($text, 0, $offset - 1)) : substr($text, 0, $offset);
     }
 
     public function deleteLog(): never

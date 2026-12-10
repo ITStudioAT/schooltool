@@ -163,6 +163,14 @@ class RegisterService
         ];
     }
 
+    public function requireOpenRegister(int $schoolId, int $registerId): Register
+    {
+        return Register::query()
+            ->where('school_id', $schoolId)
+            ->where('is_active', true)
+            ->findOrFail($registerId);
+    }
+
     public function setToUser(User $user, int $registerId): Register
     {
         $register = Register::query()
@@ -187,16 +195,22 @@ class RegisterService
 
     public function createUserAndSendToken(array $data): array
     {
+        $this->requireOpenRegister($data['school_id'], $data['register_id']);
         $school = School::findOrFail($data['school_id']);
 
-        $user = User::create([
+        $user = User::query()->createOrFirst([
             'school_id' => $school->id,
+            'email' => $data['email'],
+        ], [
             'register_id' => $data['register_id'],
             'last_name' => 'Nachname neuer Benutzer',
             'first_name' => 'Vorname neuer Benutzer',
-            'email' => $data['email'],
             'password' => null,
         ]);
+
+        if (! $user->wasRecentlyCreated) {
+            return $this->sendTokenForLogin($user, $data);
+        }
 
         $adminService = new AdminService;
         $adminService->sendEmailCode($user, AdminEmailCodePurpose::SchoolRegistration, $user->email,
@@ -210,9 +224,13 @@ class RegisterService
 
     public function sendTokenForLogin($user, array $data): array
     {
-        $adminService = new AdminService;
-        $adminService->sendEmailCode($user, AdminEmailCodePurpose::SchoolRegistrationLogin, $user->email,
-            'Code zur Anmeldung', $this->codeContext($data));
+        $this->requireOpenRegister($user->school_id, $data['register_id']);
+
+        if (! $user->isExplicitlyInactive()) {
+            $adminService = new AdminService;
+            $adminService->sendEmailCode($user, AdminEmailCodePurpose::SchoolRegistrationLogin, $user->email,
+                'Code zur Anmeldung', $this->codeContext($data));
+        }
 
         $data['user_id'] = $user->id;
         $data['step'] = 'LOGIN_TOKEN';
@@ -222,6 +240,7 @@ class RegisterService
 
     public function checkToken(User $user, array $data, AdminEmailCodePurpose $purpose, bool $consume = true): bool
     {
+        $this->requireOpenRegister($user->school_id, $data['register_id']);
         $user = $user->fresh();
 
         return $user && ! $user->isExplicitlyInactive()

@@ -24,7 +24,7 @@ class ConfirmRequest extends FormRequest
     {
         return [
             'ids' => ['required', 'array'],
-            'ids.*' => ['integer', 'exists:users,id'],
+            'ids.*' => ['integer'],
         ];
     }
 }

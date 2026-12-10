@@ -8,6 +8,7 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\UserService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
@@ -45,10 +46,11 @@ beforeEach(function () {
 describe('delete', function () {
     it('deletes users without dependencies', function () {
         $me = User::factory()->create(['school_id' => $this->school->id]);
+        $me->assignRole('admin');
         $user1 = User::factory()->create(['school_id' => $this->school->id]);
         $user2 = User::factory()->create(['school_id' => $this->school->id]);
 
-        $this->service->delete($me->id, [$user1->id, $user2->id]);
+        $this->service->delete($me, [$user1->id, $user2->id]);
 
         expect(User::find($user1->id))->toBeNull()
             ->and(User::find($user2->id))->toBeNull()
@@ -57,26 +59,30 @@ describe('delete', function () {
 
     it('does not delete current user', function () {
         $me = User::factory()->create(['school_id' => $this->school->id]);
+        $me->assignRole('admin');
 
-        $this->service->delete($me->id, [$me->id]);
+        expect(fn () => $this->service->delete($me, [$me->id]))
+            ->toThrow(AuthorizationException::class);
 
         expect(User::find($me->id))->not->toBeNull();
     });
 
     it('removes roles before deleting user', function () {
         $me = User::factory()->create(['school_id' => $this->school->id]);
+        $me->assignRole('admin');
         $user = User::factory()->create(['school_id' => $this->school->id]);
         $user->assignRole('admin');
 
         expect($user->roles)->toHaveCount(1);
 
-        $this->service->delete($me->id, [$user->id]);
+        $this->service->delete($me, [$user->id]);
 
         expect(User::find($user->id))->toBeNull();
     });
 
     it('does not delete user with dependencies', function () {
         $me = User::factory()->create(['school_id' => $this->school->id]);
+        $me->assignRole('admin');
         $user = User::factory()->create(['school_id' => $this->school->id]);
 
         // Create dependency (RegisterDateBooking)
@@ -87,7 +93,7 @@ describe('delete', function () {
             'user_id' => $user->id,
         ]);
 
-        $this->service->delete($me->id, [$user->id]);
+        $this->service->delete($me, [$user->id]);
 
         expect(User::find($user->id))->not->toBeNull();
     });

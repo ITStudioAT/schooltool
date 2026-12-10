@@ -20,6 +20,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Spatie\Permission\Models\Role;
@@ -516,11 +517,12 @@ describe('config', function () {
             ->assertJsonPath('tool_module_statuses.restaurant', 'inactive');
     });
 
-    test('config includes the restaurant user information intro html for the selected school', function () {
-        SchoolTool::factory()->create([
+    test('config sanitizes saved restaurant intro html for the selected school', function () {
+        $settings = SchoolTool::factory()->create([
             'school_id' => $this->school->id,
-            'restaurant_user_information_intro_html' => '<p><strong>Willkommen</strong> im Restaurant.</p>',
         ]);
+        DB::table($settings->getTable())->where('id', $settings->id)
+            ->update(['restaurant_user_information_intro_html' => '<p><strong>Willkommen</strong> im Restaurant.</p><iframe title="Test"></iframe>']);
 
         $response = $this->getJson('/api/homepage/config?school='.$this->school->short_name);
 
