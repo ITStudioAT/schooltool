@@ -84,6 +84,8 @@ class RestaurantHomepageAuthService
         if (($data['login_after_verification'] ?? false) && $directUser && is_string($directAccount)
             && hash_equals($directAccount, $this->directLoginFingerprint($directUser))) {
             abort_if($directUser->isExplicitlyInactive(), 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
+            abort_if($directUser->is_2fa || $directUser->hasEnabledTwoFactorAuthentication(), 423,
+                'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
 
             return $this->completeRestaurantLogin($directUser, $schoolId, $email);
         }
