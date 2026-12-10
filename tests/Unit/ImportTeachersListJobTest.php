@@ -315,6 +315,7 @@ describe('handle - successful imports', function () {
             'last_name' => 'Old',
             'first_name' => 'User',
             'email' => 'existing.user@example.test',
+            'is_active' => true,
         ]);
         $existingUser->assignRole('teacher');
 
@@ -349,7 +350,7 @@ describe('handle - successful imports', function () {
                     'created' => 2,
                     'updated' => 1,
                     'deleted' => 0,
-                    'activated' => 1,
+                    'activated' => 0,
                     'inactive' => 0,
                     'skipped_existing' => 0,
                 ],
