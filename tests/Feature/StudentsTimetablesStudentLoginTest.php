@@ -20,6 +20,7 @@ use App\Models\TeachingSchoolHour;
 use App\Models\User;
 use App\Services\StudentsTimetables\StudentTimetableV3TimetableService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
@@ -164,7 +165,7 @@ it('restricts timetable password sessions to timetable routes', function () {
     $user->assignRole('studentstimetables_user');
     $import116->forceFill(['user_id' => $user->id])->save();
 
-    $this->postJson('/api/homepage/students-timetables/login_step_password', [
+    $response = $this->withHeader('Origin', config('app.url'))->postJson('/api/homepage/students-timetables/login_step_password', [
         'type' => 'login_with_password',
         'school_id' => $school->id,
         'schoolyear_id' => $schoolyear->id,
@@ -174,6 +175,9 @@ it('restricts timetable password sessions to timetable routes', function () {
         ->assertSuccessful()
         ->assertJsonPath('status', 'login_ok')
         ->assertSessionHas(RestrictModuleSession::SESSION_KEY, RestrictModuleSession::STUDENTS_TIMETABLES);
+    carryAdminSessionCookie($this, $response);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
 
     $this->getJson('/api/homepage/students-timetables/user')
         ->assertOk()
