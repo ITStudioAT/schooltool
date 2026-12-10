@@ -6,9 +6,7 @@ use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
 use App\Models\User;
-use App\Services\RestaurantSepaMandatePdfService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\File;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Laravel\Fortify\Fortify;
 use PragmaRX\Google2FA\Google2FA;
@@ -46,7 +44,7 @@ beforeEach(function (): void {
     $this->admin->assignRole('admin');
 });
 
-test('restaurant sepa mandate print downloads the stored pdf for the current school', function (): void {
+test('restaurant sepa mandate print streams private bytes without writing a file', function (): void {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => null,
@@ -80,21 +78,6 @@ test('restaurant sepa mandate print downloads the stored pdf for the current sch
         'completed_at' => now(),
     ]);
 
-    $tempPath = storage_path('framework/testing/sepa-mandate-test.pdf');
-    File::ensureDirectoryExists(dirname($tempPath));
-    File::put($tempPath, 'pdf-test');
-
-    $service = Mockery::mock(RestaurantSepaMandatePdfService::class);
-    $service->shouldReceive('createPdf')
-        ->once()
-        ->withArgs(function (RestaurantSepaMandate $actual) use ($mandate): bool {
-            return (int) $actual->id === (int) $mandate->id
-                && $actual->flow_uuid === $mandate->flow_uuid;
-        })
-        ->andReturn($tempPath);
-
-    $this->app->instance(RestaurantSepaMandatePdfService::class, $service);
-
     $operator = $this->admin;
     $operator->syncRoles(['lunch_admin']);
     $secret = app(TwoFactorAuthenticationProvider::class)->generateSecretKey();
@@ -111,10 +94,18 @@ test('restaurant sepa mandate print downloads the stored pdf for the current sch
     $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'sepa-export', 'password' => 'password', 'code' => $code])
         ->assertOk()->assertJsonPath('confirmed', true);
 
-    $this->get($url)
+    $filename = 'sepa_lastschriftmandat_flow_register_uuid_002.pdf';
+    $download = $this->get($url)
         ->assertSuccessful()
-        ->assertDownload('sepa-mandate-test.pdf')
-        ->assertHeader('content-type', 'application/pdf');
+        ->assertStreamed()
+        ->assertDownload($filename)
+        ->assertHeader('content-type', 'application/pdf')
+        ->assertHeader('x-content-type-options', 'nosniff');
+    $pdf = $download->streamedContent();
+    expect($pdf)->toStartWith('%PDF-')
+        ->and($download->headers->get('cache-control'))->toContain('private', 'no-store');
+    $download->assertHeader('content-length', (string) strlen($pdf));
+    $this->assertFileDoesNotExist(storage_path('app/private/pdf/'.$filename));
     $this->travel(11)->minutes();
     $this->getJson($url)->assertStatus(428);
 });

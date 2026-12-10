@@ -172,7 +172,7 @@ function composerDependenciesAreCurrent(): bool
     return true;
 }
 
-function installComposerDependencies(): int
+function installComposerDependencies(bool $pinReleaseComposer = false): int
 {
     if (composerDependenciesAreCurrent()) {
         fwrite(STDOUT, "Composer dependencies match composer.lock; skipping composer install.\n");
@@ -180,15 +180,13 @@ function installComposerDependencies(): int
         return 0;
     }
 
-    $command = [
-        'composer',
-        'install',
-        '--prefer-dist',
-        '--no-interaction',
-        '--no-progress',
-    ];
-
-    $exitCode = runUpdateCommand(PHP_OS_FAMILY === 'Windows' ? windowsShellCommand($command) : $command);
+    $arguments = ['install', '--prefer-dist', '--no-interaction', '--no-progress'];
+    if ($pinReleaseComposer) {
+        $exitCode = runUpdateCommand([PHP_BINARY, updateProjectPath('scripts/release-composer.php'), ...$arguments]);
+    } else {
+        $command = ['composer', ...$arguments];
+        $exitCode = runUpdateCommand(PHP_OS_FAMILY === 'Windows' ? windowsShellCommand($command) : $command);
+    }
 
     if ($exitCode !== 0) {
         return $exitCode;
@@ -508,7 +506,7 @@ function assertLocalUpdateUsesPublishedMain(): void
     }
 }
 
-function runLocalUpdate(bool $prepareOnly, bool $pauseVite = false): int
+function runLocalUpdate(bool $prepareOnly, bool $pauseVite = false, bool $pinReleaseComposer = false): int
 {
     fwrite(STDOUT, "Update target: Windows development workstation.\n");
 
@@ -522,7 +520,7 @@ function runLocalUpdate(bool $prepareOnly, bool $pauseVite = false): int
         }
     }
 
-    $composerExitCode = installComposerDependencies();
+    $composerExitCode = installComposerDependencies($pinReleaseComposer || ! $prepareOnly);
 
     if ($composerExitCode !== 0) {
         return $composerExitCode;
@@ -556,7 +554,7 @@ function runLocalUpdate(bool $prepareOnly, bool $pauseVite = false): int
 
 function updateUsage(): int
 {
-    fwrite(STDERR, "Usage: php scripts/update.php [--target=local|cloudways] [--prepare [--pause-vite]] [--dry-run] [--dev-preflight]\n");
+    fwrite(STDERR, "Usage: php scripts/update.php [--target=local|cloudways] [--prepare [--pause-vite] [--pin-release-composer]] [--dry-run] [--dev-preflight]\n");
 
     return 2;
 }
@@ -575,12 +573,13 @@ $target = requestedUpdateTarget($arguments);
 $prepareOnly = in_array('--prepare', $arguments, true);
 $dryRun = in_array('--dry-run', $arguments, true);
 $pauseVite = in_array('--pause-vite', $arguments, true);
+$pinReleaseComposer = in_array('--pin-release-composer', $arguments, true);
 
 if (! in_array($target, ['local', 'cloudways'], true)) {
     exit(updateUsage());
 }
 
-if ($pauseVite && ($target !== 'local' || ! $prepareOnly || $dryRun || in_array('--dev-preflight', $arguments, true))) {
+if (($pauseVite || $pinReleaseComposer) && ($target !== 'local' || ! $prepareOnly || $dryRun || in_array('--dev-preflight', $arguments, true))) {
     exit(updateUsage());
 }
 
@@ -602,7 +601,7 @@ if ($dryRun) {
 }
 
 if ($target === 'local') {
-    $exitCode = runLocalUpdate($prepareOnly, $pauseVite);
+    $exitCode = runLocalUpdate($prepareOnly, $pauseVite, $pinReleaseComposer);
     if ($exitCode === 0 && ! $prepareOnly) {
         echo 'Abgeschlossen: ', (new DateTimeImmutable('now', new DateTimeZone('Europe/Vienna')))->format('d.m.Y H:i:s T'), ' (Europe/Vienna)', PHP_EOL;
     }

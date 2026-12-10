@@ -172,6 +172,20 @@ class TeachingWorkAssignmentMail
         });
     }
 
+    public function isQueuedForRelay(int $workId, string $slot, string $id, string $key): bool
+    {
+        $work = TeachingCourseWork::query()->find($workId);
+        $batch = $work?->status['assignment_mail'][self::ActiveNotifications][$slot] ?? [];
+
+        return $this->isQueuedRecipient($batch, $id, $key);
+    }
+
+    private function isQueuedRecipient(array $batch, string $id, string $key): bool
+    {
+        return ($batch['id'] ?? null) === $id && empty($batch['withdrawn_at'])
+            && (collect($batch['recipients'] ?? [])->firstWhere('key', $key)['state'] ?? null) === 'queued';
+    }
+
     public function sendOne(int $workId, string $slot, string $id, string $key): void
     {
         $work = TeachingCourseWork::query()->find($workId);
@@ -183,8 +197,7 @@ class TeachingWorkAssignmentMail
 
             return;
         }
-        if (($batch['id'] ?? null) !== $id || $batch['withdrawn_at']
-            || (collect($batch['recipients'])->firstWhere('key', $key)['state'] ?? null) !== 'queued') {
+        if (! $this->isQueuedRecipient($batch, $id, $key)) {
             return;
         }
         try {

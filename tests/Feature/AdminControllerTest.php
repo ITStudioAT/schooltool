@@ -20,6 +20,7 @@ use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\Teacher;
 use App\Models\User;
+use App\Notifications\StandardEmail;
 use App\Services\AdminEmailCodes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
@@ -85,9 +86,13 @@ test('new teachers can log in with the emailed code in the requesting session', 
     ]);
 
     $this->withHeader('Origin', config('app.url'));
-    $start = $this->postJson('/api/admin/new_teacher_step_email', ['step' => 'NEW_TEACHER', 'email' => $teacher->email])
-        ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_INPUT_CODE')
-        ->assertJsonPath('school', ['id' => $this->school->id, 'long_name' => $this->school->long_name]);
+    $select = $this->postJson('/api/admin/new_teacher_step_email', ['step' => 'NEW_TEACHER', 'email' => $teacher->email])
+        ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_SELECT_SCHOOL')->assertJsonMissingPath('school_id');
+    Notification::assertNothingSent();
+    carryAdminSessionCookie($this, $select);
+    $start = $this->postJson('/api/admin/new_teacher_step_school', [
+        'step' => 'NEW_TEACHER_SELECT_SCHOOL', 'school_id' => $teacher->school_id, 'email' => $teacher->email,
+    ])->assertOk()->assertJsonPath('step', 'NEW_TEACHER_INPUT_CODE')->assertJsonMissingPath('school');
 
     $payload = [
         'step' => 'NEW_TEACHER_INPUT_CODE',
@@ -95,6 +100,7 @@ test('new teachers can log in with the emailed code in the requesting session', 
         'email' => $teacher->email,
         'token' => lastAdminEmailCode(),
     ];
+    $this->withUnencryptedCookie(config('session.cookie'), bin2hex(random_bytes(20)));
     $this->postJson('/api/admin/new_teacher_step_code', $payload)
         ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_TOKEN_WRONG')->assertJsonMissingPath('token');
     $this->assertDatabaseMissing('users', ['email' => $teacher->email]);
@@ -105,6 +111,37 @@ test('new teachers can log in with the emailed code in the requesting session', 
     $user = User::where('school_id', $this->school->id)->where('email', $teacher->email)->firstOrFail();
     expect($user->hasRole('teacher'))->toBeTrue();
     $this->assertAuthenticatedAs($user, 'web');
+    $this->postJson('/api/admin/new_teacher_step_code', $payload)
+        ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_TOKEN_WRONG');
+});
+
+test('public teacher setup gives the same school options and code responses for listed and unlisted addresses', function () {
+    Notification::fake();
+    $hiddenSchool = School::factory()->create(['is_selectable' => false]);
+    $known = 'listed-teacher@example.test';
+    $unknown = 'unknown-teacher@example.test';
+    Teacher::create(['school_id' => $hiddenSchool->id, 'short' => 'T2', 'last_name' => 'Teacher', 'email' => $known]);
+
+    $offers = [];
+    foreach ([$known, $unknown] as $email) {
+        $offers[] = $this->postJson('/api/admin/new_teacher_step_email', ['step' => 'NEW_TEACHER', 'email' => $email])
+            ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_SELECT_SCHOOL')->assertJsonMissingPath('school_id')
+            ->assertJsonMissing(['id' => $hiddenSchool->id])->json('schools');
+    }
+    expect($offers[0])->toBe($offers[1]);
+    Notification::assertNothingSent();
+
+    $choose = '/api/admin/new_teacher_step_school';
+    foreach ([$known, $unknown] as $email) {
+        $selection = ['school_id' => $hiddenSchool->id, 'email' => $email];
+        $this->postJson($choose, $selection + ['step' => 'NEW_TEACHER_SELECT_SCHOOL'])
+            ->assertOk()->assertExactJson($selection + ['step' => 'NEW_TEACHER_INPUT_CODE']);
+        $this->postJson('/api/admin/new_teacher_step_code', $selection + ['step' => 'NEW_TEACHER_INPUT_CODE', 'token' => '000000'])
+            ->assertOk()->assertExactJson($selection + ['step' => 'NEW_TEACHER_TOKEN_WRONG']);
+    }
+
+    Notification::assertSentOnDemandTimes(StandardEmail::class, 1);
+    $this->assertGuest('web');
 });
 
 // Config Tests
@@ -1045,6 +1082,20 @@ test('unknown password code requires the second email factor before logging in',
 });
 
 // Register Token Validation
+test('disabling admin self registration closes every registration step', function () {
+    config(['spa.register_admin_allowed' => false]);
+    Notification::fake();
+    $usersBefore = User::count();
+
+    $this->get('/admin/register')->assertForbidden();
+    foreach ([1, 2, 3] as $step) {
+        $this->postJson('/api/admin/register_step_'.$step, [])->assertForbidden();
+    }
+
+    expect(User::count())->toBe($usersBefore);
+    Notification::assertNothingSent();
+});
+
 test('register step 2 validates token correctly', function () {
     $registerUser = User::factory()->create([
         'email' => 'register@example.com',

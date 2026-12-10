@@ -6,13 +6,19 @@ use App\Models\School;
 use App\Models\User;
 use App\Services\MaterialsV2\MaterialV2ScoutSearchService;
 use App\Services\TeachingAssessmentQueue;
+use App\Services\TeachingAssessmentRedisRelay;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Queue\Connectors\RedisConnector;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Laravel\Horizon\Events\JobPending;
+use Laravel\Horizon\Events\JobPushed;
 
 uses(DatabaseTruncation::class);
 
@@ -114,7 +120,9 @@ it('pushes and consumes an isolated Redis queue job', function (): void {
     }
 })->group('integration', 'redis');
 
-it('lets a Redis worker reserve an assessment transferred from the database', function (): void {
+it('keeps a single Redis assessment when a handoff acknowledgement is ambiguous', function (bool $consumeBeforeRetry, bool $rollBackSql): void {
+    $this->freezeTime();
+    Event::fake([JobPending::class, JobPushed::class]);
     $redisConfig = config('database.redis.integration');
     $redisConfig['prefix'] .= 'assessments-'.Str::lower(Str::random(20)).':';
     config([
@@ -123,20 +131,141 @@ it('lets a Redis worker reserve an assessment transferred from the database', fu
     ]);
     Queue::extend('redis', fn () => new RedisConnector(app('redis')));
     $queue = Queue::connection('redis');
+    $transport = app(TeachingAssessmentRedisRelay::class);
     $queueName = CreateTeachingAssessment::QUEUE;
     $runId = (string) Str::uuid();
-    Queue::connection('database')->push((new CreateTeachingAssessment(42, $runId))->beforeCommit(), queue: $queueName);
+    $database = Queue::connection('database');
+    $jobId = $database->push((new CreateTeachingAssessment(42, $runId))->beforeCommit(), queue: $queueName);
+    $deliveryId = json_decode(DB::table('jobs')->where('id', $jobId)->value('payload'), true, flags: JSON_THROW_ON_ERROR)['uuid'];
+    $receiptKey = 'schooltool:teaching-relay:queues:'.$queueName;
 
-    try {
-        app(TeachingAssessmentQueue::class)->publishPending();
-        expect(Queue::connection('database')->size($queueName))->toBe(0);
+    if (! $rollBackSql) {
+        $fake = $this->mock(TeachingAssessmentRedisRelay::class);
+        $fake->shouldReceive('publish')->once()->withArgs(
+            fn (CreateTeachingAssessment $job, string $id, int $outboxId): bool => $job->runId === $runId && $id === $deliveryId && $outboxId === $jobId,
+        )->andReturnUsing(function (CreateTeachingAssessment $job, string $id, int $outboxId) use ($transport): void {
+            $transport->publish($job, $id, $outboxId);
+
+            throw new RuntimeException('Synthetic loss of the Redis response after admission');
+        });
+        $fake->shouldReceive('publish')->once()->withArgs(
+            fn (CreateTeachingAssessment $job, string $id, int $outboxId): bool => $job->runId === $runId && $id === $deliveryId && $outboxId === $jobId,
+        )->andReturnUsing($transport->publish(...));
+        $fake->shouldReceive('forgetAcknowledgement')->once()->with($deliveryId)
+            ->andReturnUsing($transport->forgetAcknowledgement(...));
+    }
+
+    $relay = app(TeachingAssessmentQueue::class);
+    $consumeJob = function () use ($queue, $queueName, $deliveryId, $runId, $jobId) {
         $reserved = $queue->pop($queueName);
         expect($reserved)->not->toBeNull()
             ->and($reserved->attempts())->toBe(1)
+            ->and($reserved->getJobId())->toBe($deliveryId)
+            ->and($reserved->payload()['uuid'])->toBe($deliveryId)
+            ->and($reserved->payload()['schooltool_relay_job_id'])->toBe($jobId)
             ->and($reserved->payload()['data']['command'])->toContain($runId);
         $reserved->delete();
+
+        return $reserved;
+    };
+
+    try {
+        if ($rollBackSql) {
+            DB::beginTransaction();
+            try {
+                $relay->publishPending();
+                expect($database->size($queueName))->toBe(0);
+                expect((bool) Redis::connection('assessment-integration')->hexists($receiptKey, $deliveryId))->toBeTrue();
+            } finally {
+                DB::rollBack();
+            }
+        } else {
+            $relay->publishPending();
+            $this->travel(61)->seconds();
+        }
+
+        expect($database->size($queueName))->toBe(1)
+            ->and($queue->size($queueName))->toBe(1);
+        $reserved = $consumeBeforeRetry ? $consumeJob() : null;
+
+        $relay->publishPending();
+
+        expect($database->size($queueName))->toBe(0)
+            ->and($queue->size($queueName))->toBe($consumeBeforeRetry ? 0 : 1)
+            ->and($database->size('teaching-relay-awaiting-worker'))->toBe(1)
+            ->and((bool) Redis::connection('assessment-integration')->hexists($receiptKey, $deliveryId))->toBeTrue();
+        Event::assertDispatchedTimes(JobPending::class, 1);
+        Event::assertDispatchedTimes(JobPushed::class, 1);
+
+        Event::dispatch(new JobProcessed('redis', $reserved ?? $consumeJob()));
+        expect($queue->size($queueName))->toBe(0);
+        $this->assertDatabaseMissing('jobs', ['id' => $jobId]);
+        expect((bool) Redis::connection('assessment-integration')->hexists($receiptKey, $deliveryId))->toBeFalse();
     } finally {
         $queue->clear($queueName);
+        Redis::connection('assessment-integration')->del($receiptKey);
+        Redis::purge('assessment-integration');
+    }
+})->with([
+    'lost Redis response before consumption' => [false, false],
+    'lost Redis response after consumption' => [true, false],
+    'rolled back admission transition of the SQL outbox row' => [true, true],
+])->group('integration', 'redis');
+
+it('reconciles only a pending assessment with the same delivery ID when Redis queue state is lost', function (): void {
+    $this->freezeTime();
+    Event::fake([JobPending::class, JobPushed::class]);
+    $redisConfig = config('database.redis.integration');
+    $redisConfig['prefix'] .= 'reconcile-'.Str::lower(Str::random(20)).':';
+    config([
+        'database.redis.assessment-integration' => $redisConfig,
+        'queue.connections.redis.connection' => 'assessment-integration',
+    ]);
+    Queue::extend('redis', fn () => new RedisConnector(app('redis')));
+    $queue = Queue::connection('redis');
+    $redis = Redis::connection('assessment-integration');
+    $name = CreateTeachingAssessment::QUEUE;
+    $ledger = 'schooltool:teaching-relay:queues:'.$name;
+    $database = Queue::connection('database');
+    $relay = app(TeachingAssessmentQueue::class);
+    $ids = [];
+
+    foreach (['queued', 'completed', 'running'] as $index => $state) {
+        $workId = 40 + $index;
+        $run = (string) Str::uuid();
+        Cache::store('teaching-assessment')->put("teaching-assessment-run:{$workId}:{$run}", ['state' => $state], now()->addHour());
+        $id = $database->push((new CreateTeachingAssessment($workId, $run))->beforeCommit(), queue: $name);
+        $ids[$state] = [$id, json_decode(DB::table('jobs')->where('id', $id)->value('payload'), true, flags: JSON_THROW_ON_ERROR)['uuid']];
+    }
+
+    try {
+        $relay->publishPending();
+        expect($queue->size($name))->toBe(3)
+            ->and($database->size('teaching-relay-awaiting-worker'))->toBe(3);
+
+        $this->travel(301)->seconds();
+        $relay->publishPending();
+        expect($queue->size($name))->toBe(3);
+        Event::assertDispatchedTimes(JobPushed::class, 3);
+
+        // Lose just the ready queue and leave its receipts in place.
+        $redis->del('queues:'.$name);
+        $this->travel(301)->seconds();
+        $relay->publishPending();
+        expect($queue->size($name))->toBe(1)
+            ->and($database->size('teaching-relay-awaiting-worker'))->toBe(1);
+        $pending = $queue->pop($name);
+        expect($pending->payload()['uuid'])->toBe($ids['queued'][1]);
+        $pending->release(1800);
+        Event::dispatch(new JobProcessed('redis', $pending));
+        $this->travel(301)->seconds();
+        $relay->publishPending();
+        expect($queue->size($name))->toBe(1)
+            ->and($database->size('teaching-relay-awaiting-worker'))->toBe(1);
+        Event::assertDispatchedTimes(JobPushed::class, 4);
+    } finally {
+        $queue->clear($name);
+        $redis->del($ledger);
         Redis::purge('assessment-integration');
     }
 })->group('integration', 'redis');

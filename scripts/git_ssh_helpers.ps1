@@ -427,7 +427,8 @@ function Assert-SchooltoolReleaseDependencyAudit {
     $result = & php (Join-Path $PSScriptRoot 'release-policy.php') audit --base $Commit --head $Commit
     if ($LASTEXITCODE -ne 0) { throw "Release dependency audit failed: $($result -join ' ')" }
     $audit = ($result -join "`n") | ConvertFrom-Json -ErrorAction Stop
-    if ($audit.commit -cne $Commit -or $audit.audit -cne 'composer-locked' -or $audit.lock_sha256 -cnotmatch '^[a-f0-9]{64}$') {
+    if ($audit.commit -cne $Commit -or $audit.audit -cne 'composer-and-npm-locked' -or
+        $audit.lock_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $audit.npm_lock_sha256 -cnotmatch '^[a-f0-9]{64}$') {
         throw 'Dependency audit result does not match the exact release.'
     }
 }

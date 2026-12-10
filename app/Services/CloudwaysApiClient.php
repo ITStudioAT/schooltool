@@ -13,6 +13,8 @@ use UnexpectedValueException;
 
 class CloudwaysApiClient
 {
+    private const API_BASE_URL = 'https://api.cloudways.com/api/v2';
+
     /** @return array<int, string> */
     public function missingConfiguration(): array
     {
@@ -86,7 +88,7 @@ class CloudwaysApiClient
             $response = $this->request()
                 ->retry(
                     [250, 750],
-                    when: fn (Throwable $exception): bool => $exception instanceof ConnectionException
+                    when: fn (?Throwable $exception): bool => $exception instanceof ConnectionException
                         || ($exception instanceof RequestException && $exception->response->serverError()),
                 )
                 ->get('/git/history', [
@@ -130,12 +132,15 @@ class CloudwaysApiClient
             throw new RuntimeException('Cloudways API access token is not configured.');
         }
 
-        return Http::baseUrl(rtrim((string) config(
-            'services.cloudways.deployment.base_url',
-            'https://api.cloudways.com/api/v2',
-        ), '/'))
+        $baseUrl = config('services.cloudways.deployment.base_url', self::API_BASE_URL);
+        if (! is_string($baseUrl) || rtrim($baseUrl, '/') !== self::API_BASE_URL) {
+            throw new RuntimeException('CLOUDWAYS_API_BASE_URL must use https://api.cloudways.com/api/v2.');
+        }
+
+        return Http::baseUrl(self::API_BASE_URL)
             ->acceptJson()
             ->withToken($accessToken)
+            ->withoutRedirecting()
             ->connectTimeout(max(1, (int) config('services.cloudways.deployment.connect_timeout', 5)))
             ->timeout(max(1, (int) config('services.cloudways.deployment.timeout', 20)));
     }
@@ -144,6 +149,10 @@ class CloudwaysApiClient
     {
         if ($response->successful()) {
             return;
+        }
+
+        if ($response->redirect()) {
+            throw new RuntimeException("Cloudways API returned a redirect with HTTP status {$response->status()}.");
         }
 
         try {

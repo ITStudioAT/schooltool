@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import axios from 'axios'
 import PersonalDataBackup from '@/pages/admin/teaching/settings/components/PersonalDataBackup.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 
@@ -13,6 +14,7 @@ function renderPage() {
         global: {
             mocks: { $router: { go } },
             stubs: {
+                ProfileSecurityConfirmation: true,
                 ItsGridBox: { template: '<section><slot /></section>' },
                 'v-alert': { template: '<div><slot /></div>' },
                 'v-btn': {
@@ -42,13 +44,16 @@ describe('Personal teaching backups', () => {
         vi.mocked(axios.get).mockResolvedValue({ data: { data: [backup] } })
     })
 
-    it('lists own backups with download link and opens a cancellable overwrite confirmation', async () => {
+    it('requires a target-bound confirmation for downloads and opens a cancellable overwrite confirmation', async () => {
         const { wrapper, button, go } = renderPage()
         await flushPromises()
 
         expect(axios.get).toHaveBeenCalledWith('/api/admin/teaching/personal-backups')
         expect(wrapper.text()).toContain('2 Kurse')
-        expect(wrapper.find('a').attributes('href')).toBe('/api/admin/teaching/personal-backups/17/download')
+        await button('Herunterladen').trigger('click')
+        const security = wrapper.findComponent(ProfileSecurityConfirmation)
+        expect(security.props()).toMatchObject({ modelValue: true, purpose: 'personal-teaching-backup-export', targetId: 17 })
+        expect(wrapper.find('a').exists()).toBe(false)
         await button('Wiederherstellen').trigger('click')
         expect(wrapper.find('[role="dialog"]').text()).toContain('Spätere Änderungen werden überschrieben')
         await button('Abbrechen').trigger('click')
@@ -58,12 +63,16 @@ describe('Personal teaching backups', () => {
         wrapper.unmount()
     })
 
-    it('sends confirmation once and reloads all teaching state after successful restore', async () => {
+    it('submits the selected backup once after its security confirmation and reloads after restoring', async () => {
         const { wrapper, button, go } = renderPage()
         await flushPromises()
         vi.mocked(axios.post).mockResolvedValue({ data: { data: { restored: true } } })
         await button('Wiederherstellen').trigger('click')
         await button('Jetzt ersetzen und wiederherstellen').trigger('click')
+        const confirmation = wrapper.findAllComponents(ProfileSecurityConfirmation).find((component) => component.props('purpose') === 'personal-teaching-backup-restore')!
+        expect(confirmation.props()).toMatchObject({ modelValue: true, targetId: 17 })
+        expect(axios.post).not.toHaveBeenCalled()
+        confirmation.vm.$emit('confirmed')
         await flushPromises()
 
         expect(axios.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backups/17/restore', { confirm_restore: true })
@@ -78,6 +87,8 @@ describe('Personal teaching backups', () => {
         vi.mocked(axios.post).mockRejectedValue({ response: { data: { errors: { backup: ['Ein benötigtes Schülerkonto fehlt.'] } } } })
         await button('Wiederherstellen').trigger('click')
         await button('Jetzt ersetzen und wiederherstellen').trigger('click')
+        const confirmation = wrapper.findAllComponents(ProfileSecurityConfirmation).find((component) => component.props('purpose') === 'personal-teaching-backup-restore')!
+        confirmation.vm.$emit('confirmed')
         await flushPromises()
 
         expect(wrapper.find('[role="dialog"]').text()).toContain('Ein benötigtes Schülerkonto fehlt.')
@@ -95,7 +106,8 @@ describe('Personal teaching backups', () => {
 
         expect(axios.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backups')
         expect(wrapper.text()).toContain('E-Mail fehlgeschlagen. Bitte herunterladen.')
-        expect(wrapper.find('a').attributes('href')).toBe('/api/admin/teaching/personal-backups/18/download')
+        await button('Herunterladen').trigger('click')
+        expect(wrapper.findComponent(ProfileSecurityConfirmation).props('targetId')).toBe(18)
         wrapper.unmount()
     })
 

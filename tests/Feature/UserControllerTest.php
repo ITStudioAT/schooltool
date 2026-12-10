@@ -11,12 +11,15 @@
 
 use App\Enums\TwoFaResult;
 use App\Enums\VerificationResult;
+use App\Models\AdminUserChangeAudit;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
 use Spatie\Permission\Models\Role;
@@ -108,7 +111,7 @@ test('super admin can store user via UserService', function () {
     $this->mock(UserService::class, function ($mock) use ($createdUser, $payload) {
         $mock->shouldReceive('store')
             ->once()
-            ->with($this->superAdmin->school_id, $payload)
+            ->with($this->superAdmin->school_id, $payload, $this->superAdmin, Mockery::type(Request::class))
             ->andReturn($createdUser);
     });
 
@@ -137,7 +140,7 @@ test('legacy user creation stores no password', function () {
 });
 
 test('admin can store user with regular roles but not super_admin', function () {
-    $this->actingAs($this->adminUser, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
 
     $this->postJson('/api/admin/users20/store', [
         'last_name' => 'Nope',
@@ -167,6 +170,7 @@ test('super admin can delete users through service', function () {
 
     $this->actingAs($this->superAdmin, 'sanctum');
 
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE, context: ['ids' => [$target->id]]);
     $this->postJson('/api/admin/users20/delete_users', ['data' => [$target->id]])
         ->assertStatus(204);
     $this->assertModelMissing($target);
@@ -175,6 +179,7 @@ test('super admin can delete users through service', function () {
 test('deleteUsers is allowed for admin', function () {
     $this->actingAs($this->adminUser, 'sanctum');
 
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE, context: ['ids' => [$this->standardUser->id]]);
     $this->postJson('/api/admin/users20/delete_users', ['data' => [$this->standardUser->id]])
         ->assertStatus(204);
     $this->assertModelMissing($this->standardUser);
@@ -244,6 +249,7 @@ test('admin can destroy another user', function () {
 
     $this->actingAs($this->adminUser, 'sanctum');
 
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE, context: ['ids' => [$target->id]]);
     $this->deleteJson('/api/admin/users/'.$target->id)
         ->assertStatus(204);
 
@@ -265,6 +271,7 @@ test('admin can destroy multiple users and not self', function () {
 
     $this->actingAs($this->adminUser, 'sanctum');
 
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE, context: ['ids' => array_reverse($targets)]);
     $this->postJson('/api/admin/users/destroy_multiple', $targets)
         ->assertStatus(204);
 
@@ -545,6 +552,56 @@ test('guest is unauthorized from loading users', function () {
 // toggleIsActive (users20 endpoint)
 // ============================================================================
 
+test('requires a one-use proof for the exact accounts and state before changing account access', function () {
+    [$first, $second] = User::factory()->count(2)->create(['school_id' => $this->school->id, 'is_active' => true]);
+    $endpoint = '/api/admin/users20/toggle_is_active';
+    $payload = ['user_ids' => [$first->id, $second->id], 'is_active' => false];
+
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->adminUser, 'web')->postJson($endpoint, $payload)
+        ->assertStatus(428);
+
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS, context: [
+        'ids' => [$second->id, $first->id], 'active' => false,
+    ]);
+
+    $this->postJson($endpoint, ['user_id' => $first->id, 'is_active' => false])->assertStatus(428);
+    $this->postJson($endpoint, ['user_ids' => $payload['user_ids']])->assertStatus(428);
+    $this->postJson($endpoint, [...$payload, 'is_active' => true])->assertStatus(428);
+    expect((bool) $first->fresh()->is_active)->toBeTrue()
+        ->and((bool) $second->fresh()->is_active)->toBeTrue()
+        ->and(AdminUserChangeAudit::whereIn('target_id', $payload['user_ids'])->count())->toBe(0);
+
+    $this->postJson($endpoint, $payload)->assertOk()->assertJsonPath('updated_count', 2);
+    $this->postJson($endpoint, $payload)->assertStatus(428);
+
+    $audits = AdminUserChangeAudit::whereIn('target_id', $payload['user_ids'])->orderBy('target_id')->get();
+    expect($audits)->toHaveCount(2)
+        ->and($audits[0]->actor_id)->toBe($this->adminUser->id)
+        ->and($audits[0]->before['is_active'])->toBeTrue()
+        ->and($audits[0]->after['is_active'])->toBeFalse()
+        ->and($audits[0]->getRawOriginal('before'))->not->toContain($first->email);
+});
+
+test('deletion requires the selected account proof and records the encrypted outcome', function () {
+    [$first, $second] = User::factory()->count(2)->create(['school_id' => $this->school->id]);
+    $endpoint = '/api/admin/users20/delete_users';
+
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE, context: ['ids' => [$first->id]]);
+
+    $this->postJson($endpoint, ['data' => [$first->id, $second->id]])->assertStatus(428);
+    $this->assertModelExists($first);
+    $this->assertModelExists($second);
+
+    $this->postJson($endpoint, ['data' => [$first->id]])->assertNoContent();
+    $this->assertModelMissing($first);
+    $this->assertModelExists($second);
+    $audit = AdminUserChangeAudit::where('target_id', $first->id)->sole();
+    expect($audit->actor_id)->toBe($this->adminUser->id)
+        ->and($audit->before['email'])->toBe($first->email)
+        ->and($audit->after)->toBe(['deleted' => true])
+        ->and($audit->getRawOriginal('before'))->not->toContain($first->email);
+});
+
 test('super admin can toggle a single user active state via users20 endpoint', function () {
     Role::firstOrCreate(['name' => 'student', 'guard_name' => 'web']);
     $target = User::factory()->create([
@@ -556,6 +613,7 @@ test('super admin can toggle a single user active state via users20 endpoint', f
 
     $this->actingAs($this->superAdmin, 'sanctum');
 
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS, context: ['ids' => [$target->id], 'active' => null]);
     $this->postJson('/api/admin/users20/toggle_is_active', [
         'user_id' => $target->id,
     ])->assertStatus(200)
@@ -582,6 +640,7 @@ test('super admin can force active state for multiple users via users20 endpoint
 
     $this->actingAs($this->superAdmin, 'sanctum');
 
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS, context: ['ids' => [$second->id, $first->id], 'active' => true]);
     $this->postJson('/api/admin/users20/toggle_is_active', [
         'user_ids' => [$first->id, $second->id],
         'is_active' => true,
@@ -699,6 +758,7 @@ test('users20 toggle_is_active allows reactivating an inactive super admin', fun
 
     $this->actingAs($this->superAdmin, 'sanctum');
 
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS, context: ['ids' => [$protectedSuperAdmin->id], 'active' => true]);
     $this->postJson('/api/admin/users20/toggle_is_active', [
         'user_id' => $protectedSuperAdmin->id,
         'is_active' => true,
@@ -767,7 +827,7 @@ test('super admin updates user through service', function () {
 });
 
 test('updateUser is allowed for admin', function () {
-    $this->actingAs($this->adminUser, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
 
     $this->postJson('/api/admin/users20/update', [
         'id' => $this->standardUser->id,
@@ -784,7 +844,7 @@ test('super admin can assign super_admin role via users20 update', function () {
         'last_name' => 'Assignable',
     ]);
 
-    $this->actingAs($this->superAdmin, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::USER_ADMINISTRATION);
 
     $this->postJson('/api/admin/users20/update', [
         'id' => $target->id,
@@ -854,7 +914,7 @@ test('admin can assign regular roles via users20 update', function () {
         'last_name' => 'RoleBlock',
     ]);
 
-    $this->actingAs($this->adminUser, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
 
     $this->postJson('/api/admin/users20/update', [
         'id' => $target->id,
@@ -978,7 +1038,7 @@ test('super admin can save user roles', function () {
     $assignRole = Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web']);
     $removeRole = Role::firstOrCreate(['name' => 'register_admin', 'guard_name' => 'web']);
 
-    $this->actingAs($this->superAdmin, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::USER_ADMINISTRATION);
 
     $this->postJson('/api/admin/users/save_user_roles', [
         'user_ids' => [$target->id],
@@ -990,6 +1050,36 @@ test('super admin can save user roles', function () {
 
     expect($target->fresh()->hasRole('teacher'))->toBeTrue();
     expect($target->fresh()->hasRole('register_admin'))->toBeFalse();
+});
+
+test('a sensitive account edit requires a fresh proof and records encrypted before and after values', function () {
+    $target = $this->standardUser;
+    $previousEmail = $target->email;
+    $payload = [
+        'id' => $target->id,
+        'last_name' => $target->last_name,
+        'email' => 'new-login@example.test',
+        'roles' => [['name' => 'teacher', 'checked' => true]],
+    ];
+    $url = '/api/admin/users20/update';
+    $this->actingAs($this->adminUser, 'web')->postJson($url, $payload)->assertStatus(428);
+    expect(AdminUserChangeAudit::count())->toBe(0);
+    expect($target->fresh()->email)->toBe($previousEmail);
+    $oldSessionVersion = $target->fresh()->auth_session_version;
+
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
+    $this->postJson($url, $payload)->assertOk();
+    $audit = AdminUserChangeAudit::sole();
+    expect($audit->actor_id)->toBe($this->adminUser->id)
+        ->and($audit->target_id)->toBe($target->id)
+        ->and($audit->before)->toBe(['email' => $previousEmail, 'roles' => ['user'], 'is_active' => true])
+        ->and($audit->after)->toBe(['email' => $payload['email'], 'roles' => ['teacher', 'user'], 'is_active' => true])
+        ->and($audit->getRawOriginal('after'))->not->toContain($payload['email'])
+        ->and($target->fresh()->auth_session_version)->not->toBe($oldSessionVersion)
+        ->and($target->fresh()->email_verified_at)->toBeNull();
+    $payload['email'] = 'another-login@example.test';
+    $this->postJson($url, $payload)->assertStatus(428);
+    expect(AdminUserChangeAudit::count())->toBe(1);
 });
 
 test('admin cannot save user roles', function () {
@@ -1042,22 +1132,22 @@ test('user can request verification email without authentication', function () {
 // emailVerification (public)
 // ============================================================================
 
-test('email verification succeeds with valid uuid', function () {
+test('email verification consumes the valid token exactly once', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => 'verify@test.com',
         'email_verified_at' => null,
     ]);
-    $uuid = $user->generateUuid();
+    $token = $user->issueEmailVerificationToken();
 
     $this->postJson('/api/admin/users/email_verification', [
-        'email' => $user->email,
-        'uuid' => $uuid,
+        'token' => $token,
     ])->assertStatus(200)
         ->assertSee(VerificationResult::VERIFICATION_SUCCESS->value);
 
     expect($user->fresh()->email_verified_at)->not->toBeNull();
+    $this->postJson('/api/admin/users/email_verification', ['token' => $token])->assertForbidden();
 });
 
 // ============================================================================

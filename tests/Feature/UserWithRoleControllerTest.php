@@ -13,6 +13,7 @@ use App\Models\Role;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -95,7 +96,7 @@ test('super admin can sync user roles and keeps super_admin intact', function ()
     ]);
     $target->assignRole('super_admin');
 
-    $this->actingAs($this->superAdmin, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::USER_ADMINISTRATION);
 
     $this->postJson('/api/admin/users_with_roles/roles', [
         'id' => $target->id,
@@ -248,7 +249,7 @@ test('admin can update user details', function () {
         'email' => 'update@test.com',
     ]);
 
-    $this->actingAs($this->adminUser, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
 
     $response = $this->putJson("/api/admin/users_with_roles/{$user->id}", [
         'id' => $user->id,

@@ -16,9 +16,9 @@ use App\Http\Resources\Admin\UserWithRoleResource;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\AdminService;
+use App\Services\UserService;
 use App\Traits\PaginationTrait;
 use Illuminate\Http\Request;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
 
 class UserWithRoleController extends Controller
@@ -42,7 +42,7 @@ class UserWithRoleController extends Controller
         return response()->json($data, 200);
     }
 
-    public function saveUserRoles(SaveUserRoleRequest $request)
+    public function saveUserRoles(SaveUserRoleRequest $request, UserService $service)
     {
 
         if (! $auth_user = $this->userHasRole(['super_admin'])) {
@@ -51,14 +51,7 @@ class UserWithRoleController extends Controller
 
         $validated = $request->validated();
 
-        $user = User::query()
-            ->where('school_id', $auth_user->school_id)
-            ->findOrFail($validated['id']);
-        if ($user->hasRole('super_admin')) {
-            $validated['roles'][] = 'super_admin';
-        }
-
-        $user->syncRoles($validated['roles']);
+        $service->syncManagedRoles((int) $validated['id'], $validated['roles'] ?? [], $auth_user, $request);
     }
 
     public function index(IndexUserWithRoleRequest $request)
@@ -138,7 +131,7 @@ class UserWithRoleController extends Controller
         return response()->json(new UserWithRoleResource($user->load('roles')), 200);
     }
 
-    public function update(UpdateUserRequest $request, User $user)
+    public function update(UpdateUserRequest $request, User $user, UserService $service)
     {
         if (! $auth_user = $this->userHasRole(['admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -148,14 +141,7 @@ class UserWithRoleController extends Controller
         Gate::forUser($auth_user)->authorize('update', [$user, $validated['email']]);
         $validated = $this->convertConfirmedVerified($validated, $user);
 
-        if (array_key_exists('is_active', $validated) && ! $validated['is_active'] && $user->hasRole('super_admin')) {
-            abort(403, 'Super-Admins können nicht deaktiviert werden.');
-        }
-
-        $statusFields = ['is_active', 'confirmed_at', 'email_verified_at'];
-        $user->fill(Arr::except($validated, ['id', ...$statusFields]))
-            ->forceFill(Arr::only($validated, $statusFields))
-            ->save();
+        $user = $service->updateManagedProfile($user, $validated, $auth_user, $request, updateAccountStatus: true);
 
         return response()->json(new UserWithRoleResource($user->load('roles')), 200);
     }

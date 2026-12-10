@@ -63,7 +63,7 @@ function Invoke-SchooltoolReleaseChecks {
     try {
         Push-Location -LiteralPath $candidate.Path
         try {
-            Invoke-SchooltoolCommand 'Preparing isolated main test dependencies...' { php scripts/update.php --target=local --prepare }
+            Invoke-SchooltoolCommand 'Preparing isolated main test dependencies...' { php scripts/update.php --target=local --prepare --pin-release-composer }
             Invoke-SchooltoolReleaseCheckProcesses -Full
             Assert-SchooltoolClean
         }
@@ -303,8 +303,11 @@ function Invoke-SchooltoolPublish {
             throw 'main contains remote changes missing locally. Run gitpull --ff-only --autostash, resolve any conflicts, then retry gitsave. Divergent commits require explicit reconciliation. Nothing was merged.'
         }
         if ($version) { Assert-SchooltoolVersion -Version $version -AllowRetryCommit (Invoke-SchooltoolGit rev-parse HEAD) }
+        Invoke-SchooltoolCommand 'Validating the lock with the pinned release Composer...' {
+            php scripts/release-composer.php --no-interaction --no-plugins --no-scripts validate --strict --no-check-publish
+        }
         Invoke-SchooltoolCommand 'Preparing local dependencies...' {
-            php scripts/update.php --target=local --prepare --pause-vite
+            php scripts/update.php --target=local --prepare --pause-vite --pin-release-composer
         }
 
         if ($version) {

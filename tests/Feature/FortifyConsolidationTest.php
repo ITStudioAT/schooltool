@@ -1,21 +1,21 @@
 <?php
 
 use App\Actions\Fortify\ResetUserPassword;
-use App\Enums\AdminEmailCodePurpose;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
-use App\Services\AdminEmailCodes;
-use App\Services\AdminService;
+use App\Notifications\StandardEmail;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Laravel\Fortify\Contracts\ResetsUserPasswords;
+use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
@@ -87,18 +87,23 @@ it('uses the shared reset action only for the school account with a confirmed pa
         'password' => Hash::make('other-password'),
     ]);
 
-    $code = app(AdminEmailCodes::class)->issue($target, AdminEmailCodePurpose::ProfilePassword, $target->email, 'new-password');
-    app(AdminService::class)->updatePasswordWithCode($target, [
-        'token_2fa' => $code,
-        'password' => 'new-password',
-    ]);
+    Notification::fake();
+    $target->assignRole(Role::findOrCreate('teacher', 'web'));
+    $this->actingAs($target, 'web')->postJson('/api/admin/users/confirm-security', [
+        'purpose' => 'password',
+        'password' => 'old-password',
+    ])->assertOk()->assertJsonPath('confirmed', true);
+    $this->postJson('/api/admin/users/save_password', [
+        'password' => 'NewPassword123!',
+        'password_repeat' => 'NewPassword123!',
+    ])->assertOk()->assertJsonPath('step', 'PASSWORD_CHANGED');
 
-    expect(Hash::check('new-password', $target->refresh()->password))->toBeTrue()
+    expect(Hash::check('NewPassword123!', $target->refresh()->password))->toBeTrue()
         ->and($target->token_2fa)->toBeNull()
         ->and(Hash::check('other-password', $other->refresh()->password))->toBeTrue();
 });
 
-it('keeps the User model verification contract compatible with legacy UUID links', function (): void {
+it('clears stale verification fields when a user is marked verified', function (): void {
     $user = User::factory()->unverified()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -117,14 +122,12 @@ it('keeps the User model verification contract compatible with legacy UUID links
         ->and($user->uuid_at)->toBeNull();
 });
 
-it('verifies the matching UUID when an email exists in multiple schools', function (): void {
+it('verifies only the account identified by the one-use token across schools', function (): void {
     $email = 'duplicate@example.test';
     $first = User::factory()->unverified()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => $email,
-        'uuid' => fake()->uuid(),
-        'uuid_at' => now(),
     ]);
     $otherSchool = School::factory()->create();
     $otherSchoolyear = Schoolyear::factory()->create(['school_id' => $otherSchool->id]);
@@ -132,17 +135,43 @@ it('verifies the matching UUID when an email exists in multiple schools', functi
         'school_id' => $otherSchool->id,
         'schoolyear_id' => $otherSchoolyear->id,
         'email' => $email,
-        'uuid' => fake()->uuid(),
-        'uuid_at' => now(),
     ]);
 
     $this->postJson('/api/admin/users/email_verification', [
-        'email' => $email,
-        'uuid' => $second->uuid,
+        'token' => $second->issueEmailVerificationToken(),
     ])->assertOk();
 
     expect($first->refresh()->hasVerifiedEmail())->toBeFalse()
         ->and($second->refresh()->hasVerifiedEmail())->toBeTrue();
+});
+
+it('invalidates a verification token after the login address changes', function (): void {
+    $user = User::factory()->unverified()->create(['school_id' => $this->school->id]);
+    $token = $user->issueEmailVerificationToken();
+    $user->update(['email' => 'changed@example.test']);
+
+    $this->postJson('/api/admin/users/email_verification', ['token' => $token])->assertForbidden();
+
+    expect($user->refresh()->hasVerifiedEmail())->toBeFalse();
+});
+
+it('sends an email confirmation link without a query string or a cleartext database token', function (): void {
+    Notification::fake();
+    $user = User::factory()->unverified()->create(['school_id' => $this->school->id]);
+    $user->sendVerificationEmail();
+
+    Notification::assertSentOnDemand(StandardEmail::class, function (StandardEmail $notification) use ($user): bool {
+        $url = parse_url($notification->data['url']);
+        parse_str($url['fragment'], $parameters);
+        $token = $parameters['token'];
+        $user->refresh();
+
+        return $url['path'] === '/admin/email_verification'
+            && ! isset($url['query'])
+            && ! str_contains($notification->data['url'], $user->email)
+            && $user->matchesEmailVerificationToken($token)
+            && $user->uuid !== $token;
+    });
 });
 
 it('keeps stock Fortify password routes disabled for multi school compatibility', function (): void {

@@ -22,7 +22,6 @@ use Illuminate\Validation\ValidationException;
 class RestaurantSepaMandateService
 {
     public function __construct(
-        private RestaurantSepaMandatePdfService $pdfService,
         private SafeHtml $safeHtml,
     ) {}
 
@@ -196,7 +195,7 @@ class RestaurantSepaMandateService
             return $mandate->fresh(['user.selectedSchool']);
         }, attempts: 3);
 
-        $this->sendConfirmedMandatePdf($mandate);
+        $this->sendMandateReceiptNotification($mandate);
 
         return [
             'status' => 'CONFIRMED',
@@ -522,33 +521,28 @@ class RestaurantSepaMandateService
             ]));
     }
 
-    private function sendConfirmedMandatePdf(RestaurantSepaMandate $mandate): void
+    private function sendMandateReceiptNotification(RestaurantSepaMandate $mandate): void
     {
         $mandate->loadMissing(['user.selectedSchool']);
 
-        $recipientEmails = collect([
-            trim((string) ($mandate->user?->email ?? '')),
-            trim((string) $this->restaurantServiceEmailForSchoolId((int) $mandate->school_id)),
-        ])
-            ->filter()
-            ->unique()
-            ->values();
-
-        if ($recipientEmails->isEmpty()) {
-            return;
+        $owner = EmailAliasResolver::resolveConfigured(trim((string) $mandate->user?->email));
+        $office = EmailAliasResolver::resolveConfigured($this->restaurantServiceEmailForSchoolId((int) $mandate->school_id));
+        $mailData = $this->confirmedSepaMandateMailData($mandate);
+        if ($owner !== '') {
+            Notification::route('mail', $owner)->notify(new StandardEmail([
+                ...$mailData,
+                'receipt_url' => RestaurantSepaReceiptAccess::url($mandate),
+                'owner' => true,
+            ]));
         }
 
-        $attachment = [
-            'data' => $this->pdfService->createPdfContent($mandate),
-            'name' => "sepa_lastschriftmandat_{$mandate->flow_uuid}.pdf",
-            'options' => ['mime' => 'application/pdf'],
-        ];
-        $mailData = $this->confirmedSepaMandateMailData($mandate);
-
-        $recipientEmails->each(function (string $email) use ($attachment, $mailData): void {
-            Notification::route('mail', EmailAliasResolver::resolveConfigured($email))
-                ->notify(new StandardEmail($mailData, $attachment));
-        });
+        if ($office !== '' && strcasecmp($owner, $office) !== 0) {
+            Notification::route('mail', $office)->notify(new StandardEmail([
+                ...$mailData,
+                'receipt_url' => rtrim(config('app.url'), '/').'/admin/restaurant',
+                'owner' => false,
+            ]));
+        }
     }
 
     /**
@@ -562,8 +556,8 @@ class RestaurantSepaMandateService
             'from_address' => config('schooltool.noreply_email'),
             'from_name' => $school?->long_name ?: config('app.name'),
             'logo' => $school?->logo ? asset('/storage/images/'.$school->logo) : null,
-            'subject' => 'SEPA-Lastschriftmandat als PDF',
-            'markdown' => 'spa::mails.homepage.sendSepaMandate',
+            'subject' => 'SEPA-Lastschriftmandat im Restaurantportal',
+            'markdown' => 'mails.homepage.sepaReceiptReady',
         ];
     }
 

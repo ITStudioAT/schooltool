@@ -8,11 +8,14 @@ use App\Models\Schoolyear;
 use App\Models\TeachingBackup;
 use App\Models\TeachingBackupRestoreRun;
 use App\Models\User;
+use App\Policies\TeachingBackupPolicy;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingBackupService;
+use App\Support\TeachingBackupRestoreSelection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use JsonException;
@@ -22,7 +25,7 @@ use Throwable;
 
 class TeachingBackupController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(TeachingBackupPolicy $policy): JsonResponse
     {
         if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -39,6 +42,10 @@ class TeachingBackupController extends Controller
 
         return response()->json([
             'data' => $backups,
+            'meta' => [
+                'can_delete' => $policy->mayDelete($authUser),
+                'can_restore' => $policy->mayRestore($authUser),
+            ],
         ]);
     }
 
@@ -183,15 +190,10 @@ class TeachingBackupController extends Controller
         ]);
     }
 
-    public function destroy(TeachingBackup $backup, TeachingBackupService $service): JsonResponse
+    public function destroy(Request $request, TeachingBackup $backup, TeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
     {
-        if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
-        if ($backup->school_id !== $authUser->school_id || $backup->schoolyear_id !== $authUser->schoolyear_id) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        Gate::authorize('delete', $backup);
+        $profileSecurity->assertConfirmed($request, $request->user(), ProfileSecurityConfirmation::TEACHING_BACKUP_DELETE, (int) $backup->id, consume: true);
 
         try {
             $deleted = $service->deleteWhenIdle($backup);
@@ -233,15 +235,13 @@ class TeachingBackupController extends Controller
         ]);
     }
 
-    public function restore(Request $request, TeachingBackup $backup, TeachingBackupService $service): JsonResponse
+    public function restore(Request $request, TeachingBackup $backup, TeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
     {
-        if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
-        if ($backup->school_id !== $authUser->school_id || $backup->schoolyear_id !== $authUser->schoolyear_id) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        Gate::authorize('restore', $backup);
+        $authUser = $request->user();
+        $selection = TeachingBackupRestoreSelection::validated($request);
+        $profileSecurity->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE,
+            (int) $backup->id, consume: true, context: $selection);
 
         if (! Storage::disk($backup->disk)->exists($backup->path)) {
             abort(404, 'Datensicherung nicht gefunden');
@@ -250,16 +250,6 @@ class TeachingBackupController extends Controller
         if ($this->hasActiveRestore($backup, $service)) {
             abort(409, 'Eine Wiederherstellung läuft bereits.');
         }
-
-        $selection = $request->validate([
-            'courses' => ['sometimes', 'array'],
-            'courses.*' => ['integer'],
-            'curricula' => ['sometimes', 'array'],
-            'curricula.*' => ['integer'],
-            'settings' => ['sometimes', 'array'],
-            'settings.*' => ['string'],
-            'overwrite_existing' => ['sometimes', 'boolean'],
-        ]);
 
         try {
             $service->assertRestorable($backup);
@@ -300,29 +290,28 @@ class TeachingBackupController extends Controller
         ]);
     }
 
-    public function restoreFull(Request $request, TeachingBackup $backup, TeachingBackupService $service): JsonResponse
+    public function restoreFull(Request $request, TeachingBackup $backup, TeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
     {
+        Gate::authorize('restore', $backup);
+        $profileSecurity->assertConfirmed($request, $request->user(), ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, (int) $backup->id, consume: true);
+
         return $this->queueRestore($request, $backup, $service, 'full');
     }
 
-    public function recoverPortalFiles(Request $request, TeachingBackup $backup, TeachingBackupService $service): JsonResponse
+    public function recoverPortalFiles(Request $request, TeachingBackup $backup, TeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
     {
-        return $this->queueRestore($request, $backup, $service, TeachingBackupService::PORTAL_RECOVERY);
+        Gate::authorize('restore', $backup);
+        $request->validate(['confirm_missing_only' => ['accepted']]);
+        $profileSecurity->assertConfirmed($request, $request->user(), ProfileSecurityConfirmation::TEACHING_BACKUP_PORTAL_RECOVERY,
+            (int) $backup->id, consume: true, context: TeachingBackupRestoreSelection::MISSING_PORTAL_FILES);
+
+        return $this->queueRestore($request, $backup, $service, TeachingBackupService::PORTAL_RECOVERY, TeachingBackupRestoreSelection::MISSING_PORTAL_FILES);
     }
 
-    private function queueRestore(Request $request, TeachingBackup $backup, TeachingBackupService $service, string $type): JsonResponse
+    /** @param array<string, mixed> $selection */
+    private function queueRestore(Request $request, TeachingBackup $backup, TeachingBackupService $service, string $type, array $selection = []): JsonResponse
     {
-        if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
-        if ($backup->school_id !== $authUser->school_id || $backup->schoolyear_id !== $authUser->schoolyear_id) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
-        if ($type === TeachingBackupService::PORTAL_RECOVERY) {
-            $request->validate(['confirm_missing_only' => ['accepted']]);
-        }
+        $authUser = $request->user();
 
         if (! Storage::disk($backup->disk)->exists($backup->path)) {
             abort(404, 'Datensicherung nicht gefunden');
@@ -338,7 +327,7 @@ class TeachingBackupController extends Controller
             abort(422, 'Datensicherung kann nicht gelesen werden');
         }
 
-        $run = $this->startRestoreRun($backup, $authUser, $type, [], 'pending', $this->restoreAuditMetadata($request, $backup, $authUser, $type, []));
+        $run = $this->startRestoreRun($backup, $authUser, $type, $selection, 'pending', $this->restoreAuditMetadata($request, $backup, $authUser, $type, $selection));
         $run->update([
             'message' => 'Wiederherstellung wurde in die Warteschlange gestellt.',
         ]);

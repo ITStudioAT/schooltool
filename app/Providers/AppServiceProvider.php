@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Http\Middleware\RestrictModuleSession;
 use App\Listeners\StudentTimetableV3SessionSubscriber;
+use App\Listeners\TeachingAssessmentRelaySubscriber;
 use App\Listeners\TwoFactorSecuritySubscriber;
 use App\Models\McAttempt;
 use App\Models\User;
@@ -139,6 +140,13 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        RateLimiter::for('csp-reports', function (Request $request): array {
+            return [
+                Limit::perMinute(20)->by('csp-address:'.hash('sha256', (string) $request->ip())),
+                Limit::perMinute(240)->by('csp-total'),
+            ];
+        });
+
         RateLimiter::for('health-queue-tests', function (Request $request) {
             $userId = (string) ($request->user()?->getAuthIdentifier() ?? 'missing');
 
@@ -217,6 +225,7 @@ class AppServiceProvider extends ServiceProvider
         Event::subscribe(ImpersonationSession::class);
         Event::subscribe(TwoFactorSecuritySubscriber::class);
         Event::subscribe(StudentTimetableV3SessionSubscriber::class);
+        Event::subscribe(TeachingAssessmentRelaySubscriber::class);
         Event::listen(Login::class, function (Login $event): void {
             if (! $event->user instanceof User || ! in_array($event->guard, ['web', 'register'], true)) {
                 return;

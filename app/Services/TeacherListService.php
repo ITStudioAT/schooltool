@@ -8,7 +8,13 @@ use App\Models\SchoolTool;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Timebox;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Throwable;
 
 class TeacherListService
 {
@@ -103,58 +109,59 @@ class TeacherListService
         $teacher->delete();
     }
 
-    public function getAllTeachersNotInUsers(string $email): array
+    public function requestEnrollmentCode(int $schoolId, string $email): void
     {
-        $teachers = Teacher::where('email', $email)->get();
+        app(Timebox::class)->call(function () use ($schoolId, $email): void {
+            try {
+                $this->sendCode($schoolId, $email);
+            } catch (HttpExceptionInterface $exception) {
+                if (! in_array($exception->getStatusCode(), [404, 429], true)) {
+                    Log::warning('A teacher enrollment code could not be queued.', ['status' => $exception->getStatusCode()]);
+                }
+            } catch (Throwable $exception) {
+                Log::warning('A teacher enrollment code could not be queued.', ['exception_type' => $exception::class]);
+            }
+        }, 400_000);
+    }
 
-        $teachers = $teachers->filter(function ($teacher) {
-            return ! User::where('email', $teacher->email)
-                ->where('school_id', $teacher->school_id)
-                ->exists();
-        });
+    public function verifyEnrollmentCode(int $schoolId, string $email, string $code): ?User
+    {
+        return app(Timebox::class)->call(function (Timebox $timebox) use ($schoolId, $email, $code): ?User {
+            try {
+                $user = DB::transaction(function () use ($schoolId, $email, $code): ?User {
+                    $teacher = Teacher::where('school_id', $schoolId)->where('email', $email)->lockForUpdate()->first();
+                    if (! $teacher || User::where('school_id', $schoolId)->where('email', $email)->exists() || ! $this->consumeToken($teacher, $code)) {
+                        return null;
+                    }
 
-        if ($teachers->isEmpty()) {
-            return [
-                'step' => 'NEW_TEACHER_NO_TEACHER',
-                'email' => $email,
-                'school' => null,
-                'school_id' => null,
-                'schools' => null,
-            ];
-        }
+                    return $this->createUserFromTeacher(['school_id' => $schoolId, 'email' => $email])->assignRole('teacher');
+                });
+            } catch (UniqueConstraintViolationException) {
+                return null;
+            } catch (HttpExceptionInterface $exception) {
+                if ($exception->getStatusCode() === 429) {
+                    return null;
+                }
 
-        $schoolIds = $teachers->pluck('school_id')->unique();
-        $schools = School::whereIn('id', $schoolIds)->get(['id', 'long_name']);
+                throw $exception;
+            }
 
-        if ($schools->count() === 1) {
-            $school = $schools->first();
+            if ($user) {
+                $timebox->returnEarly();
+            }
 
-            return [
-                'step' => 'NEW_TEACHER_INPUT_CODE',
-                'email' => $email,
-                'school' => $school,
-                'school_id' => $school->id,
-                'schools' => null,
-            ];
-        }
-
-        return [
-            'step' => 'NEW_TEACHER_SELECT_SCHOOL',
-            'email' => $email,
-            'school' => null,
-            'school_id' => null,
-            'schools' => $schools,
-        ];
+            return $user;
+        }, 400_000);
     }
 
     public function sendCode(int $schoolId, string $email): void
     {
         abort_if(User::where('school_id', $schoolId)->where('email', $email)->exists(), 404);
-        $teacher = Teacher::where('school_id', $schoolId)
-            ->where('email', $email)
-            ->firstOrFail();
+        $teacher = Teacher::where('school_id', $schoolId)->where('email', $email)->first();
+        abort_unless($teacher, 404);
 
-        $school = School::findOrFail($schoolId);
+        $school = School::find($schoolId);
+        abort_unless($school, 404);
 
         $code = app(AdminEmailCodes::class)->issue($teacher, AdminEmailCodePurpose::TeacherEnrollment, $teacher->email, session()->getId());
 

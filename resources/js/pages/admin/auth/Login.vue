@@ -227,7 +227,9 @@
                             variant="outlined"
                             density="comfortable"
                             class="mb-3" />
-                        <v-btn block color="success" flat size="large" @click="newTeacherStepSchool()" v-if="school" class="mb-3">Weiter</v-btn>
+                        <v-text-field v-if="!selected_school_id" v-model="manualSchoolId" label="Schul-ID für nicht gelistete Schulen" inputmode="numeric" />
+                        <v-btn block color="success" flat size="large" @click="newTeacherStepSchool"
+                            :disabled="!school && !validManualSchoolId" class="mb-3">Weiter</v-btn>
                         <v-btn block variant="text" color="warning" @click="restartLogin">Zurück</v-btn>
                     </div>
 
@@ -235,28 +237,16 @@
                     <div class="card-body" v-if="step == 'NEW_TEACHER_INPUT_CODE' || step == 'NEW_TEACHER_TOKEN_WRONG'">
                         <h2 class="step-title">Neue:r Lehrer:in</h2>
                         <p class="step-hint">{{ data.email }}</p>
-                        <p class="step-hint school-name">{{ data?.school?.long_name }}</p>
-                        <v-alert v-if="step == 'NEW_TEACHER_TOKEN_WRONG'" closable type="error" density="compact" text="Das Token war falsch oder abgelaufen. Versuchen Sie es erneut." class="mb-3" />
+                        <v-alert v-if="step == 'NEW_TEACHER_TOKEN_WRONG'" closable type="error" density="compact" text="Der Code ist falsch oder abgelaufen." class="mb-3" />
                         <v-form ref="form" v-model="is_valid" @submit.prevent="newTeacherStepCode()">
-                            <v-alert closable color="success" type="info" density="compact" text="Sie wurden als Lehrer:in erkannt. Bitte prüfen Sie Ihre E-Mails" class="mb-3" />
+                            <v-alert type="info" density="compact" text="Wenn für diese Schule eine Ersteinrichtung möglich ist, erhalten Sie einen Code per E-Mail." class="mb-3" />
                             <p class="step-hint">Bitte den Code laut E-Mail eingeben</p>
                             <v-otp-input autofocus v-model="data.token" class="mb-3" />
-                            <v-btn block color="success" flat size="large" type="submit" @click="submit">Anmelden</v-btn>
+                            <v-btn block color="success" flat size="large" type="submit">Anmelden</v-btn>
                         </v-form>
                         <v-btn block variant="text" color="warning" @click="restartLogin" class="mt-3">Zurück</v-btn>
                     </div>
 
-                    <!-- New Teacher: Success -->
-                    <div class="card-body" v-if="step == 'NEW_TEACHER_OK'">
-                        <h2 class="step-title">Neue:r Lehrer:in</h2>
-                        <p class="step-hint">{{ data.email }}</p>
-                        <p class="step-hint school-name">{{ data?.school?.long_name }}</p>
-                        <v-alert type="success" class="mb-4">
-                            <div>Sie wurden am System registriert und eingeloggt.</div>
-                            <div>Herzliche Gratulation!</div>
-                        </v-alert>
-                        <v-btn block color="success" flat size="large" @click="moveAdmin">Weiter</v-btn>
-                    </div>
                         </div>
 
                         <div class="card-version">{{ config.version }}</div>
@@ -341,39 +331,41 @@ export default {
     },
 
     methods: {
-        moveAdmin() {
-            window.location.href = '/admin'
-        },
         async newTeacherStepEmail() {
             this.is_valid = false
             await this.$refs.form.validate()
             if (!this.is_valid) return
 
-            this.data['step'] = 'NEW_TEACHER'
-            if (!(await this.adminStore.newTeacherStepEmail(this.data))) return
+            if (!(await this.adminStore.newTeacherStepEmail({ step: 'NEW_TEACHER', email: this.data.email }))) return
 
-            this.step = this.data['step']
+            this.selected_school_id = null
+            this.manualSchoolId = ''
+            this.step = this.data.step
         },
 
         async newTeacherStepSchool() {
-            if (!this.selected_school_id) return
-            this.data.school_id = this.selected_school_id
-            if (!(await this.adminStore.newTeacherStepSchool(this.data))) return
-            this.step = this.data['step']
+            if (!this.school && !this.validManualSchoolId) return
+            if (!(await this.adminStore.newTeacherStepSchool({
+                step: 'NEW_TEACHER_SELECT_SCHOOL',
+                school_id: this.school?.id ?? Number(this.manualSchoolId),
+                email: this.data.email,
+            }))) return
+            this.step = this.data.step
         },
 
         async newTeacherStepCode() {
-            if (this.data?.token?.length != 6) return
-            this.data.step = 'NEW_TEACHER_INPUT_CODE'
+            const token = String(this.data.token ?? '')
+            if (!/^\d{6}$/.test(token)) return
 
-            if (!(await this.adminStore.newTeacherStepCode(this.data))) return
+            if (!(await this.adminStore.newTeacherStepCode({
+                step: 'NEW_TEACHER_INPUT_CODE', school_id: this.data.school_id, email: this.data.email, token,
+            }))) return
 
-            await this.$nextTick()
-
-            window.location.href = '/admin'
-            return
-            await this.adminStore.loadConfig()
-            this.step = this.data['step']
+            if (this.data.step === 'NEW_TEACHER_OK') {
+                window.location.replace('/admin')
+                return
+            }
+            this.step = this.data.step
         },
         homepage() {
             window.location.href = '/'

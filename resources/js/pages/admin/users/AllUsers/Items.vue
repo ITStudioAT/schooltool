@@ -139,6 +139,12 @@
 
         </its-overlay-box>
 
+        <ProfileSecurityConfirmation v-model="administrationConfirmation"
+            :purpose="pendingDeletionContext ? 'admin-account-delete' : 'user-administration'"
+            :context="pendingDeletionContext"
+            :title="pendingDeletionContext ? 'Löschen bestätigen' : 'Benutzeränderung bestätigen'"
+            @confirmed="applyConfirmedChange" />
+
         {{ adminStore.config.user }}
 
     </v-container>
@@ -154,9 +160,10 @@ import ItsMenuButton from "@/pages/components/ItsMenuButton.vue";
 import ItsTable from "@/pages/components/ItsTable.vue";
 import ItemShow from "./ItemShow.vue";
 import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
-    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow, ItsOverlayBox, ImpersonateAccountButton },
+    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow, ItsOverlayBox, ImpersonateAccountButton, ProfileSecurityConfirmation },
     async beforeMount() {
         this.userStore = useUserStore(); this.userStore.initialize(this.$router);
         this.adminStore = useAdminStore();
@@ -245,6 +252,9 @@ export default {
             roles: [],
             show_user_roles: false,
             reload_table: 0,
+            administrationConfirmation: false,
+            pendingSecurityChange: null,
+            pendingDeletionContext: null,
 
 
 
@@ -268,9 +278,12 @@ export default {
                 .filter(item => item.role_check === 1 || item.role_check === 2)
                 .map(item => ({ id: item.id, role_check: item.role_check }));
 
-            const answer = this.userStore.saveUserRoles(user_ids, role_ids);
-            this.reload_table++;
-            this.is_show_roles = false;
+            if (!role_ids.length) return
+            this.confirmChange(async () => {
+                if (!await this.userStore.saveUserRoles(user_ids, role_ids)) return
+                this.reload_table++
+                this.is_show_roles = false
+            })
 
         },
 
@@ -325,8 +338,29 @@ export default {
         },
 
         save(data) {
+            if (data.id && data.email !== this.data.email) {
+                this.confirmChange(() => this.saveAccount(data))
+                return
+            }
+            this.saveAccount(data)
+        },
+
+        saveAccount(data) {
             this.data = data;
             this.save_action++;
+        },
+
+        confirmChange(action, deletionContext = null) {
+            this.pendingSecurityChange = action
+            this.pendingDeletionContext = deletionContext
+            this.administrationConfirmation = true
+        },
+
+        async applyConfirmedChange() {
+            const action = this.pendingSecurityChange
+            this.pendingSecurityChange = null
+            this.pendingDeletionContext = null
+            await action?.()
         },
 
         show(item) {
@@ -340,13 +374,19 @@ export default {
         },
 
         destroy(item) {
-            this.data = item;
-            this.destroy_action++;
+            const id = Number(item.id)
+            this.confirmChange(() => {
+                this.data = { id }
+                this.destroy_action++
+            }, { ids: [id] })
         },
 
         destroyMultiple(items) {
-            this.data_multiple = items;
-            this.destroy_multiple_action++;
+            const ids = items.map((item) => Number(item.id))
+            this.confirmChange(() => {
+                this.data_multiple = ids.map((id) => ({ id }))
+                this.destroy_multiple_action++
+            }, { ids })
         }
 
     }

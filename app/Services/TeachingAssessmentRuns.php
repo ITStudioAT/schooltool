@@ -356,6 +356,11 @@ class TeachingAssessmentRuns
         return is_string($id) ? $this->get($workId, $id) : null;
     }
 
+    public function isQueuedForRelay(int $workId, string $runId): bool
+    {
+        return ($this->get($workId, $runId)['state'] ?? null) === 'queued';
+    }
+
     private function get(int $workId, string $runId): ?array
     {
         return $this->state()->get($this->key($workId).':'.$runId);

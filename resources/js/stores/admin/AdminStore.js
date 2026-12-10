@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { update as updateAdminShellColorPreference } from '@/actions/App/Http/Controllers/Admin/AdminShellColorPreferenceController'
+import { newTeacherStepEmail, newTeacherStepSchool, newTeacherStepCode } from '@/actions/App/Http/Controllers/Admin/AdminController'
 import { start as startImpersonation, stop as stopImpersonation } from '@/actions/App/Http/Controllers/Admin/ImpersonationController'
 import { createResourceStore } from './ResourceStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
@@ -403,7 +404,7 @@ export const useAdminStore = defineStore('AdminAdminStore', {
 
             try {
                 await ensureCsrfCookie()
-                this.api_response = await axios.post('/api/admin/new_teacher_step_email', data)
+                this.api_response = await axios.post(newTeacherStepEmail.url(), data)
                 this.data = this.api_response.data
                 return true
             } catch (error) {
@@ -426,7 +427,7 @@ export const useAdminStore = defineStore('AdminAdminStore', {
 
             try {
                 await ensureCsrfCookie()
-                this.api_response = await axios.post('/api/admin/new_teacher_step_school', data)
+                this.api_response = await axios.post(newTeacherStepSchool.url(), data)
                 this.data = this.api_response.data
                 return true
             } catch (error) {
@@ -449,7 +450,7 @@ export const useAdminStore = defineStore('AdminAdminStore', {
 
             try {
                 await ensureCsrfCookie()
-                this.api_response = await axios.post('/api/admin/new_teacher_step_code', data)
+                this.api_response = await axios.post(newTeacherStepCode.url(), data)
                 this.data = this.api_response.data
                 return true
             } catch (error) {

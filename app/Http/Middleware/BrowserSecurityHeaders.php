@@ -27,6 +27,8 @@ class BrowserSecurityHeaders
             '00-manager',
             'learning-materials/*',
             'explanations/*',
+            'teaching/entry-notifications/*',
+            'up',
         );
         $nonce = $enforceScripts ? Vite::useCspNonce() : null;
         $response = $next($request);
@@ -47,10 +49,13 @@ class BrowserSecurityHeaders
             }
             $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
             $policy = "frame-ancestors 'self'; object-src 'none'; base-uri 'self'";
+            $endpoint = route('security.csp-report', absolute: false);
+            $reporting = "; report-uri {$endpoint}; report-to schooltool-csp";
+            $response->headers->set('Reporting-Endpoints', 'schooltool-csp="'.route('security.csp-report').'"', false);
             if ($enforceScripts) {
-                $policy .= "; script-src 'self' 'nonce-{$nonce}'".$this->developmentScriptOrigin();
+                $policy .= "; script-src 'self' 'nonce-{$nonce}'".$this->developmentScriptOrigin().$reporting;
             } else {
-                $response->headers->set('Content-Security-Policy-Report-Only', "script-src 'self'; ".$policy);
+                $response->headers->set('Content-Security-Policy-Report-Only', "script-src 'self'; ".$policy.$reporting);
             }
             $response->headers->set('Content-Security-Policy', $policy, false);
         }

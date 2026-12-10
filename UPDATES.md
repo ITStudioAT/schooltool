@@ -1,5 +1,14 @@
 # UPDATES
 
+## 3.56.6
+
+### Sicherheit
+
+- Änderungen an Stundenplanrollen, Anmelde-Adressen sowie das Sperren und Löschen von Benutzerkonten werden für die jeweils gewählte Aktion bestätigt und protokolliert.
+- Das Wiederherstellen von Unterrichtssicherungen erfordert eine Bestätigung. Sie gilt nur für die gewählte Sicherung und den betreffenden Wiederherstellungsumfang.
+- Links zur E-Mail-Bestätigung gelten 30 Minuten und können einmal verwendet werden. SEPA-Mandate stehen nach einer Sicherheitsbestätigung im Restaurantportal zum Download bereit.
+- Die Freigabe zur Admin-Selbstregistrierung gilt auch für die API. Aufträge für Unterrichtsbeurteilungen und der Release-Ablauf wurden weiter abgesichert.
+
 ## 3.56.5
 
 ### Sicherheit

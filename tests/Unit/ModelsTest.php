@@ -102,46 +102,48 @@ describe('User Model', function () {
         expect($user->registerDateBookings())->toBeInstanceOf(HasMany::class);
     });
 
-    it('can generate uuid', function () {
+    it('stores only the digest of a verification token', function () {
         $user = User::factory()->create();
-        $uuid = $user->generateUuid();
+        $token = $user->issueEmailVerificationToken();
 
         $user->refresh();
 
-        expect($uuid)->toBeString()
-            ->and(Str::isUuid($uuid))->toBeTrue()
-            ->and($user->uuid)->toBe($uuid)
+        expect($token)->toStartWith($user->id.'.')
+            ->and($user->uuid)->toHaveLength(64)
+            ->and($user->uuid)->not->toBe($token)
+            ->and($user->toArray())->not->toHaveKey('uuid')
             ->and($user->uuid_at)->not->toBeNull();
     });
 
-    it('can check valid uuid', function () {
+    it('matches a verification token digest', function () {
         $user = User::factory()->create();
-        $uuid = $user->generateUuid();
+        $token = $user->issueEmailVerificationToken();
 
         $user->refresh();
 
-        expect($user->checkUuid($uuid))->toBeTrue();
+        expect($user->matchesEmailVerificationToken($token))->toBeTrue();
     });
 
-    it('rejects invalid uuid', function () {
+    it('rejects a mismatched or replaced verification token', function () {
         $user = User::factory()->create();
-        $user->generateUuid();
+        $previousToken = $user->issueEmailVerificationToken();
+        $user->issueEmailVerificationToken();
 
-        expect($user->checkUuid('invalid-uuid'))->toBeFalse();
+        expect($user->matchesEmailVerificationToken($previousToken))->toBeFalse();
     });
 
-    it('rejects expired uuid', function () {
+    it('rejects a verification token after thirty minutes', function () {
         $user = User::factory()->create();
-        $uuid = $user->generateUuid();
-        $user->uuid_at = now()->subHours(3);
+        $token = $user->issueEmailVerificationToken();
+        $user->uuid_at = now()->subMinutes(31);
         $user->save();
 
-        expect($user->checkUuid($uuid))->toBeFalse();
+        expect($user->matchesEmailVerificationToken($token))->toBeFalse();
     });
 
     it('can mark email as verified', function () {
         $user = User::factory()->create(['email_verified_at' => null]);
-        $user->generateUuid();
+        $user->issueEmailVerificationToken();
 
         $user->emailVerified();
 

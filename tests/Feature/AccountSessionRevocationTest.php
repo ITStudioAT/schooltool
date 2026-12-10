@@ -3,6 +3,7 @@
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -49,10 +50,12 @@ it('requires a new login after an administrator suspends and reactivates an acco
     session()->flush();
     Auth::forgetGuards();
     $this->withUnencryptedCookie(config('session.cookie'), '')->actingAs($admin, 'web');
+    confirmSensitiveAdminAction($this, $admin, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS, context: ['ids' => [$this->user->id], 'active' => false]);
     $this->postJson('/api/admin/users20/toggle_is_active', ['user_id' => $this->user->id, 'is_active' => false])
         ->assertOk();
     expect($this->user->refresh()->remember_token)->toBeNull()
         ->and($this->user->auth_session_version)->not->toBeNull();
+    confirmSensitiveAdminAction($this, $admin, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS, context: ['ids' => [$this->user->id], 'active' => true]);
     $this->postJson('/api/admin/users20/toggle_is_active', ['user_id' => $this->user->id, 'is_active' => true])
         ->assertOk();
 

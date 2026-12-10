@@ -27,6 +27,8 @@
                 </v-col>
             </v-row>
         </v-card-text>
+        <ProfileSecurityConfirmation v-model="confirmation" purpose="user-administration"
+            title="Rollenänderung bestätigen" @confirmed="save(data, true)" />
     </v-card>
 </template>
 
@@ -34,9 +36,10 @@
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { useUserWithRoleStore } from '@/stores/admin/UserWithRoleStore'
 import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
-    components: { ImpersonateAccountButton },
+    components: { ImpersonateAccountButton, ProfileSecurityConfirmation },
     setup() {
         return useValidationRulesSetup()
     },
@@ -55,6 +58,7 @@ export default {
             data: {},
             is_edit: false,
             is_valid: false,
+            confirmation: false,
         }
     },
 
@@ -70,8 +74,12 @@ export default {
             this.data.roles.push(role)
         },
 
-        async save(data) {
-            this.userWithRoleStore.saveUserRoles(data)
+        async save(data, confirmed = false) {
+            if (!confirmed) {
+                this.confirmation = true
+                return
+            }
+            if (!await this.userWithRoleStore.saveUserRoles(data)) return
             this.userWithRoleStore.reload++
 
             this.is_edit = false

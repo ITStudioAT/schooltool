@@ -12,7 +12,7 @@ class RegisterStep2Request extends FormRequest
      */
     public function authorize(): bool
     {
-        return true;
+        return (bool) config('spa.register_admin_allowed');
     }
 
     /**

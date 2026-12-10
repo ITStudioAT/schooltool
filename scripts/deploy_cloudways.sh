@@ -425,8 +425,8 @@ command -v php >/dev/null 2>&1 || {
     exit 1
 }
 
-command -v composer >/dev/null 2>&1 || {
-    echo "composer was not found on PATH."
+test -r scripts/release-composer.php || {
+    echo "The pinned release Composer launcher is missing."
     exit 1
 }
 
@@ -555,7 +555,7 @@ if [ -e "$ovh_migration_dir" ] || [ -L "$ovh_migration_dir" ]; then
     fi
 fi
 
-composer install \
+php scripts/release-composer.php install \
     --no-dev \
     --prefer-dist \
     --optimize-autoloader \

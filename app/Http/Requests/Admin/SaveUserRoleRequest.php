@@ -25,7 +25,7 @@ class SaveUserRoleRequest extends FormRequest
         return [
             'id' => 'required|exists:users,id',
             'roles' => 'nullable|array',
-            'roles.*' => 'nullable|string|max:255',
+            'roles.*' => 'required|string|max:255|exists:roles,name',
         ];
     }
 }

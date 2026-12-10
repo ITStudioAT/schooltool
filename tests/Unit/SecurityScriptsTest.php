@@ -3,7 +3,9 @@
 use Checkpoint\Checks\FilePermissionsCheck;
 use Checkpoint\Checks\GitIgnoreCheck;
 use Illuminate\Filesystem\Filesystem;
+use Symfony\Component\Finder\Finder;
 use Symfony\Component\Process\Process;
+use Symfony\Component\Yaml\Yaml;
 
 it('keeps the public opcache reset endpoint disabled', function () {
     $source = file_get_contents(dirname(__DIR__, 2).'/public/reset-opcache.php');
@@ -94,12 +96,13 @@ it('scans every commit in the CI range for recognized credentials', function () 
     $workflow = file_get_contents($basePath.'/.github/workflows/ci.yml');
 
     expect($script)
-        ->toContain("'rev-list', '--reverse'")
-        ->toContain("'show'")
+        ->toContain("'--patch'")
+        ->toContain("'--reverse'")
         ->toContain('Values were intentionally not printed')
         ->and($workflow)
         ->toContain('fetch-depth: 0')
-        ->toContain('check-secret-history.php --base="$base_sha"');
+        ->toContain('check-secret-history.php --base="$base_sha"')
+        ->toContain('check-secret-history.php --history --max-commits=250');
 
     $process = new Process([
         PHP_BINARY,
@@ -124,6 +127,29 @@ it('cancels superseded CI workflows per event and branch revision with bounded j
         ->toContain('timeout-minutes: 45');
 });
 
+it('pins remote GitHub Actions and reusable workflows to a full commit SHA', function (): void {
+    $files = (new Finder)->files()
+        ->in(dirname(__DIR__, 2).'/.github')
+        ->path('/^(?:workflows\/[^\/]+|actions\/.*\/action)\.ya?ml$/');
+    $remoteReferences = [];
+
+    foreach ($files as $file) {
+        $definition = new RecursiveIteratorIterator(new RecursiveArrayIterator(Yaml::parseFile($file->getPathname())));
+
+        foreach ($definition as $key => $value) {
+            if ($key === 'uses' && ! str_starts_with($value, './')) {
+                $remoteReferences[] = $value;
+            }
+        }
+    }
+
+    expect($remoteReferences)->not->toBeEmpty();
+
+    foreach (array_unique($remoteReferences) as $reference) {
+        expect($reference)->toMatch('/^[\w.-]+\/[\w.-]+(?:\/[^@\s]+)?@[0-9a-f]{40}$/');
+    }
+});
+
 it('detects multiple credential types removed in a later commit without printing them', function () {
     $basePath = dirname(__DIR__, 2);
     $filesystem = new Filesystem;
@@ -131,6 +157,8 @@ it('detects multiple credential types removed in a later commit without printing
     $generatedTestKey = 'base64:'.base64_encode(random_bytes(32));
     $generatedGitHub = 'ghp_'.bin2hex(random_bytes(18));
     $generatedApiKey = bin2hex(random_bytes(24));
+    $generatedCloudwaysToken = bin2hex(random_bytes(8));
+    $generatedDbPassword = bin2hex(random_bytes(7));
     $privateKeyHeader = '-----BEGIN '.'OPENSSH PRIVATE KEY-----';
 
     $filesystem->makeDirectory($temporaryRepository);
@@ -154,7 +182,7 @@ it('detects multiple credential types removed in a later commit without printing
 
         $filesystem->put(
             $temporaryRepository.DIRECTORY_SEPARATOR.'.env',
-            "APP_KEY={$generatedTestKey}\nGITHUB_TOKEN={$generatedGitHub}\nOVH_API_KEY={$generatedApiKey}\n{$privateKeyHeader}\n",
+            "APP_KEY={$generatedTestKey}\nGITHUB_TOKEN={$generatedGitHub}\nOVH_API_KEY={$generatedApiKey}\nCLOUDWAYS_API_ACCESS_TOKEN={$generatedCloudwaysToken}\nLEGACY_RESTAURANT_DB_PASSWORD={$generatedDbPassword}\n{$privateKeyHeader}\n",
         );
         $runGit(['add', '.env']);
         $runGit(['commit', '-m', 'Introduce key']);
@@ -176,7 +204,23 @@ it('detects multiple credential types removed in a later commit without printing
             ->toContain('Potential GitHub token introduced')
             ->toContain('Potential API credential introduced')
             ->toContain('Potential Private key introduced')
-            ->not->toContain($generatedTestKey, $generatedGitHub, $generatedApiKey, $privateKeyHeader);
+            ->toContain('Potential Schooltool service credential introduced')
+            ->toContain('Potential Schooltool database or mail credential introduced')
+            ->not->toContain($generatedTestKey, $generatedGitHub, $generatedApiKey, $generatedCloudwaysToken, $generatedDbPassword, $privateKeyHeader);
+
+        $historical = new Process([
+            PHP_BINARY, $basePath.'/scripts/check-secret-history.php', '--history', '--max-commits=2',
+        ], $temporaryRepository);
+        $historical->run();
+        expect($historical->getExitCode())->toBe(1)
+            ->and($historical->getErrorOutput())->toContain('Scanned 2 commits')
+            ->not->toContain($generatedCloudwaysToken, $generatedDbPassword);
+
+        $latest = new Process([
+            PHP_BINARY, $basePath.'/scripts/check-secret-history.php', '--history', '--max-commits=1',
+        ], $temporaryRepository);
+        $latest->mustRun();
+        expect($latest->getOutput())->toContain('1 commits');
     } finally {
         if (is_dir($temporaryRepository)) {
             $iterator = new RecursiveIteratorIterator(

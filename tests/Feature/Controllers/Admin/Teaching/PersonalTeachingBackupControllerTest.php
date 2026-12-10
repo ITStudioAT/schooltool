@@ -28,6 +28,7 @@ use App\Models\User;
 use App\Models\UserGroup;
 use App\Models\UserGroupMember;
 use App\Services\PersonalTeachingBackupService;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingSokratesPdf;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
@@ -37,7 +38,9 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -278,7 +281,7 @@ test('personal restore reinstates all rows references files and settings while p
     $unrelatedGroup = UserGroup::query()->create(['school_id' => $this->school->id, 'created_by_user_id' => $this->owner->id, 'type' => UserGroup::TYPE_OWN, 'name' => 'Andere Anwendung']);
     $schoolHoliday = TeachingHoliday::query()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'scope' => 'school', 'date' => '2026-10-02', 'reason' => 'Schulfrei']);
     $addedCourse = TeachingCourse::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->owner->id]);
-    $this->owner->forceFill(['first_name' => 'Profil bleibt', 'password' => 'new-account-password', 'teaching_behaviour_by_schoolyear' => []])->save();
+    $this->owner->forceFill(['first_name' => 'Profil bleibt', 'password' => Hash::make('new-account-password'), 'teaching_behaviour_by_schoolyear' => []])->save();
     $password = $this->owner->getRawOriginal('password');
     $graph['course']->update(['title' => 'Geändert']);
     DB::table('teaching_course_student_entries')->where('id', $graph['entry']->id)->delete();
@@ -286,6 +289,7 @@ test('personal restore reinstates all rows references files and settings while p
     Storage::disk('local')->put($graph['document']->file_path, 'Verändert');
     Storage::disk('local')->delete($graph['attachment']->file_path);
 
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id, 'new-account-password');
     $this->postJson("/api/admin/teaching/personal-backups/{$backup->id}/restore", ['confirm_restore' => true])->assertOk();
 
     foreach ($graph as $key => $model) {
@@ -337,6 +341,7 @@ test('personal backup routes require authentication and a teaching role', functi
 test('downloaded personal backups can be imported and restored after the server copy is removed', function () {
     $graph = personalTeachingBackupGraph($this->owner, $this->schoolyear);
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT, $backup->id);
     $response = $this->get("/api/admin/teaching/personal-backups/{$backup->id}/download")->assertOk();
     $response->assertDownload("unterricht-sicherung-{$backup->id}.schooltool");
     $contents = $response->streamedContent();
@@ -348,6 +353,8 @@ test('downloaded personal backups can be imported and restored after the server 
         'backup' => UploadedFile::fake()->createWithContent('unterricht.schooltool', $contents),
     ])->assertCreated()->assertJsonMissingPath('data.payload');
     $id = $importedResponse->json('data.id');
+    $this->postJson("/api/admin/teaching/personal-backups/{$id}/restore", ['confirm_restore' => true])->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, $id);
     $this->postJson("/api/admin/teaching/personal-backups/{$id}/restore", ['confirm_restore' => true])->assertOk();
 
     expect($graph['course']->fresh()->title)->toBe('Persönlicher Kurs')
@@ -358,6 +365,7 @@ test('downloaded personal backups can be imported and restored after the server 
 
 test('personal backup import rejects files owned by another user and tampered files', function () {
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT, $backup->id);
     $contents = $this->get("/api/admin/teaching/personal-backups/{$backup->id}/download")->assertOk()->streamedContent();
     $this->actingAs($this->peer, 'sanctum');
     $this->postJson('/api/admin/teaching/personal-backups/import', [
@@ -372,6 +380,7 @@ test('personal backup import rejects files owned by another user and tampered fi
 
 test('personal backup import rejects downloads when the application encryption key no longer matches', function () {
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT, $backup->id);
     $contents = $this->get("/api/admin/teaching/personal-backups/{$backup->id}/download")->assertOk()->streamedContent();
     $originalEncrypter = Crypt::getFacadeRoot();
     Crypt::swap(new Encrypter(random_bytes(32), 'AES-256-CBC'));
@@ -387,6 +396,29 @@ test('personal backup import rejects downloads when the application encryption k
     expect(PersonalTeachingBackup::query()->count())->toBe(1);
 });
 
+test('personal backup download checks the password and configured second email factor of its owner', function () {
+    Notification::fake();
+    $this->owner->forceFill(['is_2fa' => true, 'email_2fa' => 'factor@example.test'])->save();
+    $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->owner, 'web');
+    $download = "/api/admin/teaching/personal-backups/{$backup->id}/download";
+    $this->getJson($download)->assertStatus(428);
+    $confirmation = [
+        'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT,
+        'target_id' => $backup->id,
+    ];
+    $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'wrong-password'])->assertUnprocessable();
+    $start = $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'password'])
+        ->assertOk()->assertJson(['confirmed' => false, 'factor' => 'email']);
+    carryAdminSessionCookie($this, $start);
+    $this->getJson($download)->assertStatus(428);
+    $response = $this->postJson('/api/admin/users/confirm-security', [
+        ...$confirmation, 'password' => 'password', 'code' => lastAdminEmailCode(),
+    ])->assertOk()->assertJsonPath('confirmed', true);
+    carryAdminSessionCookie($this, $response);
+    $this->get($download)->assertDownload("unterricht-sicherung-{$backup->id}.schooltool");
+});
+
 test('personal restore requires explicit confirmation before changing records', function () {
     $course = TeachingCourse::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->owner->id]);
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
@@ -395,10 +427,47 @@ test('personal restore requires explicit confirmation before changing records', 
     expect($course->fresh()->title)->toBe('Aktueller Stand');
 });
 
+test('personal restore requires its own current password and configured second-factor proof for the matching backup', function () {
+    Notification::fake();
+    $this->owner->forceFill(['is_2fa' => true, 'email_2fa' => 'factor@example.test'])->save();
+    $course = TeachingCourse::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->owner->id]);
+    $originalTitle = $course->title;
+    $service = app(PersonalTeachingBackupService::class);
+    $backup = $service->create($this->owner);
+    $otherBackup = $service->create($this->owner);
+    $course->update(['title' => 'Aktueller Stand']);
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->owner, 'web');
+    $url = "/api/admin/teaching/personal-backups/{$backup->id}/restore";
+    $selection = ['confirm_restore' => true];
+    $confirmation = ['target_id' => $backup->id, 'password' => 'password'];
+    $confirmUrl = '/api/admin/users/confirm-security';
+
+    $export = [...$confirmation, 'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT];
+    $response = $this->postJson($confirmUrl, $export)->assertOk()->assertJsonPath('factor', 'email');
+    carryAdminSessionCookie($this, $response);
+    $response = $this->postJson($confirmUrl, [...$export, 'code' => lastAdminEmailCode()])->assertOk()->assertJsonPath('confirmed', true);
+    carryAdminSessionCookie($this, $response);
+    $this->postJson($url, $selection)->assertStatus(428);
+
+    $restore = [...$confirmation, 'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE];
+    $this->postJson($confirmUrl, [...$restore, 'password' => 'wrong-password'])->assertUnprocessable()->assertJsonValidationErrors('password');
+    $response = $this->postJson($confirmUrl, $restore)->assertOk()->assertJson(['confirmed' => false, 'factor' => 'email']);
+    carryAdminSessionCookie($this, $response);
+    $this->postJson($url, $selection)->assertStatus(428);
+    $response = $this->postJson($confirmUrl, [...$restore, 'code' => lastAdminEmailCode()])->assertOk()->assertJsonPath('confirmed', true);
+    carryAdminSessionCookie($this, $response);
+    $this->postJson("/api/admin/teaching/personal-backups/{$otherBackup->id}/restore", $selection)->assertStatus(428);
+    expect($course->fresh()->title)->toBe('Aktueller Stand');
+    $this->postJson($url, $selection)->assertOk();
+    $this->postJson($url, $selection)->assertStatus(428);
+    expect($course->fresh()->title)->toBe($originalTitle);
+});
+
 test('personal restore rejects an id now owned by another teacher without modifying either owner', function () {
     $course = TeachingCourse::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->owner->id]);
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
     $course->update(['user_id' => $this->peer->id, 'title' => 'Jetzt fremd']);
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson("/api/admin/teaching/personal-backups/{$backup->id}/restore", ['confirm_restore' => true])->assertUnprocessable();
     expect($course->fresh()->user_id)->toBe($this->peer->id)->and($course->fresh()->title)->toBe('Jetzt fremd');
 });
@@ -410,6 +479,7 @@ test('personal restore never reclaims a saved child id that now belongs to a for
     $graph['date']->update(['teaching_course_id' => $peerCourse->id, 'content' => 'Fremder Inhalt']);
     $this->deleteJson("/api/admin/teaching/courses/{$graph['course']->id}")->assertNoContent();
 
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson("/api/admin/teaching/personal-backups/{$backup->id}/restore", ['confirm_restore' => true])->assertUnprocessable();
 
     expect($graph['date']->fresh()->teaching_course_id)->toBe($peerCourse->id)
@@ -424,6 +494,7 @@ test('personal restore refuses missing student references without creating user 
     DB::table('users')->where('id', $graph['student']->id)->delete();
     $graph['course']->update(['title' => 'Aktueller Stand']);
     $count = User::query()->count();
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson("/api/admin/teaching/personal-backups/{$backup->id}/restore", ['confirm_restore' => true])->assertUnprocessable();
     expect(fn () => $service->restore($this->owner, $backup))->toThrow(ValidationException::class);
     expect(User::query()->count())->toBe($count)->and($graph['course']->fresh()->title)->toBe('Aktueller Stand');
@@ -437,6 +508,7 @@ test('personal restore refuses a missing central import student without changing
     DB::table('import116')->where('id', $importStudent->id)->delete();
     $course->update(['title' => 'Aktueller Stand']);
 
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson("/api/admin/teaching/personal-backups/{$backup->id}/restore", ['confirm_restore' => true])->assertUnprocessable();
 
     expect($course->fresh()->title)->toBe('Aktueller Stand');
@@ -452,6 +524,7 @@ test('personal restore handles swapped unique entry area names consistently', fu
     $second->update(['name' => 'Bereich A']);
     $first->update(['name' => 'Bereich B']);
 
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson("/api/admin/teaching/personal-backups/{$backup->id}/restore", ['confirm_restore' => true])->assertOk();
 
     expect($first->fresh()->name)->toBe('Bereich A')->and($second->fresh()->name)->toBe('Bereich B');
@@ -464,6 +537,7 @@ test('personal restore rejects corrupted file content before changing current da
     $payload['files'][0]['content'] = base64_encode('Beschädigt');
     $backup->forceFill(['payload' => $payload])->save();
     $graph['course']->update(['title' => 'Aktueller Stand']);
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson("/api/admin/teaching/personal-backups/{$backup->id}/restore", ['confirm_restore' => true])->assertUnprocessable();
     expect($graph['course']->fresh()->title)->toBe('Aktueller Stand');
 });
@@ -472,6 +546,7 @@ test('personal restore protects foreign courses referencing a newly created pers
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
     $curriculum = TeachingCurriculum::query()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->owner->id, 'title' => 'Geteilter Lehrplan', 'topics' => []]);
     $peerCourse = TeachingCourse::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->peer->id, 'teaching_curriculum_id' => $curriculum->id]);
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson("/api/admin/teaching/personal-backups/{$backup->id}/restore", ['confirm_restore' => true])->assertUnprocessable();
     expect($curriculum->fresh())->not->toBeNull()->and($peerCourse->fresh()->teaching_curriculum_id)->toBe($curriculum->id);
 });

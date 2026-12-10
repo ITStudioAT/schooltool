@@ -5,6 +5,7 @@ namespace App\Jobs\Teaching;
 use App\Models\TeachingBackup;
 use App\Models\TeachingBackupRestoreRun;
 use App\Models\User;
+use App\Policies\TeachingBackupPolicy;
 use App\Services\TeachingBackupService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -12,6 +13,7 @@ use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use JsonException;
+use Spatie\Permission\PermissionRegistrar;
 use Throwable;
 
 class RestoreTeachingBackupJob implements ShouldQueue
@@ -79,8 +81,10 @@ class RestoreTeachingBackupJob implements ShouldQueue
         }
 
         $this->lockUserRoles($user);
+        // A persistent worker can retain a previous job's cached role permissions.
+        app(PermissionRegistrar::class)->clearPermissionsCollection();
 
-        if ($user->isExplicitlyInactive() || ! $user->hasAnyRole(['admin', 'teaching_admin', 'super_admin'])) {
+        if ($user->isExplicitlyInactive() || ! app(TeachingBackupPolicy::class)->mayRestore($user)) {
             $this->markFailed($run, 'Keine Berechtigung für die Wiederherstellung.', 'forbidden');
 
             return;

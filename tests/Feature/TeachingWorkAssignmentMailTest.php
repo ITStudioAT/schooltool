@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\MultipleChoice\McTestService;
 use App\Services\PersonalTeachingBackupService;
 use App\Services\TeachingAssessmentQueue;
+use App\Services\TeachingAssessmentRedisRelay;
 use App\Services\TeachingSimulationMailpit;
 use App\Services\TeachingWorkAiExport;
 use App\Services\TeachingWorkAssignmentMail;
@@ -240,10 +241,13 @@ test('relays only new durable assignment mail jobs to Redis and preserves them t
     $queue = 'teaching-assessments';
     $outbox = 'teaching-assignment-mail';
     $database->push((new SendTeachingWorkAssignments(99, 'all', 'old-batch', 'other'))->beforeCommit(), queue: $queue);
-    $redis = Mockery::mock(Illuminate\Contracts\Queue\Queue::class);
-    Queue::partialMock()->shouldReceive('connection')->with('database')->andReturn($database);
-    Queue::shouldReceive('connection')->with('redis')->andReturn($redis);
-    $redis->shouldReceive('push')->twice()->withAnyArgs()->andThrow(new RuntimeException('Synthetic Redis outage'));
+    $redis = $this->mock(TeachingAssessmentRedisRelay::class);
+    $deliveryAttempts = [];
+    $redis->shouldReceive('publish')->twice()->andReturnUsing(function (SendTeachingWorkAssignments $job, string $deliveryId) use (&$deliveryAttempts): void {
+        $deliveryAttempts[] = $deliveryId;
+
+        throw new RuntimeException('Synthetic Redis outage');
+    });
 
     $preview = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
     $params = ['batch_id' => $preview['batch']['id'], 'action' => 'send', 'confirmed' => true];
@@ -252,11 +256,11 @@ test('relays only new durable assignment mail jobs to Redis and preserves them t
     Http::assertNothingSent();
 
     $relayed = [];
-    $redis->shouldReceive('push')->twice()->andReturnUsing(function (SendTeachingWorkAssignments $job, string $data, string $target) use (&$relayed, $queue, $params): string {
-        expect($target)->toBe($queue)->and($job->workId)->toBe($this->work->id)->and($job->batchId)->toBe($params['batch_id']);
+    $redis->shouldReceive('publish')->twice()->andReturnUsing(function (SendTeachingWorkAssignments $job, string $deliveryId) use (&$relayed, &$deliveryAttempts, $params): void {
+        expect($deliveryId)->toBe($deliveryAttempts[count($relayed)])
+            ->and($job->workId)->toBe($this->work->id)
+            ->and($job->batchId)->toBe($params['batch_id']);
         $relayed[] = $job;
-
-        return (string) Str::uuid();
     });
     $relay = app(TeachingAssessmentQueue::class);
     $relay->publishPending();
@@ -277,6 +281,13 @@ test('relays only new durable assignment mail jobs to Redis and preserves them t
     Http::assertSentCount(2);
     $states = $this->getJson($this->url)->assertOk()->json('preview.batch.recipients');
     expect(array_count_values(array_column($states, 'state')))->toMatchArray(['accepted' => 1, 'rejected' => 1]);
+
+    $redis->shouldReceive('hasActiveDelivery')->twice()->andReturn(false);
+    $redis->shouldReceive('forgetAcknowledgement')->twice();
+    $this->travel(301)->seconds();
+    $relay->publishPending();
+    expect($database->size('teaching-relay-awaiting-worker'))->toBe(0);
+    Http::assertSentCount(2);
 });
 
 test('prepares only recipients already released in the selected group and rechecks access before delivery', function (): void {

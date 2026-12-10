@@ -137,12 +137,12 @@ export const useTeacherStore = defineStore('AdminTeacherStore', {
             }
         },
 
-        async toggleIsActive(user_id) {
+        async toggleIsActive(userId, isActive) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                this.answer = await axios.post(`/api/admin/users20/toggle_is_active`, { user_id })
+                this.answer = await axios.post('/api/admin/users20/toggle_is_active', { user_id: userId, is_active: isActive })
                 return true
             } catch (error) {
                 notification.notify({

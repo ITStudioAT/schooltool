@@ -30,7 +30,7 @@ class StandardEmail extends Notification implements ShouldBeEncrypted, ShouldQue
         return ['mail'];
     }
 
-    /** Skip messages queued before the tutoring module was retired. */
+    /** Keep retired messages and legacy SEPA attachments out of mail delivery. */
     public function shouldSend(object $notifiable, string $channel): bool
     {
         return ! in_array($this->data['markdown'] ?? null, [
@@ -41,6 +41,7 @@ class StandardEmail extends Notification implements ShouldBeEncrypted, ShouldQue
             'mails.tutoring.offerRequestStorno',
             'mails.tutoring.offerDeleted',
             'mails.tutoring.offerConfirmedOrRefused',
+            'spa::mails.homepage.sendSepaMandate',
         ], true);
     }
 

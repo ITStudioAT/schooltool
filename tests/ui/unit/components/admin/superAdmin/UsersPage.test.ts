@@ -269,6 +269,68 @@ describe('Users roles list item UI helpers', () => {
         expect(methods.normalizeRoleNames(null)).toEqual([])
     })
 
+    it('sends only the accounts and state captured by the security confirmation', async () => {
+        const pinia = createTestingPinia({
+            createSpy: vi.fn,
+            stubActions: true,
+            initialState: {
+                AdminAdminStore: { action: '', config: { roles: ['super_admin'] } },
+                AdminUser20Store: {
+                    users: [
+                        { id: 12, first_name: 'Ben', last_name: 'Leer', is_active: true, roles: [] },
+                        { id: 13, first_name: 'Ada', last_name: 'Leer', is_active: true, roles: [] },
+                    ],
+                    selected_users: [12],
+                    meta: { total: 2, current_page: 1 },
+                },
+                AdminRoleStore: { roles: [], selected_role: null },
+            },
+        })
+        const userStore = useUserStore(pinia)
+        const capturedConfirmation = vi.fn()
+
+        render(Users, {
+            global: {
+                plugins: [pinia],
+                stubs: {
+                    ...vuetifyStubs,
+                    SearchField: { template: '<div />' },
+                    Pagination: { template: '<div />' },
+                    ProfileSecurityConfirmation: {
+                        props: ['modelValue', 'purpose', 'context', 'title'],
+                        emits: ['update:modelValue', 'confirmed'],
+                        methods: {
+                            approve() {
+                                capturedConfirmation(this.purpose, this.context)
+                                this.$emit('update:modelValue', false)
+                                this.$emit('confirmed')
+                            },
+                        },
+                        template: '<button v-if="modelValue" @click="approve">{{ title }}</button>',
+                    },
+                },
+            },
+        })
+
+        await fireEvent.click(await screen.findByRole('button', { name: 'Sperren' }))
+        expect(userStore.toggleIsActive).not.toHaveBeenCalled()
+        userStore.selected_users = [13]
+        await fireEvent.click(screen.getByRole('button', { name: 'Sperren bestätigen' }))
+
+        expect(capturedConfirmation).toHaveBeenLastCalledWith('admin-account-status', { ids: [12], active: false })
+        expect(userStore.toggleIsActive).toHaveBeenCalledWith(12, false)
+
+        userStore.selected_users = [12, 13]
+        await fireEvent.click(await screen.findByRole('button', { name: 'Löschen' }))
+        await fireEvent.submit(screen.getByText('Benutzer löschen').closest('form')!)
+        expect(userStore.deleteUsers).not.toHaveBeenCalled()
+        userStore.selected_users = [13]
+        await fireEvent.click(screen.getByRole('button', { name: 'Löschen bestätigen' }))
+
+        expect(capturedConfirmation).toHaveBeenLastCalledWith('admin-account-delete', { ids: [12, 13] })
+        expect(userStore.deleteUsers).toHaveBeenCalledWith([12, 13])
+    })
+
     it('formats role labels with title case and spaces', () => {
         const methods = (Users as any).methods
 

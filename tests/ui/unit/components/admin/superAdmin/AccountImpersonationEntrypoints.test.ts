@@ -70,6 +70,7 @@ describe('Account öffnen in Benutzeransichten', () => {
         const origin = path + '?panel=' + panel + '#list'
         const { global, admin, pinia } = await setup(path, origin)
         const store = getStore(pinia) as any
+        store.editDetails?.mockResolvedValue({ ...target, roles: [...target.roles] })
         store[list] = [{ ...target, id: 41, last_name: 'Anderes Konto' }, target]
         store.meta = { current_page: 2, total: 45 }
         store.search_string = 'Testkonto'
@@ -96,6 +97,7 @@ describe('Account öffnen in Benutzeransichten', () => {
 
         const returned = await setup(path, returnUrl)
         const returnedStore = getStore(returned.pinia) as any
+        returnedStore.editDetails?.mockResolvedValue({ ...target, roles: [...target.roles] })
         returnedStore[list] = store[list]
         const reopened = mount(component, { global: returned.global })
         try {

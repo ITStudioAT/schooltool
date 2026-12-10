@@ -594,7 +594,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/navigation/user_menu', [NavigationController::class, 'userMenu']);
 
         // users
-        Route::apiResource('/admin/users', UserController::class)->names('admin.users');
+        Route::apiResource('/admin/users', UserController::class)->middlewareFor('update', StartSession::class)->names('admin.users');
         Route::post('/admin/impersonation/stop', [ImpersonationController::class, 'stop'])
             ->middleware(StartSession::class);
 
@@ -695,8 +695,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/users20/{user}', [UserController::class, 'editDetails'])->whereNumber('user');
         Route::post('/admin/users20/{user}/specialist-invitation', [UserController::class, 'inviteSpecialist'])
             ->middleware([StartSession::class, 'throttle:password-confirmation'])->whereNumber('user');
-        Route::post('/admin/users20/update', [UserController::class, 'updateUser']);
-        Route::post('/admin/users20/store', [UserController::class, 'storeUser']);
+        Route::post('/admin/users20/update', [UserController::class, 'updateUser'])->middleware(StartSession::class);
+        Route::post('/admin/users20/store', [UserController::class, 'storeUser'])->middleware(StartSession::class);
         Route::post('/admin/users20/delete_users', [UserController::class, 'deleteUsers']);
         Route::post('/admin/users20/mark_account_status', [UserController::class, 'markAccountStatus']);
 
@@ -818,8 +818,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/teaching/personal-backups', [PersonalTeachingBackupController::class, 'index'])->name('admin.teaching.personalBackups.index');
         Route::post('/admin/teaching/personal-backups', [PersonalTeachingBackupController::class, 'store'])->name('admin.teaching.personalBackups.store');
         Route::post('/admin/teaching/personal-backups/import', [PersonalTeachingBackupController::class, 'import'])->name('admin.teaching.personalBackups.import');
-        Route::get('/admin/teaching/personal-backups/{backup}/download', [PersonalTeachingBackupController::class, 'download'])->name('admin.teaching.personalBackups.download');
-        Route::post('/admin/teaching/personal-backups/{backup}/restore', [PersonalTeachingBackupController::class, 'restore'])->name('admin.teaching.personalBackups.restore');
+        Route::get('/admin/teaching/personal-backups/{backup}/download', [PersonalTeachingBackupController::class, 'download'])
+            ->middleware(StartSession::class)->name('admin.teaching.personalBackups.download');
+        Route::post('/admin/teaching/personal-backups/{backup}/restore', [PersonalTeachingBackupController::class, 'restore'])
+            ->middleware(StartSession::class)->name('admin.teaching.personalBackups.restore');
         Route::post('/admin/teaching/personal-backups/{backup}/request-recovery', [PersonalTeachingBackupRecoveryController::class, 'requestRecovery'])->name('admin.teaching.personalBackupRecovery.request');
         Route::get('/admin/teaching/personal-backup-recovery', [PersonalTeachingBackupRecoveryController::class, 'index'])->name('admin.teaching.personalBackupRecovery.index');
         Route::post('/admin/teaching/personal-backup-recovery/{backup}/resolve', [PersonalTeachingBackupRecoveryController::class, 'resolve'])->name('admin.teaching.personalBackupRecovery.resolve');
@@ -828,10 +830,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/backups/import', [TeachingBackupController::class, 'import']);
         Route::get('/admin/teaching/backups/restore-runs', [TeachingBackupController::class, 'restoreRuns']);
         Route::get('/admin/teaching/backups/{backup}/preview', [TeachingBackupController::class, 'preview']);
-        Route::post('/admin/teaching/backups/{backup}/restore', [TeachingBackupController::class, 'restore']);
-        Route::post('/admin/teaching/backups/{backup}/restore-full', [TeachingBackupController::class, 'restoreFull']);
-        Route::post('/admin/teaching/backups/{backup}/recover-portal-files', [TeachingBackupController::class, 'recoverPortalFiles']);
-        Route::delete('/admin/teaching/backups/{backup}', [TeachingBackupController::class, 'destroy']);
+        Route::post('/admin/teaching/backups/{backup}/restore', [TeachingBackupController::class, 'restore'])->middleware(StartSession::class);
+        Route::post('/admin/teaching/backups/{backup}/restore-full', [TeachingBackupController::class, 'restoreFull'])->middleware(StartSession::class);
+        Route::post('/admin/teaching/backups/{backup}/recover-portal-files', [TeachingBackupController::class, 'recoverPortalFiles'])->middleware(StartSession::class);
+        Route::delete('/admin/teaching/backups/{backup}', [TeachingBackupController::class, 'destroy'])->middleware(StartSession::class);
         Route::get('/admin/teaching/backups/{backup}/download', [TeachingBackupController::class, 'download'])
             ->middleware(StartSession::class);
         Route::get('/admin/teaching/courses/{course}/performances_pdf', [TeachingCourseController::class, 'coursePerformancesPdf']);
@@ -1267,7 +1269,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/users/destroy_multiple', [UserController::class, 'destroyMultiple']);
         Route::post('/admin/users/send_verification_email', [UserController::class, 'sendVerificationEmail']);
         Route::post('/admin/users/confirm', [UserController::class, 'confirm']);
-        Route::post('/admin/users/save_user_roles', [UserController::class, 'saveUserRoles']);
+        Route::post('/admin/users/save_user_roles', [UserController::class, 'saveUserRoles'])->middleware(StartSession::class);
 
         // roles
         Route::apiResource('/admin/roles', SpaRoleController::class);
@@ -1276,8 +1278,9 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
         // users_with_roles
         Route::get('/admin/users_with_roles/roles', [UserWithRoleController::class, 'roles']);
-        Route::post('/admin/users_with_roles/roles', [UserWithRoleController::class, 'saveUserRoles']);
+        Route::post('/admin/users_with_roles/roles', [UserWithRoleController::class, 'saveUserRoles'])->middleware(StartSession::class);
         Route::apiResource('/admin/users_with_roles', UserWithRoleController::class)
+            ->middlewareFor('update', StartSession::class)
             ->parameters(['users_with_roles' => 'user']);
     });
 

@@ -19,6 +19,7 @@ use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Notifications\DatabaseNotificationCollection;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Lab404\Impersonate\Models\Impersonate as ImpersonateTrait;
@@ -217,6 +218,8 @@ class User extends Authenticatable implements MustVerifyEmailContract
         'token_2fa_2_expires_at',
         'two_factor_secret',
         'two_factor_recovery_codes',
+        'uuid',
+        'uuid_at',
     ];
 
     protected static function booted(): void
@@ -390,14 +393,14 @@ class User extends Authenticatable implements MustVerifyEmailContract
 
     public function sendVerificationEmail()
     {
-        $uuid = $this->generateUuid();
+        $token = $this->issueEmailVerificationToken();
 
         $data = [
             'from_address' => config('mail.from.address'),
             'from_name' => config('mail.from.name'),
             'subject' => 'E-Mail-Verifikation',
             'markdown' => 'spa::mails.admin.sendEmailVerification',
-            'url' => $data['url'] = config('app.url').'/admin/email_verification?email='.$this->email.'&uuid='.$uuid,
+            'url' => rtrim(config('app.url'), '/').'/admin/email_verification#token='.$token,
             'token-expire-time' => config('spa.token_expire_time'),
         ];
 
@@ -409,47 +412,49 @@ class User extends Authenticatable implements MustVerifyEmailContract
         $this->sendVerificationEmail();
     }
 
-    public function sendConfirmEmail()
+    public function issueEmailVerificationToken(): string
     {
-        // XXXXXXXXXXXXXXXXXXXXX
-        $uuid = $this->generateUuid();
-
-        $data = [
-            'from_address' => config('mail.from.address'),
-            'from_name' => config('mail.from.name'),
-            'subject' => 'E-Mail-Verifikation',
-            'markdown' => 'spa::mails.admin.sendEmailVerification',
-            'url' => $data['url'] = config('app.url').'/admin/email_verification?email='.$this->email.'&uuid='.$uuid,
-            'token-expire-time' => config('spa.token_expire_time'),
-        ];
-
-        Notification::route('mail', EmailAliasResolver::resolveConfigured($this->email))->notify(new StandardEmail($data));
-    }
-
-    public function generateUuid(): string
-    {
-        $this->uuid = (string) Str::uuid();
+        $token = $this->getKey().'.'.bin2hex(random_bytes(32));
+        $this->uuid = $this->emailVerificationDigest($token);
         $this->uuid_at = now();
         $this->save();
 
-        return $this->uuid;
+        return $token;
     }
 
-    public function checkUuid($uuid): bool
+    public function matchesEmailVerificationToken(string $token): bool
     {
-        if ($this->uuid !== $uuid || ! $this->uuid_at) {
-            return false;
-        }
+        return $this->uuid !== null && $this->uuid_at !== null
+            && Carbon::parse($this->uuid_at)->gt(now()->subMinutes(config('spa.token_expire_time')))
+            && hash_equals($this->uuid, $this->emailVerificationDigest($token));
+    }
 
-        return $this->uuid_at > now()->subMinutes(config('spa.token_expire_time', 120));
+    private function emailVerificationDigest(string $token): string
+    {
+        return hash('sha256', json_encode([$this->school_id, $this->email, $this->auth_session_version, $token], JSON_THROW_ON_ERROR));
+    }
+
+    public static function redeemEmailVerificationToken(string $token): bool
+    {
+        return DB::transaction(function () use ($token): bool {
+            $user = self::query()->lockForUpdate()->find((int) Str::before($token, '.'));
+            abort_unless($user?->matchesEmailVerificationToken($token), 403, 'Der Bestätigungslink ist ungültig oder abgelaufen.');
+
+            $alreadyVerified = $user->hasVerifiedEmail();
+            $user->emailVerified();
+
+            return ! $alreadyVerified;
+        });
     }
 
     public function emailVerified(): bool
     {
-        $this->markEmailAsVerified();
         $this->uuid = null;
         $this->uuid_at = null;
         $this->save();
+        if (! $this->hasVerifiedEmail()) {
+            $this->markEmailAsVerified();
+        }
 
         return true;
     }

@@ -132,6 +132,16 @@ return [
             'handler' => NullHandler::class,
         ],
 
+        'csp' => [
+            'driver' => 'daily',
+            'path' => storage_path('app/private/security/csp.log'),
+            'level' => 'notice',
+            'days' => 7,
+            'locking' => true,
+            'permission' => 0600,
+            'replace_placeholders' => true,
+        ],
+
         'aba-run-debug' => [
             'driver' => 'daily',
             'path' => storage_path('logs/aba-run-debug.log'),

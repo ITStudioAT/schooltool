@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Services\RestaurantSepaMandatePdfService;
 use App\Services\RestaurantSepaMandateService;
+use App\Services\RestaurantSepaReceiptAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -144,7 +145,7 @@ test('resends the restaurant sepa confirmation code for an active pending flow',
     Notification::assertSentOnDemand(StandardEmail::class, 2);
 });
 
-test('emails the confirmed sepa mandate pdf to the customer and restaurant service email', function () {
+test('notifies the mandate owner and school office with portal access and no attachment', function () {
     $this->school->schoolTool->update([
         'restaurant_service_email' => 'service@test.local',
     ]);
@@ -171,17 +172,8 @@ test('emails the confirmed sepa mandate pdf to the customer and restaurant servi
     ]);
     app(RestaurantSepaMandateService::class)->bootstrapFlow($user);
 
-    $pdfService = Mockery::mock(RestaurantSepaMandatePdfService::class);
-    $pdfService->shouldReceive('createPdfContent')
-        ->once()
-        ->withArgs(function (RestaurantSepaMandate $actual) use ($mandate): bool {
-            return (int) $actual->id === (int) $mandate->id
-                && $actual->flow_uuid === $mandate->flow_uuid
-                && (string) $actual->confirmed_at !== '';
-        })
-        ->andReturn('pdf-test');
-
-    $this->app->instance(RestaurantSepaMandatePdfService::class, $pdfService);
+    $this->freezeTime();
+    $this->mock(RestaurantSepaMandatePdfService::class)->shouldNotReceive('createPdfContent');
 
     $this->postJson('/api/homepage/restaurant/sepa/store', [
         'data' => [
@@ -224,19 +216,19 @@ test('emails the confirmed sepa mandate pdf to the customer and restaurant servi
         ->assertJsonPath('status', 'CONFIRMED');
 
     Notification::assertSentOnDemand(StandardEmail::class, 2);
-    Notification::assertSentOnDemand(StandardEmail::class, function (StandardEmail $notification, array $channels, object $notifiable): bool {
+    Notification::assertSentOnDemand(StandardEmail::class, function (StandardEmail $notification, array $channels, object $notifiable) use ($mandate): bool {
         return ($notifiable->routes['mail'] ?? null) === 'customer@test.local'
-            && ($notification->data['subject'] ?? null) === 'SEPA-Lastschriftmandat als PDF'
-            && ($notification->data['markdown'] ?? null) === 'spa::mails.homepage.sendSepaMandate'
-            && ($notification->attachments['data'] ?? null) === 'pdf-test'
-            && ($notification->attachments['options']['mime'] ?? null) === 'application/pdf';
+            && ($notification->data['markdown'] ?? null) === 'mails.homepage.sepaReceiptReady'
+            && $notification->data['owner'] === true
+            && $notification->data['receipt_url'] === RestaurantSepaReceiptAccess::url($mandate)
+            && $notification->attachments === null;
     });
     Notification::assertSentOnDemand(StandardEmail::class, function (StandardEmail $notification, array $channels, object $notifiable): bool {
         return ($notifiable->routes['mail'] ?? null) === 'service@test.local'
-            && ($notification->data['subject'] ?? null) === 'SEPA-Lastschriftmandat als PDF'
-            && ($notification->data['markdown'] ?? null) === 'spa::mails.homepage.sendSepaMandate'
-            && ($notification->attachments['data'] ?? null) === 'pdf-test'
-            && ($notification->attachments['options']['mime'] ?? null) === 'application/pdf';
+            && ($notification->data['markdown'] ?? null) === 'mails.homepage.sepaReceiptReady'
+            && $notification->data['owner'] === false
+            && $notification->data['receipt_url'] === rtrim(config('app.url'), '/').'/admin/restaurant'
+            && $notification->attachments === null;
     });
 
     $this->postJson('/api/homepage/restaurant/sepa/complete', [

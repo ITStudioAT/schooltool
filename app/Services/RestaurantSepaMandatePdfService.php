@@ -7,22 +7,10 @@ use App\Models\School;
 use App\Support\SafeHtml;
 use Barryvdh\DomPDF\Facade\Pdf as DomPdf;
 use Barryvdh\DomPDF\PDF;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 
 class RestaurantSepaMandatePdfService
 {
-    public function createPdf(RestaurantSepaMandate $mandate): string
-    {
-        $mandate->loadMissing(['user.selectedSchool']);
-
-        $path = $this->pdfDirectory().DIRECTORY_SEPARATOR.$this->filename($mandate);
-
-        $this->renderPdf($this->viewData($mandate), $path);
-
-        return $path;
-    }
-
     public function createPdfContent(RestaurantSepaMandate $mandate): string
     {
         $mandate->loadMissing(['user.selectedSchool']);
@@ -35,9 +23,7 @@ class RestaurantSepaMandatePdfService
      */
     public function createPreviewPdf(School $school, array $settings): string
     {
-        $path = $this->pdfDirectory().DIRECTORY_SEPARATOR.'sepa_lastschriftmandat_vorschau.pdf';
-
-        $this->renderPdf([
+        return $this->pdf([
             'title' => 'SEPA-Lastschriftmandat',
             'school_name' => (string) ($school->long_name ?: $school->short_name ?: ''),
             'email' => 'vorschau@example.test',
@@ -60,9 +46,7 @@ class RestaurantSepaMandatePdfService
             'confirmed_at_label' => now()->format('d.m.Y'),
             'signature_uuid' => 'VORSCHAU',
             'flow_uuid' => 'VORSCHAU',
-        ], $path);
-
-        return $path;
+        ])->output();
     }
 
     /**
@@ -107,14 +91,6 @@ class RestaurantSepaMandatePdfService
     /**
      * @param  array<string, mixed>  $mandate
      */
-    private function renderPdf(array $mandate, string $path): void
-    {
-        $this->pdf($mandate)->save($path);
-    }
-
-    /**
-     * @param  array<string, mixed>  $mandate
-     */
     private function pdf(array $mandate): PDF
     {
         return DomPdf::loadView('pdfs.restaurantSepaMandate', [
@@ -123,16 +99,8 @@ class RestaurantSepaMandatePdfService
             ->setPaper('a4', 'portrait');
     }
 
-    private function filename(RestaurantSepaMandate $mandate): string
+    public function filename(RestaurantSepaMandate $mandate): string
     {
         return Str::slug('sepa_lastschriftmandat', '_').'_'.Str::slug((string) $mandate->flow_uuid, '_').'.pdf';
-    }
-
-    private function pdfDirectory(): string
-    {
-        $directory = storage_path('app/private/pdf');
-        File::ensureDirectoryExists($directory);
-
-        return $directory;
     }
 }

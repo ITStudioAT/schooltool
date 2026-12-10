@@ -28,12 +28,15 @@ use App\Http\Requests\Admin\UserUpdateUserRequest;
 use App\Http\Resources\Admin\PaginateResource;
 use App\Http\Resources\Admin\UserListResource;
 use App\Http\Resources\Admin\UserResource;
+use App\Models\PersonalTeachingBackup;
+use App\Models\TeachingBackup;
 use App\Models\User;
 use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\SpecialistAdminSetup;
 use App\Services\UserService;
+use App\Support\TeachingBackupRestoreSelection;
 use App\Traits\PaginationTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -62,8 +65,69 @@ class UserController extends Controller
         if ($request->input('purpose') === ProfileSecurityConfirmation::SPECIALIST_ADMIN_INVITATION) {
             abort_unless($user->hasAnyRole(['admin', 'super_admin']), 403);
         }
+        if ($request->input('purpose') === ProfileSecurityConfirmation::USER_ADMINISTRATION) {
+            abort_unless($user->hasAnyRole(['admin', 'super_admin']), 403);
+        }
+        $context = null;
+        $purpose = $request->input('purpose');
+        if (in_array($purpose, [ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS], true)) {
+            abort_unless($user->hasAnyRole(['admin', 'super_admin']), 403);
+            $input = $request->validate([
+                'context' => ['required', 'array:ids,active'],
+                'context.ids' => ['required', 'array', 'list', 'min:1'],
+                'context.ids.*' => ['integer', 'min:1'],
+                'context.active' => ['nullable', 'boolean'],
+            ])['context'];
+            $context = UserService::accountSelection($input['ids']);
+            if ($purpose === ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS) {
+                $context['active'] = isset($input['active']) ? (bool) $input['active'] : null;
+            }
+        }
+        if ($purpose === ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE) {
+            abort_unless($user->hasAnyRole(['admin', 'super_admin', 'studentstimetables_admin']), 403);
+            $input = $request->validate([
+                'target_id' => ['required_unless:context.action,create', 'nullable', 'integer', 'min:1'],
+                'context' => ['required', 'array:action,email,role'],
+                'context.action' => ['required', 'in:create,email,role,activate,activate-existing,remove'],
+                'context.email' => ['required_if:context.action,create,email,activate', 'nullable', 'email', 'max:255'],
+                'context.role' => ['required_if:context.action,create', 'nullable', 'in:studentstimetables_admin,studentstimetables_moderator'],
+            ])['context'];
+            $context = match ($input['action']) {
+                'create' => ['action' => 'create', 'email' => $input['email'], 'role' => $input['role']],
+                'email', 'activate' => ['action' => $input['action'], 'email' => $input['email']],
+                'role' => ['action' => 'role', 'role' => $input['role'] ?? null],
+                'activate-existing', 'remove' => ['action' => $input['action']],
+            };
+        }
+        if (in_array($request->input('purpose'), [
+            ProfileSecurityConfirmation::TEACHING_BACKUP_DELETE,
+            ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE,
+            ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE,
+            ProfileSecurityConfirmation::TEACHING_BACKUP_PORTAL_RECOVERY,
+        ], true)) {
+            $target = $request->validate(['target_id' => ['required', 'integer', 'min:1']])['target_id'];
+            $backup = TeachingBackup::findOrFail($target);
+            $ability = $request->input('purpose') === ProfileSecurityConfirmation::TEACHING_BACKUP_DELETE ? 'delete' : 'restore';
+            Gate::forUser($user)->authorize($ability, $backup);
 
-        return response()->json($this->profileSecurity->confirm($request, $user))->header('Cache-Control', 'no-store');
+            if ($request->input('purpose') === ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE) {
+                $context = TeachingBackupRestoreSelection::validated($request, confirmation: true);
+            }
+            if ($request->input('purpose') === ProfileSecurityConfirmation::TEACHING_BACKUP_PORTAL_RECOVERY) {
+                $request->validate(['context' => ['required', 'array:confirm_missing_only'], 'context.confirm_missing_only' => ['accepted']]);
+                $context = TeachingBackupRestoreSelection::MISSING_PORTAL_FILES;
+            }
+        }
+        if (in_array($request->input('purpose'), [
+            ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT,
+            ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE,
+        ], true)) {
+            abort_unless($user->school_id && $user->hasAnyRole(['admin', 'super_admin', 'teaching_admin', 'teacher']), 403);
+            $target = $request->validate(['target_id' => ['required', 'integer', 'min:1']])['target_id'];
+            PersonalTeachingBackup::where('school_id', $user->school_id)->where('user_id', $user->id)->findOrFail($target);
+        }
+
+        return response()->json($this->profileSecurity->confirm($request, $user, context: $context))->header('Cache-Control', 'no-store');
     }
 
     public function loadUsers(UserIndexRequest $request)
@@ -132,7 +196,7 @@ class UserController extends Controller
         }
         $validated = $request->validated();
 
-        $user = $service->update($validated, $auth_user);
+        $user = $service->update($validated, $auth_user, $request);
 
         return response()->json(new UserResource($user), 200);
     }
@@ -144,7 +208,7 @@ class UserController extends Controller
         }
         $validated = $request->validated();
 
-        $user = $service->store($auth_user->school_id, $validated);
+        $user = $service->store($auth_user->school_id, $validated, $auth_user, $request);
 
         return response()->json(new UserResource($user), 200);
     }
@@ -156,7 +220,7 @@ class UserController extends Controller
         }
 
         $validated = $request->validated();
-        $service->delete($auth_user, $validated['data']);
+        $service->delete($auth_user, $validated['data'], $request);
 
         return response()->noContent();
     }
@@ -303,7 +367,7 @@ class UserController extends Controller
         return response()->json(UserListResource::make($user))->header('Cache-Control', 'no-store');
     }
 
-    public function update(UpdateUserRequest $request, User $user)
+    public function update(UpdateUserRequest $request, User $user, UserService $service)
     {
         $this->ensureUserBelongsToSchool($request->user(), $user);
         $validated = $request->validated();
@@ -311,22 +375,32 @@ class UserController extends Controller
 
         $validated = $this->convertConfirmedVerified($validated, $user);
 
-        $user->update($validated);
+        $user = $service->updateManagedProfile($user, $validated, $request->user(), $request);
 
         return response()->json(new UserResource($user), 200);
     }
 
-    public function destroy(User $user)
+    public function destroy(Request $request, User $user, UserService $users)
     {
-        $this->ensureUserBelongsToSchool(request()->user(), $user);
+        $actor = $request->user();
+        $this->ensureUserBelongsToSchool($actor, $user);
         Gate::authorize('delete', $user);
 
-        $user->shouldDelete();
+        DB::transaction(function () use ($request, $actor, $user, $users): void {
+            $target = User::query()->lockForUpdate()->findOrFail($user->id);
+            $this->ensureUserBelongsToSchool($actor, $target);
+            Gate::forUser($actor)->authorize('delete', $target);
+            abort_if($target->roles()->exists(), 403, 'Benutzer kann nicht gelöscht werden, da er noch Rollen inne hat.');
+            $this->profileSecurity->assertConfirmed($request, $actor, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE,
+                consume: true, context: UserService::accountSelection([$target->id]));
+            $users->recordDeletion($actor, $target);
+            $target->shouldDelete();
+        });
 
         return response()->noContent();
     }
 
-    public function destroyMultiple(Request $request)
+    public function destroyMultiple(Request $request, UserService $accounts)
     {
         if (! $auth_user = $this->userHasRole(['admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -337,7 +411,10 @@ class UserController extends Controller
         ])->validate();
         $ids = array_unique(array_map('intval', $validated['ids']));
 
-        DB::transaction(function () use ($ids, $auth_user): void {
+        if ($ids === []) {
+            return response()->noContent();
+        }
+        DB::transaction(function () use ($ids, $auth_user, $request, $accounts): void {
             $users = User::query()
                 ->where('school_id', $auth_user->school_id)
                 ->whereIn('id', $ids)
@@ -353,7 +430,10 @@ class UserController extends Controller
                 abort_if($user->hasDependencies(), 403, 'Benutzer kann nicht gelöscht werden, da noch Daten verknüpft sind.');
             }
 
+            $this->profileSecurity->assertConfirmed($request, $auth_user, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE,
+                consume: true, context: UserService::accountSelection($ids));
             foreach ($users as $user) {
+                $accounts->recordDeletion($auth_user, $user);
                 $user->shouldDelete();
             }
         });
@@ -574,24 +654,10 @@ class UserController extends Controller
     {
         $validated = $request->validated();
 
-        $user = User::query()
-            ->where('email', $validated['email'])
-            ->where('uuid', $validated['uuid'])
-            ->firstOrFail();
+        $verified = User::redeemEmailVerificationToken($validated['token']);
 
-        if ($user->email_verified_at) {
-            $user->emailVerified();
-
-            return response()->json(VerificationResult::ALREADY_VERIFIED, 200);
-        }
-
-        if (! $user->checkUuid($validated['uuid'])) {
-            abort(403, 'Die E-Mail-Verifikation hat nicht geklappt. Vermutlich ist die Zeit abgelaufen.');
-        }
-
-        $user->emailVerified();
-
-        return response()->json(VerificationResult::VERIFICATION_SUCCESS, 200);
+        return response()->json($verified ? VerificationResult::VERIFICATION_SUCCESS : VerificationResult::ALREADY_VERIFIED)
+            ->header('Cache-Control', 'no-store');
     }
 
     public function sendVerificationEmailInitializedFromUser(SendVerificationEmailInitializedFromUserRequest $request)
@@ -610,15 +676,15 @@ class UserController extends Controller
 
         $validated = $request->validated();
         $user_ids = $validated['user_ids'];
-        $role_ids = $validated['role_ids'];
+        $role_ids = $validated['role_ids'] ?? [];
 
         $userService = new UserService;
-        $userService->setNewUserRoles($user_ids, $role_ids, $user);
+        $userService->setNewUserRoles($user_ids, $role_ids, $user, $request);
 
         return response()->noContent();
     }
 
-    public function toggleIsActive(Request $request, AdminService $service)
+    public function toggleIsActive(Request $request, AdminService $service, UserService $accounts)
     {
         if (! $auth_user = $this->userHasRole(['super_admin', 'admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -650,33 +716,40 @@ class UserController extends Controller
             $usersQuery->where('school_id', $auth_user->school_id);
         }
 
-        $users = $usersQuery->get();
-        if ($users->count() !== $userIds->count()) {
-            abort(403, 'Mindestens ein Benutzer wurde nicht gefunden oder gehört nicht zu deiner Schule.');
-        }
-
-        $forceActive = array_key_exists('is_active', $validated) ? (bool) $validated['is_active'] : null;
-        $protectedUser = $users->first(function (User $user) use ($forceActive): bool {
-            $newState = is_bool($forceActive) ? $forceActive : ! (bool) $user->is_active;
-
-            return ! $newState && $user->hasAnyRole(['super_admin', 'admin']);
-        });
-        if ($protectedUser) {
-            abort(403, 'Der Super-Admin oder Admin kann nicht deaktiviert werden');
-        }
-
-        $changedCount = 0;
-
-        foreach ($users as $user) {
-            $newState = is_bool($forceActive) ? $forceActive : ! (bool) $user->is_active;
-            if ((bool) $user->is_active === $newState) {
-                continue;
+        $forceActive = isset($validated['is_active']) ? (bool) $validated['is_active'] : null;
+        [$users, $changed] = DB::transaction(function () use ($usersQuery, $userIds, $forceActive, $request, $auth_user, $accounts): array {
+            $users = $usersQuery->orderBy('id')->lockForUpdate()->get();
+            if ($users->count() !== $userIds->count()) {
+                abort(403, 'Mindestens ein Benutzer wurde nicht gefunden oder gehört nicht zu deiner Schule.');
             }
 
-            $user->is_active = $newState;
-            $user->save();
+            foreach ($users as $user) {
+                $newState = $forceActive ?? ! $user->is_active;
+                abort_if(! $newState && $user->hasAnyRole(['super_admin', 'admin']), 403,
+                    'Der Super-Admin oder Admin kann nicht deaktiviert werden');
+            }
+            $this->profileSecurity->assertConfirmed($request, $auth_user, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS,
+                consume: true, context: UserService::accountSelection($userIds->all()) + ['active' => $forceActive]);
+
+            $changed = [];
+            foreach ($users as $user) {
+                $newState = $forceActive ?? ! $user->is_active;
+                if ((bool) $user->is_active === $newState) {
+                    continue;
+                }
+
+                $before = $accounts->securityState($user);
+                $user->is_active = $newState;
+                $user->save();
+                $accounts->recordAdministration($auth_user, $user, $before);
+                $changed[] = $user;
+            }
+
+            return [$users, $changed];
+        });
+
+        foreach ($changed as $user) {
             $service->informUserToBeBlockedOrNot($user);
-            $changedCount++;
         }
 
         if ($users->count() === 1) {
@@ -684,7 +757,7 @@ class UserController extends Controller
         }
 
         return response()->json([
-            'updated_count' => $changedCount,
+            'updated_count' => count($changed),
             'selected_count' => $users->count(),
             'ids' => $users->pluck('id')->values(),
         ], 200);

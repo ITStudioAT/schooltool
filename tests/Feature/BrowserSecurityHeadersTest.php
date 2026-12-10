@@ -3,7 +3,10 @@
 use App\Models\RestaurantIngredientIcon;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Psr\Log\LoggerInterface;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -15,7 +18,7 @@ it('sends an enforced nonce policy and HSTS on Schooltool application shells', f
         ->assertHeader('X-Content-Type-Options', 'nosniff')
         ->assertHeaderMissing('Content-Security-Policy-Report-Only');
     $policy = $response->headers->get('Content-Security-Policy');
-    expect($policy)->toContain("frame-ancestors 'self'", "script-src 'self'");
+    expect($policy)->toContain("frame-ancestors 'self'", "script-src 'self'", 'report-uri /api/security/csp-report', 'report-to schooltool-csp');
     preg_match("/'nonce-([^']+)'/", $policy, $match);
     expect($match[1] ?? '')->not->toBeEmpty();
     preg_match_all('/<script\b[^>]*>/', $response->getContent(), $tags);
@@ -50,6 +53,71 @@ it('gives the authenticated administration shell a fresh nonce and also enforces
 
 it('issues no HSTS header on plain HTTP', function () {
     $this->get('http://localhost/')->assertOk()->assertHeaderMissing('Strict-Transport-Security');
+});
+
+it('advertises telemetry for HTML still in report-only mode and enforces a script policy for the health page', function () {
+    Route::get('/legacy-csp-fixture', fn () => response('<main>Legacy page</main>'));
+    $legacy = $this->get('https://localhost/legacy-csp-fixture')->assertOk()
+        ->assertHeader('Reporting-Endpoints', 'schooltool-csp="https://localhost/api/security/csp-report"');
+    expect($legacy->headers->get('Content-Security-Policy-Report-Only'))
+        ->toContain("script-src 'self'", 'report-uri /api/security/csp-report', 'report-to schooltool-csp');
+    expect($legacy->headers->get('Content-Security-Policy'))->not->toContain('script-src');
+
+    $health = $this->get('/up')->assertOk()->assertHeaderMissing('Content-Security-Policy-Report-Only');
+    expect($health->headers->get('Content-Security-Policy'))->toContain("script-src 'self' 'nonce-");
+});
+
+it('accepts both browser report formats, records only categories and suppresses duplicate events', function () {
+    $logger = Mockery::mock(LoggerInterface::class);
+    Log::shouldReceive('channel')->twice()->with('csp')->andReturn($logger);
+    $logger->shouldReceive('notice')->once()->with('Browser security policy violation.', [
+        'surface' => 'admin',
+        'directive' => 'script-src-elem',
+        'blocked_type' => 'network',
+        'disposition' => 'report',
+    ]);
+    $logger->shouldReceive('notice')->once()->with('Browser security policy violation.', [
+        'surface' => 'teaching',
+        'directive' => 'script-src',
+        'blocked_type' => 'inline',
+        'disposition' => 'enforce',
+    ]);
+
+    $document = 'https://localhost/admin/profile?private=excluded';
+    $blocked = 'https://scripts.example.test/private?token=excluded';
+    $legacy = json_encode(['csp-report' => [
+        'document-uri' => $document, 'effective-directive' => 'script-src-elem', 'blocked-uri' => $blocked,
+        'disposition' => 'report', 'script-sample' => 'must never be stored', 'referrer' => $document,
+    ]], JSON_THROW_ON_ERROR);
+    $modern = json_encode([[
+        'type' => 'csp-violation', 'url' => $document,
+        'body' => ['effectiveDirective' => 'script-src-elem', 'blockedURL' => $blocked, 'disposition' => 'report'],
+    ], [
+        'type' => 'csp-violation',
+        'body' => [
+            'documentURL' => 'https://localhost/teaching/entry-notifications/50/confirm?signature=excluded',
+            'effectiveDirective' => 'script-src', 'blockedURL' => 'inline', 'disposition' => 'enforce',
+        ],
+    ]], JSON_THROW_ON_ERROR);
+
+    $this->call('POST', '/api/security/csp-report', [], [], [], ['CONTENT_TYPE' => 'application/csp-report'], $legacy)
+        ->assertNoContent()->assertHeaderMissing('Set-Cookie');
+    $this->call('POST', '/api/security/csp-report', [], [], [], ['CONTENT_TYPE' => 'application/reports+json'], $modern)
+        ->assertNoContent()->assertHeaderMissing('Set-Cookie');
+});
+
+it('bounds anonymous telemetry body size and requests per network address', function () {
+    Log::shouldReceive('channel')->with('csp')->never();
+    $uri = '/api/security/csp-report';
+    $headers = ['CONTENT_TYPE' => 'application/reports+json', 'REMOTE_ADDR' => '192.0.2.10'];
+    $this->postJson($uri, ['type' => 'invalid'])->assertStatus(415);
+    $this->call('POST', $uri, [], [], [], $headers, str_repeat(' ', 16_385))->assertStatus(413);
+
+    for ($attempt = 0; $attempt < 19; $attempt++) {
+        $this->call('POST', $uri, [], [], [], $headers, '[]')->assertNoContent();
+    }
+
+    $this->call('POST', $uri, [], [], [], $headers, '[]')->assertTooManyRequests();
 });
 
 it('serves an ingredient SVG only through a sandboxed image response', function () {

@@ -105,6 +105,7 @@
                                 title="JSON-Datei exportieren"
                                 @click="downloadBackup(backup)" />
                             <v-btn
+                                v-if="can_delete_backup"
                                 icon="mdi-delete-outline"
                                 variant="text"
                                 color="error"
@@ -316,7 +317,7 @@
                         JSON exportieren
                     </v-btn>
                     <v-btn
-                        v-if="selected_preview?.portal_recovery_available"
+                        v-if="can_restore_backup && selected_preview?.portal_recovery_available"
                         color="warning"
                         variant="tonal"
                         min-height="44"
@@ -325,6 +326,7 @@
                         Fehlende OVH-Abgaben ergänzen
                     </v-btn>
                     <v-btn
+                        v-if="can_restore_backup"
                         color="error"
                         variant="tonal"
                         prepend-icon="mdi-database-refresh-outline"
@@ -477,7 +479,7 @@
                     <v-btn variant="tonal" :disabled="delete_loading" @click="closeDeleteDialog">
                         Abbrechen
                     </v-btn>
-                    <v-btn color="error" variant="flat" prepend-icon="mdi-delete-outline" :loading="delete_loading" @click="deleteBackup">
+                    <v-btn color="error" variant="flat" prepend-icon="mdi-delete-outline" :loading="delete_loading" @click="delete_security_open = true">
                         Löschen
                     </v-btn>
                 </v-card-actions>
@@ -514,7 +516,7 @@
                         :loading="full_restore_loading"
                         :disabled="!canRestoreFull"
                         min-height="44"
-                        @click="restoreFull">
+                        @click="authorizeFullRestore">
                         {{ full_restore_mode === 'portal_recovery' ? 'OVH-Abgaben ergänzen' : 'Vollständig wiederherstellen' }}
                     </v-btn>
                 </v-card-actions>
@@ -525,6 +527,19 @@
             purpose="teaching-backup-export"
             title="Backup-Download bestätigen"
             @confirmed="downloadConfirmedBackup" />
+        <ProfileSecurityConfirmation
+            v-model="delete_security_open"
+            purpose="teaching-backup-delete"
+            :target-id="selected_delete_backup?.id ?? null"
+            title="Löschen der Sicherung bestätigen"
+            @confirmed="deleteBackup" />
+        <ProfileSecurityConfirmation
+            v-model="restore_security_open"
+            :purpose="pending_restore?.purpose ?? 'teaching-backup-restore'"
+            :target-id="pending_restore?.backupId ?? null"
+            :context="pending_restore?.context ?? null"
+            :title="pending_restore?.title"
+            @confirmed="restoreFull" />
     </v-col>
 </template>
 
@@ -545,6 +560,11 @@ export default {
             importing: false,
             export_confirmation_open: false,
             pending_download_url: '',
+            can_delete_backup: false,
+            can_restore_backup: false,
+            delete_security_open: false,
+            restore_security_open: false,
+            pending_restore: null,
             error: '',
             import_notice: '',
             delete_confirm_open: false,
@@ -623,6 +643,8 @@ export default {
                     axios.get('/api/admin/teaching/backups/restore-runs'),
                 ])
                 this.backups = Array.isArray(backupResponse.data?.data) ? backupResponse.data.data : []
+                this.can_delete_backup = backupResponse.data?.meta?.can_delete === true
+                this.can_restore_backup = backupResponse.data?.meta?.can_restore === true
                 this.restore_runs = Array.isArray(restoreRunResponse.data?.data) ? restoreRunResponse.data.data : []
                 this.restore_queue_health = restoreRunResponse.data?.meta?.queue_health || null
                 this.updateRestoreRunPolling()
@@ -877,7 +899,7 @@ export default {
         },
 
         openFullRestoreDialog(mode = 'full') {
-            if (!this.selected_preview_backup?.id || !this.canRestoreFull) {
+            if (!this.selected_preview_backup?.id || !this.canRestoreFull || !this.can_restore_backup) {
                 return
             }
 
@@ -893,19 +915,34 @@ export default {
             this.full_restore_confirm_open = false
         },
 
+        authorizeFullRestore() {
+            if (!this.full_restore_confirm_open || !this.canRestoreFull || !this.can_restore_backup || !this.selected_preview_backup?.id) return
+
+            const portalRecovery = this.full_restore_mode === 'portal_recovery'
+            this.pending_restore = {
+                backupId: this.selected_preview_backup.id,
+                purpose: portalRecovery ? 'teaching-backup-portal-recovery' : 'teaching-backup-restore',
+                context: portalRecovery ? { confirm_missing_only: true } : null,
+                title: portalRecovery ? 'Wiederherstellung fehlender OVH-Abgaben bestätigen' : 'Vollständige Wiederherstellung bestätigen',
+            }
+            this.restore_security_open = true
+        },
+
         async restoreFull() {
-            if (!this.canRestoreFull || !this.selected_preview_backup?.id) {
+            const pendingRestore = this.pending_restore
+            if (!pendingRestore || this.full_restore_loading) {
                 return
             }
 
+            this.pending_restore = null
             this.full_restore_loading = true
             this.restore_error = ''
             this.restore_result = null
 
             try {
-                const endpoint = '/api/admin/teaching/backups/' + this.selected_preview_backup.id
-                const response = this.full_restore_mode === 'portal_recovery'
-                    ? await axios.post(endpoint + '/recover-portal-files', { confirm_missing_only: true })
+                const endpoint = '/api/admin/teaching/backups/' + pendingRestore.backupId
+                const response = pendingRestore.purpose === 'teaching-backup-portal-recovery'
+                    ? await axios.post(endpoint + '/recover-portal-files', pendingRestore.context)
                     : await axios.post(endpoint + '/restore-full')
                 this.restore_result = response.data?.data || null
                 this.closeRestorePreviewAfterSuccess()

@@ -4,6 +4,7 @@ use Illuminate\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
 require_once dirname(__DIR__, 2).'/scripts/release-policy.php';
+require_once dirname(__DIR__, 2).'/scripts/release-composer.php';
 
 function releasePolicyGit(string $directory, string ...$arguments): string
 {
@@ -54,53 +55,90 @@ afterEach(function (): void {
     expect((new Filesystem)->deleteDirectory($directory))->toBeTrue();
 });
 
-it('audits the exact committed lock file and blocks an unavailable or failing dependency audit', function (string $fixture): void {
+it('audits both exact committed locks and fails closed before deployment', function (string $fixture): void {
     $lock = '{"packages":[{"name":"example/fixture","version":"2.0.0"}],"packages-dev":[]}';
+    $npmManifest = '{"name":"example","version":"1.0.0","devDependencies":{"fixture":"^7.0.0"}}';
+    $npmLock = '{"lockfileVersion":3,"packages":{"":{"name":"example","version":"1.0.0","devDependencies":{"fixture":"^7.0.0"}},"node_modules/fixture":{"version":"7.1.0"}}}';
     releasePolicyWrite($this->policyDirectory, 'composer.lock', $lock);
-    releasePolicyWrite($this->policyDirectory, 'composer.json', '{"config":{"audit":{"ignore":["fixture-advisory"]}}}');
+    releasePolicyWrite($this->policyDirectory, 'composer.json', '{"name":"schooltool/fixture","config":{"policy":{"advisories":{"audit":{"ignore":["fixture-advisory"]}}}}}');
+    releasePolicyWrite($this->policyDirectory, 'package.json', $npmManifest);
+    releasePolicyWrite($this->policyDirectory, 'package-lock.json', $fixture === 'npm lock stale' ? str_replace('^7.0.0', '^8.0.0', $npmLock) : $npmLock);
     $commit = releasePolicyCommit($this->policyDirectory);
     releasePolicyWrite($this->policyDirectory, 'composer.lock', '{"packages":[],"packages-dev":[]}');
+    releasePolicyWrite($this->policyDirectory, 'package-lock.json', '{}');
 
     $fakeComposer = <<<'PHP'
         <?php
         $stagedLock = json_decode(file_get_contents('composer.lock'), true);
         $manifest = json_decode(file_get_contents('composer.json'), true);
         if (($stagedLock['packages'][0]['version'] ?? null) !== '2.0.0'
-            || isset($manifest['config']) || !in_array('--locked', $argv, true)
             || !in_array('--no-plugins', $argv, true) || !in_array('--no-scripts', $argv, true)) {
             exit(9);
         }
         $fixture = FIXTURE_RESULT;
-        if ($fixture === 'unavailable') {
+        if (in_array('validate', $argv, true)) {
+            exit(($manifest['name'] ?? null) === 'schooltool/fixture' && in_array('--strict', $argv, true) && $fixture !== 'composer lock stale' ? 0 : 9);
+        }
+        if (isset($manifest['config']) || !in_array('audit', $argv, true) || !in_array('--locked', $argv, true)) {
+            exit(9);
+        }
+        if ($fixture === 'composer unavailable') {
             exit(1);
         }
-        echo $fixture === 'finding'
+        echo $fixture === 'composer finding'
             ? '{"advisories":{"example/fixture":[{"advisoryId":"fixture-advisory"}]},"abandoned":[]}'
             : '{"advisories":[],"abandoned":[]}';
         PHP;
-    $bin = $this->policyDirectory.'/bin';
-    $fakeScript = $bin.'/audit-fixture.php';
-    releasePolicyWrite($this->policyDirectory, 'bin/audit-fixture.php', str_replace('FIXTURE_RESULT', var_export($fixture, true), $fakeComposer));
-    if (PHP_OS_FAMILY === 'Windows') {
-        releasePolicyWrite($this->policyDirectory, 'bin/composer.bat', '@"'.PHP_BINARY.'" "'.$fakeScript.'" %*');
-    } else {
-        releasePolicyWrite($this->policyDirectory, 'bin/composer', "#!/bin/sh\nexec ".escapeshellarg(PHP_BINARY).' '.escapeshellarg($fakeScript).' "$@"');
-        chmod($bin.'/composer', 0700);
-    }
-
-    $originalPath = getenv('PATH');
-    putenv('PATH='.$bin.PATH_SEPARATOR.$originalPath);
-    try {
-        $audit = fn (): array => SchooltoolReleasePolicy::auditDependencies($this->policyDirectory, $commit);
-        if ($fixture === 'clean') {
-            expect($audit())->toBe(['commit' => $commit, 'audit' => 'composer-locked', 'lock_sha256' => hash('sha256', $lock)]);
-        } else {
-            expect($audit)->toThrow(RuntimeException::class, 'Composer dependency audit did not pass');
+    $fakeNpm = <<<'PHP'
+        <?php
+        $stagedLock = json_decode(file_get_contents('package-lock.json'), true);
+        if (($stagedLock['packages']['node_modules/fixture']['version'] ?? null) !== '7.1.0'
+            || !in_array('audit', $argv, true) || !in_array('--audit-level=high', $argv, true)
+            || !in_array('--include=dev', $argv, true) || !in_array('--ignore-scripts', $argv, true)) {
+            exit(9);
         }
-    } finally {
-        $originalPath === false ? putenv('PATH') : putenv('PATH='.$originalPath);
+        $fixture = FIXTURE_RESULT;
+        if ($fixture === 'npm unavailable') {
+            exit(1);
+        }
+        $high = (int) ($fixture === 'npm high');
+        $critical = (int) ($fixture === 'npm critical');
+        echo json_encode(['vulnerabilities' => [], 'metadata' => ['vulnerabilities' => ['high' => $high, 'critical' => $critical]]]);
+        PHP;
+    releasePolicyWrite($this->policyDirectory, 'composer-audit-fixture.php', str_replace('FIXTURE_RESULT', var_export($fixture, true), $fakeComposer));
+    releasePolicyWrite($this->policyDirectory, 'npm-audit-fixture.php', str_replace('FIXTURE_RESULT', var_export($fixture, true), $fakeNpm));
+
+    $audit = fn (): array => SchooltoolReleasePolicy::auditDependencies(
+        $this->policyDirectory,
+        $commit,
+        [PHP_BINARY, $this->policyDirectory.'/composer-audit-fixture.php'],
+        [PHP_BINARY, $this->policyDirectory.'/npm-audit-fixture.php'],
+    );
+    if ($fixture === 'clean') {
+        expect($audit())->toBe([
+            'commit' => $commit,
+            'audit' => 'composer-and-npm-locked',
+            'lock_sha256' => hash('sha256', $lock),
+            'npm_lock_sha256' => hash('sha256', $npmLock),
+        ]);
+    } else {
+        $expected = match ($fixture) {
+            'composer lock stale' => 'failed strict validation',
+            'composer finding', 'composer unavailable' => 'Composer dependency audit did not pass',
+            'npm lock stale' => 'lock file for the exact release are inconsistent',
+            default => 'npm dependency audit did not pass',
+        };
+        expect($audit)->toThrow(RuntimeException::class, $expected);
     }
-})->with(['clean', 'finding', 'unavailable']);
+})->with(['clean', 'composer lock stale', 'composer finding', 'composer unavailable', 'npm lock stale', 'npm high', 'npm critical', 'npm unavailable']);
+
+it('keeps the CI Composer pin aligned with the release tool', function (): void {
+    $workflow = file_get_contents(dirname(__DIR__, 2).'/.github/workflows/ci.yml');
+
+    expect($workflow)
+        ->toContain("SCHOOLTOOL_RELEASE_COMPOSER_VERSION: '".SchooltoolReleaseComposer::VERSION."'")
+        ->not->toMatch('/tools: composer:[0-9]/');
+});
 
 it('classifies version notes and generated documentation together', function (): void {
     releasePolicyWrite($this->policyDirectory, 'config/schooltool.php', str_replace('3.48.7', '3.49.0', $this->policyConfig));

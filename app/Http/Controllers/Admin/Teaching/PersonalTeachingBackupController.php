@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\PersonalTeachingBackupDeliveryService;
 use App\Services\PersonalTeachingBackupFileService;
 use App\Services\PersonalTeachingBackupService;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -48,9 +49,10 @@ class PersonalTeachingBackupController extends Controller
         return response()->json(['data' => $this->metadata($backup)], 201);
     }
 
-    public function download(PersonalTeachingBackup $backup, PersonalTeachingBackupFileService $files): StreamedResponse
+    public function download(Request $request, PersonalTeachingBackup $backup, PersonalTeachingBackupFileService $files, ProfileSecurityConfirmation $profileSecurity): StreamedResponse
     {
-        $this->authorizeBackup($backup);
+        $user = $this->authorizeBackup($backup);
+        $profileSecurity->assertConfirmed($request, $user, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT, (int) $backup->id);
         $contents = $files->contents($backup);
 
         return response()->streamDownload(function () use ($contents): void {
@@ -62,9 +64,10 @@ class PersonalTeachingBackupController extends Controller
         ]);
     }
 
-    public function restore(RestorePersonalTeachingBackupRequest $request, PersonalTeachingBackup $backup, PersonalTeachingBackupService $service): JsonResponse
+    public function restore(RestorePersonalTeachingBackupRequest $request, PersonalTeachingBackup $backup, PersonalTeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
     {
         $user = $this->authorizeBackup($backup);
+        $profileSecurity->assertConfirmed($request, $user, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, (int) $backup->id, consume: true);
         $service->restore($user, $backup);
 
         return response()->json(['data' => ['restored' => true]]);

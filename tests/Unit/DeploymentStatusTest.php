@@ -16,7 +16,7 @@ beforeEach(function (): void {
         $filesystem->ensureDirectoryExists($this->deploymentDirectory.'/'.$path);
     }
 
-    foreach (['scripts/deployment-status.php', 'scripts/deploy_cloudways.sh', 'public/deployment-status.php'] as $path) {
+    foreach (['scripts/deployment-status.php', 'scripts/deploy_cloudways.sh', 'scripts/release-composer.php', 'public/deployment-status.php'] as $path) {
         $filesystem->copy(dirname(__DIR__, 2).'/'.$path, $this->deploymentDirectory.'/'.$path);
     }
 });
@@ -158,14 +158,10 @@ fi
 if [ "$1" = scripts/source-manifest.php ] && [ "$TEST_FAILURE" = prebackend ]; then
     exit 1
 fi
-exit 0
-BASH);
-    writeStatusFixtureExecutable($directory, 'composer', <<<'BASH'
-#!/usr/bin/bash
-printf 'composer install\n' >> calls.log
-if [ "$TEST_FAILURE" = backend ]; then
+if [ "$1 $2" = 'scripts/release-composer.php install' ] && [ "$TEST_FAILURE" = backend ]; then
     exit 1
 fi
+exit 0
 BASH);
     writeStatusFixtureExecutable($directory, 'flock', "#!/usr/bin/bash\nexit 0\n");
     writeStatusFixtureExecutable($directory, 'pgrep', "#!/usr/bin/bash\nexit 1\n");
@@ -207,7 +203,7 @@ it('announces before maintenance and reports completion only after the applicati
     $calls = file_get_contents($this->deploymentDirectory.'/calls.log');
 
     expect($process->isSuccessful())->toBeTrue($process->getErrorOutput())
-        ->and($calls)->toMatch('/queue:health-check.*deployment-status.php scheduled.*artisan down --render=maintenance --retry=15.*composer install.*artisan up.*deployment-status.php completed/s')
+        ->and($calls)->toMatch('/queue:health-check.*deployment-status.php scheduled.*artisan down --render=maintenance --retry=15.*release-composer\.php install.*artisan up.*deployment-status.php completed/s')
         ->and(readStatus($this->deploymentDirectory)['state'])->toBe('completed')
         ->and(is_file($this->deploymentDirectory.'/storage/framework/down'))->toBeFalse();
 

@@ -109,6 +109,34 @@ describe('Admin two-factor challenge', () => {
 
     afterEach(() => vi.restoreAllMocks())
 
+    it.each(['NEW_TEACHER_TOKEN_WRONG', 'NEW_TEACHER_OK'])(
+        'opens a fresh admin document only after verified teacher enrollment: %s',
+        async outcome => {
+            const context: any = {
+                data: { school_id: 7, email: 'teacher@example.test', token: '123456' },
+                adminStore: {
+                    newTeacherStepCode: vi.fn(async () => {
+                        context.data = { step: outcome }
+                        return true
+                    }),
+                    loadConfig: vi.fn(),
+                },
+            }
+
+            await methods.newTeacherStepCode.call(context)
+            expect(context.adminStore.newTeacherStepCode).toHaveBeenCalledWith({
+                step: 'NEW_TEACHER_INPUT_CODE', school_id: 7, email: 'teacher@example.test', token: '123456',
+            })
+            if (outcome === 'NEW_TEACHER_OK') {
+                expect(window.location.replace).toHaveBeenCalledWith('/admin')
+            } else {
+                expect(window.location.replace).not.toHaveBeenCalled()
+                expect(context.step).toBe('NEW_TEACHER_TOKEN_WRONG')
+            }
+            expect(context.adminStore.loadConfig).not.toHaveBeenCalled()
+        },
+    )
+
     it('does not navigate until new authenticator setup succeeds and recovery codes are shown', async () => {
         const context: any = {
             step: 'LOGIN_ENTER_TOKEN',

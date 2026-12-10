@@ -252,13 +252,7 @@ test('restaurant admin can preview the sepa form pdf', function () {
         ->once()
         ->with('a4', 'portrait')
         ->andReturnSelf();
-    $wrapper->shouldReceive('save')
-        ->once()
-        ->withArgs(function (string $path): bool {
-            file_put_contents($path, '%PDF-1.4 Vorschau');
-
-            return true;
-        });
+    $wrapper->shouldReceive('output')->once()->andReturn('%PDF-1.4 Vorschau');
 
     DomPdf::shouldReceive('loadView')
         ->once()
@@ -275,7 +269,10 @@ test('restaurant admin can preview the sepa form pdf', function () {
     $this->actingAs($this->admin, 'sanctum')
         ->get('/api/admin/restaurant/sepa-settings/preview')
         ->assertOk()
-        ->assertHeader('content-type', 'application/pdf');
+        ->assertHeader('content-type', 'application/pdf')
+        ->assertHeader('content-disposition', 'inline; filename="sepa_lastschriftmandat_vorschau.pdf"')
+        ->assertStreamedContent('%PDF-1.4 Vorschau');
+    $this->assertFileDoesNotExist(storage_path('app/private/pdf/sepa_lastschriftmandat_vorschau.pdf'));
 });
 
 test('restaurant admin can update school wide online ordering settings', function () {

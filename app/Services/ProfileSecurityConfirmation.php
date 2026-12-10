@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -24,6 +25,26 @@ class ProfileSecurityConfirmation
 
     public const TEACHING_BACKUP_EXPORT = 'teaching-backup-export';
 
+    public const TEACHING_BACKUP_DELETE = 'teaching-backup-delete';
+
+    public const TEACHING_BACKUP_RESTORE = 'teaching-backup-restore';
+
+    public const TEACHING_BACKUP_PARTIAL_RESTORE = 'teaching-backup-partial-restore';
+
+    public const TEACHING_BACKUP_PORTAL_RECOVERY = 'teaching-backup-portal-recovery';
+
+    public const PERSONAL_TEACHING_BACKUP_EXPORT = 'personal-teaching-backup-export';
+
+    public const PERSONAL_TEACHING_BACKUP_RESTORE = 'personal-teaching-backup-restore';
+
+    public const USER_ADMINISTRATION = 'user-administration';
+
+    public const TIMETABLE_ACCOUNT_CHANGE = 'timetable-account-change';
+
+    public const ADMIN_ACCOUNT_DELETE = 'admin-account-delete';
+
+    public const ADMIN_ACCOUNT_STATUS = 'admin-account-status';
+
     public const SPECIALIST_ADMIN_INVITATION = 'specialist-admin-invitation';
 
     public const TWO_FACTOR = 'two-factor';
@@ -32,6 +53,17 @@ class ProfileSecurityConfirmation
 
     private const CHALLENGE = 'auth.profile_confirmation_challenge';
 
+    private const ONE_USE_PURPOSES = [
+        self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
+        self::TEACHING_BACKUP_PORTAL_RECOVERY, self::PERSONAL_TEACHING_BACKUP_RESTORE, self::USER_ADMINISTRATION,
+        self::TIMETABLE_ACCOUNT_CHANGE, self::ADMIN_ACCOUNT_DELETE, self::ADMIN_ACCOUNT_STATUS,
+    ];
+
+    private const CONTEXT_PURPOSES = [
+        self::TEACHING_BACKUP_PARTIAL_RESTORE, self::TEACHING_BACKUP_PORTAL_RECOVERY,
+        self::TIMETABLE_ACCOUNT_CHANGE, self::ADMIN_ACCOUNT_DELETE, self::ADMIN_ACCOUNT_STATUS,
+    ];
+
     public function __construct(
         private readonly AdminEmailCodes $codes,
         private readonly AdminService $admin,
@@ -39,8 +71,11 @@ class ProfileSecurityConfirmation
         private readonly ImpersonateManager $impersonation,
     ) {}
 
-    /** @return array{confirmed: bool, factor?: string} */
-    public function confirm(Request $request, User $user): array
+    /**
+     * @param  array<string, mixed>|null  $context
+     * @return array{confirmed: bool, factor?: string}
+     */
+    public function confirm(Request $request, User $user, ?array $context = null): array
     {
         $this->ensureBrowserIdentity($request, $user);
         $user = $user->fresh() ?? abort(403);
@@ -48,21 +83,31 @@ class ProfileSecurityConfirmation
         $data = $request->validate([
             'purpose' => ['required', 'in:'.implode(',', [
                 self::EMAIL, self::PASSWORD, self::SEPA_EXPORT, self::TEACHING_BACKUP_EXPORT, self::SPECIALIST_ADMIN_INVITATION, self::TWO_FACTOR,
+                self::PERSONAL_TEACHING_BACKUP_EXPORT, ...self::ONE_USE_PURPOSES,
             ])],
             'password' => ['required', 'string', 'max:255'],
             'code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/'],
+            'target_id' => ['required_if:purpose,'.implode(',', [
+                self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
+                self::TEACHING_BACKUP_PORTAL_RECOVERY, self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PERSONAL_TEACHING_BACKUP_RESTORE,
+            ]), 'nullable', 'integer', 'min:1'],
         ]);
         if (! $user->getAuthPassword() || ! Hash::check($data['password'], $user->getAuthPassword())) {
             throw ValidationException::withMessages(['password' => 'Das eingegebene Kennwort ist nicht korrekt.']);
         }
 
         $purpose = $data['purpose'];
+        abort_if(in_array($purpose, self::CONTEXT_PURPOSES, true) && $context === null, 422, 'Die Aktion konnte nicht bestätigt werden.');
+        $contextHash = $this->contextHash($context);
+        $targetId = isset($data['target_id']) ? (int) $data['target_id'] : null;
         $code = $data['code'] ?? null;
         $session = $request->session();
         $factor = $this->factor($user);
-        abort_if((in_array($purpose, [self::SEPA_EXPORT, self::TEACHING_BACKUP_EXPORT, self::SPECIALIST_ADMIN_INVITATION], true)
-            || ($purpose === self::PASSWORD && $user->requiresAuthenticator()))
-            && $factor !== 'authenticator', 428, 'Richten Sie zuerst Ihre Authenticator-App ein.');
+        $requiresAuthenticator = in_array($purpose, [self::SEPA_EXPORT, self::TEACHING_BACKUP_EXPORT, self::SPECIALIST_ADMIN_INVITATION], true)
+            || (in_array($purpose, self::ONE_USE_PURPOSES, true) && $purpose !== self::PERSONAL_TEACHING_BACKUP_RESTORE)
+            || (in_array($purpose, [self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PERSONAL_TEACHING_BACKUP_RESTORE, self::PASSWORD], true)
+                && $user->requiresAuthenticator());
+        abort_if($requiresAuthenticator && $factor !== 'authenticator', 428, 'Richten Sie zuerst Ihre Authenticator-App ein.');
         if ($factor === 'authenticator') {
             if ($code === null) {
                 return ['confirmed' => false, 'factor' => $factor];
@@ -72,19 +117,19 @@ class ProfileSecurityConfirmation
             }
         } elseif ($factor === 'email') {
             $challengeKey = self::CHALLENGE.'.'.$purpose;
-            $context = $session->get($challengeKey);
+            $challenge = $session->get($challengeKey);
             if ($code === null) {
-                $context = Str::random(40);
+                $challenge = ['nonce' => Str::random(40), 'target_id' => $targetId, 'context_hash' => $contextHash];
                 $this->admin->sendEmailCode(
-                    $user, AdminEmailCodePurpose::ProfileSecurityConfirmation, $user->email_2fa, 'Sicherheitsänderung bestätigen', $context,
+                    $user, AdminEmailCodePurpose::ProfileSecurityConfirmation, $user->email_2fa, 'Sicherheitsänderung bestätigen', $challenge['nonce'],
                 );
-                $session->put($challengeKey, $context);
+                $session->put($challengeKey, $challenge);
 
                 return ['confirmed' => false, 'factor' => $factor];
             }
-            if (! is_string($context) || ! $this->codes->verify(
-                $user, AdminEmailCodePurpose::ProfileSecurityConfirmation, $user->email_2fa, $code, $context,
-            )) {
+            if (! is_array($challenge) || ($challenge['target_id'] ?? null) !== $targetId
+                || ($challenge['context_hash'] ?? null) !== $contextHash
+                || ! $this->codes->verify($user, AdminEmailCodePurpose::ProfileSecurityConfirmation, $user->email_2fa, $code, $challenge['nonce'])) {
                 $this->invalidCode();
             }
             $session->forget($challengeKey);
@@ -94,19 +139,37 @@ class ProfileSecurityConfirmation
         $session->passwordConfirmed();
         $session->put(self::PROOF.'.'.$purpose, [
             'identity' => $this->fingerprint($user),
-            'expires_at' => now()->addMinutes(10)->timestamp,
+            'expires_at' => now()->addMinutes(in_array($purpose, self::ONE_USE_PURPOSES, true) ? 5 : 10)->timestamp,
+            'target_id' => $targetId,
+            'context_hash' => $contextHash,
+            'nonce' => Str::random(40),
         ]);
 
         return ['confirmed' => true];
     }
 
-    public function assertConfirmed(Request $request, User $user, string $purpose): void
+    /** @param array<string, mixed>|null $context */
+    public function assertConfirmed(Request $request, User $user, string $purpose, ?int $targetId = null, bool $consume = false, ?array $context = null): void
     {
         $this->ensureBrowserIdentity($request, $user);
         $proof = $request->session()->get(self::PROOF.'.'.$purpose);
         abort_unless(is_array($proof) && ($proof['expires_at'] ?? 0) > now()->timestamp
+            && ($proof['target_id'] ?? null) === $targetId
+            && ($proof['context_hash'] ?? null) === $this->contextHash($context)
             && hash_equals($this->fingerprint($user), $proof['identity'] ?? ''), 428,
             'Bestätigen Sie zuerst Ihr aktuelles Kennwort und, falls eingerichtet, Ihren zweiten Faktor.');
+        if ($consume) {
+            abort_unless(is_string($proof['nonce'] ?? null) && Cache::store('database')->add(
+                'profile-security-consumed:'.$proof['nonce'], true, now()->setTimestamp($proof['expires_at']),
+            ), 428, 'Bestätigen Sie die Aktion erneut.');
+            $request->session()->forget(self::PROOF.'.'.$purpose);
+        }
+    }
+
+    /** @param array<string, mixed>|null $context */
+    private function contextHash(?array $context): ?string
+    {
+        return $context === null ? null : hash('sha256', json_encode($context, JSON_THROW_ON_ERROR));
     }
 
     public function requireExistingFactorConfirmation(Request $request, User $user): void

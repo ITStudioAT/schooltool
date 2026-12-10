@@ -10,8 +10,11 @@ use App\Http\Resources\Admin\PaginateResource;
 use App\Http\Resources\Admin\TeacherResource;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
+use App\Services\UserService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 class AdminUserController extends Controller
@@ -46,36 +49,40 @@ class AdminUserController extends Controller
         ]);
     }
 
-    public function store(AdminUserStoreRequest $request): JsonResponse
+    public function store(AdminUserStoreRequest $request, ProfileSecurityConfirmation $security, UserService $accounts): JsonResponse
     {
         $roleName = $this->roleName($request);
         $authUser = $this->authorizedUser();
         $validated = $request->validated();
         $this->assertUniqueUserFields($authUser->school_id, $validated);
 
-        $user = User::create([
-            'school_id' => $authUser->school_id,
-            'short' => $this->normalizedShort($validated),
-            'last_name' => $validated['last_name'],
-            'first_name' => $validated['first_name'] ?? null,
-            'email' => $validated['email'],
-            'password' => null,
-        ]);
-        $user->email_verified_at = now();
-        $user->confirmed_at = now();
-        $user->is_active = 1;
-        $user->save();
+        $security->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+            consume: true, context: ['action' => 'create', 'email' => $validated['email'], 'role' => $roleName]);
+        $user = DB::transaction(function () use ($authUser, $validated, $roleName, $accounts): User {
+            $user = User::create([
+                'school_id' => $authUser->school_id,
+                'short' => $this->normalizedShort($validated),
+                'last_name' => $validated['last_name'],
+                'first_name' => $validated['first_name'] ?? null,
+                'email' => $validated['email'],
+                'password' => null,
+            ]);
+            $user->email_verified_at = now();
+            $user->confirmed_at = now();
+            $user->is_active = 1;
+            $user->save();
 
-        Role::firstOrCreate([
-            'name' => $roleName,
-            'guard_name' => 'web',
-        ]);
-        $user->assignRole($roleName);
+            Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
+            $user->assignRole($roleName);
+            $accounts->recordAdministration($authUser, $user, ['created' => false]);
+
+            return $user;
+        });
 
         return response()->json(new TeacherResource($user->fresh()->load('roles')), 200);
     }
 
-    public function update(AdminUserUpdateRequest $request, User $adminUser): JsonResponse
+    public function update(AdminUserUpdateRequest $request, User $adminUser, ProfileSecurityConfirmation $security, UserService $accounts): JsonResponse
     {
         $roleName = $this->roleName($request);
         $authUser = $this->authorizedUser();
@@ -91,12 +98,28 @@ class AdminUserController extends Controller
         }
         $this->assertUniqueUserFields($authUser->school_id, $validated, $adminUser);
 
-        $adminUser->update([
-            'short' => $this->normalizedShort($validated),
-            'last_name' => $validated['last_name'],
-            'first_name' => $validated['first_name'] ?? null,
-            'email' => $validated['email'],
-        ]);
+        DB::transaction(function () use ($request, $authUser, $adminUser, $roleName, $validated, $security, $accounts): void {
+            $adminUser = User::query()->lockForUpdate()->findOrFail($adminUser->id);
+            $this->assertManageableUser($authUser, $adminUser, $roleName);
+            if ($adminUser->hasRole('super_admin')) {
+                Gate::forUser($authUser)->authorize('update', [$adminUser, $validated['email']]);
+            }
+            $before = $accounts->securityState($adminUser);
+            $emailChanged = $adminUser->email !== $validated['email'];
+            if ($emailChanged) {
+                $security->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+                    $adminUser->id, consume: true, context: ['action' => 'email', 'email' => $validated['email']]);
+            }
+            $adminUser->update([
+                'short' => $this->normalizedShort($validated),
+                'last_name' => $validated['last_name'],
+                'first_name' => $validated['first_name'] ?? null,
+                'email' => $validated['email'],
+            ]);
+            if ($emailChanged) {
+                $accounts->finishAdministration($authUser, $adminUser, $before, emailChanged: true);
+            }
+        });
 
         return response()->json(new TeacherResource($adminUser->fresh()->load('roles')), 200);
     }

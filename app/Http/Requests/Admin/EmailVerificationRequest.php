@@ -23,8 +23,7 @@ class EmailVerificationRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'email' => 'required|exists:users,email',
-            'uuid' => 'required|uuid',
+            'token' => ['required', 'string', 'regex:/\A[1-9][0-9]{0,17}\.[a-f0-9]{64}\z/'],
         ];
     }
 }

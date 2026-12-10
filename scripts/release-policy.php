@@ -146,26 +146,39 @@ class SchooltoolReleasePolicy
         return ['commit' => $commit, 'php_files' => $count, 'runtime' => 'bootstrap-and-health', 'elapsed_seconds' => round(microtime(true) - $started, 3)];
     }
 
-    /** @return array{commit: string, audit: string, lock_sha256: string} */
-    public static function auditDependencies(string $repository, string $commit): array
+    /**
+     * @param  list<string>|null  $composerCommand
+     * @param  list<string>|null  $npmCommand
+     * @return array{commit: string, audit: string, lock_sha256: string, npm_lock_sha256: string}
+     */
+    public static function auditDependencies(string $repository, string $commit, ?array $composerCommand = null, ?array $npmCommand = null): array
     {
         self::validateRevisions($repository, $commit, $commit);
         $lock = self::git($repository, ['show', "{$commit}:composer.lock"]);
+        $composerManifest = self::git($repository, ['show', "{$commit}:composer.json"]);
+        $npmLock = self::git($repository, ['show', "{$commit}:package-lock.json"]);
+        $npmManifest = self::git($repository, ['show', "{$commit}:package.json"]);
         $locked = json_decode($lock, true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($locked['packages'] ?? null) || ! is_array($locked['packages-dev'] ?? null)) {
             throw new RuntimeException('The exact release does not have a valid Composer lock file.');
         }
+        self::validateNpmLock($npmManifest, $npmLock);
 
         require_once dirname(__DIR__).'/vendor/autoload.php';
-        $executables = new ExecutableFinder;
-        $composer = PHP_OS_FAMILY === 'Windows'
-            ? $executables->find('composer.bat') ?? $executables->find('composer.cmd') ?? $executables->find('composer.exe')
-            : $executables->find('composer');
-        if ($composer === null) {
-            throw new RuntimeException('Composer is required for the release dependency audit.');
-        }
+        require_once __DIR__.'/release-composer.php';
         if (getenv('COMPOSER_DISABLE_NETWORK')) {
             throw new RuntimeException('Composer networking is disabled; the release dependency audit requires current advisories.');
+        }
+        if ($composerCommand === null) {
+            $composerCommand = [PHP_BINARY, SchooltoolReleaseComposer::phar()];
+        }
+        if ($npmCommand === null) {
+            $finder = new ExecutableFinder;
+            $npm = $finder->find(PHP_OS_FAMILY === 'Windows' ? 'npm.cmd' : 'npm');
+            if ($npm === null) {
+                throw new RuntimeException('npm is required for the release dependency audit.');
+            }
+            $npmCommand = [$npm];
         }
 
         $temporaryDirectory = sys_get_temp_dir().'/schooltool-release-audit-'.bin2hex(random_bytes(16));
@@ -174,22 +187,30 @@ class SchooltoolReleasePolicy
         }
 
         try {
-            if (file_put_contents($temporaryDirectory.'/composer.lock', $lock) !== strlen($lock)
-                || file_put_contents($temporaryDirectory.'/composer.json', '{"name":"schooltool/release-audit","require":{}}') === false) {
-                throw new RuntimeException('Could not stage the exact release dependency lock file for auditing.');
+            self::stageAuditFiles($temporaryDirectory, [
+                'composer.json' => $composerManifest,
+                'composer.lock' => $lock,
+                'package.json' => $npmManifest,
+                'package-lock.json' => $npmLock,
+                'user.npmrc' => '',
+                'global.npmrc' => '',
+            ]);
+            $composerEnvironment = self::withoutEnvironmentPrefixes(['COMPOSER']);
+            $composerEnvironment['COMPOSER_HOME'] = $temporaryDirectory.'/composer-home';
+            $composerEnvironment['COMPOSER_CACHE_DIR'] = $temporaryDirectory.'/composer-cache';
+            $composerCommand = [...$composerCommand, '--no-interaction', '--no-plugins', '--no-scripts', '--no-cache'];
+            $validation = new Process([...$composerCommand, 'validate', '--strict', '--no-check-publish'], $temporaryDirectory, $composerEnvironment, timeout: 15);
+            $validation->run();
+            if (! $validation->isSuccessful()) {
+                throw new RuntimeException('Composer metadata and lock file for the exact release failed strict validation.');
             }
+            self::stageAuditFiles($temporaryDirectory, ['composer.json' => '{"name":"schooltool/release-audit","require":{}}']);
 
             // Use only Packagist and the pinned lock. Project and user configuration cannot suppress findings.
             $process = new Process(
-                [$composer, '--no-interaction', '--no-plugins', '--no-scripts', '--no-cache', 'audit', '--locked', '--format=json'],
+                [...$composerCommand, 'audit', '--locked', '--format=json'],
                 $temporaryDirectory,
-                [
-                    'COMPOSER' => false,
-                    'COMPOSER_AUTH' => false,
-                    'COMPOSER_REPO_PACKAGIST' => false,
-                    'COMPOSER_HOME' => $temporaryDirectory.'/composer-home',
-                    'COMPOSER_CACHE_DIR' => $temporaryDirectory.'/composer-cache',
-                ],
+                $composerEnvironment,
                 timeout: 35,
             );
             $process->run();
@@ -201,10 +222,80 @@ class SchooltoolReleasePolicy
                 throw new RuntimeException('Composer dependency audit did not pass for the exact release.'.$reason);
             }
 
-            return ['commit' => $commit, 'audit' => 'composer-locked', 'lock_sha256' => hash('sha256', $lock)];
+            $npm = new Process(
+                [
+                    ...$npmCommand,
+                    'audit', '--json', '--audit-level=high', '--ignore-scripts', '--package-lock',
+                    '--include=dev', '--include=optional', '--include=peer', '--registry=https://registry.npmjs.org/',
+                    '--offline=false', '--prefer-online', '--fetch-retries=0',
+                    '--userconfig='.$temporaryDirectory.'/user.npmrc',
+                    '--globalconfig='.$temporaryDirectory.'/global.npmrc',
+                    '--cache='.$temporaryDirectory.'/npm-cache',
+                ],
+                $temporaryDirectory,
+                self::withoutEnvironmentPrefixes(['NPM_', 'NODE_AUTH_TOKEN', 'NODE_OPTIONS']),
+                timeout: 35,
+            );
+            $npm->run();
+            $npmAudit = json_decode($npm->getOutput(), true);
+            $counts = $npmAudit['metadata']['vulnerabilities'] ?? null;
+            if (! $npm->isSuccessful() || ! is_array($npmAudit['vulnerabilities'] ?? null)
+                || ($counts['high'] ?? null) !== 0 || ($counts['critical'] ?? null) !== 0) {
+                throw new RuntimeException('npm dependency audit did not pass for the exact release. Check high and critical findings and registry availability.');
+            }
+
+            return [
+                'commit' => $commit,
+                'audit' => 'composer-and-npm-locked',
+                'lock_sha256' => hash('sha256', $lock),
+                'npm_lock_sha256' => hash('sha256', $npmLock),
+            ];
         } finally {
             (new Filesystem)->remove($temporaryDirectory);
         }
+    }
+
+    private static function validateNpmLock(string $manifest, string $lock): void
+    {
+        $project = json_decode($manifest, true, flags: JSON_THROW_ON_ERROR);
+        $locked = json_decode($lock, true, flags: JSON_THROW_ON_ERROR);
+        $root = $locked['packages'][''] ?? null;
+        if (! is_array($project) || ! is_array($root) || ($locked['lockfileVersion'] ?? 0) < 3) {
+            throw new RuntimeException('The exact release does not have a valid npm lock file.');
+        }
+        foreach (['name', 'version', 'dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as $field) {
+            if (($project[$field] ?? null) != ($root[$field] ?? null)) {
+                throw new RuntimeException('The npm manifest and lock file for the exact release are inconsistent.');
+            }
+        }
+    }
+
+    /** @param array<string, string> $files */
+    private static function stageAuditFiles(string $directory, array $files): void
+    {
+        foreach ($files as $name => $contents) {
+            if (file_put_contents($directory.'/'.$name, $contents) !== strlen($contents)) {
+                throw new RuntimeException('Could not stage the exact release dependency files for auditing.');
+            }
+        }
+    }
+
+    /**
+     * @param  list<string>  $prefixes
+     * @return array<string, false>
+     */
+    private static function withoutEnvironmentPrefixes(array $prefixes): array
+    {
+        $environment = [];
+        foreach (array_keys(getenv()) as $key) {
+            foreach ($prefixes as $prefix) {
+                if (str_starts_with(strtoupper($key), $prefix)) {
+                    $environment[$key] = false;
+                }
+            }
+        }
+
+        return $environment;
     }
 
     private static function runtimeSmoke(string $repository, string $snapshot): void

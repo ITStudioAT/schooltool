@@ -370,18 +370,14 @@ describe('deleteTeachers', function () {
     });
 });
 
-describe('getAllTeachersNotInUsers', function () {
-    it('returns step NEW_TEACHER_NO_TEACHER when no teachers exist', function () {
-        $result = $this->service->getAllTeachersNotInUsers('noone@example.com');
+describe('requestEnrollmentCode', function () {
+    it('does not send an enrollment code for an unknown account', function () {
+        $this->service->requestEnrollmentCode($this->school->id, 'noone@example.com');
 
-        expect($result['step'])->toBe('NEW_TEACHER_NO_TEACHER')
-            ->and($result['email'])->toBe('noone@example.com')
-            ->and($result['school'])->toBeNull()
-            ->and($result['school_id'])->toBeNull()
-            ->and($result['schools'])->toBeNull();
+        Notification::assertNothingSent();
     });
 
-    it('returns step NEW_TEACHER_INPUT_CODE when one teacher exists', function () {
+    it('sends an enrollment code to an eligible teacher', function () {
         Teacher::create([
             'school_id' => $this->school->id,
             'short' => 'T1',
@@ -389,44 +385,36 @@ describe('getAllTeachersNotInUsers', function () {
             'email' => 'teacher@example.com',
         ]);
 
-        $result = $this->service->getAllTeachersNotInUsers('teacher@example.com');
+        $this->service->requestEnrollmentCode($this->school->id, 'teacher@example.com');
 
-        expect($result['step'])->toBe('NEW_TEACHER_INPUT_CODE')
-            ->and($result['email'])->toBe('teacher@example.com')
-            ->and($result['school'])->not->toBeNull()
-            ->and($result['school']->id)->toBe($this->school->id)
-            ->and($result['school_id'])->toBe($this->school->id)
-            ->and($result['schools'])->toBeNull();
+        expect(lastAdminEmailCode())->toHaveLength(6);
     });
 
-    it('returns step NEW_TEACHER_SELECT_SCHOOL when multiple teachers in different schools exist', function () {
+    it('issues a code scoped to the chosen school when the address exists in more than one school', function () {
         $school2 = School::factory()->create();
 
-        Teacher::create([
+        $first = Teacher::create([
             'school_id' => $this->school->id,
             'short' => 'T1',
             'last_name' => 'Teacher1',
             'email' => 'teacher@example.com',
         ]);
 
-        Teacher::create([
+        $second = Teacher::create([
             'school_id' => $school2->id,
             'short' => 'T2',
             'last_name' => 'Teacher2',
             'email' => 'teacher@example.com',
         ]);
 
-        $result = $this->service->getAllTeachersNotInUsers('teacher@example.com');
+        $this->service->requestEnrollmentCode($school2->id, 'teacher@example.com');
+        $code = lastAdminEmailCode();
 
-        expect($result['step'])->toBe('NEW_TEACHER_SELECT_SCHOOL')
-            ->and($result['email'])->toBe('teacher@example.com')
-            ->and($result['school'])->toBeNull()
-            ->and($result['school_id'])->toBeNull()
-            ->and($result['schools'])->not->toBeNull()
-            ->and($result['schools'])->toHaveCount(2);
+        expect($this->service->checkToken($first, $code))->toBeFalse()
+            ->and($this->service->checkToken($second, $code))->toBeTrue();
     });
 
-    it('filters out teachers that already have user accounts', function () {
+    it('checks for an existing account in the chosen school only', function () {
         $school2 = School::factory()->create();
 
         Teacher::create([
@@ -449,14 +437,14 @@ describe('getAllTeachersNotInUsers', function () {
             'email' => 'teacher@example.com',
         ]);
 
-        $result = $this->service->getAllTeachersNotInUsers('teacher@example.com');
+        $this->service->requestEnrollmentCode($this->school->id, 'teacher@example.com');
+        Notification::assertNothingSent();
 
-        // Should only find teacher from school2 since school1 teacher has a user
-        expect($result['step'])->toBe('NEW_TEACHER_INPUT_CODE')
-            ->and($result['school']->id)->toBe($school2->id);
+        $this->service->requestEnrollmentCode($school2->id, 'teacher@example.com');
+        expect(lastAdminEmailCode())->toHaveLength(6);
     });
 
-    it('returns NO_TEACHER when all teachers have user accounts', function () {
+    it('leaves an existing account untouched when enrollment is requested', function () {
         Teacher::create([
             'school_id' => $this->school->id,
             'short' => 'T1',
@@ -464,14 +452,16 @@ describe('getAllTeachersNotInUsers', function () {
             'email' => 'teacher@example.com',
         ]);
 
-        User::factory()->create([
+        $existing = User::factory()->create([
             'school_id' => $this->school->id,
             'email' => 'teacher@example.com',
         ]);
 
-        $result = $this->service->getAllTeachersNotInUsers('teacher@example.com');
+        $passwordHash = $existing->password;
+        $this->service->requestEnrollmentCode($this->school->id, 'teacher@example.com');
 
-        expect($result['step'])->toBe('NEW_TEACHER_NO_TEACHER');
+        Notification::assertNothingSent();
+        expect($existing->fresh()->password)->toBe($passwordHash);
     });
 });
 

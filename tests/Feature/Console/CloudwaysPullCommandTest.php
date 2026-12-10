@@ -9,7 +9,7 @@ use Symfony\Component\Process\Process;
 
 beforeEach(function (): void {
     config([
-        'services.cloudways.deployment.base_url' => 'https://api.cloudways.test/api/v2',
+        'services.cloudways.deployment.base_url' => 'https://api.cloudways.com/api/v2',
         'services.cloudways.deployment.access_token' => 'test-access-token',
         'services.cloudways.deployment.server_id' => 123,
         'services.cloudways.deployment.app_id' => 456,
@@ -57,8 +57,10 @@ it('reports missing Cloudways pull configuration', function (): void {
 });
 
 it('verifies Git history access without starting a pull', function (): void {
+    config(['services.cloudways.deployment.base_url' => 'https://api.cloudways.com/api/v2/']);
+
     Http::fake([
-        'api.cloudways.test/api/v2/git/history*' => Http::response(['logs' => []]),
+        'api.cloudways.com/api/v2/git/history*' => Http::response(['logs' => []]),
     ]);
 
     $this->artisan('cloudways:pull --check')
@@ -66,12 +68,60 @@ it('verifies Git history access without starting a pull', function (): void {
         ->assertSuccessful();
 
     Http::assertSentCount(1);
-    Http::assertSent(fn (Request $request): bool => str_starts_with($request->url(), 'https://api.cloudways.test/api/v2/git/history?')
+    Http::assertSent(fn (Request $request): bool => str_starts_with($request->url(), 'https://api.cloudways.com/api/v2/git/history?')
         && $request->method() === 'GET'
         && $request->hasHeader('Authorization', 'Bearer test-access-token')
         && $request['server_id'] === 123
         && $request['app_id'] === 456);
 });
+
+it('rejects a Cloudways API base URL outside the approved HTTPS endpoint before dispatch', function (?string $baseUrl, string $method): void {
+    config(['services.cloudways.deployment.base_url' => $baseUrl]);
+    Http::fake();
+
+    expect(fn () => app(CloudwaysApiClient::class)->{$method}())
+        ->toThrow(RuntimeException::class, 'CLOUDWAYS_API_BASE_URL must use https://api.cloudways.com/api/v2.');
+
+    Http::assertNothingSent();
+})->with([
+    'missing URL' => [null],
+    'insecure scheme' => ['http://api.cloudways.com/api/v2'],
+    'different domain' => ['https://cloudways-api.example.invalid/api/v2'],
+    'nonstandard port' => ['https://api.cloudways.com:8443/api/v2'],
+    'different API version' => ['https://api.cloudways.com/api/v1'],
+    'URL credentials' => ['https://test:fixture@api.cloudways.com/api/v2'],
+    'URL query' => ['https://api.cloudways.com/api/v2?fixture=1'],
+    'URL fragment' => ['https://api.cloudways.com/api/v2#fixture'],
+])->with(['gitDeploymentHistory', 'startGitPull']);
+
+it('disables redirects and retains the timeouts for authenticated Cloudways requests', function (string $method, int $status, string $location): void {
+    config([
+        'services.cloudways.deployment.connect_timeout' => 3,
+        'services.cloudways.deployment.timeout' => 13,
+    ]);
+    Sleep::fake();
+    Http::globalMiddleware(fn (callable $handler): Closure => function ($request, array $options) use ($handler) {
+        expect($options['allow_redirects'])->toBeFalse()
+            ->and($options['connect_timeout'])->toBe(3)
+            ->and($options['timeout'])->toBe(13);
+
+        return $handler($request, $options);
+    });
+    Http::fake([
+        'api.cloudways.com/api/v2/git/*' => Http::response(['logs' => []], $status, ['Location' => $location]),
+    ]);
+
+    expect(fn () => app(CloudwaysApiClient::class)->{$method}())
+        ->toThrow(RuntimeException::class, "Cloudways API returned a redirect with HTTP status {$status}.");
+
+    Http::assertSentCount(1);
+    Http::assertSent(fn (Request $request): bool => str_starts_with($request->url(), 'https://api.cloudways.com/api/v2/git/')
+        && $request->hasHeader('Authorization', 'Bearer test-access-token'));
+    Sleep::assertNeverSlept();
+})->with([
+    'history redirect to the same origin' => ['gitDeploymentHistory', 302, 'https://api.cloudways.com/api/v2/git/history'],
+    'pull redirect to a different origin' => ['startGitPull', 307, 'https://redirect-target.example.invalid/'],
+]);
 
 it('rejects every non-main effective branch before preflight or pull requests', function (string $branch, bool $check): void {
     config(['services.cloudways.deployment.branch' => $branch]);
@@ -141,8 +191,8 @@ it('requests and waits for a new Cloudways pull', function (): void {
     $completedDeployment = schooltoolCloudwaysDeployment('07, 08, 2026 - 10:00', 1, 'completed successfully');
 
     Http::fake([
-        'api.cloudways.test/api/v2/git/pull' => Http::response(['status' => true]),
-        'api.cloudways.test/api/v2/git/history*' => Http::sequence()
+        'api.cloudways.com/api/v2/git/pull' => Http::response(['status' => true]),
+        'api.cloudways.com/api/v2/git/history*' => Http::sequence()
             ->push(['logs' => [$previousDeployment]])
             ->push(['logs' => [$pendingDeployment, $previousDeployment]])
             ->push(['logs' => [$completedDeployment, $previousDeployment]]),
@@ -156,7 +206,7 @@ it('requests and waits for a new Cloudways pull', function (): void {
 
     Sleep::assertSleptTimes(1);
     Http::assertSentCount(4);
-    Http::assertSent(fn (Request $request): bool => $request->url() === 'https://api.cloudways.test/api/v2/git/pull'
+    Http::assertSent(fn (Request $request): bool => $request->url() === 'https://api.cloudways.com/api/v2/git/pull'
         && $request->method() === 'POST'
         && $request->hasHeader('Authorization', 'Bearer test-access-token')
         && $request['server_id'] === 123
@@ -166,8 +216,8 @@ it('requests and waits for a new Cloudways pull', function (): void {
 
 it('fails for an explicit Cloudways pull error', function (): void {
     Http::fake([
-        'api.cloudways.test/api/v2/git/pull' => Http::response(['status' => true]),
-        'api.cloudways.test/api/v2/git/history*' => Http::sequence()
+        'api.cloudways.com/api/v2/git/pull' => Http::response(['status' => true]),
+        'api.cloudways.com/api/v2/git/history*' => Http::sequence()
             ->push(['logs' => []])
             ->push(['logs' => [schooltoolCloudwaysDeployment(
                 '07, 08, 2026 - 10:00',
@@ -191,8 +241,8 @@ it('keeps an empty result-zero history entry pending until timeout', function ()
     $pendingDeployment = schooltoolCloudwaysDeployment('07, 08, 2026 - 10:00', 0, '');
 
     Http::fake([
-        'api.cloudways.test/api/v2/git/pull' => Http::response(['status' => true]),
-        'api.cloudways.test/api/v2/git/history*' => Http::sequence()
+        'api.cloudways.com/api/v2/git/pull' => Http::response(['status' => true]),
+        'api.cloudways.com/api/v2/git/history*' => Http::sequence()
             ->push(['logs' => []])
             ->push(['logs' => [$pendingDeployment]])
             ->whenEmpty(Http::response(['logs' => [$pendingDeployment]])),
@@ -208,7 +258,7 @@ it('keeps an empty result-zero history entry pending until timeout', function ()
 
 it('refuses to start while a matching pull is running', function (): void {
     Http::fake([
-        'api.cloudways.test/api/v2/git/history*' => Http::response([
+        'api.cloudways.com/api/v2/git/history*' => Http::response([
             'logs' => [schooltoolCloudwaysDeployment('07, 08, 2026 - 10:00', 1, 'Deployment is running')],
         ]),
     ]);
@@ -222,8 +272,8 @@ it('refuses to start while a matching pull is running', function (): void {
 
 it('fails safely when multiple new matching deployments appear', function (): void {
     Http::fake([
-        'api.cloudways.test/api/v2/git/pull' => Http::response(['status' => true]),
-        'api.cloudways.test/api/v2/git/history*' => Http::sequence()
+        'api.cloudways.com/api/v2/git/pull' => Http::response(['status' => true]),
+        'api.cloudways.com/api/v2/git/history*' => Http::sequence()
             ->push(['logs' => []])
             ->push(['logs' => [
                 schooltoolCloudwaysDeployment('07, 08, 2026 - 10:00', 0, ''),
@@ -238,7 +288,7 @@ it('fails safely when multiple new matching deployments appear', function (): vo
 
 it('sanitizes upstream API errors', function (): void {
     Http::fake([
-        'api.cloudways.test/api/v2/git/history*' => Http::response(
+        'api.cloudways.com/api/v2/git/history*' => Http::response(
             '<html>secret upstream failure page</html>',
             403,
         ),
@@ -260,7 +310,7 @@ it('retries transient Cloudways history failures with the configured backoff', f
         $responses->pushStatus(503);
     }
     $responses->pushStatus(502)->push(['logs' => []]);
-    Http::fake(['api.cloudways.test/api/v2/git/history*' => $responses]);
+    Http::fake(['api.cloudways.com/api/v2/git/history*' => $responses]);
 
     expect(app(CloudwaysApiClient::class)->gitDeploymentHistory())->toBe([])
         ->and($responses->isEmpty())->toBeTrue();
@@ -270,7 +320,7 @@ it('retries transient Cloudways history failures with the configured backoff', f
 
 it('does not retry Cloudways history client errors', function (int $status): void {
     Sleep::fake();
-    Http::fake(['api.cloudways.test/api/v2/git/history*' => Http::response([], $status)]);
+    Http::fake(['api.cloudways.com/api/v2/git/history*' => Http::response([], $status)]);
 
     expect(fn () => app(CloudwaysApiClient::class)->gitDeploymentHistory())
         ->toThrow(RuntimeException::class, "Cloudways API request failed with HTTP status {$status}.");

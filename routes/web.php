@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\Teaching\CourseDateController;
 use App\Http\Controllers\Admin\Teaching\CurriculumUnitFileController;
 use App\Http\Controllers\Admin\Teaching\WorkDropboxController;
 use App\Http\Controllers\Homepage\HomepageController;
+use App\Http\Controllers\Homepage\RestaurantSepaReceiptController;
 use App\Http\Controllers\MaturaStationController;
 use App\Http\Controllers\MultipleChoiceParticipantController;
 use App\Http\Controllers\NumberSystemPlayerController;
@@ -230,6 +231,11 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         ->name('teaching-entry-notifications.confirm.store');
 
     Route::prefix('homepage/restaurant')->group(function () {
+        Route::get('sepa/receipt', [RestaurantSepaReceiptController::class, 'current']);
+        Route::match(['get', 'post'], 'sepa/receipt/{flowUuid}', [RestaurantSepaReceiptController::class, 'receipt'])
+            ->whereUuid('flowUuid')
+            ->middleware(['signed:relative', 'throttle:password-confirmation'])
+            ->name('homepage.restaurant.sepa.receipt');
         Route::get('confirm-user', [HomepageController::class, 'restaurantConfirmUserPrompt'])
             ->middleware('signed')
             ->name('homepage.restaurant.confirm-user');

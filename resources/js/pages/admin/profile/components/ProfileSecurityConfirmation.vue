@@ -40,6 +40,8 @@ import { useUserStore } from '@/stores/admin/UserStore'
 const props = defineProps({
     modelValue: Boolean,
     purpose: { type: String, required: true },
+    targetId: { type: Number, default: null },
+    context: { type: Object, default: null },
     title: { type: String, default: 'Sicherheitsänderung bestätigen' },
 })
 const emit = defineEmits(['update:modelValue', 'confirmed'])
@@ -73,7 +75,7 @@ async function submit() {
     submitting.value = true
     errorMessage.value = ''
     try {
-        const result = await userStore.confirmProfileSecurity(props.purpose, password.value, code.value || null)
+        const result = await userStore.confirmProfileSecurity(props.purpose, password.value, code.value || null, props.targetId, props.context)
         if (result.confirmed) {
             close()
             emit('confirmed')

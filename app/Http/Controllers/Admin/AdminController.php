@@ -26,7 +26,6 @@ use App\Models\Role;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
-use App\Models\Teacher;
 use App\Models\User;
 use App\Services\AdminNavigationService;
 use App\Services\AdminService;
@@ -573,64 +572,40 @@ class AdminController extends Controller
         return response()->json(RoleResource::collection($roles), 200);
     }
 
-    public function newTeacherStepEmail(AdminNewTeacherStepEmailRequest $request, TeacherListService $service)
+    public function newTeacherStepEmail(AdminNewTeacherStepEmailRequest $request, AdminService $service): JsonResponse
     {
-        $validated = $request->validated();
-        $email = $validated['email'];
-
-        $data = $service->getAllTeachersNotInUsers($email);
-
-        // EMail ist berechtigt, sich als Lehrer anzumelden
-        if ($data['step'] == 'NEW_TEACHER_NO_TEACHER') {
-            abort(404, 'Eine Anmeldung als neue:r Lehrer:in ist mit dieser E-Mail nicht möglich');
-        }
-        if ($data['step'] == 'NEW_TEACHER_INPUT_CODE') {
-            $service->sendCode($data['school']['id'], $data['email']);
-        }
-
-        return response()->json($data, 200);
+        return response()->json([
+            'step' => 'NEW_TEACHER_SELECT_SCHOOL',
+            'email' => $request->validated('email'),
+            'schools' => $service->loginSchools(),
+        ])->header('Cache-Control', 'no-store');
     }
 
-    public function newTeacherStepSchool(AdminNewTeacherStepSchoolRequest $request, TeacherListService $service)
+    public function newTeacherStepSchool(AdminNewTeacherStepSchoolRequest $request, TeacherListService $service): JsonResponse
     {
         $validated = $request->validated();
-        $email = $validated['email'];
-        $school_id = $validated['school_id'];
-        $school = School::findOrFail($school_id);
-        $validated['school'] = ['id' => $school->id, 'long_name' => $school->long_name];
+        $service->requestEnrollmentCode((int) $validated['school_id'], $validated['email']);
 
-        $service->sendCode($school_id, $email);
-
-        $validated['step'] = 'NEW_TEACHER_INPUT_CODE';
-
-        return response()->json($validated, 200);
+        return response()->json([
+            'step' => 'NEW_TEACHER_INPUT_CODE',
+            'email' => $validated['email'],
+            'school_id' => (int) $validated['school_id'],
+        ])->header('Cache-Control', 'no-store');
     }
 
-    public function newTeacherStepCode(AdminNewTeacherStepCodeRequest $request, TeacherListService $service)
+    public function newTeacherStepCode(AdminNewTeacherStepCodeRequest $request, TeacherListService $service): JsonResponse
     {
-
         $validated = $request->validated();
-        $email = $validated['email'];
-        $school_id = $validated['school_id'];
-        $code = $validated['token'];
-        unset($validated['token']);
-
-        if (! $teacher = Teacher::where('school_id', $school_id)->where('email', $email)->first()) {
-            abort(404, 'Kein passender Lehrer in der Liste gefunden.');
-        }
-
-        if (! $service->consumeToken($teacher, $code)) {
-            // Token hat nicht gestimmt oder ist abgelaufen
-            $validated['step'] = 'NEW_TEACHER_TOKEN_WRONG';
-        } else {
-            // Alles ok, User erzeugen und login
-            $user = $service->createUserFromTeacher($validated);
-            $user->assignRole('teacher');
+        $user = $service->verifyEnrollmentCode((int) $validated['school_id'], $validated['email'], $validated['token']);
+        if ($user) {
             Auth::guard('web')->login($user, true);
-            session()->regenerate();
-            $validated['step'] = 'NEW_TEACHER_OK';
+            $request->session()->regenerate();
         }
 
-        return response()->json($validated, 200)->header('Cache-Control', 'no-store');
+        return response()->json([
+            'step' => $user ? 'NEW_TEACHER_OK' : 'NEW_TEACHER_TOKEN_WRONG',
+            'email' => $validated['email'],
+            'school_id' => (int) $validated['school_id'],
+        ])->header('Cache-Control', 'no-store');
     }
 }

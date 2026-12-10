@@ -41,7 +41,7 @@
             <div class="text-caption mb-2">Alle Schuljahre · {{ backup.summary?.courses ?? 0 }} Kurse</div>
             <p v-if="backup.mail_message" class="text-body-2 mb-2">{{ backup.mail_message }}</p>
             <div class="d-flex flex-wrap ga-2">
-                <v-btn variant="text" :href="downloadUrl(backup)" :disabled="busy" prepend-icon="mdi-download">
+                <v-btn variant="text" :disabled="busy" prepend-icon="mdi-download" @click="confirmDownload(backup)">
                     Herunterladen
                 </v-btn>
                 <v-btn variant="tonal" color="warning" :disabled="busy" @click="openRestore(backup)">
@@ -73,12 +73,24 @@
                 </v-card-text>
                 <v-card-actions class="flex-wrap justify-end">
                     <v-btn :disabled="action === 'restore'" @click="cancelRestore">Abbrechen</v-btn>
-                    <v-btn color="error" variant="flat" :loading="action === 'restore'" :disabled="busy" @click="restoreBackup">
+                    <v-btn color="error" variant="flat" :loading="action === 'restore'" :disabled="busy" @click="authorizeRestore">
                         Jetzt ersetzen und wiederherstellen
                     </v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
+        <ProfileSecurityConfirmation
+            v-model="exportConfirmationOpen"
+            purpose="personal-teaching-backup-export"
+            :target-id="exportBackupId"
+            title="Download der persönlichen Sicherung bestätigen"
+            @confirmed="downloadConfirmedBackup" />
+        <ProfileSecurityConfirmation
+            v-model="restoreConfirmationOpen"
+            purpose="personal-teaching-backup-restore"
+            :target-id="restoreBackupId"
+            title="Wiederherstellung der persönlichen Sicherung bestätigen"
+            @confirmed="restoreBackup" />
     </ItsGridBox>
 </template>
 
@@ -88,9 +100,10 @@ import { index, store, importMethod, restore, download } from '@/actions/App/Htt
 import { requestRecovery as requestStudentRecovery } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupRecoveryController'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import PersonalBackupRecovery from './PersonalBackupRecovery.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
-    components: { ItsGridBox, PersonalBackupRecovery },
+    components: { ItsGridBox, PersonalBackupRecovery, ProfileSecurityConfirmation },
     props: {
         locked: { type: Boolean, default: false },
         canReviewRecovery: { type: Boolean, default: false },
@@ -103,6 +116,10 @@ export default {
             file: null,
             selectedBackup: null,
             restoreDialog: false,
+            restoreBackupId: null,
+            restoreConfirmationOpen: false,
+            exportBackupId: null,
+            exportConfirmationOpen: false,
             error: '',
             message: '',
         }
@@ -190,22 +207,37 @@ export default {
             if (this.action === 'restore') return
             this.restoreDialog = false
             this.selectedBackup = null
+            this.restoreBackupId = null
             this.error = ''
         },
-        async restoreBackup() {
+        authorizeRestore() {
             if (this.busy || !this.restoreDialog || !this.selectedBackup) return
+            this.restoreBackupId = this.selectedBackup.id
+            this.restoreConfirmationOpen = true
+        },
+        async restoreBackup() {
+            if (this.busy || !this.restoreDialog || !this.restoreBackupId) return
+            const backupId = this.restoreBackupId
+            this.restoreBackupId = null
             this.action = 'restore'
             this.error = ''
             try {
-                await axios.post(restore.url(this.selectedBackup.id), { confirm_restore: true })
+                await axios.post(restore.url(backupId), { confirm_restore: true })
                 this.$router.go(0)
             } catch (error) {
                 this.error = this.errorMessage(error)
                 this.action = null
             }
         },
-        downloadUrl(backup) {
-            return download.url(backup.id)
+        confirmDownload(backup) {
+            this.exportBackupId = backup.id
+            this.exportConfirmationOpen = true
+        },
+        downloadConfirmedBackup() {
+            if (this.exportBackupId) {
+                window.location.assign(download.url(this.exportBackupId))
+                this.exportBackupId = null
+            }
         },
         formatDate(value) {
             return value ? new Date(value).toLocaleString('de-AT') : ''

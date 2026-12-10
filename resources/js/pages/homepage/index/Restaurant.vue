@@ -113,6 +113,7 @@
                                 @click="openSepaDialogFromConfig">
                                 SEPA bestätigen
                             </v-btn>
+                            <v-btn v-if="restaurantAuthUser?.has_sepa" href="/homepage/restaurant/sepa/receipt" color="#ea580c" variant="outlined" rounded="lg" class="text-none font-weight-bold">SEPA-Beleg</v-btn>
                             <v-btn color="#ea580c" variant="outlined" rounded="lg" class="text-none font-weight-bold" @click="downloadRestaurantOverviewPdf">Meine Menüs drucken</v-btn>
                             <v-btn color="#ea580c" variant="flat" rounded="lg" class="text-none font-weight-bold" @click="openRestaurantPasswordDialog">Passwort ändern</v-btn>
                             <v-btn color="#ea580c" variant="outlined" rounded="lg" class="text-none font-weight-bold" @click="logoutRestaurantUser">Abmelden</v-btn>

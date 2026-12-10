@@ -190,6 +190,9 @@
             </v-card-text>
         </v-card>
     </v-dialog>
+    <ProfileSecurityConfirmation v-model="securityConfirmation" purpose="timetable-account-change"
+        :target-id="pendingSecurity?.targetId" :context="pendingSecurity?.context"
+        title="Änderung am Stundenplankonto bestätigen" @confirmed="applySecurityChange" />
 </template>
 
 <script>
@@ -199,6 +202,7 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useStudentsTimetablesAdminUserStore } from '@/stores/admin/studentsTimetables/AdminUserStore'
 import SearchField from '@/pages/components/SearchField.vue'
 import Pagination from '@/pages/components/Pagination.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 const roleChipLabels = {
     admins: 'studentstimetables_admin',
@@ -206,7 +210,7 @@ const roleChipLabels = {
 }
 
 export default {
-    components: { Pagination, SearchField },
+    components: { Pagination, SearchField, ProfileSecurityConfirmation },
 
     props: {
         roleKey: {
@@ -237,6 +241,8 @@ export default {
         return {
             adminUserStore: null,
             is_valid: false,
+            securityConfirmation: false,
+            pendingSecurity: null,
             copiedEmailId: null,
             copyEmailResetTimeout: null,
         }
@@ -294,6 +300,28 @@ export default {
             await this.$refs.form.validate()
             if (!this.is_valid) { return }
 
+            const values = { ...data, email: data.email.trim() }
+            if (!values.id || values.email !== this.selectedAdminUser(values.id)?.email) {
+                this.pendingSecurity = {
+                    targetId: values.id ?? null,
+                    context: values.id
+                        ? { action: 'email', email: values.email }
+                        : { action: 'create', email: values.email, role: roleChipLabels[this.roleKey] },
+                    values,
+                }
+                this.securityConfirmation = true
+                return
+            }
+            await this.persistAdminUser(values)
+        },
+
+        async applySecurityChange() {
+            const pending = this.pendingSecurity
+            this.pendingSecurity = null
+            if (pending) await this.persistAdminUser(pending.values)
+        },
+
+        async persistAdminUser(data) {
             if (data.id) {
                 if (!(await this.adminUserStore.update(data, this.roleKey))) { return }
             } else {

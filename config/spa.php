@@ -10,7 +10,7 @@ return [
     'web_throttle' => 200, // web-requests per user per minute
     'api_throttle' => 600, // api-requests per user per minute
     'global_throttle' => 400, // all-requests per minute
-    'token_expire_time' => 120, // minutes when token expires
+    'token_expire_time' => 30, // minutes when token expires
     'register_admin_allowed' => true,
     'registered_admin_must_be_confirmed' => true,
     'timeout' => 3000, // timeout for messages

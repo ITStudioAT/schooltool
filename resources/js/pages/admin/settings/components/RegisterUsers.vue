@@ -108,7 +108,7 @@
                                         rounded="lg"
                                         class="crud-action-btn-offset"
                                         prepend-icon="mdi-lock"
-                                        @click="toggleIsActive(selected_users[0])">
+                                        @click="requestStatusChange(selected_users[0], false)">
                                         Sperren
                                     </v-btn>
                                     <v-btn
@@ -119,7 +119,7 @@
                                         rounded="lg"
                                         class="crud-action-btn-offset"
                                         prepend-icon="mdi-lock-open"
-                                        @click="toggleIsActive(selected_users[0])">
+                                        @click="requestStatusChange(selected_users[0], true)">
                                         Entsperren
                                     </v-btn>
                                 </template>
@@ -184,7 +184,7 @@
                 </template>
 
                 <template v-else-if="action == 'delete_user'">
-                    <v-form ref="form" v-model="is_valid" @submit.prevent="doDeleteUsers(selected_users)" class="crud-form">
+                    <v-form ref="form" v-model="is_valid" @submit.prevent="requestDeletion(selected_users)" class="crud-form">
                         <div class="empty-state crud-delete-alert">
                             <div class="admin-card-eyebrow crud-delete-eyebrow">Achtung</div>
                             <div class="admin-card-title crud-delete-title">Benutzer löschen</div>
@@ -205,6 +205,11 @@
             </v-card-text>
         </v-card>
     </v-dialog>
+    <ProfileSecurityConfirmation v-model="administrationConfirmation" purpose="user-administration"
+        title="Benutzeränderung bestätigen" @confirmed="saveUser(data, true)" />
+    <ProfileSecurityConfirmation v-if="pendingAccountChange" v-model="accountConfirmation"
+        :purpose="pendingAccountChange.purpose" :context="pendingAccountChange.context"
+        :title="pendingAccountChange.title" @confirmed="applyConfirmedAccountChange" />
 </template>
 
 <script>
@@ -215,6 +220,7 @@ import SearchField from '@/pages/components/SearchField.vue'
 import Pagination from '@/pages/components/Pagination.vue'
 import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 import { useUserStore } from '@/stores/admin/UserStore20'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 const FORCED_ROLE = 'register_user'
 
@@ -223,7 +229,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { Pagination, SearchField, ImpersonateAccountButton },
+    components: { Pagination, SearchField, ImpersonateAccountButton, ProfileSecurityConfirmation },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -243,6 +249,9 @@ export default {
             userStore: null,
             is_valid: false,
             is_uploading: false,
+            administrationConfirmation: false,
+            accountConfirmation: false,
+            pendingAccountChange: null,
         }
     },
 
@@ -273,8 +282,37 @@ export default {
     },
 
     methods: {
-        async toggleIsActive(user_id) {
-            await this.userStore.toggleIsActive(user_id)
+        requestStatusChange(userId, active) {
+            const id = Number(userId)
+            this.pendingAccountChange = {
+                purpose: 'admin-account-status',
+                context: { ids: [id], active },
+                title: active ? 'Entsperren bestätigen' : 'Sperren bestätigen',
+            }
+            this.accountConfirmation = true
+        },
+
+        requestDeletion(userIds) {
+            this.pendingAccountChange = {
+                purpose: 'admin-account-delete',
+                context: { ids: userIds.map(Number) },
+                title: 'Löschen bestätigen',
+            }
+            this.accountConfirmation = true
+        },
+
+        async applyConfirmedAccountChange() {
+            const change = this.pendingAccountChange
+            this.pendingAccountChange = null
+            if (!change) return
+
+            const { ids, active } = change.context
+            if (change.purpose === 'admin-account-delete') {
+                await this.doDeleteUsers(ids)
+                return
+            }
+
+            await this.userStore.toggleIsActive(ids[0], active)
             await this.userStore.index(this.meta.current_page)
         },
 
@@ -286,13 +324,18 @@ export default {
             return this.selected_users.includes(id)
         },
 
-        async saveUser(data) {
+        async saveUser(data, confirmed = false) {
             if (this.is_uploading) { return }
             this.is_valid = false
             await this.$refs.form.validate()
             if (!this.is_valid) { return }
 
             data.roles = [{ name: FORCED_ROLE, checked: true }]
+            const existing = data.id ? this.selectedUser(data.id) : null
+            if (!confirmed && (!existing || data.email !== existing.email)) {
+                this.administrationConfirmation = true
+                return
+            }
 
             if (data.id) {
                 if (!(await this.userStore.update(data))) { return }
@@ -329,6 +372,9 @@ export default {
         },
 
         abort() {
+            this.administrationConfirmation = false
+            this.accountConfirmation = false
+            this.pendingAccountChange = null
             this.action = ''
         },
 

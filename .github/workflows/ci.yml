@@ -20,6 +20,7 @@ permissions:
 
 env:
   APP_URL: http://localhost
+  SCHOOLTOOL_RELEASE_COMPOSER_VERSION: '2.11.4'
 
 jobs:
   classify:
@@ -32,14 +33,14 @@ jobs:
       base-proven: ${{ steps.policy.outputs.base-proven }}
     steps:
       - name: Check out the exact source and its history
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           extensions: gd, intl, zip
           coverage: none
       - name: Classify against a fully verified policy v3 baseline
@@ -90,19 +91,19 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           coverage: none
 
       - name: Set up Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22'
           cache: npm
@@ -125,17 +126,18 @@ jobs:
 
           php scripts/check-secret-history.php --base="$base_sha"
 
+      - name: Rescan the last 250 commits for historical credentials
+        if: github.event_name == 'schedule'
+        run: php scripts/check-secret-history.php --history --max-commits=250
+
       - name: Validate Composer metadata
         run: composer validate --strict
 
       - name: Audit PHP dependencies
         run: composer audit --locked
 
-      - name: Audit production frontend dependencies
-        run: npm audit --omit=dev --audit-level=high
-
-      - name: Audit all frontend dependencies for critical vulnerabilities
-        run: npm audit --audit-level=critical
+      - name: Audit all frontend dependencies for high and critical vulnerabilities
+        run: npm audit --audit-level=high
 
   documentation:
     name: 'Documentation checks (policy v3; base=${{ needs.classify.outputs.base }})'
@@ -148,14 +150,14 @@ jobs:
       TEST_TOKEN: ci-documentation
     steps:
       - name: Check out the exact release
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           extensions: gd, intl, zip
           coverage: none
       - name: Install locked verification dependencies without application scripts
@@ -183,14 +185,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out the exact source and history
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           coverage: none
       - name: Recheck the frontend-only delta against the proven baseline
         env:
@@ -211,15 +213,15 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           extensions: gd, intl, zip
           coverage: none
 
@@ -254,18 +256,18 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           extensions: gd, intl, zip
           coverage: none
 
       - name: Set up Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22'
           cache: npm
@@ -335,15 +337,15 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           extensions: gd, intl, pcntl, pdo_mysql, pdo_sqlite, posix, sodium, zip
           coverage: pcov
 
@@ -375,7 +377,7 @@ jobs:
 
       - name: Preserve PHP test manifests, logs, and complete coverage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: php-coverage-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -437,13 +439,13 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           extensions: gd, intl, pcntl, pdo_mysql, posix, zip
           coverage: none
 
@@ -495,15 +497,15 @@ jobs:
 
     steps:
       - name: Check out source and release commits
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 2
 
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           coverage: none
 
       - name: Verify safe archive structure, source, and release parent
@@ -534,16 +536,16 @@ jobs:
       PULSE_ENABLED: false
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
-          tools: composer:2.11.1
+          tools: composer:${{ env.SCHOOLTOOL_RELEASE_COMPOSER_VERSION }}
           extensions: fileinfo, gd, intl, pdo_sqlite, sockets, zip
           coverage: none
       - name: Set up Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22'
       - name: Require both native PowerShell runtimes and Git
@@ -566,7 +568,7 @@ jobs:
         run: php scripts/ci-php-tests.php windows ${{ matrix.shard }} 8
       - name: Preserve Windows workflow test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-workflow-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: storage/logs/ci-php-*

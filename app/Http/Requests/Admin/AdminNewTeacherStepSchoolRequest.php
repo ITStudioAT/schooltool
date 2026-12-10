@@ -25,7 +25,7 @@ class AdminNewTeacherStepSchoolRequest extends FormRequest
         return [
             'email' => 'required|email|max:255',
             'step' => 'required|string|in:NEW_TEACHER_SELECT_SCHOOL',
-            'school_id' => 'required|integer|exists:schools,id',
+            'school_id' => 'required|integer|min:1',
         ];
     }
 }

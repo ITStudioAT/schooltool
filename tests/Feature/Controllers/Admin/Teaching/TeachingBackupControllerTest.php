@@ -29,6 +29,7 @@ use App\Models\TeachingSchoolHour;
 use App\Models\User;
 use App\Models\UserGroup;
 use App\Models\UserGroupMember;
+use App\Policies\TeachingBackupPolicy;
 use App\Services\OvhProductionStorage;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingBackupArchiveReader;
@@ -137,6 +138,26 @@ function confirmTeachingBackupExport(TestCase $test, User $actor): void
         'code' => $code,
     ])->assertOk()->assertJsonPath('confirmed', true);
 }
+
+test('school backup delete and restore use distinct permissions, targets and short-lived proofs', function () {
+    Storage::fake('local');
+    $backup = app(TeachingBackupService::class)->createForUser($this->admin);
+    $other = app(TeachingBackupService::class)->createForUser($this->admin);
+    $target = "/api/admin/teaching/backups/{$backup->id}";
+    $wrongTarget = "/api/admin/teaching/backups/{$other->id}";
+    $this->teachingAdmin->givePermissionTo(TeachingBackupPolicy::DELETE_PERMISSION);
+    $this->actingAs($this->teachingAdmin, 'web')->postJson($target.'/restore-full')->assertForbidden();
+    $this->deleteJson($target)->assertStatus(428);
+
+    confirmSensitiveAdminAction($this, $this->teachingAdmin, ProfileSecurityConfirmation::TEACHING_BACKUP_DELETE, $backup->id);
+    $this->deleteJson($wrongTarget)->assertStatus(428);
+    $this->postJson($target.'/restore-full')->assertForbidden();
+    $this->travel(6)->minutes();
+    $this->deleteJson($target)->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->teachingAdmin, ProfileSecurityConfirmation::TEACHING_BACKUP_DELETE, $backup->id);
+    $this->deleteJson($target)->assertOk();
+    $this->assertDatabaseHas('teaching_backups', ['id' => $other->id]);
+});
 
 test('school backup contains local and OVH portal submissions and restores them without the source objects', function (string $targetDisk, bool $rollBack) {
     Storage::fake('local');
@@ -249,12 +270,23 @@ test('emergency portal recovery adds only missing current objects from a verifie
         ->andReturnUsing(fn ($path, $stream) => $ovh->put($path, $stream));
 
     $url = "/api/admin/teaching/backups/{$backup->id}/recover-portal-files";
+    $selection = ['confirm_missing_only' => true];
     $this->actingAs($this->admin, 'sanctum')->postJson($url)->assertUnprocessable();
-    $this->actingAs($this->teacher, 'sanctum')->postJson($url, ['confirm_missing_only' => true])->assertForbidden();
-    $response = $this->actingAs($this->admin, 'sanctum')->postJson($url, ['confirm_missing_only' => true])
-        ->assertAccepted()->assertJsonPath('data.restore_run.type', TeachingBackupService::PORTAL_RECOVERY);
+    $this->actingAs($this->teacher, 'sanctum')->postJson($url, $selection)->assertForbidden();
+    $this->actingAs($this->teachingAdmin, 'sanctum')->postJson($url, $selection)->assertForbidden();
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backup->id);
+    $this->postJson($url, $selection)->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PORTAL_RECOVERY, $backup->id, $selection);
+    $this->postJson("/api/admin/teaching/backups/{$safety->id}/recover-portal-files", $selection)->assertStatus(428);
+    Queue::assertNothingPushed();
+    $response = $this->postJson($url, $selection)
+        ->assertAccepted()->assertJsonPath('data.restore_run.type', TeachingBackupService::PORTAL_RECOVERY)
+        ->assertJsonPath('data.restore_run.audit_metadata.selection.confirm_missing_only', true);
+    $this->postJson($url, $selection)->assertStatus(428);
     $runId = $response->json('data.restore_run.id');
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_DELETE, $backup->id);
     $this->deleteJson("/api/admin/teaching/backups/{$backup->id}")->assertConflict();
+    $this->deleteJson("/api/admin/teaching/backups/{$backup->id}")->assertStatus(428);
     $local->assertExists($backup->path);
     Queue::assertPushed(RestoreTeachingBackupJob::class, fn ($job) => $job->restoreRunId === $runId);
     (new RestoreTeachingBackupJob($runId, $this->school->id, $this->schoolyear->id))->handle($service);
@@ -778,6 +810,7 @@ test('delete removes a scoped backup file and database record', function () {
         'summary' => ['total_rows' => 1],
     ]);
 
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_DELETE, $backup->id);
     $this->deleteJson("/api/admin/teaching/backups/{$backup->id}")
         ->assertOk()
         ->assertJsonPath('data.id', $backup->id)
@@ -1181,11 +1214,22 @@ test('restore recreates selected missing courses and curricula as new records', 
         'summary' => ['total_rows' => 10],
     ]);
 
-    $response = $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", [
+    $selection = [
         'courses' => [$courseId],
         'curricula' => [$curriculumId],
         'settings' => [],
-    ]);
+    ];
+    $url = "/api/admin/teaching/backups/{$backup->id}/restore";
+    $this->actingAs($this->teachingAdmin, 'web')->postJson($url, $selection)->assertForbidden();
+    $this->actingAs($this->admin, 'web')->postJson($url, $selection)->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
+    $this->postJson($url, [...$selection, 'overwrite_existing' => true])->assertStatus(428);
+    $this->postJson($url, [...$selection, 'courses' => []])->assertStatus(428);
+    $this->postJson($url, [...$selection, 'curricula' => []])->assertStatus(428);
+    $this->postJson($url, [...$selection, 'settings' => ['basic_settings']])->assertStatus(428);
+    expect(TeachingBackupRestoreRun::query()->count())->toBe(0);
+    $response = $this->postJson($url, $selection);
+    $this->postJson($url, $selection)->assertStatus(428);
 
     $response->assertOk()
         ->assertJsonCount(1, 'data.restored.courses')
@@ -1307,10 +1351,12 @@ test('restore can overwrite selected existing courses when explicitly requested'
         'summary' => ['total_rows' => 1],
     ]);
 
-    $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", [
+    $selection = [
         'courses' => [$currentCourse->id],
         'overwrite_existing' => true,
-    ])->assertOk()
+    ];
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
+    $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertOk()
         ->assertJsonPath('data.restored.courses.0.overwritten', true);
 
     $restoredCourse = TeachingCourse::query()->where('title', 'Backup Kurs')->firstOrFail();
@@ -1335,10 +1381,12 @@ test('restore skips current existing courses even when overwrite is requested', 
     $backupResponse = $this->postJson('/api/admin/teaching/backups');
     $backup = TeachingBackup::query()->findOrFail($backupResponse->json('data.id'));
 
-    $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", [
+    $selection = [
         'courses' => [$currentCourse->id],
         'overwrite_existing' => true,
-    ])->assertOk()
+    ];
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
+    $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertOk()
         ->assertJsonCount(0, 'data.restored.courses')
         ->assertJsonPath('data.skipped.courses.0.reason', 'not_restoreable')
         ->assertJsonPath('data.skipped.courses.0.status', 'current_exists');
@@ -1389,6 +1437,7 @@ test('full restore can be queued even when backup matches current data', functio
     $backupResponse = $this->postJson('/api/admin/teaching/backups');
     $backupId = $backupResponse->json('data.id');
 
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backupId);
     $this->postJson("/api/admin/teaching/backups/{$backupId}/restore-full")
         ->assertStatus(202)
         ->assertJsonPath('data.queued', true)
@@ -1430,13 +1479,14 @@ test('restore is rejected while another restore is active', function () {
         'message' => 'Wiederherstellung läuft.',
     ]);
 
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backupId);
     $this->postJson("/api/admin/teaching/backups/{$backupId}/restore-full")
         ->assertStatus(409)
         ->assertJsonPath('message', 'Eine Wiederherstellung läuft bereits.');
 
-    $this->postJson("/api/admin/teaching/backups/{$backupId}/restore", [
-        'courses' => [1],
-    ])
+    $selection = ['courses' => [1]];
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backupId, $selection);
+    $this->postJson("/api/admin/teaching/backups/{$backupId}/restore", $selection)
         ->assertStatus(409)
         ->assertJsonPath('message', 'Eine Wiederherstellung läuft bereits.');
 
@@ -1477,6 +1527,7 @@ test('stale restore runs are failed before checking active restore guards', func
         'message' => 'Wiederherstellung läuft.',
     ]);
 
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backupId);
     $this->postJson("/api/admin/teaching/backups/{$backupId}/restore-full")
         ->assertStatus(202)
         ->assertJsonPath('data.restore_run.status', 'pending');
@@ -1730,6 +1781,27 @@ test('queued full restore rejects an actor whose access was revoked', function (
     $this->assertModelExists($course);
 })->with(['role removed', 'account deactivated']);
 
+test('queued school restores require the teaching administrator permission when the worker starts', function (string $type): void {
+    Queue::fake();
+    Storage::fake('local');
+    $backup = app(TeachingBackupService::class)->createForUser($this->admin);
+    $this->teachingAdmin->givePermissionTo(TeachingBackupPolicy::RESTORE_PERMISSION);
+    $portal = $type === TeachingBackupService::PORTAL_RECOVERY;
+    $purpose = $portal ? ProfileSecurityConfirmation::TEACHING_BACKUP_PORTAL_RECOVERY : ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE;
+    $selection = $portal ? ['confirm_missing_only' => true] : [];
+    confirmSensitiveAdminAction($this, $this->teachingAdmin, $purpose, $backup->id, $portal ? $selection : null);
+    $action = $portal ? 'recover-portal-files' : 'restore-full';
+    $response = $this->postJson("/api/admin/teaching/backups/{$backup->id}/{$action}", $selection)->assertAccepted();
+    $this->teachingAdmin->revokePermissionTo(TeachingBackupPolicy::RESTORE_PERMISSION);
+
+    $run = TeachingBackupRestoreRun::query()->findOrFail($response->json('data.restore_run.id'));
+    (new RestoreTeachingBackupJob($run->id, $this->school->id, $this->schoolyear->id))->handle(app(TeachingBackupService::class));
+
+    expect($run->fresh()->status)->toBe('failed')
+        ->and($run->fresh()->result['reason'])->toBe('forbidden')
+        ->and($run->fresh()->pre_restore_backup_id)->toBeNull();
+})->with(['full', TeachingBackupService::PORTAL_RECOVERY]);
+
 test('queued full restore rejects an actor whose scope changed', function (string $reassignment) {
     $course = TeachingCourse::factory()->create([
         'school_id' => $this->school->id,
@@ -1844,9 +1916,9 @@ test('restore run is marked failed when partial restore throws unexpectedly', fu
         }
     });
 
-    $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", [
-        'courses' => [123],
-    ])->assertServerError();
+    $selection = ['courses' => [123]];
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
+    $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertServerError();
 
     expect(TeachingBackupRestoreRun::query()->first()?->status)->toBe('failed')
         ->and(TeachingBackupRestoreRun::query()->first()?->message)->toBe('Wiederherstellung fehlgeschlagen.')
@@ -1946,9 +2018,9 @@ test('restore overwrites selected active schoolyear setting sections', function 
         'summary' => ['total_rows' => 3],
     ]);
 
-    $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", [
-        'settings' => ['basic_settings', 'behaviour', 'grading_schemas'],
-    ])->assertOk()
+    $selection = ['settings' => ['basic_settings', 'behaviour', 'grading_schemas']];
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
+    $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertOk()
         ->assertJsonCount(3, 'data.restored.settings');
 
     $this->admin->refresh();
@@ -2439,6 +2511,7 @@ test('full restore replaces active teaching data and restores imported records w
 
     Queue::fake();
 
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backup->id);
     $response = $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore-full");
 
     $response->assertStatus(202)
@@ -2622,6 +2695,7 @@ test('full restore matches missing backup users by same school email before crea
 
     Queue::fake();
 
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backup->id);
     $response = $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore-full");
 
     $response->assertStatus(202)

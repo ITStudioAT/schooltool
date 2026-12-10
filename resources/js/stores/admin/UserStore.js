@@ -139,8 +139,11 @@ export const useUserStore = defineStore('AdminUserStore', {
             return this.twoFactorRequest('get', '/api/admin/two-factor-authentication')
         },
 
-        confirmProfileSecurity(purpose, password, code) {
-            return this.twoFactorRequest('post', confirmProfileSecurity.url(), { purpose, password, code })
+        confirmProfileSecurity(purpose, password, code, targetId = null, context = null) {
+            const data = { purpose, password, code }
+            if (targetId !== null) data.target_id = targetId
+            if (context !== null) data.context = context
+            return this.twoFactorRequest('post', confirmProfileSecurity.url(), data)
         },
 
         enableTwoFactorAuthentication() {
@@ -221,12 +224,12 @@ export const useUserStore = defineStore('AdminUserStore', {
             }
         },
 
-        async emailVerification(email, uuid) {
+        async emailVerification(token) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                this.api_answer = (await axios.post('/api/admin/users/email_verification', { email, uuid })).data
+                this.api_answer = (await axios.post('/api/admin/users/email_verification', { token })).data
                 return this.api_answer
             } catch (error) {
                 notification.notify({

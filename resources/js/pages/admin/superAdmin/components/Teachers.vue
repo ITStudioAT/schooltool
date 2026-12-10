@@ -155,7 +155,7 @@
                                         rounded="lg"
                                         class="crud-action-btn-offset"
                                         prepend-icon="mdi-lock"
-                                        @click="toggleIsActive(selected_teachers[0])">
+                                        @click="requestStatusChange(selected_teachers[0], false)">
                                         Sperren
                                     </v-btn>
                                     <v-btn
@@ -166,7 +166,7 @@
                                         rounded="lg"
                                         class="crud-action-btn-offset"
                                         prepend-icon="mdi-lock-open"
-                                        @click="toggleIsActive(selected_teachers[0])">
+                                        @click="requestStatusChange(selected_teachers[0], true)">
                                         Entsperren
                                     </v-btn>
                                 </template>
@@ -271,6 +271,10 @@
             </v-card-text>
         </v-card>
     </v-dialog>
+    <ProfileSecurityConfirmation v-if="pendingStatusChange" v-model="statusConfirmation"
+        purpose="admin-account-status" :context="pendingStatusChange"
+        :title="pendingStatusChange.active ? 'Entsperren bestätigen' : 'Sperren bestätigen'"
+        @confirmed="applyConfirmedStatusChange" />
 </template>
 
 <script>
@@ -285,6 +289,7 @@ import { useTeacherStore } from '@/stores/admin/TeacherStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { exportCsv } from '@/actions/App/Http/Controllers/Admin/TeacherController'
 import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import { accountReturnQuery, accountReturnSelection } from '@/helpers/accountReturn'
 
 export default {
@@ -299,7 +304,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { Pagination, SearchField, TeachersListImportDialog, CopyEmailButton, ImpersonateAccountButton },
+    components: { Pagination, SearchField, TeachersListImportDialog, CopyEmailButton, ImpersonateAccountButton, ProfileSecurityConfirmation },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -324,6 +329,8 @@ export default {
             importDialog: false,
             savingClassHeadIds: [],
             exporting: false,
+            statusConfirmation: false,
+            pendingStatusChange: null,
         }
     },
 
@@ -469,8 +476,17 @@ export default {
             return this.teachers.find((s) => s.id === teacher_id)
         },
 
-        async toggleIsActive(user_id) {
-            await this.teacherStore.toggleIsActive(user_id)
+        requestStatusChange(userId, active) {
+            this.pendingStatusChange = { ids: [Number(userId)], active }
+            this.statusConfirmation = true
+        },
+
+        async applyConfirmedStatusChange() {
+            if (!this.pendingStatusChange) return
+
+            const { ids, active } = this.pendingStatusChange
+            this.pendingStatusChange = null
+            await this.teacherStore.toggleIsActive(ids[0], active)
             await this.teacherStore.index(this.meta.current_page)
         },
     },

@@ -53,15 +53,7 @@ it('builds a sepa mandate pdf from the stored mandate snapshot', function (): vo
         ->once()
         ->with('a4', 'portrait')
         ->andReturnSelf();
-    $wrapper->shouldReceive('save')
-        ->once()
-        ->withArgs(function (string $path): bool {
-            expect($path)->toContain('app/private/pdf')
-                ->and($path)->toContain('sepa_lastschriftmandat_')
-                ->and($path)->toEndWith('.pdf');
-
-            return true;
-        });
+    $wrapper->shouldReceive('output')->once()->andReturn('%PDF-1.7 mandate');
 
     DomPdf::shouldReceive('loadView')
         ->once()
@@ -89,10 +81,9 @@ it('builds a sepa mandate pdf from the stored mandate snapshot', function (): vo
         })
         ->andReturn($wrapper);
 
-    $path = app(RestaurantSepaMandatePdfService::class)->createPdf($mandate->fresh());
-
-    expect($path)->toContain('sepa_lastschriftmandat_')
-        ->and($path)->toEndWith('.pdf');
+    $service = app(RestaurantSepaMandatePdfService::class);
+    expect($service->createPdfContent($mandate->fresh()))->toBe('%PDF-1.7 mandate')
+        ->and($service->filename($mandate))->toBe('sepa_lastschriftmandat_flow_register_uuid_002.pdf');
 });
 
 it('builds a sepa mandate preview pdf from current settings', function (): void {
@@ -103,14 +94,7 @@ it('builds a sepa mandate preview pdf from current settings', function (): void 
         ->once()
         ->with('a4', 'portrait')
         ->andReturnSelf();
-    $wrapper->shouldReceive('save')
-        ->once()
-        ->withArgs(function (string $path): bool {
-            expect($path)->toContain('app/private/pdf')
-                ->and($path)->toEndWith('sepa_lastschriftmandat_vorschau.pdf');
-
-            return true;
-        });
+    $wrapper->shouldReceive('output')->once()->andReturn('%PDF-1.7 preview');
 
     DomPdf::shouldReceive('loadView')
         ->once()
@@ -127,12 +111,12 @@ it('builds a sepa mandate preview pdf from current settings', function (): void 
         })
         ->andReturn($wrapper);
 
-    $path = app(RestaurantSepaMandatePdfService::class)->createPreviewPdf($school, [
+    $pdf = app(RestaurantSepaMandatePdfService::class)->createPreviewPdf($school, [
         'sepa_payee' => '<p>Zahlungsempfänger Vorschau</p>',
         'sepa_mandate_text' => '<p>Mandat Vorschau</p>',
     ]);
 
-    expect($path)->toEndWith('sepa_lastschriftmandat_vorschau.pdf');
+    expect($pdf)->toBe('%PDF-1.7 preview');
 });
 
 it('renders the sepa mandate preview on a single pdf page', function (): void {

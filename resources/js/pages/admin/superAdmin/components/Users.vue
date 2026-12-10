@@ -181,7 +181,7 @@
                                         rounded="lg"
                                         class="crud-action-btn-offset"
                                         prepend-icon="mdi-lock"
-                                        @click="toggleIsActive(selected_users[0])">
+                                        @click="requestStatusChange(selected_users[0], false)">
                                         Sperren
                                     </v-btn>
                                     <v-btn
@@ -192,7 +192,7 @@
                                         rounded="lg"
                                         class="crud-action-btn-offset"
                                         prepend-icon="mdi-lock-open"
-                                        @click="toggleIsActive(selected_users[0])">
+                                        @click="requestStatusChange(selected_users[0], true)">
                                         Entsperren
                                     </v-btn>
                                 </template>
@@ -320,7 +320,7 @@
                 </template>
 
                 <template v-else-if="action == 'delete_user'">
-                    <v-form ref="form" v-model="is_valid" @submit.prevent="doDeleteUsers(selected_users)" class="crud-form">
+                    <v-form ref="form" v-model="is_valid" @submit.prevent="requestDeletion(selected_users)" class="crud-form">
                         <div class="empty-state crud-delete-alert">
                             <div class="admin-card-eyebrow crud-delete-eyebrow">Achtung</div>
                             <div class="admin-card-title crud-delete-title">Benutzer löschen</div>
@@ -343,6 +343,11 @@
     </v-dialog>
     <ProfileSecurityConfirmation v-model="inviteConfirmation" purpose="specialist-admin-invitation"
         title="Einladung bestätigen" @confirmed="createSpecialistInvitation" />
+    <ProfileSecurityConfirmation v-model="administrationConfirmation" purpose="user-administration"
+        title="Benutzeränderung bestätigen" @confirmed="saveUser(data, true)" />
+    <ProfileSecurityConfirmation v-if="pendingAccountChange" v-model="accountConfirmation"
+        :purpose="pendingAccountChange.purpose" :context="pendingAccountChange.context"
+        :title="pendingAccountChange.title" @confirmed="applyConfirmedAccountChange" />
 </template>
 
 <script>
@@ -393,6 +398,9 @@ export default {
             is_valid: false,
             is_uploading: false,
             inviteConfirmation: false,
+            administrationConfirmation: false,
+            accountConfirmation: false,
+            pendingAccountChange: null,
             invitationBusy: false,
             invitationUrl: '',
         }
@@ -442,8 +450,37 @@ export default {
             this.selected_role = role_name
         },
 
-        async toggleIsActive(user_id) {
-            await this.userStore.toggleIsActive(user_id)
+        requestStatusChange(userId, active) {
+            const id = Number(userId)
+            this.pendingAccountChange = {
+                purpose: 'admin-account-status',
+                context: { ids: [id], active },
+                title: active ? 'Entsperren bestätigen' : 'Sperren bestätigen',
+            }
+            this.accountConfirmation = true
+        },
+
+        requestDeletion(userIds) {
+            this.pendingAccountChange = {
+                purpose: 'admin-account-delete',
+                context: { ids: userIds.map(Number) },
+                title: 'Löschen bestätigen',
+            }
+            this.accountConfirmation = true
+        },
+
+        async applyConfirmedAccountChange() {
+            const change = this.pendingAccountChange
+            this.pendingAccountChange = null
+            if (!change) return
+
+            const { ids, active } = change.context
+            if (change.purpose === 'admin-account-delete') {
+                await this.doDeleteUsers(ids)
+                return
+            }
+
+            await this.userStore.toggleIsActive(ids[0], active)
             await this.userStore.index(this.meta.current_page)
         },
 
@@ -530,13 +567,21 @@ export default {
             return (schoolclass || '').toString().trim()
         },
 
-        async saveUser(data) {
+        async saveUser(data, confirmed = false) {
             if (this.is_uploading) { return }
             this.is_valid = false
             await this.$refs.form.validate()
             if (!this.is_valid) { return }
             if (!this.canManageRoles()) {
                 delete data.roles
+            }
+
+            const existing = data.id ? this.selectedUser(data.id) : null
+            const rolesBefore = this.normalizeRoleNames(existing?.roles)
+            const rolesChanged = (data.roles || []).some((role) => Boolean(role.checked) !== rolesBefore.includes(role.name))
+            if (!confirmed && (rolesChanged || (data.id && data.email !== existing?.email))) {
+                this.administrationConfirmation = true
+                return
             }
 
             if (data.id) {
@@ -612,6 +657,9 @@ export default {
 
         abort() {
             this.inviteConfirmation = false
+            this.administrationConfirmation = false
+            this.accountConfirmation = false
+            this.pendingAccountChange = null
             this.invitationUrl = ''
             this.action = ''
         },

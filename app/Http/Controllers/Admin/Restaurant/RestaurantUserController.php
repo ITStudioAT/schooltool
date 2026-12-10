@@ -23,7 +23,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class RestaurantUserController extends Controller
 {
@@ -221,7 +221,7 @@ class RestaurantUserController extends Controller
         string $flowUuid,
         RestaurantSepaMandatePdfService $pdfService,
         ProfileSecurityConfirmation $profileSecurity,
-    ): BinaryFileResponse {
+    ): StreamedResponse {
         if (! $authUser = $this->userHasRole(['admin', 'lunch_admin'])) {
             abort(403, 'Sie haben keine Berechtigung.');
         }
@@ -233,15 +233,20 @@ class RestaurantUserController extends Controller
         Gate::authorize('viewSensitive', $mandate);
         $profileSecurity->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::SEPA_EXPORT);
 
-        $path = $pdfService->createPdf($mandate);
+        $pdf = $pdfService->createPdfContent($mandate);
 
-        return response()
-            ->download($path, basename($path), [
+        return response()->streamDownload(
+            static function () use ($pdf): void {
+                echo $pdf;
+            },
+            $pdfService->filename($mandate),
+            [
                 'Content-Type' => 'application/pdf',
+                'Content-Length' => (string) strlen($pdf),
                 'Cache-Control' => 'private, no-store, max-age=0',
                 'X-Content-Type-Options' => 'nosniff',
-            ])
-            ->deleteFileAfterSend(true);
+            ],
+        );
     }
 
     private function completedSepaMandatesPaginator(int $schoolId, int $page, int $perPage): LengthAwarePaginator

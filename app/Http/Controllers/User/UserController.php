@@ -260,21 +260,10 @@ class UserController extends Controller
     {
         $validated = $request->validated();
 
-        $user = User::where('email', $validated['email'])->first();
+        $verified = User::redeemEmailVerificationToken($validated['token']);
 
-        if ($user->email_verified_at) {
-            $user->emailVerified();
-
-            return response()->json(VerificationResult::ALREADY_VERIFIED, 200);
-        }
-
-        if (! $user->checkUuid($validated['uuid'])) {
-            abort(403, 'Die E-Mail-Verifikation hat nicht geklappt. Vermutlich ist die Zeit abgelaufen.');
-        }
-
-        $user->emailVerified();
-
-        return response()->json(VerificationResult::VERIFICATION_SUCCESS, 200);
+        return response()->json($verified ? VerificationResult::VERIFICATION_SUCCESS : VerificationResult::ALREADY_VERIFIED)
+            ->header('Cache-Control', 'no-store');
     }
 
     public function sendVerificationEmailInitializedFromUser(SendVerificationEmailInitializedFromUserRequest $request)

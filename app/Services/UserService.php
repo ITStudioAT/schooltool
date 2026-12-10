@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\AdminEmailCodePurpose;
 use App\Enums\TwoFaResult;
+use App\Models\AdminUserChangeAudit;
 use App\Models\RegisterDateBooking;
 use App\Models\Role;
 use App\Models\School;
@@ -11,19 +12,22 @@ use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 
 class UserService
 {
-    public function delete(User $actor, array $ids): void
+    public function delete(User $actor, array $ids, ?Request $request = null): void
     {
         $ids = array_unique(array_map('intval', $ids));
 
-        DB::transaction(function () use ($actor, $ids): void {
+        DB::transaction(function () use ($actor, $ids, $request): void {
             $users = User::where('school_id', $actor->school_id)
                 ->whereIn('id', $ids)
                 ->orderBy('id')
@@ -35,9 +39,14 @@ class UserService
             foreach ($users as $user) {
                 $gate->authorize('delete', $user);
             }
+            if ($request) {
+                app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE,
+                    consume: true, context: self::accountSelection($ids));
+            }
 
             foreach ($users as $user) {
                 if (! $user->hasDependencies()) {
+                    $this->recordDeletion($actor, $user);
                     $user->syncRoles([]);
                     $user->delete();
                 }
@@ -45,43 +54,60 @@ class UserService
         });
     }
 
-    public function store(int $schoolId, array $data): User
+    public static function accountSelection(array $ids): array
     {
-        $emailExists = User::where('school_id', $schoolId)
-            ->where('email', $data['email'])
-            ->exists();
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        sort($ids, SORT_NUMERIC);
 
-        if ($emailExists) {
-            abort(409, 'E-Mail existiert bereits');
-        }
-
-        $userRoles = $data['roles'] ?? [];
-        unset($data['roles']);
-
-        $data['school_id'] = $schoolId;
-        $data['password'] = null;
-
-        $user = User::create($data);
-        $user->email_verified_at = now();
-        $user->is_active = true;
-        $user->confirmed_at = now();
-        $user->save();
-
-        foreach ($userRoles as $role) {
-            if ($role['name'] === 'super_admin') {
-                continue;
-            }
-            if ($role['checked'] ?? false) {
-                $user->assignRole($role['name']);
-            }
-        }
-
-        return $user;
+        return ['ids' => $ids];
     }
 
-    public function update(array $data, ?User $actingUser = null): User
+    public function recordDeletion(User $actor, User $target): void
     {
-        return DB::transaction(function () use ($data, $actingUser): User {
+        $this->recordAdministration($actor, $target, $this->securityState($target), ['deleted' => true]);
+        $target->tokens()->delete();
+    }
+
+    public function store(int $schoolId, array $data, ?User $actor = null, ?Request $request = null): User
+    {
+        return DB::transaction(function () use ($schoolId, $data, $actor, $request): User {
+            $emailExists = User::where('school_id', $schoolId)
+                ->where('email', $data['email'])
+                ->exists();
+
+            if ($emailExists) {
+                abort(409, 'E-Mail existiert bereits');
+            }
+
+            $assignedRoles = collect($data['roles'] ?? [])
+                ->filter(fn (array $role): bool => $role['name'] !== 'super_admin' && ($role['checked'] ?? false))
+                ->pluck('name')->all();
+            unset($data['roles']);
+            if ($actor && $request && $assignedRoles !== []) {
+                $this->confirmAdministration($actor, $request);
+            }
+
+            $data['school_id'] = $schoolId;
+            $data['password'] = null;
+
+            $user = User::create($data);
+            $user->email_verified_at = now();
+            $user->is_active = true;
+            $user->confirmed_at = now();
+            $user->save();
+
+            if ($assignedRoles !== []) {
+                $user->assignRole($assignedRoles);
+                $this->recordAdministration($actor, $user, ['email' => null, 'roles' => []]);
+            }
+
+            return $user;
+        });
+    }
+
+    public function update(array $data, ?User $actingUser = null, ?Request $request = null): User
+    {
+        return DB::transaction(function () use ($data, $actingUser, $request): User {
             $user = User::query()
                 ->when($actingUser !== null, fn ($query) => $query->where('school_id', $actingUser->school_id))
                 ->lockForUpdate()
@@ -89,8 +115,6 @@ class UserService
             if ($actingUser !== null) {
                 Gate::forUser($actingUser)->authorize('update', [$user, $data['email']]);
             }
-
-            $canManageSuperAdminRole = $this->canManageSuperAdminRole($actingUser);
 
             $emailTaken = User::whereNot('id', $user->id)
                 ->where('school_id', $user->school_id)
@@ -104,33 +128,85 @@ class UserService
             $userRoles = $data['roles'] ?? [];
             unset($data['roles']);
 
+            $before = $this->securityState($user);
+            $nextRoles = $this->editableRoles($user, $before['roles'], $userRoles, $actingUser);
+            $emailChanged = $data['email'] !== $user->email;
+            if ($request && $actingUser && ($emailChanged || $nextRoles !== $before['roles'])) {
+                $this->confirmAdministration($actingUser, $request);
+            }
+
             $user->update($data);
-
-            foreach ($userRoles as $role) {
-                if ($role['name'] === 'super_admin') {
-                    if ($canManageSuperAdminRole && $actingUser?->isNot($user) && ($role['checked'] ?? false)) {
-                        $user->assignRole('super_admin');
-                    }
-
-                    continue;
-                }
-
-                if ($role['checked']) {
-                    $user->assignRole($role['name']);
-
-                    continue;
-                }
-                if ($role['name'] === 'admin' && $actingUser?->is($user)) {
-                    continue;
-                }
-                if ($role['name'] === 'register_user' && RegisterDateBooking::where('user_id', $user->id)->exists()) {
-                    continue;
-                }
-                $user->removeRole($role['name']);
+            $this->applyRoleChanges($user, $before['roles'], $nextRoles);
+            if ($emailChanged || $nextRoles !== $before['roles']) {
+                $this->finishAdministration($actingUser, $user, $before, $emailChanged);
             }
 
             return $user;
         });
+    }
+
+    public function updateManagedProfile(User $user, array $data, User $actor, Request $request, bool $updateAccountStatus = false): User
+    {
+        return DB::transaction(function () use ($user, $data, $actor, $request, $updateAccountStatus): User {
+            $target = User::query()->where('school_id', $actor->school_id)->lockForUpdate()->findOrFail($user->id);
+            Gate::forUser($actor)->authorize('update', [$target, $data['email']]);
+            $emailChanged = $data['email'] !== $target->email;
+            if ($emailChanged) {
+                $this->confirmAdministration($actor, $request);
+            }
+            $before = $this->securityState($target);
+
+            if ($updateAccountStatus) {
+                abort_if(array_key_exists('is_active', $data) && ! $data['is_active'] && $target->hasRole('super_admin'),
+                    403, 'Super-Admins können nicht deaktiviert werden.');
+                $statusFields = ['is_active', 'confirmed_at', 'email_verified_at'];
+                $target->fill(Arr::except($data, ['id', ...$statusFields]))->forceFill(Arr::only($data, $statusFields))->save();
+            } else {
+                $target->update($data);
+            }
+            if ($emailChanged) {
+                $this->finishAdministration($actor, $target, $before, emailChanged: true);
+            }
+
+            return $target;
+        });
+    }
+
+    private function editableRoles(User $user, array $existing, array $changes, ?User $actor): array
+    {
+        $roles = array_fill_keys($existing, true);
+        foreach ($changes as $role) {
+            $name = $role['name'];
+            $checked = $role['checked'] ?? false;
+            if ($name === 'super_admin' && (! $checked || ! $this->canManageSuperAdminRole($actor) || $actor?->is($user))) {
+                continue;
+            }
+            if (! $checked && (($name === 'admin' && $actor?->is($user))
+                || ($name === 'register_user' && RegisterDateBooking::where('user_id', $user->id)->exists()))) {
+                continue;
+            }
+            if ($checked) {
+                $roles[$name] = true;
+            } else {
+                unset($roles[$name]);
+            }
+        }
+
+        $names = array_keys($roles);
+        sort($names);
+
+        return $names;
+    }
+
+    private function applyRoleChanges(User $user, array $before, array $after): void
+    {
+        foreach (array_diff($before, $after) as $role) {
+            $user->removeRole($role);
+        }
+        $added = array_values(array_diff($after, $before));
+        if ($added !== []) {
+            $user->assignRole($added);
+        }
     }
 
     public function setSchoolyearToNull(Schoolyear $schoolyear): bool
@@ -217,7 +293,7 @@ class UserService
         return $users;
     }
 
-    public function setNewUserRoles(array $userIds, array $roleIds, ?User $actingUser = null): void
+    public function setNewUserRoles(array $userIds, array $roleIds, ?User $actingUser = null, ?Request $request = null): void
     {
         $canManageSuperAdminRole = $this->canManageSuperAdminRole($actingUser);
 
@@ -227,21 +303,100 @@ class UserService
         }
         unset($roleId);
 
-        DB::transaction(function () use ($userIds, $roleIds, $actingUser, $canManageSuperAdminRole): void {
+        DB::transaction(function () use ($userIds, $roleIds, $actingUser, $canManageSuperAdminRole, $request): void {
+            $confirmed = false;
             foreach ($this->managedUsers($userIds, $actingUser, lock: true) as $user) {
+                $before = $this->securityState($user);
+                $roles = array_fill_keys($before['roles'], true);
                 foreach ($roleIds as $roleId) {
                     if ($roleId['name'] === 'super_admin' && (! $canManageSuperAdminRole || $actingUser?->is($user))) {
                         continue;
                     }
 
-                    if ($roleId['role_check'] === 1) {
-                        $user->assignRole($roleId['name']);
-                    } elseif ($roleId['role_check'] === 2) {
-                        $user->removeRole($roleId['name']);
+                    if ((int) $roleId['role_check'] === 1) {
+                        $roles[$roleId['name']] = true;
+                    } elseif ((int) $roleId['role_check'] === 2) {
+                        unset($roles[$roleId['name']]);
                     }
                 }
+                $after = array_keys($roles);
+                sort($after);
+                if ($after === $before['roles']) {
+                    continue;
+                }
+                if (! $confirmed && $actingUser && $request) {
+                    $this->confirmAdministration($actingUser, $request);
+                    $confirmed = true;
+                }
+                $this->applyRoleChanges($user, $before['roles'], $after);
+                $this->finishAdministration($actingUser, $user, $before, emailChanged: false);
             }
         });
+    }
+
+    public function syncManagedRoles(int $id, array $roles, User $actor, Request $request): void
+    {
+        DB::transaction(function () use ($id, $roles, $actor, $request): void {
+            $user = $this->managedUsers([$id], $actor, lock: true)->first();
+            $before = $this->securityState($user);
+            if ($user->hasRole('super_admin')) {
+                $roles[] = 'super_admin';
+            }
+            $roles = array_values(array_unique($roles));
+            sort($roles);
+            if ($roles === $before['roles']) {
+                return;
+            }
+
+            $this->confirmAdministration($actor, $request);
+            $this->applyRoleChanges($user, $before['roles'], $roles);
+            $this->finishAdministration($actor, $user, $before, emailChanged: false);
+        });
+    }
+
+    private function confirmAdministration(User $actor, Request $request): void
+    {
+        app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor, ProfileSecurityConfirmation::USER_ADMINISTRATION, consume: true);
+    }
+
+    /** @return array{email: ?string, roles: list<string>, is_active: ?bool} */
+    public function securityState(User $user): array
+    {
+        return [
+            'email' => $user->email,
+            'roles' => $user->roles()->pluck('name')->sort()->values()->all(),
+            'is_active' => $user->is_active === null ? null : (bool) $user->is_active,
+        ];
+    }
+
+    public function finishAdministration(?User $actor, User $target, array $before, bool $emailChanged): void
+    {
+        if ($actor === null) {
+            return;
+        }
+
+        $target->forceFill([
+            'auth_session_version' => (string) Str::uuid(),
+            'remember_token' => null,
+            ...($emailChanged ? ['email_verified_at' => null, 'uuid' => null, 'uuid_at' => null] : []),
+        ])->save();
+        $target->tokens()->delete();
+        $this->recordAdministration($actor, $target, $before);
+    }
+
+    public function recordAdministration(?User $actor, User $target, array $before, ?array $after = null): void
+    {
+        if ($actor === null) {
+            return;
+        }
+
+        AdminUserChangeAudit::create([
+            'school_id' => $target->school_id,
+            'actor_id' => $actor->id,
+            'target_id' => $target->id,
+            'before' => $before,
+            'after' => $after ?? $this->securityState($target),
+        ]);
     }
 
     private function canManageSuperAdminRole(?User $actingUser): bool

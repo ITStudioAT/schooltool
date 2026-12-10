@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\CspReportController;
 use App\Http\Middleware\AbaAccess;
 use App\Http\Middleware\ApiAllowed;
 use App\Http\Middleware\BrowserSecurityHeaders;
@@ -13,7 +14,9 @@ use App\Http\Middleware\WebAllowed;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Route;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -21,9 +24,16 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        then: static function (): void {
+            Route::post(CspReportController::PATH, CspReportController::class)
+                ->middleware('throttle:csp-reports')->name('security.csp-report');
+        },
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->prepend(BrowserSecurityHeaders::class);
+        $isCspReport = static fn (Request $request): bool => $request->is(CspReportController::PATH);
+        $middleware->trimStrings(except: [$isCspReport]);
+        $middleware->convertEmptyStringsToNull(except: [$isCspReport]);
         $middleware->statefulApi();
         $middleware->appendToGroup('web', EnforceImpersonationSession::class);
         $middleware->appendToGroup('api', EnforceImpersonationSession::class);

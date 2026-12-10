@@ -94,8 +94,11 @@ it('removes a registered teacher from the roster without deleting the account', 
         'email' => strtoupper($teacher->email),
     ]);
 
+    $removeUrl = "/api/admin/students-timetables/teacher-list/users/{$teacher->id}";
+    $this->actingAs($manager)->withHeader('Origin', config('app.url'))->deleteJson($removeUrl)->assertStatus(428);
+    confirmSensitiveAdminAction($this, $manager, 'timetable-account-change', $teacher->id, context: ['action' => 'remove']);
     $this->actingAs($manager)
-        ->deleteJson("/api/admin/students-timetables/teacher-list/users/{$teacher->id}")
+        ->deleteJson($removeUrl)
         ->assertSuccessful()
         ->assertJsonPath(
             'message',

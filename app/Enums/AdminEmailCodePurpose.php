@@ -16,6 +16,7 @@ enum AdminEmailCodePurpose: string
     case RestaurantPasswordLogin = 'restaurant-password-login';
     case RestaurantAuthenticatorEnrollment = 'restaurant-authenticator-enrollment';
     case RestaurantRegistration = 'restaurant-registration';
+    case RestaurantSepaReceipt = 'restaurant-sepa-receipt';
     case SchoolRegistration = 'school-registration';
     case SchoolRegistrationLogin = 'school-registration-login';
     case EmailLogin = 'email-login';

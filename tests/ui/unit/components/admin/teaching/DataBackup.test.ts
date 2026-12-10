@@ -601,18 +601,29 @@ describe('Teaching data backup page', () => {
         expect(ctx.loadBackups).toHaveBeenCalled()
     })
 
-    it('opens the full restore confirmation dialog', () => {
+    it('opens full restore only with its permission and waits for security confirmation', () => {
         const methods = (DataBackup as any).methods
         const ctx: Record<string, unknown> = {
             selected_preview_backup: { id: 12 },
             canRestoreFull: true,
+            can_restore_backup: false,
             full_restore_loading: false,
             full_restore_confirm_open: false,
+            restore_security_open: false,
+            restoreFull: vi.fn(),
         }
 
         methods.openFullRestoreDialog.call(ctx)
+        expect(ctx.full_restore_confirm_open).toBe(false)
+        ctx.can_restore_backup = true
+        methods.openFullRestoreDialog.call(ctx)
 
         expect(ctx.full_restore_confirm_open).toBe(true)
+        methods.authorizeFullRestore.call(ctx)
+        expect(ctx.restore_security_open).toBe(true)
+        expect(ctx.pending_restore).toMatchObject({ backupId: 12, purpose: 'teaching-backup-restore', context: null })
+        expect(ctx.restoreFull).not.toHaveBeenCalled()
+        expect(axios.post).not.toHaveBeenCalled()
     })
 
     it('opens the restore preview for a rollback safety backup', async () => {
@@ -741,6 +752,7 @@ describe('Teaching data backup page', () => {
             full_restore_loading: false,
             full_restore_confirm_open: true,
             canRestoreFull: true,
+            can_restore_backup: true,
             restore_error: '',
             restore_result: null,
             restore_selection: {
@@ -753,7 +765,10 @@ describe('Teaching data backup page', () => {
             loadBackups: vi.fn(),
         }
 
-        await (DataBackup as any).methods.restoreFull.call(ctx)
+        const methods = (DataBackup as any).methods
+        methods.authorizeFullRestore.call(ctx)
+        expect(axios.post).not.toHaveBeenCalled()
+        await methods.restoreFull.call(ctx)
 
         expect(axios.post).toHaveBeenCalledWith('/api/admin/teaching/backups/12/restore-full')
         expect(ctx.restore_result).toEqual({
@@ -781,6 +796,7 @@ describe('Teaching data backup page', () => {
         const ctx = {
             selected_preview_backup: { id: 12 },
             canRestoreFull: true,
+            can_restore_backup: false,
             full_restore_mode: 'full',
             full_restore_confirm_open: false,
             closeRestorePreviewAfterSuccess: vi.fn(),
@@ -788,7 +804,18 @@ describe('Teaching data backup page', () => {
         }
 
         methods.openFullRestoreDialog.call(ctx, 'portal_recovery')
+        expect(ctx.full_restore_confirm_open).toBe(false)
+        ctx.can_restore_backup = true
+        methods.openFullRestoreDialog.call(ctx, 'portal_recovery')
         expect(ctx.full_restore_confirm_open).toBe(true)
+        methods.authorizeFullRestore.call(ctx)
+        expect(ctx).toMatchObject({
+            restore_security_open: true,
+            pending_restore: { backupId: 12, purpose: 'teaching-backup-portal-recovery', context: { confirm_missing_only: true } },
+        })
+        expect(axios.post).not.toHaveBeenCalled()
+        ctx.selected_preview_backup = { id: 13 }
+        ctx.full_restore_mode = 'full'
         await methods.restoreFull.call(ctx)
 
         expect(axios.post).toHaveBeenCalledWith('/api/admin/teaching/backups/12/recover-portal-files', { confirm_missing_only: true })

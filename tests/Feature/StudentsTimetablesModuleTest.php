@@ -1731,8 +1731,12 @@ it('activates an imported teacher as a registered teacher account', function () 
         'email' => 'new.teacher@example.test',
     ]);
 
+    $activationUrl = "/api/admin/students-timetables/teacher-list/{$teacher->id}/activate";
+    $this->withHeader('Origin', config('app.url'))->actingAs($user)->postJson($activationUrl)->assertStatus(428);
+    confirmSensitiveAdminAction($this, $user, 'timetable-account-change', $teacher->id,
+        context: ['action' => 'activate', 'email' => $teacher->email]);
     $this->actingAs($user)
-        ->postJson("/api/admin/students-timetables/teacher-list/{$teacher->id}/activate")
+        ->postJson($activationUrl)
         ->assertSuccessful()
         ->assertJsonPath('teacher_id', null)
         ->assertJsonPath('email', 'new.teacher@example.test')
@@ -1763,6 +1767,8 @@ it('toggles teacher accounts and keeps changes scoped to the active school', fun
     ]);
     $otherSchoolTeacher->assignRole($teacherRole);
 
+    confirmSensitiveAdminAction($this, $user, 'timetable-account-change', $teacher->id,
+        context: ['action' => 'activate-existing']);
     $this->actingAs($user)
         ->postJson("/api/admin/students-timetables/teacher-list/users/{$teacher->id}/toggle-active")
         ->assertSuccessful()
@@ -1815,8 +1821,17 @@ it('keeps the teacher role fixed while changing the exclusive students timetable
     ]);
     $teacher->assignRole([$teacherRole, $moderatorRole]);
 
+    $roleUrl = "/api/admin/students-timetables/teacher-list/users/{$teacher->id}/role";
+    $this->actingAs($user)->withHeader('Origin', config('app.url'))
+        ->putJson($roleUrl, ['role' => 'studentstimetables_admin'])->assertStatus(428);
+    confirmSensitiveAdminAction($this, $user, 'timetable-account-change', $teacher->id,
+        context: ['action' => 'role', 'role' => 'studentstimetables_admin']);
+    $this->putJson($roleUrl, ['role' => null])->assertStatus(428);
+    $previousSession = $teacher->auth_session_version;
+    $teacher->createToken('test-timetable-role');
+
     $this->actingAs($user)
-        ->putJson("/api/admin/students-timetables/teacher-list/users/{$teacher->id}/role", [
+        ->putJson($roleUrl, [
             'role' => 'studentstimetables_admin',
         ])
         ->assertSuccessful()
@@ -1826,7 +1841,10 @@ it('keeps the teacher role fixed while changing the exclusive students timetable
 
     expect($teacher->hasRole('teacher'))->toBeTrue()
         ->and($teacher->hasRole('studentstimetables_admin'))->toBeTrue()
-        ->and($teacher->hasRole('studentstimetables_moderator'))->toBeFalse();
+        ->and($teacher->hasRole('studentstimetables_moderator'))->toBeFalse()
+        ->and($teacher->auth_session_version)->not->toBe($previousSession)
+        ->and($teacher->tokens()->exists())->toBeFalse();
+    $this->putJson($roleUrl, ['role' => 'studentstimetables_admin'])->assertStatus(428);
 
     $this->actingAs($user)
         ->postJson("/api/admin/students-timetables/teacher-list/users/{$teacher->id}/toggle-teacher-role")
@@ -1838,8 +1856,10 @@ it('keeps the teacher role fixed while changing the exclusive students timetable
         ->and($teacher->hasRole('studentstimetables_admin'))->toBeTrue()
         ->and($teacher->hasRole('studentstimetables_moderator'))->toBeFalse();
 
+    confirmSensitiveAdminAction($this, $user, 'timetable-account-change', $teacher->id,
+        context: ['action' => 'role', 'role' => null]);
     $this->actingAs($user)
-        ->putJson("/api/admin/students-timetables/teacher-list/users/{$teacher->id}/role", [
+        ->putJson($roleUrl, [
             'role' => null,
         ])
         ->assertSuccessful()
@@ -1868,6 +1888,8 @@ it('keeps the teacher role fixed while changing the exclusive students timetable
 it('creates students timetables admin users with the fixed admin role', function () {
     $user = createStudentsTimetablesUserWithLicence();
 
+    confirmSensitiveAdminAction($this, $user, 'timetable-account-change',
+        context: ['action' => 'create', 'email' => 'studentplan-admin@example.test', 'role' => 'studentstimetables_admin']);
     $this->actingAs($user)
         ->postJson('/api/admin/students-timetables/admin-users', [
             'short' => 'STA',
@@ -1904,6 +1926,8 @@ it('updates only students timetables admin users', function () {
         'email' => 'plain@example.test',
     ]);
 
+    confirmSensitiveAdminAction($this, $user, 'timetable-account-change', $adminUser->id,
+        context: ['action' => 'email', 'email' => 'new@example.test']);
     $this->actingAs($user)
         ->putJson("/api/admin/students-timetables/admin-users/{$adminUser->id}", [
             'id' => $adminUser->id,
@@ -1991,6 +2015,8 @@ it('lists only students timetables moderator users for the active school', funct
 it('creates students timetables moderator users with the fixed moderator role', function () {
     $user = createStudentsTimetablesUserWithLicence();
 
+    confirmSensitiveAdminAction($this, $user, 'timetable-account-change',
+        context: ['action' => 'create', 'email' => 'studentplan-moderator@example.test', 'role' => 'studentstimetables_moderator']);
     $this->actingAs($user)
         ->postJson('/api/admin/students-timetables/moderator-users', [
             'short' => 'STM',
@@ -2026,6 +2052,8 @@ it('updates only students timetables moderator users', function () {
         'email' => 'plain-moderator@example.test',
     ]);
 
+    confirmSensitiveAdminAction($this, $user, 'timetable-account-change', $moderatorUser->id,
+        context: ['action' => 'email', 'email' => 'new-moderator@example.test']);
     $this->actingAs($user)
         ->putJson("/api/admin/students-timetables/moderator-users/{$moderatorUser->id}", [
             'id' => $moderatorUser->id,

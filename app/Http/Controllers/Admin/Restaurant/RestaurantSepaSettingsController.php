@@ -8,28 +8,34 @@ use App\Models\School;
 use App\Services\RestaurantSepaMandatePdfService;
 use App\Services\RestaurantService;
 use Illuminate\Http\JsonResponse;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class RestaurantSepaSettingsController extends Controller
 {
     public function preview(
         RestaurantService $service,
         RestaurantSepaMandatePdfService $pdfService
-    ): BinaryFileResponse {
+    ): StreamedResponse {
         if (! $authUser = $this->userHasRole(['admin', 'lunch_admin'])) {
             abort(403, 'Sie haben keine Berechtigung.');
         }
 
         $school = School::query()->findOrFail($authUser->school_id);
-        $path = $pdfService->createPreviewPdf($school, $service->sepaSettingsForUser($authUser));
+        $pdf = $pdfService->createPreviewPdf($school, $service->sepaSettingsForUser($authUser));
 
-        return response()
-            ->file($path, [
+        return response()->stream(
+            static function () use ($pdf): void {
+                echo $pdf;
+            },
+            200,
+            [
                 'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="sepa_lastschriftmandat_vorschau.pdf"',
+                'Content-Length' => (string) strlen($pdf),
                 'Cache-Control' => 'private, no-store, max-age=0',
                 'X-Content-Type-Options' => 'nosniff',
-            ])
-            ->deleteFileAfterSend(true);
+            ],
+        );
     }
 
     public function update(

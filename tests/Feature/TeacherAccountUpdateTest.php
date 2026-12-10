@@ -65,6 +65,8 @@ it('updates a registered teacher while preserving active state and timetable rol
         'is_active' => true,
     ]);
 
+    confirmSensitiveAdminAction($this, $manager, 'timetable-account-change', $teacher->id,
+        context: ['action' => 'email', 'email' => 'registered.new@example.test']);
     $this->actingAs($manager)
         ->putJson("/api/admin/students-timetables/teacher-list/users/{$teacher->id}", [
             'short' => 'reg',
@@ -81,6 +83,7 @@ it('updates a registered teacher while preserving active state and timetable rol
     $teacher->refresh();
 
     expect($teacher->email)->toBe('registered.new@example.test')
+        ->and($teacher->email_verified_at)->toBeNull()
         ->and((bool) $teacher->is_active)->toBeFalse()
         ->and((bool) $teacher->students_timetables_teacher_listed)->toBeTrue()
         ->and($teacher->hasRole('teacher'))->toBeTrue()

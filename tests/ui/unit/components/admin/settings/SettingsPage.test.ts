@@ -361,8 +361,8 @@ describe('Admin settings page', () => {
         expect(componentSource).toContain('TT-Admin')
         expect(componentSource).toContain('TT-Moderator')
         expect(componentSource).toContain('const nextRole = this.isSelectedTimetableRole(teacher, role) ? null : role')
-        expect(componentSource).toContain('const activatedTeacher = await this.teachersListStore.activateTeacher')
-        expect(componentSource).toContain('userId = activatedTeacher.user_id')
+        expect(componentSource).toContain("purpose=\"timetable-account-change\"")
+        expect(componentSource).toContain('@confirmed="applySecurityChange"')
         expect(componentSource).toContain('@click.stop="toggleTeacherActive(teacher)"')
         expect(componentSource).toContain('@click.stop="openEditDialog(teacher)"')
         expect(componentSource).toContain('icon="mdi-pencil-outline"')
@@ -448,6 +448,7 @@ describe('Admin settings page', () => {
                 createTeacher: vi.fn().mockResolvedValue({ id: 'teacher-42' }),
                 updateTeacher: vi.fn(),
             },
+            persistTeacher: (StudentsTimetablesTeachers as any).methods.persistTeacher,
             closeEditDialog: vi.fn(),
         }
 
@@ -458,10 +459,65 @@ describe('Admin settings page', () => {
         expect(context.closeEditDialog).toHaveBeenCalledOnce()
     })
 
+    it('saves a registered teacher’s new login address only after confirmation', async () => {
+        const methods = (StudentsTimetablesTeachers as any).methods
+        const teacher = { id: 'user-42', user_id: 42, email: 'previous@example.test', roles: ['teacher'] }
+        const context = {
+            editingTeacher: teacher,
+            canSaveTeacher: true,
+            editForm: { short: 'NN', last_name: 'Neumann', first_name: 'Nora', email: ' New@Example.Test ' },
+            pendingSecurity: null,
+            securityConfirmation: false,
+            teachersListStore: { updateTeacher: vi.fn().mockResolvedValue(teacher) },
+            confirmSecurityChange: methods.confirmSecurityChange,
+            persistTeacher: methods.persistTeacher,
+            closeEditDialog: vi.fn(),
+        }
+
+        await methods.saveTeacher.call(context)
+        expect(context.securityConfirmation).toBe(true)
+        expect(context.pendingSecurity).toMatchObject({ targetId: 42, context: { action: 'email', email: 'new@example.test' } })
+        expect(context.teachersListStore.updateTeacher).not.toHaveBeenCalled()
+
+        await methods.applySecurityChange.call(context)
+        expect(context.teachersListStore.updateTeacher).toHaveBeenCalledExactlyOnceWith(teacher, {
+            ...context.editForm, email: 'new@example.test',
+        })
+    })
+
+    it('confirms teacher activation separately before assigning a timetable role', async () => {
+        const methods = (StudentsTimetablesTeachers as any).methods
+        const imported = { id: 'teacher-42', teacher_id: 42, user_id: null, email: ' teacher@example.test ', roles: ['teacher'] }
+        const linked = { id: 'user-52', user_id: 52, email: imported.email.trim(), roles: ['teacher'] }
+        const role = 'studentstimetables_moderator'
+        const context = {
+            pendingSecurity: null,
+            securityConfirmation: false,
+            teachersListStore: { activateTeacher: vi.fn().mockResolvedValue(linked), setRole: vi.fn() },
+            assignTimetableRole: methods.assignTimetableRole,
+            isSelectedTimetableRole: vi.fn().mockReturnValue(false),
+            confirmActivation: methods.confirmActivation,
+            confirmSecurityChange: methods.confirmSecurityChange,
+        }
+
+        await context.assignTimetableRole(imported, role)
+        expect(context.pendingSecurity).toMatchObject({ targetId: 42, context: { action: 'activate', email: 'teacher@example.test' } })
+        expect(context.teachersListStore.activateTeacher).not.toHaveBeenCalled()
+
+        await methods.applySecurityChange.call(context)
+        expect(context.teachersListStore.activateTeacher).toHaveBeenCalledExactlyOnceWith(42, imported.id)
+        expect(context.pendingSecurity).toMatchObject({ targetId: 52, context: { action: 'role', role } })
+        expect(context.teachersListStore.setRole).not.toHaveBeenCalled()
+
+        await methods.applySecurityChange.call(context)
+        expect(context.teachersListStore.setRole).toHaveBeenCalledExactlyOnceWith(52, role, linked.id, role)
+    })
+
     it('closes the removal dialog only after a successful removal', async () => {
         const teacher = { id: 'teacher-42', teacher_id: 42, user_id: null }
         const successContext = {
             removingTeacher: teacher,
+            persistRemoval: (StudentsTimetablesTeachers as any).methods.persistRemoval,
             teachersListStore: {
                 removeTeacher: vi.fn().mockResolvedValue(true),
             },
@@ -475,6 +531,7 @@ describe('Admin settings page', () => {
 
         const failureContext = {
             removingTeacher: teacher,
+            persistRemoval: (StudentsTimetablesTeachers as any).methods.persistRemoval,
             teachersListStore: {
                 removeTeacher: vi.fn().mockResolvedValue(false),
             },

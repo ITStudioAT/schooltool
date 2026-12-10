@@ -387,6 +387,9 @@
                 </v-card-actions>
             </v-card>
         </v-dialog>
+        <ProfileSecurityConfirmation v-model="securityConfirmation" purpose="timetable-account-change"
+            :target-id="pendingSecurity?.targetId" :context="pendingSecurity?.context"
+            title="Änderung am Stundenplankonto bestätigen" @confirmed="applySecurityChange" />
     </v-col>
 </template>
 
@@ -395,12 +398,13 @@ import { mapWritableState } from 'pinia'
 import { teachersListApi } from '@/domains/teachersList/api'
 import FileUpload from '@/pages/components/FileUpload.vue'
 import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import Pagination from '@/pages/components/Pagination.vue'
 import SearchField from '@/pages/components/SearchField.vue'
 import { useStudentsTimetablesTeachersListStore } from '@/stores/admin/studentsTimetables/TeachersListStore'
 
 export default {
-    components: { FileUpload, Pagination, SearchField, ImpersonateAccountButton },
+    components: { FileUpload, Pagination, SearchField, ImpersonateAccountButton, ProfileSecurityConfirmation },
 
     async beforeMount() {
         this.teachersListStore = useStudentsTimetablesTeachersListStore()
@@ -420,6 +424,8 @@ export default {
             importStatusPollInFlight: false,
             editDialog: false,
             editingTeacher: null,
+            securityConfirmation: false,
+            pendingSecurity: null,
             removeDialog: false,
             removingTeacher: null,
             copiedEmailId: null,
@@ -652,27 +658,47 @@ export default {
 
         async toggleTeacherActive(teacher) {
             if (teacher.user_id !== null) {
-                await this.teachersListStore.toggleActive(teacher.user_id, teacher.id)
-
+                const apply = () => this.teachersListStore.toggleActive(teacher.user_id, teacher.id)
+                if (!this.hasRole(teacher, 'teacher')) {
+                    this.confirmSecurityChange(teacher.user_id, { action: 'activate-existing' }, apply)
+                } else {
+                    await apply()
+                }
                 return
             }
 
-            await this.teachersListStore.activateTeacher(teacher.teacher_id, teacher.id)
+            this.confirmActivation(teacher)
         },
 
         async assignTimetableRole(teacher, role) {
             const nextRole = this.isSelectedTimetableRole(teacher, role) ? null : role
-            let userId = teacher.user_id
-
-            if (userId === null) {
-                const activatedTeacher = await this.teachersListStore.activateTeacher(teacher.teacher_id, teacher.id)
-
-                if (!activatedTeacher?.user_id) { return }
-
-                userId = activatedTeacher.user_id
+            if (teacher.user_id === null) {
+                this.confirmActivation(teacher, (activated) => this.assignTimetableRole(activated, role))
+                return
             }
 
-            await this.teachersListStore.setRole(userId, nextRole, teacher.id, role)
+            const userId = teacher.user_id
+            this.confirmSecurityChange(userId, { action: 'role', role: nextRole },
+                () => this.teachersListStore.setRole(userId, nextRole, teacher.id, role))
+        },
+
+        confirmActivation(teacher, onActivated) {
+            this.confirmSecurityChange(teacher.teacher_id,
+                { action: 'activate', email: teacher.email.trim().toLowerCase() }, async () => {
+                    const activated = await this.teachersListStore.activateTeacher(teacher.teacher_id, teacher.id)
+                    if (activated?.user_id) await onActivated?.(activated)
+                })
+        },
+
+        confirmSecurityChange(targetId, context, apply) {
+            this.pendingSecurity = { targetId, context, apply }
+            this.securityConfirmation = true
+        },
+
+        async applySecurityChange() {
+            const pending = this.pendingSecurity
+            this.pendingSecurity = null
+            await pending?.apply()
         },
 
         openCreateDialog() {
@@ -726,9 +752,17 @@ export default {
         },
 
         async removeTeacher() {
-            if (!this.removingTeacher) { return }
+            const teacher = this.removingTeacher
+            if (!teacher) { return }
+            if (teacher.user_id && ['teacher', 'studentstimetables_admin', 'studentstimetables_moderator'].some(role => this.hasRole(teacher, role))) {
+                this.confirmSecurityChange(teacher.user_id, { action: 'remove' }, () => this.persistRemoval(teacher))
+                return
+            }
+            await this.persistRemoval(teacher)
+        },
 
-            const removed = await this.teachersListStore.removeTeacher(this.removingTeacher)
+        async persistRemoval(teacher) {
+            const removed = await this.teachersListStore.removeTeacher(teacher)
 
             if (removed) {
                 this.closeRemoveDialog()
@@ -742,10 +776,20 @@ export default {
                 short: this.editForm.short.trim().toUpperCase(),
                 last_name: this.editForm.last_name,
                 first_name: this.editForm.first_name,
-                email: this.editForm.email,
+                email: this.editForm.email.trim().toLowerCase(),
             }
-            const savedTeacher = this.editingTeacher
-                ? await this.teachersListStore.updateTeacher(this.editingTeacher, values)
+            const teacher = this.editingTeacher
+            if (teacher?.user_id && (teacher.email !== values.email || !this.hasRole(teacher, 'teacher'))) {
+                this.confirmSecurityChange(teacher.user_id, { action: 'email', email: values.email },
+                    () => this.persistTeacher(teacher, values))
+                return
+            }
+            await this.persistTeacher(teacher, values)
+        },
+
+        async persistTeacher(teacher, values) {
+            const savedTeacher = teacher
+                ? await this.teachersListStore.updateTeacher(teacher, values)
                 : await this.teachersListStore.createTeacher(values)
 
             if (savedTeacher) {
