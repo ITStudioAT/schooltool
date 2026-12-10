@@ -14,7 +14,6 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -344,8 +343,7 @@ class UserService
             $tokenValid = $user->consumeToken2Fa($data['token_2fa']);
 
             if ($tokenValid) {
-                $user->password = Hash::make($data['password']);
-                $user->save();
+                $user->setPassword($data['password']);
                 Auth::guard('web')->login($user, true);
                 session()->regenerate();
                 $data['status'] = 'OK';

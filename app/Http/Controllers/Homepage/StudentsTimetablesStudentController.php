@@ -26,7 +26,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Spatie\LaravelPdf\Enums\Format;
 
@@ -548,8 +547,7 @@ class StudentsTimetablesStudentController extends Controller
             'confirm_password' => ['required', 'string', 'min:8', 'max:255', 'same:new_password'],
         ]);
 
-        $authUser->password = Hash::make($validated['new_password']);
-        $authUser->save();
+        $authUser->setPassword($validated['new_password']);
 
         return response()->json([
             'status' => 'success',

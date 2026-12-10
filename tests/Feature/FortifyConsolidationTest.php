@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Laravel\Fortify\Contracts\ResetsUserPasswords;
 
@@ -28,12 +29,19 @@ it('binds the Fortify password reset contract to the shared action', function ()
 });
 
 it('validates hashes and announces password resets through the shared action', function (): void {
+    $authSessionVersion = (string) Str::uuid();
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'password' => Hash::make('old-password'),
         'remember_token' => 'old-token',
+        'auth_session_version' => $authSessionVersion,
+        'token_2fa' => '123456',
+        'token_2fa_expires_at' => now()->addMinutes(10),
+        'token_2fa_2' => '654321',
+        'token_2fa_2_expires_at' => now()->addMinutes(10),
     ]);
+    $user->createToken('compromised-client');
 
     expect(fn () => app(ResetUserPassword::class)->reset($user, [
         'password' => 'short',
@@ -49,8 +57,14 @@ it('validates hashes and announces password resets through the shared action', f
 
     $user->refresh();
 
-    expect(Hash::check('new-password', $user->password))->toBeTrue()
-        ->and($user->remember_token)->not->toBe('old-token');
+    expect(Hash::check('new-password', $user->password))->toBeTrue();
+    expect($user->remember_token)->toBeNull()
+        ->and($user->auth_session_version)->not->toBe($authSessionVersion)
+        ->and($user->token_2fa)->toBeNull()
+        ->and($user->token_2fa_expires_at)->toBeNull()
+        ->and($user->token_2fa_2)->toBeNull()
+        ->and($user->token_2fa_2_expires_at)->toBeNull();
+    expect($user->tokens()->exists())->toBeFalse();
 
     Event::assertDispatched(PasswordReset::class, fn (PasswordReset $event): bool => $event->user->is($user));
 });
