@@ -13,6 +13,13 @@ uses(RefreshDatabase::class);
 
 test('course account switching provisions only a proven current import placeholder and preserves performance identity', function (string $case) {
     Role::firstOrCreate(['name' => 'student', 'guard_name' => 'web']);
+    if (in_array($case, ['inactive placeholder', 'changed import email'], true)) {
+        $this->targetUser = User::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'is_active' => false,
+        ]);
+    }
     $this->targetUser->syncRoles(match ($case) {
         'blocked student' => ['student'],
         'other role', 'active other role' => ['teacher'],
