@@ -15,7 +15,7 @@ describe('homepage restaurant auth flow', () => {
         expect(source).toContain('<v-form v-if="!loginCheckResult" ref="loginPasswordForm" @submit.prevent="submitRestaurantPasswordLogin">')
         expect(source).toContain('label="Kennwort"')
         expect(source).toContain('Per E-Mail-Code anmelden oder registrieren')
-        expect(source).toContain("v-else-if=\"loginCheckResult?.status === 'VERIFY_PASSWORD_CODE'\"")
+        expect(source).toContain("loginCheckResult?.status === 'VERIFY_PASSWORD_CODE' || loginCheckResult?.status === 'ENROLL_PASSWORD_AUTHENTICATOR'")
         expect(source).toContain('autofocus')
         expect(source).toContain(':rules="[required(), mail(), maxLength(255)]"')
         expect(source).toContain('class="restaurant-login-email mb-3"')
@@ -24,7 +24,7 @@ describe('homepage restaurant auth flow', () => {
         expect(source).toContain("loginCheckResult?.status === 'USER_FOUND'")
         expect(source).toContain("loginCheckResult?.status === 'PENDING_CONFIRMATION'")
         expect(source).toContain('{{ loginCheckResult.message }}')
-        expect(source).toContain("v-if=\"loginCheckResult?.status !== 'PENDING_CONFIRMATION'\"")
+        expect(source).toContain("loginCheckResult?.status !== 'PENDING_CONFIRMATION' && loginCheckResult?.status !== 'SAVE_PASSWORD_RECOVERY_CODES'")
         expect(source).toContain('Mit Code')
         expect(source).toContain('Mit Passwort')
         expect(source).toContain(":variant=\"loginMode === 'code' ? 'flat' : 'outlined'\"")
@@ -82,6 +82,35 @@ describe('homepage restaurant auth flow', () => {
         expect(source).toContain('window.location.href = `/homepage/restaurant?school=${this.currentSchoolShortName}`')
         expect(source).toContain('loginPrimaryActionLabel')
         expect(source).toContain("return 'Schließen'")
+    })
+
+    it('sets up an authenticator and displays recovery codes in the restaurant dialog', async () => {
+        const enrollment = { status: 'ENROLL_PASSWORD_AUTHENTICATOR', email: 'lunch@example.test', manual_key: 'test-key' }
+        const post = vi.spyOn(axios, 'post')
+            .mockResolvedValueOnce({ data: enrollment })
+            .mockResolvedValueOnce({ data: { status: 'LOGGED_IN', recovery_codes: ['recovery-code'] } })
+        const state = {
+            canSubmitPasswordCode: true,
+            currentSchoolId: 7,
+            loginCheckResult: { status: 'VERIFY_PASSWORD_CODE', email: enrollment.email, enrollment: true },
+            loginCodeToken: '123456',
+            handleRestaurantLoginResult: vi.fn(),
+        }
+
+        try {
+            await Restaurant.methods.submitRestaurantPasswordCode.call(state)
+            expect(state.loginCheckResult).toEqual(enrollment)
+            expect(state.loginCodeToken).toBe('')
+
+            state.loginCodeToken = '234567'
+            await Restaurant.methods.submitRestaurantPasswordCode.call(state)
+            expect(state.loginCheckResult).toEqual({
+                status: 'SAVE_PASSWORD_RECOVERY_CODES', recoveryCodes: ['recovery-code'], result: { status: 'LOGGED_IN' },
+            })
+            expect(state.handleRestaurantLoginResult).not.toHaveBeenCalled()
+        } finally {
+            post.mockRestore()
+        }
     })
 
     it('shows the second factor only after the password request succeeds', async () => {

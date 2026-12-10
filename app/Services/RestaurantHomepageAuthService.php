@@ -38,6 +38,7 @@ class RestaurantHomepageAuthService
         public TeacherListService $teacherListService,
         private readonly AdminEmailCodes $codes,
         private readonly AdminService $admin,
+        private readonly PrivilegedAuthenticatorEnrollment $authenticatorEnrollment,
     ) {}
 
     /**
@@ -583,17 +584,25 @@ class RestaurantHomepageAuthService
         }
 
         abort_if($user->isExplicitlyInactive(), 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
-        abort_if($user->requiresAuthenticator(), 423, 'Bitte melden Sie sich über die Admin-Anmeldung mit Ihrer Authenticator-App an.');
 
         if (! $this->requiresPasswordFactor($user)) {
             return $this->completeRestaurantLogin($user, $schoolId, $normalizedEmail);
         }
 
         $authenticator = $user->hasEnabledTwoFactorAuthentication();
-        abort_unless($authenticator || filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
+        $needsEnrollment = $user->requiresAuthenticator() && ! $authenticator;
 
         $session->regenerate(true);
-        if (! $authenticator) {
+        if ($needsEnrollment) {
+            abort_if(Auth::guard('web')->check(), 409, 'Bitte melden Sie sich zuerst ab.');
+            abort_unless($user->is_active && $user->confirmed_at, 423, 'Dieses Benutzerkonto ist noch nicht freigeschaltet.');
+            $this->admin->sendEmailCode(
+                $user, AdminEmailCodePurpose::RestaurantAuthenticatorEnrollment,
+                $this->authenticatorEnrollment->verifiedAddress($user),
+                'Authenticator-App für das Restaurant einrichten', $session->getId(), portalMail: true,
+            );
+        } elseif (! $authenticator) {
+            abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
             $this->admin->sendEmailCode(
                 $user, AdminEmailCodePurpose::RestaurantPasswordLogin, $user->email_2fa,
                 'Ihr Zwei-Faktor-Code für das Restaurant', $session->getId(), portalMail: true,
@@ -606,11 +615,15 @@ class RestaurantHomepageAuthService
             'user_id' => (int) $user->id,
             'credentials' => app(ImpersonationSession::class)->credentialFingerprint($user),
             'authenticator' => $authenticator,
+            'enrollment' => $needsEnrollment ? 'email' : null,
             'expires_at' => now()->addMinutes(AdminEmailCodes::LIFETIME_MINUTES)->timestamp,
             'attempts' => 0,
         ]);
 
-        return ['status' => 'VERIFY_PASSWORD_CODE', 'email' => $normalizedEmail, 'authenticator' => $authenticator];
+        return [
+            'status' => 'VERIFY_PASSWORD_CODE', 'email' => $normalizedEmail, 'authenticator' => $authenticator,
+            ...($needsEnrollment ? ['enrollment' => true] : []),
+        ];
     }
 
     /**
@@ -630,12 +643,35 @@ class RestaurantHomepageAuthService
 
         $user = $this->resolveLoginUser($schoolId, $email, $challenge['user_id']);
         $authenticator = $user->hasEnabledTwoFactorAuthentication();
-        abort_unless(! $user->requiresAuthenticator() && $authenticator === $challenge['authenticator']
+        $enrollment = $challenge['enrollment'] ?? null;
+        abort_unless($authenticator === $challenge['authenticator']
+            && ($authenticator || $user->requiresAuthenticator() === ($enrollment !== null))
             && hash_equals($challenge['credentials'], app(ImpersonationSession::class)->credentialFingerprint($user)), 423,
             'Bitte melden Sie sich zuerst mit Ihrem Kennwort an.');
 
         $session->increment(self::PASSWORD_CHALLENGE_SESSION_KEY.'.attempts');
         $code = $data['token_2fa'];
+        if ($enrollment === 'email') {
+            $setup = $this->authenticatorEnrollment->begin($user, $code, AdminEmailCodePurpose::RestaurantAuthenticatorEnrollment);
+            $session->put(self::PASSWORD_CHALLENGE_SESSION_KEY.'.enrollment', 'app');
+            $session->put(self::PASSWORD_CHALLENGE_SESSION_KEY.'.attempts', 0);
+            $session->put(self::PASSWORD_CHALLENGE_SESSION_KEY.'.expires_at', now()->addMinutes(AdminEmailCodes::LIFETIME_MINUTES)->timestamp);
+
+            return [
+                'status' => 'ENROLL_PASSWORD_AUTHENTICATOR', 'email' => $email,
+                'qr_code_svg' => $setup['qr_code_svg'], 'manual_key' => $setup['manual_key'],
+            ];
+        }
+
+        if ($enrollment === 'app') {
+            $user = $this->authenticatorEnrollment->confirm($code, AdminEmailCodePurpose::RestaurantAuthenticatorEnrollment);
+
+            return [
+                ...$this->completeRestaurantLogin($user, $schoolId, $email, authenticatorVerified: true),
+                'recovery_codes' => $user->recoveryCodes(),
+            ];
+        }
+
         $verified = $authenticator
             ? app(TwoFactorAuthenticationProvider::class)->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code)
             : $user->is_2fa && filled($user->email_2fa) && $this->codes->verify(
