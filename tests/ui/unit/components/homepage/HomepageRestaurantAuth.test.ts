@@ -1,16 +1,21 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import axios from 'axios'
+import { describe, expect, it, vi } from 'vitest'
+import Restaurant from '@/pages/homepage/index/Restaurant.vue'
 
 describe('homepage restaurant auth flow', () => {
-    it('checks the email before showing the next restaurant login step', () => {
+    it('displays the password form first and keeps email-code login available', () => {
         const componentPath = resolve(process.cwd(), 'resources/js/pages/homepage/index/Restaurant.vue')
         const source = readFileSync(componentPath, 'utf8')
 
         expect(source).toContain("axios.post('/api/homepage/restaurant/check_email'")
         expect(source).toContain('class="restaurant-login-school"')
         expect(source).toContain('{{ schoolInfoName }}')
-        expect(source).toContain('<v-form v-if="!loginCheckResult" ref="loginEmailForm" @submit.prevent="submitLoginEmailCheck">')
+        expect(source).toContain('<v-form v-if="!loginCheckResult" ref="loginPasswordForm" @submit.prevent="submitRestaurantPasswordLogin">')
+        expect(source).toContain('label="Kennwort"')
+        expect(source).toContain('Per E-Mail-Code anmelden oder registrieren')
+        expect(source).toContain("v-else-if=\"loginCheckResult?.status === 'VERIFY_PASSWORD_CODE'\"")
         expect(source).toContain('autofocus')
         expect(source).toContain(':rules="[required(), mail(), maxLength(255)]"')
         expect(source).toContain('class="restaurant-login-email mb-3"')
@@ -79,6 +84,47 @@ describe('homepage restaurant auth flow', () => {
         expect(source).toContain("return 'Schließen'")
     })
 
+    it('shows the second factor only after the password request succeeds', async () => {
+        const post = vi.spyOn(axios, 'post')
+            .mockResolvedValueOnce({ data: { status: 'RETRY_PASSWORD' } })
+            .mockResolvedValueOnce({ data: { status: 'VERIFY_PASSWORD_CODE', email: 'lunch@example.test', authenticator: false } })
+            .mockResolvedValueOnce({ data: { status: 'LOGGED_IN' } })
+        const state = {
+            $refs: { loginPasswordForm: { validate: async () => ({ valid: true }) } },
+            canSubmitLoginPassword: true,
+            canSubmitPasswordCode: true,
+            currentSchoolId: 7,
+            selectedLoginUser: null,
+            loginEmail: 'lunch@example.test',
+            loginPassword: 'restaurant-secret',
+            loginCheckResult: null,
+            loginCodeToken: '',
+            handleRestaurantLoginResult: vi.fn(),
+        }
+
+        try {
+            await Restaurant.methods.submitRestaurantPasswordLogin.call(state)
+            expect(state.loginCheckResult).toBeNull()
+            expect(post).toHaveBeenCalledTimes(1)
+
+            await Restaurant.methods.submitRestaurantPasswordLogin.call(state)
+            expect(post).toHaveBeenNthCalledWith(2, '/api/homepage/restaurant/login_with_password', {
+                data: { school_id: 7, email: 'lunch@example.test', password: 'restaurant-secret' },
+            })
+            expect(state.loginCheckResult?.status).toBe('VERIFY_PASSWORD_CODE')
+            expect(state.loginPassword).toBe('')
+
+            state.loginCodeToken = '012345'
+            await Restaurant.methods.submitRestaurantPasswordCode.call(state)
+            expect(post).toHaveBeenNthCalledWith(3, '/api/homepage/restaurant/verify_password_code', {
+                data: { school_id: 7, email: 'lunch@example.test', token_2fa: '012345' },
+            })
+            expect(state.handleRestaurantLoginResult).toHaveBeenLastCalledWith({ status: 'LOGGED_IN' })
+        } finally {
+            post.mockRestore()
+        }
+    })
+
     it('offers registration when the restaurant email is unknown', () => {
         const componentPath = resolve(process.cwd(), 'resources/js/pages/homepage/index/Restaurant.vue')
         const source = readFileSync(componentPath, 'utf8')
@@ -87,7 +133,7 @@ describe('homepage restaurant auth flow', () => {
         expect(source).not.toContain('@click="openRegisterDialog">Registrieren</v-btn>')
         expect(source).toContain("loginCheckResult?.status === 'REGISTER_REQUIRED'")
         expect(source).toContain('Möchten Sie sich registrieren?')
-        expect(source).toContain("loginCheckLoading || loginCheckResult?.status === 'REGISTER_REQUIRED'")
+        expect(source).toContain(':disabled="loginLoading || loginCheckLoading"')
         expect(source).toContain('@click="handleLoginPrimaryAction"')
         expect(source).toContain('{{ loginPrimaryActionLabel }}')
         expect(source).toContain("return 'Registrieren'")

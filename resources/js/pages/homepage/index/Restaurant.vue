@@ -429,27 +429,45 @@
                         <span>{{ schoolInfoName }}</span>
                     </div>
 
-                    <v-form v-if="!loginCheckResult" ref="loginEmailForm" @submit.prevent="submitLoginEmailCheck">
-                        <v-text-field
-                            v-model="loginEmail"
-                            autofocus
-                            label="E-Mail"
-                            variant="outlined"
-                            density="compact"
-                            class="mb-3"
-                            :disabled="loginCheckLoading || loginCheckResult?.status === 'REGISTER_REQUIRED'"
-                            :rules="[required(), mail(), maxLength(255)]"
-                            @keyup.enter="submitLoginEmailCheck" />
-                    </v-form>
-
                     <v-alert
-                        v-if="loginCheckError"
+                        v-if="loginCheckError || (loginCheckResult?.status !== 'USER_FOUND' && loginAuthError)"
                         type="error"
                         variant="tonal"
                         density="comfortable"
                         class="mb-3">
-                        {{ loginCheckError }}
+                        {{ loginCheckError || loginAuthError }}
                     </v-alert>
+
+                    <v-form v-if="!loginCheckResult" ref="loginPasswordForm" @submit.prevent="submitRestaurantPasswordLogin">
+                        <v-text-field
+                            ref="loginEmailField"
+                            v-model="loginEmail"
+                            autofocus
+                            label="E-Mail"
+                            autocomplete="username"
+                            variant="outlined"
+                            density="compact"
+                            class="mb-3"
+                            :disabled="loginLoading || loginCheckLoading"
+                            :rules="[required(), mail(), maxLength(255)]" />
+                        <v-text-field
+                            v-model="loginPassword"
+                            label="Kennwort"
+                            type="password"
+                            autocomplete="current-password"
+                            variant="outlined"
+                            density="compact"
+                            class="mb-3"
+                            :disabled="loginLoading || loginCheckLoading"
+                            :rules="[required(), minLength(8), maxLength(255)]" />
+
+                        <v-btn block type="submit" color="#ea580c" :loading="loginLoading" :disabled="!canSubmitLoginPassword">
+                            Anmelden
+                        </v-btn>
+                        <v-btn block type="button" variant="text" :loading="loginCheckLoading" :disabled="loginLoading || !canSubmitLoginEmail" @click="submitLoginEmailCheck">
+                            Per E-Mail-Code anmelden oder registrieren
+                        </v-btn>
+                    </v-form>
 
                     <div v-if="loginCheckResult?.email" class="restaurant-login-email mb-3">
                         <div class="restaurant-login-email__label">E-Mail</div>
@@ -457,16 +475,29 @@
                     </div>
 
                     <v-form v-if="loginCheckResult?.status === 'VERIFY_EMAIL'" @submit.prevent="submitLookupCode()">
-                        <p>Geben Sie den sechsstelligen Code aus Ihrer E-Mail ein.</p>
+                        <p>Wenn die Anmeldung per E-Mail-Code für diese Adresse möglich ist, erhalten Sie einen sechsstelligen Code. Bei Zwei-Faktor-Anmeldung geben Sie zuerst Ihr Kennwort ein.</p>
                         <v-otp-input v-model="lookupCode" length="6" type="number" autofocus />
                         <v-btn block type="submit" color="#ea580c" :loading="loginCheckLoading" :disabled="!canSubmitLookupCode">
                             Mit Code anmelden
                         </v-btn>
-                        <v-btn block type="button" variant="text" :disabled="!canSubmitLookupCode || loginCheckLoading" @click="submitLookupCode(true)">
+                        <v-btn block type="button" variant="text" :disabled="loginCheckLoading" @click="returnToPasswordLogin">
                             Mit Passwort fortfahren
                         </v-btn>
                         <v-btn block type="button" variant="text" :disabled="loginCheckLoading" @click="requestRestaurantLookup()">
                             Neuen Code senden
+                        </v-btn>
+                    </v-form>
+
+                    <v-form v-else-if="loginCheckResult?.status === 'VERIFY_PASSWORD_CODE'" @submit.prevent="submitRestaurantPasswordCode">
+                        <p>{{ loginCheckResult.authenticator
+                            ? 'Geben Sie den sechsstelligen Code aus Ihrer Authenticator-App ein.'
+                            : 'Geben Sie den sechsstelligen Code ein, den wir an Ihre hinterlegte Zwei-Faktor-Adresse gesendet haben.' }}</p>
+                        <v-otp-input v-model="loginCodeToken" length="6" type="number" autofocus />
+                        <v-btn block type="submit" color="#ea580c" :loading="loginLoading" :disabled="!canSubmitPasswordCode">
+                            Code bestätigen
+                        </v-btn>
+                        <v-btn block type="button" variant="text" :disabled="loginLoading" @click="returnToPasswordLogin">
+                            Zurück zum Kennwort
                         </v-btn>
                     </v-form>
 
@@ -556,6 +587,7 @@
                                 autofocus
                                 label="Passwort"
                                 type="password"
+                                autocomplete="current-password"
                                 variant="outlined"
                                 density="compact"
                                 class="mb-3"
@@ -599,7 +631,7 @@
                         Abbrechen
                     </v-btn>
                     <v-btn
-                        v-if="!loginCheckResult || loginCheckResult?.status === 'REGISTER_REQUIRED' || loginCheckResult?.status === 'PENDING_CONFIRMATION'"
+                        v-if="loginCheckResult?.status === 'REGISTER_REQUIRED' || loginCheckResult?.status === 'PENDING_CONFIRMATION'"
                         variant="flat"
                         color="#ea580c"
                         class="text-none font-weight-bold"
@@ -1690,7 +1722,11 @@ export default {
             return !!this.selectedLoginUser && this.loginCodeToken.trim().length === 6 && !this.loginLoading
         },
         canSubmitLoginPassword() {
-            return !!this.selectedLoginUser && this.loginPassword.length >= 8 && !this.loginLoading
+            return (this.loginCheckResult ? !!this.selectedLoginUser : this.canSubmitLoginEmail)
+                && this.loginPassword.length >= 8 && !this.loginLoading && !this.loginCheckLoading
+        },
+        canSubmitPasswordCode() {
+            return /^\d{6}$/.test(String(this.loginCodeToken || '').trim()) && !this.loginLoading
         },
         restaurantPasswordMatchRule() {
             return () => {
@@ -1752,15 +1788,11 @@ export default {
             return this.bookingRecipients.every((recipient) => (recipient?.name || '').trim() !== '')
         },
         loginPrimaryActionLabel() {
-            if (this.loginCheckResult?.status === 'REGISTER_REQUIRED') {
-                return 'Registrieren'
-            }
-
             if (this.loginCheckResult?.status === 'PENDING_CONFIRMATION') {
                 return 'Schließen'
             }
 
-            return 'Weiter'
+            return 'Registrieren'
         },
         registerEmail() {
             return (this.loginCheckResult?.email || this.loginEmail || '').trim()
@@ -2691,30 +2723,29 @@ export default {
         },
 
         async submitLoginEmailCheck() {
-            const form = this.$refs.loginEmailForm
-            const validationResult = await form?.validate?.()
-            const isValid = validationResult?.valid ?? false
-
-            if (!isValid || ! this.canSubmitLoginEmail || this.loginCheckLoading) {
+            const errors = await this.$refs.loginEmailField?.validate()
+            if (errors?.length !== 0 || !this.canSubmitLoginEmail || this.loginCheckLoading || this.loginLoading) {
                 return
             }
 
             await this.requestRestaurantLookup()
         },
 
-        async submitLookupCode(usePassword = false) {
+        async submitLookupCode() {
             if (!this.canSubmitLookupCode) {
                 return
             }
 
-            await this.requestRestaurantLookup(String(this.lookupCode).trim(), usePassword)
+            await this.requestRestaurantLookup(String(this.lookupCode).trim())
         },
 
-        async requestRestaurantLookup(code = null, usePassword = false) {
+        async requestRestaurantLookup(code = null) {
             if (this.loginCheckLoading) return
 
             this.loginCheckLoading = true
             this.loginCheckError = ''
+            this.loginAuthError = ''
+            this.loginPassword = ''
 
             try {
                 const response = await axios.post('/api/homepage/restaurant/check_email', {
@@ -2722,7 +2753,7 @@ export default {
                         school_id: this.currentSchoolId,
                         email: this.loginEmail.trim(),
                         code,
-                        login_after_verification: code !== null && !usePassword,
+                        login_after_verification: code !== null,
                     },
                 })
 
@@ -2739,9 +2770,6 @@ export default {
                 this.loginLoading = false
                 this.loginAuthError = ''
                 this.loginActionMessage = ''
-                if (usePassword && this.selectedLoginUser) {
-                    this.startPasswordLogin()
-                }
             } catch (error) {
                 this.loginCheckError = error.response?.data?.message || 'Die E-Mail-Adresse konnte nicht geprüft werden.'
             } finally {
@@ -2777,6 +2805,16 @@ export default {
             this.loginCodeToken = ''
             this.loginAuthError = ''
             this.loginActionMessage = ''
+        },
+
+        returnToPasswordLogin() {
+            this.loginCheckResult = null
+            this.loginCheckError = ''
+            this.loginSelectedUserId = null
+            this.loginCodeToken = ''
+            this.lookupCode = ''
+            this.loginPassword = ''
+            this.loginAuthError = ''
         },
 
         handleRestaurantLoginResult(result) {
@@ -2872,10 +2910,17 @@ export default {
                     data: {
                         school_id: this.currentSchoolId,
                         email: this.loginCheckResult?.email || this.loginEmail.trim(),
-                        user_id: this.selectedLoginUser.id,
+                        user_id: this.selectedLoginUser?.id,
                         password: this.loginPassword,
                     },
                 })
+
+                if (response.data?.status === 'VERIFY_PASSWORD_CODE') {
+                    this.loginPassword = ''
+                    this.loginCodeToken = ''
+                    this.loginCheckResult = response.data
+                    return
+                }
 
                 if (this.handleRestaurantLoginResult(response.data)) {
                     return
@@ -2889,6 +2934,32 @@ export default {
             }
         },
 
+        async submitRestaurantPasswordCode() {
+            if (!this.canSubmitPasswordCode) {
+                return
+            }
+
+            this.loginLoading = true
+            this.loginAuthError = ''
+
+            try {
+                const response = await axios.post('/api/homepage/restaurant/verify_password_code', {
+                    data: {
+                        school_id: this.currentSchoolId,
+                        email: this.loginCheckResult.email,
+                        token_2fa: String(this.loginCodeToken).trim(),
+                    },
+                })
+
+                this.handleRestaurantLoginResult(response.data)
+            } catch (error) {
+                this.loginCodeToken = ''
+                this.loginAuthError = error.response?.data?.message || 'Der Code konnte nicht bestätigt werden.'
+            } finally {
+                this.loginLoading = false
+            }
+        },
+
         async handleLoginPrimaryAction() {
             if (this.loginCheckResult?.status === 'REGISTER_REQUIRED') {
                 await this.switchToRegisterDialog()
@@ -2897,10 +2968,7 @@ export default {
 
             if (this.loginCheckResult?.status === 'PENDING_CONFIRMATION') {
                 this.closeLoginDialog()
-                return
             }
-
-            await this.submitLoginEmailCheck()
         },
 
         async handleRegisterPrimaryAction() {
