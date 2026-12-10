@@ -170,7 +170,7 @@ class UserController extends Controller
 
     public function index(IndexUserRequest $request)
     {
-        if (! $auth_user = $this->userHasRole(['admin', 'user'])) {
+        if (! $auth_user = $this->userHasRole(['admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
         $validated = $request->validated();
