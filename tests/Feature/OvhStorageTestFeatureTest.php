@@ -253,7 +253,7 @@ test('Meine Daten reads and refreshes only the canonical personal prefix', funct
     $linked = ovhStorageTestUser();
     $ordinaryAdmin = ovhStorageTestUser('admin');
     $owner->forceFill(['hopper_account_ids' => [$linked->id], 'confirmed_at' => now()])->save();
-    $linked->forceFill(['hopper_account_ids' => [$owner->id], 'confirmed_at' => now()])->save();
+    $linked->forceFill(['email' => $owner->email, 'hopper_account_ids' => [$owner->id], 'confirmed_at' => now()])->save();
     $prefix = "Users/{$owner->id}/Explorer/";
     $linkedPrefix = "Users/{$linked->id}/Explorer/";
     config(['cache.stores.file' => ['driver' => 'array']]);
@@ -298,12 +298,12 @@ test('Meine Daten reads and refreshes only the canonical personal prefix', funct
     expect(count($handler))->toBe(0);
 });
 
-test('direct logins and Hopp use the same Explorer when the school accounts are mutually linked', function () {
+test('direct logins share the Explorer only for mutually linked accounts with the same verified email', function () {
     $owner = ovhStorageTestUser();
     $linked = ovhStorageTestUser();
     $unlinked = ovhStorageTestUser();
     $owner->forceFill(['hopper_account_ids' => [$linked->id], 'confirmed_at' => now()])->save();
-    $linked->forceFill(['hopper_account_ids' => [$owner->id], 'confirmed_at' => now()])->save();
+    $linked->forceFill(['email' => $owner->email, 'hopper_account_ids' => [$owner->id], 'confirmed_at' => now()])->save();
     expect($owner->school_id)->not->toBe($linked->school_id);
 
     config(['cache.stores.file' => ['driver' => 'array']]);
@@ -315,33 +315,28 @@ test('direct logins and Hopp use the same Explorer when the school accounts are 
         'endpoint' => 'https://storage.example.test', 'key' => 'fixture', 'secret' => 'fixture',
         'handler' => new MockHandler([
             new Result(['Contents' => [['Key' => $ownerRoot.'Mein Entwurf.txt', 'Size' => 12]]]),
-            ...array_fill(0, 4, missingOvhOperationJournal(...)),
+            ...array_fill(0, 2, missingOvhOperationJournal(...)),
         ]),
     ]);
-    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->times(5)->andReturn($disk);
+    $this->mock(OvhProductionStorage::class)->shouldReceive('disk')->times(3)->andReturn($disk);
     $endpoint = route('admin.ovh-storage-explorer.index');
     $this->actingAs($owner)->getJson($endpoint)->assertOk();
     $personal = $this->getJson($endpoint)->assertOk()
         ->assertJsonPath('personal.files.0.path', 'Mein Entwurf.txt')
         ->assertJsonPath('snapshot.files', [])->json('personal');
 
-    $this->actingAs($linked)->getJson($endpoint)->assertOk()->assertJsonPath('personal', $personal);
-    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $owner->id])->assertNoContent();
-    expect(Auth::guard('web')->id())->toBe($owner->id);
-    Auth::guard('sanctum')->forgetUser();
-    $this->getJson($endpoint)->assertOk()->assertJsonPath('personal', $personal);
-    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $linked->id])->assertNoContent();
+    Auth::forgetGuards();
+    $this->actingAs($linked, 'web')->getJson($endpoint)->assertOk()->assertJsonPath('personal', $personal);
+    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $owner->id])->assertStatus(423);
     expect(Auth::guard('web')->id())->toBe($linked->id);
-    Auth::guard('sanctum')->forgetUser();
-    $this->getJson($endpoint)->assertOk()->assertJsonPath('personal', $personal);
 
     $this->actingAs($unlinked)->getJson(route('admin.ovh-storage-explorer.index', ['path' => $ownerRoot, 'user_id' => $owner->id]))
         ->assertOk()->assertJsonPath('personal', null)->assertDontSee('Mein Entwurf.txt');
     $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $owner->id])->assertForbidden();
 
-    $linked->forceFill(['is_2fa' => true])->save();
+    $linked->forceFill(['email_verified_at' => null])->save();
     $this->actingAs($linked)->getJson($endpoint)->assertOk()->assertJsonPath('personal', null);
-    $linked->forceFill(['is_2fa' => false])->save();
+    $linked->forceFill(['email_verified_at' => now()])->save();
     $owner->forceFill(['hopper_account_ids' => []])->save();
     $this->getJson($endpoint)->assertOk()->assertJsonPath('personal', null);
 });

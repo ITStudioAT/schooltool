@@ -98,6 +98,65 @@ it('finds a direct lunch user by email', function () {
         ->assertJsonPath('available_auth_methods.1', 'password');
 });
 
+it('signs a lunch user in after verifying the first email code', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'is_2fa' => false,
+    ]);
+    $user->assignRole('lunch_user');
+
+    verifyRestaurantLookup($this, ['data' => [
+        'school_id' => $this->school->id,
+        'email' => $user->email,
+        'login_after_verification' => true,
+    ]])->assertOk()->assertJsonPath('status', 'LOGGED_IN')
+        ->assertJsonPath('user_id', $user->id)
+        ->assertSessionHas('auth.module', 'restaurant');
+
+    $this->assertAuthenticatedAs($user, 'web');
+    Notification::assertCount(1);
+});
+
+it('requires the regular MFA login for a lunch account protected by email MFA', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'is_2fa' => true,
+    ]);
+    $user->assignRole('lunch_user');
+
+    verifyRestaurantLookup($this, ['data' => [
+        'school_id' => $this->school->id,
+        'email' => $user->email,
+        'login_after_verification' => true,
+    ]])->assertStatus(423);
+
+    $this->assertGuest('web');
+    expect($user->fresh()->login_at)->toBeNull();
+});
+
+it('requires a fresh login when the account credentials change after the email was sent', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+    ]);
+    $user->assignRole('lunch_user');
+    $data = ['school_id' => $this->school->id, 'email' => $user->email];
+    $initialResponse = $this->withHeader('Origin', config('app.url'))
+        ->postJson('/api/homepage/restaurant/check_email', ['data' => $data]);
+    $initialResponse->assertOk()->assertJsonPath('status', 'VERIFY_EMAIL');
+    carryAdminSessionCookie($this, $initialResponse);
+    $user->forceFill(['password' => Hash::make('new-restaurant-password')])->save();
+
+    $this->postJson('/api/homepage/restaurant/check_email', ['data' => $data + [
+        'code' => lastAdminEmailCode(),
+        'login_after_verification' => true,
+    ]])->assertOk()->assertJsonPath('status', 'USER_FOUND');
+
+    $this->assertGuest('web');
+});
+
 it('includes all linked children when a direct lunch user logs in with a parent email', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,

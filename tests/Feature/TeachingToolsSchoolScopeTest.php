@@ -14,6 +14,7 @@ use App\Models\TeachingExplanationShare;
 use App\Models\User;
 use App\Services\TeachingSimulationMailpit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Spatie\Permission\Models\Role;
 
 require_once dirname(__DIR__).'/Support/MultipleChoiceTestDatabase.php';
@@ -77,9 +78,11 @@ test('the task simulator accepts only active superadmins in the local environmen
 
     $this->app->instance('env', 'local');
     $superAdmin->forceFill(['is_active' => false])->save();
-    $this->get($path)->assertForbidden();
-    $this->getJson($api)->assertForbidden();
-    $this->postJson($startMailpit)->assertForbidden();
+    $this->get($path)->assertRedirect('/admin/login');
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson($api)->assertUnauthorized();
+    $this->postJson($startMailpit)->assertUnauthorized();
 });
 
 test('non superadmins cannot open the task simulator or call its actions directly', function (string $role): void {
