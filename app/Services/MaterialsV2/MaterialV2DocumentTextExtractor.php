@@ -3,6 +3,7 @@
 namespace App\Services\MaterialsV2;
 
 use App\Models\MaterialV2Attachment;
+use App\Services\OfficeDocumentArchiveValidator;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory as SpreadsheetIOFactory;
@@ -38,6 +39,21 @@ class MaterialV2DocumentTextExtractor
         'yml',
     ];
 
+    /** @var list<string> */
+    private const VALIDATED_OFFICE_EXTENSIONS = [
+        'docx',
+        'odp',
+        'ods',
+        'odt',
+        'pptx',
+        'xls',
+        'xlsx',
+    ];
+
+    public function __construct(
+        private readonly OfficeDocumentArchiveValidator $archiveValidator,
+    ) {}
+
     public function supports(MaterialV2Attachment $attachment): bool
     {
         return in_array($this->extension($attachment), self::SUPPORTED_EXTENSIONS, true)
@@ -55,6 +71,7 @@ class MaterialV2DocumentTextExtractor
         try {
             $extension = $this->extension($attachment);
             $mimeType = Str::lower(trim((string) $attachment->mime_type));
+            $this->assertSafeOfficeDocument($localFile['path'], $extension);
 
             $text = match (true) {
                 $extension === 'pdf' || $mimeType === 'application/pdf' => $this->extractPdf($localFile['path']),
@@ -72,6 +89,21 @@ class MaterialV2DocumentTextExtractor
                 @unlink($localFile['path']);
             }
         }
+    }
+
+    private function assertSafeOfficeDocument(string $path, string $extension): void
+    {
+        if (! in_array($extension, self::VALIDATED_OFFICE_EXTENSIONS, true)) {
+            return;
+        }
+
+        if ($this->archiveValidator->isSafe($path, $extension)) {
+            return;
+        }
+
+        throw new RuntimeException(
+            'Das Office-Dokument ist beschädigt oder überschreitet die sicheren Verarbeitungsgrenzen.',
+        );
     }
 
     /**

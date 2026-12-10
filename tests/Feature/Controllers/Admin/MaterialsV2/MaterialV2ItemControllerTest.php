@@ -603,6 +603,18 @@ it('creates a file material with required protected uploads', function () {
     Storage::fake('local');
     $this->actingAs($this->user, 'sanctum');
 
+    $documentPath = tempnam(sys_get_temp_dir(), 'materials-v2-upload-');
+    expect($documentPath)->toBeString();
+    try {
+        $document = new PhpWord;
+        $document->addSection()->addText('Bruchrechnen und Dezimalzahlen');
+        IOFactory::createWriter($document, 'Word2007')->save($documentPath);
+        $documentContents = file_get_contents($documentPath);
+        expect($documentContents)->toBeString();
+    } finally {
+        unlink($documentPath);
+    }
+
     $response = $this->postJson('/api/admin/materials-v2/items', [
         'title' => 'Unterrichtsunterlagen',
         'category' => 'dateien',
@@ -610,7 +622,7 @@ it('creates a file material with required protected uploads', function () {
         'description' => 'Arbeitsblatt und Notizen',
         'user_keywords' => ['Unterricht'],
         'attachments' => [
-            UploadedFile::fake()->createWithContent('arbeitsblatt.txt', 'Bruchrechnen und Dezimalzahlen'),
+            UploadedFile::fake()->createWithContent('arbeitsblatt.docx', $documentContents),
             UploadedFile::fake()->createWithContent('notizen.md', '# Unterrichtsplanung'),
         ],
     ]);
@@ -627,7 +639,7 @@ it('creates a file material with required protected uploads', function () {
     $attachments = MaterialV2Attachment::query()->orderBy('id')->get();
 
     expect($attachments)->toHaveCount(2)
-        ->and($attachments->pluck('original_name')->all())->toBe(['arbeitsblatt.txt', 'notizen.md'])
+        ->and($attachments->pluck('original_name')->all())->toBe(['arbeitsblatt.docx', 'notizen.md'])
         ->and($attachments->every(
             fn (MaterialV2Attachment $attachment): bool => str_starts_with(
                 $attachment->path,
@@ -643,6 +655,27 @@ it('creates a file material with required protected uploads', function () {
         ProcessMaterialV2Item::class,
         fn (ProcessMaterialV2Item $job): bool => $job->itemId === $item->id,
     );
+});
+
+it('rolls back a file material when an Office document is incomplete', function () {
+    Queue::fake();
+    Storage::fake('local');
+    $this->actingAs($this->user, 'sanctum');
+
+    $this->postJson('/api/admin/materials-v2/items', [
+        'title' => 'Unterrichtsunterlagen',
+        'category' => 'Dateien',
+        'attachments' => [
+            UploadedFile::fake()->createWithContent('notizen.txt', 'Bruchrechnen und Dezimalzahlen'),
+            UploadedFile::fake()->createWithContent('entwurf.docx', 'Unvollständiger Export'),
+        ],
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors('attachments');
+
+    $this->assertDatabaseCount('material_v2_items', 0);
+    $this->assertDatabaseCount('material_v2_attachments', 0);
+    expect(Storage::disk('local')->allFiles())->toBeEmpty();
+    Queue::assertNothingPushed();
 });
 
 it('requires an allowed file for file materials', function () {
