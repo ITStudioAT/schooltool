@@ -22,6 +22,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
+use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
@@ -72,8 +73,8 @@ describe('SchoolStoreRequest', function () {
         expect($request->authorize())->toBeFalse();
     });
 
-    it('authorizes authenticated users', function () {
-        Auth::shouldReceive('check')->andReturn(true);
+    it('authorizes super admins', function () {
+        $this->actingAs($this->user->assignRole(Role::findOrCreate('super_admin', 'web')), 'web');
         $request = new SchoolStoreRequest;
         expect($request->authorize())->toBeTrue();
     });
@@ -310,8 +311,8 @@ describe('SchoolAddAdminRequest', function () {
         expect($request->authorize())->toBeFalse();
     });
 
-    it('authorizes authenticated users', function () {
-        Auth::shouldReceive('check')->andReturn(true);
+    it('authorizes super admins', function () {
+        $this->actingAs($this->user->assignRole(Role::findOrCreate('super_admin', 'web')), 'web');
         $request = new SchoolAddAdminRequest;
         expect($request->authorize())->toBeTrue();
     });
@@ -327,8 +328,8 @@ describe('SchoolDeleteAdminRequest', function () {
         expect($request->authorize())->toBeFalse();
     });
 
-    it('authorizes authenticated users', function () {
-        Auth::shouldReceive('check')->andReturn(true);
+    it('authorizes super admins', function () {
+        $this->actingAs($this->user->assignRole(Role::findOrCreate('super_admin', 'web')), 'web');
         $request = new SchoolDeleteAdminRequest;
         expect($request->authorize())->toBeTrue();
     });
@@ -344,26 +345,30 @@ describe('SchoolDeleteSchoolsRequest', function () {
         expect($request->authorize())->toBeFalse();
     });
 
-    it('authorizes authenticated users', function () {
-        Auth::shouldReceive('check')->andReturn(true);
+    it('authorizes super admins', function () {
+        $this->actingAs($this->user->assignRole(Role::findOrCreate('super_admin', 'web')), 'web');
         $request = new SchoolDeleteSchoolsRequest;
         expect($request->authorize())->toBeTrue();
     });
 
-    it('passes with valid school ids as root array', function () {
-        // SchoolDeleteSchoolsRequest validates root array elements with '*'
+    it('accepts a lifecycle action, exact school IDs and signed preview', function () {
         $validator = validateSchoolRequest(SchoolDeleteSchoolsRequest::class, [
-            $this->school->id,
+            'action' => 'archive',
+            'ids' => [$this->school->id],
+            'preview' => str_repeat('a', 64),
         ]);
 
         expect($validator->passes())->toBeTrue();
     });
 
-    it('fails when root array contains non-existent school', function () {
+    it('requires a valid signature and unique IDs to apply a school lifecycle action', function () {
         $validator = validateSchoolRequest(SchoolDeleteSchoolsRequest::class, [
-            99999,
+            'action' => 'archive',
+            'ids' => [$this->school->id, $this->school->id],
+            'preview' => 'unsigned',
         ]);
 
         expect($validator->fails())->toBeTrue();
+        expect($validator->errors()->keys())->toContain('ids.0', 'ids.1', 'preview');
     });
 });

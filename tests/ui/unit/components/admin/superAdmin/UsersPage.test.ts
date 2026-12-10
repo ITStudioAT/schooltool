@@ -9,6 +9,12 @@ const vBtnStub = {
     template: '<button type="button" v-bind="$attrs" @click="$emit(\'click\', $event)"><slot /></button>',
 }
 
+const vTextareaStub = {
+    props: ['modelValue', 'label'],
+    emits: ['update:modelValue'],
+    template: '<textarea :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
+
 const vuetifyStubs = {
     'v-col': { template: '<div><slot /></div>' },
     VCol: { template: '<div><slot /></div>' },
@@ -38,6 +44,8 @@ const vuetifyStubs = {
     VForm: { template: '<form><slot /></form>' },
     'v-text-field': { template: '<input />' },
     VTextField: { template: '<input />' },
+    'v-textarea': vTextareaStub,
+    VTextarea: vTextareaStub,
     'v-checkbox': { props: ['label', 'disabled'], template: '<label><input type="checkbox" :disabled="disabled" /><span>{{ label }}</span></label>' },
     VCheckbox: { props: ['label', 'disabled'], template: '<label><input type="checkbox" :disabled="disabled" /><span>{{ label }}</span></label>' },
 }
@@ -243,6 +251,10 @@ describe('Users roles list item UI helpers', () => {
                     ...vuetifyStubs,
                     SearchField: { template: '<div />' },
                     Pagination: { template: '<div />' },
+                    ProfileSecurityConfirmation: {
+                        props: ['modelValue'],
+                        template: '<button v-if="modelValue" @click="$emit(\'confirmed\')">Sicherheitsbestätigung</button>',
+                    },
                 },
             },
         })
@@ -250,14 +262,19 @@ describe('Users roles list item UI helpers', () => {
         const userStore = useUserStore()
 
         await waitFor(() => {
-            expect(screen.getByRole('button', { name: 'E-Mail' })).toBeInTheDocument()
+            expect(screen.getByRole('button', { name: 'Bestätigungslink' })).toBeInTheDocument()
         })
 
-        await fireEvent.click(screen.getByRole('button', { name: 'E-Mail' }))
-        await fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Bestätigungslink' }))
+        const reason = screen.getByRole('textbox', { name: 'Begründung' })
+        expect(userStore.markAccountStatus).not.toHaveBeenCalled()
+        await fireEvent.update(reason, 'Support hat das Schulkonto geprüft.')
+        await fireEvent.submit(reason.closest('form')!)
+        expect(userStore.markAccountStatus).not.toHaveBeenCalled()
+        userStore.selected_users = [99]
+        await fireEvent.click(screen.getByRole('button', { name: 'Sicherheitsbestätigung' }))
 
-        expect(userStore.markAccountStatus).toHaveBeenCalledWith([12], 'email_verified_at')
-        expect(userStore.markAccountStatus).toHaveBeenCalledWith([12], 'confirmed_at')
+        expect(userStore.markAccountStatus).toHaveBeenCalledWith([12], 'verification_link', 'Support hat das Schulkonto geprüft.')
         expect(userStore.index).toHaveBeenCalledWith(1)
     })
 

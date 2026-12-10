@@ -2,6 +2,9 @@ import { defineStore } from 'pinia'
 import { useAdminStore } from "@/stores/admin/AdminStore";
 import { createResourceStore } from "./ResourceStore";
 import { useNotificationStore } from "@/stores/spa/NotificationStore";
+import { useModelStore } from '@/stores/admin/ModelStore'
+import { destroy } from '@/actions/App/Http/Controllers/Admin/UserWithRoleController'
+import { destroyMultiple } from '@/actions/App/Http/Controllers/Admin/UserController'
 const resourceStore = createResourceStore('users_with_roles');
 
 export const useUserWithRoleStore = defineStore("AdminUserWithRoleStore", {
@@ -14,6 +17,25 @@ export const useUserWithRoleStore = defineStore("AdminUserWithRoleStore", {
 
     actions: {
         ...resourceStore.actions,
+
+        async deleteConfirmed(ids) {
+            const notification = useNotificationStore()
+            try {
+                if (ids.length === 1) {
+                    await axios.delete(destroy.url(ids[0]))
+                } else {
+                    await axios.post(destroyMultiple.url(), ids)
+                }
+                useModelStore().selected_items = []
+                this.reload++
+                notification.notify({ type: 'success', message: 'Die ausgewählten Konten wurden gelöscht.' })
+                return true
+            } catch (error) {
+                notification.notify({ type: 'error', status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Konten konnten nicht gelöscht werden.' })
+                return false
+            }
+        },
 
         async loadRoles(force = false) {
             if (!force && this.roles.length > 0) return true

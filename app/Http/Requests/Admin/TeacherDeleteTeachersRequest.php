@@ -24,7 +24,8 @@ class TeacherDeleteTeachersRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'data.*' => ['integer', 'exists:users,id'], // validates each ID
+            'data' => ['required', 'array', 'list', 'min:1'],
+            'data.*' => ['required', 'integer', 'min:1'],
         ];
     }
 }

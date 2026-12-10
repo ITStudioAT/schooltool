@@ -9,12 +9,14 @@
  * - Integration with injected services where applicable
  */
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolUserLicence;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\SchoolService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -290,37 +292,6 @@ test('guest receives 401 on listing schools', function () {
 // store
 // ============================================================================
 
-test('super admin can store school via service', function () {
-    $payload = [
-        'long_name' => 'New School',
-        'short_name' => 'NEW',
-        'email' => 'new@example.com',
-        'is_selectable' => true,
-    ];
-
-    $createdSchool = new School($payload);
-    $createdSchool->id = 999;
-
-    $this->mock(SchoolService::class, function ($mock) use ($payload, $createdSchool) {
-        $mock->shouldReceive('create')
-            ->once()
-            ->with($payload)
-            ->andReturn($createdSchool);
-    });
-
-    $this->actingAs($this->superAdmin, 'sanctum');
-
-    $this->postJson('/api/admin/schools', $payload)
-        ->assertStatus(200)
-        ->assertJson([
-            'id' => 999,
-            'long_name' => 'New School',
-            'short_name' => 'NEW',
-            'email' => 'new@example.com',
-            'is_selectable' => true,
-        ]);
-});
-
 test('store requires super admin role', function () {
     $this->actingAs($this->adminUser, 'sanctum');
 
@@ -490,64 +461,6 @@ test('school color must be a six digit hex value', function (string $color) {
     'alpha hex' => '#12345678',
     'css injection' => '#123456; background: red',
 ]);
-
-// ============================================================================
-// deleteSchools
-// ============================================================================
-
-test('super admin cannot delete their own school', function () {
-    $this->actingAs($this->superAdmin, 'sanctum');
-
-    $this->postJson('/api/admin/schools/delete_schools', [$this->superAdmin->school_id])
-        ->assertStatus(409);
-});
-
-test('super admin can delete other schools via service', function () {
-    $deletable = School::factory()->create();
-
-    $this->mock(SchoolService::class, function ($mock) use ($deletable) {
-        $mock->shouldReceive('deleteSchools')
-            ->once()
-            ->with([$deletable->id]);
-    });
-
-    $this->actingAs($this->superAdmin, 'sanctum');
-
-    $this->postJson('/api/admin/schools/delete_schools', [$deletable->id])
-        ->assertStatus(204);
-});
-
-test('super admin cannot delete school with assigned licences', function () {
-    $deletable = School::factory()->create([
-        'long_name' => 'Licensed School',
-        'short_name' => 'LIC',
-    ]);
-    $schoolyear = Schoolyear::factory()->create(['school_id' => $deletable->id]);
-    $user = User::factory()->create([
-        'school_id' => $deletable->id,
-        'schoolyear_id' => $schoolyear->id,
-    ]);
-    $user->assignRole('super_admin');
-
-    $licence = Licence::create([
-        'name' => 'licensed_delete_blocked',
-        'long_name' => 'Licensed Delete Blocked',
-    ]);
-
-    SchoolLicence::create([
-        'school_id' => $deletable->id,
-        'licence_id' => $licence->id,
-        'valid_until' => now()->addMonth()->toDateString(),
-    ]);
-
-    $this->actingAs($this->superAdmin, 'sanctum');
-
-    $this->postJson('/api/admin/schools/delete_schools', [$deletable->id])
-        ->assertStatus(409)
-        ->assertJsonPath('message', "Schule 'Licensed School' kann nicht gelöscht werden, weil ihr Lizenzen zugeordnet sind.");
-
-    $this->assertDatabaseHas('schools', ['id' => $deletable->id]);
-});
 
 // ============================================================================
 // loadSwitchableSchools
@@ -1651,15 +1564,17 @@ test('school licence model can disable user licence requirement for a role', fun
         ->assertJsonPath('roles.0.plan_id', null);
 });
 
-test('super admin can assign non-required licence-model role to user via spatie roles endpoint', function () {
+test('super admin licence-role changes require exact reauthentication and preserve privileged roles', function () {
     Role::firstOrCreate(['name' => 'teaching_admin', 'guard_name' => 'web']);
+    Role::firstOrCreate(['name' => 'student', 'guard_name' => 'web']);
+    Role::firstOrCreate(['name' => 'register_user', 'guard_name' => 'web']);
 
     $licence = Licence::create([
         'name' => 'user_roles_spatie_sync',
         'long_name' => 'User Roles Spatie Sync Licence',
         'licence_model' => [
             'school_licence_required' => true,
-            'affected_roles' => ['teaching_admin'],
+            'affected_roles' => ['student', 'register_user', 'teaching_admin', 'super_admin'],
             'user_licence_required_by_role' => [
                 'teaching_admin' => true,
             ],
@@ -1672,7 +1587,7 @@ test('super admin can assign non-required licence-model role to user via spatie 
         'valid_until' => '2027-01-31',
         'licence_model' => [
             'school_licence_required' => true,
-            'affected_roles' => ['teaching_admin'],
+            'affected_roles' => ['student', 'register_user', 'teaching_admin', 'super_admin'],
             'user_licence_required_by_role' => [
                 'teaching_admin' => false,
             ],
@@ -1683,20 +1598,40 @@ test('super admin can assign non-required licence-model role to user via spatie 
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
-    ]);
+    ])->assignRole('register_user', 'teaching_admin', 'super_admin');
+    $user->createToken('test-token');
+    $otherUser = User::factory()->create(['school_id' => $this->school->id]);
+    $base = "/api/admin/school_licences/{$schoolLicence->id}/users";
+    $url = "{$base}/{$user->id}/spatie_roles";
+    $input = ['school_id' => $this->school->id, 'role_names' => ['student'], 'managed_roles' => ['student', 'register_user']];
 
-    $this->actingAs($this->superAdmin, 'sanctum');
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->superAdmin, 'sanctum')->actingAs($this->superAdmin, 'web');
+    $this->putJson($url, $input)->assertStatus(428);
+    $this->putJson($url, array_replace($input, ['role_names' => ['super_admin']]))->assertUnprocessable();
+    $this->putJson($url, array_replace($input, ['role_names' => ['teaching_admin']]))->assertUnprocessable();
 
-    $this->putJson("/api/admin/school_licences/{$schoolLicence->id}/users/{$user->id}/spatie_roles", [
-        'role_names' => ['teaching_admin'],
-    ])->assertStatus(200)
-        ->assertJsonPath('roles.0.name', 'teaching_admin')
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::SCHOOL_LICENCE_ROLE_CHANGE,
+        $user->id, ['licence_id' => $schoolLicence->id] + $input);
+    $this->putJson("{$base}/{$otherUser->id}/spatie_roles", $input)->assertStatus(428);
+    $this->putJson($url, array_replace($input, ['managed_roles' => ['student']]))->assertConflict();
+    $this->putJson($url, array_replace($input, ['role_names' => []]))->assertStatus(428);
+    $this->putJson($url, $input)->assertOk()
+        ->assertJsonPath('roles.0.name', 'student')
         ->assertJsonPath('roles.0.user_licence_required', false)
         ->assertJsonPath('roles.0.assigned', true)
-        ->assertJsonPath('roles.0.is_activated', true);
+        ->assertJsonPath('roles.0.licence_role_editable', true)
+        ->assertJsonPath('roles.2.licence_role_editable', false)
+        ->assertJsonPath('roles.3.licence_role_editable', false);
 
-    $user->refresh();
-    expect($user->hasRole('teaching_admin'))->toBeTrue();
+    $updated = $user->fresh();
+    expect($updated->roles->pluck('name')->sort()->values()->all())->toBe(['student', 'super_admin', 'teaching_admin'])
+        ->and($updated->auth_session_version)->not->toBe($user->auth_session_version)
+        ->and($updated->remember_token)->toBeNull()
+        ->and($updated->tokens()->count())->toBe(0);
+    $audit = AdminUserChangeAudit::where('event', 'school_licence_roles_changed')->where('target_id', $user->id)->sole();
+    expect($audit->before['roles'])->toBe(['register_user', 'super_admin', 'teaching_admin'])
+        ->and($audit->after['school_licence_id'])->toBe($schoolLicence->id);
+    $this->putJson($url, array_replace($input, ['role_names' => []]))->assertStatus(428);
 });
 
 test('super admin can save school licence user role details with valid until', function () {
@@ -1921,68 +1856,4 @@ test('saving school licence user roles stores extra storage units', function () 
 
     expect(data_get($schoolLicence->user_licence_assignments, "{$user->id}.teacher.extra_storage_units"))->toBe(3)
         ->and(data_get($schoolLicence->user_licence_assignments, "{$user->id}.teacher.extra_storage_unit_price"))->toBe(7);
-});
-
-// ============================================================================
-// addAdmin & deleteAdmin
-// ============================================================================
-
-test('super admin can add admin via service', function () {
-    $newAdmin = User::factory()->make([
-        'school_id' => $this->school->id,
-        'schoolyear_id' => $this->schoolyear->id,
-        'email' => 'new.admin@test.com',
-    ]);
-    $newAdmin->id = 1234;
-
-    $this->mock(SchoolService::class, function ($mock) use ($newAdmin) {
-        $mock->shouldReceive('addAdmin')
-            ->once()
-            ->andReturn($newAdmin);
-    });
-
-    $this->actingAs($this->superAdmin, 'sanctum');
-
-    $this->postJson('/api/admin/schools/add_admin', [
-        'data' => [
-            'last_name' => 'New',
-            'first_name' => 'Admin',
-            'email' => 'new.admin@test.com',
-        ],
-        'roles' => ['admin'],
-    ])->assertStatus(200)
-        ->assertJson([
-            'id' => 1234,
-            'email' => 'new.admin@test.com',
-        ]);
-});
-
-test('super admin cannot delete themselves as admin', function () {
-    $this->actingAs($this->superAdmin, 'sanctum');
-
-    $this->postJson('/api/admin/schools/delete_admin', [
-        'admin_id' => $this->superAdmin->id,
-        'is_delete_complete' => false,
-    ])->assertStatus(409);
-});
-
-test('super admin can delete admin via service', function () {
-    $target = User::factory()->create([
-        'school_id' => $this->school->id,
-        'schoolyear_id' => $this->schoolyear->id,
-        'email' => 'delete.me@test.com',
-    ]);
-
-    $this->mock(SchoolService::class, function ($mock) use ($target) {
-        $mock->shouldReceive('deleteAdmin')
-            ->once()
-            ->with($target->id, true);
-    });
-
-    $this->actingAs($this->superAdmin, 'sanctum');
-
-    $this->postJson('/api/admin/schools/delete_admin', [
-        'admin_id' => $target->id,
-        'is_delete_complete' => true,
-    ])->assertStatus(204);
 });

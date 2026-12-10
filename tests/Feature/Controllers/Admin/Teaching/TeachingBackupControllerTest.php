@@ -34,6 +34,7 @@ use App\Services\OvhProductionStorage;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingBackupArchiveReader;
 use App\Services\TeachingBackupArchiveWriter;
+use App\Services\TeachingBackupEnvelope;
 use App\Services\TeachingBackupService;
 use App\Services\TeachingFileRollback;
 use Illuminate\Database\DatabaseTransactionsManager;
@@ -137,6 +138,12 @@ function confirmTeachingBackupExport(TestCase $test, User $actor): void
         'password' => 'password',
         'code' => $code,
     ])->assertOk()->assertJsonPath('confirmed', true);
+}
+
+function confirmLegacyTeachingBackupImport(TestCase $test, User $actor, UploadedFile $file): void
+{
+    confirmSensitiveAdminAction($test, $actor, ProfileSecurityConfirmation::TEACHING_BACKUP_LEGACY_IMPORT,
+        context: ['archive_sha256' => hash_file('sha256', $file->getRealPath())]);
 }
 
 test('school backup delete and restore use distinct permissions, targets and short-lived proofs', function () {
@@ -557,9 +564,10 @@ test('store creates a backup for the active school and schoolyear only', functio
     $courseTitles = collect($payload['tables']['teaching_courses'])->pluck('title');
     $backupTeacher = collect($payload['tables']['users'])->firstWhere('id', $this->teacher->id);
 
-    expect($backup->path)->toEndWith('.zip')
-        ->and($backup->filename)->toEndWith('.zip')
-        ->and($backup->summary['container_format'])->toBe('zip')
+    expect($backup->path)->toEndWith('.schooltool-backup')
+        ->and($backup->filename)->toEndWith('.schooltool-backup')
+        ->and($backup->summary['container_format'])->toBe('encrypted')
+        ->and($payload['_archive_integrity']['origin'])->toBe('schooltool')
         ->and($payload['meta']['format_version'])->toBe(3)
         ->and($payload['meta']['scope'])->toBe('active_school_and_active_schoolyear')
         ->and($courseTitles)->toContain('Aktiver Kurs')
@@ -587,7 +595,7 @@ test('store creates a backup for the active school and schoolyear only', functio
     expect(Storage::disk('local')->get('teaching/restored-from-v2/demo.txt'))->toBe('Dateiinhalt');
 });
 
-test('imports and reuses a version two teaching backup archive', function () {
+test('imports and reuses a verified encrypted teaching backup archive', function () {
     Storage::fake('local');
     $this->actingAs($this->admin, 'sanctum');
 
@@ -596,8 +604,8 @@ test('imports and reuses a version two teaching backup archive', function () {
     $archiveContent = Storage::disk('local')->get($createdBackup->path);
     $createdBackup->delete();
 
-    $firstFile = UploadedFile::fake()->createWithContent('external-teaching-backup.zip', $archiveContent);
-    $secondFile = UploadedFile::fake()->createWithContent('external-teaching-backup.zip', $archiveContent);
+    $firstFile = UploadedFile::fake()->createWithContent('external-teaching-backup.schooltool-backup', $archiveContent);
+    $secondFile = UploadedFile::fake()->createWithContent('external-teaching-backup.schooltool-backup', $archiveContent);
 
     $firstResponse = $this->postJson('/api/admin/teaching/backups/import', [
         'backup' => $firstFile,
@@ -607,7 +615,8 @@ test('imports and reuses a version two teaching backup archive', function () {
     ]);
 
     $firstResponse->assertCreated()
-        ->assertJsonPath('data.summary.container_format', 'zip')
+        ->assertJsonPath('data.summary.container_format', 'encrypted')
+        ->assertJsonPath('data.summary.archive_integrity.origin', 'schooltool')
         ->assertJsonPath('meta.imported', true);
     $secondResponse->assertOk()
         ->assertJsonPath('meta.imported', false)
@@ -615,8 +624,18 @@ test('imports and reuses a version two teaching backup archive', function () {
         ->assertJsonPath('data.id', $firstResponse->json('data.id'));
 
     $importedBackup = TeachingBackup::query()->findOrFail($firstResponse->json('data.id'));
-    expect($importedBackup->filename)->toBe('external-teaching-backup.zip')
-        ->and($importedBackup->path)->toEndWith('.zip');
+    expect($importedBackup->filename)->toBe('external-teaching-backup.schooltool-backup')
+        ->and($importedBackup->path)->toEndWith('.schooltool-backup');
+
+    $damaged = substr($archiveContent, 0, -1);
+    $this->postJson('/api/admin/teaching/backups/import', [
+        'backup' => UploadedFile::fake()->createWithContent('damaged.schooltool-backup', $damaged),
+    ])->assertUnprocessable();
+    expect(TeachingBackup::query()->count())->toBe(1);
+
+    $archive = app(TeachingBackupEnvelope::class)->open(Storage::disk('local')->path($importedBackup->path));
+    Storage::disk('local')->put($importedBackup->path, file_get_contents($archive['file']->path));
+    $this->getJson("/api/admin/teaching/backups/{$importedBackup->id}/preview")->assertUnprocessable();
 });
 
 test('rejects teaching backup archives with unsafe entry names', function () {
@@ -633,6 +652,7 @@ test('rejects teaching backup archives with unsafe entry names', function () {
 
     try {
         $file = new UploadedFile($temporaryPath, 'unsafe.zip', 'application/zip', null, true);
+        confirmLegacyTeachingBackupImport($this, $this->admin, $file);
 
         $this->postJson('/api/admin/teaching/backups/import', [
             'backup' => $file,
@@ -658,6 +678,8 @@ test('rejects raw JSON backups that claim version two', function () {
         'tables' => [],
         'files' => [],
     ], JSON_THROW_ON_ERROR));
+
+    confirmLegacyTeachingBackupImport($this, $this->admin, $file);
 
     $this->postJson('/api/admin/teaching/backups/import', [
         'backup' => $file,
@@ -2039,7 +2061,7 @@ test('restore overwrites selected active schoolyear setting sections', function 
 
 test('imports an external backup json for the active teaching scope', function () {
     Storage::fake('local');
-    $this->actingAs($this->admin, 'sanctum');
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->admin, 'sanctum')->actingAs($this->admin, 'web');
 
     $tables = array_fill_keys([
         'schools',
@@ -2084,13 +2106,20 @@ test('imports an external backup json for the active teaching scope', function (
     ];
     $file = UploadedFile::fake()->createWithContent('external-teaching-backup.json', json_encode($payload, JSON_THROW_ON_ERROR));
 
+    $this->postJson('/api/admin/teaching/backups/import', ['backup' => $file])->assertStatus(428);
+    confirmLegacyTeachingBackupImport($this, $this->admin, $file);
+    $this->postJson('/api/admin/teaching/backups/import', [
+        'backup' => UploadedFile::fake()->createWithContent('other.json', '{}'),
+    ])->assertStatus(428);
+
     $response = $this->postJson('/api/admin/teaching/backups/import', [
         'backup' => $file,
     ]);
 
     $response->assertCreated()
-        ->assertJsonPath('data.filename', 'external-teaching-backup.json')
+        ->assertJsonPath('data.filename', 'external-teaching-backup.schooltool-backup')
         ->assertJsonPath('data.summary.validation.status', 'valid')
+        ->assertJsonPath('data.summary.archive_integrity.origin', 'legacy')
         ->assertJsonPath('meta.imported', true)
         ->assertJsonPath('meta.duplicate', false);
 
@@ -2148,9 +2177,12 @@ test('import reuses an existing backup when the uploaded json is already present
     $firstFile = UploadedFile::fake()->createWithContent('external-teaching-backup.json', $content);
     $secondFile = UploadedFile::fake()->createWithContent('external-teaching-backup.json', $content);
 
+    confirmLegacyTeachingBackupImport($this, $this->admin, $firstFile);
     $firstResponse = $this->postJson('/api/admin/teaching/backups/import', [
         'backup' => $firstFile,
     ]);
+    $this->postJson('/api/admin/teaching/backups/import', ['backup' => $secondFile])->assertStatus(428);
+    confirmLegacyTeachingBackupImport($this, $this->admin, $secondFile);
     $secondResponse = $this->postJson('/api/admin/teaching/backups/import', [
         'backup' => $secondFile,
     ]);

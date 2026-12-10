@@ -12,7 +12,7 @@
                     <input
                         ref="backup_import_input"
                         type="file"
-                        accept="application/zip,.zip,application/json,.json"
+                        accept=".schooltool-backup,.zip,.json,.txt"
                         class="d-none"
                         @change="importBackup" />
                     <v-btn color="secondary" variant="tonal" prepend-icon="mdi-upload-outline" :loading="importing" @click="selectImportFile">
@@ -102,7 +102,7 @@
                                 variant="text"
                                 color="primary"
                                 size="small"
-                                title="JSON-Datei exportieren"
+                                title="Backup-Datei herunterladen"
                                 @click="downloadBackup(backup)" />
                             <v-btn
                                 v-if="can_delete_backup"
@@ -183,7 +183,7 @@
                         </div>
 
                         <v-alert type="info" variant="tonal" density="comfortable" class="mt-4">
-                            JSON exportieren speichert die Backup-Datei für externe Ablage, Support oder Import auf einem anderen System. Für die normale Wiederherstellung genügt die Wiederherstellung hier im Dialog.
+                            {{ backupArchiveStatus(selected_preview_backup) }}
                         </v-alert>
 
                         <v-alert
@@ -314,7 +314,7 @@
                         prepend-icon="mdi-download-outline"
                         :disabled="!selected_preview_backup"
                         @click="downloadBackup(selected_preview_backup)">
-                        JSON exportieren
+                        Backup herunterladen
                     </v-btn>
                     <v-btn
                         v-if="can_restore_backup && selected_preview?.portal_recovery_available"
@@ -528,6 +528,12 @@
             title="Backup-Download bestätigen"
             @confirmed="downloadConfirmedBackup" />
         <ProfileSecurityConfirmation
+            v-model="legacy_import_confirmation_open"
+            purpose="teaching-backup-legacy-import"
+            :context="legacy_import_context"
+            :title="`Altes Backup ohne Herkunftsnachweis importieren · ${legacy_import_file?.name ?? ''}`"
+            @confirmed="importConfirmedLegacyBackup" />
+        <ProfileSecurityConfirmation
             v-model="delete_security_open"
             purpose="teaching-backup-delete"
             :target-id="selected_delete_backup?.id ?? null"
@@ -558,6 +564,10 @@ export default {
             loading: false,
             creating: false,
             importing: false,
+            can_import_legacy: false,
+            legacy_import_confirmation_open: false,
+            legacy_import_file: null,
+            legacy_import_context: null,
             export_confirmation_open: false,
             pending_download_url: '',
             can_delete_backup: false,
@@ -645,6 +655,7 @@ export default {
                 this.backups = Array.isArray(backupResponse.data?.data) ? backupResponse.data.data : []
                 this.can_delete_backup = backupResponse.data?.meta?.can_delete === true
                 this.can_restore_backup = backupResponse.data?.meta?.can_restore === true
+                this.can_import_legacy = backupResponse.data?.meta?.can_import_legacy === true
                 this.restore_runs = Array.isArray(restoreRunResponse.data?.data) ? restoreRunResponse.data.data : []
                 this.restore_queue_health = restoreRunResponse.data?.meta?.queue_health || null
                 this.updateRestoreRunPolling()
@@ -686,10 +697,42 @@ export default {
                 return
             }
 
-            this.importing = true
             this.error = ''
             this.import_notice = ''
+            event.target.value = ''
+            this.legacy_import_file = null
+            this.legacy_import_context = null
 
+            try {
+                if (file.size > 50 * 1024 * 1024) {
+                    throw new Error('Die Backup-Datei darf höchstens 50 MB groß sein.')
+                }
+                const header = new TextDecoder().decode(await file.slice(0, 9).arrayBuffer())
+                if (header === 'STBACKUP\x01') {
+                    await this.uploadBackup(file)
+                    return
+                }
+                if (!this.can_import_legacy) {
+                    throw new Error('Alte Backups ohne Herkunftsnachweis können nur Administratoren importieren.')
+                }
+                const bytes = new Uint8Array(await window.crypto.subtle.digest('SHA-256', await file.arrayBuffer()))
+                this.legacy_import_file = file
+                this.legacy_import_context = { archive_sha256: Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('') }
+                this.legacy_import_confirmation_open = true
+            } catch (error) {
+                this.error = error?.message || 'Die Backup-Datei konnte nicht geprüft werden.'
+            }
+        },
+
+        async importConfirmedLegacyBackup() {
+            const file = this.legacy_import_file
+            this.legacy_import_file = null
+            this.legacy_import_context = null
+            if (file) await this.uploadBackup(file)
+        },
+
+        async uploadBackup(file) {
+            this.importing = true
             const formData = new FormData()
             formData.append('backup', file)
 
@@ -712,11 +755,14 @@ export default {
                 this.error = error?.response?.data?.message || 'Datensicherung konnte nicht importiert werden.'
             } finally {
                 this.importing = false
-
-                if (event?.target) {
-                    event.target.value = ''
-                }
             }
+        },
+
+        backupArchiveStatus(backup) {
+            const origin = backup?.summary?.archive_integrity?.origin
+            if (origin === 'schooltool') return 'Verschlüsselte Schooltool-Sicherung mit geprüftem Herkunftsnachweis.'
+            if (origin === 'legacy') return 'Verschlüsselter Altimport. Die Herkunft der ursprünglichen Datei konnte nicht nachgewiesen werden.'
+            return 'Ältere Datensicherung ohne kryptografischen Herkunftsnachweis. Bewahren Sie heruntergeladene Kopien geschützt auf.'
         },
 
         downloadBackup(backup) {

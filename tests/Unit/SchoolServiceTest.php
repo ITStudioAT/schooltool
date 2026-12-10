@@ -1,9 +1,6 @@
 <?php
 
 use App\Models\Licence;
-use App\Models\Register;
-use App\Models\RegisterDate;
-use App\Models\RegisterDateBooking;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -121,7 +118,7 @@ describe('create', function () {
             ->and($user->last_name)->toBe(config('schooltool.sa_last_name'))
             ->and($user->first_name)->toBe(config('schooltool.sa_first_name'))
             ->and($user->schoolyear_id)->toBe($activeSchoolyear?->id)
-            ->and($user->email_verified_at)->not->toBeNull()
+            ->and($user->email_verified_at)->toBeNull()
             ->and($user->confirmed_at)->not->toBeNull()
             ->and($user->hasRole('super_admin'))->toBeTrue();
     });
@@ -255,137 +252,6 @@ describe('update', function () {
 
         // Ensure the school was updated
         expect($school->fresh()->long_name)->toBe('Updated');
-    });
-});
-
-describe('deleteSchools', function () {
-    it('deletes multiple schools by ids', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-        $school3 = School::factory()->create();
-
-        // Create minimal data to allow deletion
-        Schoolyear::factory()->create(['school_id' => $school1->id]);
-        Schoolyear::factory()->create(['school_id' => $school2->id]);
-        Schoolyear::factory()->create(['school_id' => $school3->id]);
-
-        User::factory()->create(['school_id' => $school1->id, 'schoolyear_id' => null]);
-        User::factory()->create(['school_id' => $school2->id, 'schoolyear_id' => null]);
-        User::factory()->create(['school_id' => $school3->id, 'schoolyear_id' => null]);
-
-        SchoolTool::create(['school_id' => $school1->id]);
-        SchoolTool::create(['school_id' => $school2->id]);
-        SchoolTool::create(['school_id' => $school3->id]);
-
-        $this->service->deleteSchools([$school1->id, $school2->id]);
-
-        expect(School::find($school1->id))->toBeNull()
-            ->and(School::find($school2->id))->toBeNull()
-            ->and(School::find($school3->id))->not->toBeNull();
-    });
-});
-
-describe('deleteSchool', function () {
-    it('cannot delete school with id 1', function () {
-        $school = School::factory()->create(['id' => 1]);
-
-        $result = $this->service->deleteSchools([1]);
-
-        expect(School::find(1))->not->toBeNull();
-    });
-
-    it('cannot delete school with registers', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-        Register::factory()->create(['school_id' => $school->id]);
-
-        $this->service->deleteSchools([$school->id]);
-
-        expect(School::find($school->id))->not->toBeNull();
-    });
-
-    it('cannot delete school with more than one user', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-
-        User::factory()->count(2)->create(['school_id' => $school->id]);
-
-        $this->service->deleteSchools([$school->id]);
-
-        expect(School::find($school->id))->not->toBeNull();
-    });
-
-    it('deletes school with single user successfully', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-        $user = User::factory()->create(['school_id' => $school->id, 'schoolyear_id' => null]);
-        SchoolTool::create(['school_id' => $school->id]);
-
-        $this->service->deleteSchools([$school->id]);
-
-        expect(School::find($school->id))->toBeNull()
-            ->and(User::find($user->id))->toBeNull()
-            ->and(Schoolyear::where('school_id', $school->id)->count())->toBe(0)
-            ->and(SchoolTool::where('school_id', $school->id)->count())->toBe(0);
-    });
-
-    it('cannot delete school when schoolyear has dependencies', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-        User::factory()->create(['school_id' => $school->id, 'schoolyear_id' => $schoolyear->id]);
-        User::factory()->create(['school_id' => $school->id, 'schoolyear_id' => $schoolyear->id]);
-        SchoolTool::create(['school_id' => $school->id]);
-
-        $this->service->deleteSchools([$school->id]);
-
-        expect(School::find($school->id))->not->toBeNull();
-    });
-
-    it('blocks deletion when school has assigned licences', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-        $user = User::factory()->create(['school_id' => $school->id, 'schoolyear_id' => null]);
-        SchoolTool::create(['school_id' => $school->id]);
-
-        $licence = Licence::create(['name' => 'Test Licence', 'long_name' => 'Test Licence Long']);
-        $school->licences()->attach($licence->id);
-
-        expect($school->licences()->count())->toBe(1);
-
-        expect(fn () => $this->service->deleteSchools([$school->id]))
-            ->toThrow(HttpException::class, "Schule '{$school->long_name}' kann nicht gelöscht werden, weil ihr Lizenzen zugeordnet sind.");
-
-        expect(School::find($school->id))->not->toBeNull();
-    });
-
-    it('removes user roles when deleting school', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-        $user = User::factory()->create(['school_id' => $school->id, 'schoolyear_id' => null]);
-        $user->assignRole('admin');
-        SchoolTool::create(['school_id' => $school->id]);
-
-        expect($user->roles)->toHaveCount(1);
-
-        $this->service->deleteSchools([$school->id]);
-
-        expect(School::find($school->id))->toBeNull();
-    });
-
-    it('deletes storage directories when deleting school', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-        $user = User::factory()->create(['school_id' => $school->id, 'schoolyear_id' => null]);
-        SchoolTool::create(['school_id' => $school->id]);
-
-        // Create directories
-        Storage::makeDirectory("{$school->id}/temp");
-        Storage::makeDirectory("{$school->id}/excel");
-
-        $this->service->deleteSchools([$school->id]);
-
-        Storage::assertMissing("{$school->id}/temp");
-        Storage::assertMissing("{$school->id}/excel");
     });
 });
 
@@ -676,8 +542,8 @@ describe('switchSchool', function () {
         $school1 = School::factory()->create();
         $school2 = School::factory()->create();
 
-        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id]);
-        $user2 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school2->id]);
+        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id, 'is_active' => true]);
+        $user2 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school2->id, 'is_active' => true]);
 
         Auth::login($user1);
 
@@ -702,8 +568,8 @@ describe('switchSchool', function () {
         $school1 = School::factory()->create();
         $school2 = School::factory()->create();
 
-        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id]);
-        $user2 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school2->id]);
+        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id, 'is_active' => true]);
+        $user2 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school2->id, 'is_active' => true]);
 
         Auth::login($user1);
         expect(Auth::id())->toBe($user1->id);
@@ -712,157 +578,4 @@ describe('switchSchool', function () {
 
         expect(Auth::id())->toBe($user2->id);
     });
-});
-
-describe('addAdmin', function () {
-    it('creates admin user with valid data', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-
-        $data = [
-            'email' => 'admin@example.com',
-            'first_name' => 'John',
-            'last_name' => 'Admin',
-        ];
-
-        $user = $this->service->addAdmin($school->id, $schoolyear->id, $data, ['admin']);
-
-        expect($user)->toBeInstanceOf(User::class)
-            ->and($user->email)->toBe('admin@example.com')
-            ->and($user->first_name)->toBe('John')
-            ->and($user->last_name)->toBe('Admin')
-            ->and($user->school_id)->toBe($school->id)
-            ->and($user->schoolyear_id)->toBe($schoolyear->id)
-            ->and($user->email_verified_at)->not->toBeNull()
-            ->and($user->confirmed_at)->not->toBeNull()
-            ->and($user->hasRole('admin'))->toBeTrue();
-    });
-
-    it('assigns multiple roles to admin', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-
-        $data = [
-            'email' => 'admin@example.com',
-            'first_name' => 'John',
-            'last_name' => 'Admin',
-        ];
-
-        $user = $this->service->addAdmin($school->id, $schoolyear->id, $data, ['admin', 'register_admin']);
-
-        expect($user->hasRole('admin'))->toBeTrue()
-            ->and($user->hasRole('register_admin'))->toBeTrue();
-    });
-
-    it('aborts when admin email already exists in school', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-
-        User::factory()->create([
-            'email' => 'admin@example.com',
-            'school_id' => $school->id,
-        ]);
-
-        $data = [
-            'email' => 'admin@example.com',
-            'first_name' => 'John',
-            'last_name' => 'Admin',
-        ];
-
-        $this->service->addAdmin($school->id, $schoolyear->id, $data, ['admin']);
-    })->throws(HttpException::class, 'Dieser Admin existiert bereits');
-
-    it('aborts when adding super_admin but one already exists', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-
-        $existingSuperAdmin = User::factory()->create(['school_id' => $school->id]);
-        $existingSuperAdmin->assignRole('super_admin');
-
-        $data = [
-            'email' => 'newsuperadmin@example.com',
-            'first_name' => 'New',
-            'last_name' => 'SuperAdmin',
-        ];
-
-        $this->service->addAdmin($school->id, $schoolyear->id, $data, ['super_admin']);
-    })->throws(HttpException::class, 'existiert bereits ein Super-Admin');
-
-    it('creates an administrator without a password', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-
-        $data = [
-            'email' => 'admin@example.com',
-            'first_name' => 'John',
-            'last_name' => 'Admin',
-        ];
-
-        $user = $this->service->addAdmin($school->id, $schoolyear->id, $data, ['admin']);
-
-        expect($user->fresh()->password)->toBeNull();
-    });
-});
-
-describe('deleteAdmin', function () {
-    it('removes admin and register_admin roles', function () {
-        $school = School::factory()->create();
-        $user = User::factory()->create(['school_id' => $school->id]);
-        $user->assignRole(['admin', 'register_admin']);
-
-        expect($user->hasRole('admin'))->toBeTrue()
-            ->and($user->hasRole('register_admin'))->toBeTrue();
-
-        $this->service->deleteAdmin($user->id, false);
-
-        $user->refresh();
-        expect($user->hasRole('admin'))->toBeFalse()
-            ->and($user->hasRole('register_admin'))->toBeFalse();
-    });
-
-    it('deletes user completely when is_delete_complete is true', function () {
-        $school = School::factory()->create();
-        $user = User::factory()->create(['school_id' => $school->id]);
-        $user->assignRole('admin');
-
-        $userId = $user->id;
-
-        $this->service->deleteAdmin($user->id, true);
-
-        expect(User::find($userId))->toBeNull();
-    });
-
-    it('only removes roles when is_delete_complete is false', function () {
-        $school = School::factory()->create();
-        $user = User::factory()->create(['school_id' => $school->id]);
-        $user->assignRole('admin');
-
-        $userId = $user->id;
-
-        $this->service->deleteAdmin($user->id, false);
-
-        expect(User::find($userId))->not->toBeNull();
-    });
-
-    it('cannot delete user id 1', function () {
-        $this->service->deleteAdmin(1, true);
-    })->throws(HttpException::class, 'Big-Boss-User kann nicht gelöscht werden');
-
-    it('aborts when user has bookings and delete_complete is true', function () {
-        $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-        $register = Register::factory()->create(['school_id' => $school->id]);
-
-        $user = User::factory()->create(['school_id' => $school->id]);
-        $user->assignRole('admin');
-
-        // Create a booking
-        $registerDate = RegisterDate::factory()->create(['register_id' => $register->id]);
-        RegisterDateBooking::factory()->create([
-            'register_date_id' => $registerDate->id,
-            'user_id' => $user->id,
-        ]);
-
-        $this->service->deleteAdmin($user->id, true);
-    })->throws(HttpException::class, 'hat noch gebuchte Anmeldungen');
 });

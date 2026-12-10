@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Auth;
 use Spatie\Permission\Models\Role;
 
 require_once dirname(__DIR__).'/Support/MultipleChoiceTestDatabase.php';
+require_once dirname(__DIR__).'/Support/VerifiedHopperAccounts.php';
 requireMultipleChoiceTestDatabase();
 
 uses(RefreshDatabase::class);
@@ -46,7 +47,7 @@ function teachingToolsSchoolAccount(string $name, bool $licensed = true, string 
 
 function linkTeachingToolsSchools(User $active, User ...$linked): void
 {
-    $active->forceFill(['hopper_account_ids' => array_map(fn (User $user): int => $user->id, $linked)])->save();
+    linkVerifiedHopperAccountsForTests($active, ...$linked);
 }
 
 function teachingToolsCatalog(User $owner, string $title): McCatalog
@@ -155,6 +156,33 @@ test('lists only authorized school accounts and filters owned catalogs in single
         ->assertJsonPath('catalogs.*.id', [$ownCatalogs[1]->id]);
     $this->getJson('/api/admin/multiple-choice?focus_catalog_id='.$foreignCatalog->id)->assertNotFound();
     $this->patchJson('/api/admin/multiple-choice/catalogs/'.$foreignCatalog->id, ['title' => 'Fremd', 'questions' => []])->assertNotFound();
+});
+
+test('school reads require a verified account pair and revoke access when either credential or bookmark changes', function (): void {
+    $active = teachingToolsSchoolAccount('Stammschule');
+    $linked = teachingToolsSchoolAccount('Zielschule');
+    $catalog = teachingToolsCatalog($linked, 'Persönlicher Katalog');
+    $path = '/api/admin/multiple-choice';
+
+    $active->forceFill(['hopper_account_ids' => [$linked->id]])->save();
+    $this->actingAs($active)->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs', []);
+    $this->getJson("$path?focus_catalog_id={$catalog->id}")->assertNotFound();
+
+    $linked->forceFill(['hopper_account_ids' => [$active->id]])->save();
+    $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs', []);
+
+    expect($linked->email)->not->toBe($active->email);
+    linkTeachingToolsSchools($active, $linked);
+    $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs.0.id', $catalog->id);
+
+    $linked->forceFill(['auth_session_version' => 'changed-test-credentials'])->save();
+    $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs', []);
+    $this->getJson("$path?focus_catalog_id={$catalog->id}")->assertNotFound();
+
+    linkTeachingToolsSchools($active, $linked);
+    $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs.0.id', $catalog->id);
+    User::findOrFail($active->id)->forceFill(['hopper_account_ids' => []])->save();
+    $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs', []);
 });
 
 test('creates and edits catalogs using the eligible target account and rejects school changes and foreign destinations', function (): void {

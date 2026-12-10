@@ -96,6 +96,7 @@
                             Kennwort gesetzt. Melden Sie sich an, um Ihre Authenticator-App einzurichten.
                         </v-alert>
                         <p class="step-hint school-name">{{ data?.school?.long_name }}</p>
+                        <p v-if="hopperLogin" class="step-hint mb-3">Hopp-Konto · {{ data.email }}</p>
                         <v-form ref="form" v-model="is_valid" @submit.prevent="loginStep2()" class="mb-3">
                             <v-text-field
                                 autofocus
@@ -120,6 +121,7 @@
                             />
                         </v-form>
                         <v-btn block color="success" flat size="large" data-testid="admin-login-submit-password" @click="loginStep2()" class="mb-3">Anmelden</v-btn>
+                        <v-btn v-if="hopperLogin" block variant="text" data-testid="admin-login-hopp-unknown-password" :disabled="!isPasswordUnknownAvailable" @click="passwordUnknown">Kennwort unbekannt</v-btn>
                         <v-btn block variant="text" color="warning" data-testid="admin-login-back-from-password" @click="restartLogin">Zurück</v-btn>
                     </div>
 
@@ -258,6 +260,7 @@
 </template>
 
 <script>
+import { consumeHopperLoginHint } from '@/helpers/hopperLogin'
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -272,6 +275,7 @@ export default {
 
     async beforeMount() {
         this.adminStore = useAdminStore()
+        const hopperHint = consumeHopperLoginHint()
 
         if (this.$route.query.logout === '1') {
             this.step = 'LOGOUT_PROCESSING'
@@ -289,6 +293,15 @@ export default {
             this.setupInvitation = { user_id: Number(invitation[1]), token: invitation[2] }
             history.replaceState(history.state, '', window.location.pathname + window.location.search)
             this.step = 'SPECIALIST_SETUP'
+        } else if (hopperHint) {
+            const school = { id: hopperHint.school_id, long_name: hopperHint.school_label }
+            this.data.email = hopperHint.email
+            this.data.schools = [school]
+            this.data.school = school
+            this.school = school
+            this.selected_school_id = school.id
+            this.hopperLogin = true
+            this.step = 'LOGIN_ENTER_PASSWORD'
         }
     },
 
@@ -305,6 +318,7 @@ export default {
             manualSchoolId: '',
             setupInvitation: null,
             setupCompleted: false,
+            hopperLogin: false,
         }
     },
 
@@ -389,6 +403,7 @@ export default {
             this.data.remember = true
             this.setupInvitation = null
             this.setupCompleted = false
+            this.hopperLogin = false
             this.selected_school_id = null
             this.manualSchoolId = ''
             this.step = 'LOGIN_ENTER_EMAIL'

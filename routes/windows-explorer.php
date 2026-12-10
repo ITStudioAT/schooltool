@@ -11,5 +11,6 @@ Route::prefix('admin/speicher/windows-explorer')
         Route::get('/', 'setup')->name('setup');
         Route::post('/freigeben', 'approve')->name('approve');
         Route::post('/widerrufen', 'revoke')->name('revoke');
+        Route::post('/geraete/{device}/widerrufen', 'revokeDevice')->whereUuid('device')->name('revoke-device');
         Route::get('/client', 'package')->name('package');
     });

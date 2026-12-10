@@ -14,9 +14,13 @@ use App\Models\Import116;
 use App\Models\Schoolyear;
 use App\Models\TeachingClassHead;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
+use App\Services\TeacherBulkActionPreview;
 use App\Services\TeacherService;
+use App\Services\UserService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class TeacherController extends Controller
@@ -195,7 +199,7 @@ class TeacherController extends Controller
     /**
      * Update the specified resource in storage.
      */
-    public function update(TeacherUpdateRequest $request, User $user, TeacherService $service)
+    public function update(TeacherUpdateRequest $request, User $user, TeacherService $service, ProfileSecurityConfirmation $security, UserService $accounts)
     {
 
         if (! $auth_user = $this->userHasRole(['admin'])) {
@@ -203,7 +207,26 @@ class TeacherController extends Controller
         }
         $validated = $request->validated();
 
-        $teacher = $service->update($auth_user, $validated);
+        abort_unless((int) $validated['id'] === $user->id, 422, 'Die ausgewählte Lehrkraft stimmt nicht mit dem Auftrag überein.');
+        $teacher = DB::transaction(function () use ($auth_user, $user, $request, $validated, $service, $security, $accounts): User {
+            $target = User::query()->where('school_id', $auth_user->school_id)
+                ->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            abort_unless($target->hasRole('teacher'), 404);
+            Gate::forUser($auth_user)->authorize('update', [$target, $validated['email']]);
+            $emailChanged = $target->email !== $validated['email'];
+            if ($emailChanged) {
+                $security->assertConfirmed($request, $auth_user, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+                    $target->id, consume: true, context: ['action' => 'teacher-email', 'email' => $validated['email']]);
+            }
+
+            $before = $emailChanged ? $accounts->securityState($target) : null;
+            $updated = $service->update($auth_user, $validated);
+            if ($before !== null) {
+                $accounts->finishAdministration($auth_user, $updated, $before, emailChanged: true);
+            }
+
+            return $updated;
+        });
 
         return response()->json(new TeacherResource($teacher), 200);
     }
@@ -216,16 +239,36 @@ class TeacherController extends Controller
         //
     }
 
-    public function deleteTeachers(TeacherDeleteTeachersRequest $request, TeacherService $service)
+    public function previewDeleteTeachers(TeacherDeleteTeachersRequest $request, TeacherService $service): JsonResponse
     {
-
-        if (! $auth_user = $this->userHasRole(['admin'])) {
+        if (! $actor = $this->userHasRole(['admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $validated = $request->validated();
+        $plan = $service->deletionPreview($actor, $request->validated('data'));
 
-        $service->deleteTeachers($auth_user->school_id, $validated['data']);
+        return response()->json(['data' => [
+            'ids' => $plan['ids'],
+            'accounts' => $plan['accounts'],
+            'deletable_count' => $plan['deletable_count'],
+            'preview' => $plan['preview'],
+        ]])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function deleteTeachers(TeacherDeleteTeachersRequest $request, TeacherService $service, ProfileSecurityConfirmation $security, UserService $accounts)
+    {
+        if (! $actor = $this->userHasRole(['admin'])) {
+            abort(403, 'Sie haben keine Berechtigung');
+        }
+
+        $preview = $request->validate(['preview' => ['required', 'string', 'regex:/\A[0-9a-f]{64}\z/']])['preview'];
+        DB::transaction(function () use ($actor, $request, $service, $security, $accounts, $preview): void {
+            $plan = $service->deletionPreview($actor, $request->validated('data'), lock: true);
+            TeacherBulkActionPreview::assertMatches($plan['preview'], $preview);
+            $security->assertConfirmed($request, $actor, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE,
+                consume: true, context: ['ids' => $plan['ids'], 'scope' => 'teachers', 'preview' => $preview]);
+            $service->deleteTeachers($actor, $plan['eligible'], $accounts);
+        });
 
         return response()->noContent();
     }

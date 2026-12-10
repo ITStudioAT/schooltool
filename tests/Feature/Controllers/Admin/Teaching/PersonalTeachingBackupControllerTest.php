@@ -27,6 +27,7 @@ use App\Models\TeachingSchema;
 use App\Models\User;
 use App\Models\UserGroup;
 use App\Models\UserGroupMember;
+use App\Services\PersonalTeachingBackupRecoveryService;
 use App\Services\PersonalTeachingBackupService;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingSokratesPdf;
@@ -354,7 +355,8 @@ test('downloaded personal backups can be imported and restored after the server 
     ])->assertCreated()->assertJsonMissingPath('data.payload');
     $id = $importedResponse->json('data.id');
     $this->postJson("/api/admin/teaching/personal-backups/{$id}/restore", ['confirm_restore' => true])->assertStatus(428);
-    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, $id);
+    $context = app(PersonalTeachingBackupRecoveryService::class)->restoreContext(PersonalTeachingBackup::query()->findOrFail($id));
+    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, $id, $context);
     $this->postJson("/api/admin/teaching/personal-backups/{$id}/restore", ['confirm_restore' => true])->assertOk();
 
     expect($graph['course']->fresh()->title)->toBe('Persönlicher Kurs')
@@ -449,7 +451,8 @@ test('personal restore requires its own current password and configured second-f
     carryAdminSessionCookie($this, $response);
     $this->postJson($url, $selection)->assertStatus(428);
 
-    $restore = [...$confirmation, 'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE];
+    $review = $this->getJson("/api/admin/teaching/personal-backups/{$backup->id}/restore-review")->assertOk()->json('data');
+    $restore = [...$confirmation, 'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, 'context' => ['mapping_digest' => $review['mapping_digest']]];
     $this->postJson($confirmUrl, [...$restore, 'password' => 'wrong-password'])->assertUnprocessable()->assertJsonValidationErrors('password');
     $response = $this->postJson($confirmUrl, $restore)->assertOk()->assertJson(['confirmed' => false, 'factor' => 'email']);
     carryAdminSessionCookie($this, $response);

@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Models\User;
+use Spatie\Permission\Models\Role;
 
 class UserPolicy
 {
@@ -30,6 +31,23 @@ class UserPolicy
     {
         return $this->canManage($user, $targetUser)
             && ($email === null || $email === $targetUser->email || ! $targetUser->hasRole('super_admin'));
+    }
+
+    public function updateTimetableLoginEmail(User $actor, User $target): bool
+    {
+        if (! $actor->school_id || (int) $actor->school_id !== (int) $target->school_id || $target->hasRole('super_admin')) {
+            return false;
+        }
+
+        if ($actor->hasAnyRole(['admin', 'super_admin'])) {
+            return $this->update($actor, $target);
+        }
+
+        return $actor->hasRole('studentstimetables_admin')
+            && ! $target->requiresAuthenticator()
+            && ! $target->hasAnyRole(['materials_moderator', 'tutoring_admin', 'aba_teacher', 'Director'])
+            && ! $target->roles->contains(fn (Role $role): bool => $role->is_admin
+                && ! in_array($role->name, ['teacher', 'studentstimetables_moderator'], true));
     }
 
     public function delete(User $user, User $targetUser): bool

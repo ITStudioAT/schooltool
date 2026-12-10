@@ -1,11 +1,13 @@
 <?php
 
 use App\Models\Licence;
+use App\Models\PersonalTeachingBackup;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Services\ImpersonationSession;
+use App\Services\PersonalTeachingBackupRecoveryService;
 use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Notification;
@@ -71,6 +73,7 @@ function confirmPersonalTeachingBackupRestore(TestCase $test, User $actor, int $
     $response = $test->postJson('/api/admin/users/confirm-security', [
         'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE,
         'target_id' => $backupId,
+        'context' => app(PersonalTeachingBackupRecoveryService::class)->restoreContext(PersonalTeachingBackup::query()->findOrFail($backupId)),
         'password' => $password,
     ])->assertOk()->assertJsonPath('confirmed', true);
     carryAdminSessionCookie($test, $response);

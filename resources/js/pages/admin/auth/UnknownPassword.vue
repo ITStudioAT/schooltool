@@ -123,7 +123,7 @@ export default {
             await axios.get('/sanctum/csrf-cookie')
         }
         this.adminStore = useAdminStore()
-        await this.adminStore.executeLogout()
+        if (this.adminStore.config?.is_auth !== false) await this.adminStore.executeLogout()
         await this.adminStore.loadConfig()
         this.restartPasswordUnknown()
     },

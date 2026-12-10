@@ -44,7 +44,10 @@ class AdminUserController extends Controller
             ->paginate(config('schooltool.pagination'));
 
         return response()->json([
-            'data' => TeacherResource::collection($users),
+            'data' => $users->getCollection()->map(fn (User $user): array => (new TeacherResource($user))->resolve($request) + [
+                'can_unlock' => ! $user->is_active && $this->canSetActive($authUser, $user, true),
+                'can_change_login_email' => Gate::forUser($authUser)->allows('updateTimetableLoginEmail', $user),
+            ]),
             'meta' => new PaginateResource($users),
         ]);
     }
@@ -67,7 +70,6 @@ class AdminUserController extends Controller
                 'email' => $validated['email'],
                 'password' => null,
             ]);
-            $user->email_verified_at = now();
             $user->confirmed_at = now();
             $user->is_active = 1;
             $user->save();
@@ -93,19 +95,22 @@ class AdminUserController extends Controller
         }
 
         $this->assertManageableUser($authUser, $adminUser, $roleName);
-        if ($adminUser->hasRole('super_admin')) {
-            Gate::forUser($authUser)->authorize('update', [$adminUser, $validated['email']]);
-        }
-        $this->assertUniqueUserFields($authUser->school_id, $validated, $adminUser);
-
         DB::transaction(function () use ($request, $authUser, $adminUser, $roleName, $validated, $security, $accounts): void {
-            $adminUser = User::query()->lockForUpdate()->findOrFail($adminUser->id);
+            $users = User::query()->whereKey([$authUser->id, $adminUser->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $authUser = $users->get($authUser->id) ?? abort(403);
+            $adminUser = $users->get($adminUser->id) ?? abort(404);
+            abort_unless($authUser->hasAnyRole(['super_admin', 'admin', self::DEFAULT_ROLE_NAME]), 403);
             $this->assertManageableUser($authUser, $adminUser, $roleName);
+            $gate = Gate::forUser($authUser);
             if ($adminUser->hasRole('super_admin')) {
-                Gate::forUser($authUser)->authorize('update', [$adminUser, $validated['email']]);
+                $gate->authorize('update', $adminUser);
             }
-            $before = $accounts->securityState($adminUser);
             $emailChanged = $adminUser->email !== $validated['email'];
+            if ($emailChanged) {
+                $gate->authorize('updateTimetableLoginEmail', $adminUser);
+            }
+            $this->assertUniqueUserFields($authUser->school_id, $validated, $adminUser);
+            $before = $accounts->securityState($adminUser);
             if ($emailChanged) {
                 $security->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
                     $adminUser->id, consume: true, context: ['action' => 'email', 'email' => $validated['email']]);
@@ -124,23 +129,33 @@ class AdminUserController extends Controller
         return response()->json(new TeacherResource($adminUser->fresh()->load('roles')), 200);
     }
 
-    public function toggleActive(Request $request): JsonResponse
+    public function setActive(Request $request, ProfileSecurityConfirmation $security, UserService $accounts): JsonResponse
     {
         $roleName = $this->roleName($request);
         $authUser = $this->authorizedUser();
         $validated = $request->validate([
-            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'user_id' => ['required', 'integer', 'min:1'],
+            'is_active' => ['required', 'boolean'],
         ]);
-        $user = User::findOrFail($validated['user_id']);
-        $this->assertManageableUser($authUser, $user, $roleName);
+        $active = (bool) $validated['is_active'];
+        $user = DB::transaction(function () use ($request, $validated, $authUser, $roleName, $active, $security, $accounts): User {
+            $user = User::query()->where('school_id', $authUser->school_id)
+                ->whereKey($validated['user_id'])->lockForUpdate()->firstOrFail();
+            $this->assertManageableUser($authUser, $user, $roleName);
 
-        $newState = ! (bool) $user->is_active;
-        if (! $newState && $user->hasRole('super_admin')) {
-            abort(403, 'Super-Admins können nicht deaktiviert werden.');
-        }
+            abort_unless($this->canSetActive($authUser, $user, $active), 403, 'Der Status dieses Kontos ist geschützt.');
 
-        $user->is_active = $newState;
-        $user->save();
+            $security->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+                $user->id, consume: true, context: ['action' => 'managed-status', 'active' => $active, 'role' => $roleName]);
+
+            if ($user->is_active === null || (bool) $user->is_active !== $active) {
+                $before = $accounts->securityState($user);
+                $user->forceFill(['is_active' => $active])->save();
+                $accounts->finishAdministration($authUser, $user, $before, emailChanged: false);
+            }
+
+            return $user;
+        });
 
         return response()->json(new TeacherResource($user->fresh()->load('roles')), 200);
     }
@@ -152,6 +167,16 @@ class AdminUserController extends Controller
         }
 
         return $authUser;
+    }
+
+    private function canSetActive(User $actor, User $target, bool $active): bool
+    {
+        if ($target->hasRole('super_admin')) {
+            return $active && $actor->hasRole('super_admin');
+        }
+
+        return ($active || $actor->isNot($target))
+            && (! $target->requiresAuthenticator() || $actor->hasAnyRole(['admin', 'super_admin']));
     }
 
     private function assertManageableUser(User $authUser, User $user, string $roleName): void

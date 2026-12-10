@@ -7,8 +7,10 @@ use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Teacher;
 use App\Models\User;
+use App\Models\UserGroupMember;
 use App\Notifications\StandardEmail;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
@@ -91,22 +93,77 @@ class TeacherListService
         return $teacher;
     }
 
-    public function deleteTeachers(int $schoolId, array $ids): void
+    public function previewDeletion(User $actor, array $ids): array
     {
-        foreach ($ids as $id) {
-            $this->deleteTeacher($schoolId, $id);
-        }
+        return $this->deletionPlan($actor, $ids)['preview'];
     }
 
-    private function deleteTeacher(int $schoolId, int $id): void
+    public function deleteTeachers(Request $request, User $actor, array $ids, string $preview, bool $timetable = false): void
     {
-        $teacher = Teacher::findOrFail($id);
+        DB::transaction(function () use ($request, $actor, $ids, $preview, $timetable): void {
+            School::query()->lockForUpdate()->findOrFail($actor->school_id);
+            $plan = $this->deletionPlan($actor, $ids, lock: true);
+            TeacherBulkActionPreview::assertMatches($plan['preview']['preview'], $preview);
 
-        if ($teacher->school_id !== $schoolId) {
-            return;
-        }
+            $security = app(ProfileSecurityConfirmation::class);
+            if ($timetable) {
+                $security->assertConfirmed($request, $actor, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+                    $plan['teachers']->sole()->id, consume: true, context: ['action' => 'remove-imported', 'preview' => $preview]);
+            } else {
+                $security->assertConfirmed($request, $actor, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE,
+                    consume: true, context: UserService::accountSelection($ids) + ['scope' => 'teacher_list', 'preview' => $preview]);
+            }
 
-        $teacher->delete();
+            $accounts = app(UserService::class);
+            foreach ($plan['teachers'] as $teacher) {
+                $accounts->recordSecurityEvent($actor, 'imported_teacher_deleted', $teacher->id,
+                    $this->deletionState($teacher), ['deleted' => true]);
+                $teacher->delete();
+            }
+        }, attempts: 3);
+    }
+
+    private function deletionPlan(User $actor, array $ids, bool $lock = false): array
+    {
+        $ids = UserService::accountSelection($ids)['ids'];
+        abort_if($ids === [], 422, 'Wählen Sie mindestens eine Lehrkraft aus.');
+        $teachers = Teacher::query()
+            ->where('school_id', $actor->school_id)
+            ->whereIn('id', $ids)
+            ->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get();
+        abort_unless($teachers->count() === count($ids), 404, 'Mindestens eine Lehrkraft wurde an Ihrer Schule nicht gefunden.');
+
+        $groups = UserGroupMember::query()
+            ->where('school_id', $actor->school_id)
+            ->where('member_provider', UserGroupMember::PROVIDER_TEACHER_LIST_TEACHER)
+            ->whereIn('member_ref', array_map(fn (int $id): string => 'teacher_list.teacher:'.$id, $ids))
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->pluck('id');
+        abort_if($groups->isNotEmpty(), 409, 'Die Auswahl enthält Lehrkräfte mit Gruppenmitgliedschaften.');
+
+        $linkedUsers = User::query()->where('school_id', $actor->school_id)
+            ->whereIn(DB::raw('LOWER(TRIM(email))'), $teachers->map(fn (Teacher $teacher): string => mb_strtolower(trim($teacher->email))))
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->pluck('id');
+        abort_if($linkedUsers->isNotEmpty(), 409, 'Für mindestens eine Lehrkraft in der Auswahl besteht bereits ein Konto.');
+
+        $items = $teachers->map(fn (Teacher $teacher): array => ['id' => $teacher->id] + $this->deletionState($teacher))->all();
+
+        return [
+            'teachers' => $teachers,
+            'preview' => [
+                'ids' => $ids,
+                'items' => $items,
+                'preview' => TeacherBulkActionPreview::fingerprint($actor, 'teacher-list-delete', $items),
+            ],
+        ];
+    }
+
+    private function deletionState(Teacher $teacher): array
+    {
+        return $teacher->only(['short', 'last_name', 'first_name', 'email', 'is_active']);
     }
 
     public function requestEnrollmentCode(int $schoolId, string $email): void
@@ -134,7 +191,10 @@ class TeacherListService
                         return null;
                     }
 
-                    return $this->createUserFromTeacher(['school_id' => $schoolId, 'email' => $email])->assignRole('teacher');
+                    $user = $this->createUserFromTeacher(['school_id' => $schoolId, 'email' => $email]);
+                    $user->forceFill(['email_verified_at' => now()])->save();
+
+                    return $user->assignRole('teacher');
                 });
             } catch (UniqueConstraintViolationException) {
                 return null;
@@ -192,6 +252,7 @@ class TeacherListService
     {
         $teacher = Teacher::where('school_id', $data['school_id'])
             ->where('email', $data['email'])
+            ->lockForUpdate()
             ->firstOrFail();
 
         abort_if(User::where('school_id', $teacher->school_id)->where('email', $teacher->email)->exists(), 409,
@@ -211,7 +272,6 @@ class TeacherListService
             'password' => null,
         ]);
 
-        $user->email_verified_at = now();
         $user->confirmed_at = now();
         $user->is_active = 1;
         $user->login_at = now();

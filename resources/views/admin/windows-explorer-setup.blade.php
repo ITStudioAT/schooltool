@@ -195,6 +195,13 @@
         @if ($hasGrant && ! $showCode)
             <details>
                 <summary>Windows-Zugriff verwalten</summary>
+                @foreach ($devices as $device)
+                    <form method="post" action="{{ route('admin.windows-explorer.revoke-device', $device->id) }}">
+                        @csrf
+                        <p>{{ $device->device_name ?: 'Windows-Gerät' }} · {{ substr($device->id, -8) }} · Bis {{ \Illuminate\Support\Carbon::parse($device->expires_at)->format('d.m.Y') }}</p>
+                        <button class="revoke" type="submit">Dieses Gerät trennen</button>
+                    </form>
+                @endforeach
                 <form method="post" action="{{ route('admin.windows-explorer.revoke') }}">
                     @csrf
                     <button class="revoke" type="submit">Alle Windows-Geräte trennen</button>

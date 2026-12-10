@@ -45,14 +45,14 @@
                             <v-btn prepend-icon="mdi-plus" flat rounded="0" color="success" @click="add">Neu</v-btn>
 
                             <v-btn :prepend-icon="selected_items.length == 1 ? 'mdi-delete' : 'mdi-delete-sweep'" flat
-                                rounded="0" color="error" v-if="selected_items.length > 0"
+                                rounded="0" color="error" v-if="selected_items.length > 0 && !selected_items.some(item => item.is_system)"
                                 @click="destroyMultiple(selected_items)">Löschen</v-btn>
                         </v-card-text>
                     </template>
 
                     <!-- Show item (=one line) -->
                     <template v-slot:content="{ item }">
-                        <v-col cols="12" lg="6">{{ item.name || '' }}</v-col>
+                        <v-col cols="12" lg="6">{{ item.name || '' }} <small v-if="item.is_system">Systemrolle</small></v-col>
                     </template>
 
                     <!-- Menu for each item-->
@@ -60,7 +60,7 @@
                     <!-- You can add more actions, the selected item is in the var item -->
                     <template v-slot:actions="{ item }">
                         <v-btn icon="mdi-dots-horizontal" color="success" @click="show(item)"></v-btn>
-                        <v-btn flat icon="mdi-delete" color="error" @click="destroy(item)"></v-btn>
+                        <v-btn v-if="!item.is_system" flat icon="mdi-delete" color="error" @click="destroy(item)"></v-btn>
                         <v-btn icon="mdi-close" color="warning"></v-btn>
                     </template>
 
@@ -75,6 +75,9 @@
             </v-col>
         </v-row>
 
+        <ProfileSecurityConfirmation v-if="pendingChange" v-model="confirmation" purpose="role-catalog-change"
+            :context="pendingChange.context" :target-id="pendingChange.targetId"
+            :title="pendingChange.title" @confirmed="applyRoleChange" />
     </v-container>
 </template>
 <script>
@@ -82,9 +85,10 @@ import AdminCompactSectionHero from '@/pages/admin/components/AdminCompactSectio
 import ItsMenuButton from "@/pages/components/ItsMenuButton.vue";
 import ItsTable from "@/pages/components/ItsTable.vue";
 import ItemShow from "./ItemShow.vue";
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
-    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow },
+    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow, ProfileSecurityConfirmation },
 
     data() {
         return {
@@ -122,6 +126,8 @@ export default {
             event: null,
             role: null,
             action: 'items',
+            confirmation: false,
+            pendingChange: null,
 
 
         };
@@ -130,8 +136,16 @@ export default {
     methods: {
 
         save(data) {
-            this.data = data;
-            this.save_action++;
+            const role = { ...data, name: data.name.trim() }
+            this.requestRoleChange({
+                context: { action: role.id ? 'update' : 'store', name: role.name, is_admin: Boolean(role.is_admin) },
+                targetId: role.id ?? null,
+                title: `Rolle „${role.name}“ speichern`,
+                apply: () => {
+                    this.data = role
+                    this.save_action++
+                },
+            })
         },
 
         show(item) {
@@ -145,13 +159,39 @@ export default {
         },
 
         destroy(item) {
-            this.data = item;
-            this.destroy_action++;
+            if (item.is_system) return
+            this.requestRoleChange({
+                context: { action: 'delete', ids: [item.id] },
+                title: `Rolle „${item.name}“ löschen`,
+                apply: () => {
+                    this.data = item
+                    this.destroy_action++
+                },
+            })
         },
 
         destroyMultiple(items) {
-            this.data_multiple = items;
-            this.destroy_multiple_action++;
+            if (items.some(item => item.is_system)) return
+            const selected = [...items]
+            this.requestRoleChange({
+                context: { action: 'delete', ids: selected.map(item => item.id) },
+                title: `${selected.length} Rollen löschen`,
+                apply: () => {
+                    this.data_multiple = selected
+                    this.destroy_multiple_action++
+                },
+            })
+        },
+
+        requestRoleChange(change) {
+            this.pendingChange = change
+            this.confirmation = true
+        },
+
+        applyRoleChange() {
+            const change = this.pendingChange
+            this.pendingChange = null
+            change?.apply()
         }
 
     }

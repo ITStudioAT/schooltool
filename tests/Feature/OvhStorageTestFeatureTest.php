@@ -27,6 +27,8 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
+require_once dirname(__DIR__).'/Support/VerifiedHopperAccounts.php';
+
 uses(RefreshDatabase::class);
 
 function ovhStorageTestUser(string $role = 'super_admin'): User
@@ -252,8 +254,7 @@ test('Meine Daten reads and refreshes only the canonical personal prefix', funct
     $owner = ovhStorageTestUser();
     $linked = ovhStorageTestUser();
     $ordinaryAdmin = ovhStorageTestUser('admin');
-    $owner->forceFill(['hopper_account_ids' => [$linked->id], 'confirmed_at' => now()])->save();
-    $linked->forceFill(['email' => $owner->email, 'hopper_account_ids' => [$owner->id], 'confirmed_at' => now()])->save();
+    linkSameEmailHopperAccountsForTests($owner, $linked);
     $prefix = "Users/{$owner->id}/Explorer/";
     $linkedPrefix = "Users/{$linked->id}/Explorer/";
     config(['cache.stores.file' => ['driver' => 'array']]);
@@ -302,8 +303,7 @@ test('direct logins share the Explorer only for mutually linked accounts with th
     $owner = ovhStorageTestUser();
     $linked = ovhStorageTestUser();
     $unlinked = ovhStorageTestUser();
-    $owner->forceFill(['hopper_account_ids' => [$linked->id], 'confirmed_at' => now()])->save();
-    $linked->forceFill(['email' => $owner->email, 'hopper_account_ids' => [$owner->id], 'confirmed_at' => now()])->save();
+    linkSameEmailHopperAccountsForTests($owner, $linked);
     expect($owner->school_id)->not->toBe($linked->school_id);
 
     config(['cache.stores.file' => ['driver' => 'array']]);
@@ -327,8 +327,12 @@ test('direct logins share the Explorer only for mutually linked accounts with th
 
     Auth::forgetGuards();
     $this->actingAs($linked, 'web')->getJson($endpoint)->assertOk()->assertJsonPath('personal', $personal);
-    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $owner->id])->assertStatus(423);
-    expect(Auth::guard('web')->id())->toBe($linked->id);
+    $pending = $this->withHeader('Origin', config('app.url'))
+        ->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $owner->id])
+        ->assertAccepted()->assertJsonPath('reauthentication_required', true);
+    carryAdminSessionCookie($this, $pending);
+    Auth::forgetGuards();
+    $this->assertGuest('web');
 
     $this->actingAs($unlinked)->getJson(route('admin.ovh-storage-explorer.index', ['path' => $ownerRoot, 'user_id' => $owner->id]))
         ->assertOk()->assertJsonPath('personal', null)->assertDontSee('Mein Entwurf.txt');

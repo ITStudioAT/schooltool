@@ -20,8 +20,15 @@
                 <v-autocomplete v-model="request.import_mappings[identity.id]" :items="importOptions.filter(option => Number(option.schoolyear_id) === Number(identity.schoolyear_id))" item-title="label" item-value="id" label="Wiederhergestellter Schülerimport desselben Schuljahres" :disabled="Boolean(saving)" clearable hide-details="auto" />
             </div>
             <v-checkbox v-model="request.confirmed" label="Ich habe geprüft, dass jede Zuordnung dieselbe Person betrifft." :disabled="Boolean(saving)" hide-details />
-            <v-btn color="primary" variant="flat" :disabled="!request.confirmed || Boolean(saving)" :loading="saving === request.id" @click="saveMappings(request)">Zuordnung freigeben</v-btn>
+            <v-btn color="primary" variant="flat" :disabled="!request.confirmed || Boolean(saving)" :loading="saving === request.id" @click="confirmMappings(request)">Zuordnung freigeben</v-btn>
         </section>
+        <ProfileSecurityConfirmation
+            v-model="confirmationOpen"
+            purpose="personal-teaching-backup-mapping"
+            :target-id="pending?.backupId ?? null"
+            :context="pending?.selection ?? null"
+            title="Schülerzuordnung bestätigen"
+            @confirmed="saveMappings" />
     </ItsGridBox>
 </template>
 
@@ -30,12 +37,15 @@ import { onMounted, ref } from 'vue'
 import axios from 'axios'
 import { index, resolve } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupRecoveryController'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 const requests = ref([])
 const studentOptions = ref([])
 const importOptions = ref([])
 const loading = ref(false)
 const saving = ref(false)
+const pending = ref(null)
+const confirmationOpen = ref(false)
 const error = ref('')
 const success = ref('')
 
@@ -59,17 +69,28 @@ function selectedMappings(mappings) {
     return Object.fromEntries(Object.entries(mappings).filter(([, target]) => target !== null && target !== ''))
 }
 
-async function saveMappings(request) {
+function confirmMappings(request) {
     if (!request.confirmed || saving.value) return
-    saving.value = request.id
+    pending.value = {
+        backupId: request.id,
+        selection: {
+            student_mappings: selectedMappings(request.student_mappings),
+            import_mappings: selectedMappings(request.import_mappings),
+            confirm_identity: true,
+        },
+    }
+    confirmationOpen.value = true
+}
+
+async function saveMappings() {
+    if (!pending.value || saving.value) return
+    const { backupId, selection } = pending.value
+    pending.value = null
+    saving.value = backupId
     error.value = ''
     success.value = ''
     try {
-        await axios.post(resolve.url(request.id), {
-            student_mappings: selectedMappings(request.student_mappings),
-            import_mappings: selectedMappings(request.import_mappings),
-            confirm_identity: request.confirmed,
-        })
+        await axios.post(resolve.url(backupId), selection)
         success.value = 'Die Zuordnung wurde freigegeben. Die Lehrkraft kann die Sicherung jetzt erneut wiederherstellen.'
         await loadRequests()
     } catch (exception) {

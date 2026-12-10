@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\Import116;
 use App\Models\PersonalTeachingBackup;
 use App\Models\School;
@@ -14,6 +15,7 @@ use App\Models\User;
 use App\Models\UserGroup;
 use App\Models\UserGroupMember;
 use App\Services\PersonalTeachingBackupService;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingWorkSubmissions;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -101,14 +103,22 @@ test('admin can approve a deleted student and restore grades attendance work gro
     Storage::disk($submissionDisk)->delete($submissionPath);
     config(['filesystems.teaching_work_submissions' => $targetDisk]);
     DB::table('users')->where('id', $id)->delete();
-    $before = DB::table('users')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
 
     confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson('/api/admin/teaching/personal-backups/'.$backup->id.'/restore', ['confirm_restore' => true])->assertUnprocessable();
     $this->postJson(recoveryRequestUrl($backup))->assertSuccessful();
     $this->actingAs($this->admin, 'sanctum')->getJson('/api/admin/teaching/personal-backup-recovery')
         ->assertSuccessful()->assertJsonPath('data.0.missing.users.0.first_name', 'Anna')->assertJsonMissingPath('data.0.payload');
-    $this->postJson(recoveryResolveUrl($backup), ['student_mappings' => [$id => $this->target->id], 'confirm_identity' => true])->assertSuccessful();
+    $selection = ['student_mappings' => [$id => $this->target->id], 'confirm_identity' => true];
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->admin, 'web');
+    $this->postJson(recoveryResolveUrl($backup), $selection)->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_MAPPING, $backup->id, $selection);
+    $before = DB::table('users')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
+    $this->postJson(recoveryResolveUrl($backup), $selection)->assertSuccessful();
+    $this->postJson(recoveryResolveUrl($backup), $selection)->assertStatus(428);
+    $audit = AdminUserChangeAudit::query()->where('event', 'personal_backup_mappings_changed')->sole();
+    expect($audit->actor_id)->toBe($this->admin->id)->and($audit->target_id)->toBe($this->owner->id)
+        ->and($audit->before['student_mappings'])->toBe([])->and($audit->after['student_mappings'])->toBe([$id => $this->target->id]);
     confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson('/api/admin/teaching/personal-backups/'.$backup->id.'/restore', ['confirm_restore' => true])->assertSuccessful();
 
@@ -204,7 +214,9 @@ test('deleted import identity can be mapped only to same schoolyear and restored
     $this->postJson(recoveryRequestUrl($backup))->assertSuccessful();
     $this->actingAs($this->admin, 'sanctum')->postJson(recoveryResolveUrl($backup), ['import_mappings' => [$source->id => $target->id], 'confirm_identity' => true])->assertUnprocessable();
     $target->update(['schoolyear_id' => $this->year->id]);
-    $this->postJson(recoveryResolveUrl($backup), ['import_mappings' => [$source->id => $target->id], 'confirm_identity' => true])->assertSuccessful();
+    $selection = ['import_mappings' => [$source->id => $target->id], 'confirm_identity' => true];
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_MAPPING, $backup->id, $selection);
+    $this->postJson(recoveryResolveUrl($backup), $selection)->assertSuccessful();
     confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson('/api/admin/teaching/personal-backups/'.$backup->id.'/restore', ['confirm_restore' => true])->assertSuccessful();
     expect($membership->fresh()->import116_id)->toBe($target->id);
@@ -215,11 +227,46 @@ test('mapping approval requires explicit identity confirmation and rechecks targ
     DB::table('users')->where('id', $this->student->id)->delete();
     $this->postJson(recoveryRequestUrl($backup))->assertSuccessful();
     $this->actingAs($this->admin, 'sanctum')->postJson(recoveryResolveUrl($backup), ['student_mappings' => [$this->student->id => $this->target->id]])->assertUnprocessable();
-    $this->postJson(recoveryResolveUrl($backup), ['student_mappings' => [$this->student->id => $this->target->id], 'confirm_identity' => true])->assertSuccessful();
+    $selection = ['student_mappings' => [$this->student->id => $this->target->id], 'confirm_identity' => true];
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_MAPPING, $backup->id, $selection);
+    $this->postJson(recoveryResolveUrl($backup), $selection)->assertSuccessful();
     $this->target->assignRole('teacher');
     confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson('/api/admin/teaching/personal-backups/'.$backup->id.'/restore', ['confirm_restore' => true])->assertUnprocessable();
     expect($this->membership->fresh()->user_id)->toBe($this->student->id);
+});
+
+test('owner restore and administrator approval are bound to the reviewed mappings', function () {
+    $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $replacement = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id, 'is_active' => true]);
+    $replacement->assignRole('student');
+    DB::table('users')->where('id', $this->student->id)->delete();
+    $this->postJson(recoveryRequestUrl($backup))->assertSuccessful();
+    $reviewUrl = "/api/admin/teaching/personal-backups/{$backup->id}/restore-review";
+    $restoreUrl = "/api/admin/teaching/personal-backups/{$backup->id}/restore";
+    $oldDigest = $this->getJson($reviewUrl)->assertOk()->assertJsonCount(0, 'data.mappings')->json('data.mapping_digest');
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
+
+    $approved = ['student_mappings' => [$this->student->id => $this->target->id], 'confirm_identity' => true];
+    $changed = ['student_mappings' => [$this->student->id => $replacement->id], 'confirm_identity' => true];
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_MAPPING, $backup->id, $approved);
+    $this->postJson(recoveryResolveUrl($backup), $changed)->assertStatus(428);
+    expect($backup->fresh()->student_mappings)->toBeNull();
+    $this->postJson(recoveryResolveUrl($backup), $approved)->assertOk();
+    $this->getJson($reviewUrl)->assertNotFound();
+
+    $this->actingAs($this->owner, 'sanctum')->actingAs($this->owner, 'web');
+    $this->postJson($restoreUrl, ['confirm_restore' => true])->assertStatus(428);
+    $this->postJson('/api/admin/users/confirm-security', [
+        'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE,
+        'target_id' => $backup->id,
+        'password' => 'password',
+        'context' => ['mapping_digest' => $oldDigest],
+    ])->assertConflict();
+    $this->getJson($reviewUrl)->assertOk()->assertJsonPath('data.mappings.0.target_id', $this->target->id);
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
+    $this->postJson($restoreUrl, ['confirm_restore' => true])->assertOk();
+    expect($this->membership->fresh()->user_id)->toBe($this->target->id);
 });
 
 test('two deleted students cannot be merged into one replacement account', function () {

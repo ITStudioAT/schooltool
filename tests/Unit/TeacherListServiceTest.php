@@ -302,8 +302,8 @@ describe('update', function () {
     });
 });
 
-describe('deleteTeachers', function () {
-    it('deletes multiple teachers by ids', function () {
+describe('previewDeletion', function () {
+    it('previews exactly the selected teachers without deleting any row', function () {
         $teacher1 = Teacher::create([
             'school_id' => $this->school->id,
             'short' => 'T1',
@@ -325,14 +325,15 @@ describe('deleteTeachers', function () {
             'email' => 'teacher3@example.com',
         ]);
 
-        $this->service->deleteTeachers($this->school->id, [$teacher1->id, $teacher2->id]);
+        $actor = User::factory()->create(['school_id' => $this->school->id]);
+        $preview = $this->service->previewDeletion($actor, [$teacher2->id, $teacher1->id]);
 
-        expect(Teacher::find($teacher1->id))->toBeNull()
-            ->and(Teacher::find($teacher2->id))->toBeNull()
-            ->and(Teacher::find($teacher3->id))->not->toBeNull();
+        expect($preview['ids'])->toBe([$teacher1->id, $teacher2->id])
+            ->and(collect($preview['items'])->pluck('id')->all())->toBe([$teacher1->id, $teacher2->id]);
+        $this->assertDatabaseCount('teachers', 3);
     });
 
-    it('does not delete teacher from different school', function () {
+    it('rejects a preview containing a teacher from a different school', function () {
         $otherSchool = School::factory()->create();
 
         $teacher1 = Teacher::create([
@@ -349,24 +350,15 @@ describe('deleteTeachers', function () {
             'email' => 'teacher2@example.com',
         ]);
 
-        // Try to delete teacher2 using this->school->id
-        $this->service->deleteTeachers($this->school->id, [$teacher2->id]);
-
-        // teacher2 should still exist because school_id doesn't match
-        expect(Teacher::find($teacher2->id))->not->toBeNull();
+        $actor = User::factory()->create(['school_id' => $this->school->id]);
+        expect(fn () => $this->service->previewDeletion($actor, [$teacher1->id, $teacher2->id]))
+            ->toThrow(HttpException::class, 'Mindestens eine Lehrkraft wurde an Ihrer Schule nicht gefunden.');
     });
 
-    it('handles empty array', function () {
-        $teacher = Teacher::create([
-            'school_id' => $this->school->id,
-            'short' => 'T1',
-            'last_name' => 'Teacher1',
-            'email' => 'teacher1@example.com',
-        ]);
-
-        $this->service->deleteTeachers($this->school->id, []);
-
-        expect(Teacher::find($teacher->id))->not->toBeNull();
+    it('requires a selection', function () {
+        $actor = User::factory()->create(['school_id' => $this->school->id]);
+        expect(fn () => $this->service->previewDeletion($actor, []))
+            ->toThrow(HttpException::class, 'Wählen Sie mindestens eine Lehrkraft aus.');
     });
 });
 
@@ -605,7 +597,7 @@ describe('createUserFromTeacher', function () {
             ->and($user->first_name)->toBe('Max')
             ->and($user->last_name)->toBe('Mustermann')
             ->and($user->email)->toBe('teacher@example.com')
-            ->and($user->email_verified_at)->not->toBeNull()
+            ->and($user->email_verified_at)->toBeNull()
             ->and($user->confirmed_at)->not->toBeNull()
             ->and($user->login_at)->not->toBeNull();
     });

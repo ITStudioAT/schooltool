@@ -8,6 +8,7 @@ use App\Models\PersonalTeachingBackup;
 use App\Models\User;
 use App\Services\PersonalTeachingBackupDeliveryService;
 use App\Services\PersonalTeachingBackupFileService;
+use App\Services\PersonalTeachingBackupRecoveryService;
 use App\Services\PersonalTeachingBackupService;
 use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Http\JsonResponse;
@@ -64,11 +65,20 @@ class PersonalTeachingBackupController extends Controller
         ]);
     }
 
-    public function restore(RestorePersonalTeachingBackupRequest $request, PersonalTeachingBackup $backup, PersonalTeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
+    public function restoreReview(PersonalTeachingBackup $backup, PersonalTeachingBackupRecoveryService $recovery): JsonResponse
+    {
+        $this->authorizeBackup($backup);
+
+        return response()->json(['data' => $recovery->restoreReview($backup)])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function restore(RestorePersonalTeachingBackupRequest $request, PersonalTeachingBackup $backup, PersonalTeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity, PersonalTeachingBackupRecoveryService $recovery): JsonResponse
     {
         $user = $this->authorizeBackup($backup);
-        $profileSecurity->assertConfirmed($request, $user, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, (int) $backup->id, consume: true);
-        $service->restore($user, $backup);
+        $context = $recovery->restoreContext($backup);
+        $profileSecurity->assertConfirmed($request, $user, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, (int) $backup->id,
+            consume: true, context: $context);
+        $service->restore($user, $backup, $context);
 
         return response()->json(['data' => ['restored' => true]]);
     }

@@ -24,8 +24,9 @@ class TeachersListDeleteTeachers extends FormRequest
     public function rules(): array
     {
         return [
-            'data' => 'array',
-            'data.*' => 'required|integer|exists:teachers,id',
+            'data' => ['required', 'array', 'list', 'min:1', 'max:100'],
+            'data.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'preview' => [$this->routeIs('admin.teachers-list.delete') ? 'required' : 'prohibited', 'regex:/\A[a-f0-9]{64}\z/'],
         ];
     }
 }

@@ -66,6 +66,7 @@ function mountLogin(queueWorking: boolean, isAuthenticated = true) {
 
 describe('Admin login unknown password availability', () => {
     beforeEach(() => {
+        window.sessionStorage.clear()
         globalThis.axios = {
             get: vi.fn().mockResolvedValue({}),
         } as never
@@ -77,6 +78,39 @@ describe('Admin login unknown password availability', () => {
 
         expect((wrapper.vm as any).adminStore.executeLogout).not.toHaveBeenCalled()
         expect(wrapper.find('[data-testid="admin-login-continue-password"]').exists()).toBe(true)
+        wrapper.unmount()
+    })
+
+    it('uses the verified Hopp hint once and keeps both normal login options available', async () => {
+        window.sessionStorage.setItem('schooltool.hopper-login', JSON.stringify({
+            email: 'ziel@example.test', school_id: 17, school_label: 'Zielschule', expires_at: Date.now() + 60_000,
+        }))
+        const wrapper = mountLogin(true, false)
+        await flushPromises()
+
+        expect(wrapper.find('[data-testid="admin-login-submit-password"]').exists()).toBe(true)
+        expect(wrapper.text()).toContain('Zielschule')
+        expect(wrapper.text()).toContain('ziel@example.test')
+        expect((wrapper.vm as any).data).toMatchObject({ email: 'ziel@example.test', school: { id: 17 }, password: null })
+        expect((wrapper.vm as any).adminStore.loginStep2).not.toHaveBeenCalled()
+        expect(window.sessionStorage.getItem('schooltool.hopper-login')).toBeNull()
+        await wrapper.get('[data-testid="admin-login-hopp-unknown-password"]').trigger('click')
+        expect((wrapper.vm as any).$router.push).toHaveBeenCalledWith('/admin/unknown_password')
+        await wrapper.get('[data-testid="admin-login-back-from-password"]').trigger('click')
+        expect(wrapper.find('[data-testid="admin-login-continue-password"]').exists()).toBe(true)
+        wrapper.unmount()
+    })
+
+    it('discards an expired Hopp hint and keeps the normal email step', async () => {
+        window.sessionStorage.setItem('schooltool.hopper-login', JSON.stringify({
+            email: 'old@example.test', school_id: 17, expires_at: Date.now() - 1,
+        }))
+        const wrapper = mountLogin(true, false)
+        await flushPromises()
+
+        expect(wrapper.find('[data-testid="admin-login-continue-password"]').exists()).toBe(true)
+        expect(wrapper.text()).not.toContain('old@example.test')
+        expect(window.sessionStorage.getItem('schooltool.hopper-login')).toBeNull()
         wrapper.unmount()
     })
 

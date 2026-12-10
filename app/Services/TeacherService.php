@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Gate;
 
 class TeacherService
@@ -36,7 +37,6 @@ class TeacherService
         $data['password'] = null;
 
         $user = User::create($data);
-        $user->email_verified_at = now();
         $user->confirmed_at = now();
         $user->is_active = 1;
         $user->save();
@@ -87,38 +87,61 @@ class TeacherService
         $user->update([
             'short' => $short !== '' ? $short : null,
             'last_name' => $data['last_name'],
-            'first_name' => $data['first_name'],
+            'first_name' => $data['first_name'] ?? null,
             'email' => $data['email'],
         ]);
 
         return $user;
     }
 
-    public function deleteTeachers(int $schoolId, array $ids): void
+    /** @return array{ids: list<int>, accounts: list<array>, eligible: Collection<int, User>, deletable_count: int, preview: string} */
+    public function deletionPreview(User $actor, array $ids, bool $lock = false): array
     {
-        foreach ($ids as $id) {
-            $this->deleteTeacher($schoolId, $id);
+        ['ids' => $ids] = UserService::accountSelection($ids);
+        $users = User::query()->where('school_id', $actor->school_id)
+            ->whereIn('id', $ids)->with('roles')->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+        abort_unless($users->count() === count($ids), 403, 'Mindestens eine Lehrkraft gehört nicht zu Ihrer Schule.');
+
+        $accounts = [];
+        $state = [];
+        $eligible = new Collection;
+        foreach ($users as $user) {
+            $deletable = $actor->isNot($user) && $this->canDeleteTeacher($user);
+            $row = [
+                'id' => $user->id,
+                'first_name' => $user->first_name,
+                'last_name' => $user->last_name,
+                'deletable' => $deletable,
+            ];
+            $accounts[] = $row;
+            $state[] = [$row, $user->email, $user->roles->pluck('name')->sort()->values()->all()];
+            if ($deletable) {
+                $eligible->push($user);
+            }
+        }
+
+        return [
+            'ids' => $ids,
+            'accounts' => $accounts,
+            'eligible' => $eligible,
+            'deletable_count' => $eligible->count(),
+            'preview' => TeacherBulkActionPreview::fingerprint($actor, 'delete-teachers', $state),
+        ];
+    }
+
+    /** @param Collection<int, User> $teachers */
+    public function deleteTeachers(User $actor, Collection $teachers, UserService $accounts): void
+    {
+        foreach ($teachers as $teacher) {
+            $accounts->recordDeletion($actor, $teacher);
+            $teacher->syncRoles([]);
+            $teacher->delete();
         }
     }
 
-    private function deleteTeacher(int $schoolId, int $id): void
+    private function canDeleteTeacher(User $user): bool
     {
-        $user = User::findOrFail($id);
-
-        if ($user->school_id !== $schoolId) {
-            return;
-        }
-
-        if ($user->hasDependencies()) {
-            return;
-        }
-
-        $hasOnlyTeacherRole = $user->roles()->count() === 1 && $user->hasRole('teacher');
-        if (! $hasOnlyTeacherRole) {
-            return;
-        }
-
-        $user->roles()->detach();
-        $user->delete();
+        return $user->roles->count() === 1 && $user->hasRole('teacher') && ! $user->hasDependencies();
     }
 }

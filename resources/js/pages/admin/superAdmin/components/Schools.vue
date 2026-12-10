@@ -21,6 +21,12 @@
                         <div class="empty-state crud-search-panel">
                             <SearchField :store="schoolStore" selected_field="selected_schools" />
                         </div>
+                        <v-switch
+                            :model-value="archived_only"
+                            label="Archivierte Schulen anzeigen"
+                            color="primary"
+                            hide-details
+                            @update:model-value="showArchivedSchools" />
 
                         <div class="d-flex flex-wrap ga-2" :disabled="action != ''">
                             <v-btn color="primary" variant="tonal" rounded="lg" class="text-caption" @click="selectAll">
@@ -85,7 +91,7 @@
                         </div>
                         <div class="kpi-sub" style="margin-top: -2px">Verfügbare Schritte für die aktuelle Auswahl.</div>
 
-                        <div v-if="canManageAllSchools" class="crud-actions-primary">
+                        <div v-if="canManageAllSchools && !archived_only" class="crud-actions-primary">
                             <v-btn block color="primary" variant="flat" rounded="lg" prepend-icon="mdi-plus" @click="createSchool">
                                 Hinzufügen
                             </v-btn>
@@ -95,7 +101,7 @@
                             <v-divider class="crud-actions-divider" />
                             <div class="crud-actions-secondary">
                                 <v-btn
-                                    v-if="selected_schools.length === 1"
+                                    v-if="selected_schools.length === 1 && !archived_only"
                                     block
                                     color="primary"
                                     variant="tonal"
@@ -106,7 +112,7 @@
                                 </v-btn>
 
                                 <v-btn
-                                    v-if="canManageAllSchools"
+                                    v-if="canManageAllSchools && selected_schools.length === 1 && !archived_only"
                                     block
                                     color="info"
                                     variant="tonal"
@@ -124,9 +130,10 @@
                                     variant="tonal"
                                     rounded="lg"
                                     class="crud-action-btn-offset"
-                                    prepend-icon="mdi-delete"
-                                    @click="deleteSchool">
-                                    Löschen
+                                    :prepend-icon="archived_only ? 'mdi-backup-restore' : 'mdi-archive-outline'"
+                                    :loading="loading_lifecycle_preview"
+                                    @click="previewSchoolLifecycle">
+                                    {{ archived_only ? 'Wiederherstellen' : 'Archivieren' }}
                                 </v-btn>
                             </div>
                         </template>
@@ -225,27 +232,38 @@
                 </template>
 
                 <template v-else-if="action == 'delete_school'">
-                    <v-form ref="form" v-model="is_valid" @submit.prevent="doDeleteSchools(selected_schools)" class="crud-form">
+                    <v-form @submit.prevent="confirmation_open = true" class="crud-form">
                         <div class="empty-state crud-delete-alert">
-                            <div class="admin-card-eyebrow crud-delete-eyebrow">Achtung</div>
-                            <div class="admin-card-title crud-delete-title">Schule löschen</div>
-                            <div class="kpi-sub mt-2" v-if="selected_schools.length == 1">
-                                Es soll eine Schule gelöscht werden. Sind Sie sicher, dass Sie die markierte Schule löschen möchten?
-                            </div>
-                            <div class="kpi-sub mt-2" v-if="selected_schools.length > 1">
-                                Es sollen {{ selected_schools.length }} Schulen gelöscht werden. Sind Sie sicher, dass Sie die markierten Schulen löschen möchten?
-                            </div>
+                            <p v-if="pending_context?.action === 'archive'">
+                                Die aufgeführten Schulen werden ausgeblendet und die zugeordneten Konten gesperrt. Schuljahre, Logos und private Dateien bleiben für die Wiederherstellung erhalten.
+                            </p>
+                            <p v-else>Die Schulen werden wieder sichtbar. Die zugeordneten Konten erhalten ihren Status vor der Archivierung zurück.</p>
+                            <ul class="mt-3 ml-4">
+                                <li v-for="school in lifecycle_preview?.schools || []" :key="school.id" class="mb-2">
+                                    <strong>{{ school.name }} (Nr. {{ school.id }})</strong><br />
+                                    {{ school.accounts }} Konten · {{ school.schoolyears }} Schuljahre · {{ school.private_files }} private Dateien
+                                    <span v-if="school.logo"> · Logo</span>
+                                </li>
+                            </ul>
                         </div>
 
                         <div class="crud-form-actions d-flex flex-row align-center justify-space-between mt-4">
                             <v-btn color="success" variant="text" rounded="lg" @click="abort">Abbruch</v-btn>
-                            <v-btn color="error" variant="flat" rounded="lg" type="submit" prepend-icon="mdi-delete">Löschen</v-btn>
+                            <v-btn color="warning" variant="flat" rounded="lg" type="submit">{{ schoolDialogTitle }}</v-btn>
                         </div>
                     </v-form>
                 </template>
             </v-card-text>
         </v-card>
     </v-dialog>
+
+    <ProfileSecurityConfirmation
+        v-model="confirmation_open"
+        :purpose="pending_context?.action === 'create-school' ? 'school-admin-change' : 'school-deletion'"
+        :context="pending_context"
+        :title="schoolDialogTitle"
+        @confirmed="applyConfirmedSchoolChange" />
+    <SchoolAdminSetupPassword :details="setup_details" @close="setup_details = null" />
 
     <v-dialog v-model="cloudways_sync_dialog" persistent max-width="760" scrollable>
         <v-card class="crud-dialog-card ai-glass-panel">
@@ -329,6 +347,8 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 import SearchField from '@/pages/components/SearchField.vue'
 import Pagination from '@/pages/components/Pagination.vue'
 import FileUpload from '@/pages/components/FileUpload.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
+import SchoolAdminSetupPassword from './SchoolAdminSetupPassword.vue'
 
 // SPECIFIC
 
@@ -339,7 +359,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { Pagination, SearchField, FileUpload },
+    components: { Pagination, SearchField, FileUpload, ProfileSecurityConfirmation, SchoolAdminSetupPassword },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -353,7 +373,9 @@ export default {
         this.loadOwnSchool()
     },
 
-    unmounted() {},
+    beforeUnmount() {
+        this.archived_only = false
+    },
 
     data() {
         return {
@@ -367,12 +389,17 @@ export default {
             cloudways_sync_preview: null,
             cloudways_sync_result: null,
             is_synchronizing: false,
+            lifecycle_preview: null,
+            pending_context: null,
+            confirmation_open: false,
+            loading_lifecycle_preview: false,
+            setup_details: null,
         }
     },
 
     computed: {
         ...mapWritableState(useAdminStore, ['action', 'config']),
-        ...mapWritableState(useSchoolStore, ['schools', 'meta', 'selected_schools', 'data', 'answer']),
+        ...mapWritableState(useSchoolStore, ['schools', 'meta', 'selected_schools', 'data', 'answer', 'archived_only']),
         schoolDialogOpen: {
             get() {
                 return ['create_school', 'edit_school', 'delete_school'].includes(this.action)
@@ -387,7 +414,7 @@ export default {
         schoolDialogTitle() {
             if (this.action == 'create_school') return 'Neue Schule'
             if (this.action == 'edit_school') return this.canManageAllSchools ? 'Schule ändern' : 'Schulfarbe ändern'
-            if (this.action == 'delete_school') return 'Löschen bestätigen'
+            if (this.action == 'delete_school') return this.pending_context?.action === 'restore' ? 'Wiederherstellen' : 'Archivieren'
             return 'Schule'
         },
         configuredRoleNames() {
@@ -461,9 +488,16 @@ export default {
             if (data.id) {
                 if (!(await this.schoolStore.update(data))) return
             } else {
-                if (!(await this.schoolStore.store(data))) return
+                const { long_name, short_name, email, upload_file, color, is_selectable } = data
+                this.pending_context = { action: 'create-school', data: { long_name, short_name, email, upload_file, color, is_selectable } }
+                this.confirmation_open = true
+                return
             }
 
+            await this.reloadSchoolsAfterChanges()
+        },
+
+        async reloadSchoolsAfterChanges() {
             this.selected_schools = []
 
             if (this.canManageAllSchools) {
@@ -485,15 +519,41 @@ export default {
             this.action = 'create_school'
         },
 
-        deleteSchool() {
-            this.action = 'delete_school'
-        },
-
-        async doDeleteSchools(data) {
-            if (!(await this.schoolStore.deleteSchools(data))) return
+        async showArchivedSchools(archived) {
+            this.archived_only = archived
             this.selected_schools = []
             await this.schoolStore.index()
-            this.action = ''
+        },
+
+        async previewSchoolLifecycle() {
+            this.loading_lifecycle_preview = true
+            const context = { action: this.archived_only ? 'restore' : 'archive', ids: [...this.selected_schools] }
+            try {
+                const proposal = await this.schoolStore.previewSchoolLifecycle(context)
+                if (!proposal) return
+                this.lifecycle_preview = proposal
+                this.pending_context = { ...context, preview: proposal.preview }
+                this.action = 'delete_school'
+            } finally {
+                this.loading_lifecycle_preview = false
+            }
+        },
+
+        async applyConfirmedSchoolChange() {
+            const context = this.pending_context
+            if (context.action === 'create-school') {
+                const setup = await this.schoolStore.store(context.data)
+                if (!setup) return
+                await this.reloadSchoolsAfterChanges()
+                this.setup_details = setup
+            } else {
+                const applied = await this.schoolStore.deleteSchools(context)
+                this.abort()
+                if (applied) {
+                    this.selected_schools = []
+                    await this.schoolStore.index()
+                }
+            }
         },
 
         editSchool(school_id) {
@@ -552,6 +612,8 @@ export default {
         },
         abort() {
             this.action = ''
+            this.lifecycle_preview = null
+            this.pending_context = null
         },
 
         selectAll() {

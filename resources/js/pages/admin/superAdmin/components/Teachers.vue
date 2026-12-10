@@ -178,6 +178,7 @@
                                     rounded="lg"
                                     class="crud-action-btn-offset"
                                     prepend-icon="mdi-delete"
+                                    :loading="deletePreviewPending"
                                     @click="deleteTeacher">
                                     Löschen
                                 </v-btn>
@@ -250,21 +251,22 @@
                 </template>
 
                 <template v-else-if="action == 'delete_teacher'">
-                    <v-form ref="form" v-model="is_valid" @submit.prevent="doDeleteTeachers(selected_teachers)" class="crud-form">
+                    <v-form v-if="deletePreview" @submit.prevent="deleteConfirmation = true" class="crud-form">
                         <div class="empty-state crud-delete-alert">
                             <div class="admin-card-eyebrow crud-delete-eyebrow">Achtung</div>
                             <div class="admin-card-title crud-delete-title">Lehrer:in löschen</div>
-                            <div class="kpi-sub mt-2" v-if="selected_teachers.length == 1">
-                                Es soll eine Lehrer:in gelöscht werden. Sind Sie sicher, dass Sie die markierte Lehrer:in löschen möchten?
-                            </div>
-                            <div class="kpi-sub mt-2" v-if="selected_teachers.length > 1">
-                                Es sollen {{ selected_teachers.length }} Lehrer:innen gelöscht werden. Sind Sie sicher, dass Sie die markierten Lehrer:innen löschen möchten?
-                            </div>
+                            <p class="kpi-sub mt-2">{{ deletePreview.deletable_count }} von {{ deletePreview.ids.length }} ausgewählten Konten können gelöscht werden.</p>
+                            <ul class="mt-2 pl-4">
+                                <li v-for="account in deletePreview.accounts" :key="account.id">
+                                    {{ account.last_name }} {{ account.first_name }}{{ account.deletable ? '' : ' (bleibt erhalten)' }}
+                                </li>
+                            </ul>
                         </div>
 
                         <div class="crud-form-actions d-flex flex-row align-center justify-space-between mt-4">
                             <v-btn color="success" variant="text" rounded="lg" @click="abort">Abbruch</v-btn>
-                            <v-btn color="error" variant="flat" rounded="lg" type="submit" prepend-icon="mdi-delete">Löschen</v-btn>
+                            <v-btn color="error" variant="flat" rounded="lg" type="submit" prepend-icon="mdi-delete"
+                                :disabled="deletePreview.deletable_count === 0">Löschen</v-btn>
                         </div>
                     </v-form>
                 </template>
@@ -275,6 +277,14 @@
         purpose="admin-account-status" :context="pendingStatusChange"
         :title="pendingStatusChange.active ? 'Entsperren bestätigen' : 'Sperren bestätigen'"
         @confirmed="applyConfirmedStatusChange" />
+    <ProfileSecurityConfirmation v-if="pendingEmailChange" v-model="emailConfirmation"
+        purpose="timetable-account-change" :target-id="pendingEmailChange.id"
+        :context="{ action: 'teacher-email', email: pendingEmailChange.email }"
+        title="Neue Login-E-Mail bestätigen" @confirmed="applyConfirmedEmailChange" />
+    <ProfileSecurityConfirmation v-if="deletePreview" v-model="deleteConfirmation"
+        purpose="admin-account-delete"
+        :context="{ ids: deletePreview.ids, scope: 'teachers', preview: deletePreview.preview }"
+        title="Löschen der Lehrkräfte-Konten bestätigen" @confirmed="applyConfirmedDeletion" />
 </template>
 
 <script>
@@ -331,6 +341,11 @@ export default {
             exporting: false,
             statusConfirmation: false,
             pendingStatusChange: null,
+            emailConfirmation: false,
+            pendingEmailChange: null,
+            deleteConfirmation: false,
+            deletePreview: null,
+            deletePreviewPending: false,
         }
     },
 
@@ -430,6 +445,22 @@ export default {
             await this.$refs.form.validate()
             if (!this.is_valid) { return }
 
+            const values = { ...data, email: data.email.trim() }
+            if (values.id && values.email !== this.selectedTeacher(values.id)?.email) {
+                this.pendingEmailChange = values
+                this.emailConfirmation = true
+                return
+            }
+            await this.persistTeacher(values)
+        },
+
+        async applyConfirmedEmailChange() {
+            const values = this.pendingEmailChange
+            this.pendingEmailChange = null
+            if (values) await this.persistTeacher(values)
+        },
+
+        async persistTeacher(data) {
             if (data.id) {
                 if (!(await this.teacherStore.update(data))) { return }
             } else {
@@ -447,15 +478,31 @@ export default {
             this.action = 'create_teacher'
         },
 
-        deleteTeacher() {
-            this.action = 'delete_teacher'
+        async deleteTeacher() {
+            if (this.deletePreviewPending) return
+
+            const ids = this.selected_teachers.map(Number)
+            this.deletePreviewPending = true
+            try {
+                const preview = await this.teacherStore.previewTeacherDeletion(ids)
+                if (!preview) return
+
+                this.deletePreview = preview
+                this.action = 'delete_teacher'
+            } finally {
+                this.deletePreviewPending = false
+            }
         },
 
-        async doDeleteTeachers(data) {
-            if (!(await this.teacherStore.deleteTeachers(data))) { return }
+        async applyConfirmedDeletion() {
+            if (!this.deletePreview) return
+
+            const { ids, preview } = this.deletePreview
+            this.deletePreview = null
+            this.action = ''
+            if (!(await this.teacherStore.deleteTeachers(ids, preview))) { return }
             this.selected_teachers = []
             await this.teacherStore.index()
-            this.action = ''
         },
 
         editTeacher(teacher_id) {
@@ -465,6 +512,10 @@ export default {
         },
 
         abort() {
+            this.emailConfirmation = false
+            this.pendingEmailChange = null
+            this.deleteConfirmation = false
+            this.deletePreview = null
             this.action = ''
         },
 

@@ -31,6 +31,7 @@ class WindowsExplorerController extends Controller
         return response()->view('admin.windows-explorer-setup', [
             'user' => $user,
             'accessState' => $user === null ? 'none' : $this->access->state($user),
+            'devices' => $user === null ? [] : $this->access->devices($user),
             'justApproved' => $request->session()->get('explorer_approved') === true,
             'showCode' => $request->boolean('verbinden') || $request->session()->get('errors')?->has('code'),
         ])->header('Cache-Control', 'private, no-store');
@@ -61,6 +62,13 @@ class WindowsExplorerController extends Controller
         return to_route('admin.windows-explorer.setup');
     }
 
+    public function revokeDevice(Request $request, string $device): RedirectResponse
+    {
+        $this->access->revokeOwnedDevice($this->browserUser($request), $device);
+
+        return to_route('admin.windows-explorer.setup');
+    }
+
     public function package(Request $request): BinaryFileResponse
     {
         $this->browserUser($request);
@@ -77,9 +85,15 @@ class WindowsExplorerController extends Controller
 
     public function start(Request $request): JsonResponse
     {
-        $hash = $this->jsonInput($request, ['device_hash' => ['required', 'regex:/\A[a-f0-9]{64}\z/']])['device_hash'];
+        $input = $this->jsonInput($request, [
+            'device_hash' => ['required', 'regex:/\A[a-f0-9]{64}\z/'],
+            'device_key' => ['nullable', 'regex:/\A[A-Za-z0-9+\/]{342}==\z/'],
+            'device_name' => ['nullable', 'string', 'max:64', 'regex:/\A[^\p{C}]*\z/u'],
+        ]);
+        abort_if(empty($input['device_key']), 426, 'Aktualisiere den Windows-Client für eine neue Gerätefreigabe.');
 
-        return response()->json($this->access->start($hash), 201)->header('Cache-Control', 'private, no-store');
+        return response()->json($this->access->start($input['device_hash'], $input['device_key'], $input['device_name'] ?? null), 201)
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function claim(Request $request): JsonResponse
@@ -88,9 +102,28 @@ class WindowsExplorerController extends Controller
             'id' => ['required', 'uuid'],
             'device_secret' => ['required', 'regex:/\A[a-f0-9]{64}\z/'],
         ]);
-        $token = $this->access->claim($input['id'], $input['device_secret']);
+        $grant = $this->access->claim($input['id'], $input['device_secret']);
 
-        return response()->json($token === null ? ['pending' => true] : ['token' => $token], $token === null ? 202 : 200)
+        return response()->json($grant ?? ['pending' => true], $grant === null ? 202 : 200)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function challenge(Request $request): JsonResponse
+    {
+        $id = $this->jsonInput($request, ['id' => ['required', 'uuid']])['id'];
+
+        return response()->json(['challenge' => $this->access->challenge($id)])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function renew(Request $request): JsonResponse
+    {
+        $input = $this->jsonInput($request, [
+            'id' => ['required', 'uuid'],
+            'challenge' => ['required', 'string', 'max:2048'],
+            'signature' => ['required', 'regex:/\A[A-Za-z0-9+\/]{342}==\z/'],
+        ]);
+
+        return response()->json($this->access->renew($input['id'], $input['challenge'], $input['signature']))
             ->header('Cache-Control', 'private, no-store');
     }
 

@@ -9,7 +9,7 @@
             <v-row no-gutters>
                 <v-col cols=12 sm=6>
                     <v-btn append-icon="mdi-pencil" block color="success" slim flat rounded="0" @click="edit"
-                        v-if="!is_edit">Ändern</v-btn>
+                        v-if="!is_edit && !item.is_system">Ändern</v-btn>
                     <v-btn append-icon="mdi-content-save" block color="success" slim flat rounded="0"
                         @click="save(data)" v-if="is_edit">Speichern</v-btn>
                 </v-col>

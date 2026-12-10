@@ -2,11 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import axios from 'axios'
 import PersonalDataBackup from '@/pages/admin/teaching/settings/components/PersonalDataBackup.vue'
+import PersonalBackupRecovery from '@/pages/admin/teaching/settings/components/PersonalBackupRecovery.vue'
 import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 
 const backup = { id: 17, created_at: '2026-09-10T10:00:00Z', summary: { courses: 2 }, mail_message: 'E-Mail versendet.' }
+const review = {
+    mapping_digest: 'a'.repeat(64),
+    mappings: [{ kind: 'users', source_id: 8, target_id: 33, source_name: 'Anna Gesichert', target_name: 'Anna Wiederhergestellt' }],
+}
 
 function renderPage() {
     const go = vi.fn()
@@ -41,7 +46,7 @@ function renderPage() {
 describe('Personal teaching backups', () => {
     beforeEach(() => {
         vi.resetAllMocks()
-        vi.mocked(axios.get).mockResolvedValue({ data: { data: [backup] } })
+        vi.mocked(axios.get).mockImplementation(async (url) => ({ data: { data: url.endsWith('/restore-review') ? review : [backup] } }))
     })
 
     it('requires a target-bound confirmation for downloads and opens a cancellable overwrite confirmation', async () => {
@@ -68,9 +73,11 @@ describe('Personal teaching backups', () => {
         await flushPromises()
         vi.mocked(axios.post).mockResolvedValue({ data: { data: { restored: true } } })
         await button('Wiederherstellen').trigger('click')
+        await flushPromises()
+        expect(wrapper.text()).toContain('Anna Gesichert (ID 8) → Anna Wiederhergestellt (ID 33)')
         await button('Jetzt ersetzen und wiederherstellen').trigger('click')
         const confirmation = wrapper.findAllComponents(ProfileSecurityConfirmation).find((component) => component.props('purpose') === 'personal-teaching-backup-restore')!
-        expect(confirmation.props()).toMatchObject({ modelValue: true, targetId: 17 })
+        expect(confirmation.props()).toMatchObject({ modelValue: true, targetId: 17, context: { mapping_digest: review.mapping_digest } })
         expect(axios.post).not.toHaveBeenCalled()
         confirmation.vm.$emit('confirmed')
         await flushPromises()
@@ -86,6 +93,7 @@ describe('Personal teaching backups', () => {
         await flushPromises()
         vi.mocked(axios.post).mockRejectedValue({ response: { data: { errors: { backup: ['Ein benötigtes Schülerkonto fehlt.'] } } } })
         await button('Wiederherstellen').trigger('click')
+        await flushPromises()
         await button('Jetzt ersetzen und wiederherstellen').trigger('click')
         const confirmation = wrapper.findAllComponents(ProfileSecurityConfirmation).find((component) => component.props('purpose') === 'personal-teaching-backup-restore')!
         confirmation.vm.$emit('confirmed')
@@ -144,4 +152,32 @@ describe('Personal teaching backups', () => {
         expect(go).not.toHaveBeenCalled()
         wrapper.unmount()
     })
+})
+
+it('holds an administrator’s exact student mapping until the scoped confirmation succeeds', async () => {
+    vi.resetAllMocks()
+    vi.mocked(axios.get).mockResolvedValue({ data: {
+        data: [{ id: 17, owner_name: 'Lehrkraft', missing: { users: [], imports: [] }, student_mappings: { 8: 33 }, import_mappings: {} }],
+        meta: { student_options: [], import_options: [] },
+    } })
+    vi.mocked(axios.post).mockResolvedValue({ data: { data: { resolved: true } } })
+    const wrapper = mount(PersonalBackupRecovery, { global: { stubs: {
+        ProfileSecurityConfirmation: true,
+        ItsGridBox: { template: '<section><slot /></section>' },
+        'v-alert': { template: '<div><slot /></div>' },
+        'v-btn': { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
+        'v-checkbox': { props: ['modelValue'], template: '<input type="checkbox" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)">' },
+    } } })
+    await flushPromises()
+    await wrapper.get('input').setValue(true)
+    await wrapper.findAll('button').find((entry) => entry.text() === 'Zuordnung freigeben')!.trigger('click')
+
+    const confirmation = wrapper.getComponent(ProfileSecurityConfirmation)
+    const context = { student_mappings: { 8: 33 }, import_mappings: {}, confirm_identity: true }
+    expect(confirmation.props()).toMatchObject({ modelValue: true, purpose: 'personal-teaching-backup-mapping', targetId: 17, context })
+    expect(axios.post).not.toHaveBeenCalled()
+    confirmation.vm.$emit('confirmed')
+    await flushPromises()
+    expect(axios.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backup-recovery/17/resolve', context)
+    wrapper.unmount()
 })

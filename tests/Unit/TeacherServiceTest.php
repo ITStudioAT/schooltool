@@ -7,6 +7,7 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\TeacherService;
+use App\Services\UserService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
@@ -328,6 +329,10 @@ describe('update', function () {
 });
 
 describe('deleteTeachers', function () {
+    beforeEach(function () {
+        $this->teacherManager = User::factory()->create(['school_id' => $this->school->id]);
+    });
+
     it('deletes multiple teachers', function () {
         $teacher1 = User::factory()->create([
             'school_id' => $this->school->id,
@@ -345,7 +350,8 @@ describe('deleteTeachers', function () {
         ]);
         $teacher2->assignRole('teacher');
 
-        $this->service->deleteTeachers($this->school->id, [$teacher1->id, $teacher2->id]);
+        $plan = $this->service->deletionPreview($this->teacherManager, [$teacher1->id, $teacher2->id]);
+        $this->service->deleteTeachers($this->teacherManager, $plan['eligible'], app(UserService::class));
 
         expect(User::find($teacher1->id))->toBeNull()
             ->and(User::find($teacher2->id))->toBeNull();
@@ -361,7 +367,8 @@ describe('deleteTeachers', function () {
         ]);
         $teacher->assignRole('teacher');
 
-        $this->service->deleteTeachers($this->school->id, [$teacher->id]);
+        expect(fn () => $this->service->deletionPreview($this->teacherManager, [$teacher->id]))
+            ->toThrow(HttpException::class);
 
         // Teacher should still exist
         expect(User::find($teacher->id))->not->toBeNull();
@@ -393,7 +400,8 @@ describe('deleteTeachers', function () {
             'user_id' => $teacher->id,
         ]);
 
-        $this->service->deleteTeachers($this->school->id, [$teacher->id]);
+        $plan = $this->service->deletionPreview($this->teacherManager, [$teacher->id]);
+        $this->service->deleteTeachers($this->teacherManager, $plan['eligible'], app(UserService::class));
 
         // Teacher should still exist due to dependencies
         expect(User::find($teacher->id))->not->toBeNull();
@@ -410,7 +418,8 @@ describe('deleteTeachers', function () {
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
         $teacher->assignRole(['teacher', 'admin']);
 
-        $this->service->deleteTeachers($this->school->id, [$teacher->id]);
+        $plan = $this->service->deletionPreview($this->teacherManager, [$teacher->id]);
+        $this->service->deleteTeachers($this->teacherManager, $plan['eligible'], app(UserService::class));
 
         // Teacher should still exist due to multiple roles
         expect(User::find($teacher->id))->not->toBeNull();
@@ -427,7 +436,8 @@ describe('deleteTeachers', function () {
 
         expect($teacher->hasRole('teacher'))->toBeTrue();
 
-        $this->service->deleteTeachers($this->school->id, [$teacher->id]);
+        $plan = $this->service->deletionPreview($this->teacherManager, [$teacher->id]);
+        $this->service->deleteTeachers($this->teacherManager, $plan['eligible'], app(UserService::class));
 
         // Teacher and role should be gone
         expect(User::find($teacher->id))->toBeNull();

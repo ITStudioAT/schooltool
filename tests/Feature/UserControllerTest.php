@@ -21,6 +21,7 @@ use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
 use Spatie\Permission\Models\Role;
 
@@ -129,32 +130,38 @@ test('legacy user creation stores no password', function () {
     $email = 'legacy-create@example.test';
 
     $this->actingAs($this->adminUser, 'sanctum')
-        ->postJson('/api/admin/users', ['last_name' => 'Testkonto', 'email' => $email])
+        ->postJson('/api/admin/users', ['last_name' => 'Testkonto', 'email' => $email, 'is_verified' => true, 'is_confirmed' => true])
         ->assertOk();
 
     $this->assertDatabaseHas('users', [
         'email' => $email,
         'school_id' => $this->adminUser->school_id,
         'password' => null,
+        'email_verified_at' => null,
     ]);
+    expect(User::where('email', $email)->firstOrFail()->confirmed_at)->toBeNull();
 });
 
 test('admin can store user with regular roles but not super_admin', function () {
-    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
-
-    $this->postJson('/api/admin/users20/store', [
+    $payload = [
         'last_name' => 'Nope',
         'email' => 'nope@test.com',
         'roles' => [
             ['name' => 'teacher', 'checked' => true],
             ['name' => 'super_admin', 'checked' => true],
         ],
-    ])->assertStatus(200);
+    ];
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION,
+        context: ['action' => 'create', 'email' => $payload['email'], 'roles' => $payload['roles']]);
+    $this->postJson('/api/admin/users20/store', [...$payload, 'email' => 'other@example.test'])->assertStatus(428);
+    $this->postJson('/api/admin/users20/store', $payload)->assertOk();
 
     $createdUser = User::where('email', 'nope@test.com')->firstOrFail();
 
     expect($createdUser->hasRole('teacher'))->toBeTrue()
         ->and($createdUser->password)->toBeNull()
+        ->and($createdUser->email_verified_at)->toBeNull()
+        ->and($createdUser->confirmed_at)->not->toBeNull()
         ->and($createdUser->hasRole('super_admin'))->toBeFalse();
 });
 
@@ -477,8 +484,9 @@ test('users20 load_users supports searching by school class', function () {
         ->assertJsonMissing(['id' => $otherClassUser->id]);
 });
 
-test('admin can mark missing users20 account status fields', function () {
+test('account approvals bind the justification and exact accounts and email requires ownership', function () {
     $this->travelTo(Carbon::parse('2026-04-04 10:30:00'));
+    Notification::fake();
 
     $target = User::factory()->create([
         'school_id' => $this->school->id,
@@ -493,37 +501,41 @@ test('admin can mark missing users20 account status fields', function () {
         'confirmed_at' => null,
     ]);
 
-    $this->actingAs($this->adminUser, 'sanctum');
-
-    $this->postJson('/api/admin/users20/mark_account_status', [
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->adminUser, 'web');
+    $endpoint = '/api/admin/users20/mark_account_status';
+    $reason = 'Support hat das Schulkonto geprüft.';
+    $linkRequest = [
         'user_ids' => [$target->id, $secondTarget->id],
-        'field' => 'email_verified_at',
-    ])
-        ->assertSuccessful()
-        ->assertJsonFragment([
-            'id' => $target->id,
-            'email_verified_at' => '04.04.2026',
-            'confirmed_at' => null,
-        ]);
+        'field' => 'verification_link',
+        'reason' => $reason,
+    ];
+    $this->postJson($endpoint, array_replace($linkRequest, ['field' => 'email_verified_at']))->assertUnprocessable();
+    $this->postJson($endpoint, $linkRequest)->assertStatus(428);
+    Notification::assertNothingSent();
+    confirmSensitiveAdminAction($this, $this->adminUser, 'admin-account-approval',
+        context: ['ids' => $linkRequest['user_ids'], 'field' => 'verification_link', 'reason' => $reason]);
+    $this->postJson($endpoint, array_replace($linkRequest, ['user_ids' => [$target->id]]))->assertStatus(428);
+    $this->postJson($endpoint, $linkRequest)->assertOk();
+    $this->postJson($endpoint, $linkRequest)->assertStatus(428);
+    Notification::assertSentTimes(StandardEmail::class, 2);
+    expect($target->refresh()->hasVerifiedEmail())->toBeFalse()
+        ->and($secondTarget->refresh()->hasVerifiedEmail())->toBeFalse();
 
-    $this->postJson('/api/admin/users20/mark_account_status', [
+    confirmSensitiveAdminAction($this, $this->adminUser, 'admin-account-approval',
+        context: ['ids' => [$target->id], 'field' => 'confirmed_at', 'reason' => $reason]);
+    $approval = [
         'user_ids' => [$target->id],
         'field' => 'confirmed_at',
-    ])
-        ->assertSuccessful()
-        ->assertJsonFragment([
-            'id' => $target->id,
-            'email_verified_at' => '04.04.2026',
-            'confirmed_at' => '04.04.2026',
-        ]);
+        'reason' => $reason,
+    ];
+    $this->postJson($endpoint, array_replace($approval, ['reason' => 'Eine andere Begründung']))->assertStatus(428);
+    $this->postJson($endpoint, $approval)->assertOk()
+        ->assertJsonFragment(['id' => $target->id, 'email_verified_at' => null, 'confirmed_at' => '04.04.2026']);
 
-    $target->refresh();
-    $secondTarget->refresh();
-
-    expect($target->email_verified_at?->toDateTimeString())->toBe('2026-04-04 10:30:00')
-        ->and(Carbon::parse($target->confirmed_at)->toDateTimeString())->toBe('2026-04-04 10:30:00')
-        ->and($secondTarget->email_verified_at?->toDateTimeString())->toBe('2026-04-04 10:30:00')
-        ->and($secondTarget->confirmed_at)->toBeNull();
+    $audit = AdminUserChangeAudit::where('event', 'account_approved')->sole();
+    expect($audit->after['reason'])->toBe($reason)
+        ->and($audit->getRawOriginal('after'))->not->toContain($reason)
+        ->and($secondTarget->refresh()->confirmed_at)->toBeNull();
 });
 
 test('admin cannot mark users20 account status for another school', function () {
@@ -537,7 +549,8 @@ test('admin cannot mark users20 account status for another school', function () 
 
     $this->postJson('/api/admin/users20/mark_account_status', [
         'user_ids' => [$foreignUser->id],
-        'field' => 'email_verified_at',
+        'field' => 'verification_link',
+        'reason' => 'Support hat das Schulkonto geprüft.',
     ])->assertNotFound();
 
     expect($foreignUser->fresh()->email_verified_at)->toBeNull();
@@ -827,7 +840,8 @@ test('super admin updates user through service', function () {
 });
 
 test('updateUser is allowed for admin', function () {
-    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION,
+        context: ['action' => 'update', 'id' => $this->standardUser->id, 'email' => 'blocked@test.com']);
 
     $this->postJson('/api/admin/users20/update', [
         'id' => $this->standardUser->id,
@@ -844,7 +858,8 @@ test('super admin can assign super_admin role via users20 update', function () {
         'last_name' => 'Assignable',
     ]);
 
-    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::USER_ADMINISTRATION);
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::USER_ADMINISTRATION,
+        context: ['action' => 'update', 'id' => $target->id, 'email' => $target->email, 'roles' => [['name' => 'super_admin', 'checked' => true]]]);
 
     $this->postJson('/api/admin/users20/update', [
         'id' => $target->id,
@@ -914,7 +929,8 @@ test('admin can assign regular roles via users20 update', function () {
         'last_name' => 'RoleBlock',
     ]);
 
-    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION,
+        context: ['action' => 'update', 'id' => $target->id, 'email' => $target->email, 'roles' => [['name' => 'teacher', 'checked' => true]]]);
 
     $this->postJson('/api/admin/users20/update', [
         'id' => $target->id,
@@ -1038,15 +1054,17 @@ test('super admin can save user roles', function () {
     $assignRole = Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web']);
     $removeRole = Role::firstOrCreate(['name' => 'register_admin', 'guard_name' => 'web']);
 
-    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::USER_ADMINISTRATION);
-
-    $this->postJson('/api/admin/users/save_user_roles', [
+    $payload = [
         'user_ids' => [$target->id],
         'role_ids' => [
             ['id' => $assignRole->id, 'role_check' => 1],
             ['id' => $removeRole->id, 'role_check' => 2],
         ],
-    ])->assertStatus(204);
+    ];
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::USER_ADMINISTRATION,
+        context: ['action' => 'bulk-roles', 'ids' => $payload['user_ids'], 'role_ids' => $payload['role_ids']]);
+    $this->postJson('/api/admin/users/save_user_roles', [...$payload, 'user_ids' => [$this->standardUser->id]])->assertStatus(428);
+    $this->postJson('/api/admin/users/save_user_roles', $payload)->assertNoContent();
 
     expect($target->fresh()->hasRole('teacher'))->toBeTrue();
     expect($target->fresh()->hasRole('register_admin'))->toBeFalse();
@@ -1067,7 +1085,9 @@ test('a sensitive account edit requires a fresh proof and records encrypted befo
     expect($target->fresh()->email)->toBe($previousEmail);
     $oldSessionVersion = $target->fresh()->auth_session_version;
 
-    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION,
+        context: ['action' => 'update', 'id' => $target->id, 'email' => $payload['email'], 'roles' => $payload['roles']]);
+    $this->postJson($url, [...$payload, 'roles' => [['name' => 'admin', 'checked' => true]]])->assertStatus(428);
     $this->postJson($url, $payload)->assertOk();
     $audit = AdminUserChangeAudit::sole();
     expect($audit->actor_id)->toBe($this->adminUser->id)
@@ -1234,6 +1254,9 @@ test('email confirmation applies only to the requested address and authenticated
     Notification::fake();
     $user = $this->adminUser;
     $originalEmail = $user->email;
+    $user->forceFill(['remember_token' => 'old-remember-token', 'token_2fa' => '101010'])->save();
+    $oldSessionVersion = $user->auth_session_version;
+    $personalToken = $user->createToken('test device')->accessToken;
     $other = User::factory()->create(['school_id' => $this->otherSchool->id, 'email' => $originalEmail]);
     $this->actingAs($user, 'web');
     $form = ['id' => $user->id, 'last_name' => $user->last_name, 'email' => 'confirmed-address@example.test'];
@@ -1257,6 +1280,18 @@ test('email confirmation applies only to the requested address and authenticated
     ])->assertForbidden();
     $this->postJson('/api/admin/users/update_with_code', $form + ['token_2fa' => $code])
         ->assertOk()->assertJsonPath('email', $form['email']);
+    $updated = $user->fresh();
+    expect($updated->email_verified_at)->not->toBeNull()
+        ->and($updated->auth_session_version)->not->toBe($oldSessionVersion)
+        ->and($updated->remember_token)->toBeNull()
+        ->and($updated->token_2fa)->toBeNull()
+        ->and($personalToken->fresh())->toBeNull()
+        ->and($updated->matchesAuthSession(session()->driver(), 'web'))->toBeTrue();
+    $this->withSession([
+        Auth::guard('web')->getName() => $updated->id,
+        $updated->authSessionKey('web') => $oldSessionVersion,
+    ])
+        ->putJson("/api/admin/users/update_profile/{$updated->id}", $form)->assertUnauthorized();
     expect($other->fresh()->email)->toBe($originalEmail);
 });
 

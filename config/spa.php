@@ -11,7 +11,7 @@ return [
     'api_throttle' => 600, // api-requests per user per minute
     'global_throttle' => 400, // all-requests per minute
     'token_expire_time' => 30, // minutes when token expires
-    'register_admin_allowed' => true,
+    'register_admin_allowed' => filter_var(env('SCHOOLTOOL_ADMIN_SELF_REGISTRATION', false), FILTER_VALIDATE_BOOLEAN),
     'registered_admin_must_be_confirmed' => true,
     'timeout' => 3000, // timeout for messages
     'pagination' => 20, // Amount of records displayed at once

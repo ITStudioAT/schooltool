@@ -9,12 +9,12 @@
                 <v-text-field v-model="data.email" label="E-Mail" :rules="[required(), mail(), maxLength(255)]" />
                 <v-switch true-icon="mdi-check" v-model="data.is_active" label="Aktiv" hide-details color="success"
                     :base-color="data.is_active ? 'success' : 'error'" />
-                <v-switch true-icon="mdi-check" v-model="data.is_confirmed"
+                <v-switch true-icon="mdi-check" :model-value="data.is_confirmed" readonly
                     :label="data.is_confirmed ? 'Account am ' + (data.confirmed_at || new Date().toLocaleDateString('de-AT')) + ' bestätigt' : 'Account bestätigt'"
                     hide-details color="success" :base-color="data.is_confirmed ? 'success' : 'error'" />
-                <v-switch true-icon="mdi-check" v-model="data.is_verified"
+                <v-switch true-icon="mdi-check" :model-value="data.is_verified" readonly
                     :label="data.is_verified ? 'E-Mail am ' + (data.email_verified_at || new Date().toLocaleDateString('de-AT')) + ' verifiziert' : 'E-Mail verifiziert'"
-                    hide-details color="success" :base-color="data.is_verified ? 'success' : 'error'" disbled />
+                    hide-details color="success" :base-color="data.is_verified ? 'success' : 'error'" />
                 <v-switch true-icon="mdi-check" v-model="data.is_2fa" label="2-Faktoren-Authentifizierung" hide-details
                     color="success" :base-color="data.is_2fa ? 'success' : 'error'" />
             </v-form>

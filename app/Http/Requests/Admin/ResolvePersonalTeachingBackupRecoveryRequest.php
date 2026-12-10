@@ -22,6 +22,12 @@ class ResolvePersonalTeachingBackupRecoveryRequest extends FormRequest
      */
     public function rules(): array
     {
+        return self::mappingRules();
+    }
+
+    /** @return array<string, array<int, string>> */
+    public static function mappingRules(): array
+    {
         return [
             'student_mappings' => ['sometimes', 'array', 'max:1000'],
             'student_mappings.*' => ['required', 'integer', 'min:1'],

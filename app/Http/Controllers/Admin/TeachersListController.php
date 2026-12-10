@@ -148,15 +148,20 @@ class TeachersListController extends Controller
         return response($result, 200)->header('Content-Type', 'text/plain');
     }
 
-    public function deleteTeachers(TeachersListDeleteTeachers $request, TeacherListService $service)
+    public function previewDeleteTeachers(TeachersListDeleteTeachers $request, TeacherListService $service): JsonResponse
+    {
+        $actor = $this->userHasRole(['admin']) ?: abort(403);
+
+        return response()->json(['data' => $service->previewDeletion($actor, $request->validated('data'))])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function deleteTeachers(TeachersListDeleteTeachers $request, TeacherListService $service): Response
     {
         if (! $auth_user = $this->userHasRole(['admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
-        $validated = $request->validated();
-        $data = $validated['data'];
-
-        $service->deleteTeachers($auth_user->school_id, $validated['data']);
+        $service->deleteTeachers($request, $auth_user, $request->validated('data'), $request->validated('preview'));
 
         return response()->noContent();
     }

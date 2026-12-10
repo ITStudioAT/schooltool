@@ -129,7 +129,7 @@ function contextClient() {
     const adapter = vi.fn(config => new Promise((resolve, reject) => {
         requests.push({
             config,
-            succeed: (data = {}) => resolve({ config, data, status: 200, statusText: 'OK', headers: {} }),
+            succeed: (data = {}, status = 200) => resolve({ config, data, status, statusText: 'OK', headers: {} }),
             fail: (status = 401) => reject({ config, response: { status, data: { message: 'Unauthenticated' } } }),
         })
     }))
@@ -143,6 +143,27 @@ function contextClient() {
 }
 
 describe('account context request isolation', () => {
+    it('isolates the old document only when linking needs a new Hopp login', async () => {
+        const state = contextClient()
+        const complete = state.client.post('/api/admin/hopper_accounts')
+        await waitFor(() => expect(state.requests).toHaveLength(1))
+        state.requests[0].succeed()
+        await complete
+        expect(impersonationTransition.value).toBe('')
+
+        const applyOldResponse = vi.fn()
+        const old = state.client.get('/api/admin/teaching/courses').then(applyOldResponse).catch(state.notifyError)
+        await waitFor(() => expect(state.requests).toHaveLength(2))
+        const required = state.client.post('/api/admin/hopper_accounts')
+        await waitFor(() => expect(state.requests).toHaveLength(3))
+        state.requests[2].succeed({ reauthentication_required: true }, 202)
+        await required
+        state.requests[1].succeed()
+        await old
+        expect(applyOldResponse).not.toHaveBeenCalled()
+        expect(impersonationTransition.value).toBe('switch')
+    })
+
     it.each(['/api/admin/hopper_accounts/switch', '/api/admin/schools/switch_school', '/api/admin/impersonation/start', '/api/admin/impersonation/stop'])(
         'ignores an old unauthorized request during %s while keeping the successful switch', async path => {
             const state = contextClient()

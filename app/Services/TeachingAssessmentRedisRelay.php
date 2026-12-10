@@ -17,7 +17,7 @@ use Throwable;
 
 class TeachingAssessmentRedisRelay extends RedisQueue
 {
-    private bool $durabilityObserved = false;
+    private ?string $durability = null;
 
     public function __construct(Factory $redis, Container $container)
     {
@@ -118,11 +118,35 @@ LUA, 4, $key, $key.':reserved', $key.':delayed', $this->acknowledgementKey(), $d
 
     public function observeDurability(): void
     {
-        if ($this->durabilityObserved || ! app()->isProduction()) {
+        $dedicated = config('queue.connections.redis.connection') === 'durable-queue';
+        if (! $dedicated && ! app()->isProduction()) {
             return;
         }
 
-        $this->durabilityObserved = true;
+        $state = $this->durabilityStatus();
+        abort_if($dedicated && $state !== 'healthy', 503, 'Dedicated teaching queue durability is unavailable.');
+        if ($state === 'healthy') {
+            return;
+        }
+
+        // Existing installations can retain the legacy transport while they
+        // prepare the dedicated server. SQL remains authoritative throughout.
+        try {
+            if (Cache::store('database')->add('teaching-queue:redis-durability-warning', true, now()->addHour())) {
+                Log::warning('Teaching queue Redis durability needs attention.', ['state' => $state]);
+            }
+        } catch (Throwable) {
+            // The SQL relay keeps retrying independently of observability.
+        }
+    }
+
+    public function durabilityStatus(): string
+    {
+        return $this->durability ??= $this->inspectDurability();
+    }
+
+    private function inspectDurability(): string
+    {
         try {
             $redis = $this->getConnection();
             $persistence = $redis->info('persistence');
@@ -134,23 +158,40 @@ LUA, 4, $key, $key.':reserved', $key.':delayed', $this->acknowledgementKey(), $d
                 && (int) ($persistence['Persistence']['loading'] ?? $persistence['loading'] ?? 1) === 0
                 && ($persistence['Persistence']['aof_last_write_status'] ?? $persistence['aof_last_write_status'] ?? null) === 'ok'
                 && in_array($configuration['appendfsync'] ?? $configuration[1] ?? null, ['always', 'everysec'], true)) {
-                return;
+                return config('queue.connections.redis.connection') === 'durable-queue' ? $this->isolationStatus() : 'healthy';
             }
 
-            $state = 'degraded';
+            return 'degraded';
         } catch (Throwable) {
-            $state = 'inspection_unavailable';
+            return 'inspection_unavailable';
+        }
+    }
+
+    private function isolationStatus(): string
+    {
+        $dedicated = $this->serverIdentity($this->getConnection()->info('server'));
+        if ($dedicated === null) {
+            return 'inspection_unavailable';
         }
 
-        // SQL remains authoritative until the worker settles the delivery.
-        // A monitoring failure must not block an otherwise writable relay.
-        try {
-            if (Cache::store('database')->add('teaching-queue:redis-durability-warning', true, now()->addHour())) {
-                Log::warning('Teaching queue Redis durability needs attention.', ['state' => $state]);
+        foreach (['default', 'cache'] as $name) {
+            $shared = $this->serverIdentity($this->getRedis()->connection($name)->info('server'));
+            if ($shared === $dedicated) {
+                return 'not_isolated';
             }
-        } catch (Throwable) {
-            // The SQL relay keeps retrying independently of observability.
+            if ($shared === null) {
+                return 'inspection_unavailable';
+            }
         }
+
+        return 'healthy';
+    }
+
+    private function serverIdentity(array $info): ?string
+    {
+        $id = $info['Server']['run_id'] ?? $info['run_id'] ?? null;
+
+        return is_string($id) && $id !== '' ? $id : null;
     }
 
     private function acknowledgementKey(): string

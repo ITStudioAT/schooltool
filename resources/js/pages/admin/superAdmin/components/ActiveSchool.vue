@@ -108,6 +108,9 @@
                         <div class="sa-card-eyebrow">Team</div>
                         <h3 class="sa-card-title">Admins</h3>
                     </div>
+                    <v-btn v-if="config?.selected_schoolyear?.id" variant="tonal" prepend-icon="mdi-account-plus-outline" @click="addAdmin">
+                        Admin hinzufügen
+                    </v-btn>
                 </div>
 
                 <div class="sa-list" v-if="school_admins && school_admins.length > 0">
@@ -122,11 +125,58 @@
                                 <span v-for="role in admin.roles || []" :key="`${admin.id}-${role}`" class="sa-role-pill">{{ role }}</span>
                             </div>
                         </div>
+                        <v-btn
+                            v-if="admin.id !== 1 && admin.id !== config?.user?.id && revocableRoles(admin).length"
+                            variant="text"
+                            prepend-icon="mdi-shield-edit-outline"
+                            @click="deleteAdmin(admin)">
+                            Verwalten
+                        </v-btn>
                     </div>
                 </div>
                 <div v-else class="sa-empty">Keine Admins zugeordnet</div>
             </section>
         </div>
+
+        <v-dialog :model-value="admin_dialog !== ''" persistent max-width="540">
+            <v-card rounded="xl">
+                <v-card-title>{{ admin_dialog === 'create' ? 'Schuladmin hinzufügen' : 'Schuladmin verwalten' }}</v-card-title>
+                <v-form ref="adminForm" @submit.prevent="prepareAdminChange">
+                    <v-card-text>
+                        <p class="mb-3">{{ config?.selected_school?.long_name }} (Nr. {{ config?.selected_school?.id }})</p>
+                        <template v-if="admin_dialog === 'create'">
+                            <v-text-field v-model="data.last_name" label="Nachname" :rules="[value => !!value || 'Nachname eingeben.']" />
+                            <v-text-field v-model="data.first_name" label="Vorname" />
+                            <v-text-field v-model="data.email" label="E-Mail-Adresse" type="email" :rules="[value => !!value || 'E-Mail-Adresse eingeben.']" />
+                            <v-select v-model="selected_roles" :items="schoolAdminRoles" label="Rollen" multiple chips />
+                        </template>
+                        <template v-else-if="admin">
+                            <p>{{ admin.first_name }} {{ admin.last_name }} · {{ admin.email }} (Konto {{ admin.id }})</p>
+                            <v-select v-model="selected_roles" :items="revocableRoles(admin)" label="Rollen entziehen" multiple chips :disabled="is_delete_complete" />
+                            <v-checkbox
+                                v-if="revocableRoles(admin).length === admin.roles.length"
+                                v-model="is_delete_complete"
+                                label="Konto vollständig löschen"
+                                hide-details />
+                            <p v-if="is_delete_complete" class="mt-2">Das Konto und alle aufgeführten Rollen werden gelöscht.</p>
+                        </template>
+                    </v-card-text>
+                    <v-card-actions>
+                        <v-spacer />
+                        <v-btn variant="text" @click="admin_dialog = ''">Abbrechen</v-btn>
+                        <v-btn type="submit" color="primary" variant="flat" :disabled="!is_delete_complete && selected_roles.length === 0">Weiter</v-btn>
+                    </v-card-actions>
+                </v-form>
+            </v-card>
+        </v-dialog>
+        <ProfileSecurityConfirmation
+            v-model="confirmation_open"
+            purpose="school-admin-change"
+            :context="pending_admin_change?.context"
+            :target-id="pending_admin_change?.targetId"
+            :title="adminConfirmationTitle"
+            @confirmed="applyAdminChange" />
+        <SchoolAdminSetupPassword :details="setup_details" @close="setup_details = null" />
     </v-col>
 </template>
 <script>
@@ -136,6 +186,8 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 
 import { useSchoolStore } from '@/stores/admin/SchoolStore'
 import { useLicenceStore } from '@/stores/admin/LicenceStore'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
+import SchoolAdminSetupPassword from './SchoolAdminSetupPassword.vue'
 
 export default {
     props: {
@@ -149,7 +201,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: {},
+    components: { ProfileSecurityConfirmation, SchoolAdminSetupPassword },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -180,6 +232,10 @@ export default {
             selected_roles: [],
             admin: null,
             is_delete_complete: false,
+            admin_dialog: '',
+            confirmation_open: false,
+            pending_admin_change: null,
+            setup_details: null,
         }
     },
 
@@ -189,6 +245,14 @@ export default {
         ...mapWritableState(useLicenceStore, ['licences']),
         effectiveSchool() {
             return this.selected_school && Object.keys(this.selected_school).length ? this.selected_school : this.config?.selected_school || {}
+        },
+        schoolAdminRoles() {
+            return ['super_admin', 'admin', 'register_admin', 'teaching_admin', 'materials_admin', 'lunch_admin', 'studentstimetables_admin']
+        },
+        adminConfirmationTitle() {
+            const change = this.pending_admin_change?.context
+            if (change?.action === 'create') return 'Schuladmin hinzufügen'
+            return change?.action === 'delete' ? 'Konto löschen' : 'Rollen entziehen'
         },
         activeLicenceCount() {
             return (this.school_licences || []).filter((licence) => this.isLicenceActive(licence)).length
@@ -204,33 +268,62 @@ export default {
             this.action = 'switch_school'
             await this.schoolStore.loadSwitchableSchools()
         },
-        async doAddAdmin(data) {
-            this.is_valid = false
-            await this.$refs.form.validate()
-            if (!this.is_valid) return
-
-            if (this.selected_roles.length == 0) return
-
-            if (!(await this.schoolStore.addAdmin(data, this.selected_roles))) return
-            await this.schoolStore.loadSchoolInfos(this.config.selected_school.id)
-            this.action = ''
+        revocableRoles(admin) {
+            return (admin.roles || []).filter(role => role !== 'super_admin' && this.schoolAdminRoles.includes(role))
         },
         addAdmin() {
             this.data = {}
             this.selected_roles = []
-            this.action = 'add_admin'
+            this.is_delete_complete = false
+            this.admin_dialog = 'create'
         },
-
         deleteAdmin(admin) {
             this.admin = admin
             this.is_delete_complete = false
-            this.action = 'delete_admin'
+            this.selected_roles = this.revocableRoles(admin)
+            this.admin_dialog = 'change'
         },
-
-        async doDeleteAdmin(admin, is_delete_complete) {
-            if (!(await this.schoolStore.deleteAdmin(admin.id, is_delete_complete))) return
-            await this.schoolStore.loadSchoolInfos(this.config.selected_school.id)
-            this.action = ''
+        async prepareAdminChange() {
+            const result = await this.$refs.adminForm.validate()
+            if (!result.valid) return
+            const school_id = this.config.selected_school.id
+            if (this.admin_dialog === 'create') {
+                this.pending_admin_change = {
+                    targetId: null,
+                    context: {
+                        action: 'create',
+                        school_id,
+                        schoolyear_id: this.config.selected_schoolyear.id,
+                        data: { ...this.data },
+                        roles: [...this.selected_roles],
+                    },
+                }
+            } else {
+                this.pending_admin_change = {
+                    targetId: this.admin.id,
+                    context: {
+                        action: this.is_delete_complete ? 'delete' : 'revoke',
+                        school_id,
+                        account_email: this.admin.email ?? null,
+                        roles: [...(this.is_delete_complete ? this.admin.roles : this.selected_roles)],
+                    },
+                }
+            }
+            this.confirmation_open = true
+        },
+        async applyAdminChange() {
+            const { targetId, context } = this.pending_admin_change
+            if (context.action === 'create') {
+                const { action, ...data } = context
+                const setup = await this.schoolStore.addAdmin(data)
+                if (!setup) return
+                this.setup_details = setup
+            } else if (!(await this.schoolStore.deleteAdmin({ ...context, admin_id: targetId }))) {
+                return
+            }
+            this.admin_dialog = ''
+            this.pending_admin_change = null
+            await this.schoolStore.loadSchoolInfos(context.school_id)
         },
 
         async deleteLicence(school_licence_id) {

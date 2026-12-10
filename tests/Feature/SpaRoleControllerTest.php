@@ -14,6 +14,7 @@
  * All endpoints require super_admin role
  */
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\Role;
 use App\Models\School;
 use App\Models\Schoolyear;
@@ -162,6 +163,8 @@ describe('store', function () {
             'is_admin' => true,
         ];
 
+        $this->withHeader('Origin', config('app.url'))->postJson('/api/admin/roles', $roleData)->assertStatus(428);
+        confirmSensitiveAdminAction($this, $this->superAdmin, 'role-catalog-change', context: ['action' => 'store'] + $roleData);
         $response = $this->postJson('/api/admin/roles', $roleData);
 
         $response->assertStatus(200)
@@ -185,6 +188,7 @@ describe('store', function () {
             'is_admin' => false,
         ];
 
+        confirmSensitiveAdminAction($this, $this->superAdmin, 'role-catalog-change', context: ['action' => 'store'] + $roleData);
         $response = $this->postJson('/api/admin/roles', $roleData);
 
         $response->assertStatus(200);
@@ -302,6 +306,11 @@ describe('update', function () {
 
         $role = Role::firstOrCreate(['name' => 'update_test', 'guard_name' => 'web']);
 
+        confirmSensitiveAdminAction($this, $this->superAdmin, 'role-catalog-change', $role->id,
+            context: ['action' => 'update', 'name' => 'updated_role_name', 'is_admin' => true]);
+        $this->putJson("/api/admin/roles/{$role->id}", [
+            'id' => $role->id, 'name' => 'different_role_name', 'is_admin' => true,
+        ])->assertStatus(428);
         $response = $this->putJson("/api/admin/roles/{$role->id}", [
             'id' => $role->id,
             'name' => 'updated_role_name',
@@ -319,30 +328,29 @@ describe('update', function () {
             'name' => 'updated_role_name',
             'is_admin' => true,
         ]);
+        $audit = AdminUserChangeAudit::where('event', 'role_changed')->sole();
+        expect($audit->target_id)->toBe($role->id)
+            ->and($audit->before['name'])->toBe('update_test')
+            ->and($audit->after['name'])->toBe('updated_role_name');
     });
 
-    test('update allows super_admin to modify super_admin role name', function () {
+    test('system roles remain protected even with a valid confirmation', function (string $name) {
         $this->actingAs($this->superAdmin);
 
-        $role = Role::where('name', 'super_admin')->first();
+        $role = Role::firstOrCreate(['name' => $name, 'guard_name' => 'web']);
+        confirmSensitiveAdminAction($this, $this->superAdmin, 'role-catalog-change', $role->id,
+            context: ['action' => 'update', 'name' => 'different_role_name', 'is_admin' => false]);
 
-        $response = $this->putJson("/api/admin/roles/{$role->id}", [
+        $this->putJson("/api/admin/roles/{$role->id}", [
             'id' => $role->id,
-            'name' => 'modified_super_admin',
-        ]);
+            'name' => 'different_role_name',
+            'is_admin' => false,
+        ])->assertForbidden();
+        $this->deleteJson("/api/admin/roles/{$role->id}")->assertForbidden();
+        $this->getJson("/api/admin/roles/{$role->id}")->assertJsonPath('is_system', true);
 
-        // Note: Due to operator precedence in the controller's condition,
-        // the super_admin role CAN be updated by super_admin users
-        $response->assertStatus(200)
-            ->assertJson([
-                'name' => 'modified_super_admin',
-            ]);
-
-        $this->assertDatabaseHas('roles', [
-            'id' => $role->id,
-            'name' => 'modified_super_admin',
-        ]);
-    });
+        expect($role->refresh()->name)->toBe($name);
+    })->with(['super_admin', 'admin', 'teacher', 'studentstimetables_admin']);
 
     test('update denies access for admin user', function () {
         $this->actingAs($this->adminUser);
@@ -417,6 +425,8 @@ describe('destroy', function () {
 
         $role = Role::firstOrCreate(['name' => 'deletable_role', 'guard_name' => 'web']);
 
+        confirmSensitiveAdminAction($this, $this->superAdmin, 'role-catalog-change',
+            context: ['action' => 'delete', 'ids' => [$role->id]]);
         $response = $this->deleteJson("/api/admin/roles/{$role->id}");
 
         $response->assertStatus(204);
@@ -477,6 +487,8 @@ describe('destroyMultiple', function () {
         $role1 = Role::firstOrCreate(['name' => 'deletable_1', 'guard_name' => 'web']);
         $role2 = Role::firstOrCreate(['name' => 'deletable_2', 'guard_name' => 'web']);
 
+        confirmSensitiveAdminAction($this, $this->superAdmin, 'role-catalog-change',
+            context: ['action' => 'delete', 'ids' => [$role2->id, $role1->id]]);
         $response = $this->postJson('/api/admin/roles/destroy_multiple', [
             $role1->id,
             $role2->id,
@@ -500,6 +512,7 @@ describe('destroyMultiple', function () {
         ]);
 
         $response->assertStatus(403);
+        $this->assertModelExists($role1);
     });
 
     test('destroy multiple denies access for admin user', function () {

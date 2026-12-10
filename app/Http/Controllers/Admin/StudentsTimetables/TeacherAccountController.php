@@ -14,6 +14,8 @@ use App\Models\TeachingCourse;
 use App\Models\User;
 use App\Models\UserGroupMember;
 use App\Services\ProfileSecurityConfirmation;
+use App\Services\TeacherBulkActionPreview;
+use App\Services\TeacherListService;
 use App\Services\UserService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -57,7 +59,7 @@ class TeacherAccountController extends Controller
 
         $users = $this->rosterUsersQuery($authUser)
             ->select(['id', 'school_id', 'short', 'last_name', 'first_name', 'email', 'is_active'])
-            ->with('roles:id,name')
+            ->with('roles:id,name,is_admin')
             ->when($searchString, function ($query, string $searchString): void {
                 $this->applySearch($query, $searchString);
             })
@@ -107,44 +109,56 @@ class TeacherAccountController extends Controller
         return response()->json($this->teacherListItem($teacher), 201);
     }
 
-    public function setActiveState(Request $request): JsonResponse
+    public function previewActiveState(Request $request): JsonResponse
+    {
+        $actor = $this->authorizedUser();
+        $isActive = (bool) $request->validate(['is_active' => ['required', 'boolean']])['is_active'];
+        $preview = DB::transaction(fn (): array => $this->activeStatePlan($actor, $isActive));
+
+        return response()->json(['data' => [
+            'is_active' => $isActive,
+            'preview' => $preview['preview'],
+            'registered_users' => $preview['users']->count(),
+            'imported_teachers' => $preview['teachers']->count(),
+        ]])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function setActiveState(Request $request, ProfileSecurityConfirmation $security, UserService $accounts): JsonResponse
     {
         $authUser = $this->authorizedUser();
         $validated = $request->validate([
             'is_active' => ['required', 'boolean'],
+            'preview' => ['required', 'string', 'regex:/\A[0-9a-f]{64}\z/'],
         ]);
         $isActive = (bool) $validated['is_active'];
 
-        $updatedCounts = DB::transaction(function () use ($authUser, $isActive): array {
-            $teacherUsers = $this->rosterUsersQuery($authUser);
+        $updatedCounts = DB::transaction(function () use ($authUser, $isActive, $request, $security, $accounts, $validated): array {
+            $plan = $this->activeStatePlan($authUser, $isActive);
+            TeacherBulkActionPreview::assertMatches($plan['preview'], $validated['preview']);
+            $security->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+                consume: true, context: ['action' => 'status', 'active' => $isActive, 'preview' => $plan['preview']]);
 
-            if (! $isActive) {
-                $teacherUsers
-                    ->whereKeyNot($authUser->id)
-                    ->whereDoesntHave('roles', function (Builder $query): void {
-                        $query->whereIn('name', ['admin', 'super_admin']);
-                    });
-            }
-
-            $registeredUsers = 0;
-            $teacherUsers->lockForUpdate()->eachById(function (User $user) use ($isActive, &$registeredUsers): void {
+            foreach ($plan['users'] as $user) {
+                $before = $accounts->securityState($user) + ['listed' => (bool) $user->students_timetables_teacher_listed];
                 $user->forceFill([
                     'is_active' => $isActive,
                     'students_timetables_teacher_listed' => true,
-                ]);
-                if ($user->isDirty()) {
-                    $user->save();
-                    $registeredUsers++;
-                }
-            });
+                ])->save();
+                $accounts->recordAdministration($authUser, $user, $before, $accounts->securityState($user) + ['listed' => true]);
+            }
+
+            foreach ($plan['teachers'] as $teacher) {
+                $before = ['is_active' => $teacher->is_active];
+                $teacher->update(['is_active' => $isActive]);
+                $accounts->recordSecurityEvent($authUser, 'imported_teacher_status_changed', $teacher->id,
+                    $before, ['is_active' => $isActive]);
+            }
 
             return [
-                'imported_teachers' => Teacher::query()
-                    ->where('school_id', $authUser->school_id)
-                    ->update(['is_active' => $isActive]),
-                'registered_users' => $registeredUsers,
+                'imported_teachers' => $plan['teachers']->count(),
+                'registered_users' => $plan['users']->count(),
             ];
-        }, attempts: 3);
+        });
 
         return response()->json([
             'message' => $isActive
@@ -155,6 +169,35 @@ class TeacherAccountController extends Controller
                 ...$updatedCounts,
             ],
         ]);
+    }
+
+    private function activeStatePlan(User $actor, bool $isActive): array
+    {
+        $this->lockSchool($actor->school_id);
+        $teachers = Teacher::query()->where('school_id', $actor->school_id)->orderBy('id')->lockForUpdate()->get();
+        $users = $this->rosterUsersQuery($actor);
+        if (! $isActive) {
+            $users->whereKeyNot($actor->id)->whereDoesntHave('roles', function (Builder $query): void {
+                $query->whereIn('name', ['admin', 'super_admin']);
+            });
+        }
+        $users = $users->with('roles')->orderBy('id')->lockForUpdate()->get();
+
+        $preview = TeacherBulkActionPreview::fingerprint($actor, 'timetable-active-state', [
+            'is_active' => $isActive,
+            'teachers' => $teachers->map(fn (Teacher $teacher): array => [$teacher->id, $teacher->email, $teacher->is_active])->all(),
+            'users' => $users->map(fn (User $user): array => [
+                $user->id, $user->email, $user->is_active, $user->students_timetables_teacher_listed,
+                $user->roles->pluck('name')->sort()->values()->all(),
+            ])->all(),
+        ]);
+
+        return [
+            'preview' => $preview,
+            'users' => $users->filter(fn (User $user): bool => $user->is_active === null
+                || (bool) $user->is_active !== $isActive || ! $user->students_timetables_teacher_listed),
+            'teachers' => $teachers->filter(fn (Teacher $teacher): bool => $teacher->is_active !== $isActive),
+        ];
     }
 
     public function activate(Request $request, Teacher $teacher, ProfileSecurityConfirmation $security, UserService $accounts): JsonResponse
@@ -188,7 +231,6 @@ class TeacherAccountController extends Controller
                     'email' => $email,
                     'password' => null,
                 ]);
-                $user->email_verified_at = now();
                 $user->confirmed_at = now();
             }
 
@@ -333,26 +375,25 @@ class TeacherAccountController extends Controller
         $authUser = $this->authorizedUser();
         $this->assertManageableRosterUser($authUser, $teacherUser);
         $validated = $request->validated();
-        if ($teacherUser->hasRole('super_admin')) {
-            Gate::forUser($authUser)->authorize('update', [$teacherUser, $validated['email']]);
-        }
-        $previousEmail = mb_strtolower(trim($teacherUser->email));
-        $this->assertTeacherEmailAvailable(
-            $authUser->school_id,
-            $validated['email'],
-            userToIgnore: $teacherUser,
-            teacherEmailToIgnore: $previousEmail,
-        );
 
         DB::transaction(function () use ($request, $authUser, $teacherUser, $validated, $security, $accounts): void {
-            $teacherUser = User::query()->lockForUpdate()->findOrFail($teacherUser->id);
+            $users = User::query()->whereKey([$authUser->id, $teacherUser->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $authUser = $users->get($authUser->id) ?? abort(403);
+            $teacherUser = $users->get($teacherUser->id) ?? abort(404);
+            abort_unless($authUser->hasAnyRole(self::MANAGER_ROLES), 403);
             $this->assertManageableRosterUser($authUser, $teacherUser);
             $previousEmail = mb_strtolower(trim($teacherUser->email));
+            $gate = Gate::forUser($authUser);
             if ($teacherUser->hasRole('super_admin')) {
-                Gate::forUser($authUser)->authorize('update', [$teacherUser, $validated['email']]);
+                $gate->authorize('update', $teacherUser);
+            }
+            $emailChanged = $previousEmail !== $validated['email'];
+            if ($emailChanged) {
+                $gate->authorize('updateTimetableLoginEmail', $teacherUser);
+                $this->assertTeacherEmailAvailable($authUser->school_id, $validated['email'],
+                    userToIgnore: $teacherUser, teacherEmailToIgnore: $previousEmail);
             }
             $before = $accounts->securityState($teacherUser);
-            $emailChanged = $teacherUser->email !== $validated['email'];
             if ($emailChanged || ! in_array('teacher', $before['roles'], true)) {
                 $security->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
                     $teacherUser->id, consume: true, context: ['action' => 'email', 'email' => $validated['email']]);
@@ -364,14 +405,14 @@ class TeacherAccountController extends Controller
                     'short' => $validated['short'] ?? '',
                     'last_name' => $validated['last_name'],
                     'first_name' => $validated['first_name'] ?? null,
-                    'email' => $validated['email'],
+                    ...($emailChanged ? ['email' => $validated['email']] : []),
                 ]);
 
             $teacherUser->update([
                 'short' => $validated['short'] ?? null,
                 'last_name' => $validated['last_name'],
                 'first_name' => $validated['first_name'] ?? null,
-                'email' => $validated['email'],
+                ...($emailChanged ? ['email' => $validated['email']] : []),
             ]);
             $teacherUser->students_timetables_teacher_listed = true;
             $teacherUser->save();
@@ -386,25 +427,21 @@ class TeacherAccountController extends Controller
         return response()->json($this->userListItem($teacherUser->fresh()->load('roles'), $authUser));
     }
 
-    public function destroy(Teacher $teacher): JsonResponse
+    public function previewImportedTeacherRemoval(Teacher $teacher, TeacherListService $teachers): JsonResponse
     {
         $authUser = $this->authorizedUser();
         $this->assertSameSchool($authUser, $teacher->school_id);
 
-        DB::transaction(function () use ($authUser, $teacher): void {
-            $this->lockSchool($authUser->school_id);
+        return response()->json(['data' => $teachers->previewDeletion($authUser, [$teacher->id])])
+            ->header('Cache-Control', 'private, no-store');
+    }
 
-            $lockedTeacher = Teacher::query()
-                ->whereKey($teacher->id)
-                ->lockForUpdate()
-                ->firstOrFail();
-            $this->assertSameSchool($authUser, $lockedTeacher->school_id);
-            $this->assertNoTeacherDependencies(
-                $this->teacherGroupDependencyCount($authUser->school_id, [$lockedTeacher->id]),
-            );
-
-            $lockedTeacher->delete();
-        }, attempts: 3);
+    public function destroy(Request $request, Teacher $teacher, TeacherListService $teachers): JsonResponse
+    {
+        $authUser = $this->authorizedUser();
+        $this->assertSameSchool($authUser, $teacher->school_id);
+        $preview = $request->validate(['preview' => ['required', 'regex:/\A[a-f0-9]{64}\z/']])['preview'];
+        $teachers->deleteTeachers($request, $authUser, [$teacher->id], $preview, timetable: true);
 
         return response()->json([
             'message' => 'Die Lehrkraft wurde aus der Lehrerliste entfernt.',
@@ -453,18 +490,25 @@ class TeacherAccountController extends Controller
                 $courseDependencyCount,
             );
             $before = $accounts->securityState($lockedUser);
-            if (array_intersect(self::ROSTER_ROLES, $before['roles']) !== []) {
-                if ($lockedUser->hasRole('super_admin')) {
-                    Gate::forUser($authUser)->authorize('update', $lockedUser);
-                }
-                $security->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
-                    $lockedUser->id, consume: true, context: ['action' => 'remove']);
+            if ($lockedUser->hasRole('super_admin')) {
+                Gate::forUser($authUser)->authorize('update', $lockedUser);
+            }
+            $security->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+                $lockedUser->id, consume: true, context: ['action' => 'remove']);
+
+            foreach ($matchingTeachers as $teacher) {
+                $accounts->recordSecurityEvent($authUser, 'imported_teacher_deleted', $teacher->id,
+                    $teacher->only(['short', 'last_name', 'first_name', 'email', 'is_active']), ['deleted' => true]);
+                $teacher->delete();
             }
 
-            Teacher::query()->whereKey($teacherIds)->delete();
-
+            $wasListed = (bool) $lockedUser->students_timetables_teacher_listed;
             $lockedUser->students_timetables_teacher_listed = false;
             $lockedUser->save();
+            if ($wasListed) {
+                $accounts->recordSecurityEvent($authUser, 'timetable_roster_member_removed', $lockedUser->id,
+                    ['listed' => true], ['listed' => false]);
+            }
 
             foreach (self::ROSTER_ROLES as $roleName) {
                 if ($lockedUser->hasRole($roleName)) {
@@ -638,6 +682,7 @@ class TeacherAccountController extends Controller
             'last_name' => $teacher->last_name,
             'first_name' => $teacher->first_name,
             'email' => $teacher->email,
+            'can_change_login_email' => true,
             'is_active' => (bool) $teacher->is_active,
             'can_toggle_active' => false,
             'can_manage_timetable_role' => true,
@@ -659,6 +704,7 @@ class TeacherAccountController extends Controller
             'last_name' => $user->last_name,
             'first_name' => $user->first_name,
             'email' => $user->email,
+            'can_change_login_email' => Gate::forUser($authUser)->allows('updateTimetableLoginEmail', $user),
             'is_active' => (bool) $user->is_active,
             'can_toggle_active' => ! $user->is($authUser)
                 && (! $user->is_active || $roles->intersect(['admin', 'super_admin'])->isEmpty()),

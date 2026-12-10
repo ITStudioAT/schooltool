@@ -206,7 +206,8 @@
         </v-card>
     </v-dialog>
     <ProfileSecurityConfirmation v-model="administrationConfirmation" purpose="user-administration"
-        title="Benutzeränderung bestätigen" @confirmed="saveUser(data, true)" />
+        :context="pendingAdministration?.context" title="Benutzeränderung bestätigen"
+        @confirmed="saveUser(pendingAdministration?.data, true)" />
     <ProfileSecurityConfirmation v-if="pendingAccountChange" v-model="accountConfirmation"
         :purpose="pendingAccountChange.purpose" :context="pendingAccountChange.context"
         :title="pendingAccountChange.title" @confirmed="applyConfirmedAccountChange" />
@@ -250,6 +251,7 @@ export default {
             is_valid: false,
             is_uploading: false,
             administrationConfirmation: false,
+            pendingAdministration: null,
             accountConfirmation: false,
             pendingAccountChange: null,
         }
@@ -325,18 +327,23 @@ export default {
         },
 
         async saveUser(data, confirmed = false) {
-            if (this.is_uploading) { return }
+            if (!data || this.is_uploading) { return }
             this.is_valid = false
             await this.$refs.form.validate()
             if (!this.is_valid) { return }
 
             data.roles = [{ name: FORCED_ROLE, checked: true }]
             const existing = data.id ? this.selectedUser(data.id) : null
-            if (!confirmed && (!existing || data.email !== existing.email)) {
+            if (!confirmed && (!existing || data.email !== existing.email || !existing.roles?.includes(FORCED_ROLE))) {
+                this.pendingAdministration = {
+                    data: JSON.parse(JSON.stringify(data)),
+                    context: { action: data.id ? 'update' : 'create', id: data.id || undefined, email: data.email, roles: data.roles },
+                }
                 this.administrationConfirmation = true
                 return
             }
 
+            this.pendingAdministration = null
             if (data.id) {
                 if (!(await this.userStore.update(data))) { return }
                 await this.userStore.index(this.meta.current_page)

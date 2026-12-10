@@ -954,10 +954,12 @@ test('load roles requires authentication', function () {
 
 test('unknown password code logs in without changing the password and cannot be reused', function () {
     $this->user->syncRoles(['teacher']);
+    $this->user->forceFill(['email_verified_at' => null])->save();
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $password = $this->user->password;
     $code = startAdminEmailLogin($this, $this->user);
+    expect($this->user->fresh()->email_verified_at)->toBeNull();
     $sessionId = session()->getId();
     $data = ['data' => [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
@@ -973,6 +975,7 @@ test('unknown password code logs in without changing the password and cannot be 
     $this->assertAuthenticatedAs($this->user, 'web');
     expect(session()->getId())->not->toBe($sessionId);
     expect($this->user->refresh()->password)->toBe($password)
+        ->and($this->user->email_verified_at)->not->toBeNull()
         ->and($this->user->token_2fa)->toBeNull()
         ->and($this->user->login_at)->not->toBeNull();
 
@@ -1097,6 +1100,7 @@ test('disabling admin self registration closes every registration step', functio
 });
 
 test('register step 2 validates token correctly', function () {
+    config(['spa.register_admin_allowed' => true]);
     $registerUser = User::factory()->create([
         'email' => 'register@example.com',
         'school_id' => $this->school->id,
@@ -1126,6 +1130,7 @@ test('register step 2 validates token correctly', function () {
 });
 
 test('register step 2 rejects invalid token', function () {
+    config(['spa.register_admin_allowed' => true]);
     $registerUser = User::factory()->create([
         'email' => 'register@example.com',
         'school_id' => $this->school->id,
@@ -1148,6 +1153,7 @@ test('register step 2 rejects invalid token', function () {
 });
 
 test('register step 3 updates user with valid data', function () {
+    config(['spa.register_admin_allowed' => true]);
     $registerUser = User::factory()->create([
         'email' => 'complete@example.com',
         'school_id' => $this->school->id,

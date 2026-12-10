@@ -89,6 +89,23 @@ return [
             'report' => false,
         ],
 
+        'admin_security_audit' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/admin-security-audit'),
+            'throw' => true,
+        ],
+
+        'admin_security_audit_s3' => [
+            'driver' => 's3',
+            'key' => env('SCHOOLTOOL_SECURITY_AUDIT_S3_KEY'),
+            'secret' => env('SCHOOLTOOL_SECURITY_AUDIT_S3_SECRET'),
+            'region' => env('SCHOOLTOOL_SECURITY_AUDIT_S3_REGION'),
+            'bucket' => env('SCHOOLTOOL_SECURITY_AUDIT_S3_BUCKET'),
+            'http' => ['connect_timeout' => 3, 'timeout' => 6],
+            'retries' => 1,
+            'throw' => true,
+        ],
+
     ],
 
     /*

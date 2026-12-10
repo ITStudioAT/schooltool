@@ -138,4 +138,52 @@ describe('Teacher single selection', () => {
         expect(put).toHaveBeenCalledWith('/api/admin/teachers/1/class-head', { class_names: ['1A', '1B'] })
         expect(store.teachers[0].class_head_classes).toEqual(['1A', '1B'])
     })
+
+    it('requires confirmation of the exact teacher and new login address', async () => {
+        const methods = (Teachers as any).methods
+        const persistTeacher = vi.fn()
+        const context = {
+            is_valid: false,
+            emailConfirmation: false,
+            pendingEmailChange: null,
+            $refs: { form: { validate: vi.fn(async () => { context.is_valid = true }) } },
+            selectedTeacher: () => ({ id: 1, email: 'previous@example.test' }),
+            persistTeacher,
+        }
+        const form = { id: 1, email: ' new@example.test ', last_name: 'Huber' }
+
+        await methods.saveTeacher.call(context, form)
+        expect(persistTeacher).not.toHaveBeenCalled()
+        expect(context.emailConfirmation).toBe(true)
+        form.email = 'later@example.test'
+
+        await methods.applyConfirmedEmailChange.call(context)
+        expect(persistTeacher).toHaveBeenCalledWith({ id: 1, email: 'new@example.test', last_name: 'Huber' })
+    })
+
+    it('deletes only the server-previewed teacher selection after confirmation', async () => {
+        const methods = (Teachers as any).methods
+        const preview = { ids: [1], accounts: [{ id: 1, deletable: true }], deletable_count: 1, preview: 'preview-id' }
+        const teacherStore = {
+            previewTeacherDeletion: vi.fn().mockResolvedValue(preview),
+            deleteTeachers: vi.fn().mockResolvedValue(true),
+            index: vi.fn(),
+        }
+        const context = {
+            selected_teachers: [1],
+            action: '',
+            deletePreviewPending: false,
+            deletePreview: null,
+            teacherStore,
+        }
+
+        await methods.deleteTeacher.call(context)
+        expect(teacherStore.previewTeacherDeletion).toHaveBeenCalledWith([1])
+        expect(teacherStore.deleteTeachers).not.toHaveBeenCalled()
+        expect(context.deletePreview).toEqual(preview)
+
+        context.selected_teachers = [2]
+        await methods.applyConfirmedDeletion.call(context)
+        expect(teacherStore.deleteTeachers).toHaveBeenCalledWith([1], 'preview-id')
+    })
 })

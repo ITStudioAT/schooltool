@@ -421,17 +421,20 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->defaults('managedRole', 'studentstimetables_admin');
         Route::put('/admin/students-timetables/admin-users/{adminUser}', [StudentsTimetablesAdminUserController::class, 'update'])
             ->defaults('managedRole', 'studentstimetables_admin');
-        Route::post('/admin/students-timetables/admin-users/toggle-active', [StudentsTimetablesAdminUserController::class, 'toggleActive'])
-            ->defaults('managedRole', 'studentstimetables_admin');
+        Route::post('/admin/students-timetables/admin-users/toggle-active', [StudentsTimetablesAdminUserController::class, 'setActive'])
+            ->defaults('managedRole', 'studentstimetables_admin')->middleware(StartSession::class)
+            ->name('admin.students-timetables.admin-users.set-active');
         Route::get('/admin/students-timetables/moderator-users', [StudentsTimetablesAdminUserController::class, 'index'])
             ->defaults('managedRole', 'studentstimetables_moderator');
         Route::get('/admin/students-timetables/teacher-list', [TeacherAccountController::class, 'index']);
         Route::post('/admin/students-timetables/teacher-list', [TeacherAccountController::class, 'store']);
+        Route::post('/admin/students-timetables/teacher-list/active-state/preview', [TeacherAccountController::class, 'previewActiveState']);
         Route::put('/admin/students-timetables/teacher-list/active-state', [TeacherAccountController::class, 'setActiveState']);
         Route::put('/admin/students-timetables/teacher-list/users/{teacherUser}', [TeacherAccountController::class, 'updateUser']);
         Route::put('/admin/students-timetables/teacher-list/{teacher}', [TeacherAccountController::class, 'update']);
-        Route::delete('/admin/students-timetables/teacher-list/users/{teacherUser}', [TeacherAccountController::class, 'destroyUser']);
-        Route::delete('/admin/students-timetables/teacher-list/{teacher}', [TeacherAccountController::class, 'destroy']);
+        Route::delete('/admin/students-timetables/teacher-list/users/{teacherUser}', [TeacherAccountController::class, 'destroyUser'])->middleware(StartSession::class);
+        Route::post('/admin/students-timetables/teacher-list/{teacher}/remove-preview', [TeacherAccountController::class, 'previewImportedTeacherRemoval']);
+        Route::delete('/admin/students-timetables/teacher-list/{teacher}', [TeacherAccountController::class, 'destroy'])->middleware(StartSession::class);
         Route::post('/admin/students-timetables/teacher-list/{teacher}/activate', [TeacherAccountController::class, 'activate']);
         Route::post('/admin/students-timetables/teacher-list/users/{teacherUser}/toggle-active', [TeacherAccountController::class, 'toggleActive']);
         Route::post('/admin/students-timetables/teacher-list/users/{teacherUser}/toggle-teacher-role', [TeacherAccountController::class, 'toggleTeacherRole']);
@@ -440,8 +443,9 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->defaults('managedRole', 'studentstimetables_moderator');
         Route::put('/admin/students-timetables/moderator-users/{adminUser}', [StudentsTimetablesAdminUserController::class, 'update'])
             ->defaults('managedRole', 'studentstimetables_moderator');
-        Route::post('/admin/students-timetables/moderator-users/toggle-active', [StudentsTimetablesAdminUserController::class, 'toggleActive'])
-            ->defaults('managedRole', 'studentstimetables_moderator');
+        Route::post('/admin/students-timetables/moderator-users/toggle-active', [StudentsTimetablesAdminUserController::class, 'setActive'])
+            ->defaults('managedRole', 'studentstimetables_moderator')->middleware(StartSession::class)
+            ->name('admin.students-timetables.moderator-users.set-active');
         Route::get('/admin/students-timetables/school-hours', [StudentsTimetablesController::class, 'schoolHours']);
         Route::get('/admin/students-timetables/course-groups', [StudentsTimetablesController::class, 'courseGroups']);
         Route::get('/admin/students-timetables/robot/students', [StudentsTimetablesController::class, 'robotStudents']);
@@ -675,9 +679,9 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/users/save_2fa', [UserController::class, 'save2Fa'])->middleware(StartSession::class);
         Route::post('/admin/users/save_2fa_with_code', [UserController::class, 'save2FaWithCode'])->middleware(StartSession::class);
         Route::get('/admin/hopper_accounts', [UserHopperAccountController::class, 'index']);
-        Route::post('/admin/hopper_accounts', [UserHopperAccountController::class, 'store']);
+        Route::post('/admin/hopper_accounts', [UserHopperAccountController::class, 'store'])->middleware(StartSession::class);
         Route::delete('/admin/hopper_accounts', [UserHopperAccountController::class, 'destroy']);
-        Route::post('/admin/hopper_accounts/switch', [UserHopperAccountController::class, 'switch']);
+        Route::post('/admin/hopper_accounts/switch', [UserHopperAccountController::class, 'switch'])->middleware(StartSession::class);
         Route::post('/admin/hopper_accounts/load_switchable_schools', [UserHopperAccountController::class, 'loadSwitchableSchools']);
         Route::post('/admin/hopper_accounts/search_users', [UserHopperAccountController::class, 'searchUsers']);
     });
@@ -698,15 +702,19 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/users20/update', [UserController::class, 'updateUser'])->middleware(StartSession::class);
         Route::post('/admin/users20/store', [UserController::class, 'storeUser'])->middleware(StartSession::class);
         Route::post('/admin/users20/delete_users', [UserController::class, 'deleteUsers']);
-        Route::post('/admin/users20/mark_account_status', [UserController::class, 'markAccountStatus']);
+        Route::post('/admin/users20/mark_account_status', [UserController::class, 'markAccountStatus'])
+            ->middleware(StartSession::class)->name('admin.accounts.mark-status');
 
         // teachers, teachers_list
         Route::get('/admin/teachers/export', [TeacherController::class, 'exportCsv'])->name('admin.teachers.export');
         Route::put('/admin/teachers/{user}/class-head', [TeacherController::class, 'updateClassHead'])->name('admin.teachers.classHead.update');
-        Route::apiResource('/admin/teachers', TeacherController::class);
+        Route::apiResource('/admin/teachers', TeacherController::class)->parameters(['teachers' => 'user']);
+        Route::post('/admin/teachers/preview_delete_teachers', [TeacherController::class, 'previewDeleteTeachers']);
         Route::post('/admin/teachers/delete_teachers', [TeacherController::class, 'deleteTeachers']);
         Route::apiResource('/admin/teachers_list', TeachersListController::class);
-        Route::post('/admin/teachers_list/delete_teachers', [TeachersListController::class, 'deleteTeachers']);
+        Route::post('/admin/teachers_list/preview_delete_teachers', [TeachersListController::class, 'previewDeleteTeachers']);
+        Route::post('/admin/teachers_list/delete_teachers', [TeachersListController::class, 'deleteTeachers'])
+            ->middleware(StartSession::class)->name('admin.teachers-list.delete');
 
         Route::post('/admin/teachers_list_upload', [TeachersListController::class, 'upload'])
             ->middleware('throttle:uploads');
@@ -820,14 +828,17 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/personal-backups/import', [PersonalTeachingBackupController::class, 'import'])->name('admin.teaching.personalBackups.import');
         Route::get('/admin/teaching/personal-backups/{backup}/download', [PersonalTeachingBackupController::class, 'download'])
             ->middleware(StartSession::class)->name('admin.teaching.personalBackups.download');
+        Route::get('/admin/teaching/personal-backups/{backup}/restore-review', [PersonalTeachingBackupController::class, 'restoreReview'])
+            ->name('admin.teaching.personalBackups.restoreReview');
         Route::post('/admin/teaching/personal-backups/{backup}/restore', [PersonalTeachingBackupController::class, 'restore'])
             ->middleware(StartSession::class)->name('admin.teaching.personalBackups.restore');
         Route::post('/admin/teaching/personal-backups/{backup}/request-recovery', [PersonalTeachingBackupRecoveryController::class, 'requestRecovery'])->name('admin.teaching.personalBackupRecovery.request');
         Route::get('/admin/teaching/personal-backup-recovery', [PersonalTeachingBackupRecoveryController::class, 'index'])->name('admin.teaching.personalBackupRecovery.index');
-        Route::post('/admin/teaching/personal-backup-recovery/{backup}/resolve', [PersonalTeachingBackupRecoveryController::class, 'resolve'])->name('admin.teaching.personalBackupRecovery.resolve');
+        Route::post('/admin/teaching/personal-backup-recovery/{backup}/resolve', [PersonalTeachingBackupRecoveryController::class, 'resolve'])
+            ->middleware(StartSession::class)->name('admin.teaching.personalBackupRecovery.resolve');
         Route::get('/admin/teaching/backups', [TeachingBackupController::class, 'index']);
         Route::post('/admin/teaching/backups', [TeachingBackupController::class, 'store']);
-        Route::post('/admin/teaching/backups/import', [TeachingBackupController::class, 'import']);
+        Route::post('/admin/teaching/backups/import', [TeachingBackupController::class, 'import'])->middleware(StartSession::class);
         Route::get('/admin/teaching/backups/restore-runs', [TeachingBackupController::class, 'restoreRuns']);
         Route::get('/admin/teaching/backups/{backup}/preview', [TeachingBackupController::class, 'preview']);
         Route::post('/admin/teaching/backups/{backup}/restore', [TeachingBackupController::class, 'restore'])->middleware(StartSession::class);
@@ -1209,6 +1220,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware('throttle:uploads');
         Route::patch('/admin/schools_upload/uploadLogo', [SchoolController::class, 'uploadLogoNext'])
             ->middleware('throttle:uploads');
+        Route::post('/admin/schools/lifecycle-preview', [SchoolController::class, 'previewSchoolLifecycle'])
+            ->name('schools.lifecycle-preview');
         Route::post('/admin/schools/delete_schools', [SchoolController::class, 'deleteSchools']);
         Route::post('/admin/schools/load_switchable_schools', [SchoolController::class, 'loadSwitchableSchools']);
         Route::post('/admin/schools/search_switch_users', [SchoolController::class, 'searchSwitchUsers']);
@@ -1266,14 +1279,14 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::middleware(['auth:sanctum', 'api-allowed:scope:admin_access'])->group(function () {
 
         // users
-        Route::post('/admin/users/destroy_multiple', [UserController::class, 'destroyMultiple']);
+        Route::post('/admin/users/destroy_multiple', [UserController::class, 'destroyMultiple'])->middleware(StartSession::class);
         Route::post('/admin/users/send_verification_email', [UserController::class, 'sendVerificationEmail']);
         Route::post('/admin/users/confirm', [UserController::class, 'confirm']);
         Route::post('/admin/users/save_user_roles', [UserController::class, 'saveUserRoles'])->middleware(StartSession::class);
 
         // roles
-        Route::apiResource('/admin/roles', SpaRoleController::class);
-        Route::post('/admin/roles/destroy_multiple', [SpaRoleController::class, 'destroyMultiple']);
+        Route::apiResource('/admin/roles', SpaRoleController::class)->middleware(StartSession::class);
+        Route::post('/admin/roles/destroy_multiple', [SpaRoleController::class, 'destroyMultiple'])->middleware(StartSession::class);
         Route::post('/admin/load_roles', [AdminController::class, 'loadRoles']);
 
         // users_with_roles
@@ -1281,6 +1294,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/users_with_roles/roles', [UserWithRoleController::class, 'saveUserRoles'])->middleware(StartSession::class);
         Route::apiResource('/admin/users_with_roles', UserWithRoleController::class)
             ->middlewareFor('update', StartSession::class)
+            ->middlewareFor('destroy', StartSession::class)
             ->parameters(['users_with_roles' => 'user']);
     });
 

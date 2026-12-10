@@ -33,6 +33,7 @@ class CloudwaysSchoolSynchronizationService
         'password_reset_tokens',
         'personal_access_tokens',
         'queue_tests',
+        'school_lifecycle_archives',
         'sessions',
     ];
 
@@ -95,11 +96,10 @@ class CloudwaysSchoolSynchronizationService
         $this->assertMySqlConnections($source, $target);
         $this->assertSourceAndTargetDiffer($source, $target);
         $this->assertSchemasCompatible($source, $target);
-        $remoteSchool = $this->remoteSchool($source, $school);
-
         $source->beginTransaction();
 
         try {
+            $remoteSchool = $this->remoteSchool($source, $school);
             $graph = $this->captureGraph($source, (int) $school->id, sanitizeAuthenticationData: true);
         } finally {
             $source->rollBack();
@@ -151,11 +151,10 @@ class CloudwaysSchoolSynchronizationService
         $this->assertMySqlConnections($source, $target);
         $this->assertSourceAndTargetDiffer($source, $target);
         $this->assertSchemasCompatible($source, $target);
-        $this->remoteSchool($source, $school);
-
         $source->beginTransaction();
 
         try {
+            $this->remoteSchool($source, $school);
             $remoteGraph = $this->captureGraph($source, (int) $school->id, sanitizeAuthenticationData: true);
         } finally {
             $source->rollBack();
@@ -169,6 +168,8 @@ class CloudwaysSchoolSynchronizationService
         $backupPath = $this->writeEncryptedBackup($school, $localGraph);
 
         $target->transaction(function () use ($target, $school, $localGraph, $remoteGraph): void {
+            $localSchool = $target->table('schools')->where('id', $school->id)->lockForUpdate()->first();
+            abort_unless($localSchool && $localSchool->deleted_at === null, 409, 'Die lokale Schule wurde archiviert.');
             $this->deleteGraph($target, $localGraph);
             $this->insertGraph($target, $school, $remoteGraph);
         }, attempts: 3);
@@ -250,6 +251,7 @@ class CloudwaysSchoolSynchronizationService
         }
 
         $remote = (array) $remoteSchool;
+        abort_if(($remote['deleted_at'] ?? null) !== null, 409, 'Die Schule ist auf Cloudways archiviert.');
         $localName = mb_strtolower(trim((string) $school->long_name));
         $remoteName = mb_strtolower(trim((string) ($remote['long_name'] ?? '')));
         $localShortName = mb_strtolower(trim((string) $school->short_name));

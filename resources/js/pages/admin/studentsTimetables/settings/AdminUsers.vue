@@ -129,14 +129,14 @@
                                 </v-btn>
 
                                 <v-btn
-                                    v-if="selectedAdminUser(selected_admin_users[0]) && !selectedAdminUser(selected_admin_users[0]).is_active"
+                                    v-if="selectedAdminUser(selected_admin_users[0])?.can_unlock"
                                     block
                                     color="success"
                                     variant="tonal"
                                     rounded="lg"
                                     class="crud-action-btn-offset"
                                     prepend-icon="mdi-lock-open"
-                                    @click="toggleIsActive(selected_admin_users[0])">
+                                    @click="requestStatusChange(selectedAdminUser(selected_admin_users[0]))">
                                     Entsperren
                                 </v-btn>
                             </div>
@@ -177,7 +177,10 @@
                                 <v-text-field v-model="data.first_name" label="Vorname" :rules="[maxLength(255)]" />
                             </v-col>
                             <v-col cols="12">
-                                <v-text-field v-model="data.email" label="E-Mail" :rules="[required(), mail(), maxLength(255)]" />
+                                <v-text-field v-model="data.email" label="E-Mail" :rules="[required(), mail(), maxLength(255)]"
+                                    :readonly="data.can_change_login_email === false"
+                                    :persistent-hint="data.can_change_login_email === false"
+                                    :hint="data.can_change_login_email === false ? 'Diese Login-Adresse ist hier geschützt.' : undefined" />
                             </v-col>
                         </v-row>
                     </div>
@@ -300,8 +303,10 @@ export default {
             await this.$refs.form.validate()
             if (!this.is_valid) { return }
 
-            const values = { ...data, email: data.email.trim() }
-            if (!values.id || values.email !== this.selectedAdminUser(values.id)?.email) {
+            const existing = data.id ? this.selectedAdminUser(data.id) : null
+            const email = existing?.can_change_login_email === false ? existing.email : data.email.trim()
+            const values = { ...data, email }
+            if (!values.id || values.email !== existing?.email) {
                 this.pendingSecurity = {
                     targetId: values.id ?? null,
                     context: values.id
@@ -318,7 +323,14 @@ export default {
         async applySecurityChange() {
             const pending = this.pendingSecurity
             this.pendingSecurity = null
-            if (pending) await this.persistAdminUser(pending.values)
+            if (!pending) return
+            if (pending.context.action === 'managed-status') {
+                if (await this.adminUserStore.setIsActive(pending.targetId, pending.context.active, pending.roleKey)) {
+                    await this.adminUserStore.index(this.meta.current_page, pending.roleKey)
+                }
+                return
+            }
+            await this.persistAdminUser(pending.values)
         },
 
         async persistAdminUser(data) {
@@ -395,9 +407,13 @@ export default {
 
             return copied
         },
-        async toggleIsActive(userId) {
-            await this.adminUserStore.toggleIsActive(userId, this.roleKey)
-            await this.adminUserStore.index(this.meta.current_page, this.roleKey)
+        requestStatusChange(target) {
+            this.pendingSecurity = {
+                targetId: target.id,
+                roleKey: this.roleKey,
+                context: { action: 'managed-status', active: true, role: roleChipLabels[this.roleKey] },
+            }
+            this.securityConfirmation = true
         },
     },
 }

@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Role;
 use App\Services\InstallUpdateService;
 use App\Services\RecordsCreateService;
 use Illuminate\Console\Command;
@@ -103,25 +104,7 @@ class AppUpdateCommand extends Command
 
         $this->info('▶ ROLES AND RECORDS');
         $this->waitingLine('Polishing roles and seed records. The boring bits are doing useful work.');
-        $service->createRoles([
-            'super_admin',
-            'admin',
-            'register_admin',
-            'register_user',
-            'teacher',
-            'lunch_admin',
-            'lunch_candidate',
-            'lunch_user',
-            'teaching_admin',
-            'materials_admin',
-            'student',
-            'materials_moderator',
-            'aba_teacher',
-            'studentstimetables_admin',
-            'studentstimetables_moderator',
-            'studentstimetables_user',
-            'Director',
-        ]);
+        $service->createRoles(Role::PROVISIONED_NAMES);
         $this->info('✅ Roles checked');
 
         $recordsCreateService->initRecords();

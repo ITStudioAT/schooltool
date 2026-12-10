@@ -2,6 +2,18 @@ import { describe, expect, it, vi } from 'vitest'
 import HopperSchools from '@/pages/admin/profile/components/HopperSchools.vue'
 
 describe('HopperSchools', () => {
+    it('starts linking with the account identity alone and leaves pending confirmation open', async () => {
+        const storeHopperAccount = vi.fn().mockResolvedValue(false)
+        const cancelAddForm = vi.fn()
+        const ctx = { schoolStore: { storeHopperAccount }, cancelAddForm, selected_school_id: 23, email: ' ziel@example.test ', saving: false }
+
+        await (HopperSchools as any).methods.saveAccount.call(ctx)
+
+        expect(storeHopperAccount).toHaveBeenCalledExactlyOnceWith({ school_id: 23, email: 'ziel@example.test' })
+        expect(cancelAddForm).not.toHaveBeenCalled()
+        expect(ctx.saving).toBe(false)
+    })
+
     it('redirects to a full page reload after switching accounts', async () => {
         const switchHopperAccount = vi.fn().mockResolvedValue(true)
         const nextConfig = { capabilities: { teaching: true } }

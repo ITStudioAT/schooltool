@@ -307,6 +307,9 @@
                                     v-model="editForm.email"
                                     label="E-Mail"
                                     type="email"
+                                    :readonly="editingTeacher?.can_change_login_email === false"
+                                    :persistent-hint="editingTeacher?.can_change_login_email === false"
+                                    :hint="editingTeacher?.can_change_login_email === false ? 'Diese Login-Adresse ist hier geschützt.' : undefined"
                                     :error-messages="action_errors.email"
                                     variant="outlined"
                                     density="comfortable"
@@ -389,7 +392,7 @@
         </v-dialog>
         <ProfileSecurityConfirmation v-model="securityConfirmation" purpose="timetable-account-change"
             :target-id="pendingSecurity?.targetId" :context="pendingSecurity?.context"
-            title="Änderung am Stundenplankonto bestätigen" @confirmed="applySecurityChange" />
+            :title="pendingSecurity?.title || 'Änderung am Stundenplankonto bestätigen'" @confirmed="applySecurityChange" />
     </v-col>
 </template>
 
@@ -428,6 +431,7 @@ export default {
             pendingSecurity: null,
             removeDialog: false,
             removingTeacher: null,
+            removalPreview: null,
             copiedEmailId: null,
             copyEmailResetTimeout: null,
             editForm: {
@@ -610,7 +614,14 @@ export default {
         },
 
         async setAllTeachersActive(isActive) {
-            await this.teachersListStore.setAllActive(isActive)
+            if (this.isBulkActionRunning) return
+
+            const state = await this.teachersListStore.previewAllActive(isActive)
+            if (!state) return
+
+            const title = `${isActive ? 'Aktivieren' : 'Deaktivieren'} bestätigen: ${state.registered_users} Benutzerkonten, ${state.imported_teachers} Importeinträge`
+            this.confirmSecurityChange(null, { action: 'status', active: isActive, preview: state.preview },
+                () => this.teachersListStore.setAllActive(isActive, state.preview), title)
         },
 
         async copyEmail(teacher) {
@@ -690,8 +701,8 @@ export default {
                 })
         },
 
-        confirmSecurityChange(targetId, context, apply) {
-            this.pendingSecurity = { targetId, context, apply }
+        confirmSecurityChange(targetId, context, apply, title = null) {
+            this.pendingSecurity = { targetId, context, apply, title }
             this.securityConfirmation = true
         },
 
@@ -735,11 +746,19 @@ export default {
             this.action_errors = {}
         },
 
-        openRemoveDialog(teacher) {
+        async openRemoveDialog(teacher) {
             if (!teacher.can_remove) { return }
 
-            this.removingTeacher = teacher
             this.action_message = ''
+            this.removalPreview = null
+            if (teacher.user_id === null) {
+                const removal = await this.teachersListStore.previewRemoval(teacher)
+                if (!removal) return
+                this.removalPreview = removal.preview
+                this.removingTeacher = { ...teacher, ...removal.items[0], id: teacher.id }
+            } else {
+                this.removingTeacher = teacher
+            }
             this.removeDialog = true
         },
 
@@ -748,21 +767,27 @@ export default {
 
             this.removeDialog = false
             this.removingTeacher = null
+            this.removalPreview = null
             this.action_message = ''
         },
 
         async removeTeacher() {
             const teacher = this.removingTeacher
             if (!teacher) { return }
-            if (teacher.user_id && ['teacher', 'studentstimetables_admin', 'studentstimetables_moderator'].some(role => this.hasRole(teacher, role))) {
-                this.confirmSecurityChange(teacher.user_id, { action: 'remove' }, () => this.persistRemoval(teacher))
+            if (teacher.user_id === null) {
+                const preview = this.removalPreview
+                if (!preview) return
+                this.confirmSecurityChange(teacher.teacher_id, { action: 'remove-imported', preview },
+                    () => this.persistRemoval(teacher, preview))
                 return
             }
-            await this.persistRemoval(teacher)
+            if (teacher.user_id) {
+                this.confirmSecurityChange(teacher.user_id, { action: 'remove' }, () => this.persistRemoval(teacher))
+            }
         },
 
-        async persistRemoval(teacher) {
-            const removed = await this.teachersListStore.removeTeacher(teacher)
+        async persistRemoval(teacher, preview) {
+            const removed = await this.teachersListStore.removeTeacher(teacher, preview)
 
             if (removed) {
                 this.closeRemoveDialog()
@@ -772,14 +797,15 @@ export default {
         async saveTeacher() {
             if (!this.canSaveTeacher) { return }
 
+            const teacher = this.editingTeacher
+            const currentEmail = teacher?.email?.trim().toLowerCase()
             const values = {
                 short: this.editForm.short.trim().toUpperCase(),
                 last_name: this.editForm.last_name,
                 first_name: this.editForm.first_name,
-                email: this.editForm.email.trim().toLowerCase(),
+                email: teacher?.can_change_login_email === false ? currentEmail : this.editForm.email.trim().toLowerCase(),
             }
-            const teacher = this.editingTeacher
-            if (teacher?.user_id && (teacher.email !== values.email || !this.hasRole(teacher, 'teacher'))) {
+            if (teacher?.user_id && (currentEmail !== values.email || !this.hasRole(teacher, 'teacher'))) {
                 this.confirmSecurityChange(teacher.user_id, { action: 'email', email: values.email },
                     () => this.persistTeacher(teacher, values))
                 return

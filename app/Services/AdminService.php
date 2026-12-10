@@ -180,22 +180,10 @@ class AdminService
         $secondFactor = ($data['step'] ?? '') === 'PASSWORD_UNKNOWN_ENTER_TOKEN_2';
         $sessionId = session()->getId();
         $user = app(Timebox::class)->call(function (Timebox $timebox) use ($data, $secondFactor, $sessionId): ?User {
-            $candidate = $this->adminLoginCandidate($data['email'], $data['school_id']);
-            if (! $candidate || ($candidate->requiresAuthenticator() && ! $candidate->hasEnabledTwoFactorAuthentication())) {
-                return null;
+            $candidate = DB::transaction(fn (): ?User => $this->confirmMailboxLoginCode($data, $secondFactor, $sessionId));
+            if ($candidate !== null) {
+                $timebox->returnEarly();
             }
-
-            $codes = app(AdminEmailCodes::class);
-            $valid = $secondFactor
-                ? $candidate->is_2fa && filled($candidate->email_2fa) && $codes->verify(
-                    $candidate, AdminEmailCodePurpose::EmailLoginSecondFactor, $candidate->email_2fa, $data['token_2fa_2'], $sessionId,
-                )
-                : $codes->verify($candidate, AdminEmailCodePurpose::EmailLogin, $candidate->email, $data['token_2fa'], $sessionId);
-            if (! $valid) {
-                return null;
-            }
-
-            $timebox->returnEarly();
 
             return $candidate;
         }, 400_000);
@@ -222,6 +210,30 @@ class AdminService
         $this->completeLogin($user);
 
         return ['step' => 'LOGIN_SUCCESS', 'auth' => true, 'redirect_url' => '/admin'];
+    }
+
+    private function confirmMailboxLoginCode(array $data, bool $secondFactor, string $sessionId): ?User
+    {
+        $candidate = $this->adminLoginCandidate($data['email'], $data['school_id'], lock: true);
+        if (! $candidate || ($candidate->requiresAuthenticator() && ! $candidate->hasEnabledTwoFactorAuthentication())) {
+            return null;
+        }
+
+        $codes = app(AdminEmailCodes::class);
+        $valid = $secondFactor
+            ? $candidate->is_2fa && filled($candidate->email_2fa) && $codes->verify(
+                $candidate, AdminEmailCodePurpose::EmailLoginSecondFactor, $candidate->email_2fa, $data['token_2fa_2'], $sessionId,
+            )
+            : $codes->verify($candidate, AdminEmailCodePurpose::EmailLogin, $candidate->email, $data['token_2fa'], $sessionId);
+        if (! $valid) {
+            return null;
+        }
+
+        if (! $secondFactor && ! $candidate->hasVerifiedEmail()) {
+            $candidate->emailVerified();
+        }
+
+        return $candidate;
     }
 
     public function passwordSetupContext(Request $request, string $password): string
@@ -321,6 +333,9 @@ class AdminService
         session()->regenerate();
         if ($authenticatorVerified) {
             app(ImpersonationSession::class)->rememberMfa(request()->session(), $user);
+        }
+        if (request()->is('api/admin/*')) {
+            app(HopperAuthentication::class)->recordDirectLogin(request()->session(), $user);
         }
 
         return $user;
@@ -459,13 +474,14 @@ class AdminService
         event(new TwoFactorAuthenticationChallenged($user));
     }
 
-    private function adminLoginCandidate(string $email, int $schoolId): ?User
+    private function adminLoginCandidate(string $email, int $schoolId, bool $lock = false): ?User
     {
         return User::where('email', $email)
             ->where('school_id', $schoolId)
             ->where('is_active', true)
             ->whereNotNull('confirmed_at')
             ->whereHas('roles', fn ($query) => $query->whereIn('name', self::ADMIN_LOGIN_ROLES))
+            ->when($lock, fn ($query) => $query->lockForUpdate())
             ->first();
     }
 

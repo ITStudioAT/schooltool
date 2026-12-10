@@ -23,10 +23,13 @@ use PhpOffice\PhpWord\IOFactory;
 use PhpOffice\PhpWord\PhpWord;
 use Spatie\Permission\Models\Role;
 
+require_once dirname(__DIR__, 4).'/Support/VerifiedHopperAccounts.php';
+
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Role::firstOrCreate(['name' => 'materials_admin', 'guard_name' => 'web']);
+    Role::firstOrCreate(['name' => 'materials_moderator', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'user', 'guard_name' => 'web']);
 
     $this->school = School::factory()->create();
@@ -114,8 +117,8 @@ it('projects legacy categories and empty linked schools with strict SQL grouping
         'valid_until' => now()->addYear()->toDateString(),
     ]);
     $linked = User::factory()->create(['school_id' => $linkedSchool->id]);
-    $linked->assignRole('materials_admin');
-    $this->user->forceFill(['hopper_account_ids' => [$linked->id]])->save();
+    $linked->assignRole('materials_moderator');
+    linkVerifiedHopperAccountsForTests($this->user, $linked);
 
     foreach (['Links' => 5, 'Notizen' => 4, 'Termine' => 1, 'Unterricht' => 5] as $category => $count) {
         MaterialV2Item::factory()->count($count)->create([
@@ -168,16 +171,12 @@ it('shows directly linked personal materials in both accounts and revokes the re
     $linkedSchool->licences()->attach(Licence::query()->sole()->id, [
         'valid_until' => now()->addYear()->toDateString(),
     ]);
-    $linked = User::factory()->create(['school_id' => $linkedSchool->id]);
-    $linked->assignRole('materials_admin');
+    $linked = User::factory()->unverified()->create(['school_id' => $linkedSchool->id]);
+    $linked->assignRole('materials_moderator');
 
-    $this->actingAs($this->user, 'web')
-        ->postJson('/api/admin/hopper_accounts', [
-            'school_id' => $linkedSchool->id,
-            'email' => $linked->email,
-            'password' => 'password',
-        ])->assertOk();
-    $this->user->refresh();
+    $this->user->syncRoles(['materials_moderator']);
+    linkVerifiedHopperAccountsForTests($this->user, $linked);
+    $this->actingAs($this->user, 'web');
 
     $cluster = MaterialV2Cluster::factory()->create([
         'school_id' => $linkedSchool->id,
@@ -253,9 +252,8 @@ it('shows directly linked personal materials in both accounts and revokes the re
     $this->deleteJson($linkedItemUrl)->assertForbidden();
     $this->deleteJson($attachmentUrl)->assertForbidden();
 
-    $this->app['auth']->shouldUse('web');
-    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $linked->id])->assertNoContent();
     $this->app['auth']->forgetGuards();
+    $this->actingAs($linked, 'web');
     $this->getJson($itemsUrl)->assertOk()->assertJsonCount(2, 'data')
         ->assertJsonFragment(['id' => $ownItem->id, 'can_edit' => false])
         ->assertJsonFragment(['id' => $linkedItem->id, 'can_edit' => true]);
@@ -301,9 +299,22 @@ it('excludes accounts without a direct usable hop and materials licence', functi
     $role = match ($boundary) {
         'unavailable' => 'user',
         'api-only' => 'admin',
-        default => 'materials_admin',
+        'privileged-role' => 'materials_admin',
+        default => 'materials_moderator',
     };
     $target->assignRole(Role::findOrCreate($role, 'web'));
+    if ($boundary === 'unverified-link') {
+        $this->user->forceFill(['hopper_account_ids' => [$target->id]])->save();
+        $target->forceFill(['hopper_account_ids' => [$this->user->id]])->save();
+    } elseif (! in_array($boundary, ['unlinked', 'transitive', 'nonreciprocal'], true)) {
+        linkVerifiedHopperAccountsForTests($this->user, $target);
+    }
+
+    match ($boundary) {
+        'unconfirmed-target' => $target->forceFill(['confirmed_at' => null])->save(),
+        default => null,
+    };
+
     if ($boundary === 'two-factor') {
         $target->forceFill(['two_factor_secret' => 'test-secret', 'two_factor_confirmed_at' => now()])->save();
     }
@@ -316,7 +327,7 @@ it('excludes accounts without a direct usable hop and materials licence', functi
     if ($boundary === 'transitive') {
         $this->otherUser->forceFill(['hopper_account_ids' => [$target->id]])->save();
     }
-    if ($boundary !== 'unlinked') {
+    if (in_array($boundary, ['transitive', 'nonreciprocal'], true)) {
         $this->user->forceFill([
             'hopper_account_ids' => [$boundary === 'transitive' ? $this->otherUser->id : $target->id],
         ])->save();
@@ -337,18 +348,17 @@ it('excludes accounts without a direct usable hop and materials licence', functi
     $this->getJson("/api/admin/materials-v2/config?source_school_id={$school->id}")
         ->assertUnprocessable()->assertJsonValidationErrors('source_school_id');
     $this->getJson("/api/admin/materials-v2/items/{$item->id}")->assertForbidden();
-    if (in_array($boundary, ['two-factor', 'legacy-two-factor', 'inactive'], true)) {
-        $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $target->id])
-            ->assertStatus($boundary === 'inactive' ? 403 : 423);
-    }
-})->with(['unlinked', 'transitive', 'two-factor', 'legacy-two-factor', 'inactive', 'unavailable', 'api-only', 'unlicensed']);
+})->with([
+    'unlinked', 'transitive', 'nonreciprocal', 'unverified-link',
+    'unconfirmed-target', 'two-factor', 'legacy-two-factor', 'privileged-role', 'inactive', 'unavailable', 'api-only', 'unlicensed',
+]);
 
 it('offers an eligible linked school even when it has no materials', function () {
     $school = School::factory()->create();
     $school->licences()->attach(Licence::query()->sole()->id, ['valid_until' => now()->addYear()->toDateString()]);
     $account = User::factory()->create(['school_id' => $school->id]);
-    $account->assignRole('materials_admin');
-    $this->user->forceFill(['hopper_account_ids' => [$account->id]])->save();
+    $account->assignRole('materials_moderator');
+    linkVerifiedHopperAccountsForTests($this->user, $account);
 
     $this->actingAs($this->user, 'web');
     $this->getJson("/api/admin/materials-v2/config?source_school_id={$school->id}")

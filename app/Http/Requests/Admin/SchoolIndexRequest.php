@@ -48,6 +48,7 @@ class SchoolIndexRequest extends FormRequest
             'search_string' => 'nullable|string|max:255',
             'page' => 'nullable|integer',
             'expired_only' => 'nullable|boolean',
+            'archived_only' => 'nullable|boolean',
         ];
     }
 }

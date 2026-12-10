@@ -4563,7 +4563,7 @@ class MaterialService
     private function curriculumMaterialContextsForUser(User $user): array
     {
         return collect([$user])
-            ->merge($this->hopperService->linkedAccountUsers($user))
+            ->merge($this->hopperService->verifiedLinkedAccounts($user))
             ->map(function (User $account): ?array {
                 $workspaceId = $this->optionalActiveWorkspaceIdForUser($account);
                 if ($workspaceId === null) {

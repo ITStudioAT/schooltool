@@ -4,6 +4,8 @@ import {
     destroy as removeImportedTeacherAccount,
     destroyUser as removeRegisteredTeacherAccount,
     index as teacherAccountsIndex,
+    previewActiveState as previewTeacherAccountsActiveState,
+    previewImportedTeacherRemoval,
     setActiveState as setTeacherAccountsActiveState,
     setRole as setTeacherAccountRole,
     store as storeTeacherAccount,
@@ -79,10 +81,29 @@ export const useStudentsTimetablesTeachersListStore = defineStore('AdminStudents
             )
         },
 
-        async setAllActive(isActive) {
+        async previewAllActive(isActive) {
+            const notification = useNotificationStore()
+            this.pending_action = `bulk:${isActive ? 'active' : 'inactive'}`
+            try {
+                const response = await axios.post(previewTeacherAccountsActiveState.url(), { is_active: isActive })
+                return response.data.data
+            } catch (error) {
+                notification.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Vorschau konnte nicht geladen werden.',
+                    type: 'error',
+                    timeout: 3000,
+                })
+                return null
+            } finally {
+                this.pending_action = null
+            }
+        },
+
+        async setAllActive(isActive, preview) {
             return this.runTeacherAction(
                 `bulk:${isActive ? 'active' : 'inactive'}`,
-                () => axios.put(setTeacherAccountsActiveState.url(), { is_active: isActive }),
+                () => axios.put(setTeacherAccountsActiveState.url(), { is_active: isActive, preview }),
                 isActive ? 'Alle Lehrkräfte wurden aktiviert.' : 'Alle deaktivierbaren Lehrkräfte wurden deaktiviert.',
             )
         },
@@ -115,9 +136,21 @@ export const useStudentsTimetablesTeachersListStore = defineStore('AdminStudents
             )
         },
 
-        async removeTeacher(teacher) {
+        async previewRemoval(teacher) {
+            this.action_message = ''
+            try {
+                const response = await axios.post(previewImportedTeacherRemoval.url(teacher.teacher_id))
+                return response.data.data
+            } catch (error) {
+                this.action_message = error.response?.data?.message || 'Die Löschvorschau konnte nicht geladen werden.'
+                useNotificationStore().notify({ type: 'error', status: error.response?.status, message: this.action_message })
+                return null
+            }
+        },
+
+        async removeTeacher(teacher, preview) {
             const request = teacher.user_id === null
-                ? () => axios.delete(removeImportedTeacherAccount.url(teacher.teacher_id))
+                ? () => axios.delete(removeImportedTeacherAccount.url(teacher.teacher_id), { data: { preview } })
                 : () => axios.delete(removeRegisteredTeacherAccount.url(teacher.user_id))
 
             return this.runTeacherAction(

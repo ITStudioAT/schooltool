@@ -102,15 +102,30 @@ export const useTeachersListStore = defineStore('AdminTeachersListStore', {
             }
         },
 
-        async deleteTeachers(data) {
+        async previewDeletion(ids) {
+            try {
+                const response = await axios.post(teachersListApi.previewDeleteTeachers(), { data: ids })
+                return response.data.data
+            } catch (error) {
+                useNotificationStore().notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Löschvorschau konnte nicht geladen werden.',
+                    type: 'error',
+                    timeout: this.timeout,
+                })
+                return null
+            }
+        },
+
+        async deleteTeachers(data, preview) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                this.answer = await axios.post(teachersListApi.deleteTeachers(), { data })
+                this.answer = await axios.post(teachersListApi.deleteTeachers(), { data, preview })
 
                 notification.notify({
-                    message: 'Löschbare Benutzer wurden gelöscht.',
+                    message: 'Die ausgewählten Lehrkräfte wurden aus der Lehrerliste entfernt.',
                     type: 'success',
                     timeout: 3000,
                 })

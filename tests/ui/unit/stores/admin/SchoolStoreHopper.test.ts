@@ -1,0 +1,64 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { consumeHopperLoginHint } from '@/helpers/hopperLogin'
+import { useAdminStore } from '@/stores/admin/AdminStore'
+import { useSchoolStore } from '@/stores/admin/SchoolStore'
+import { useNotificationStore } from '@/stores/spa/NotificationStore'
+
+const target = { email: 'ziel@example.test', school_id: 17, school_label: 'Zielschule' }
+const reauthentication = { reauthentication_required: true, redirect: '/admin/login', login_hint: target }
+
+beforeEach(() => {
+    setActivePinia(createPinia())
+    window.sessionStorage.clear()
+    vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+})
+
+afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+})
+
+it.each([
+    ['link', '/api/admin/hopper_accounts', { email: target.email, school_id: target.school_id }],
+    ['switch', '/api/admin/hopper_accounts/switch', { target_user_id: 37 }],
+] as const)('opens a normal login after pending %s without reporting success', async (action, endpoint, payload) => {
+    const data = { ...reauthentication, login_hint: { ...target, password: 'never persist', code: '000000' } }
+    const post = vi.fn().mockResolvedValue({ status: 202, data })
+    vi.stubGlobal('axios', { post })
+    const store = useSchoolStore()
+    store.hopper_accounts = [{ id: 21 }]
+    const result = action === 'link' ? await store.storeHopperAccount(payload) : await store.switchHopperAccount(37)
+
+    expect(result).toBe(false)
+    expect(post).toHaveBeenCalledExactlyOnceWith(endpoint, payload)
+    expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/admin/login')
+    expect(useNotificationStore().show).toBe(false)
+    expect(useAdminStore().is_loading).toBe(0)
+    expect(store.hopper_accounts).toEqual([{ id: 21 }])
+    expect(window.sessionStorage.getItem('schooltool.hopper-login')).not.toMatch(/password|code|never persist/)
+    expect(consumeHopperLoginHint()).toEqual(target)
+    expect(consumeHopperLoginHint()).toBeNull()
+})
+
+it('retains the existing success flow for completed links and fast switches', async () => {
+    const accounts = [{ id: 37 }]
+    const post = vi.fn().mockResolvedValueOnce({ status: 200, data: { data: accounts } }).mockResolvedValueOnce({ status: 204 })
+    vi.stubGlobal('axios', { post })
+    const store = useSchoolStore()
+
+    expect(await store.storeHopperAccount({ email: target.email, school_id: target.school_id })).toBe(true)
+    expect(store.hopper_accounts).toEqual(accounts)
+    expect(await store.switchHopperAccount(37)).toBe(true)
+    expect(useNotificationStore().message).toBe('Konto gewechselt.')
+    expect(window.location.assign).not.toHaveBeenCalled()
+    expect(consumeHopperLoginHint()).toBeNull()
+})
+
+it('discards hints attached to a foreign redirect and opens the local login', async () => {
+    vi.stubGlobal('axios', { post: vi.fn().mockResolvedValue({ status: 202, data: { ...reauthentication, redirect: '//external.example/admin/login' } }) })
+
+    expect(await useSchoolStore().switchHopperAccount(37)).toBe(false)
+    expect(window.location.assign).toHaveBeenCalledExactlyOnceWith('/admin/login')
+    expect(consumeHopperLoginHint()).toBeNull()
+})

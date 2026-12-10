@@ -13,6 +13,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 
+require_once dirname(__DIR__, 4).'/Support/VerifiedHopperAccounts.php';
+
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
@@ -183,9 +185,7 @@ test('teacher can attach hopper account material to curriculum documents while t
         'size_bytes' => 24,
     ]);
 
-    $this->teacher->forceFill([
-        'hopper_account_ids' => [$sourceTeacher->id],
-    ])->save();
+    linkVerifiedHopperAccountsForTests($this->teacher, $sourceTeacher);
 
     $attachResponse = $this->actingAs($this->teacher, 'sanctum')
         ->postJson("/api/admin/teaching/curricula/{$this->curriculum->id}/documents/attach-material", [

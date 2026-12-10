@@ -33,17 +33,31 @@ class ProfileSecurityConfirmation
 
     public const TEACHING_BACKUP_PORTAL_RECOVERY = 'teaching-backup-portal-recovery';
 
+    public const TEACHING_BACKUP_LEGACY_IMPORT = 'teaching-backup-legacy-import';
+
     public const PERSONAL_TEACHING_BACKUP_EXPORT = 'personal-teaching-backup-export';
 
     public const PERSONAL_TEACHING_BACKUP_RESTORE = 'personal-teaching-backup-restore';
 
+    public const PERSONAL_TEACHING_BACKUP_MAPPING = 'personal-teaching-backup-mapping';
+
     public const USER_ADMINISTRATION = 'user-administration';
+
+    public const SCHOOL_ADMIN_CHANGE = 'school-admin-change';
+
+    public const SCHOOL_LICENCE_ROLE_CHANGE = 'school-licence-role-change';
+
+    public const SCHOOL_DELETION = 'school-deletion';
 
     public const TIMETABLE_ACCOUNT_CHANGE = 'timetable-account-change';
 
     public const ADMIN_ACCOUNT_DELETE = 'admin-account-delete';
 
     public const ADMIN_ACCOUNT_STATUS = 'admin-account-status';
+
+    public const ADMIN_ACCOUNT_APPROVAL = 'admin-account-approval';
+
+    public const ROLE_CATALOG_CHANGE = 'role-catalog-change';
 
     public const SPECIALIST_ADMIN_INVITATION = 'specialist-admin-invitation';
 
@@ -57,11 +71,16 @@ class ProfileSecurityConfirmation
         self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
         self::TEACHING_BACKUP_PORTAL_RECOVERY, self::PERSONAL_TEACHING_BACKUP_RESTORE, self::USER_ADMINISTRATION,
         self::TIMETABLE_ACCOUNT_CHANGE, self::ADMIN_ACCOUNT_DELETE, self::ADMIN_ACCOUNT_STATUS,
+        self::ADMIN_ACCOUNT_APPROVAL, self::ROLE_CATALOG_CHANGE, self::TEACHING_BACKUP_LEGACY_IMPORT, self::PERSONAL_TEACHING_BACKUP_MAPPING,
+        self::SCHOOL_ADMIN_CHANGE, self::SCHOOL_DELETION, self::SCHOOL_LICENCE_ROLE_CHANGE,
     ];
 
     private const CONTEXT_PURPOSES = [
         self::TEACHING_BACKUP_PARTIAL_RESTORE, self::TEACHING_BACKUP_PORTAL_RECOVERY,
         self::TIMETABLE_ACCOUNT_CHANGE, self::ADMIN_ACCOUNT_DELETE, self::ADMIN_ACCOUNT_STATUS,
+        self::ADMIN_ACCOUNT_APPROVAL, self::ROLE_CATALOG_CHANGE, self::TEACHING_BACKUP_LEGACY_IMPORT,
+        self::PERSONAL_TEACHING_BACKUP_MAPPING, self::PERSONAL_TEACHING_BACKUP_RESTORE,
+        self::USER_ADMINISTRATION, self::SCHOOL_ADMIN_CHANGE, self::SCHOOL_DELETION, self::SCHOOL_LICENCE_ROLE_CHANGE,
     ];
 
     public function __construct(
@@ -90,6 +109,7 @@ class ProfileSecurityConfirmation
             'target_id' => ['required_if:purpose,'.implode(',', [
                 self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
                 self::TEACHING_BACKUP_PORTAL_RECOVERY, self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PERSONAL_TEACHING_BACKUP_RESTORE,
+                self::PERSONAL_TEACHING_BACKUP_MAPPING, self::SCHOOL_LICENCE_ROLE_CHANGE,
             ]), 'nullable', 'integer', 'min:1'],
         ]);
         if (! $user->getAuthPassword() || ! Hash::check($data['password'], $user->getAuthPassword())) {

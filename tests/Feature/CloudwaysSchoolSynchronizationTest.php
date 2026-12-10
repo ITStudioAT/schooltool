@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\School;
+use App\Models\SchoolLifecycleArchive;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\CloudwaysSchoolSynchronizationService;
@@ -149,4 +150,26 @@ test('shared reference comparison ignores timezone differences in timestamps', f
     expect($method->invoke($service, $cloudwaysRole))
         ->toBe($method->invoke($service, $localRole))
         ->not->toBe($method->invoke($service, [...$localRole, 'is_admin' => 1]));
+});
+
+test('school synchronization neither picks an archived origin nor copies the environment-bound restore ledger', function () {
+    SchoolLifecycleArchive::create([
+        'school_id' => $this->school->id,
+        'archived_by' => $this->superAdmin->id,
+        'archived_at' => now(),
+        'restored_by' => $this->superAdmin->id,
+        'restored_at' => now(),
+        'restore_state' => ['example' => 'encrypted data'],
+    ]);
+
+    $connection = DB::connection();
+    $service = app(CloudwaysSchoolSynchronizationService::class);
+    $capture = new ReflectionMethod($service, 'captureGraph');
+    $graph = $capture->invoke($service, $connection, $this->school->id, true);
+    expect($graph['rows'])->not->toHaveKey('school_lifecycle_archives');
+
+    $this->school->delete();
+    $remoteSchool = new ReflectionMethod($service, 'remoteSchool');
+    expect(fn () => $remoteSchool->invoke($service, $connection, $this->school))
+        ->toThrow(HttpException::class, 'Die Schule ist auf Cloudways archiviert.');
 });

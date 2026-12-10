@@ -27,12 +27,14 @@ class TeachingBackupArchiveReader
 
     public const MAX_JSON_LINE_BYTES = 1024 * 1024;
 
+    public function __construct(private readonly TeachingBackupEnvelope $envelope) {}
+
     /**
      * @return array<string, mixed>
      *
      * @throws JsonException
      */
-    public function readStorage(string $diskName, string $path): array
+    public function readStorage(string $diskName, string $path, ?array $expectedIntegrity = null): array
     {
         $stream = Storage::disk($diskName)->readStream($path);
 
@@ -47,8 +49,8 @@ class TeachingBackupArchiveReader
         }
 
         try {
-            if (! $this->isZipPath($temporaryPath)) {
-                return $this->readPath($temporaryPath);
+            if ($expectedIntegrity !== null || ! $this->isZipPath($temporaryPath)) {
+                return $this->readPath($temporaryPath, $expectedIntegrity);
             }
 
             return $this->readZip($temporaryPath, [
@@ -65,7 +67,32 @@ class TeachingBackupArchiveReader
      *
      * @throws JsonException
      */
-    public function readPath(string $path): array
+    public function readPath(string $path, ?array $expectedIntegrity = null): array
+    {
+        if ($this->envelope->recognizes($path)) {
+            $opened = $this->envelope->open($path);
+            if ($expectedIntegrity !== null && (! hash_equals($opened['integrity']['sha256'], (string) ($expectedIntegrity['sha256'] ?? ''))
+                || $opened['integrity']['origin'] !== ($expectedIntegrity['origin'] ?? null)
+                || $opened['integrity']['key_id'] !== ($expectedIntegrity['key_id'] ?? null)
+                || $opened['integrity']['signing_key_id'] !== ($expectedIntegrity['signing_key_id'] ?? null))) {
+                throw new JsonException('Backup envelope does not match the stored backup record.');
+            }
+
+            return $this->readPlainPath($opened['file']->path) + [
+                '_archive_integrity' => $opened['integrity'],
+                '_archive_workspace' => $opened['file'],
+            ];
+        }
+
+        if ($expectedIntegrity !== null) {
+            throw new JsonException('The stored backup requires an authenticated envelope.');
+        }
+
+        return $this->readPlainPath($path);
+    }
+
+    /** @return array<string, mixed> */
+    private function readPlainPath(string $path): array
     {
         $stream = fopen($path, 'rb');
 
@@ -82,6 +109,10 @@ class TeachingBackupArchiveReader
             ]);
         }
 
+        $size = filesize($path);
+        if ($size === false || $size > self::MAX_CONTAINER_BYTES) {
+            throw new JsonException('Backup file exceeds the permitted size.');
+        }
         $content = file_get_contents($path);
 
         if (! is_string($content) || trim($content) === '') {
@@ -96,6 +127,16 @@ class TeachingBackupArchiveReader
 
         if (($payload['meta']['format_version'] ?? null) !== 1) {
             throw new JsonException('Raw JSON backups must use the legacy version one format.');
+        }
+        unset($payload['_archive_integrity'], $payload['_archive_workspace']);
+        unset($payload['meta']['content_hash']);
+        if (is_array($payload['files'] ?? null)) {
+            foreach ($payload['files'] as &$file) {
+                if (is_array($file)) {
+                    $file = array_filter($file, fn (string|int $key): bool => ! str_starts_with((string) $key, '_'), ARRAY_FILTER_USE_KEY);
+                }
+            }
+            unset($file);
         }
 
         return $payload;
@@ -717,9 +758,9 @@ class TeachingBackupArchiveReader
         }
 
         try {
-            $bytes = stream_copy_to_stream($source, $target, self::MAX_CONTAINER_BYTES + 1);
-            if ($bytes === false || $bytes > self::MAX_CONTAINER_BYTES) {
-                throw new RuntimeException('The backup stream could not be copied.');
+            $bytes = stream_copy_to_stream($source, $target, TeachingBackupEnvelope::MAX_ENVELOPE_BYTES + 1);
+            if ($bytes === false || $bytes > TeachingBackupEnvelope::MAX_ENVELOPE_BYTES) {
+                throw new JsonException('The backup stream could not be copied within the permitted size.');
             }
         } catch (Throwable $exception) {
             fclose($target);

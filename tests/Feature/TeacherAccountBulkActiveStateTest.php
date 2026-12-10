@@ -1,11 +1,13 @@
 <?php
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
 use App\Models\Teacher;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
 
@@ -68,8 +70,14 @@ it('sets every teacher roster entry active or inactive within the managers schoo
         'email' => 'other.school@example.test',
     ]);
 
-    $this->actingAs($manager)
-        ->putJson('/api/admin/students-timetables/teacher-list/active-state', ['is_active' => false])
+    $endpoint = '/api/admin/students-timetables/teacher-list/active-state';
+    $this->withHeader('Origin', config('app.url'))->actingAs($manager, 'web');
+    $preview = $this->postJson($endpoint.'/preview', ['is_active' => false])
+        ->assertOk()->assertJsonPath('data.registered_users', 1)->assertJsonPath('data.imported_teachers', 1)->json('data.preview');
+    $this->putJson($endpoint, ['is_active' => false, 'preview' => $preview])->assertStatus(428);
+    confirmSensitiveAdminAction($this, $manager, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+        context: ['action' => 'status', 'active' => false, 'preview' => $preview]);
+    $this->putJson($endpoint, ['is_active' => false, 'preview' => $preview])
         ->assertSuccessful()
         ->assertJsonPath('data.is_active', false);
 
@@ -81,9 +89,16 @@ it('sets every teacher roster entry active or inactive within the managers schoo
         ->and((bool) $protectedSuperAdmin->fresh()->is_active)->toBeTrue()
         ->and((bool) $otherSchoolTeacher->fresh()->is_active)->toBeTrue()
         ->and((bool) $otherSchoolImportedTeacher->fresh()->is_active)->toBeTrue();
+    $audit = AdminUserChangeAudit::where('event', 'imported_teacher_status_changed')->sole();
+    expect($audit->target_id)->toBe($importedTeacher->id)
+        ->and($audit->before)->toBe(['is_active' => true])
+        ->and($audit->after)->toBe(['is_active' => false]);
 
-    $this->actingAs($manager)
-        ->putJson('/api/admin/students-timetables/teacher-list/active-state', ['is_active' => true])
+    $preview = $this->postJson($endpoint.'/preview', ['is_active' => true])
+        ->assertOk()->assertJsonPath('data.registered_users', 3)->assertJsonPath('data.imported_teachers', 1)->json('data.preview');
+    confirmSensitiveAdminAction($this, $manager, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+        context: ['action' => 'status', 'active' => true, 'preview' => $preview]);
+    $this->putJson($endpoint, ['is_active' => true, 'preview' => $preview])
         ->assertSuccessful()
         ->assertJsonPath('data.is_active', true);
 
@@ -92,6 +107,28 @@ it('sets every teacher roster entry active or inactive within the managers schoo
         ->and((bool) $importedTeacher->fresh()->is_active)->toBeTrue()
         ->and((bool) $otherSchoolTeacher->fresh()->is_active)->toBeTrue()
         ->and((bool) $otherSchoolImportedTeacher->fresh()->is_active)->toBeTrue();
+});
+
+it('rejects a changed roster or direction after confirming an active state preview', function () {
+    $manager = createTeacherRosterManager();
+    $teacher = User::factory()->create([
+        'school_id' => $manager->school_id, 'is_active' => true, 'students_timetables_teacher_listed' => true,
+    ]);
+    $endpoint = '/api/admin/students-timetables/teacher-list/active-state';
+    $this->withHeader('Origin', config('app.url'))->actingAs($manager, 'web');
+    $preview = $this->postJson($endpoint.'/preview', ['is_active' => false])->assertOk()->json('data.preview');
+    confirmSensitiveAdminAction($this, $manager, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+        context: ['action' => 'status', 'active' => false, 'preview' => $preview]);
+
+    $this->putJson($endpoint, ['is_active' => true, 'preview' => $preview])->assertConflict();
+    $importedTeacher = Teacher::query()->create([
+        'school_id' => $manager->school_id, 'short' => 'NEW', 'last_name' => 'Import', 'email' => 'new-import@example.test',
+    ]);
+    $this->putJson($endpoint, ['is_active' => false, 'preview' => $preview])->assertConflict();
+
+    expect((bool) $teacher->fresh()->is_active)->toBeTrue()
+        ->and($importedTeacher->fresh()->is_active)->toBeTrue()
+        ->and(AdminUserChangeAudit::count())->toBe(0);
 });
 
 it('validates the requested bulk active state', function () {

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Support\SchoolSecurityChange;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
@@ -13,7 +14,7 @@ class SchoolDeleteAdminRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return Auth::check();
+        return Auth::user()?->hasRole('super_admin') ?? false;
     }
 
     /**
@@ -23,9 +24,9 @@ class SchoolDeleteAdminRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
-            'admin_id' => ['required', 'integer', 'exists:users,id'],
-            'is_delete_complete' => ['boolean'],
+        return SchoolSecurityChange::removeAdminRules() + [
+            'admin_id' => ['required', 'integer', 'min:1'],
+            'action' => ['required', 'in:revoke,delete'],
         ];
     }
 }

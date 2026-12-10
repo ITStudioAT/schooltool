@@ -100,7 +100,7 @@ describe('Teaching data backup page', () => {
         expect(ctx.creating).toBe(false)
     })
 
-    it('imports an external backup file and prepends it to the list', async () => {
+    it('imports an authenticated archive and prepends it to the list', async () => {
         vi.mocked(axios.post).mockResolvedValueOnce({
             data: {
                 data: { id: 3, filename: 'external.json' },
@@ -110,10 +110,11 @@ describe('Teaching data backup page', () => {
             },
         })
 
+        const file = new File(['STBACKUP\x01'], 'external.schooltool-backup')
         const event = {
             target: {
-                files: [new File(['{}'], 'external.json', { type: 'application/json' })],
-                value: 'external.json',
+                files: [file],
+                value: 'external.schooltool-backup',
             },
         }
         const ctx: Record<string, unknown> = {
@@ -122,6 +123,7 @@ describe('Teaching data backup page', () => {
             error: '',
             import_notice: '',
             loadBackups: vi.fn(),
+            uploadBackup: (DataBackup as any).methods.uploadBackup,
         }
 
         await (DataBackup as any).methods.importBackup.call(ctx, event)
@@ -156,12 +158,6 @@ describe('Teaching data backup page', () => {
             },
         })
 
-        const event = {
-            target: {
-                files: [new File(['{}'], 'external.json', { type: 'application/json' })],
-                value: 'external.json',
-            },
-        }
         const ctx: Record<string, unknown> = {
             backups: [{ id: 1, filename: 'old-backup.json' }],
             importing: false,
@@ -170,12 +166,29 @@ describe('Teaching data backup page', () => {
             loadBackups: vi.fn(),
         }
 
-        await (DataBackup as any).methods.importBackup.call(ctx, event)
+        await (DataBackup as any).methods.uploadBackup.call(ctx, new File(['STBACKUP\x01'], 'external.schooltool-backup'))
 
         expect(ctx.backups).toEqual([{ id: 1, filename: 'old-backup.json' }])
         expect(ctx.import_notice).toBe('Diese Backup-Datei ist bereits vorhanden. Der vorhandene Eintrag wurde verwendet.')
         expect(ctx.importing).toBe(false)
-        expect(event.target.value).toBe('')
+    })
+
+    it('asks for confirmation of the exact legacy upload before sending the file', async () => {
+        const bytes = new TextEncoder().encode('{}').buffer
+        const file = new File(['{}'], 'legacy.json')
+        Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes })
+        Object.defineProperty(file, 'slice', { value: () => ({ arrayBuffer: async () => bytes }) })
+        const uploadBackup = vi.fn()
+        const ctx = { can_import_legacy: true, legacy_import_confirmation_open: false, legacy_import_context: null, uploadBackup }
+        const methods = (DataBackup as any).methods
+
+        await methods.importBackup.call(ctx, { target: { files: [file], value: 'legacy.json' } })
+
+        expect(ctx.legacy_import_confirmation_open).toBe(true)
+        expect(ctx.legacy_import_context).toEqual({ archive_sha256: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a' })
+        expect(uploadBackup).not.toHaveBeenCalled()
+        await methods.importConfirmedLegacyBackup.call(ctx)
+        expect(uploadBackup).toHaveBeenCalledExactlyOnceWith(file)
     })
 
     it('opens the delete confirmation dialog', () => {

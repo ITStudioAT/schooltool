@@ -96,6 +96,7 @@ class AdminEmailCodes
             $user->email,
             $user instanceof User ? $user->email_2fa : null,
             $user instanceof User ? $user->getAuthPassword() : null,
+            $user instanceof User ? $user->auth_session_version : null,
             $address,
             $context,
             $code,

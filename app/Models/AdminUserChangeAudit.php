@@ -8,7 +8,7 @@ class AdminUserChangeAudit extends Model
 {
     public const UPDATED_AT = null;
 
-    protected $fillable = ['school_id', 'actor_id', 'target_id', 'before', 'after'];
+    protected $fillable = ['school_id', 'actor_id', 'target_id', 'event', 'before', 'after'];
 
     protected $hidden = ['before', 'after'];
 
@@ -17,6 +17,7 @@ class AdminUserChangeAudit extends Model
         return [
             'before' => 'encrypted:array',
             'after' => 'encrypted:array',
+            'archived_at' => 'immutable_datetime',
         ];
     }
 }

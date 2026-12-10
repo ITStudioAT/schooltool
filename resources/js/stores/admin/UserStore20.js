@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
-import { editDetails } from '@/actions/App/Http/Controllers/Admin/UserController'
+import { editDetails, markAccountStatus as markAccountStatusRequest } from '@/actions/App/Http/Controllers/Admin/UserController'
 
 export const useUserStore = defineStore('AdminUser20Store', {
     state: () => ({
@@ -153,21 +153,25 @@ export const useUserStore = defineStore('AdminUser20Store', {
             }
         },
 
-        async markAccountStatus(userIdOrIds, field) {
+        async markAccountStatus(userIdOrIds, field, reason) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
                 const userIds = Array.isArray(userIdOrIds) ? userIdOrIds.map((id) => Number(id)).filter((id) => id > 0) : [Number(userIdOrIds)]
-                const response = await axios.post(`/api/admin/users20/mark_account_status`, {
+                const response = await axios.post(markAccountStatusRequest.url(), {
                     user_ids: userIds,
                     field,
+                    reason,
                 })
                 for (const updatedUser of response.data.data) {
                     const userIndex = this.users.findIndex((user) => user.id === updatedUser.id)
                     if (userIndex >= 0) {
                         this.users[userIndex] = updatedUser
                     }
+                }
+                if (field === 'verification_link') {
+                    notification.notify({ message: 'Bestätigungslink für offene E-Mail-Adressen angefordert.', type: 'success' })
                 }
                 return true
             } catch (error) {

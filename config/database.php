@@ -203,6 +203,18 @@ return [
             'prefix' => env('REDIS_PREFIX', ''),
         ],
 
+        'durable-queue' => [
+            'url' => env('REDIS_DURABLE_QUEUE_URL'),
+            'host' => env('REDIS_DURABLE_QUEUE_HOST', '127.0.0.1'),
+            'username' => env('REDIS_DURABLE_QUEUE_USERNAME'),
+            'password' => env('REDIS_DURABLE_QUEUE_PASSWORD'),
+            'port' => env('REDIS_DURABLE_QUEUE_PORT', '6380'),
+            'database' => 0,
+            'timeout' => 3,
+            'read_write_timeout' => 5,
+            'prefix' => env('REDIS_DURABLE_QUEUE_PREFIX', 'schooltool-queue:'),
+        ],
+
         'integration' => [
             'url' => env('REDIS_INTEGRATION_URL'),
             'host' => env('REDIS_INTEGRATION_HOST', '127.0.0.1'),

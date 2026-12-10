@@ -215,8 +215,8 @@
                                         rounded="lg"
                                         class="crud-action-btn-offset"
                                         prepend-icon="mdi-email-check"
-                                        @click="markSelectedAccountStatus('email_verified_at')">
-                                        E-Mail
+                                        @click="markSelectedAccountStatus('verification_link')">
+                                        Bestätigungslink
                                     </v-btn>
 
                                     <v-btn
@@ -341,10 +341,30 @@
             </v-card-text>
         </v-card>
     </v-dialog>
+    <v-dialog v-model="approvalDialog" max-width="480">
+        <v-card>
+            <v-card-title>{{ pendingApproval?.title }}</v-card-title>
+            <v-form @submit.prevent="confirmAccountApproval">
+                <v-card-text>
+                    <p class="mb-3">{{ pendingApproval?.ids.length }} ausgewählte Konten</p>
+                    <ul v-if="pendingApproval" class="mb-3 pl-5">
+                        <li v-for="account in pendingApproval.accounts" :key="account.id">{{ account.label }}</li>
+                    </ul>
+                    <v-textarea v-model="approvalReason" label="Begründung" counter="500" maxlength="500" />
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer />
+                    <v-btn variant="text" @click="approvalDialog = false">Abbrechen</v-btn>
+                    <v-btn type="submit" color="primary" :disabled="approvalReason.trim().length < 8">Weiter</v-btn>
+                </v-card-actions>
+            </v-form>
+        </v-card>
+    </v-dialog>
     <ProfileSecurityConfirmation v-model="inviteConfirmation" purpose="specialist-admin-invitation"
         title="Einladung bestätigen" @confirmed="createSpecialistInvitation" />
     <ProfileSecurityConfirmation v-model="administrationConfirmation" purpose="user-administration"
-        title="Benutzeränderung bestätigen" @confirmed="saveUser(data, true)" />
+        :context="pendingAdministration?.context" title="Benutzeränderung bestätigen"
+        @confirmed="saveUser(pendingAdministration?.data, true)" />
     <ProfileSecurityConfirmation v-if="pendingAccountChange" v-model="accountConfirmation"
         :purpose="pendingAccountChange.purpose" :context="pendingAccountChange.context"
         :title="pendingAccountChange.title" @confirmed="applyConfirmedAccountChange" />
@@ -399,8 +419,12 @@ export default {
             is_uploading: false,
             inviteConfirmation: false,
             administrationConfirmation: false,
+            pendingAdministration: null,
             accountConfirmation: false,
             pendingAccountChange: null,
+            approvalDialog: false,
+            pendingApproval: null,
+            approvalReason: '',
             invitationBusy: false,
             invitationUrl: '',
         }
@@ -480,14 +504,41 @@ export default {
                 return
             }
 
+            if (change.purpose === 'admin-account-approval') {
+                await this.userStore.markAccountStatus(ids, change.context.field, change.context.reason)
+                await this.userStore.index(this.meta.current_page)
+                return
+            }
             await this.userStore.toggleIsActive(ids[0], active)
             await this.userStore.index(this.meta.current_page)
         },
 
-        async markSelectedAccountStatus(field) {
+        markSelectedAccountStatus(field) {
             if (this.selected_users.length === 0) { return }
-            await this.userStore.markAccountStatus(this.selected_users, field)
-            await this.userStore.index(this.meta.current_page)
+            const title = field === 'verification_link' ? 'Bestätigungslink anfordern' : 'Konten freigeben'
+            const ids = this.selected_users.map(Number)
+            const accounts = ids.map(id => {
+                const user = this.selectedUser(id)
+                const name = [user?.first_name, user?.last_name].filter(Boolean).join(' ')
+                return { id, label: name ? `${name} (Konto ${id})` : `Konto ${id}` }
+            })
+            this.pendingApproval = { ids, accounts, field, title }
+            this.approvalReason = ''
+            this.approvalDialog = true
+        },
+
+        confirmAccountApproval() {
+            const reason = this.approvalReason.trim()
+            const approval = this.pendingApproval
+            if (!approval || reason.length < 8 || reason.length > 500) return
+
+            this.pendingAccountChange = {
+                purpose: 'admin-account-approval',
+                context: { ids: approval.ids, field: approval.field, reason },
+                title: approval.title,
+            }
+            this.approvalDialog = false
+            this.accountConfirmation = true
         },
 
         async copyText(value) {
@@ -568,7 +619,7 @@ export default {
         },
 
         async saveUser(data, confirmed = false) {
-            if (this.is_uploading) { return }
+            if (!data || this.is_uploading) { return }
             this.is_valid = false
             await this.$refs.form.validate()
             if (!this.is_valid) { return }
@@ -580,10 +631,20 @@ export default {
             const rolesBefore = this.normalizeRoleNames(existing?.roles)
             const rolesChanged = (data.roles || []).some((role) => Boolean(role.checked) !== rolesBefore.includes(role.name))
             if (!confirmed && (rolesChanged || (data.id && data.email !== existing?.email))) {
+                this.pendingAdministration = {
+                    data: JSON.parse(JSON.stringify(data)),
+                    context: {
+                        action: data.id ? 'update' : 'create',
+                        id: data.id || undefined,
+                        email: data.email,
+                        roles: (data.roles || []).map(role => ({ name: role.name, checked: Boolean(role.checked) })),
+                    },
+                }
                 this.administrationConfirmation = true
                 return
             }
 
+            this.pendingAdministration = null
             if (data.id) {
                 if (!(await this.userStore.update(data))) { return }
                 await this.userStore.index(this.meta.current_page)

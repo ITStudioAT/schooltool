@@ -140,7 +140,7 @@ class InstallUpdateService
 
     public function pruneOrphanPrivateSchoolFolders(bool $delete = true): array
     {
-        $schoolIds = School::query()->pluck('id')->map(fn ($id) => (string) $id)->all();
+        $schoolIds = School::withTrashed()->pluck('id')->map(fn ($id) => (string) $id)->all();
         $schoolIdLookup = array_fill_keys($schoolIds, true);
         $orphanPaths = [];
 

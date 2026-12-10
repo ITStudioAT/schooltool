@@ -71,21 +71,24 @@ class TeachingBackupService
      */
     private function createForScope(User $user, int $schoolId, int $schoolyearId, string $kind): TeachingBackup
     {
+        app(TeachingBackupEnvelope::class)->assertCanSeal();
         $payload = $this->payloadForScope($user, $schoolId, $schoolyearId);
         $filename = sprintf(
-            'teaching-backup-school-%d-schoolyear-%d-%s.zip',
+            'teaching-backup-school-%d-schoolyear-%d-%s.%s',
             $schoolId,
             $schoolyearId,
-            now()->format('Ymd-His')
+            now()->format('Ymd-His'),
+            TeachingBackupEnvelope::EXTENSION,
         );
         $path = sprintf(
-            'teaching-backups/%d/%d/%s-%s.zip',
+            'teaching-backups/%d/%d/%s-%s.%s',
             $schoolId,
             $schoolyearId,
             pathinfo($filename, PATHINFO_FILENAME),
-            Str::lower(Str::random(8))
+            Str::lower(Str::random(8)),
+            TeachingBackupEnvelope::EXTENSION,
         );
-        $summary = $this->archiveWriter->write($payload, 'local', $path);
+        $summary = $this->archiveWriter->write($payload, 'local', $path, encrypt: true);
         $summary['backup_kind'] = $kind;
 
         try {
@@ -205,8 +208,10 @@ class TeachingBackupService
 
         $summary = $this->summaryForPayload($payload);
         $summary['backup_kind'] = 'imported';
-        $isZip = $this->archiveReader->isZipPath($sourcePath);
-        $extension = $isZip ? 'zip' : 'json';
+        $sealed = isset($payload['_archive_integrity']) ? null : app(TeachingBackupEnvelope::class)->seal($sourcePath, legacy: true);
+        $summary['archive_integrity'] = $sealed['integrity'] ?? $payload['_archive_integrity'];
+        $summary['container_format'] = 'encrypted';
+        $extension = TeachingBackupEnvelope::EXTENSION;
         $filename = $this->importFilename($originalFilename, $extension);
         $path = sprintf(
             'teaching-backups/%d/%d/imported-%s-%s.%s',
@@ -217,7 +222,7 @@ class TeachingBackupService
             $extension
         );
         $partPath = "{$path}.part-".Str::lower(Str::random(12));
-        $sourceStream = fopen($sourcePath, 'rb');
+        $sourceStream = fopen($sealed['file']->path ?? $sourcePath, 'rb');
 
         if ($sourceStream === false) {
             throw new JsonException('Backup file could not be read.');
@@ -426,9 +431,15 @@ class TeachingBackupService
      * @throws JsonException
      * @throws ValidationException
      */
-    public function assertRestorable(TeachingBackup $backup): void
+    public function assertRestorable(TeachingBackup $backup, bool $verifyScope = false): void
     {
-        $this->validatedRestorePayload($backup);
+        $payload = $this->validatedRestorePayload($backup);
+        if ($verifyScope && ((int) ($payload['meta']['school_id'] ?? 0) !== (int) $backup->school_id
+            || (int) ($payload['meta']['schoolyear_id'] ?? 0) !== (int) $backup->schoolyear_id
+            || (int) ($payload['tables']['schools'][0]['id'] ?? 0) !== (int) $backup->school_id
+            || (int) ($payload['tables']['schoolyears'][0]['id'] ?? 0) !== (int) $backup->schoolyear_id)) {
+            throw new JsonException('The backup belongs to a different school or schoolyear.');
+        }
     }
 
     public function deleteWhenIdle(TeachingBackup $backup): bool
@@ -437,6 +448,9 @@ class TeachingBackupService
             $stored = TeachingBackup::query()->lockForUpdate()->find($backup->id);
             if ($stored === null) {
                 return true;
+            }
+            if (isset($stored->summary['legacy_migration_source'])) {
+                return false;
             }
             if (TeachingBackupRestoreRun::query()->whereIn('status', self::ACTIVE_RESTORE_STATUSES)
                 ->where(fn ($query) => $query->where('teaching_backup_id', $stored->id)->orWhere('pre_restore_backup_id', $stored->id))
@@ -786,7 +800,12 @@ class TeachingBackupService
      */
     private function readPayload(TeachingBackup $backup): array
     {
-        return $this->archiveReader->readStorage($backup->disk, $backup->path);
+        $integrity = $backup->summary['archive_integrity'] ?? null;
+        if (($backup->summary['container_format'] ?? null) === 'encrypted' && ! is_array($integrity)) {
+            throw new JsonException('The stored backup integrity metadata is missing.');
+        }
+
+        return $this->archiveReader->readStorage($backup->disk, $backup->path, $integrity);
     }
 
     /**
@@ -814,7 +833,7 @@ class TeachingBackupService
     private function importFilename(string $originalFilename, string $extension): string
     {
         $filename = trim($originalFilename) !== '' ? basename($originalFilename) : "imported-teaching-backup.{$extension}";
-        $filename = preg_replace('/\.(json|zip)\z/i', '', $filename) ?? $filename;
+        $filename = preg_replace('/\.(json|zip|schooltool-backup)\z/i', '', $filename) ?? $filename;
 
         return "{$filename}.{$extension}";
     }
@@ -831,27 +850,31 @@ class TeachingBackupService
         }
 
         $contentHash = $this->payloadContentHash($payload);
+        $origin = $payload['_archive_integrity']['origin'] ?? 'legacy';
 
         return TeachingBackup::query()
             ->where('school_id', $user->school_id)
             ->where('schoolyear_id', $user->schoolyear_id)
             ->latest()
             ->get()
-            ->first(fn (TeachingBackup $backup): bool => $this->backupMatchesPayload($backup, $backupCreatedAt, $contentHash));
+            ->first(fn (TeachingBackup $backup): bool => $this->backupMatchesPayload($backup, $backupCreatedAt, $contentHash, $origin));
     }
 
-    private function backupMatchesPayload(TeachingBackup $backup, string $backupCreatedAt, string $contentHash): bool
+    private function backupMatchesPayload(TeachingBackup $backup, string $backupCreatedAt, string $contentHash, string $origin): bool
     {
         $summary = $backup->summary ?? [];
-
-        if (($summary['backup_created_at'] ?? null) === $backupCreatedAt && ($summary['content_hash'] ?? null) === $contentHash) {
-            return true;
-        }
-
-        if (isset($summary['content_hash'])) {
+        if (($summary['archive_integrity']['origin'] ?? 'legacy') !== $origin) {
             return false;
         }
 
+        if (isset($summary['content_hash']) && (($summary['backup_created_at'] ?? null) !== $backupCreatedAt
+            || $summary['content_hash'] !== $contentHash)) {
+            return false;
+        }
+
+        if (! Storage::disk($backup->disk)->exists($backup->path)) {
+            return false;
+        }
         try {
             $payload = $this->readPayload($backup);
         } catch (JsonException) {
@@ -2920,6 +2943,8 @@ class TeachingBackupService
         if (is_string($archiveContentHash) && preg_match('/\A[a-f0-9]{64}\z/', $archiveContentHash) === 1) {
             return $archiveContentHash;
         }
+
+        unset($payload['_archive_integrity'], $payload['_archive_workspace']);
 
         return hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
     }

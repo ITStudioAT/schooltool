@@ -33,10 +33,13 @@ beforeEach(function () {
 });
 
 test('backup downloads preserve binary bytes across multiple chunks and private headers', function (string $format, string $contentType) {
-    $content = $format === 'zip'
-        ? "PK\x03\x04".str_repeat("\x00\xff\x80\r\n", 5000)
-        : json_encode(['data' => str_repeat('Unterricht', 3000)], JSON_THROW_ON_ERROR);
-    $this->backup->filename = "Sicherung.{$format}";
+    $content = match ($format) {
+        'zip' => "PK\x03\x04".str_repeat("\x00\xff\x80\r\n", 5000),
+        'encrypted' => "STBACKUP\x01".str_repeat("\x00\xff\x80\r\n", 5000),
+        default => json_encode(['data' => str_repeat('Unterricht', 3000)], JSON_THROW_ON_ERROR),
+    };
+    $extension = $format === 'encrypted' ? 'schooltool-backup' : $format;
+    $this->backup->filename = "Sicherung.{$extension}";
     $this->backup->summary = ['container_format' => $format];
     Storage::disk('local')->put($this->backup->path, $content);
     $this->profileSecurity->shouldReceive('assertConfirmed')->once()
@@ -45,7 +48,7 @@ test('backup downloads preserve binary bytes across multiple chunks and private 
     $response = TestResponse::fromBaseResponse($this->controller->download($this->request, $this->backup, $this->profileSecurity));
 
     $response->assertOk()
-        ->assertDownload("Sicherung.{$format}")
+        ->assertDownload("Sicherung.{$extension}")
         ->assertHeader('Content-Type', $contentType)
         ->assertHeader('Content-Length', (string) strlen($content))
         ->assertHeader('X-Content-Type-Options', 'nosniff');
@@ -54,7 +57,22 @@ test('backup downloads preserve binary bytes across multiple chunks and private 
 })->with([
     'ZIP' => ['zip', 'application/zip'],
     'legacy JSON' => ['json', 'application/json'],
+    'encrypted envelope' => ['encrypted', 'application/octet-stream'],
 ]);
+
+test('a backup marked as encrypted cannot download substituted plaintext', function () {
+    $this->backup->summary = ['container_format' => 'encrypted'];
+    Storage::disk('local')->put($this->backup->path, '{"data":"Plain text"}');
+    $this->profileSecurity->shouldReceive('assertConfirmed')->once()
+        ->with($this->request, $this->actor, ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT);
+
+    try {
+        $this->controller->download($this->request, $this->backup, $this->profileSecurity);
+        $this->fail('A backup marked as encrypted served plaintext.');
+    } catch (HttpException $exception) {
+        expect($exception->getStatusCode())->toBe(422);
+    }
+});
 
 test('backup downloads reject another school or schoolyear', function (string $scope) {
     $this->backup->{$scope} = 99;

@@ -35,6 +35,7 @@ async function setup(path: string, origin: string = path) {
                 'v-list': { template: '<div><slot /></div>' },
                 'v-list-item': { template: '<div><slot name="title" /><slot /></div>' },
                 'v-divider': true, 'v-icon': true, 'v-chip': true, 'v-switch': true, 'v-checkbox': true,
+                'v-textarea': true,
                 SearchField: true, Pagination: true, FileUpload: true, TeachersListImportDialog: true,
             },
         },

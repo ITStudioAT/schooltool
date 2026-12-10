@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\School;
 use App\Models\User;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 class UserHopperService
@@ -56,24 +55,49 @@ class UserHopperService
      */
     public function switchableAccountUsers(User $user): Collection
     {
-        $accountIds = User::query()->whereKey($user->id)->value('hopper_account_ids');
-
-        return $this->availableHopperTargets($this->normalizeHopperAccountIds($accountIds))
-            ->filter(fn (User $target): bool => $this->isActiveHopperTarget($target) && ! $this->requiresTwoFactor($target))
+        return $this->verifiedLinkedAccounts($user)
+            ->reject(fn (User $target): bool => $this->requiresTwoFactor($target))
             ->values();
+    }
+
+    /** @return Collection<int, User> */
+    public function verifiedLinkedAccounts(User $user): Collection
+    {
+        $user = $user->fresh();
+
+        return $user === null ? collect() : $this->verifiedLinkedAccountsFromCurrentState($user);
     }
 
     /** @return Collection<int, User> */
     public function linkedAccountsWithSameVerifiedEmail(User $user): Collection
     {
-        if (! $this->isActiveHopperTarget($user) || ! $user->email_verified_at) {
+        $user = $user->fresh();
+        if ($user === null || ! $user->email_verified_at) {
             return collect();
         }
 
+        $email = trim((string) $user->email);
+        if ($email === '') {
+            return collect();
+        }
+
+        return $this->verifiedLinkedAccountsFromCurrentState($user)
+            ->filter(fn (User $account): bool => $account->email_verified_at
+                && strcasecmp($email, trim((string) $account->email)) === 0)
+            ->values();
+    }
+
+    /** @return Collection<int, User> */
+    private function verifiedLinkedAccountsFromCurrentState(User $user): Collection
+    {
+        if (! $this->isActiveHopperTarget($user)) {
+            return collect();
+        }
+
+        $authentication = app(HopperAuthentication::class);
+
         return $this->availableHopperTargets($this->normalizeHopperAccountIds($user->hopper_account_ids))
-            ->filter(fn (User $account): bool => $this->isActiveHopperTarget($account) && $account->email_verified_at
-                && strcasecmp(trim($user->email), trim($account->email)) === 0
-                && in_array($user->id, $this->normalizeHopperAccountIds($account->hopper_account_ids), true))
+            ->filter(fn (User $account): bool => $authentication->verifiedLink($user, $account))
             ->values();
     }
 
@@ -243,7 +267,8 @@ class UserHopperService
     public function removeHopperAccount(User $user, int $targetUserId): array
     {
         DB::transaction(function () use ($user, $targetUserId) {
-            $freshUser = $user->fresh();
+            $accounts = User::query()->whereIn('id', [$user->id, $targetUserId])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $freshUser = $accounts->get($user->id);
             if (! $freshUser) {
                 abort(404, 'Das aktuelle Konto wurde nicht gefunden.');
             }
@@ -257,7 +282,7 @@ class UserHopperService
                 'hopper_account_ids' => $userAccountIds,
             ])->save();
 
-            $targetUser = User::find($targetUserId);
+            $targetUser = $accounts->get($targetUserId);
             if (! $targetUser) {
                 return;
             }
@@ -270,6 +295,7 @@ class UserHopperService
             $targetUser->forceFill([
                 'hopper_account_ids' => $targetAccountIds,
             ])->save();
+            app(HopperAuthentication::class)->revokeVerifiedLink($freshUser->id, $targetUser->id);
         });
 
         $refreshedUser = $user->fresh();
@@ -277,7 +303,7 @@ class UserHopperService
         return $this->loadHopperAccounts($refreshedUser instanceof User ? $refreshedUser : $user);
     }
 
-    public function switchToHopperAccount(User $user, int $targetUserId): User
+    public function linkedHopperTarget(User $user, int $targetUserId): User
     {
         $accountIds = $this->normalizeHopperAccountIds($user->hopper_account_ids);
         if (! in_array($targetUserId, $accountIds, true)) {
@@ -295,27 +321,6 @@ class UserHopperService
         if (! $this->canUseAsHopperTarget($targetUser) || ! $this->isActiveHopperTarget($targetUser)) {
             abort(403, 'Dieses Hopper-Konto ist nicht mehr verfügbar.');
         }
-
-        if ($this->requiresTwoFactor($targetUser)) {
-            abort(423, 'Dieses Konto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte melden Sie sich direkt beim Zielkonto an.');
-        }
-
-        if (Auth::check()) {
-            Auth::guard('web')->logout();
-        }
-
-        session()->forget([
-            'auth.password_confirmed_at',
-            'login.id',
-            'login.remember',
-            'login.two_factor_started_at',
-            'login.context',
-            'two_factor_empty_at',
-            'two_factor_confirming_at',
-        ]);
-
-        Auth::guard('web')->login($targetUser, true);
-        session()->regenerate();
 
         return $targetUser;
     }

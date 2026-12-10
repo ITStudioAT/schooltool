@@ -155,13 +155,18 @@ describe('TeacherDeleteTeachersRequest', function () {
         expect($validator->passes())->toBeTrue();
     });
 
-    it('fails when data contains non-existent user', function () {
+    it('fails when data is not a nonempty list of positive integer ids', function (array $input) {
         $validator = validateTeacherRequest(TeacherDeleteTeachersRequest::class, [
-            'data' => [99999],
+            'data' => $input,
         ]);
 
         expect($validator->fails())->toBeTrue();
-    });
+    })->with([
+        'empty' => [[]],
+        'associative' => [['teacher' => 1]],
+        'not numeric' => [['teacher']],
+        'zero' => [[0]],
+    ]);
 });
 
 // ============================================================================

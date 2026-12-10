@@ -141,7 +141,7 @@
 
         <ProfileSecurityConfirmation v-model="administrationConfirmation"
             :purpose="pendingDeletionContext ? 'admin-account-delete' : 'user-administration'"
-            :context="pendingDeletionContext"
+            :context="pendingDeletionContext || pendingAdministrationContext"
             :title="pendingDeletionContext ? 'Löschen bestätigen' : 'Benutzeränderung bestätigen'"
             @confirmed="applyConfirmedChange" />
 
@@ -255,6 +255,7 @@ export default {
             administrationConfirmation: false,
             pendingSecurityChange: null,
             pendingDeletionContext: null,
+            pendingAdministrationContext: null,
 
 
 
@@ -283,7 +284,7 @@ export default {
                 if (!await this.userStore.saveUserRoles(user_ids, role_ids)) return
                 this.reload_table++
                 this.is_show_roles = false
-            })
+            }, null, { action: 'bulk-roles', ids: user_ids, role_ids })
 
         },
 
@@ -339,7 +340,8 @@ export default {
 
         save(data) {
             if (data.id && data.email !== this.data.email) {
-                this.confirmChange(() => this.saveAccount(data))
+                const account = JSON.parse(JSON.stringify(data))
+                this.confirmChange(() => this.saveAccount(account), null, { action: 'profile', id: account.id, email: account.email })
                 return
             }
             this.saveAccount(data)
@@ -350,9 +352,10 @@ export default {
             this.save_action++;
         },
 
-        confirmChange(action, deletionContext = null) {
+        confirmChange(action, deletionContext = null, administrationContext = null) {
             this.pendingSecurityChange = action
             this.pendingDeletionContext = deletionContext
+            this.pendingAdministrationContext = administrationContext
             this.administrationConfirmation = true
         },
 
@@ -360,6 +363,7 @@ export default {
             const action = this.pendingSecurityChange
             this.pendingSecurityChange = null
             this.pendingDeletionContext = null
+            this.pendingAdministrationContext = null
             await action?.()
         },
 

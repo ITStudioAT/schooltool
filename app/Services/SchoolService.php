@@ -9,22 +9,32 @@ use App\Models\SchoolTool;
 use App\Models\SchoolUserLicence;
 use App\Models\Schoolyear;
 use App\Models\Teacher;
+use App\Models\TeachingCourse;
 use App\Models\User;
+use App\Support\SchoolSecurityChange;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 class SchoolService
 {
-    public function create($data)
+    public function create($data, ?string $setupPassword = null, ?User $actor = null, ?Request $request = null)
     {
-        return DB::transaction(function () use ($data) {
+        return DB::transaction(function () use ($data, $setupPassword, $actor, $request) {
+            if ($actor && $request) {
+                $actor = $this->lockSchoolAdministrator($actor);
+                app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor,
+                    ProfileSecurityConfirmation::SCHOOL_ADMIN_CHANGE, consume: true, context: SchoolSecurityChange::schoolCreation($data));
+            }
             // Merken falls upload_file gesetzt ist
             $path = $data['upload_file'] ?? null;
             unset($data['upload_file']);
@@ -36,21 +46,21 @@ class SchoolService
             $schoolyear = $this->createSchoolyearsFromConfig($school);
 
             // Super-Admin anlegen
-            $user = User::create([
+            $user = User::create(SchoolSecurityChange::bootstrapAdmin() + [
                 'school_id' => $school->id,
                 'schoolyear_id' => $schoolyear->id,
-                'last_name' => config('schooltool.sa_last_name') ?: 'Kron',
-                'first_name' => config('schooltool.sa_first_name') ?: 'Günther',
-                'email' => config('schooltool.sa_email') ?: 'kron@naturwelt.at',
-                'password' => $this->superAdminPassword(),
+                'password' => Hash::make($setupPassword ?? Str::random(32)),
             ]);
 
-            $user->email_verified_at = now();
             $user->confirmed_at = now();
             $user->is_active = 1;
             $user->save();
 
             $user->assignRole('super_admin');
+            if ($actor) {
+                $accounts = app(UserService::class);
+                $accounts->recordSecurityEvent($actor, 'school_admin_created', $user->id, [], $accounts->securityState($user), $school->id);
+            }
 
             // SchoolTool - Record erzeugen
             $schoolTool = SchoolTool::create([
@@ -78,15 +88,6 @@ class SchoolService
 
             return $school;
         });
-    }
-
-    private function superAdminPassword(): string
-    {
-        $configuredPassword = config('schooltool.sa_pw');
-
-        return is_string($configuredPassword) && $configuredPassword !== ''
-            ? $configuredPassword
-            : Hash::make(Str::random(64));
     }
 
     private function createSchoolyearsFromConfig(School $school): Schoolyear
@@ -160,111 +161,6 @@ class SchoolService
         }
 
         return $school;
-    }
-
-    public function deleteSchools($ids)
-    {
-        foreach ($ids as $id) {
-            $this->guardSchoolDeletionAllowed((int) $id);
-        }
-
-        foreach ($ids as $id) {
-            $this->deleteSchool($id);
-        }
-    }
-
-    private function guardSchoolDeletionAllowed(int $id): void
-    {
-        $school = School::find($id);
-        if (! $school) {
-            return;
-        }
-
-        if (SchoolLicence::query()->where('school_id', $id)->exists()) {
-            abort(409, "Schule '{$school->long_name}' kann nicht gelöscht werden, weil ihr Lizenzen zugeordnet sind.");
-        }
-    }
-
-    private function deleteSchool($id): bool
-    {
-
-        // Schule 1 kann nicht gelöscht werden (Big Boss Schule)
-        if ($id == 1) {
-            return false;
-        }
-
-        // Schule mit Registers kann nicht gelöscht werden
-        if (School::where('id', $id)->has('registers')->exists()) {
-            return false;
-        }
-
-        // Die Schule hat mehr User als nur den Super-Admin und kann daher nicht gelöscht werden
-        if (School::where('id', $id)->has('users', '>', 1)->exists()) {
-            return false;
-        }
-
-        // Eine Schule darf nicht gelöscht werden, wenn eines ihrer Schuljahre noch Abhängigkeiten hat
-        $hasSchoolyearDependencies = Schoolyear::where('school_id', $id)
-            ->get()
-            ->contains(fn (Schoolyear $schoolyear) => $schoolyear->hasDependencies());
-        if ($hasSchoolyearDependencies) {
-            return false;
-        }
-
-        $school = School::findOrFail($id);
-
-        SchoolUserLicence::query()->where('school_id', $id)->delete();
-        SchoolLicence::query()->where('school_id', $id)->delete();
-
-        // Super-Admin löschen
-        User::where('school_id', $id)->each(function ($user) {
-            $user->syncRoles([]);   // removes all role assignments
-            $user->delete();
-        });
-
-        // Schuljahr der Schule löschen
-        Schoolyear::where('school_id', $id)->delete();
-
-        // SchoolTool der Schule löschen
-        SchoolTool::where('school_id', $id)->delete();
-
-        // Schulen löschen
-        $school = School::find($id);
-
-        if ($school) {
-            // Logo löschen, falls vorhanden
-            if ($school->logo) {
-                Storage::disk('public')->delete("images/{$school->logo}");
-            }
-
-            // Schule löschen
-            $this->deleteSchoolPrivateStorageArtifacts((int) $school->id);
-            $school->delete();
-        }
-
-        return true;
-    }
-
-    private function deleteSchoolPrivateStorageArtifacts(int $schoolId): void
-    {
-        // Keep storage cleanup idempotent and defensive to avoid deletion aborts on partial filesystem errors.
-        $paths = [
-            (string) $schoolId,
-            "materials/schools/{$schoolId}",
-            "materials/temp/{$schoolId}",
-        ];
-
-        foreach ($paths as $relativePath) {
-            try {
-                Storage::disk('local')->deleteDirectory($relativePath);
-            } catch (\Throwable $e) {
-                // Ignore disk-level cleanup errors and continue with direct filesystem fallback below.
-            }
-        }
-
-        File::deleteDirectory(storage_path("app/private/{$schoolId}"));
-        File::deleteDirectory(storage_path("app/private/materials/schools/{$schoolId}"));
-        File::deleteDirectory(storage_path("app/private/materials/temp/{$schoolId}"));
     }
 
     public function schoolInfos(int|School $school): array
@@ -377,7 +273,7 @@ class SchoolService
 
         $data['admins'] = [];
         if ($authUser?->hasAnyRole(['admin', 'super_admin'])) {
-            $roles = ['admin', 'register_admin', 'super_admin', 'teaching_admin', 'materials_admin'];
+            $roles = SchoolSecurityChange::ADMIN_ROLES;
             $data['admins'] = User::where('school_id', $schoolId)
                 ->whereHas('roles', fn ($query) => $query
                     ->whereIn('name', $roles)
@@ -770,6 +666,7 @@ class SchoolService
 
     public function switchSchool($user, $school_id, ?string $email = null)
     {
+        $user = $user->fresh() ?? abort(403);
         if ($email !== null && trim($email) !== '' && strcasecmp((string) $user->email, trim($email)) !== 0) {
             abort(403, 'Andere Konten können Sie über „Account öffnen“ aufrufen.');
         }
@@ -787,6 +684,10 @@ class SchoolService
             || $targetUser->is_2fa || $targetUser->hasEnabledTwoFactorAuthentication()) {
             abort(423, 'Dieses Konto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte melden Sie sich direkt bei der Zielschule an.');
         }
+
+        abort_unless($user->is_active && $user->confirmed_at && $user->hasVerifiedEmail()
+            && $targetUser->is_active && $targetUser->confirmed_at && $targetUser->hasVerifiedEmail(),
+            423, 'Der Schulwechsel setzt in beiden Schulen ein aktives Konto mit bestätigter E-Mail-Adresse voraus.');
 
         if (Auth::check()) {
             Auth::guard('web')->logout();
@@ -858,59 +759,105 @@ class SchoolService
         return $source;
     }
 
-    public function addAdmin($school_id, $schoolyear_id, $data, $roles): User
+    public function addAdmin(User $actor, Request $request, array $context, string $setupPassword): User
     {
+        return DB::transaction(function () use ($actor, $request, $context, $setupPassword): User {
+            $school = School::query()->lockForUpdate()->findOrFail($context['school_id']);
+            $year = $school->schoolyears()->lockForUpdate()->findOrFail($context['schoolyear_id']);
+            $actor = $this->lockSchoolAdministrator($actor);
+            $roles = $context['roles'];
+            $data = $context['data'];
+            abort_if(User::query()->where('school_id', $school->id)->where('email', $data['email'])->exists(), 409,
+                'Für diese E-Mail-Adresse gibt es an dieser Schule bereits ein Konto.');
+            abort_if(in_array('super_admin', $roles, true)
+                && User::query()->where('school_id', $school->id)->role('super_admin')->exists(), 409,
+                'Für diese Schule gibt es bereits ein Superadmin-Konto.');
+            abort_unless(Role::query()->where('guard_name', 'web')->whereIn('name', $roles)->count() === count($roles), 422,
+                'Mindestens eine Rolle ist an dieser Schule nicht verfügbar.');
 
-        if ($user = User::where('school_id', $school_id)->where('email', $data['email'])->first()) {
-            abort(409, 'Dieser Admin existiert bereits und kann daher nicht angelegt werden.');
-        }
+            app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor,
+                ProfileSecurityConfirmation::SCHOOL_ADMIN_CHANGE, consume: true, context: $context);
+            $user = new User($data + ['school_id' => $school->id, 'schoolyear_id' => $year->id]);
+            $user->forceFill([
+                'confirmed_at' => now(),
+                'is_active' => true,
+                'password' => Hash::make($setupPassword),
+            ])->save();
+            $user->assignRole($roles);
+            $accounts = app(UserService::class);
+            $accounts->recordSecurityEvent($actor, 'school_admin_created', $user->id, [], $accounts->securityState($user), $school->id);
 
-        // Check if the user shoul get an super_admin role, but there exists an super_admin user ==> not allowed
-        $role = 'super_admin';
-        if (in_array($role, $roles)) {
-            if ($users = User::where('school_id', $school_id)
-                ->role($role) // provided by Spatie\Permission\Traits\HasRoles
-                ->count() > 0
-            ) {
-                abort(409, 'Für diese Schule existiert bereits ein Super-Admin.');
-            }
-        }
-
-        $data['school_id'] = $school_id;
-        $data['schoolyear_id'] = $schoolyear_id;
-        $data['password'] = null;
-
-        $user = User::create($data);
-
-        $user->email_verified_at = now();
-        $user->confirmed_at = now();
-        $user->is_active = 1;
-        $user->save();
-
-        $user->assignRole($roles);
-
-        return $user;
+            return $user;
+        });
     }
 
-    public function deleteAdmin($user_id, $is_delete_complete)
+    public function deleteAdmin(User $actor, Request $request, int $userId, array $context): void
     {
+        try {
+            DB::transaction(function () use ($actor, $request, $userId, $context): void {
+                $school = School::query()->lockForUpdate()->findOrFail($context['school_id']);
+                $actor = $this->lockSchoolAdministrator($actor);
+                abort_if($userId === 1 || $userId === $actor->id, 409, 'Dieses Konto ist geschützt.');
+                $user = $school->users()->lockForUpdate()->findOrFail($userId);
+                $accounts = app(UserService::class);
+                $before = $accounts->securityState($user);
+                $roles = $context['roles'];
+                $delete = $context['action'] === 'delete';
 
-        if ($user_id == 1) {
-            abort(409, 'Der Big-Boss-User kann nicht gelöscht werden.');
-        }
-        $user = User::findOrFail($user_id);
+                abort_unless($user->email === $context['account_email']
+                    && ($delete ? $before['roles'] === $roles : array_diff($roles, $before['roles']) === []), 409,
+                    'Die Kontodaten oder Rollen wurden geändert. Laden Sie die Schule erneut.');
+                abort_if(array_diff($roles, SchoolSecurityChange::ADMIN_ROLES) !== []
+                    || in_array('super_admin', $roles, true), 409, 'Diese Rollen können hier nicht entfernt werden.');
+                if ($delete) {
+                    $this->assertAdminHasNoDependencies($user);
+                }
 
-        $roles = ['admin', 'register_admin'];
-        foreach ($roles as $role) {
-            $user->removeRole($role);
-        }
+                app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor,
+                    ProfileSecurityConfirmation::SCHOOL_ADMIN_CHANGE, $userId, consume: true, context: $context);
+                if ($delete) {
+                    $accounts->recordSecurityEvent($actor, 'school_admin_deleted', $userId, $before, ['deleted' => true], $school->id);
+                    $user->tokens()->delete();
+                    $user->syncRoles([]);
+                    $user->delete();
 
-        if ($is_delete_complete) {
-            if (count($user->registerDateBookings) > 0) {
-                abort(409, 'Der Benutzer hat noch gebuchte Anmeldungen und kann nicht gelöscht werden. Seine Rollen wurden gelöscht.');
+                    return;
+                }
+
+                $user->syncRoles(array_values(array_diff($before['roles'], $roles)));
+                $accounts->finishAdministration($actor, $user, $before, emailChanged: false);
+            });
+        } catch (QueryException $exception) {
+            if ($exception->getCode() === '23000') {
+                abort(409, 'Das Konto hat weitere Abhängigkeiten. Die Änderung wurde zurückgesetzt.');
             }
+            throw $exception;
+        }
+    }
 
-            $user->delete();
+    private function lockSchoolAdministrator(User $actor): User
+    {
+        $actor = User::query()->lockForUpdate()->findOrFail($actor->id);
+        abort_unless($actor->hasRole('super_admin') && ! $actor->isExplicitlyInactive(), 403);
+
+        return $actor;
+    }
+
+    private function assertAdminHasNoDependencies(User $user): void
+    {
+        abort_if($user->hasDependencies(), 409, 'Das Konto hat noch gebuchte Anmeldungen.');
+        abort_if($user->permissions()->exists() || $user->teachingCourseStudents()->exists()
+            || $user->teachingSchemas()->exists() || TeachingCourse::where('user_id', $user->id)->exists(),
+            409, 'Das Konto hat noch individuelle Rechte oder verknüpfte Unterrichtsdaten.');
+        foreach (Schema::getTables() as $table) {
+            $name = $table['name'];
+            foreach (Schema::getForeignKeys($name) as $foreignKey) {
+                if ($foreignKey['foreign_table'] === $user->getTable()
+                    && $foreignKey['foreign_columns'] === [$user->getKeyName()]) {
+                    abort_if(DB::table($name)->where($foreignKey['columns'][0], $user->id)->exists(), 409,
+                        'Das Konto hat noch verknüpfte Datensätze.');
+                }
+            }
         }
     }
 }

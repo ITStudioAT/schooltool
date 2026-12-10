@@ -9,6 +9,7 @@
  * - CRUD operations with role guards and self-protection
  */
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\Role;
 use App\Models\School;
 use App\Models\Schoolyear;
@@ -17,6 +18,37 @@ use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
+
+it('uses the same exact one-use security confirmation and audit for legacy user deletion', function () {
+    $target = User::factory()->create(['school_id' => $this->school->id]);
+    $other = User::factory()->create(['school_id' => $this->school->id]);
+    $foreign = User::factory()->create(['school_id' => School::factory()->create()->id]);
+    $protected = User::factory()->create(['school_id' => $this->school->id]);
+    $protected->assignRole('teacher');
+    $path = '/api/admin/users_with_roles/';
+
+    $this->actingAs($this->adminUser)->withHeader('Origin', config('app.url'))
+        ->deleteJson($path.$target->id)->assertStatus(428);
+    $this->deleteJson($path.$foreign->id)->assertNotFound();
+    $this->deleteJson($path.$protected->id)->assertForbidden();
+    $this->deleteJson($path.$this->adminUser->id)->assertForbidden();
+
+    confirmSensitiveAdminAction($this, $this->adminUser, 'admin-account-delete', context: ['ids' => [$target->id]]);
+    $this->deleteJson($path.$other->id)->assertStatus(428);
+    $this->deleteJson($path.$target->id)->assertNoContent();
+    $this->assertDatabaseMissing('users', ['id' => $target->id]);
+    $this->assertDatabaseHas('users', ['id' => $other->id]);
+    $audit = AdminUserChangeAudit::where('target_id', $target->id)->sole();
+    expect($audit->actor_id)->toBe($this->adminUser->id)->and($audit->after)->toBe(['deleted' => true]);
+});
+
+it('can list same-school accounts without roles for the legacy user administration', function () {
+    $target = User::factory()->create(['school_id' => $this->school->id]);
+    $foreign = User::factory()->create(['school_id' => School::factory()->create()->id]);
+    $this->actingAs($this->adminUser)->getJson('/api/admin/users_with_roles?'.http_build_query([
+        'search_model' => ['role' => '__no_role__'],
+    ]))->assertOk()->assertJsonFragment(['id' => $target->id])->assertJsonMissing(['id' => $foreign->id]);
+});
 
 beforeEach(function () {
     $this->school = School::factory()->create([
@@ -96,7 +128,8 @@ test('super admin can sync user roles and keeps super_admin intact', function ()
     ]);
     $target->assignRole('super_admin');
 
-    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::USER_ADMINISTRATION);
+    confirmSensitiveAdminAction($this, $this->superAdmin, ProfileSecurityConfirmation::USER_ADMINISTRATION,
+        context: ['action' => 'roles', 'id' => $target->id, 'roles' => ['admin']]);
 
     $this->postJson('/api/admin/users_with_roles/roles', [
         'id' => $target->id,
@@ -197,7 +230,7 @@ test('user without admin role cannot list users with roles', function () {
 // store
 // ============================================================================
 
-test('admin can create user and flags are set', function () {
+test('admin can create a user while verification and approval remain pending', function () {
     $this->actingAs($this->adminUser, 'sanctum');
 
     $this->postJson('/api/admin/users_with_roles', [
@@ -214,13 +247,15 @@ test('admin can create user and flags are set', function () {
             'first_name' => 'User',
             'email' => 'new@test.com',
             'is_active' => true,
-            'is_confirmed' => true,
-            'is_verified' => true,
+            'is_confirmed' => false,
+            'is_verified' => false,
         ]);
 
     $this->assertDatabaseHas('users', [
         'password' => null,
         'email' => 'new@test.com',
+        'confirmed_at' => null,
+        'email_verified_at' => null,
     ]);
 });
 
@@ -247,9 +282,12 @@ test('admin can update user details', function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => 'update@test.com',
+        'confirmed_at' => null,
+        'email_verified_at' => null,
     ]);
 
-    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION);
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::USER_ADMINISTRATION,
+        context: ['action' => 'profile', 'id' => $user->id, 'email' => 'updated@test.com']);
 
     $response = $this->putJson("/api/admin/users_with_roles/{$user->id}", [
         'id' => $user->id,
@@ -262,7 +300,7 @@ test('admin can update user details', function () {
         'is_2fa' => false,
     ]);
 
-    $response->assertStatus(200);
+    $response->assertOk()->assertJsonPath('is_verified', false)->assertJsonPath('is_confirmed', false);
 });
 
 test('admin cannot deactivate a super admin', function () {

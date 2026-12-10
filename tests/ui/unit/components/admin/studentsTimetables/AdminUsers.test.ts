@@ -30,6 +30,42 @@ describe('Students timetable admin users settings', () => {
         expect(source).toContain('Entsperren')
     })
 
+    it('sends the reviewed admin role, account and unlock state only after confirmation', async () => {
+        const { requestStatusChange, applySecurityChange } = (AdminUsers as any).methods
+        const target = { id: 8, is_active: false, roles: ['studentstimetables_admin'] }
+        const ctx = {
+            meta: { current_page: 1 },
+            roleKey: 'admins',
+            adminUserStore: { setIsActive: vi.fn().mockResolvedValue(true), index: vi.fn() },
+            securityConfirmation: false,
+            pendingSecurity: null,
+        }
+
+        requestStatusChange.call(ctx, target)
+        expect(ctx.pendingSecurity).toMatchObject({ targetId: 8, context: { action: 'managed-status', active: true, role: 'studentstimetables_admin' } })
+        expect(ctx.adminUserStore.setIsActive).not.toHaveBeenCalled()
+        await applySecurityChange.call(ctx)
+        expect(ctx.adminUserStore.setIsActive).toHaveBeenCalledExactlyOnceWith(8, true, 'admins')
+        expect(ctx.adminUserStore.index).toHaveBeenCalledWith(1, 'admins')
+    })
+
+    it('saves other fields with the original login email when the server marks it protected', async () => {
+        const { saveAdminUser } = (AdminUsers as any).methods
+        const original = { id: 8, email: 'protected@example.test', can_change_login_email: false }
+        const ctx = {
+            is_valid: false,
+            selectedAdminUser: vi.fn().mockReturnValue(original),
+            persistAdminUser: vi.fn(),
+            securityConfirmation: false,
+            $refs: { form: { validate: vi.fn().mockImplementation(() => { ctx.is_valid = true }) } },
+        }
+
+        await saveAdminUser.call(ctx, { ...original, last_name: 'Neu', email: 'different@example.test' })
+
+        expect(ctx.persistAdminUser).toHaveBeenCalledExactlyOnceWith({ ...original, last_name: 'Neu' })
+        expect(ctx.securityConfirmation).toBe(false)
+    })
+
     it('keeps admin user selection single-item only', () => {
         const source = readFileSync('resources/js/pages/admin/studentsTimetables/settings/AdminUsers.vue', 'utf8')
         const ctx = {

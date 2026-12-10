@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { redirectToHopperLogin } from '@/helpers/hopperLogin'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 
@@ -8,6 +9,7 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
         selected_schools: [],
         search_string: '',
         expired_only: false,
+        archived_only: false,
         meta: [],
         data: {},
         saved_school: null,
@@ -47,8 +49,9 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             adminStore.is_loading++
             const search_string = this.search_string
             const expired_only = this.expired_only ? 1 : 0
+            const archived_only = this.archived_only ? 1 : 0
             try {
-                const response = await axios.get(`/api/admin/schools`, { params: { search_string, page, expired_only } })
+                const response = await axios.get(`/api/admin/schools`, { params: { search_string, page, expired_only, archived_only } })
                 this.schools = response.data.data
                 this.meta = response.data.meta
                 return true
@@ -188,7 +191,13 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             adminStore.is_loading++
             try {
                 const response = await axios.post('/api/admin/hopper_accounts', data)
-                this.hopper_accounts = response.data?.data || []
+                if (response.status === 202) {
+                    redirectToHopperLogin(response.data)
+                    return false
+                }
+                if (response.status !== 200 || !Array.isArray(response.data?.data)) return false
+
+                this.hopper_accounts = response.data.data
                 notification.notify({
                     message: 'Hopper-Konto gespeichert.',
                     type: 'success',
@@ -241,7 +250,13 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                await axios.post('/api/admin/hopper_accounts/switch', { target_user_id })
+                const response = await axios.post('/api/admin/hopper_accounts/switch', { target_user_id })
+                if (response.status === 202) {
+                    redirectToHopperLogin(response.data)
+                    return false
+                }
+                if (response.status !== 204) return false
+
                 notification.notify({
                     message: 'Konto gewechselt.',
                     type: 'success',
@@ -324,10 +339,11 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             adminStore.is_loading++
             try {
                 const response = await axios.post(`/api/admin/schools`, data)
-                this.saved_school = response.data
+                const { setup_password, setup_account_email, ...school } = response.data
+                this.saved_school = school
                 this.schools.push(this.saved_school)
                 this.schools.sort((a, b) => a.long_name.localeCompare(b.long_name))
-                return true
+                return { email: setup_account_email, password: setup_password }
             } catch (error) {
                 notification.notify({
                     status: error.response.status,
@@ -341,6 +357,22 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             }
         },
 
+        async previewSchoolLifecycle(data) {
+            const notification = useNotificationStore()
+            try {
+                const response = await axios.post('/api/admin/schools/lifecycle-preview', data)
+                return response.data
+            } catch (error) {
+                notification.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Vorschau konnte nicht geladen werden.',
+                    type: 'error',
+                    timeout: this.timeout,
+                })
+                return null
+            }
+        },
+
         async deleteSchools(data) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
@@ -349,7 +381,7 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
                 this.answer = await axios.post(`/api/admin/schools/delete_schools`, data)
 
                 notification.notify({
-                    message: 'Die Schulen wurden gelöscht.',
+                    message: data.action === 'restore' ? 'Die Schulen wurden wiederhergestellt.' : 'Die Schulen wurden archiviert.',
                     type: 'success',
                     timeout: 3000,
                 })
@@ -481,13 +513,13 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             }
         },
 
-        async addAdmin(data, roles) {
+        async addAdmin(data) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                const response = await axios.post(`/api/admin/schools/add_admin`, { data, roles })
-                return true
+                const response = await axios.post('/api/admin/schools/add_admin', data)
+                return { email: response.data.email, password: response.data.setup_password }
             } catch (error) {
                 notification.notify({
                     status: error.response.status,
@@ -677,13 +709,12 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             }
         },
 
-        async deleteAdmin(admin_id, is_delete_complete) {
+        async deleteAdmin(data) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                const response = await axios.post(`/api/admin/schools/delete_admin`, { admin_id, is_delete_complete })
-                this.school_licences = response.data
+                await axios.post('/api/admin/schools/delete_admin', data)
                 return true
             } catch (error) {
                 notification.notify({

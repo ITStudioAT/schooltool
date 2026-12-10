@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\User;
+use App\Services\HopperAuthentication;
 use App\Services\ImpersonationSession;
 use Closure;
 use Illuminate\Http\Request;
@@ -32,7 +33,9 @@ class EnsureActiveAccountSession
             $authenticatedWithSession = $session->has($guard->getName());
             $reauthenticate = $name === 'web' && $authenticatedWithSession && $user->requiresAuthenticator()
                 && ($guard->viaRemember() || ! $this->security->authorizePrivilegedSession($session, $user));
-            if (! $user->isExplicitlyInactive() && ! $reauthenticate
+            $hopperSessionValid = $name !== 'web' || ! $authenticatedWithSession
+                || app(HopperAuthentication::class)->validActiveLink($session, $user);
+            if (! $user->isExplicitlyInactive() && ! $reauthenticate && $hopperSessionValid
                 && (! $authenticatedWithSession || $user->matchesAuthSession($session, $name))) {
                 continue;
             }

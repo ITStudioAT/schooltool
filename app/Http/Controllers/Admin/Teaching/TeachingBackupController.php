@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin\Teaching;
 
+use App\Exceptions\TeachingBackupKeyUnavailable;
 use App\Http\Controllers\Controller;
 use App\Jobs\Teaching\RestoreTeachingBackupJob;
 use App\Models\Schoolyear;
@@ -10,6 +11,7 @@ use App\Models\TeachingBackupRestoreRun;
 use App\Models\User;
 use App\Policies\TeachingBackupPolicy;
 use App\Services\ProfileSecurityConfirmation;
+use App\Services\TeachingBackupEnvelope;
 use App\Services\TeachingBackupService;
 use App\Support\TeachingBackupRestoreSelection;
 use Illuminate\Http\JsonResponse;
@@ -25,6 +27,8 @@ use Throwable;
 
 class TeachingBackupController extends Controller
 {
+    private const KEY_UNAVAILABLE = 'Der Schlüssel für die Datensicherung ist auf diesem System nicht verfügbar.';
+
     public function index(TeachingBackupPolicy $policy): JsonResponse
     {
         if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
@@ -45,6 +49,7 @@ class TeachingBackupController extends Controller
             'meta' => [
                 'can_delete' => $policy->mayDelete($authUser),
                 'can_restore' => $policy->mayRestore($authUser),
+                'can_import_legacy' => $authUser->hasAnyRole(['admin', 'super_admin']),
             ],
         ]);
     }
@@ -55,7 +60,11 @@ class TeachingBackupController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $backup = $service->createForUser($authUser);
+        try {
+            $backup = $service->createForUser($authUser);
+        } catch (TeachingBackupKeyUnavailable) {
+            abort(503, self::KEY_UNAVAILABLE);
+        }
         $service->pruneBackupRetention((int) $authUser->school_id, (int) $authUser->schoolyear_id);
 
         return response()->json([
@@ -94,14 +103,14 @@ class TeachingBackupController extends Controller
         ]);
     }
 
-    public function import(Request $request, TeachingBackupService $service): JsonResponse
+    public function import(Request $request, TeachingBackupService $service, TeachingBackupEnvelope $envelope, ProfileSecurityConfirmation $profileSecurity): JsonResponse
     {
         if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
         $validated = $request->validate([
-            'backup' => ['required', 'file', 'mimes:json,txt,zip', 'max:51200'],
+            'backup' => ['required', 'file', 'max:51200'],
         ]);
 
         $file = $validated['backup'];
@@ -111,8 +120,18 @@ class TeachingBackupController extends Controller
             abort(422, 'Datensicherung kann nicht gelesen werden');
         }
 
+        if (! $envelope->recognizes($sourcePath)) {
+            abort_unless($authUser->hasAnyRole(['admin', 'super_admin']) && $authUser->school_id && $authUser->schoolyear_id, 403);
+            $digest = hash_file('sha256', $sourcePath);
+            abort_if($digest === false, 422, 'Datensicherung kann nicht gelesen werden');
+            $profileSecurity->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TEACHING_BACKUP_LEGACY_IMPORT,
+                consume: true, context: ['archive_sha256' => $digest]);
+        }
+
         try {
             $result = $service->importForUser($authUser, $sourcePath, $file->getClientOriginalName());
+        } catch (TeachingBackupKeyUnavailable) {
+            abort(503, self::KEY_UNAVAILABLE);
         } catch (JsonException) {
             abort(422, 'Datensicherung kann nicht gelesen werden');
         }
@@ -157,9 +176,11 @@ class TeachingBackupController extends Controller
         }
 
         $filename = $this->downloadFilename($backup);
-        $contentType = ($backup->summary['container_format'] ?? null) === 'zip'
-            ? 'application/zip'
-            : 'application/json';
+        $contentType = match ($backup->summary['container_format'] ?? null) {
+            'encrypted' => 'application/octet-stream',
+            'zip' => 'application/zip',
+            default => 'application/json',
+        };
 
         $size = $disk->size($backup->path);
         $stream = $disk->readStream($backup->path);
@@ -168,8 +189,18 @@ class TeachingBackupController extends Controller
             abort(404, 'Datensicherung nicht gefunden');
         }
 
-        return response()->streamDownload(static function () use ($stream): void {
+        $prefix = '';
+        if ($contentType === 'application/octet-stream') {
+            $prefix = fread($stream, strlen(TeachingBackupEnvelope::MAGIC));
+            if ($prefix !== TeachingBackupEnvelope::MAGIC) {
+                fclose($stream);
+                abort(422, 'Das gespeicherte Backup verfügt über kein gültiges verschlüsseltes Dateiformat.');
+            }
+        }
+
+        return response()->streamDownload(static function () use ($stream, $prefix): void {
             try {
+                echo $prefix;
                 while (! feof($stream)) {
                     $chunk = fread($stream, 8192);
 
@@ -200,6 +231,8 @@ class TeachingBackupController extends Controller
         } catch (RuntimeException) {
             abort(503, 'Die Sicherungsdatei konnte nicht entfernt werden.');
         }
+        abort_if(! $deleted && data_get($backup->fresh(), 'summary.legacy_migration_source') !== null, 409,
+            'Die Datensicherung kann nach der geprüften Bereinigung der Altdatei entfernt werden.');
         abort_unless($deleted, 409, 'Die Datensicherung wird gerade für eine Wiederherstellung benötigt.');
 
         return response()->json([
@@ -226,6 +259,8 @@ class TeachingBackupController extends Controller
 
         try {
             $preview = $service->preview($backup);
+        } catch (TeachingBackupKeyUnavailable) {
+            abort(503, self::KEY_UNAVAILABLE);
         } catch (JsonException) {
             abort(422, 'Datensicherung kann nicht gelesen werden');
         }
@@ -253,6 +288,9 @@ class TeachingBackupController extends Controller
 
         try {
             $service->assertRestorable($backup);
+            app(TeachingBackupEnvelope::class)->assertCanSeal();
+        } catch (TeachingBackupKeyUnavailable) {
+            abort(503, self::KEY_UNAVAILABLE);
         } catch (JsonException) {
             abort(422, 'Datensicherung kann nicht gelesen werden');
         }
@@ -323,6 +361,11 @@ class TeachingBackupController extends Controller
 
         try {
             $service->assertRestorable($backup);
+            if ($type !== TeachingBackupService::PORTAL_RECOVERY) {
+                app(TeachingBackupEnvelope::class)->assertCanSeal();
+            }
+        } catch (TeachingBackupKeyUnavailable) {
+            abort(503, self::KEY_UNAVAILABLE);
         } catch (JsonException) {
             abort(422, 'Datensicherung kann nicht gelesen werden');
         }
@@ -365,7 +408,7 @@ class TeachingBackupController extends Controller
             'schoolyear_name' => $backup->schoolyear?->name,
             'user_id' => $backup->user_id !== null ? (int) $backup->user_id : null,
             'filename' => $backup->filename,
-            'summary' => $backup->summary,
+            'summary' => array_diff_key($backup->summary ?? [], ['legacy_migration_source' => true]),
             'download_url' => "/api/admin/teaching/backups/{$backup->id}/download",
             'created_at' => $backup->created_at?->toDateTimeString(),
         ];
@@ -373,14 +416,18 @@ class TeachingBackupController extends Controller
 
     private function downloadFilename(TeachingBackup $backup): string
     {
-        $extension = ($backup->summary['container_format'] ?? null) === 'zip' ? 'zip' : 'json';
+        $extension = match ($backup->summary['container_format'] ?? null) {
+            'encrypted' => TeachingBackupEnvelope::EXTENSION,
+            'zip' => 'zip',
+            default => 'json',
+        };
         $filename = basename(str_replace('\\', '/', $backup->filename));
         $filename = trim($filename) !== '' ? $filename : "teaching-backup-{$backup->id}.{$extension}";
         $filename = Str::ascii($filename);
         $filename = preg_replace('/[^\x20-\x7E]/', '', $filename) ?? '';
         $filename = preg_replace('/[\/\\\\]+/', '-', $filename) ?? '';
         $filename = trim($filename, " \t\n\r\0\x0B.");
-        $filename = preg_replace('/\.(json|zip)\z/i', '', $filename) ?? $filename;
+        $filename = preg_replace('/\.(json|zip|schooltool-backup)\z/i', '', $filename) ?? $filename;
 
         if ($filename === '') {
             return "teaching-backup-{$backup->id}.{$extension}";

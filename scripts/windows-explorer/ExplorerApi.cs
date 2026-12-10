@@ -73,6 +73,13 @@ namespace Schooltool.Explorer
         private sealed class Claim
         {
             public string token { get; set; }
+            public string device_id { get; set; }
+            public int expires_in { get; set; }
+        }
+
+        private sealed class DeviceChallenge
+        {
+            public string challenge { get; set; }
         }
 
         private sealed class Folder
@@ -100,6 +107,10 @@ namespace Schooltool.Explorer
 
         private readonly HttpClient http;
         private readonly Action<Exception> report;
+        private readonly SemaphoreSlim renewal = new SemaphoreSlim(1, 1);
+        private string currentDevice;
+        private string currentBearer;
+        private DateTime bearerExpires;
         internal string Token { get; set; }
 
         internal ExplorerApi(Action<Exception> report)
@@ -119,15 +130,57 @@ namespace Schooltool.Explorer
             return Hex(bytes);
         }
 
-        internal async Task<Pairing> StartPairing(string secret, CancellationToken cancellation)
+        private static readonly CngProvider DeviceProvider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
+        private const string DeviceKeyPrefix = "Schooltool.Explorer.";
+
+        internal static string CreateDeviceKey()
+        {
+            string name = DeviceKeyPrefix + Guid.NewGuid().ToString("N");
+            var options = new CngKeyCreationParameters {
+                Provider = DeviceProvider, ExportPolicy = CngExportPolicies.None,
+                KeyUsage = CngKeyUsages.Signing
+            };
+            options.Parameters.Add(new CngProperty("Length", BitConverter.GetBytes(2048), CngPropertyOptions.None));
+            using (CngKey.Create(CngAlgorithm.Rsa, name, options)) { }
+            return name;
+        }
+
+        internal static void DeleteDeviceKey(string name)
+        {
+            if (String.IsNullOrEmpty(name) || !name.StartsWith(DeviceKeyPrefix, StringComparison.Ordinal))
+                return;
+            try
+            {
+                using (CngKey key = CngKey.Open(name, DeviceProvider))
+                    key.Delete();
+            }
+            catch (CryptographicException) { }
+        }
+
+        internal static void DeleteConnectionKey(string connection)
+        {
+            try
+            {
+                string[] parts = DeviceParts(connection);
+                if (parts != null)
+                    DeleteDeviceKey(parts[2]);
+            }
+            catch (ExplorerRequestException) { }
+        }
+
+        internal async Task<Pairing> StartPairing(string secret, string keyName, CancellationToken cancellation)
         {
             string digest;
             using (var hash = SHA256.Create())
                 digest = Hex(hash.ComputeHash(Encoding.ASCII.GetBytes(secret)));
-            return await Json<Pairing>("start", new { device_hash = digest }, null, cancellation);
+            string deviceKey;
+            using (CngKey key = CngKey.Open(keyName, DeviceProvider))
+            using (var signer = new RSACng(key))
+                deviceKey = Convert.ToBase64String(signer.ExportParameters(false).Modulus);
+            return await Json<Pairing>("start", new { device_hash = digest, device_key = deviceKey, device_name = Environment.MachineName }, null, cancellation);
         }
 
-        internal async Task<string> PollPairing(Pairing pairing, string secret, CancellationToken cancellation)
+        internal async Task<string> PollPairing(Pairing pairing, string secret, string keyName, CancellationToken cancellation)
         {
             var expires = DateTime.UtcNow.AddMinutes(10);
             while (DateTime.UtcNow < expires)
@@ -135,7 +188,17 @@ namespace Schooltool.Explorer
                 await Task.Delay(TimeSpan.FromSeconds(5), cancellation);
                 Claim response = await Json<Claim>("claim", new { pairing.id, device_secret = secret }, null, cancellation);
                 if (!String.IsNullOrEmpty(response.token))
-                    return response.token;
+                {
+                    if (response.device_id == null)
+                        return response.token;
+                    if (response.device_id != pairing.id)
+                        throw new IOException("Schooltool hat eine ungültige Geräteverbindung geliefert.");
+                    string connection = "v2:" + response.device_id + ":" + keyName;
+                    await renewal.WaitAsync(cancellation).ConfigureAwait(false);
+                    try { RememberBearer(connection, response); }
+                    finally { renewal.Release(); }
+                    return connection;
+                }
             }
             throw new IOException("Der Verbindungscode ist abgelaufen. Starte die Einrichtung erneut.");
         }
@@ -171,6 +234,62 @@ namespace Schooltool.Explorer
         {
             IEnumerable<string> values;
             return response.Headers.TryGetValues(name, out values) ? values.Single() : null;
+        }
+
+        private static string[] DeviceParts(string connection)
+        {
+            if (connection == null || !connection.StartsWith("v2:", StringComparison.Ordinal))
+                return null;
+            string[] parts = connection.Split(':');
+            Guid parsed;
+            if (parts.Length != 3 || !Guid.TryParseExact(parts[1], "D", out parsed)
+                || !parts[2].StartsWith(DeviceKeyPrefix, StringComparison.Ordinal)
+                || !Guid.TryParseExact(parts[2].Substring(DeviceKeyPrefix.Length), "N", out parsed))
+                throw new ExplorerRequestException(HttpStatusCode.Unauthorized);
+            return parts;
+        }
+
+        private void RememberBearer(string connection, Claim response)
+        {
+            if (response.expires_in < 1 || response.expires_in > 600 ||
+                !System.Text.RegularExpressions.Regex.IsMatch(response.token ?? "", "\\A[a-f0-9]{64}\\z"))
+                throw new IOException("Schooltool hat eine ungültige Gerätefreigabe geliefert.");
+            currentDevice = connection;
+            currentBearer = response.token;
+            bearerExpires = DateTime.UtcNow.AddSeconds(response.expires_in);
+        }
+
+        private async Task<string> Bearer(string connection, CancellationToken cancellation)
+        {
+            string[] parts = DeviceParts(connection);
+            if (parts == null)
+                return connection;
+            await renewal.WaitAsync(cancellation).ConfigureAwait(false);
+            try
+            {
+                if (currentDevice == connection && DateTime.UtcNow.AddSeconds(35) < bearerExpires)
+                    return currentBearer;
+                string id = parts[1];
+                DeviceChallenge proof = await Json<DeviceChallenge>("device-challenge", new { id }, null, cancellation).ConfigureAwait(false);
+                if (String.IsNullOrEmpty(proof.challenge) || proof.challenge.Length > 2048)
+                    throw new IOException("Schooltool hat eine ungültige Geräteabfrage geliefert.");
+                string signature;
+                try
+                {
+                    using (CngKey key = CngKey.Open(parts[2], DeviceProvider))
+                    using (var signer = new RSACng(key))
+                        signature = Convert.ToBase64String(signer.SignData(Encoding.ASCII.GetBytes(
+                            "schooltool-explorer-refresh-v1:" + id + ":" + proof.challenge), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+                }
+                catch (CryptographicException)
+                {
+                    throw new ExplorerRequestException(HttpStatusCode.Unauthorized);
+                }
+                Claim grant = await Json<Claim>("renew", new { id, proof.challenge, signature }, null, cancellation).ConfigureAwait(false);
+                RememberBearer(connection, grant);
+                return currentBearer;
+            }
+            finally { renewal.Release(); }
         }
 
         internal async Task Disconnect(string token)
@@ -288,7 +407,7 @@ namespace Schooltool.Explorer
                     request.Content = new StringContent(new JavaScriptSerializer().Serialize(payload), Encoding.UTF8, "application/json");
                 request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 if (token != null)
-                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await Bearer(token, cancellation).ConfigureAwait(false));
 
                 HttpCompletionOption mode = endpoint == "file" ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead;
                 HttpResponseMessage response = await http.SendAsync(request, mode, cancellation).ConfigureAwait(false);

@@ -2,6 +2,7 @@
 
 use App\Models\School;
 use App\Models\User;
+use App\Services\ImpersonationSession;
 use App\Services\OvhPersonalOperationJournal;
 use App\Services\OvhProductionStorage;
 use App\Services\WindowsExplorerAccess;
@@ -19,6 +20,9 @@ use Illuminate\Support\Str;
 use Psr\Http\Message\RequestInterface;
 use Spatie\Permission\Models\Role;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\Support\WindowsExplorerTestKey;
+
+require_once dirname(__DIR__).'/Support/VerifiedHopperAccounts.php';
 
 uses(RefreshDatabase::class);
 
@@ -201,8 +205,7 @@ function personalFolderFixture(): array
 {
     $owner = personalFolderAccount();
     $linked = personalFolderAccount();
-    $owner->forceFill(['hopper_account_ids' => [$linked->id]])->save();
-    $linked->forceFill(['email' => $owner->email, 'hopper_account_ids' => [$owner->id]])->save();
+    linkSameEmailHopperAccountsForTests($owner, $linked);
     $root = "Users/{$owner->id}/Explorer/";
     $bucket = new PersonalFolderBucketFake;
     $bucket->add($root);
@@ -364,17 +367,22 @@ it('previews and deletes only the confirmed personal subtree with files and nest
 
 it('publishes the same confirmed personal changes to independent Windows devices without idle inventory scans', function (): void {
     [$owner, $linked, $root, $bucket] = personalFolderFixture();
+    confirmImpersonationMfaForTests($owner);
+    confirmImpersonationMfaForTests($linked);
+    linkSameEmailHopperAccountsForTests($owner, $linked);
     unset($bucket->objects[$root]);
     $bucket->add($root.'Alt/Unterordner/Datei.txt', 'synthetic');
     $bucket->add('Users/other/Explorer/extern.txt', 'outside');
     $access = app(WindowsExplorerAccess::class);
-    $connect = static function (User $user) use ($access, $root): array {
-        confirmImpersonationMfaForTests($user);
+    $key = WindowsExplorerTestKey::generate();
+    $deviceKey = base64_encode(openssl_pkey_get_details($key)['rsa']['n']);
+    $connect = static function (User $user) use ($access, $root, $deviceKey): array {
+        app(ImpersonationSession::class)->rememberMfa(app('session.store'), $user);
         $secret = bin2hex(random_bytes(32));
-        $pairing = $access->start(hash('sha256', $secret));
+        $pairing = $access->start(hash('sha256', $secret), $deviceKey, null);
         expect($access->approve($user, rtrim($root, '/'), $pairing['code']))->toBeTrue();
 
-        return ['Authorization' => 'Bearer '.$access->claim($pairing['id'], $secret)];
+        return ['Authorization' => 'Bearer '.$access->claim($pairing['id'], $secret)['token']];
     };
     $first = $connect($owner);
     $second = $connect($linked);

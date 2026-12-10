@@ -52,7 +52,7 @@
                     </div>
                     <div>
                         <div class="hopper-card__header-title">Hopper-Konto hinzufügen</div>
-                        <div class="hopper-card__header-sub">Konto suchen und mit dessen Passwort bestätigen.</div>
+                        <div class="hopper-card__header-sub">Konto und Schule auswählen. Für die Verknüpfung bestätigt Schooltool die Inhaberschaft beider Konten über die normale Anmeldung.</div>
                     </div>
                 </div>
 
@@ -111,21 +111,12 @@
                         class="mb-3"
                         hide-details="auto" />
 
-                    <v-text-field
-                        v-model="password"
-                        variant="outlined"
-                        density="comfortable"
-                        rounded="lg"
-                        label="Passwort des ausgewählten Kontos"
-                        :append-inner-icon="is_password_visible ? 'mdi-eye' : 'mdi-eye-off'"
-                        :type="is_password_visible ? 'text' : 'password'"
-                        @click:append-inner="is_password_visible = !is_password_visible" />
                 </v-form>
             </v-card-text>
 
             <v-card-actions class="pa-5 pt-0 ga-2">
-                <v-btn color="success" variant="flat" rounded="lg" @click="saveAccount" class="flex-1-1">
-                    Speichern
+                <v-btn color="success" variant="flat" rounded="lg" :loading="saving" :disabled="!selected_school_id || !email.trim()" @click="saveAccount" class="flex-1-1">
+                    Verknüpfen
                 </v-btn>
                 <v-btn color="warning" variant="text" rounded="lg" @click="cancelAddForm" class="flex-1-1">
                     Abbruch
@@ -157,9 +148,8 @@ export default {
             is_valid: false,
             email: '',
             last_name: '',
-            password: '',
             selected_school_id: null,
-            is_password_visible: false,
+            saving: false,
         }
     },
 
@@ -194,7 +184,6 @@ export default {
             this.show_add_form = true
             this.email = this.currentUserEmail
             this.last_name = this.currentUserLastName
-            this.password = ''
             this.selected_school_id = null
             await this.loadCandidateSchools()
             await this.loadCandidateUsers()
@@ -203,7 +192,6 @@ export default {
             this.show_add_form = false
             this.email = ''
             this.last_name = ''
-            this.password = ''
             this.selected_school_id = null
             this.hopper_switchable_schools = []
             this.hopper_user_matches = []
@@ -237,21 +225,20 @@ export default {
             this.selected_school_id = Number(chip?.school_id || 0) || null
         },
         async saveAccount() {
-            if (!this.selected_school_id || !String(this.email).trim() || !String(this.password).trim()) {
+            if (this.saving || !this.selected_school_id || !this.email.trim()) {
                 return
             }
 
-            const saved = await this.schoolStore.storeHopperAccount({
-                school_id: this.selected_school_id,
-                email: this.email,
-                password: this.password,
-            })
-
-            if (!saved) {
-                return
+            this.saving = true
+            try {
+                const saved = await this.schoolStore.storeHopperAccount({
+                    school_id: this.selected_school_id,
+                    email: this.email.trim(),
+                })
+                if (saved) this.cancelAddForm()
+            } finally {
+                this.saving = false
             }
-
-            this.cancelAddForm()
         },
         async removeAccount(account) {
             await this.schoolStore.deleteHopperAccount(account.id)

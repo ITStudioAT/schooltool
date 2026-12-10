@@ -77,7 +77,9 @@ class UserWithRoleController extends Controller
         }
 
         // is_active
-        if (isset($search_model['role'])) {
+        if (($search_model['role'] ?? null) === '__no_role__') {
+            $query->whereDoesntHave('roles');
+        } elseif (isset($search_model['role'])) {
             $query->role($search_model['role']);
         }
 
@@ -94,27 +96,15 @@ class UserWithRoleController extends Controller
         }
         $validated = $request->validated();
 
-        $validated = $this->convertConfirmedVerified($validated);
         $validated['school_id'] = $auth_user->school_id;
         $validated['password'] = null;
 
-        // Extract protected fields before create since they're not fillable
         $is_active = $validated['is_active'] ?? false;
-        $confirmed_at = $validated['confirmed_at'] ?? null;
-        $email_verified_at = $validated['email_verified_at'] ?? null;
-
-        unset($validated['is_active'], $validated['confirmed_at'], $validated['email_verified_at']);
+        unset($validated['is_active'], $validated['is_confirmed'], $validated['is_verified']);
 
         $user = User::create($validated);
 
-        // Set protected fields after creation
         $user->is_active = $is_active;
-        if ($confirmed_at !== null) {
-            $user->confirmed_at = $confirmed_at;
-        }
-        if ($email_verified_at !== null) {
-            $user->email_verified_at = $email_verified_at;
-        }
         $user->save();
 
         return response()->json(new UserWithRoleResource($user->load('roles')), 200);
@@ -139,91 +129,16 @@ class UserWithRoleController extends Controller
 
         $validated = $request->validated();
         Gate::forUser($auth_user)->authorize('update', [$user, $validated['email']]);
-        $validated = $this->convertConfirmedVerified($validated, $user);
+        unset($validated['is_confirmed'], $validated['is_verified']);
 
         $user = $service->updateManagedProfile($user, $validated, $auth_user, $request, updateAccountStatus: true);
 
         return response()->json(new UserWithRoleResource($user->load('roles')), 200);
     }
 
-    private function convertConfirmedVerified($validated, $user = null)
+    public function destroy(Request $request, User $user, UserController $accounts, UserService $service)
     {
-
-        // Benutzer is_confirmed?
-        if ($validated['is_confirmed']) {
-            if ($user) {
-                if (! $user->confirmed_at) {
-                    $validated['confirmed_at'] = now();
-                }
-            } else {
-                $validated['confirmed_at'] = now();
-            }
-        } else {
-            $validated['confirmed_at'] = null;
-        }
-        unset($validated['is_confirmed']);
-
-        // E-Mail is_validated
-        if ($validated['is_verified']) {
-            if ($user) {
-                if (! $user->email_verified_at) {
-                    $validated['email_verified_at'] = now();
-                }
-            } else {
-                $validated['email_verified_at'] = now();
-            }
-        } else {
-            $validated['email_verified_at'] = null;
-        }
-        unset($validated['is_verified']);
-
-        return $validated;
-    }
-
-    public function destroy(User $user)
-    {
-        if (! $auth_user = $this->userHasRole(['admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
-        $this->ensureUserBelongsToSchool($auth_user, $user);
-
-        if ($user->id == $auth_user->id) {
-            abort(403, 'Man kann sich selbst nicht löschen');
-        }
-        if (! $user->shouldDelete()) {
-            abort(403, 'Bei Löschen ist ein Fehler aufgetreten. Möglicherweise gibt es abhängige Daten.');
-        }
-
-        return response()->noContent();
-    }
-
-    public function destroyMultiple(Request $request)
-    {
-        if (! $auth_user = $this->userHasRole(['admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-        $ids = $request->all();
-
-        $users = User::query()
-            ->where('school_id', $auth_user->school_id)
-            ->whereIn('id', $ids)
-            ->get();
-
-        if ($users->count() !== collect($ids)->unique()->count()) {
-            abort(403, 'Mindestens ein Benutzer gehört nicht zu Ihrer Schule.');
-        }
-
-        $users->each(function ($user) use ($auth_user) {
-            if ($user->id == $auth_user->id) {
-                abort(403, 'Man kann sich selbst nicht löschen');
-            }
-            if (! $user->shouldDelete()) {
-                abort(403, 'Bei Löschen ist ein Fehler aufgetreten. Möglicherweise gibt es abhängige Daten.');
-            }
-        });
-
-        return response()->noContent();
+        return $accounts->destroy($request, $user, $service);
     }
 
     public function updateProfile(UpdateProfileRequest $request, User $user)

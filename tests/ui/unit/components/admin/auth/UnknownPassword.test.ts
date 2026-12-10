@@ -21,14 +21,14 @@ const stubs = {
     VOtpInput: { template: '<input />' },
 }
 
-async function mountUnknownPassword() {
+async function mountUnknownPassword(isAuthenticated = true) {
     const router = { push: vi.fn() }
     const wrapper = mount(UnknownPassword, {
         global: {
             plugins: [createTestingPinia({
                 initialState: {
                     AdminAdminStore: {
-                        config: { logo: null, version: 'test', register_admin_allowed: false },
+                        config: { is_auth: isAuthenticated, logo: null, version: 'test', register_admin_allowed: false },
                         data: {},
                     },
                 },
@@ -52,6 +52,12 @@ describe('Admin login through unknown password', () => {
     })
 
     afterEach(() => vi.restoreAllMocks())
+
+    it('opens the passwordless form from a guest login without resetting the session', async () => {
+        const { wrapper, store } = await mountUnknownPassword(false)
+        expect(store.executeLogout).not.toHaveBeenCalled()
+        wrapper.unmount()
+    })
 
     it.each(['primary', 'secondary'])('opens admin after the %s code without requesting a new password', async factor => {
         const { wrapper, store, router } = await mountUnknownPassword()

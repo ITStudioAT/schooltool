@@ -3,6 +3,7 @@
 use App\Jobs\HealthJob;
 use App\Models\QueueTest;
 use App\Models\StudentTimetableV3Timetable;
+use App\Services\AdminSecurityAuditArchive;
 use App\Services\NetworkTestService;
 use App\Services\TeachingAssessmentQueue;
 use App\Services\TeachingWorkActionLog;
@@ -39,6 +40,11 @@ Schedule::command('uploads:cleanup-expired')
     ->onOneServer()
     ->withoutOverlapping();
 
+Schedule::call(fn () => app(AdminSecurityAuditArchive::class)->maintain())
+    ->name('administrative-security-audit-archive')
+    ->everyFiveMinutes()
+    ->withoutOverlapping();
+
 Schedule::command('private:prune-orphan-school-folders')
     ->dailyAt('03:00')
     ->onOneServer()
@@ -59,6 +65,12 @@ Schedule::command('teaching:backup-maintenance')
 Schedule::call(fn () => app(TeachingAssessmentQueue::class)->publishPending())
     ->name('teaching-assessments:publish-pending')
     ->everyMinute()
+    ->when(fn (): bool => app(TeachingAssessmentQueue::class)->usesRedis())
+    ->onOneServer()
+    ->withoutOverlapping(2);
+
+Schedule::command('teaching:queue-health')
+    ->everyFiveMinutes()
     ->when(fn (): bool => app(TeachingAssessmentQueue::class)->usesRedis())
     ->onOneServer()
     ->withoutOverlapping(2);

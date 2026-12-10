@@ -387,11 +387,16 @@
                         clickable
                         :color="roleEntry.assigned ? 'primary' : undefined"
                         :variant="roleEntry.assigned ? 'flat' : 'outlined'"
+                        :disabled="!roleEntry.licence_role_editable && !roleEntry.is_user_role_assigned"
                         @click="toggleSelectedUserRole(roleEntry.name)">
+                        <v-icon v-if="!roleEntry.licence_role_editable" start icon="mdi-lock-outline" />
                         {{ roleEntry.name }}
                     </v-chip>
                     <span class="text-caption text-medium-emphasis" v-if="selectedUserLicenceRoleEntries.length === 0">-</span>
                 </div>
+                <p v-if="selectedUserLicenceRoleEntries.some((entry) => !entry.licence_role_editable)" class="text-caption">
+                    Geschützte Kontorollen werden in der Benutzerverwaltung geändert. Für bestehende Rollen können Sie hier die Lizenz bearbeiten.
+                </p>
                 <div class="text-caption text-medium-emphasis mt-3" v-if="selectedAssignedUserLicenceRoleNames.length >= 1">
                     Ausgewählt: {{ selectedAssignedUserLicenceRoleNames.join(', ') }}
                 </div>
@@ -1340,6 +1345,13 @@
             </v-card-actions>
         </v-card>
     </v-dialog>
+    <ProfileSecurityConfirmation
+        v-model="licence_role_confirmation_open"
+        purpose="school-licence-role-change"
+        :target-id="pending_licence_role_save?.userId"
+        :context="pending_licence_role_save?.context"
+        :title="licenceRoleConfirmationTitle"
+        @confirmed="finishConfirmedLicenceRoleSave" />
 </template>
 
 <script>
@@ -1353,9 +1365,10 @@ import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { parseLocalDate } from '@/helpers/date'
 import SearchField from '@/pages/components/SearchField.vue'
 import Pagination from '@/pages/components/Pagination.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
-    components: { SearchField, Pagination },
+    components: { SearchField, Pagination, ProfileSecurityConfirmation },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -1422,6 +1435,8 @@ export default {
             selected_user_licence_users: [],
             user_licence_expired_only: false,
             user_licence_default_select_all_pending: false,
+            licence_role_confirmation_open: false,
+            pending_licence_role_save: null,
         }
     },
 
@@ -1489,6 +1504,10 @@ export default {
         selectedUserLicenceUser() {
             if (!this.selectedUserLicenceUserId) return null
             return (this.school_licence_users || []).find((item) => item.id === this.selectedUserLicenceUserId) || null
+        },
+        licenceRoleConfirmationTitle() {
+            const user = this.selectedUserLicenceUser
+            return user ? `Kontorollen für ${user.first_name} ${user.last_name} bestätigen` : 'Kontorollen bestätigen'
         },
         userLicenceUserDialogOpen: {
             get() {
@@ -3324,9 +3343,10 @@ export default {
         },
         toggleSelectedUserRole(roleName) {
             const roleEntry = this.selectedUserLicenceRoleEntries.find((item) => item.name === roleName)
-            if (!roleEntry) return
+            if (!roleEntry || (!roleEntry.licence_role_editable && !roleEntry.is_user_role_assigned)) return
 
             roleEntry.assigned = !roleEntry.assigned
+            if (roleEntry.licence_role_editable) roleEntry.requested_user_role = roleEntry.assigned
             if (!roleEntry.assigned) {
                 roleEntry.valid_until = null
                 roleEntry.is_activated = false
@@ -3408,27 +3428,18 @@ export default {
 
             return normalizedPlans[0].id
         },
-        async syncSelectedUserLicenceRolesToUserRoles(selectedRoleNames = null) {
-            if (!this.selected_user_licences_school_licence_id || !this.selectedUserLicenceUserId) return false
-
+        async syncSelectedUserLicenceRolesToUserRoles(context, userId) {
             const notification = useNotificationStore()
-            const normalizedSelectedRoleNames = Array.isArray(selectedRoleNames)
-                ? this.sortedRoleNames(selectedRoleNames)
-                : this.sortedRoleNames(
-                    this.selectedUserLicenceRoleEntries
-                        .filter((entry) => !!entry?.assigned)
-                        .map((entry) => entry?.name)
-                )
+            const { licence_id, ...payload } = context
 
             try {
                 const response = await axios.put(
-                    `/api/admin/school_licences/${this.selected_user_licences_school_licence_id}/users/${this.selectedUserLicenceUserId}/spatie_roles`,
-                    { role_names: normalizedSelectedRoleNames }
+                    `/api/admin/school_licences/${licence_id}/users/${userId}/spatie_roles`,
+                    payload
                 )
 
                 this.school_licence_user_role_details = response?.data?.roles || []
                 this.school_licence_user_role_details_valid_until = response?.data?.school_licence_valid_until || this.school_licence_user_role_details_valid_until
-                this.normalizeSelectedUserRoleDetails()
 
                 const rawRoles = Array.isArray(response?.data?.user?.roles) ? response.data.user.roles : []
                 const updatedRoleNames = this.sortedRoleNames(
@@ -3438,10 +3449,11 @@ export default {
                         return ''
                     })
                 )
-                const listItem = (this.school_licence_users || []).find((item) => item.id === this.selectedUserLicenceUserId)
+                const listItem = (this.school_licence_users || []).find((item) => item.id === userId)
                 if (listItem) {
                     listItem.roles = updatedRoleNames
                 }
+                this.normalizeSelectedUserRoleDetails()
 
                 return true
             } catch (error) {
@@ -3571,18 +3583,16 @@ export default {
         },
         normalizeSelectedUserRoleDetails() {
             const details = Array.isArray(this.school_licence_user_role_details) ? this.school_licence_user_role_details : []
-            const actualUserRoles = new Set(
-                this.sortedRoleNames(this.selectedUserLicenceUser?.roles || [])
-            )
             this.school_licence_user_role_details = details.map((entry) => {
                 const planId = Number(entry?.plan_id)
                 const roleName = String(entry?.name ?? '').trim()
                 const userLicenceRequired = this.toBool(entry?.user_licence_required, true)
-                const isUserRoleAssigned = actualUserRoles.has(roleName) && !!entry?.is_user_role_assigned
+                const isUserRoleAssigned = !!entry?.is_user_role_assigned
                 return {
                     name: roleName,
                     assigned: userLicenceRequired ? (isUserRoleAssigned && !!entry?.assigned) : isUserRoleAssigned,
                     is_user_role_assigned: isUserRoleAssigned,
+                    licence_role_editable: entry?.licence_role_editable === true,
                     user_licence_required: userLicenceRequired,
                     valid_until:
                         userLicenceRequired
@@ -3630,6 +3640,8 @@ export default {
             return 'Aktiv'
         },
         closeSelectedUserLicenceCard() {
+            this.licence_role_confirmation_open = false
+            this.pending_licence_role_save = null
             this.selected_user_licence_users = []
             this.school_licence_user_role_details = []
             this.school_licence_user_role_details_valid_until = this.selectedUserLicencesSource?.valid_until || null
@@ -3637,16 +3649,36 @@ export default {
         async saveSelectedUserLicenceRoles() {
             if (!this.selected_user_licences_school_licence_id || !this.selectedUserLicenceUserId) return
 
-            const selectedUserId = this.selectedUserLicenceUserId
-            const rolesPayload = this.buildSelectedUserRolePayload()
-            const selectedRoleNames = rolesPayload
-                .filter((item) => item.assigned)
-                .map((item) => item.name)
-            if (!(await this.syncSelectedUserLicenceRolesToUserRoles(selectedRoleNames))) return
+            const editable = this.selectedUserLicenceRoleEntries.filter((entry) => entry.licence_role_editable)
+            const pending = {
+                licenceId: this.selected_user_licences_school_licence_id,
+                userId: this.selectedUserLicenceUserId,
+                rolesPayload: this.buildSelectedUserRolePayload(),
+            }
+            if (editable.some((entry) => (entry.requested_user_role ?? entry.is_user_role_assigned) !== entry.is_user_role_assigned)) {
+                pending.context = {
+                    licence_id: pending.licenceId,
+                    school_id: this.selectedUserLicenceUser.school_id,
+                    role_names: this.sortedRoleNames(editable.filter((entry) => entry.requested_user_role ?? entry.is_user_role_assigned).map((entry) => entry.name)),
+                    managed_roles: this.sortedRoleNames(editable.map((entry) => entry.name)),
+                }
+                this.pending_licence_role_save = pending
+                this.licence_role_confirmation_open = true
+                return
+            }
 
+            await this.finishSelectedLicenceRoleSave(pending)
+        },
+        async finishConfirmedLicenceRoleSave() {
+            const pending = this.pending_licence_role_save
+            this.pending_licence_role_save = null
+            if (!pending || !(await this.syncSelectedUserLicenceRolesToUserRoles(pending.context, pending.userId))) return
+            await this.finishSelectedLicenceRoleSave(pending)
+        },
+        async finishSelectedLicenceRoleSave({ licenceId, userId, rolesPayload }) {
             const response = await this.schoolStore.saveSchoolLicenceUserRoles(
-                this.selected_user_licences_school_licence_id,
-                this.selectedUserLicenceUserId,
+                licenceId,
+                userId,
                 rolesPayload
             )
 
@@ -3655,7 +3687,7 @@ export default {
 
             const currentPage = Number(this.school_licence_users_meta?.current_page || 1)
             await this.loadSchoolLicenceUsers(currentPage)
-            if (selectedUserId) {
+            if (userId === this.selectedUserLicenceUserId) {
                 this.closeSelectedUserLicenceCard()
             }
         },

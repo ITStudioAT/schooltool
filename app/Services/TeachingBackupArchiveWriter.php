@@ -65,7 +65,7 @@ class TeachingBackupArchiveWriter
      *
      * @throws JsonException
      */
-    public function write(array $payload, string $diskName, string $path): array
+    public function write(array $payload, string $diskName, string $path, bool $encrypt = false): array
     {
         if (! class_exists(ZipArchive::class)) {
             throw new RuntimeException('The ZIP extension is required to create teaching backups.');
@@ -133,7 +133,8 @@ class TeachingBackupArchiveWriter
                 throw new RuntimeException('The teaching backup archive could not be finalized.');
             }
 
-            $stream = fopen($temporaryPath, 'rb');
+            $sealed = $encrypt ? app(TeachingBackupEnvelope::class)->seal($temporaryPath) : null;
+            $stream = fopen($sealed['file']->path ?? $temporaryPath, 'rb');
 
             if ($stream === false) {
                 throw new RuntimeException('The teaching backup archive could not be read.');
@@ -170,7 +171,8 @@ class TeachingBackupArchiveWriter
                 'total_rows' => collect($tableManifest)->sum('row_count'),
                 'file_count' => count($fileManifest),
                 'missing_file_count' => collect($fileManifest)->where('exists', false)->count(),
-                'container_format' => 'zip',
+                'container_format' => $encrypt ? 'encrypted' : 'zip',
+                ...($sealed !== null ? ['archive_integrity' => $sealed['integrity']] : []),
             ];
         } catch (Throwable $exception) {
             if ($archiveIsOpen) {

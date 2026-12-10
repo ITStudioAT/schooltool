@@ -1,4 +1,9 @@
 import { defineStore } from 'pinia'
+import {
+    deleteTeachers as deleteTeacherAccounts,
+    previewDeleteTeachers,
+    update as updateTeacher,
+} from '@/actions/App/Http/Controllers/Admin/TeacherController'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { updateClassHead } from '@/actions/App/Http/Controllers/Admin/TeacherController'
@@ -73,7 +78,7 @@ export const useTeacherStore = defineStore('AdminTeacherStore', {
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                const response = await axios.put(`/api/admin/teachers/${data.id}`, data)
+                const response = await axios.put(updateTeacher.url(data.id), data)
                 this.saved_teacher = response.data
                 return true
             } catch (error) {
@@ -110,12 +115,32 @@ export const useTeacherStore = defineStore('AdminTeacherStore', {
             }
         },
 
-        async deleteTeachers(data) {
+        async previewTeacherDeletion(ids) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                this.answer = await axios.post(`/api/admin/teachers/delete_teachers`, { data })
+                const response = await axios.post(previewDeleteTeachers.url(), { data: ids })
+                return response.data.data
+            } catch (error) {
+                notification.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Löschvorschau konnte nicht geladen werden.',
+                    type: 'error',
+                    timeout: this.timeout,
+                })
+                return null
+            } finally {
+                adminStore.is_loading--
+            }
+        },
+
+        async deleteTeachers(data, preview) {
+            const notification = useNotificationStore()
+            const adminStore = useAdminStore()
+            adminStore.is_loading++
+            try {
+                this.answer = await axios.post(deleteTeacherAccounts.url(), { data, preview })
 
                 notification.notify({
                     message: 'Löschbare Benutzer wurden gelöscht.',

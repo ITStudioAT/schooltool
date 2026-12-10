@@ -38,6 +38,23 @@ use Spatie\Permission\Models\Role as SpatieRole;
  */
 class Role extends SpatieRole
 {
+    public const PROVISIONED_NAMES = [
+        'super_admin', 'admin', 'register_admin', 'register_user', 'teacher',
+        'lunch_admin', 'lunch_candidate', 'lunch_user', 'teaching_admin',
+        'materials_admin', 'student', 'materials_moderator', 'aba_teacher',
+        'studentstimetables_admin', 'studentstimetables_moderator', 'studentstimetables_user', 'Director',
+    ];
+
+    public static function isSystemName(string $name): bool
+    {
+        return in_array(strtolower(trim($name)), ['user', 'tutoring_admin', ...array_map(strtolower(...), self::PROVISIONED_NAMES)], true);
+    }
+
+    public static function catalogChangeContext(string $action, string $name, bool $isAdmin): array
+    {
+        return ['action' => $action, 'name' => $name, 'is_admin' => $isAdmin];
+    }
+
     /**
      * @return array<string, string>
      */
@@ -62,7 +79,7 @@ class Role extends SpatieRole
             return false;
         }
 
-        if ($this->name == 'super_admin') {
+        if (self::isSystemName($this->name)) {
             return false;
         }
 

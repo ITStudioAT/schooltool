@@ -23,7 +23,7 @@ class StoreRoleRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => 'required|max:255|unique:roles,name',
+            'name' => 'required|string|max:255|unique:roles,name',
             'is_admin' => 'sometimes|boolean',
         ];
     }

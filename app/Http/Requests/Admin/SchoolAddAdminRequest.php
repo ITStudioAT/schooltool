@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Support\SchoolSecurityChange;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
@@ -13,7 +14,7 @@ class SchoolAddAdminRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return Auth::check();
+        return Auth::user()?->hasRole('super_admin') ?? false;
     }
 
     /**
@@ -23,12 +24,6 @@ class SchoolAddAdminRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
-            'data.last_name' => ['required', 'string', 'max:255'],
-            'data.first_name' => ['nullable', 'string', 'max:255'],
-            'data.email' => ['required', 'email', 'max:255'],
-            'roles' => ['required', 'array'],
-            'roles.*' => ['string', 'max:255'],
-        ];
+        return SchoolSecurityChange::createAdminRules();
     }
 }

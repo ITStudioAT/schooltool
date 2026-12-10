@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\CreateTeachingAssessment;
+use App\Services\TeachingAssessmentQueue;
 use App\Services\TeachingAssessmentRedisRelay;
 use Illuminate\Contracts\Redis\Factory;
 use Illuminate\Redis\Connections\Connection;
@@ -8,6 +9,8 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Laravel\Horizon\Events\JobPending;
 use Laravel\Horizon\Events\JobPushed;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -96,3 +99,48 @@ it('publishes and checks the same delivery on writable Redis even if persistence
         ['state' => $inspectionFails ? 'inspection_unavailable' : 'degraded'],
     );
 })->with([false, true]);
+
+it('allows a verified separate Redis instance for the durable teaching queue', function (bool $sharedServer): void {
+    config(['queue.connections.redis.connection' => 'durable-queue']);
+    $separate = Mockery::mock(Connection::class);
+    $separate->shouldReceive('info')->once()->with('persistence')->andReturn([
+        'aof_enabled' => 1, 'loading' => 0, 'aof_last_write_status' => 'ok',
+    ]);
+    $separate->shouldReceive('info')->once()->with('memory')->andReturn(['maxmemory_policy' => 'noeviction']);
+    $separate->shouldReceive('info')->once()->with('server')->andReturn(['run_id' => 'durable-identity']);
+    $separate->shouldReceive('config')->once()->with('GET', 'appendfsync')->andReturn(['appendfsync' => 'everysec']);
+    $shared = Mockery::mock(Connection::class);
+    $shared->shouldReceive('info')->times($sharedServer ? 1 : 2)->with('server')
+        ->andReturn(['run_id' => $sharedServer ? 'durable-identity' : 'different-identity']);
+    $factory = Mockery::mock(Factory::class);
+    $factory->shouldReceive('connection')->with('durable-queue')->andReturn($separate);
+    $factory->shouldReceive('connection')->with('default')->andReturn($shared);
+    $factory->shouldReceive('connection')->with('cache')->andReturn($shared);
+    $relay = new TeachingAssessmentRedisRelay($factory, $this->app);
+
+    expect($relay->durabilityStatus())->toBe($sharedServer ? 'not_isolated' : 'healthy');
+    if ($sharedServer) {
+        expect(fn () => $relay->publish(new CreateTeachingAssessment(42, 'synthetic'), 'delivery', 1))
+            ->toThrow(HttpException::class, 'Dedicated teaching queue durability is unavailable');
+    } else {
+        $relay->observeDurability();
+    }
+})->with([false, true]);
+
+it('emits protected aggregated teaching backlog and recovery alerts once per transition', function (): void {
+    config(['cache.stores.database' => ['driver' => 'array']]);
+    $backlog = ['due' => 52, 'overdue' => 1, 'quarantined' => 0, 'redis' => 'healthy'];
+    $clear = ['due' => 0, 'overdue' => 0, 'quarantined' => 0, 'redis' => 'healthy'];
+    $queue = $this->mock(TeachingAssessmentQueue::class);
+    $queue->shouldReceive('usesRedis')->times(4)->andReturn(true);
+    $queue->shouldReceive('health')->times(4)->andReturn($backlog, $backlog, $clear, $clear);
+    $logger = Mockery::mock(LoggerInterface::class);
+    Log::shouldReceive('channel')->twice()->with('teaching_queue_health')->andReturn($logger);
+    $logger->shouldReceive('warning')->once()->with('Teaching queue requires attention.', $backlog);
+    $logger->shouldReceive('notice')->once()->with('Teaching queue recovered.', $clear);
+
+    $this->artisan('teaching:queue-health')->assertExitCode(1);
+    $this->artisan('teaching:queue-health')->assertExitCode(1);
+    $this->artisan('teaching:queue-health')->assertExitCode(0);
+    $this->artisan('teaching:queue-health')->assertExitCode(0);
+});

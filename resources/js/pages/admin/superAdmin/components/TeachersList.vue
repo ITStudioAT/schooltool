@@ -168,17 +168,16 @@
                     </v-form>
                 </template>
 
-                <template v-else-if="action == 'delete_teacher'">
-                    <v-form ref="form" v-model="is_valid" @submit.prevent="doDeleteTeachers(selected_teachers)" class="crud-form">
+                <template v-else-if="action == 'delete_teacher' && deletion">
+                    <v-form @submit.prevent="deleteConfirmation = true" class="crud-form">
                         <div class="empty-state crud-delete-alert">
                             <div class="admin-card-eyebrow crud-delete-eyebrow">Achtung</div>
-                            <div class="admin-card-title crud-delete-title">Lehrer:in löschen</div>
-                            <div class="kpi-sub mt-2" v-if="selected_teachers.length == 1">
-                                Es soll ein:e Lehrer:in gelöscht werden. Sind Sie sicher?
-                            </div>
-                            <div class="kpi-sub mt-2" v-if="selected_teachers.length > 1">
-                                Es sollen {{ selected_teachers.length }} Lehrer:innen gelöscht werden. Sind Sie sicher?
-                            </div>
+                            <div class="admin-card-title crud-delete-title">{{ deletion.ids.length }} aus der Lehrerliste entfernen</div>
+                            <ul class="ps-4 mt-2">
+                                <li v-for="teacher in deletion.items" :key="teacher.id">
+                                    {{ teacher.last_name }} {{ teacher.first_name }} ({{ teacher.email }})
+                                </li>
+                            </ul>
                         </div>
 
                         <div class="crud-form-actions d-flex flex-row align-center justify-space-between mt-4">
@@ -190,6 +189,9 @@
             </v-card-text>
         </v-card>
     </v-dialog>
+    <ProfileSecurityConfirmation v-if="deletion" v-model="deleteConfirmation" purpose="admin-account-delete"
+        :context="{ ids: deletion.ids, scope: 'teacher_list', preview: deletion.preview }"
+        title="Löschen aus der Lehrerliste bestätigen" @confirmed="doDeleteTeachers" />
 </template>
 
 <script>
@@ -200,6 +202,7 @@ import SearchField from '@/pages/components/SearchField.vue'
 import Pagination from '@/pages/components/Pagination.vue'
 import { useTeachersListStore } from '@/stores/admin/TeachersListStore'
 import CopyEmailButton from '@/pages/admin/superAdmin/components/CopyEmailButton.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
     props: {
@@ -213,7 +216,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { SearchField, Pagination, CopyEmailButton },
+    components: { SearchField, Pagination, CopyEmailButton, ProfileSecurityConfirmation },
 
     async beforeMount() {
         this.teachersListStore = useTeachersListStore()
@@ -225,6 +228,8 @@ export default {
         return {
             teachersListStore: null,
             is_valid: false,
+            deletion: null,
+            deleteConfirmation: false,
         }
     },
 
@@ -297,17 +302,20 @@ export default {
 
         abort() {
             this.action = ''
+            this.deletion = null
         },
 
-        deleteTeacher() {
-            this.action = 'delete_teacher'
+        async deleteTeacher() {
+            this.deletion = await this.teachersListStore.previewDeletion([...this.selected_teachers])
+            if (this.deletion) this.action = 'delete_teacher'
         },
 
-        async doDeleteTeachers(data) {
-            if (!(await this.teachersListStore.deleteTeachers(data))) { return }
+        async doDeleteTeachers() {
+            const deletion = this.deletion
+            this.abort()
+            if (!deletion || !(await this.teachersListStore.deleteTeachers(deletion.ids, deletion.preview))) { return }
             this.selected_teachers = []
             await this.teachersListStore.index()
-            this.action = ''
         },
     },
 }

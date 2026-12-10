@@ -1,5 +1,13 @@
 # Queue-Überwachung mit Horizon
 
+## Dauerhafte Redis-Queue
+
+`scripts/redis-durable-queue.conf` startet lokal eine separate Redis-Instanz auf Loopback-Port 6380 mit AOF, `appendfsync everysec` und `noeviction`. Das Arbeitsverzeichnis des Dienstes muss für dauerhafte Redis-Dateien vorgesehen sein. Für den Server die Instanz separat betreiben und den Netzwerkzugriff mit privater Adressierung, TLS und Redis-ACLs beschränken.
+
+Vor der Umstellung die alten Redis-Warteschlangen und die SQL-Übergaben abarbeiten lassen. Anschließend `REDIS_QUEUE_CONNECTION=durable-queue` und die Verbindungsdaten `REDIS_DURABLE_QUEUE_*` gemeinsam setzen und Worker und Producer auf derselben Konfiguration starten. Horizon-Metadaten lassen sich getrennt mit `HORIZON_REDIS_CONNECTION=durable-queue` umstellen. Die Teaching-Übergabe prüft `INFO server`, `INFO memory`, `INFO persistence` und `CONFIG GET appendfsync`. Eine Fehlerantwort lässt die Aufträge in SQL für den nächsten Versuch. Der bestehende Verbindungseintrag `default` bleibt für Installationen ohne separate Instanz verfügbar.
+
+`php artisan teaching:queue-health` zeigt per Shell nur aggregierte Zustände. Der Scheduler prüft alle fünf Minuten. Bei fehlender Dauerhaftigkeit, mindestens 50 fälligen Aufträgen, überfälligen Übergaben oder Quarantänefällen schreibt er eine Warnung in `storage/app/private/security/teaching-queue-*.log`. Anhaltende Probleme werden stündlich protokolliert. Sobald alle Bedingungen wieder erfüllt sind, wird die Erholung einmal erfasst.
+
 Dieses Dokument beschreibt die Queue-Überwachung und den durch Supervisor abgesicherten Horizon-Betrieb für SchoolTool.
 
 ## Übersicht

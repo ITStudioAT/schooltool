@@ -11,6 +11,7 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Support\UserAdministrationChange;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -82,16 +83,15 @@ class UserService
             $assignedRoles = collect($data['roles'] ?? [])
                 ->filter(fn (array $role): bool => $role['name'] !== 'super_admin' && ($role['checked'] ?? false))
                 ->pluck('name')->all();
-            unset($data['roles']);
             if ($actor && $request && $assignedRoles !== []) {
-                $this->confirmAdministration($actor, $request);
+                $this->confirmAdministration($actor, $request, UserAdministrationChange::account('create', $data['email'], $data['roles'] ?? []));
             }
+            unset($data['roles']);
 
             $data['school_id'] = $schoolId;
             $data['password'] = null;
 
             $user = User::create($data);
-            $user->email_verified_at = now();
             $user->is_active = true;
             $user->confirmed_at = now();
             $user->save();
@@ -132,7 +132,7 @@ class UserService
             $nextRoles = $this->editableRoles($user, $before['roles'], $userRoles, $actingUser);
             $emailChanged = $data['email'] !== $user->email;
             if ($request && $actingUser && ($emailChanged || $nextRoles !== $before['roles'])) {
-                $this->confirmAdministration($actingUser, $request);
+                $this->confirmAdministration($actingUser, $request, UserAdministrationChange::account('update', $data['email'], $userRoles, $user->id));
             }
 
             $user->update($data);
@@ -152,14 +152,14 @@ class UserService
             Gate::forUser($actor)->authorize('update', [$target, $data['email']]);
             $emailChanged = $data['email'] !== $target->email;
             if ($emailChanged) {
-                $this->confirmAdministration($actor, $request);
+                $this->confirmAdministration($actor, $request, UserAdministrationChange::account('profile', $data['email'], id: $target->id));
             }
             $before = $this->securityState($target);
 
             if ($updateAccountStatus) {
                 abort_if(array_key_exists('is_active', $data) && ! $data['is_active'] && $target->hasRole('super_admin'),
                     403, 'Super-Admins können nicht deaktiviert werden.');
-                $statusFields = ['is_active', 'confirmed_at', 'email_verified_at'];
+                $statusFields = ['is_active'];
                 $target->fill(Arr::except($data, ['id', ...$statusFields]))->forceFill(Arr::only($data, $statusFields))->save();
             } else {
                 $target->update($data);
@@ -260,6 +260,16 @@ class UserService
         }, 60);
     }
 
+    public function resendUnverifiedEmailForUser(int $id, int $schoolId, string $email): void
+    {
+        RateLimiter::attempt('resend-admin-verification:'.$id, 1, function () use ($id, $schoolId, $email): void {
+            $user = User::query()->where('school_id', $schoolId)->where('email', $email)->whereNull('email_verified_at')->find($id);
+            if ($user && $user->email === $email && ! $user->isExplicitlyInactive()) {
+                $user->sendVerificationEmail();
+            }
+        }, 60);
+    }
+
     public function confirm(array|int $parIds, ?User $actor = null): void
     {
         $users = $this->managedUsers((array) $parIds, $actor);
@@ -325,7 +335,7 @@ class UserService
                     continue;
                 }
                 if (! $confirmed && $actingUser && $request) {
-                    $this->confirmAdministration($actingUser, $request);
+                    $this->confirmAdministration($actingUser, $request, UserAdministrationChange::bulkRoles($userIds, $roleIds));
                     $confirmed = true;
                 }
                 $this->applyRoleChanges($user, $before['roles'], $after);
@@ -337,6 +347,7 @@ class UserService
     public function syncManagedRoles(int $id, array $roles, User $actor, Request $request): void
     {
         DB::transaction(function () use ($id, $roles, $actor, $request): void {
+            $context = UserAdministrationChange::roles($id, $roles);
             $user = $this->managedUsers([$id], $actor, lock: true)->first();
             $before = $this->securityState($user);
             if ($user->hasRole('super_admin')) {
@@ -348,15 +359,15 @@ class UserService
                 return;
             }
 
-            $this->confirmAdministration($actor, $request);
+            $this->confirmAdministration($actor, $request, $context);
             $this->applyRoleChanges($user, $before['roles'], $roles);
             $this->finishAdministration($actor, $user, $before, emailChanged: false);
         });
     }
 
-    private function confirmAdministration(User $actor, Request $request): void
+    private function confirmAdministration(User $actor, Request $request, array $context): void
     {
-        app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor, ProfileSecurityConfirmation::USER_ADMINISTRATION, consume: true);
+        app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor, ProfileSecurityConfirmation::USER_ADMINISTRATION, consume: true, context: $context);
     }
 
     /** @return array{email: ?string, roles: list<string>, is_active: ?bool} */
@@ -369,19 +380,42 @@ class UserService
         ];
     }
 
-    public function finishAdministration(?User $actor, User $target, array $before, bool $emailChanged): void
-    {
+    public function finishAdministration(
+        ?User $actor,
+        User $target,
+        array $before,
+        bool $emailChanged,
+        string $event = 'account_changed',
+        array $eventContext = [],
+    ): void {
         if ($actor === null) {
             return;
         }
 
-        $target->forceFill([
+        if ($emailChanged) {
+            $this->revokeAfterEmailChange($target);
+        } else {
+            $target->forceFill(['auth_session_version' => (string) Str::uuid(), 'remember_token' => null])->save();
+            $target->tokens()->delete();
+        }
+        $this->recordSecurityEvent($actor, $event, $target->id, $before + $eventContext,
+            $this->securityState($target) + $eventContext, $target->school_id);
+    }
+
+    public function revokeAfterEmailChange(User $user, bool $verified = false): void
+    {
+        $user->forceFill([
+            'email_verified_at' => $verified ? now() : null,
             'auth_session_version' => (string) Str::uuid(),
             'remember_token' => null,
-            ...($emailChanged ? ['email_verified_at' => null, 'uuid' => null, 'uuid_at' => null] : []),
+            'uuid' => null,
+            'uuid_at' => null,
+            'token_2fa' => null,
+            'token_2fa_expires_at' => null,
+            'token_2fa_2' => null,
+            'token_2fa_2_expires_at' => null,
         ])->save();
-        $target->tokens()->delete();
-        $this->recordAdministration($actor, $target, $before);
+        $user->tokens()->delete();
     }
 
     public function recordAdministration(?User $actor, User $target, array $before, ?array $after = null): void
@@ -390,12 +424,18 @@ class UserService
             return;
         }
 
+        $this->recordSecurityEvent($actor, 'account_changed', $target->id, $before, $after ?? $this->securityState($target), $target->school_id);
+    }
+
+    public function recordSecurityEvent(User $actor, string $event, int $targetId, array $before, array $after, ?int $schoolId = null): void
+    {
         AdminUserChangeAudit::create([
-            'school_id' => $target->school_id,
+            'school_id' => $schoolId ?? $actor->school_id,
             'actor_id' => $actor->id,
-            'target_id' => $target->id,
+            'target_id' => $targetId,
+            'event' => $event,
             'before' => $before,
-            'after' => $after ?? $this->securityState($target),
+            'after' => $after,
         ]);
     }
 

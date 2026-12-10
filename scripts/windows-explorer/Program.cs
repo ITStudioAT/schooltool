@@ -495,9 +495,17 @@ namespace Schooltool.Explorer
                             token = dialog.Token;
                         }
 
-                        identity = await api.CheckAccess(token);
-                        CloseProjection();
-                        SaveToken(token);
+                        try
+                        {
+                            identity = await api.CheckAccess(token);
+                            CloseProjection();
+                            SaveToken(token);
+                        }
+                        catch
+                        {
+                            ExplorerApi.DeleteConnectionKey(token);
+                            throw;
+                        }
                         File.Delete(accessProblemPath);
                         reconnectItem.Visible = false;
                         api.Token = token;
@@ -640,7 +648,8 @@ namespace Schooltool.Explorer
                 reconnectItem.Visible = true;
                 tray.Text = "Schooltool – " + DisconnectedText;
                 LeaveAccessNotice(oldRoot, "removed");
-                return token == null || await DisconnectDevice(token);
+                try { return token == null || await DisconnectDevice(token); }
+                finally { ExplorerApi.DeleteConnectionKey(token); }
             }
 
             private async Task<bool> DisconnectDevice(string token)
@@ -663,6 +672,7 @@ namespace Schooltool.Explorer
             {
                 string oldRoot = connectedRoot;
                 CloseProjection();
+                ExplorerApi.DeleteConnectionKey(api.Token);
                 api.Token = null;
                 File.Delete(tokenPath);
                 string state = failure.WasRevoked ? "revoked" : "invalid";
@@ -927,16 +937,22 @@ namespace Schooltool.Explorer
 
             private async Task Pair(ExplorerApi api)
             {
+                string key = null;
+                bool keepKey = false;
                 try
                 {
                     string secret = ExplorerApi.GenerateDeviceSecret();
-                    var pairing = await api.StartPairing(secret, cancellation.Token);
+                    key = ExplorerApi.CreateDeviceKey();
+                    var pairing = await api.StartPairing(secret, key, cancellation.Token);
                     if (IsDisposed)
                         return;
                     ShowCode(pairing.code);
-                    Token = await api.PollPairing(pairing, secret, cancellation.Token);
+                    Token = await api.PollPairing(pairing, secret, key, cancellation.Token);
                     if (!IsDisposed)
+                    {
+                        keepKey = Token.StartsWith("v2:", StringComparison.Ordinal);
                         DialogResult = DialogResult.OK;
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -947,6 +963,11 @@ namespace Schooltool.Explorer
                 {
                     if (!IsDisposed)
                         status.Text = ErrorMessage(exception);
+                }
+                finally
+                {
+                    if (!keepKey)
+                        ExplorerApi.DeleteDeviceKey(key);
                 }
             }
 

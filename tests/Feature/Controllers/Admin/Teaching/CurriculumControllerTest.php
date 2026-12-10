@@ -20,6 +20,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 
+require_once dirname(__DIR__, 4).'/Support/VerifiedHopperAccounts.php';
+
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
@@ -1196,9 +1198,12 @@ test('teacher can browse hopper account materials through curriculum endpoints',
         'status' => MaterialCard::STATUS_DONE,
     ]);
 
-    $this->teacher->forceFill([
-        'hopper_account_ids' => [$this->otherTeacher->id],
-    ])->save();
+    $this->teacher->forceFill(['hopper_account_ids' => [$this->otherTeacher->id]])->save();
+    $this->actingAs($this->teacher, 'sanctum')
+        ->getJson("/api/admin/teaching/curricula/{$curriculum->id}/materials/cards/{$card->id}")
+        ->assertForbidden();
+
+    linkVerifiedHopperAccountsForTests($this->teacher, $this->otherTeacher);
 
     $this->actingAs($this->teacher, 'sanctum')
         ->getJson("/api/admin/teaching/curricula/{$curriculum->id}/materials/cards?search=Rhythmus")
@@ -1255,9 +1260,7 @@ test('teacher sees a preview message when a hopper material attachment file is m
         'mime_type' => 'application/pdf',
     ]);
 
-    $this->teacher->forceFill([
-        'hopper_account_ids' => [$this->otherTeacher->id],
-    ])->save();
+    linkVerifiedHopperAccountsForTests($this->teacher, $this->otherTeacher);
 
     $this->actingAs($this->teacher, 'sanctum')
         ->get("/api/admin/teaching/curricula/{$curriculum->id}/materials/attachments/{$attachment->id}/preview")
@@ -1302,9 +1305,7 @@ test('teacher can preview a hopper material attachment stored on a configured di
         'mime_type' => 'text/plain',
     ]);
 
-    $this->teacher->forceFill([
-        'hopper_account_ids' => [$this->otherTeacher->id],
-    ])->save();
+    linkVerifiedHopperAccountsForTests($this->teacher, $this->otherTeacher);
 
     $this->actingAs($this->teacher, 'sanctum')
         ->get("/api/admin/teaching/curricula/{$curriculum->id}/materials/attachments/{$attachment->id}/preview")

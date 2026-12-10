@@ -24,12 +24,18 @@ it('removes an imported teacher without dependencies', function () {
         'email' => 'imported.remove@example.test',
     ]);
 
-    $this->actingAs($manager)
-        ->deleteJson("/api/admin/students-timetables/teacher-list/{$teacher->id}")
+    $endpoint = "/api/admin/students-timetables/teacher-list/{$teacher->id}";
+    $this->actingAs($manager)->withHeader('Origin', config('app.url'));
+    $preview = $this->postJson("$endpoint/remove-preview")->assertOk()->json('data.preview');
+    $this->deleteJson($endpoint, ['preview' => $preview])->assertStatus(428);
+    confirmSensitiveAdminAction($this, $manager, 'timetable-account-change', $teacher->id,
+        ['action' => 'remove-imported', 'preview' => $preview]);
+    $this->deleteJson($endpoint, ['preview' => $preview])
         ->assertSuccessful()
         ->assertJsonPath('message', 'Die Lehrkraft wurde aus der Lehrerliste entfernt.');
 
     $this->assertDatabaseMissing('teachers', ['id' => $teacher->id]);
+    $this->assertDatabaseHas('admin_user_change_audits', ['target_id' => $teacher->id, 'event' => 'imported_teacher_deleted']);
 });
 
 it('blocks removing an imported teacher used in a group', function () {
@@ -61,11 +67,11 @@ it('blocks removing an imported teacher used in a group', function () {
     ]);
 
     $this->actingAs($manager)
-        ->deleteJson("/api/admin/students-timetables/teacher-list/{$teacher->id}")
+        ->postJson("/api/admin/students-timetables/teacher-list/{$teacher->id}/remove-preview")
         ->assertConflict()
         ->assertJsonPath(
             'message',
-            'Die Lehrkraft kann nicht entfernt werden. Abhängigkeiten: 1 Gruppenmitgliedschaft.',
+            'Die Auswahl enthält Lehrkräfte mit Gruppenmitgliedschaften.',
         );
 
     $this->assertDatabaseHas('teachers', ['id' => $teacher->id]);
@@ -154,6 +160,22 @@ it('blocks removing a registered teacher used by a teaching course', function ()
         ->and($teacher->hasRole('teacher'))->toBeTrue()
         ->and($teacher->hasRole('studentstimetables_moderator'))->toBeTrue();
     $this->assertDatabaseHas('teaching_courses', ['id' => $course->id]);
+});
+
+it('confirms linked teacher-list row removal even when the registered user has no roster roles', function () {
+    $manager = createTeacherRosterRemoveManager();
+    $user = User::factory()->create(['school_id' => $manager->school_id, 'email' => 'linked.remove@example.test']);
+    $teacher = Teacher::create(['school_id' => $manager->school_id, 'last_name' => 'Linked', 'email' => $user->email]);
+    $endpoint = "/api/admin/students-timetables/teacher-list/users/{$user->id}";
+
+    $this->actingAs($manager)->withHeader('Origin', config('app.url'))->deleteJson($endpoint)->assertStatus(428);
+    $this->assertDatabaseHas('teachers', ['id' => $teacher->id]);
+    confirmSensitiveAdminAction($this, $manager, 'timetable-account-change', $user->id, ['action' => 'remove']);
+    $this->deleteJson($endpoint)->assertOk();
+
+    $this->assertDatabaseHas('users', ['id' => $user->id]);
+    $this->assertDatabaseMissing('teachers', ['id' => $teacher->id]);
+    $this->assertDatabaseHas('admin_user_change_audits', ['target_id' => $teacher->id, 'event' => 'imported_teacher_deleted']);
 });
 
 it('exposes whether each roster row can be removed', function () {

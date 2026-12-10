@@ -158,13 +158,16 @@ class PersonalTeachingBackupService
         ];
     }
 
-    public function restore(User $user, PersonalTeachingBackup $backup): void
+    /** @param array{mapping_digest: string}|null $reviewedContext */
+    public function restore(User $user, PersonalTeachingBackup $backup, ?array $reviewedContext = null): void
     {
         abort_unless((int) $backup->user_id === (int) $user->id && (int) $backup->school_id === (int) $user->school_id, 404);
-        $this->fileRollback->transaction(function () use ($user, $backup): void {
+        $this->fileRollback->transaction(function () use ($user, $backup, $reviewedContext): void {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
             abort_unless((int) $lockedUser->school_id === (int) $backup->school_id, 404);
-            $freshBackup = $backup->fresh();
+            $freshBackup = PersonalTeachingBackup::query()->lockForUpdate()->findOrFail($backup->id);
+            abort_unless($reviewedContext === null || $reviewedContext === $this->recovery->restoreContext($freshBackup), 409,
+                'Die Schülerzuordnungen haben sich geändert. Prüfen und bestätigen Sie die Wiederherstellung erneut.');
             $source = $freshBackup->payload;
             $payload = $this->recovery->applyMappings($lockedUser, $freshBackup, $source);
             $current = $this->currentTables($lockedUser, lock: true);

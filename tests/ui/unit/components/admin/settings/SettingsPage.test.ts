@@ -392,20 +392,50 @@ describe('Admin settings page', () => {
         expect(storeSource).toContain('activateTeacherAccount.url')
         expect(storeSource).toContain('setTeacherAccountRole.url')
         expect(storeSource).toContain('setTeacherAccountsActiveState.url')
-        expect(storeSource).toContain('async setAllActive(isActive)')
+        expect(storeSource).toContain('previewTeacherAccountsActiveState.url()')
+        expect(storeSource).toContain('async setAllActive(isActive, preview)')
         expect(storeSource).toContain('updateImportedTeacherAccount.url')
         expect(storeSource).toContain('updateRegisteredTeacherAccount.url')
         expect(storeSource).toContain('destroy as removeImportedTeacherAccount')
         expect(storeSource).toContain('destroyUser as removeRegisteredTeacherAccount')
-        expect(storeSource).toContain('axios.delete(removeImportedTeacherAccount.url(teacher.teacher_id))')
+        expect(storeSource).toContain('axios.post(previewImportedTeacherRemoval.url(teacher.teacher_id))')
+        expect(storeSource).toContain('axios.delete(removeImportedTeacherAccount.url(teacher.teacher_id), { data: { preview } })')
         expect(storeSource).toContain('axios.delete(removeRegisteredTeacherAccount.url(teacher.user_id))')
-        expect(storeSource).toContain('async removeTeacher(teacher)')
+        expect(storeSource).toContain('async removeTeacher(teacher, preview)')
         expect(storeSource).toContain('store as storeTeacherAccount')
         expect(storeSource).toContain('async createTeacher(values)')
         expect(storeSource).toContain('axios.post(storeTeacherAccount.url(), values)')
         expect(storeSource).toContain('async updateTeacher(teacher, values)')
         expect(storeSource).not.toContain('toggleTeacherAccountTeacherRole.url')
         expect(storeSource).toContain('response.data.data')
+    })
+
+    it('shows both affected counts and executes only the confirmed roster state preview', async () => {
+        const methods = (StudentsTimetablesTeachers as any).methods
+        const teachersListStore = {
+            previewAllActive: vi.fn().mockResolvedValue({ registered_users: 3, imported_teachers: 2, preview: 'preview-id' }),
+            setAllActive: vi.fn(),
+        }
+        const context = {
+            isBulkActionRunning: false,
+            securityConfirmation: false,
+            pendingSecurity: null,
+            confirmSecurityChange: methods.confirmSecurityChange,
+            teachersListStore,
+        }
+
+        await methods.setAllTeachersActive.call(context, false)
+        expect(teachersListStore.previewAllActive).toHaveBeenCalledWith(false)
+        expect(teachersListStore.setAllActive).not.toHaveBeenCalled()
+        expect(context.securityConfirmation).toBe(true)
+        expect(context.pendingSecurity).toMatchObject({
+            targetId: null,
+            title: 'Deaktivieren bestätigen: 3 Benutzerkonten, 2 Importeinträge',
+            context: { action: 'status', active: false, preview: 'preview-id' },
+        })
+
+        await methods.applySecurityChange.call(context)
+        expect(teachersListStore.setAllActive).toHaveBeenCalledWith(false, 'preview-id')
     })
 
     it('copies a teacher email and resets the copied state', async () => {
@@ -485,6 +515,29 @@ describe('Admin settings page', () => {
         })
     })
 
+    it('keeps the protected login address when saving a timetable roster name', async () => {
+        const { saveTeacher, confirmSecurityChange, persistTeacher, hasRole } = (StudentsTimetablesTeachers as any).methods
+        const teacher = { id: 'user-42', user_id: 42, email: 'Protected@Example.test', roles: ['teacher'], can_change_login_email: false }
+        const context = {
+            editingTeacher: teacher,
+            canSaveTeacher: true,
+            editForm: { short: 'NN', last_name: 'Neumann', first_name: 'Nora', email: 'different@example.test' },
+            securityConfirmation: false,
+            teachersListStore: { updateTeacher: vi.fn().mockResolvedValue(teacher) },
+            confirmSecurityChange,
+            persistTeacher,
+            hasRole,
+            closeEditDialog: vi.fn(),
+        }
+
+        await saveTeacher.call(context)
+
+        expect(context.securityConfirmation).toBe(false)
+        expect(context.teachersListStore.updateTeacher).toHaveBeenCalledExactlyOnceWith(teacher, {
+            ...context.editForm, email: 'protected@example.test',
+        })
+    })
+
     it('confirms teacher activation separately before assigning a timetable role', async () => {
         const methods = (StudentsTimetablesTeachers as any).methods
         const imported = { id: 'teacher-42', teacher_id: 42, user_id: null, email: ' teacher@example.test ', roles: ['teacher'] }
@@ -514,19 +567,29 @@ describe('Admin settings page', () => {
     })
 
     it('closes the removal dialog only after a successful removal', async () => {
-        const teacher = { id: 'teacher-42', teacher_id: 42, user_id: null }
+        const methods = (StudentsTimetablesTeachers as any).methods
+        const teacher = { id: 'teacher-42', teacher_id: 42, user_id: null, can_remove: true }
+        const preview = 'a'.repeat(64)
         const successContext = {
-            removingTeacher: teacher,
-            persistRemoval: (StudentsTimetablesTeachers as any).methods.persistRemoval,
+            removingTeacher: null,
+            removalPreview: null,
+            persistRemoval: methods.persistRemoval,
+            confirmSecurityChange: methods.confirmSecurityChange,
             teachersListStore: {
+                previewRemoval: vi.fn().mockResolvedValue({ items: [{ id: 42, last_name: 'Reviewed' }], preview }),
                 removeTeacher: vi.fn().mockResolvedValue(true),
             },
             closeRemoveDialog: vi.fn(),
+            pendingSecurity: null,
         }
 
-        await (StudentsTimetablesTeachers as any).methods.removeTeacher.call(successContext)
-
-        expect(successContext.teachersListStore.removeTeacher).toHaveBeenCalledWith(teacher)
+        await methods.openRemoveDialog.call(successContext, teacher)
+        expect(successContext.removingTeacher).toMatchObject({ id: teacher.id, last_name: 'Reviewed' })
+        await methods.removeTeacher.call(successContext)
+        expect(successContext.pendingSecurity).toMatchObject({ targetId: 42, context: { action: 'remove-imported', preview } })
+        expect(successContext.teachersListStore.removeTeacher).not.toHaveBeenCalled()
+        await methods.applySecurityChange.call(successContext)
+        expect(successContext.teachersListStore.removeTeacher).toHaveBeenCalledWith(successContext.removingTeacher, preview)
         expect(successContext.closeRemoveDialog).toHaveBeenCalledOnce()
 
         const failureContext = {
@@ -538,7 +601,7 @@ describe('Admin settings page', () => {
             closeRemoveDialog: vi.fn(),
         }
 
-        await (StudentsTimetablesTeachers as any).methods.removeTeacher.call(failureContext)
+        await methods.persistRemoval.call(failureContext, teacher, preview)
 
         expect(failureContext.closeRemoveDialog).not.toHaveBeenCalled()
     })

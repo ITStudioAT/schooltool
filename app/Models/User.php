@@ -224,6 +224,13 @@ class User extends Authenticatable implements MustVerifyEmailContract
 
     protected static function booted(): void
     {
+        static::saving(function (User $user): void {
+            if ($user->isDirty('school_id') || ($user->isDirty('is_active') && ! $user->isExplicitlyInactive())) {
+                abort_if(School::onlyTrashed()->whereKey([$user->school_id, $user->getOriginal('school_id')])->exists(),
+                    409, 'Das Konto gehört zu einer archivierten Schule.');
+            }
+        });
+
         static::updating(function (User $user): void {
             if (! $user->isDirty('is_active')) {
                 return;

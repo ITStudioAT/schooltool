@@ -503,11 +503,12 @@ describe('Super admin licence assignments', () => {
         expect(source).not.toContain('<v-col cols="12" md="8" :xl="schoolDetailXl" v-if="selectedSchool">')
     })
 
-    it('toggles licence role assignment directly from licence-model roles', () => {
+    it('toggles licence billing for an existing teaching role', () => {
         const methods = (LicenceSchools as any).methods
         const roleEntry = {
             name: 'teacher',
             assigned: false,
+            is_user_role_assigned: true,
             user_licence_required: true,
             valid_until: null,
             is_activated: false,
@@ -537,6 +538,7 @@ describe('Super admin licence assignments', () => {
         const roleEntry = {
             name: 'teacher',
             assigned: false,
+            is_user_role_assigned: true,
             user_licence_required: true,
             valid_until: null,
             is_activated: false,
@@ -1712,16 +1714,20 @@ describe('Super admin licence assignments', () => {
         expect(methods.selectedUserRoleStatusLabel.call(ctx, roleEntry)).toBe('Keine Aktivierung nötig (Userlizenz = NEIN)')
     })
 
-    it('saves newly selected role values even if role details reload before save', async () => {
+    it('requires confirmation of the frozen account role change before saving licence details', async () => {
         const methods = (LicenceSchools as any).methods
         const saveSchoolLicenceUserRoles = vi.fn().mockResolvedValue(true)
         const ctx: any = {
             selected_user_licences_school_licence_id: 12,
             selectedUserLicenceUserId: 55,
+            selectedUserLicenceUser: { id: 55, school_id: 9 },
             selectedUserLicenceRoleEntries: [
                 {
-                    name: 'teacher',
+                    name: 'student',
                     assigned: true,
+                    requested_user_role: true,
+                    is_user_role_assigned: false,
+                    licence_role_editable: true,
                     valid_until: '2026-12-31',
                     is_activated: true,
                     plan_id: 3,
@@ -1733,11 +1739,13 @@ describe('Super admin licence assignments', () => {
             ],
             normalizeRoleValidUntilForApi: methods.normalizeRoleValidUntilForApi,
             normalizedPriceInputValue: methods.normalizedPriceInputValue,
+            sortedRoleNames: methods.sortedRoleNames,
             buildSelectedUserRolePayload: methods.buildSelectedUserRolePayload,
+            finishSelectedLicenceRoleSave: methods.finishSelectedLicenceRoleSave,
             syncSelectedUserLicenceRolesToUserRoles: vi.fn().mockImplementation(async () => {
                 ctx.selectedUserLicenceRoleEntries = [
                     {
-                        name: 'teacher',
+                        name: 'student',
                         assigned: false,
                         valid_until: null,
                         is_activated: false,
@@ -1761,12 +1769,19 @@ describe('Super admin licence assignments', () => {
         }
 
         await methods.saveSelectedUserLicenceRoles.call(ctx)
+        const context = { licence_id: 12, school_id: 9, role_names: ['student'], managed_roles: ['student'] }
+        expect(ctx.licence_role_confirmation_open).toBe(true)
+        expect(ctx.pending_licence_role_save.context).toEqual(context)
+        expect(ctx.syncSelectedUserLicenceRolesToUserRoles).not.toHaveBeenCalled()
+        expect(saveSchoolLicenceUserRoles).not.toHaveBeenCalled()
 
+        await methods.finishConfirmedLicenceRoleSave.call(ctx)
+        expect(ctx.syncSelectedUserLicenceRolesToUserRoles).toHaveBeenCalledWith(context, 55)
         expect(saveSchoolLicenceUserRoles).toHaveBeenCalledTimes(1)
         const payload = saveSchoolLicenceUserRoles.mock.calls[0][2]
         expect(payload).toHaveLength(1)
         expect(payload[0]).toMatchObject({
-            name: 'teacher',
+            name: 'student',
             assigned: true,
             valid_until: '2026-12-31',
             is_activated: true,
@@ -1775,5 +1790,25 @@ describe('Super admin licence assignments', () => {
             extra_storage_units: '2',
             extra_storage_unit_price: '7.25',
         })
+    })
+
+    it('allows billing an already held privileged role without altering the account role', async () => {
+        const methods = (LicenceSchools as any).methods
+        const role = { name: 'teaching_admin', assigned: true, is_user_role_assigned: true, licence_role_editable: false, user_licence_required: true }
+        const untouched = { name: 'super_admin', assigned: false, is_user_role_assigned: false, licence_role_editable: false }
+        const ctx = {
+            selectedUserLicenceRoleEntries: [role, untouched],
+            selected_user_licences_school_licence_id: 12,
+            selectedUserLicenceUserId: 55,
+            finishSelectedLicenceRoleSave: vi.fn(),
+            buildSelectedUserRolePayload: () => [role, untouched],
+        }
+        methods.toggleSelectedUserRole.call(ctx, 'super_admin')
+        methods.toggleSelectedUserRole.call(ctx, 'teaching_admin')
+        expect(untouched.assigned).toBe(false)
+        expect(role.assigned).toBe(false)
+        expect(role).not.toHaveProperty('requested_user_role')
+        await methods.saveSelectedUserLicenceRoles.call(ctx)
+        expect(ctx.finishSelectedLicenceRoleSave).toHaveBeenCalledWith({ licenceId: 12, userId: 55, rolesPayload: [role, untouched] })
     })
 })

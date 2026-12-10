@@ -17,8 +17,7 @@
                 * model: the used model (dont change here)
                 * multiple: If more records can be selected (=> see data-section <= may be changed) (dont change here)
                 * data: The record for action (dont change here)
-                * data_multiple: A list of records for action (dont change here)
-                * save_action, destroy_action, destroy_multiple_action, select_all : "events" to run the action in the component (dont change here)
+                * save_action signals that the table should save the current record
                 * show_search_field: indicates if the search_field is displayed
                 * If you dont want any search option, set search_options : [],
                 *
@@ -31,23 +30,16 @@
                 <its-table :icon="icon" color="primary"
                     :title="is_show_or_edit && data ? data.id ? 'Rollen von ' + data.last_name + ' ' + data.first_name : title_new : title"
                     :search_options="search_options" :model="this.model" :multiple="this.multiple" :data="data"
-                    :data_multiple="data_multiple" :save_action="save_action" :destroy_action="destroy_action"
-                    :destroy_multiple_action="destroy_multiple_action" :select_all="select_all"
+                    :save_action="save_action"
                     :show_search_field="show_search_field" :reload="userWithRoleStore.reload">
 
-                    <!-- Menu on the top -->
-                    <!-- You can comment out any of these actions  or the whole template-->
-                    <!-- You can add more actions, the selected items are in the var selected_items 
                     <template v-slot:menu="{ selected_items }">
-                        <v-card-text class="d-flex flex-row align-center ga-2">
-                            <v-checkbox hide-details v-model="select_all"></v-checkbox>
-                            <v-btn prepend-icon="mdi-plus" flat rounded="0" color="success" @click="add">Neu</v-btn>
-                            <v-btn :prepend-icon="selected_items.length == 1 ? 'mdi-delete' : 'mdi-delete-sweep'" flat
-                                rounded="0" color="error" v-if="selected_items.length > 0"
-                                @click="destroyMultiple(selected_items)">Löschen</v-btn>
+                        <v-card-text v-if="selected_items.length && selected_items.every(canDelete)" class="d-flex ga-2">
+                            <v-btn prepend-icon="mdi-delete" color="error" @click="requestDeletion(selected_items)">
+                                {{ selected_items.length }} ausgewählte Konten löschen
+                            </v-btn>
                         </v-card-text>
                     </template>
--->
 
                     <!-- Show item (=one line) -->
                     <template v-slot:content="{ item }">
@@ -62,7 +54,8 @@
                     <template v-slot:actions="{ item }">
                         <v-btn icon="mdi-dots-horizontal" color="success" @click="show(item)"></v-btn>
                         <ImpersonateAccountButton :account="item" />
-                        <v-btn icon="mdi-close" color="warning"></v-btn>
+                        <v-btn v-if="canDelete(item)" icon="mdi-delete" color="error" aria-label="Konto löschen"
+                            @click.stop="requestDeletion([item])" />
                     </template>
 
                     <!-- Show, Edit or New Record-->
@@ -75,8 +68,8 @@
                 </its-table>
             </v-col>
         </v-row>
-
-
+        <ProfileSecurityConfirmation v-model="deleteConfirmation" purpose="admin-account-delete"
+            :context="{ ids: deleteIds }" :title="`Konten löschen (${deleteIds.length})`" @confirmed="applyDeletion" />
     </v-container>
 </template>
 <script>
@@ -86,9 +79,10 @@ import ItsMenuButton from "@/pages/components/ItsMenuButton.vue";
 import ItsTable from "@/pages/components/ItsTable.vue";
 import ItemShow from "./ItemShow.vue";
 import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
-    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow, ImpersonateAccountButton },
+    components: { AdminCompactSectionHero, ItsMenuButton, ItsTable, ItemShow, ImpersonateAccountButton, ProfileSecurityConfirmation },
     async beforeMount() {
         this.userWithRoleStore = useUserWithRoleStore();
         await this.userWithRoleStore.loadRoles();
@@ -107,6 +101,7 @@ export default {
 
             i++;
         });
+        search_option.options.push({ name: 'Ohne Rolle', value: '__no_role__', default: i === 0 })
         this.search_options.push(search_option);
     },
 
@@ -137,13 +132,11 @@ export default {
 
             search_options: [],
             save_action: 0,
-            destroy_action: 0,
-            destroy_multiple_action: 0,
             add_action: 0,
-            select_all: false,
             is_show_or_edit: false,
             data: {},
-            data_multiple: [],
+            deleteIds: [],
+            deleteConfirmation: false,
             event: null,
 
 
@@ -169,15 +162,20 @@ export default {
             this.is_show_or_edit = true;
         },
 
-        destroy(item) {
-            this.data = item;
-            this.destroy_action++;
+        canDelete(item) {
+            return Array.isArray(item.roles) && item.roles.length === 0
         },
 
-        destroyMultiple(items) {
-            this.data_multiple = items;
-            this.destroy_multiple_action++;
-        }
+        requestDeletion(items) {
+            this.deleteIds = items.map(item => item.id)
+            this.deleteConfirmation = true
+        },
+
+        async applyDeletion() {
+            const ids = this.deleteIds
+            this.deleteIds = []
+            await this.userWithRoleStore.deleteConfirmed(ids)
+        },
 
     }
 

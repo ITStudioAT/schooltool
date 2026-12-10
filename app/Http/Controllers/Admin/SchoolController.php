@@ -22,19 +22,25 @@ use App\Http\Resources\Admin\PaginateResource;
 use App\Http\Resources\Admin\SchoolLicenceUserResource;
 use App\Http\Resources\Admin\SchoolResource;
 use App\Http\Resources\Admin\UserResource;
+use App\Models\Role;
 use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolUserLicence;
 use App\Models\User;
 use App\Services\FileUploadService;
 use App\Services\LicenceService;
+use App\Services\ProfileSecurityConfirmation;
+use App\Services\SchoolLifecycleService;
 use App\Services\SchoolService;
 use App\Services\SchoolUserLicenceAssignmentService;
+use App\Services\UserService;
+use App\Support\SchoolSecurityChange;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 
 class SchoolController extends Controller
 {
@@ -52,6 +58,7 @@ class SchoolController extends Controller
         $expiredOnly = (bool) ($validated['expired_only'] ?? false);
 
         $schools = School::query()
+            ->when($validated['archived_only'] ?? false, fn ($query) => $query->onlyTrashed())
             ->with([
                 'licences' => fn ($query) => $query->orderBy('name'),
                 'schoolLicences',
@@ -106,9 +113,13 @@ class SchoolController extends Controller
         }
         $validated = $request->validated();
 
-        $school = $service->create($validated);
+        $setupPassword = Str::random(32);
+        $school = $service->create($validated, $setupPassword, $auth_user, $request);
 
-        return response()->json(new SchoolResource($school), 200);
+        return response()->json((new SchoolResource($school))->resolve($request) + [
+            'setup_password' => $setupPassword,
+            'setup_account_email' => SchoolSecurityChange::bootstrapAdmin()['email'],
+        ])->header('Cache-Control', 'no-store');
     }
 
     /**
@@ -140,19 +151,15 @@ class SchoolController extends Controller
         //
     }
 
-    public function deleteSchools(SchoolDeleteSchoolsRequest $request, SchoolService $service)
+    public function previewSchoolLifecycle(SchoolDeleteSchoolsRequest $request, SchoolLifecycleService $service)
     {
-        if (! $auth_user = $this->userHasRole(['super_admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        return response()->json($service->preview($request->user(), SchoolSecurityChange::lifecycle($request->validated())))
+            ->header('Cache-Control', 'no-store');
+    }
 
-        $validated = $request->validated();
-
-        if (in_array($auth_user->school_id, $validated)) {
-            abort(409, 'Eine zu löschende Schule ist aktuell ihnen zugeordnet. Das ist nicht zulässig.');
-        }
-
-        $service->deleteSchools($validated);
+    public function deleteSchools(SchoolDeleteSchoolsRequest $request, SchoolLifecycleService $service)
+    {
+        $service->apply($request->user(), $request, SchoolSecurityChange::lifecycle($request->validated()));
 
         return response()->noContent();
     }
@@ -536,7 +543,7 @@ class SchoolController extends Controller
         $users = $usersQuery
             ->orderBy('last_name')
             ->orderBy('first_name')
-            ->paginate(config('schooltool.pagination'), ['id', 'first_name', 'last_name', 'email']);
+            ->paginate(config('schooltool.pagination'), ['id', 'school_id', 'first_name', 'last_name', 'email']);
 
         $roleStatusesByUser = $users->getCollection()
             ->mapWithKeys(function (User $user) use ($licenceFilterRoles, $requiredByRole, $assignments, $school_licence, $schoolLicenceRequired) {
@@ -710,60 +717,46 @@ class SchoolController extends Controller
 
     public function saveSchoolLicenceUserSpatieRoles(Request $request, SchoolLicence $school_licence, User $user, LicenceService $service)
     {
-        if (! $auth_user = $this->userHasRole(['super_admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        abort_unless($actor = $this->userHasRole(['super_admin']), 403);
+        $context = SchoolSecurityChange::licenceRoleContext($school_licence->id, $request->validate(SchoolSecurityChange::licenceRoleRules()));
 
-        if ((int) $user->school_id !== (int) $school_licence->school_id) {
-            abort(422, 'Benutzer gehört nicht zur Schule der Lizenz.');
-        }
+        return DB::transaction(function () use ($request, $actor, $user, $school_licence, $context, $service) {
+            $school = School::query()->lockForUpdate()->findOrFail($context['school_id']);
+            $school_licence = SchoolLicence::query()->where('school_id', $school->id)->lockForUpdate()->findOrFail($school_licence->id);
+            $licence = $school_licence->licence()->lockForUpdate()->firstOrFail();
+            $school_licence->setRelation('licence', $licence);
 
-        $validated = $request->validate([
-            'role_names' => ['nullable', 'array'],
-            'role_names.*' => ['nullable', 'string', 'max:255'],
-        ]);
+            $lockedUsers = User::query()->whereIn('id', [$actor->id, $user->id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $actor = $lockedUsers->get($actor->id);
+            $user = $lockedUsers->get($user->id);
+            abort_unless($actor && $actor->hasRole('super_admin') && ! $actor->isExplicitlyInactive(), 403);
+            abort_unless($user && (int) $user->school_id === $school->id, 404);
 
-        $licenceModel = $this->mergedSchoolLicenceUserLicenceModel($school_licence->loadMissing('licence'), $service);
-        $requiredByRole = is_array($licenceModel['user_licence_required_by_role'] ?? null)
-            ? $licenceModel['user_licence_required_by_role']
-            : [];
-        $licenceRoleNames = collect(array_merge(
-            is_array($licenceModel['affected_roles'] ?? null) ? $licenceModel['affected_roles'] : [],
-            array_keys($requiredByRole)
-        ))
-            ->map(fn ($roleName) => is_string($roleName) ? trim($roleName) : '')
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
+            $licenceModel = $this->mergedSchoolLicenceUserLicenceModel($school_licence, $service);
+            $licenceRoleNames = $this->editableSchoolLicenceRoleNames($licenceModel, lock: true);
+            abort_unless($licenceRoleNames === $context['managed_roles'], 409, 'Die Lizenzrollen haben sich geändert. Laden Sie die Lizenz erneut.');
+            $selectedLicenceRoleNames = $context['role_names'];
+            abort_if(array_diff($selectedLicenceRoleNames, $licenceRoleNames) !== [], 422,
+                'Mindestens eine Rolle kann nicht über diese Lizenz verwaltet werden.');
 
-        $selectedLicenceRoleNames = collect($validated['role_names'] ?? [])
-            ->map(fn ($roleName) => is_string($roleName) ? trim($roleName) : '')
-            ->filter()
-            ->filter(fn ($roleName) => in_array($roleName, $licenceRoleNames, true))
-            ->unique()
-            ->values()
-            ->all();
+            $accounts = app(UserService::class);
+            $before = $accounts->securityState($user);
+            $removed = array_values(array_diff(array_intersect($before['roles'], $licenceRoleNames), $selectedLicenceRoleNames));
+            $added = array_values(array_diff($selectedLicenceRoleNames, $before['roles']));
+            if ($removed === [] && $added === []) {
+                return response()->json($this->schoolLicenceUserRolesPayload($school_licence, $user, $service), 200);
+            }
 
-        $currentRoleNames = $user->roles()
-            ->pluck('name')
-            ->map(fn ($roleName) => is_string($roleName) ? trim($roleName) : '')
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
-
-        $nonLicenceRoleNames = array_values(array_diff($currentRoleNames, $licenceRoleNames));
-        $rolesToSync = array_values(array_unique(array_merge($nonLicenceRoleNames, $selectedLicenceRoleNames)));
-
-        if ($user->hasRole('super_admin') && ! in_array('super_admin', $rolesToSync, true)) {
-            $rolesToSync[] = 'super_admin';
-        }
-
-        sort($rolesToSync);
-
-        return DB::transaction(function () use ($user, $rolesToSync, $school_licence, $licenceRoleNames, $selectedLicenceRoleNames, $service) {
-            $user->syncRoles($rolesToSync);
+            app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor, ProfileSecurityConfirmation::SCHOOL_LICENCE_ROLE_CHANGE,
+                $user->id, consume: true, context: $context);
+            foreach ($removed as $roleName) {
+                $user->removeRole($roleName);
+            }
+            if ($added !== []) {
+                $user->assignRole($added);
+            }
+            $accounts->finishAdministration($actor, $user, $before, emailChanged: false,
+                event: 'school_licence_roles_changed', eventContext: ['school_licence_id' => $school_licence->id]);
 
             // Remove stale user-licence assignments for licence-model roles that are no longer assigned as Spatie roles.
             $assignments = is_array($school_licence->user_licence_assignments) ? $school_licence->user_licence_assignments : [];
@@ -779,7 +772,7 @@ class SchoolController extends Controller
                         continue;
                     }
 
-                    if (in_array($roleName, $licenceRoleNames, true) && ! in_array($roleName, $selectedLicenceRoleNames, true)) {
+                    if (in_array($roleName, $removed, true)) {
                         unset($assignments[$userKey][$roleName]);
                     }
                 }
@@ -1349,6 +1342,29 @@ class SchoolController extends Controller
             ->exists();
     }
 
+    private function schoolLicenceRoleNames(array $licenceModel): array
+    {
+        return collect(array_merge(
+            is_array($licenceModel['affected_roles'] ?? null) ? $licenceModel['affected_roles'] : [],
+            array_keys(is_array($licenceModel['user_licence_required_by_role'] ?? null)
+                ? $licenceModel['user_licence_required_by_role'] : []),
+        ))
+            ->map(fn ($roleName) => is_string($roleName) ? trim($roleName) : '')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    private function editableSchoolLicenceRoleNames(array $licenceModel, bool $lock = false): array
+    {
+        $allowed = array_intersect(SchoolSecurityChange::LICENCE_ASSIGNABLE_ROLES, $this->schoolLicenceRoleNames($licenceModel));
+
+        return Role::query()->where('guard_name', 'web')->whereIn('name', $allowed)
+            ->where('is_admin', false)->whereDoesntHave('permissions')
+            ->orderBy('name')->when($lock, fn ($query) => $query->lockForUpdate())->pluck('name')->all();
+    }
+
     private function schoolLicenceUserRolesPayload(SchoolLicence $school_licence, User $user, LicenceService $service): array
     {
         $licenceModel = $this->mergedSchoolLicenceUserLicenceModel($school_licence->loadMissing('licence'), $service);
@@ -1356,21 +1372,8 @@ class SchoolController extends Controller
             ? $licenceModel['user_licence_required_by_role']
             : [];
 
-        $roleNames = collect($licenceModel['affected_roles'] ?? [])
-            ->map(fn ($roleName) => is_string($roleName) ? trim($roleName) : '')
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
-
-        if (empty($roleNames)) {
-            $roleNames = collect(array_keys($requiredByRole))
-                ->map(fn ($roleName) => is_string($roleName) ? trim($roleName) : '')
-                ->filter()
-                ->unique()
-                ->values()
-                ->all();
-        }
+        $roleNames = $this->schoolLicenceRoleNames($licenceModel);
+        $editable = $this->editableSchoolLicenceRoleNames($licenceModel);
 
         $assignments = is_array($school_licence->user_licence_assignments) ? $school_licence->user_licence_assignments : [];
         $userAssignments = isset($assignments[(string) $user->id]) && is_array($assignments[(string) $user->id])
@@ -1382,7 +1385,7 @@ class SchoolController extends Controller
             : [];
 
         $roles = collect($roleNames)
-            ->map(function ($roleName) use ($user, $userAssignments, $plansByRole, $requiredByRole) {
+            ->map(function ($roleName) use ($user, $userAssignments, $plansByRole, $requiredByRole, $editable) {
                 $userLicenceRequired = (bool) ($requiredByRole[$roleName] ?? false);
                 $hasUserRole = $user->hasRole($roleName);
                 $hasLicenceAssignment = is_array($userAssignments) && array_key_exists($roleName, $userAssignments);
@@ -1399,6 +1402,7 @@ class SchoolController extends Controller
                     'assigned' => $assigned,
                     'user_licence_required' => $userLicenceRequired,
                     'is_user_role_assigned' => $hasUserRole,
+                    'licence_role_editable' => in_array($roleName, $editable, true),
                     'valid_until' => $validUntil,
                     'is_activated' => $isActivated,
                     'plan_id' => $planId,
@@ -1561,10 +1565,12 @@ class SchoolController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $validated = $request->validated();
-        $user = $service->addAdmin($auth_user->selectedSchool->id, $auth_user->selectedSchoolyear->id, $validated['data'], $validated['roles']);
+        $setupPassword = Str::random(32);
+        $user = $service->addAdmin($auth_user, $request, SchoolSecurityChange::adminCreation($request->validated()), $setupPassword);
 
-        return response()->json(new UserResource($user), 200);
+        return response()->json((new UserResource($user))->resolve($request) + [
+            'setup_password' => $setupPassword,
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function deleteAdmin(SchoolDeleteAdminRequest $request, SchoolService $service)
@@ -1575,11 +1581,7 @@ class SchoolController extends Controller
 
         $validated = $request->validated();
 
-        if ($validated['admin_id'] == $auth_user->id) {
-            abort(409, 'Man kann sich selbst nicht löschen.');
-        }
-
-        $service->deleteAdmin($validated['admin_id'], $validated['is_delete_complete']);
+        $service->deleteAdmin($auth_user, $request, (int) $validated['admin_id'], SchoolSecurityChange::adminRemoval($validated));
 
         return response()->noContent();
     }

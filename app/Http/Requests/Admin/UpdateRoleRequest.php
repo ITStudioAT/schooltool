@@ -27,8 +27,9 @@ class UpdateRoleRequest extends FormRequest
             'id' => 'required|exists:roles,id',
             'name' => [
                 'required',
+                'string',
                 'max:255',
-                Rule::unique('roles', 'name')->ignore($this->id),
+                Rule::unique('roles', 'name')->ignore($this->route('role')),
             ],
             'is_admin' => 'sometimes|boolean',
         ];

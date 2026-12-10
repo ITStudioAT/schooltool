@@ -16,6 +16,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
+use Tests\Support\WindowsExplorerTestKey;
+
+require_once dirname(__DIR__).'/Support/VerifiedHopperAccounts.php';
 
 uses(RefreshDatabase::class);
 
@@ -87,13 +90,43 @@ function windowsExplorerOvh(User $owner, ?Closure $isOffline = null): void
 
 function windowsExplorerPair(User $browser): string
 {
+    return windowsExplorerPairedDevice($browser)['token'];
+}
+
+function windowsExplorerDeviceKey(): OpenSSLAsymmetricKey
+{
+    return WindowsExplorerTestKey::generate();
+}
+
+function windowsExplorerStartInput(string $secret, ?OpenSSLAsymmetricKey $key = null): array
+{
+    static $fixtureKey;
+    $key ??= ($fixtureKey ??= windowsExplorerDeviceKey());
+
+    return [
+        'device_hash' => hash('sha256', $secret),
+        'device_key' => base64_encode(openssl_pkey_get_details($key)['rsa']['n']),
+        'device_name' => 'Windows-Prüfgerät',
+    ];
+}
+
+function windowsExplorerPairedDevice(User $browser, ?OpenSSLAsymmetricKey $key = null): array
+{
     $secret = bin2hex(random_bytes(32));
-    $pair = test()->postJson(route('windows-explorer.start'), ['device_hash' => hash('sha256', $secret)])->assertCreated();
+    $pair = test()->postJson(route('windows-explorer.start'), windowsExplorerStartInput($secret, $key))->assertCreated();
     app(ImpersonationSession::class)->rememberMfa(app('session.store'), $browser);
     test()->actingAs($browser)->post(route('admin.windows-explorer.approve'), ['code' => $pair->json('code')])->assertRedirect();
 
     return test()->postJson(route('windows-explorer.claim'), ['id' => $pair->json('id'), 'device_secret' => $secret])
-        ->assertOk()->json('token');
+        ->assertOk()->assertJsonPath('device_id', $pair->json('id'))->assertJsonPath('expires_in', 600)->json();
+}
+
+function windowsExplorerRenewal(string $id, OpenSSLAsymmetricKey $key): array
+{
+    $challenge = test()->postJson(route('windows-explorer.challenge'), ['id' => $id])->assertOk()->json('challenge');
+    expect(openssl_sign('schooltool-explorer-refresh-v1:'.$id.':'.$challenge, $signature, $key, OPENSSL_ALGO_SHA256))->toBeTrue();
+
+    return ['id' => $id, 'challenge' => $challenge, 'signature' => base64_encode($signature)];
 }
 
 it('revokes an existing device grant after a password change', function () {
@@ -135,9 +168,7 @@ function windowsExplorerReleasePackage(string $packageVersion = '4.5.6.1', bool 
 it('uses the same personal root from a directly signed-in linked account and returns the selected file bytes', function (): void {
     $owner = windowsExplorerUser();
     $linked = windowsExplorerUser();
-    $linked->forceFill(['email' => $owner->email])->save();
-    $owner->forceFill(['hopper_account_ids' => [$linked->id]])->save();
-    $linked->forceFill(['hopper_account_ids' => [$owner->id]])->save();
+    linkSameEmailHopperAccountsForTests($owner, $linked);
     windowsExplorerOvh($owner);
 
     $token = windowsExplorerPair($linked);
@@ -271,7 +302,7 @@ it('requires a one-time browser confirmation and the original device secret', fu
     $this->get(route('admin.windows-explorer.setup'))->assertOk()->assertSee('Bei Schooltool anmelden');
     $this->get(route('admin.windows-explorer.package'))->assertUnauthorized();
     $secret = bin2hex(random_bytes(32));
-    $pair = $this->postJson(route('windows-explorer.start'), ['device_hash' => hash('sha256', $secret)])->assertCreated()->json();
+    $pair = $this->postJson(route('windows-explorer.start'), windowsExplorerStartInput($secret))->assertCreated()->json();
     $claim = ['id' => $pair['id'], 'device_secret' => $secret];
 
     $this->postJson(route('windows-explorer.claim'), $claim)->assertAccepted();
@@ -295,7 +326,7 @@ it('protects another account and turns provider failures into a safe unavailable
         return $offline;
     });
     $secret = bin2hex(random_bytes(32));
-    $pair = $this->postJson(route('windows-explorer.start'), ['device_hash' => hash('sha256', $secret)])->assertCreated()->json();
+    $pair = $this->postJson(route('windows-explorer.start'), windowsExplorerStartInput($secret))->assertCreated()->json();
     $this->actingAs($another)->post(route('admin.windows-explorer.approve'), ['code' => $pair['code']])->assertForbidden();
 
     $token = windowsExplorerPair($owner);
@@ -309,18 +340,16 @@ it('protects another account and turns provider failures into a safe unavailable
 it('revokes access and approved pending pairings for only the addressed account', function (): void {
     $owner = windowsExplorerUser();
     $linked = windowsExplorerUser();
-    $linked->forceFill(['email' => $owner->email])->save();
-    $owner->forceFill(['hopper_account_ids' => [$linked->id]])->save();
-    $linked->forceFill(['hopper_account_ids' => [$owner->id]])->save();
+    linkSameEmailHopperAccountsForTests($owner, $linked);
     windowsExplorerOvh($owner);
 
     $headers = ['Authorization' => 'Bearer '.windowsExplorerPair($owner)];
     $linkedHeaders = ['Authorization' => 'Bearer '.windowsExplorerPair($linked)];
     $deviceSecret = bin2hex(random_bytes(32));
-    $pending = $this->postJson(route('windows-explorer.start'), ['device_hash' => hash('sha256', $deviceSecret)])
+    $pending = $this->postJson(route('windows-explorer.start'), windowsExplorerStartInput($deviceSecret))
         ->assertCreated()->json();
     $anonymousSecret = bin2hex(random_bytes(32));
-    $anonymous = $this->postJson(route('windows-explorer.start'), ['device_hash' => hash('sha256', $anonymousSecret)])
+    $anonymous = $this->postJson(route('windows-explorer.start'), windowsExplorerStartInput($anonymousSecret))
         ->assertCreated()->json();
     app(ImpersonationSession::class)->rememberMfa(app('session.store'), $owner);
     $this->actingAs($owner)->post(route('admin.windows-explorer.approve'), ['code' => $pending['code']])->assertRedirect();
@@ -344,6 +373,68 @@ it('revokes access and approved pending pairings for only the addressed account'
     $renewed = ['Authorization' => 'Bearer '.windowsExplorerPair($owner)];
     $this->postJson(route('windows-explorer.folders'), [], $renewed)->assertOk();
     $this->postJson(route('windows-explorer.file'), $file, $renewed)->assertStreamedContent('Datei');
+    $this->getJson(route('windows-explorer.status'), $headers)->assertUnauthorized();
+});
+
+it('expires short-lived access and renews only with the approved device key and a fresh proof', function (): void {
+    $this->freezeTime();
+    $owner = windowsExplorerUser();
+    windowsExplorerOvh($owner);
+    $key = windowsExplorerDeviceKey();
+    $grant = windowsExplorerPairedDevice($owner, $key);
+    $id = $grant['device_id'];
+    $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$grant['token']])->assertNoContent();
+
+    $this->travel(11)->minutes();
+    $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$grant['token']])->assertUnauthorized();
+    $this->postJson(route('windows-explorer.renew'), windowsExplorerRenewal($id, windowsExplorerDeviceKey()))->assertUnauthorized();
+    $stale = windowsExplorerRenewal($id, $key);
+    $this->travel(3)->minutes();
+    $this->postJson(route('windows-explorer.renew'), $stale)->assertUnauthorized();
+
+    $proof = windowsExplorerRenewal($id, $key);
+    $token = $this->postJson(route('windows-explorer.renew'), $proof)->assertOk()->assertJsonPath('expires_in', 600)->json('token');
+    $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$token])->assertNoContent();
+    $this->postJson(route('windows-explorer.renew'), $proof)->assertUnauthorized();
+
+    $this->travel(8)->days();
+    $this->postJson(route('windows-explorer.renew'), windowsExplorerRenewal($id, $key))->assertUnauthorized();
+});
+
+it('lets the browser revoke only its own individual device and blocks further renewal', function (): void {
+    $owner = windowsExplorerUser();
+    $other = windowsExplorerUser();
+    windowsExplorerOvh($owner);
+    $key = windowsExplorerDeviceKey();
+    $device = windowsExplorerPairedDevice($owner, $key);
+    $sibling = windowsExplorerPairedDevice($owner);
+
+    $url = route('admin.windows-explorer.revoke-device', $device['device_id']);
+    $this->actingAs($other)->post($url)->assertNotFound();
+    $this->actingAs($owner)->get(route('admin.windows-explorer.setup'))->assertSee('Windows-Prüfgerät')->assertSee('Dieses Gerät trennen');
+    $this->post($url)->assertRedirect();
+    $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$device['token']])
+        ->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
+    $this->postJson(route('windows-explorer.renew'), windowsExplorerRenewal($device['device_id'], $key))
+        ->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
+    $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$sibling['token']])->assertNoContent();
+});
+
+it('honours an already-issued legacy grant at most until its existing expiry', function (): void {
+    $this->freezeTime();
+    $owner = windowsExplorerUser();
+    windowsExplorerOvh($owner);
+    $legacy = windowsExplorerPairedDevice($owner);
+    DB::table('windows_explorer_access')->where('id', $legacy['device_id'])->update([
+        'device_key' => null, 'access_expires_at' => null,
+    ]);
+
+    $this->postJson(route('windows-explorer.start'), ['device_hash' => str_repeat('0', 64)])->assertStatus(426);
+    $this->travel(11)->minutes();
+    $headers = ['Authorization' => 'Bearer '.$legacy['token']];
+    $this->getJson(route('windows-explorer.status'), $headers)->assertNoContent();
+    $this->postJson(route('windows-explorer.renew'), windowsExplorerRenewal($legacy['device_id'], windowsExplorerDeviceKey()))->assertUnauthorized();
+    $this->travel(8)->days();
     $this->getJson(route('windows-explorer.status'), $headers)->assertUnauthorized();
 });
 

@@ -62,6 +62,21 @@ class TeachingAssessmentQueue
         return config('queue.default') === 'redis';
     }
 
+    /** @return array{due: int, overdue: int, quarantined: int, redis: string} */
+    public function health(): array
+    {
+        $now = now()->timestamp;
+        $waiting = $this->outbox()->where('queue', '!=', self::AwaitingWorker)->where('available_at', '<=', $now);
+        $overdue = $this->outbox()->where('queue', self::AwaitingWorker)->where('created_at', '<=', $now - 3600);
+
+        return [
+            'due' => (int) $waiting->count(),
+            'overdue' => (int) $overdue->count() + (int) (clone $waiting)->where('created_at', '<=', $now - 900)->count(),
+            'quarantined' => (int) DB::table(config('queue.connections.database.table'))->where('queue', self::Quarantine)->count(),
+            'redis' => $this->redis->durabilityStatus(),
+        ];
+    }
+
     public function settleDelivery(int $jobId, string $deliveryId): void
     {
         try {

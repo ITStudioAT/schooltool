@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Http\Requests\Admin\ResolvePersonalTeachingBackupRecoveryRequest;
 use App\Models\PersonalTeachingBackup;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -17,6 +19,8 @@ class PersonalTeachingBackupRecoveryService
         'teaching_course_behaviour_entries', 'teaching_course_student_category_evaluations',
         'teaching_course_work_group_students',
     ];
+
+    public function __construct(private readonly UserService $users) {}
 
     public function requestRecovery(User $user, PersonalTeachingBackup $backup): void
     {
@@ -47,25 +51,102 @@ class PersonalTeachingBackupRecoveryService
             ->map(fn (User $user): array => ['id' => $user->id, 'label' => "{$user->last_name}, {$user->first_name} · {$user->schoolclass} · ID {$user->id}"])->all();
     }
 
-    /** @param array<string, mixed> $studentMappings
-     * @param  array<string, mixed>  $importMappings
-     */
-    public function resolve(User $admin, PersonalTeachingBackup $backup, array $studentMappings, array $importMappings): void
+    /** @return array{mapping_digest: string} */
+    public function restoreContext(PersonalTeachingBackup $backup): array
+    {
+        return ['mapping_digest' => hash('sha256', json_encode($this->mappings($backup), JSON_THROW_ON_ERROR))];
+    }
+
+    /** @return array{mapping_digest: string, mappings: list<array{kind: string, source_id: int, target_id: int, source_name: string, target_name: string}>} */
+    public function restoreReview(PersonalTeachingBackup $backup): array
+    {
+        $identities = $this->studentIdentities($backup->payload);
+        $rows = [];
+        foreach (['student_mappings' => ['users', 'users'], 'import_mappings' => ['imports', 'import116']] as $kind => [$type, $table]) {
+            $mappings = $this->mappings($backup)[$kind];
+            $oldIdentities = collect($identities[$type])->keyBy('id');
+            $newIdentities = DB::table($table)->where('school_id', $backup->school_id)->whereIn('id', array_values($mappings))
+                ->get(['id', 'first_name', 'last_name'])->keyBy('id');
+            foreach ($mappings as $oldId => $newId) {
+                $old = $oldIdentities->get($oldId);
+                $new = $newIdentities->get($newId);
+                $rows[] = [
+                    'kind' => $type,
+                    'source_id' => (int) $oldId,
+                    'target_id' => $newId,
+                    'source_name' => trim(($old['first_name'] ?? '').' '.($old['last_name'] ?? '')),
+                    'target_name' => trim(($new?->first_name ?? '').' '.($new?->last_name ?? '')),
+                ];
+            }
+        }
+
+        return [...$this->restoreContext($backup), 'mappings' => $rows];
+    }
+
+    /** @return array{mapping_digest: string, student_mappings: array<int, int>, import_mappings: array<int, int>} */
+    public function mappingActionContext(Request $request, User $admin, PersonalTeachingBackup $backup, bool $confirmation = false): array
     {
         abort_unless($admin->hasAnyRole(['admin', 'super_admin']) && (int) $backup->school_id === (int) $admin->school_id, 403);
-        DB::transaction(function () use ($admin, $backup, $studentMappings, $importMappings): void {
+        abort_unless($backup->recovery_requested_at, 409);
+        $rules = ResolvePersonalTeachingBackupRecoveryRequest::mappingRules();
+        if ($confirmation) {
+            $input = $request->validate([
+                'context' => ['required', 'array:student_mappings,import_mappings,confirm_identity'],
+                ...collect($rules)->mapWithKeys(fn (array $rules, string $key): array => ['context.'.$key => $rules])->all(),
+            ])['context'];
+        } else {
+            $input = $request->validate($rules);
+        }
+
+        $existing = $this->mappings($backup);
+        $students = $this->normalizeMappings(array_replace($existing['student_mappings'], $input['student_mappings'] ?? []));
+        $imports = $this->normalizeMappings(array_replace($existing['import_mappings'], $input['import_mappings'] ?? []));
+        $this->validateMappings((int) $backup->school_id, $backup->payload, $students, $imports);
+        if ($students === [] && $imports === []) {
+            $this->invalid('Bitte wählen Sie mindestens eine eindeutige Zuordnung.');
+        }
+
+        return [...$this->restoreContext($backup), 'student_mappings' => $students, 'import_mappings' => $imports];
+    }
+
+    public function resolve(Request $request, User $admin, PersonalTeachingBackup $backup, ProfileSecurityConfirmation $profileSecurity): void
+    {
+        abort_unless($admin->hasAnyRole(['admin', 'super_admin']) && (int) $backup->school_id === (int) $admin->school_id, 403);
+        DB::transaction(function () use ($request, $admin, $backup, $profileSecurity): void {
             User::query()->whereKey($backup->user_id)->lockForUpdate()->firstOrFail();
             $backup = PersonalTeachingBackup::query()->lockForUpdate()->findOrFail($backup->id);
-            abort_unless($backup->recovery_requested_at && (int) $backup->school_id === (int) $admin->school_id, 409);
-            $payload = $backup->payload;
-            $studentMappings = array_replace($backup->student_mappings ?? [], $studentMappings);
-            $importMappings = array_replace($backup->import_mappings ?? [], $importMappings);
-            $this->validateMappings((int) $backup->school_id, $payload, $studentMappings, $importMappings);
-            if ($studentMappings === [] && $importMappings === []) {
-                $this->invalid('Bitte wählen Sie mindestens eine eindeutige Zuordnung.');
-            }
-            $backup->forceFill(['student_mappings' => $studentMappings, 'import_mappings' => $importMappings])->save();
+            $context = $this->mappingActionContext($request, $admin, $backup);
+            $profileSecurity->assertConfirmed($request, $admin, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_MAPPING,
+                (int) $backup->id, consume: true, context: $context);
+            $before = $this->mappings($backup);
+            $after = ['student_mappings' => $context['student_mappings'], 'import_mappings' => $context['import_mappings']];
+            $backup->forceFill($after)->save();
+            $this->users->recordSecurityEvent($admin, 'personal_backup_mappings_changed', (int) $backup->user_id,
+                ['backup_id' => (int) $backup->id, ...$before], ['backup_id' => (int) $backup->id, ...$after], (int) $backup->school_id);
         });
+    }
+
+    /** @return array{student_mappings: array<int, int>, import_mappings: array<int, int>} */
+    private function mappings(PersonalTeachingBackup $backup): array
+    {
+        return [
+            'student_mappings' => $this->normalizeMappings($backup->student_mappings ?? []),
+            'import_mappings' => $this->normalizeMappings($backup->import_mappings ?? []),
+        ];
+    }
+
+    /** @param array<array-key, mixed> $mappings @return array<int, int> */
+    private function normalizeMappings(array $mappings): array
+    {
+        foreach ($mappings as $oldId => $newId) {
+            if (! is_int($oldId) || $oldId < 1 || filter_var($newId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+                $this->invalid('Eine Schülerzuordnung enthält eine ungültige Identität.');
+            }
+            $mappings[$oldId] = (int) $newId;
+        }
+        ksort($mappings, SORT_NUMERIC);
+
+        return $mappings;
     }
 
     /** @param array<string, mixed> $payload

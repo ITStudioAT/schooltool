@@ -12,10 +12,11 @@
  * All endpoints require admin role
  */
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
-use App\Services\TeacherService;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
@@ -314,7 +315,10 @@ test('admin can create teacher', function () {
     $response->assertStatus(200)
         ->assertJsonStructure(['id', 'short', 'first_name', 'last_name', 'email']);
 
-    expect(User::where('email', 'max@test.com')->exists())->toBeTrue();
+    $teacher = User::where('email', 'max@test.com')->firstOrFail();
+    expect($teacher->hasRole('teacher'))->toBeTrue()
+        ->and($teacher->confirmed_at)->not->toBeNull()
+        ->and($teacher->email_verified_at)->toBeNull();
 });
 
 test('non-admin cannot create teacher', function () {
@@ -389,6 +393,45 @@ test('non-admin cannot update teacher', function () {
     $response->assertStatus(403);
 });
 
+test('changing a teacher login email requires an exact teacher and address proof and revokes existing access', function () {
+    $teacher = User::factory()->create([
+        'school_id' => $this->school->id,
+        'email' => 'previous-teacher@example.test',
+        'email_verified_at' => now(),
+        'remember_token' => 'fixture-remember-token',
+        'auth_session_version' => 'old-version',
+    ])->assignRole('teacher');
+    $teacher->issueEmailVerificationToken();
+    $teacher->createToken('fixture');
+    $other = User::factory()->create(['school_id' => $this->school->id])->assignRole('teacher');
+    $url = "/api/admin/teachers/{$teacher->id}";
+    $values = ['id' => $teacher->id, 'last_name' => 'Updated', 'email' => 'new-teacher@example.test'];
+
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->adminUser, 'web')
+        ->putJson($url, $values)->assertStatus(428);
+    $this->putJson("/api/admin/teachers/{$other->id}", $values)->assertUnprocessable();
+    $this->putJson($url, [...$values, 'email' => $teacher->email])->assertOk();
+    expect(AdminUserChangeAudit::count())->toBe(0);
+
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::TIMETABLE_ACCOUNT_CHANGE,
+        $teacher->id, context: ['action' => 'teacher-email', 'email' => $values['email']]);
+    $this->putJson($url, [...$values, 'email' => 'unapproved@example.test'])->assertStatus(428);
+    $this->putJson("/api/admin/teachers/{$other->id}", [...$values, 'id' => $other->id])->assertStatus(428);
+    $this->putJson($url, $values)->assertOk();
+
+    $teacher->refresh();
+    $audit = AdminUserChangeAudit::where('target_id', $teacher->id)->sole();
+    expect($teacher->email)->toBe($values['email'])
+        ->and($teacher->email_verified_at)->toBeNull()
+        ->and($teacher->uuid)->toBeNull()
+        ->and($teacher->remember_token)->toBeNull()
+        ->and($teacher->auth_session_version)->not->toBe('old-version')
+        ->and($teacher->tokens()->exists())->toBeFalse()
+        ->and($audit->before['email'])->toBe('previous-teacher@example.test')
+        ->and($audit->after['email'])->toBe($values['email'])
+        ->and($audit->getRawOriginal('after'))->not->toContain($values['email']);
+});
+
 // ============================================================================
 // DeleteTeachers Tests - Authorization
 // ============================================================================
@@ -412,14 +455,18 @@ test('admin can delete teachers', function () {
     ]);
     $teacher2->assignRole('teacher');
 
-    $response = $this->postJson('/api/admin/teachers/delete_teachers', [
-        'data' => [$teacher1->id, $teacher2->id],
-    ]);
+    $ids = [$teacher1->id, $teacher2->id];
+    $preview = $this->postJson('/api/admin/teachers/preview_delete_teachers', ['data' => array_reverse($ids)])
+        ->assertOk()->assertJsonPath('data.ids', $ids)->assertJsonPath('data.deletable_count', 2)->json('data.preview');
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE,
+        context: ['ids' => $ids, 'scope' => 'teachers', 'preview' => $preview]);
+    $response = $this->postJson('/api/admin/teachers/delete_teachers', ['data' => $ids, 'preview' => $preview]);
 
     $response->assertStatus(204);
 
     expect(User::find($teacher1->id))->toBeNull()
-        ->and(User::find($teacher2->id))->toBeNull();
+        ->and(User::find($teacher2->id))->toBeNull()
+        ->and(AdminUserChangeAudit::whereIn('target_id', $ids)->count())->toBe(2);
 });
 
 test('non-admin cannot delete teachers', function () {
@@ -444,8 +491,8 @@ test('non-admin cannot delete teachers', function () {
 // DeleteTeachers Tests - Functionality
 // ============================================================================
 
-test('deleteTeachers calls service with correct parameters', function () {
-    $this->actingAs($this->adminUser, 'sanctum');
+test('teacher deletion rejects a generic proof and a stale preview without partial deletion', function () {
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->adminUser, 'web');
 
     $teacher1 = User::factory()->create([
         'school_id' => $this->school->id,
@@ -463,15 +510,25 @@ test('deleteTeachers calls service with correct parameters', function () {
     ]);
     $teacher2->assignRole('teacher');
 
-    $mock = $this->mock(TeacherService::class, function ($mock) use ($teacher1, $teacher2) {
-        $mock->shouldReceive('deleteTeachers')
-            ->once()
-            ->with($this->school->id, [$teacher1->id, $teacher2->id]);
-    });
+    $ids = [$teacher1->id, $teacher2->id];
+    $previewEndpoint = '/api/admin/teachers/preview_delete_teachers';
+    $deleteEndpoint = '/api/admin/teachers/delete_teachers';
+    $preview = $this->postJson($previewEndpoint, ['data' => $ids])->assertOk()->json('data.preview');
+    $payload = ['data' => $ids, 'preview' => $preview];
+    $this->postJson($deleteEndpoint, $payload)->assertStatus(428);
 
-    $response = $this->postJson('/api/admin/teachers/delete_teachers', [
-        'data' => [$teacher1->id, $teacher2->id],
-    ]);
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE, context: ['ids' => $ids]);
+    $this->postJson($deleteEndpoint, $payload)->assertStatus(428);
 
-    $response->assertStatus(204);
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE,
+        context: ['ids' => $ids, 'scope' => 'teachers', 'preview' => $preview]);
+    $teacher2->assignRole('user');
+    $this->postJson($deleteEndpoint, $payload)->assertConflict();
+    $this->assertModelExists($teacher1);
+    $this->assertModelExists($teacher2);
+    expect(AdminUserChangeAudit::count())->toBe(0);
+
+    $this->postJson($previewEndpoint, ['data' => $ids])->assertOk()
+        ->assertJsonPath('data.deletable_count', 1)
+        ->assertJsonPath('data.accounts.1.deletable', false);
 });

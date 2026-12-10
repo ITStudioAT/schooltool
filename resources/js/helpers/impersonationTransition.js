@@ -67,6 +67,11 @@ export function startImpersonationTransition({ axiosClient, state = transition, 
         if (isObsolete(response.config)) {
             return Promise.reject(obsoleteRequest(response.config));
         }
+        if (response.status === 202 && String(response.config?.method).toLowerCase() === 'post'
+            && ownUrl(response.config)?.pathname === '/api/admin/hopper_accounts') {
+            requestId++;
+            state.value = 'switch';
+        }
         return response;
     }, error => {
         if (isObsolete(error.config)) {

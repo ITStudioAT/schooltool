@@ -51,6 +51,15 @@ return [
     */
 
     'channels' => [
+        'teaching_queue_health' => [
+            'driver' => 'daily',
+            'path' => storage_path('app/private/security/teaching-queue.log'),
+            'level' => 'notice',
+            'days' => 14,
+            'locking' => true,
+            'permission' => 0600,
+        ],
+
         'security' => [
             'driver' => 'single',
             'path' => storage_path('app/private/security/audit.log'),

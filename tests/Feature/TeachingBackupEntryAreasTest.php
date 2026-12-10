@@ -10,6 +10,7 @@ use App\Models\TeachingEntryArea;
 use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingEntryGradingPart;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingBackupArchiveReader;
 use App\Services\TeachingBackupArchiveWriter;
 use App\Services\TeachingBackupService;
@@ -269,12 +270,14 @@ test('teaching restore endpoints reject incomplete backups before creating resto
     $backup = saveTeachingEntryBackupPayload($payload, $this->teacher, 2);
     $backupCount = TeachingBackup::query()->count();
     Queue::fake();
-    $this->actingAs($this->teacher, 'sanctum');
-
-    $this->postJson("/api/admin/teaching/backups/{$backup->id}/{$endpoint}", [
+    $selection = [
         'courses' => [$this->course->id],
         'overwrite_existing' => true,
-    ])->assertUnprocessable()->assertJsonValidationErrors('backup');
+    ];
+    $purpose = $endpoint === 'restore' ? ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE : ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE;
+    confirmSensitiveAdminAction($this, $this->teacher, $purpose, $backup->id, $endpoint === 'restore' ? $selection : null);
+
+    $this->postJson("/api/admin/teaching/backups/{$backup->id}/{$endpoint}", $selection)->assertUnprocessable()->assertJsonValidationErrors('backup');
 
     expect(TeachingBackupRestoreRun::query()->count())->toBe(0)
         ->and(TeachingBackup::query()->count())->toBe($backupCount);

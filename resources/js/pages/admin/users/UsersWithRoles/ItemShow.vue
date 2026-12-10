@@ -28,7 +28,7 @@
             </v-row>
         </v-card-text>
         <ProfileSecurityConfirmation v-model="confirmation" purpose="user-administration"
-            title="Rollenänderung bestätigen" @confirmed="save(data, true)" />
+            :context="pendingChange" title="Rollenänderung bestätigen" @confirmed="save(pendingChange, true)" />
     </v-card>
 </template>
 
@@ -59,6 +59,7 @@ export default {
             is_edit: false,
             is_valid: false,
             confirmation: false,
+            pendingChange: null,
         }
     },
 
@@ -76,10 +77,12 @@ export default {
 
         async save(data, confirmed = false) {
             if (!confirmed) {
+                this.pendingChange = { action: 'roles', id: data.id, roles: [...data.roles] }
                 this.confirmation = true
                 return
             }
-            if (!await this.userWithRoleStore.saveUserRoles(data)) return
+            this.pendingChange = null
+            if (!data || !await this.userWithRoleStore.saveUserRoles({ id: data.id, roles: data.roles })) return
             this.userWithRoleStore.reload++
 
             this.is_edit = false

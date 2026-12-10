@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Support\SchoolSecurityChange;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
@@ -13,7 +14,7 @@ class SchoolDeleteSchoolsRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return Auth::check();
+        return Auth::user()?->hasRole('super_admin') ?? false;
     }
 
     /**
@@ -23,8 +24,6 @@ class SchoolDeleteSchoolsRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
-            '*' => ['integer', 'exists:schools,id'], // validates each ID
-        ];
+        return SchoolSecurityChange::lifecycleRules(! $this->routeIs('schools.lifecycle-preview'));
     }
 }

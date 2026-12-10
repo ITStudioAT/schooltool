@@ -69,11 +69,21 @@
                         Inzwischen gelöschte persönliche Datensätze werden wiederhergestellt.
                     </p>
                     <p>Erstellen Sie bei Bedarf vorher eine Sicherung des aktuellen Standes. Anschließend wird die Seite neu geladen.</p>
+                    <p v-if="reviewLoading" class="mt-3">Schülerzuordnungen werden geladen …</p>
+                    <div v-if="restoreReview?.mappings.length" class="mt-3">
+                        <p class="font-weight-bold">Schülerzuordnungen für diese Wiederherstellung</p>
+                        <ul class="ps-5">
+                            <li v-for="entry in restoreReview.mappings" :key="`${entry.kind}-${entry.source_id}`">
+                                {{ entry.kind === 'imports' ? 'Schülerimport' : 'Schülerkonto' }}
+                                {{ entry.source_name }} (ID {{ entry.source_id }}) → {{ entry.target_name }} (ID {{ entry.target_id }})
+                            </li>
+                        </ul>
+                    </div>
                     <v-alert v-if="error" type="error" variant="tonal" class="mt-3" role="alert">{{ error }}</v-alert>
                 </v-card-text>
                 <v-card-actions class="flex-wrap justify-end">
                     <v-btn :disabled="action === 'restore'" @click="cancelRestore">Abbrechen</v-btn>
-                    <v-btn color="error" variant="flat" :loading="action === 'restore'" :disabled="busy" @click="authorizeRestore">
+                    <v-btn color="error" variant="flat" :loading="action === 'restore'" :disabled="busy || !restoreReview" @click="authorizeRestore">
                         Jetzt ersetzen und wiederherstellen
                     </v-btn>
                 </v-card-actions>
@@ -89,6 +99,7 @@
             v-model="restoreConfirmationOpen"
             purpose="personal-teaching-backup-restore"
             :target-id="restoreBackupId"
+            :context="restoreConfirmationContext"
             title="Wiederherstellung der persönlichen Sicherung bestätigen"
             @confirmed="restoreBackup" />
     </ItsGridBox>
@@ -96,7 +107,7 @@
 
 <script>
 import axios from 'axios'
-import { index, store, importMethod, restore, download } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupController'
+import { index, store, importMethod, restore, restoreReview, download } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupController'
 import { requestRecovery as requestStudentRecovery } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupRecoveryController'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import PersonalBackupRecovery from './PersonalBackupRecovery.vue'
@@ -117,6 +128,9 @@ export default {
             selectedBackup: null,
             restoreDialog: false,
             restoreBackupId: null,
+            restoreReview: null,
+            reviewLoading: false,
+            restoreConfirmationContext: null,
             restoreConfirmationOpen: false,
             exportBackupId: null,
             exportConfirmationOpen: false,
@@ -197,28 +211,43 @@ export default {
                 this.action = null
             }
         },
-        openRestore(backup) {
+        async openRestore(backup) {
             if (this.busy) return
             this.selectedBackup = backup
             this.error = ''
+            this.restoreReview = null
             this.restoreDialog = true
+            this.reviewLoading = true
+            try {
+                const { data } = await axios.get(restoreReview.url(backup.id))
+                if (this.selectedBackup?.id === backup.id && this.restoreDialog) this.restoreReview = data.data
+            } catch (error) {
+                if (this.selectedBackup?.id === backup.id) this.error = this.errorMessage(error)
+            } finally {
+                if (this.selectedBackup?.id === backup.id) this.reviewLoading = false
+            }
         },
         cancelRestore() {
             if (this.action === 'restore') return
             this.restoreDialog = false
             this.selectedBackup = null
             this.restoreBackupId = null
+            this.restoreReview = null
+            this.reviewLoading = false
+            this.restoreConfirmationContext = null
             this.error = ''
         },
         authorizeRestore() {
-            if (this.busy || !this.restoreDialog || !this.selectedBackup) return
+            if (this.busy || !this.restoreDialog || !this.selectedBackup || !this.restoreReview?.mapping_digest) return
             this.restoreBackupId = this.selectedBackup.id
+            this.restoreConfirmationContext = { mapping_digest: this.restoreReview.mapping_digest }
             this.restoreConfirmationOpen = true
         },
         async restoreBackup() {
             if (this.busy || !this.restoreDialog || !this.restoreBackupId) return
             const backupId = this.restoreBackupId
             this.restoreBackupId = null
+            this.restoreConfirmationContext = null
             this.action = 'restore'
             this.error = ''
             try {

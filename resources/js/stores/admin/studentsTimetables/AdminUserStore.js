@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
+import { setActive as setAdminActive } from '@/routes/admin/students-timetables/admin-users'
+import { setActive as setModeratorActive } from '@/routes/admin/students-timetables/moderator-users'
 
 const baseUrls = {
     admins: '/api/admin/students-timetables/admin-users',
@@ -100,13 +102,14 @@ export const useStudentsTimetablesAdminUserStore = defineStore('AdminStudentsTim
             }
         },
 
-        async toggleIsActive(user_id, roleKey = null) {
+        async setIsActive(userId, active, roleKey) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
 
             try {
-                this.answer = await axios.post(`${this.baseUrl(roleKey)}/toggle-active`, { user_id })
+                const endpoint = roleKey === 'moderators' ? setModeratorActive : setAdminActive
+                this.answer = await axios.post(endpoint.url(), { user_id: userId, is_active: active })
 
                 return true
             } catch (error) {

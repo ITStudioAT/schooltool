@@ -7,6 +7,7 @@ use App\Http\Requests\Admin\ResolvePersonalTeachingBackupRecoveryRequest;
 use App\Models\PersonalTeachingBackup;
 use App\Models\User;
 use App\Services\PersonalTeachingBackupRecoveryService;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -55,9 +56,9 @@ class PersonalTeachingBackupRecoveryController extends Controller
         ]]);
     }
 
-    public function resolve(ResolvePersonalTeachingBackupRecoveryRequest $request, PersonalTeachingBackup $backup, PersonalTeachingBackupRecoveryService $service): JsonResponse
+    public function resolve(ResolvePersonalTeachingBackupRecoveryRequest $request, PersonalTeachingBackup $backup, PersonalTeachingBackupRecoveryService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
     {
-        $service->resolve($this->admin(), $backup, $request->validated('student_mappings', []), $request->validated('import_mappings', []));
+        $service->resolve($request, $this->admin(), $backup, $profileSecurity);
 
         return response()->json(['data' => ['resolved' => true]]);
     }

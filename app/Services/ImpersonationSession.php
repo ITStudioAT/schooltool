@@ -89,7 +89,32 @@ class ImpersonationSession
 
     public function hasRecentMfa(Session $session, User $actor): bool
     {
+        return $this->validHopperMfa($actor, $session->get(self::MFA));
+    }
+
+    public function rebindMfaAfterEmailChange(Session $session, User $previous, User $user): void
+    {
         $proof = $session->get(self::MFA);
+        if ($previous->is($user) && $this->matchesMfa($proof, $previous)) {
+            $session->put(self::MFA.'.credentials', $this->credentialFingerprint($user));
+        }
+    }
+
+    public function hopperMfaProof(Session $session, User $actor): ?array
+    {
+        $proof = $session->get(self::MFA);
+
+        return $this->validHopperMfa($actor, $proof) ? $proof : null;
+    }
+
+    public function restoreHopperMfa(Session $session, User $actor, ?array $proof): void
+    {
+        abort_unless($this->validHopperMfa($actor, $proof), 403, 'Die Authenticator-Bestätigung ist abgelaufen.');
+        $session->put(self::MFA, $proof);
+    }
+
+    public function validHopperMfa(User $actor, mixed $proof): bool
+    {
         $now = now()->timestamp;
 
         return $this->matchesMfa($proof, $actor)
