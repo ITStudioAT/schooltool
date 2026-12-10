@@ -424,8 +424,8 @@ describe('schoolInfos', function () {
             'last_name' => 'User',
         ]);
 
-        $result = $this->service->schoolInfos($school->id);
-        $adminsData = $result['admins']->resolve();
+        $this->actingAs($admin);
+        $adminsData = $this->service->schoolInfos($school->id)['admins']->all();
 
         expect($adminsData)->toBeArray()
             ->and($adminsData)->toHaveCount(1)
@@ -468,8 +468,8 @@ describe('schoolInfos', function () {
         $teachingAdmin = User::factory()->create(['school_id' => $school->id]);
         $teachingAdmin->assignRole('teaching_admin');
 
-        $result = $this->service->schoolInfos($school->id);
-        $adminsData = $result['admins']->resolve();
+        $this->actingAs($superAdmin);
+        $adminsData = $this->service->schoolInfos($school->id)['admins']->all();
 
         expect($adminsData)->toHaveCount(4);
     });
