@@ -102,7 +102,10 @@ beforeEach(function () {
         'title' => 'Deutsch 2A',
         'classes' => ['2A'],
     ]);
-    $this->course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
+    $this->courseStudent = $this->course->teachingCourseStudents()->create([
+        'user_id' => $this->student->id,
+        'import116_id' => $this->import->id,
+    ]);
     TeachingClassHeadEmail::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -299,6 +302,94 @@ test('recipient previews reject students from another school', function () {
         'user_id' => $otherStudent->id,
         'type' => 'V',
     ]))->assertForbidden();
+});
+
+test('recipient previews reject same-school students outside the course', function () {
+    $otherStudent = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => 'outside-student@example.test',
+    ]);
+    Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $otherStudent->id,
+        'import_user_id' => $this->admin->id,
+        'email' => 'outside-import@example.test',
+        'mother_email' => 'outside-parent@example.test',
+    ]);
+
+    $this->getJson('/api/admin/teaching/course_student_entry_notification_recipients?'.http_build_query([
+        'course_id' => $this->course->id,
+        'user_id' => $otherStudent->id,
+        'type' => 'V',
+    ]))
+        ->assertForbidden()
+        ->assertJsonMissing(['email' => 'outside-parent@example.test']);
+});
+
+test('recipient access rejects canceled course memberships before listing or sending', function () {
+    Mail::fake();
+    $notification = TeachingCourseStudentEntryNotification::factory()->create([
+        'teaching_course_student_entry_id' => $this->entry->id,
+        'informed_at' => now()->subHour(),
+        'confirmed_at' => null,
+    ]);
+    $this->courseStudent->update(['canceled_at' => now()]);
+    $previewUrl = '/api/admin/teaching/course_student_entry_notification_recipients?'.http_build_query([
+        'course_id' => $this->course->id,
+        'user_id' => $this->student->id,
+        'type' => 'V',
+    ]);
+    $notificationsUrl = "/api/admin/teaching/course_student_entries/{$this->entry->id}/notifications";
+
+    $this->getJson($previewUrl)->assertForbidden();
+    $this->getJson($notificationsUrl)->assertForbidden();
+    $this->postJson($notificationsUrl, [
+        'recipients' => [hash('sha256', 'parents|mother@example.test')],
+    ])->assertForbidden();
+    $this->patchJson("{$notificationsUrl}/{$notification->id}")->assertForbidden();
+
+    Mail::assertNothingSent();
+    expect($notification->fresh()->confirmed_at)->toBeNull();
+});
+
+test('a membership from another schoolyear does not authorize recipient access', function () {
+    $otherSchoolyear = Schoolyear::factory()->create([
+        'school_id' => $this->school->id,
+        'name' => '2025/26',
+    ]);
+    $otherImport = Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $otherSchoolyear->id,
+        'user_id' => $this->student->id,
+        'import_user_id' => $this->admin->id,
+    ]);
+    $this->courseStudent->update([
+        'user_id' => null,
+        'import116_id' => $otherImport->id,
+    ]);
+
+    $this->getJson('/api/admin/teaching/course_student_entry_notification_recipients?'.http_build_query([
+        'course_id' => $this->course->id,
+        'user_id' => $this->student->id,
+        'type' => 'V',
+    ]))->assertForbidden();
+});
+
+test('linked import membership preserves recipient access for an active course student', function () {
+    $this->courseStudent->update(['user_id' => null]);
+
+    $this->getJson('/api/admin/teaching/course_student_entry_notification_recipients?'.http_build_query([
+        'course_id' => $this->course->id,
+        'user_id' => $this->student->id,
+        'type' => 'V',
+    ]))
+        ->assertOk()
+        ->assertJsonFragment([
+            'recipient_label' => 'Maria Muster',
+            'email' => 'mother@example.test',
+        ]);
 });
 
 test('recipient previews return 403 for a same-school nonmember', function () {

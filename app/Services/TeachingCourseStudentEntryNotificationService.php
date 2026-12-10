@@ -42,6 +42,8 @@ class TeachingCourseStudentEntryNotificationService
         $student = $entry->user;
         abort_unless($student, 422, 'Die Schülerdaten für diesen Eintrag sind nicht verfügbar.');
 
+        $this->authorizeRecipientAccess($course, $student);
+
         $definition = $this->notificationDefinition($course, $entry->type);
         if ($definition->sokratesEarlyWarning()) {
             return [];
@@ -103,6 +105,8 @@ class TeachingCourseStudentEntryNotificationService
      */
     public function preview(TeachingCourse $course, User $student, string $type): array
     {
+        $this->authorizeRecipientAccess($course, $student);
+
         $definition = $this->notificationDefinition($course, $type);
         if ($definition->sokratesEarlyWarning()) {
             return [];
@@ -121,6 +125,8 @@ class TeachingCourseStudentEntryNotificationService
     /** @return array<int, array{key: string, recipient_type: string, group_label: string, recipient_label: string, email: ?string, available: bool}> */
     public function eduflowRecipients(TeachingCourse $course, User $student): array
     {
+        $this->authorizeRecipientAccess($course, $student);
+
         return $this->resolveRecipients($course, $student, ['parents', 'class_teacher', 'student'], includeClassHeadNames: true);
     }
 
@@ -132,6 +138,8 @@ class TeachingCourseStudentEntryNotificationService
 
         $student = $entry->user;
         abort_unless($student, 422, 'Die Schülerdaten für diesen Eintrag sind nicht verfügbar.');
+
+        $this->authorizeRecipientAccess($course, $student);
 
         $definition = $this->notificationDefinition($course, $entry->type);
         if ($definition->sokratesEarlyWarning()) {
@@ -180,6 +188,13 @@ class TeachingCourseStudentEntryNotificationService
             (int) $notification->teaching_course_student_entry_id === (int) $entry->id,
             404,
         );
+        $course = $entry->teachingCourse;
+        abort_unless($course, 422, 'Der Kurs für diesen Eintrag ist nicht verfügbar.');
+
+        $student = $entry->user;
+        abort_unless($student, 422, 'Die Schülerdaten für diesen Eintrag sind nicht verfügbar.');
+
+        $this->authorizeRecipientAccess($course, $student);
         abort_unless($notification->informed_at, 422, 'Eine nicht versendete Verständigung kann nicht bestätigt werden.');
 
         if (! $notification->confirmed_at) {
@@ -259,6 +274,18 @@ class TeachingCourseStudentEntryNotificationService
             ->unique(fn (array $recipient): string => $recipient['key'])
             ->values()
             ->all();
+    }
+
+    private function authorizeRecipientAccess(TeachingCourse $course, User $student): void
+    {
+        abort_unless(
+            $course->teachingCourseStudents()
+                ->whereNull('canceled_at')
+                ->forStudentAccount($student, $course->schoolyear_id)
+                ->exists(),
+            403,
+            'Sie haben keine Berechtigung',
+        );
     }
 
     /** @return array<int, array<string, mixed>> */
