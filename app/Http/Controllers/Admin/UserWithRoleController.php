@@ -20,7 +20,6 @@ use App\Traits\PaginationTrait;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Hash;
 
 class UserWithRoleController extends Controller
 {
@@ -305,11 +304,7 @@ class UserWithRoleController extends Controller
             abort(401, 'Kennwort speichern funktioniert nicht. Code falsch oder Zeit abgelaufen.');
         }
 
-        $user->update(
-            [
-                'password' => Hash::make($validated['password']),
-            ]
-        );
+        $user->setPassword($validated['password']);
     }
 
     private function ensureUserBelongsToSchool(User $authUser, User $user): void

@@ -595,6 +595,68 @@ test('admin cannot toggle a user from another school via users20 endpoint', func
     ])->assertStatus(403);
 });
 
+test('teacher receives 403 and cannot deactivate same-school staff via users20 endpoint', function (string $roleName) {
+    $teacher = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'is_active' => true,
+    ]);
+    $teacher->assignRole('teacher');
+
+    Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);
+    $staffUser = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'is_active' => true,
+    ]);
+    $staffUser->assignRole($roleName);
+
+    $this->actingAs($teacher, 'sanctum')
+        ->postJson('/api/admin/users20/toggle_is_active', [
+            'user_ids' => [$staffUser->id],
+            'is_active' => false,
+        ])->assertForbidden();
+
+    expect((bool) $staffUser->fresh()->is_active)->toBeTrue();
+})->with([
+    'teacher' => 'teacher',
+    'register administrator' => 'register_admin',
+    'teaching administrator' => 'teaching_admin',
+    'materials administrator' => 'materials_admin',
+    'materials moderator' => 'materials_moderator',
+    'lunch administrator' => 'lunch_admin',
+    'timetable administrator' => 'studentstimetables_admin',
+    'timetable moderator' => 'studentstimetables_moderator',
+    'ABA teacher' => 'aba_teacher',
+    'tutoring administrator' => 'tutoring_admin',
+    'administrator' => 'admin',
+    'super administrator' => 'super_admin',
+]);
+
+test('teacher receives 403 and cannot reactivate protected users via users20 endpoint', function (string $roleName) {
+    $teacher = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'is_active' => true,
+    ]);
+    $teacher->assignRole('teacher');
+
+    $protectedUser = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'is_active' => false,
+    ]);
+    $protectedUser->assignRole($roleName);
+
+    $this->actingAs($teacher, 'sanctum')
+        ->postJson('/api/admin/users20/toggle_is_active', [
+            'user_id' => $protectedUser->id,
+            'is_active' => true,
+        ])->assertForbidden();
+
+    expect((bool) $protectedUser->fresh()->is_active)->toBeFalse();
+})->with(['admin', 'super_admin']);
+
 test('users20 toggle_is_active blocks deactivating protected admin roles', function (string $roleName) {
     $protectedAdmin = User::factory()->create([
         'school_id' => $this->school->id,
@@ -845,7 +907,7 @@ test('super_admin cannot remove super_admin role from themselves via users20 upd
 });
 
 // ============================================================================
-// index (admin/user) with filters
+// index (admin) with filters
 // ============================================================================
 
 test('admin can filter users by active flag', function () {
@@ -880,11 +942,11 @@ test('admin can filter users by active flag', function () {
     expect($users->contains(fn ($user) => data_get($user, 'email') === 'inactive@test.com'))->toBeFalse();
 });
 
-test('standard user can access index endpoint', function () {
+test('standard user is forbidden from index endpoint', function () {
     $this->actingAs($this->standardUser, 'sanctum');
 
     $this->getJson('/api/admin/users')
-        ->assertStatus(200);
+        ->assertForbidden();
 });
 
 // ============================================================================

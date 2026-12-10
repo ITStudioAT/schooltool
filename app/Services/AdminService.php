@@ -96,8 +96,8 @@ class AdminService
         $user->update([
             'last_name' => $data['last_name'],
             'first_name' => $data['first_name'] ?? null,
-            'password' => Hash::make($data['password']),
         ]);
+        $user->setPassword($data['password']);
 
         $mustBeConfirmed = config('spa.registered_admin_must_be_confirmed');
         $user->register_started_at = null;

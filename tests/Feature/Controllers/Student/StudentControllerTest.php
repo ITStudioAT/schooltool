@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -481,6 +482,42 @@ test('a teaching code cannot establish a second session for a privileged account
     ])->assertUnauthorized();
 });
 
+test('teaching module logins reject accounts protected by legacy email MFA', function (): void {
+    Notification::fake();
+    $this->student->forceFill([
+        'is_2fa' => true,
+        'email_2fa' => 'student-secondary@example.test',
+        'email_2fa_verified_at' => now(),
+    ])->save();
+
+    $this->postJson('/api/homepage/student/login_step_password', [
+        'type' => 'login_with_password',
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => $this->student->email,
+        'password' => 'password123',
+    ])->assertStatus(423);
+    $this->assertGuest('web');
+
+    $credentials = [
+        'type' => 'login_without_password',
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => $this->student->email,
+        'login_context' => 'student',
+    ];
+    $start = $this->postJson('/api/homepage/student/login_step_email', $credentials)
+        ->assertOk()
+        ->assertJsonPath('status', 'code_sent');
+    carryAdminSessionCookie($this, $start);
+
+    $this->postJson('/api/homepage/student/login_step_code', [
+        ...$credentials,
+        'login_code' => lastAdminEmailCode(),
+    ])->assertStatus(423);
+    $this->assertGuest('web');
+});
+
 test('login step password authenticates with valid password', function () {
     $response = $this->postJson('/api/homepage/student/login_step_password', [
         'type' => 'login_with_password',
@@ -628,7 +665,18 @@ test('user endpoint returns user only for authenticated students', function () {
         ->assertJsonPath('user.id', $this->student->id);
 });
 
-test('change password updates password for student and blocks other roles', function () {
+test('change password revokes authentication material for student and blocks other roles', function () {
+    $authSessionVersion = (string) Str::uuid();
+    $this->student->forceFill([
+        'remember_token' => 'student-remember-token',
+        'auth_session_version' => $authSessionVersion,
+        'token_2fa' => '123456',
+        'token_2fa_expires_at' => now()->addMinutes(10),
+        'token_2fa_2' => '654321',
+        'token_2fa_2_expires_at' => now()->addMinutes(10),
+    ])->save();
+    $this->student->createToken('compromised-student-client');
+
     $this->actingAs($this->student)
         ->postJson('/api/homepage/student/change_password', [
             'new_password' => 'new-password-123',
@@ -639,6 +687,13 @@ test('change password updates password for student and blocks other roles', func
 
     $this->student->refresh();
     expect(Hash::check('new-password-123', $this->student->password))->toBeTrue();
+    expect($this->student->remember_token)->toBeNull()
+        ->and($this->student->auth_session_version)->not->toBe($authSessionVersion)
+        ->and($this->student->token_2fa)->toBeNull()
+        ->and($this->student->token_2fa_expires_at)->toBeNull()
+        ->and($this->student->token_2fa_2)->toBeNull()
+        ->and($this->student->token_2fa_2_expires_at)->toBeNull();
+    expect($this->student->tokens()->exists())->toBeFalse();
 
     $this->actingAs($this->teacher, 'web')
         ->postJson('/api/homepage/student/change_password', [

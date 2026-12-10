@@ -49,6 +49,7 @@ beforeEach(function () {
     // Create roles
     Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'register_admin', 'guard_name' => 'web']);
+    Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'register_user', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'user', 'guard_name' => 'web']);
 
@@ -164,6 +165,48 @@ test('guest cannot access index endpoint', function () {
     ]));
 
     $response->assertStatus(401);
+});
+
+test('admin roles cannot list users from another school register', function () {
+    $otherSchool = School::factory()->create();
+    $otherSchoolyear = Schoolyear::factory()->create([
+        'school_id' => $otherSchool->id,
+    ]);
+    $otherRegister = Register::factory()->create([
+        'school_id' => $otherSchool->id,
+        'schoolyear_id' => $otherSchoolyear->id,
+    ]);
+
+    foreach ([$this->adminUser, $this->standardUser] as $user) {
+        $this->actingAs($user)
+            ->getJson('/api/admin/register_users?'.http_build_query([
+                'register_id' => $otherRegister->id,
+            ]))
+            ->assertNotFound();
+    }
+});
+
+test('super admin can list users from another school register', function () {
+    $otherSchool = School::factory()->create();
+    $otherSchoolyear = Schoolyear::factory()->create([
+        'school_id' => $otherSchool->id,
+    ]);
+    $otherRegister = Register::factory()->create([
+        'school_id' => $otherSchool->id,
+        'schoolyear_id' => $otherSchoolyear->id,
+    ]);
+    $superAdmin = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email_verified_at' => now(),
+    ]);
+    $superAdmin->assignRole('super_admin');
+
+    $this->actingAs($superAdmin)
+        ->getJson('/api/admin/register_users?'.http_build_query([
+            'register_id' => $otherRegister->id,
+        ]))
+        ->assertOk();
 });
 
 // ============================================================================

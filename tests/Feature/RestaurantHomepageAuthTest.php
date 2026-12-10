@@ -484,14 +484,65 @@ it('logs a lunch user in with the restaurant password and stores login metadata'
     $this->assertAuthenticatedAs($user);
 });
 
+it('requires the second factor after password verification for a selected restaurant account', function () {
+    $user = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => 'restaurant-mfa@test.local',
+        'password' => Hash::make('secretpass123'),
+        'is_active' => true,
+        'is_2fa' => true,
+        'email_2fa' => 'restaurant-secondary@test.local',
+        'email_2fa_verified_at' => now(),
+    ]);
+    $user->assignRole('lunch_user');
+
+    $loginData = [
+        'school_id' => $this->school->id,
+        'email' => $user->email,
+        'user_id' => $user->id,
+    ];
+
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', [
+        'data' => $loginData,
+    ])->assertStatus(423);
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_code', ['data' => [
+        ...$loginData,
+        'token_2fa' => '000000',
+    ]])->assertStatus(423);
+    Notification::assertNothingSent();
+
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_password', ['data' => [
+        ...$loginData,
+        'password' => 'secretpass123',
+    ]])->assertOk()->assertJsonPath('status', 'VERIFY_PASSWORD_CODE');
+    $this->assertGuest('web');
+
+    $this->postJson('/api/homepage/restaurant/verify_password_code', ['data' => [
+        'school_id' => $this->school->id,
+        'email' => $user->email,
+        'token_2fa' => lastAdminEmailCode(),
+    ]])->assertOk()->assertJsonPath('status', 'LOGGED_IN')
+        ->assertSessionHas('auth.module', 'restaurant');
+    $this->assertAuthenticatedAs($user, 'web');
+});
+
 it('changes the password for an authenticated lunch user on the restaurant homepage', function () {
+    $authSessionVersion = (string) Str::uuid();
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => 'change-password@test.local',
         'password' => Hash::make('old-secret-123'),
+        'remember_token' => 'restaurant-remember-token',
+        'auth_session_version' => $authSessionVersion,
+        'token_2fa' => '123456',
+        'token_2fa_expires_at' => now()->addMinutes(10),
+        'token_2fa_2' => '654321',
+        'token_2fa_2_expires_at' => now()->addMinutes(10),
     ]);
     $user->assignRole('lunch_user');
+    $user->createToken('compromised-restaurant-client');
 
     $this->actingAs($user)
         ->postJson('/api/homepage/restaurant/change_password', [
@@ -505,7 +556,16 @@ it('changes the password for an authenticated lunch user on the restaurant homep
         ->assertJsonPath('status', 'PASSWORD_CHANGED')
         ->assertJsonPath('message', 'Passwort erfolgreich geändert.');
 
-    expect(Hash::check('new-secret-123', (string) $user->fresh()->password))->toBeTrue();
+    $user->refresh();
+
+    expect(Hash::check('new-secret-123', (string) $user->password))->toBeTrue();
+    expect($user->remember_token)->toBeNull()
+        ->and($user->auth_session_version)->not->toBe($authSessionVersion)
+        ->and($user->token_2fa)->toBeNull()
+        ->and($user->token_2fa_expires_at)->toBeNull()
+        ->and($user->token_2fa_2)->toBeNull()
+        ->and($user->token_2fa_2_expires_at)->toBeNull();
+    expect($user->tokens()->exists())->toBeFalse();
 });
 
 it('forbids changing the restaurant password for users without the lunch role', function () {

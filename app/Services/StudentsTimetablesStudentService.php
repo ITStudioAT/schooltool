@@ -2,10 +2,10 @@
 
 namespace App\Services;
 
+use App\Http\Middleware\RestrictModuleSession;
 use App\Models\Import116;
 use App\Models\SchoolTool;
 use App\Models\User;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
 
@@ -36,6 +36,8 @@ class StudentsTimetablesStudentService
         $resolvedEmail = $importEmail !== '' ? $importEmail : "import116.{$import116User->id}@schooltool.noemail";
 
         $user = $this->resolveExistingImportUser($import116User);
+        $this->rejectExplicitlySuspendedUser($user);
+
         if (! $user) {
             $user = new User;
         }
@@ -69,6 +71,23 @@ class StudentsTimetablesStudentService
         return $user;
     }
 
+    public function loginCandidateForImport116(Import116 $import116User): User
+    {
+        $user = $this->resolveExistingImportUser($import116User);
+        $this->rejectExplicitlySuspendedUser($user);
+
+        if ($user) {
+            return $user;
+        }
+
+        return (new User)->forceFill([
+            'id' => -((int) $import116User->id),
+            'school_id' => (int) $import116User->school_id,
+            'schoolyear_id' => $import116User->schoolyear_id ? (int) $import116User->schoolyear_id : null,
+            'email' => trim((string) ($import116User->email ?? '')),
+        ]);
+    }
+
     public function assignRole(User $user): void
     {
         Role::firstOrCreate([
@@ -96,13 +115,15 @@ class StudentsTimetablesStudentService
 
     public function passwordIsValid(User $user, string $password): bool
     {
+        if (! $user->exists || ! filled($user->password)) {
+            return false;
+        }
+
         return Hash::check($password, $user->password);
     }
 
     public function performLogin(User $user): void
     {
-        abort_if($user->requiresAuthenticator(), 423, 'Bitte melden Sie sich mit Ihrer Authenticator-App über die Admin-Anmeldung an.');
-
         $this->syncUserDataFromImport116($user);
 
         $schoolTool = SchoolTool::query()
@@ -117,8 +138,7 @@ class StudentsTimetablesStudentService
         $user->login_ip = request()->ip();
         $user->save();
 
-        Auth::guard('web')->login($user, true);
-        session()->regenerate();
+        RestrictModuleSession::login($user, RestrictModuleSession::STUDENTS_TIMETABLES);
     }
 
     public function syncUserDataFromImport116(User $user): User
@@ -206,5 +226,10 @@ class StudentsTimetablesStudentService
             ->where('email', $targetEmail)
             ->where('id', '!=', (int) $user->id)
             ->exists();
+    }
+
+    private function rejectExplicitlySuspendedUser(?User $user): void
+    {
+        abort_if($user?->isExplicitlyInactive() && $user->auth_session_version !== null, 403, 'Dieses Benutzerkonto ist gesperrt.');
     }
 }

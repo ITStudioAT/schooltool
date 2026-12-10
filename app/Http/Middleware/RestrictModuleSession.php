@@ -15,11 +15,15 @@ class RestrictModuleSession
 
     public const RESTAURANT = 'restaurant';
 
+    public const STUDENTS_TIMETABLES = 'students-timetables';
+
     public const TEACHING = 'teaching';
 
     public static function login(User $user, string $module): void
     {
         abort_if($user->requiresAuthenticator(), 423, 'Bitte melden Sie sich mit Ihrer Authenticator-App über die Admin-Anmeldung an.');
+        abort_if($user->is_2fa || $user->hasEnabledTwoFactorAuthentication(), 423,
+            'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
 
         $guard = Auth::guard('web');
         session()->invalidate();
@@ -37,6 +41,11 @@ class RestrictModuleSession
 
         $allowed = match ($module) {
             self::RESTAURANT => ['homepage/restaurant', 'homepage/restaurant/*', 'api/homepage/restaurant/*', 'assets/restaurant/ingredient-icons/*'],
+            self::STUDENTS_TIMETABLES => [
+                'students-timetables', 'students-timetables/*',
+                'homepage/students-timetables', 'homepage/students-timetables/*',
+                'api/homepage/students-timetables/*',
+            ],
             self::TEACHING => [
                 'student', 'student/*', 'api/homepage/student/*', 'api/homepage/notes', 'api/homepage/notes/*',
                 'api/number-systems/*', 'api/multiple-choice/*', 'multiple-choice', 'multiple-choice/*',

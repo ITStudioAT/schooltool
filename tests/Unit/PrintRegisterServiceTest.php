@@ -87,7 +87,7 @@ describe('printSupervisor', function () {
     it('throws exception when register does not exist', function () {
         $data = ['register_id' => 99999];
 
-        $this->service->printSupervisor($this->user, $data);
+        $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
     })->throws(ModelNotFoundException::class);
 
     it('generates PDF file for supervisor view', function () {
@@ -95,7 +95,7 @@ describe('printSupervisor', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString()
             ->and($path)->toContain('private')
@@ -109,7 +109,7 @@ describe('printSupervisor', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
         $filename = basename($path);
 
         expect($filename)
@@ -139,7 +139,7 @@ describe('printSupervisor', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
 
@@ -186,7 +186,7 @@ describe('printSupervisor', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -235,7 +235,7 @@ describe('printSupervisor', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -245,7 +245,7 @@ describe('printSupervisor', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -255,7 +255,7 @@ describe('printSupervisor', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -265,7 +265,7 @@ describe('printSupervisor', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -275,7 +275,7 @@ describe('printDate', function () {
     it('throws exception when register does not exist', function () {
         $data = ['register_id' => 99999];
 
-        $this->service->printDate($this->user, $data);
+        $this->service->printDate(Register::findOrFail((int) $data['register_id']));
     })->throws(ModelNotFoundException::class);
 
     it('generates PDF file for date view', function () {
@@ -283,7 +283,7 @@ describe('printDate', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printDate($this->user, $data);
+        $path = $this->service->printDate(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString()
             ->and($path)->toContain('private')
@@ -297,7 +297,7 @@ describe('printDate', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printDate($this->user, $data);
+        $path = $this->service->printDate(Register::findOrFail((int) $data['register_id']));
         $filename = basename($path);
 
         expect($filename)
@@ -342,7 +342,7 @@ describe('printDate', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printDate($this->user, $data);
+        $path = $this->service->printDate(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -388,7 +388,7 @@ describe('printDate', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printDate($this->user, $data);
+        $path = $this->service->printDate(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -398,7 +398,7 @@ describe('printDate', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printDate($this->user, $data);
+        $path = $this->service->printDate(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -408,7 +408,7 @@ describe('printDate', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printDate($this->user, $data);
+        $path = $this->service->printDate(Register::findOrFail((int) $data['register_id']));
 
         Pdf::assertViewIs('pdfs.registerDate');
     });
@@ -418,7 +418,7 @@ describe('printDate', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printDate($this->user, $data);
+        $path = $this->service->printDate(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -428,7 +428,7 @@ describe('printDate', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printDate($this->user, $data);
+        $path = $this->service->printDate(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -438,13 +438,13 @@ describe('printExcel', function () {
     it('throws exception when register does not exist', function () {
         $data = ['register_id' => 99999];
 
-        $this->service->printExcel($this->user, $data);
+        $this->service->printExcel(Register::findOrFail((int) $data['register_id']));
     })->throws(ModelNotFoundException::class);
 
     it('generates Excel file with correct filename format', function () {
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printExcel($this->user, $data);
+        $path = $this->service->printExcel(Register::findOrFail((int) $data['register_id']));
         $filename = basename($path);
 
         expect($filename)
@@ -455,7 +455,7 @@ describe('printExcel', function () {
     it('creates Excel file at correct path', function () {
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printExcel($this->user, $data);
+        $path = $this->service->printExcel(Register::findOrFail((int) $data['register_id']));
 
         expect(file_exists($path))->toBeTrue()
             ->and(filesize($path))->toBeGreaterThan(0);
@@ -494,7 +494,7 @@ describe('printExcel', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printExcel($this->user, $data);
+        $path = $this->service->printExcel(Register::findOrFail((int) $data['register_id']));
 
         expect(file_exists($path))->toBeTrue();
     });
@@ -502,7 +502,7 @@ describe('printExcel', function () {
     it('includes correct headers in Excel file', function () {
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printExcel($this->user, $data);
+        $path = $this->service->printExcel(Register::findOrFail((int) $data['register_id']));
 
         expect(file_exists($path))->toBeTrue();
 
@@ -535,7 +535,7 @@ describe('printExcel', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printExcel($this->user, $data);
+        $path = $this->service->printExcel(Register::findOrFail((int) $data['register_id']));
 
         expect(file_exists($path))->toBeTrue();
 
@@ -560,7 +560,7 @@ describe('printExcel', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printExcel($this->user, $data);
+        $path = $this->service->printExcel(Register::findOrFail((int) $data['register_id']));
 
         expect(file_exists($path))->toBeTrue();
 
@@ -573,7 +573,7 @@ describe('printExcel', function () {
     it('handles empty bookings gracefully', function () {
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printExcel($this->user, $data);
+        $path = $this->service->printExcel(Register::findOrFail((int) $data['register_id']));
 
         expect(file_exists($path))->toBeTrue();
 
@@ -614,7 +614,7 @@ describe('printExcel', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printExcel($this->user, $data);
+        $path = $this->service->printExcel(Register::findOrFail((int) $data['register_id']));
 
         $reader = SimpleExcelReader::create($path);
         $rows = $reader->getRows()->toArray();
@@ -642,7 +642,7 @@ describe('edge cases', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -664,7 +664,7 @@ describe('edge cases', function () {
 
         $data = ['register_id' => $this->register->id];
 
-        $path = $this->service->printDate($this->user, $data);
+        $path = $this->service->printDate(Register::findOrFail((int) $data['register_id']));
 
         expect($path)->toBeString();
     });
@@ -680,7 +680,7 @@ describe('edge cases', function () {
 
         $data = ['register_id' => $specialRegister->id];
 
-        $path = $this->service->printSupervisor($this->user, $data);
+        $path = $this->service->printSupervisor(Register::findOrFail((int) $data['register_id']));
         $filename = basename($path);
 
         expect($filename)->not->toContain('/')
