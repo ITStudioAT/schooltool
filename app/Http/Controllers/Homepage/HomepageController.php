@@ -443,12 +443,24 @@ class HomepageController extends Controller
     public function restaurantLoginWithPassword(
         RestaurantLoginWithPasswordRequest $request,
         RestaurantHomepageAuthService $authService
-    ) {
-        $authService->assertVerifiedLookup($request->validated()['data']);
-
+    ): JsonResponse {
         return response()->json(
             $authService->loginWithPassword($request->validated()['data'])
-        );
+        )->header('Cache-Control', 'private, no-store');
+    }
+
+    public function restaurantVerifyPasswordCode(Request $request, RestaurantHomepageAuthService $authService): JsonResponse
+    {
+        $validated = $request->validate([
+            'data' => ['required', 'array'],
+            'data.school_id' => ['required', 'integer', 'exists:schools,id'],
+            'data.email' => ['required', 'email', 'max:255'],
+            'data.token_2fa' => ['required', 'string', 'digits:6'],
+        ]);
+
+        return response()->json(
+            $authService->verifyPasswordCode($validated['data'])
+        )->header('Cache-Control', 'private, no-store');
     }
 
     public function restaurantConfirmEmail(
