@@ -36,6 +36,8 @@ class StudentsTimetablesStudentService
         $resolvedEmail = $importEmail !== '' ? $importEmail : "import116.{$import116User->id}@schooltool.noemail";
 
         $user = $this->resolveExistingImportUser($import116User);
+        $this->rejectExplicitlySuspendedUser($user);
+
         if (! $user) {
             $user = new User;
         }
@@ -69,6 +71,23 @@ class StudentsTimetablesStudentService
         return $user;
     }
 
+    public function loginCandidateForImport116(Import116 $import116User): User
+    {
+        $user = $this->resolveExistingImportUser($import116User);
+        $this->rejectExplicitlySuspendedUser($user);
+
+        if ($user) {
+            return $user;
+        }
+
+        return (new User)->forceFill([
+            'id' => -((int) $import116User->id),
+            'school_id' => (int) $import116User->school_id,
+            'schoolyear_id' => $import116User->schoolyear_id ? (int) $import116User->schoolyear_id : null,
+            'email' => trim((string) ($import116User->email ?? '')),
+        ]);
+    }
+
     public function assignRole(User $user): void
     {
         Role::firstOrCreate([
@@ -96,6 +115,10 @@ class StudentsTimetablesStudentService
 
     public function passwordIsValid(User $user, string $password): bool
     {
+        if (! $user->exists || ! filled($user->password)) {
+            return false;
+        }
+
         return Hash::check($password, $user->password);
     }
 
@@ -206,5 +229,10 @@ class StudentsTimetablesStudentService
             ->where('email', $targetEmail)
             ->where('id', '!=', (int) $user->id)
             ->exists();
+    }
+
+    private function rejectExplicitlySuspendedUser(?User $user): void
+    {
+        abort_if($user?->isExplicitlyInactive() && $user->auth_session_version !== null, 403, 'Dieses Benutzerkonto ist gesperrt.');
     }
 }
