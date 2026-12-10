@@ -12,6 +12,7 @@ enum AdminEmailCodePurpose: string
     case TeachingStudentLogin = 'teaching-student-login';
     case TimetableStudentLogin = 'timetable-student-login';
     case RestaurantLogin = 'restaurant-login';
+    case RestaurantPasswordLogin = 'restaurant-password-login';
     case RestaurantRegistration = 'restaurant-registration';
     case SchoolRegistration = 'school-registration';
     case SchoolRegistrationLogin = 'school-registration-login';
