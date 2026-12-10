@@ -8,12 +8,14 @@ use App\Models\Import116;
 use App\Models\Import116Run;
 use App\Models\Import116RunChange;
 use App\Models\SchoolTool;
+use App\Models\Schoolyear;
 use App\Models\TeachingCourseStudent;
 use App\Models\User;
 use App\Models\UserGroupMember;
 use App\Services\StudentsTimetables\StudentTimetablesStudentOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableStudySelectionRefreshService;
 use App\Services\TeachingCourseStudentRole;
+use App\Support\PrivateImportSourceFile;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -43,6 +45,13 @@ class Import116Job implements ShouldQueue
     private const BATCH_SIZE = 500;
 
     private const UNEXPECTED_FAILURE_MESSAGE = 'Import 116 fehlgeschlagen: Unerwarteter Verarbeitungsfehler.';
+
+    private const AUTHORIZED_ROLES = [
+        'super_admin',
+        'admin',
+        'teaching_admin',
+        'studentstimetables_admin',
+    ];
 
     private const REQUIRED_HEADERS = [
         'class' => [
@@ -77,13 +86,23 @@ class Import116Job implements ShouldQueue
         'father_phone_2',
     ];
 
+    public int $actorId = 0;
+
+    public int $schoolId = 0;
+
+    public int $schoolyearId = 0;
+
     public function __construct(
-        public $user,
+        User|int $actorId,
         public string $path,
-        public ?int $schoolyearId = null,
+        ?int $schoolyearId = null,
         public ?string $originalFilename = null,
         public bool $requiresStudentTimetableData = false,
+        ?int $schoolId = null,
     ) {
+        $this->actorId = $actorId instanceof User ? (int) $actorId->id : $actorId;
+        $this->schoolId = $schoolId ?? ($actorId instanceof User ? (int) $actorId->school_id : 0);
+        $this->schoolyearId = $schoolyearId ?? ($actorId instanceof User ? (int) $actorId->schoolyear_id : 0);
         $this->onQueue('imports');
     }
 
@@ -91,26 +110,22 @@ class Import116Job implements ShouldQueue
         ?StudentTimetableStudySelectionRefreshService $studySelectionRefreshService = null,
         ?StudentTimetablesStudentOverviewService $studentOverviewService = null,
     ): void {
+        $executionContext = $this->resolveExecutionContext();
+        if (! $executionContext) {
+            $this->broadcastRejectedExecution();
+
+            return;
+        }
+
+        $actor = $executionContext['actor'];
+        $fullPath = $executionContext['full_path'];
         $studySelectionRefreshService ??= app(StudentTimetableStudySelectionRefreshService::class);
         $studentOverviewService ??= $this->requiresStudentTimetableData
             ? app(StudentTimetablesStudentOverviewService::class)
             : null;
-        $schoolId = (int) $this->user->school_id;
-        $schoolyearId = $this->schoolyearId ?? $this->user->schoolyear_id;
+        $schoolId = $this->schoolId;
+        $schoolyearId = $this->schoolyearId;
         $run = $this->createRun($schoolId, $schoolyearId);
-        $fullPath = storage_path($this->path);
-
-        if (! is_file($fullPath)) {
-            $this->markRunFailed($run, 'Import 116 fehlgeschlagen: Datei nicht gefunden.');
-            broadcast(new Import116FinishedEvent(
-                404,
-                $this->user->id,
-                'Import 116 fehlgeschlagen: Datei nicht gefunden.',
-                ['path' => $this->path, 'run_id' => $run?->id]
-            ));
-
-            return;
-        }
 
         $report = ['counts' => $this->emptyReportCounts()];
         $stagingTable = $this->newStagingTableName();
@@ -126,7 +141,7 @@ class Import116Job implements ShouldQueue
                 $this->markRunFailed($run, $message);
                 broadcast(new Import116FinishedEvent(
                     422,
-                    $this->user->id,
+                    $this->actorId,
                     $message,
                     ['run_id' => $run?->id],
                 ));
@@ -141,7 +156,7 @@ class Import116Job implements ShouldQueue
                 $this->markRunFailed($run, $message);
                 broadcast(new Import116FinishedEvent(
                     422,
-                    $this->user->id,
+                    $this->actorId,
                     $message,
                     ['run_id' => $run?->id],
                 ));
@@ -174,7 +189,7 @@ class Import116Job implements ShouldQueue
                 $this->markRunFailed($run, $message);
                 broadcast(new Import116FinishedEvent(
                     422,
-                    $this->user->id,
+                    $this->actorId,
                     $message,
                     ['run_id' => $run?->id, 'counts' => $report['counts']],
                 ));
@@ -187,7 +202,7 @@ class Import116Job implements ShouldQueue
                 $this->markRunFailed($run, $message);
                 broadcast(new Import116FinishedEvent(
                     422,
-                    $this->user->id,
+                    $this->actorId,
                     $message,
                     ['run_id' => $run?->id, 'counts' => $report['counts']],
                 ));
@@ -205,6 +220,7 @@ class Import116Job implements ShouldQueue
                 $now,
                 $initialReportCounts,
                 $studySelectionRefreshService,
+                $actor,
                 &$report,
             ): void {
                 $report['counts'] = $initialReportCounts;
@@ -253,7 +269,7 @@ class Import116Job implements ShouldQueue
                 $schoolTool->save();
 
                 if ($schoolyearId) {
-                    $studySelectionRefreshService->refreshForUser($this->user, (int) $schoolyearId);
+                    $studySelectionRefreshService->refreshForUser($actor, $schoolyearId);
                 }
             }, attempts: 3);
         } catch (Throwable $exception) {
@@ -261,7 +277,7 @@ class Import116Job implements ShouldQueue
 
             broadcast(new Import116FinishedEvent(
                 500,
-                $this->user->id,
+                $this->actorId,
                 'Import 116 fehlgeschlagen.',
                 ['run_id' => $run?->id],
             ));
@@ -275,7 +291,7 @@ class Import116Job implements ShouldQueue
 
         broadcast(new Import116FinishedEvent(
             200,
-            $this->user->id,
+            $this->actorId,
             $report['counts']['warning_rows'] > 0
                 ? 'Import 116 wurde mit Warnungen abgeschlossen. '.$report['counts']['warning_rows'].' Datenzeilen wurden trotz unplausibler Schülerdaten importiert.'
                 : 'Import 116 wurde abgeschlossen.',
@@ -297,14 +313,10 @@ class Import116Job implements ShouldQueue
                 return;
             }
 
-            $schoolId = (int) ($this->user->school_id ?? 0);
-            $schoolyearId = $this->schoolyearId ?? $this->user->schoolyear_id ?? null;
-            $userId = $this->user->id ?? null;
-
             $run = Import116Run::query()
-                ->where('school_id', $schoolId)
-                ->where('schoolyear_id', $schoolyearId)
-                ->where('user_id', $userId)
+                ->where('school_id', $this->schoolId)
+                ->where('schoolyear_id', $this->schoolyearId)
+                ->where('user_id', $this->actorId)
                 ->where('source_path', $this->normalizedSourcePath())
                 ->where('status', 'running')
                 ->latest('id')
@@ -318,7 +330,7 @@ class Import116Job implements ShouldQueue
 
             broadcast(new Import116FinishedEvent(
                 500,
-                $userId,
+                $this->actorId,
                 'Import 116 fehlgeschlagen.',
                 ['run_id' => $run->id],
             ));
@@ -473,7 +485,7 @@ class Import116Job implements ShouldQueue
             'birth_date' => $this->parseDate($mapped['birth_date'] ?? null),
             'import_date' => $now->toDateTimeString(),
             'exists_date' => $now->toDateTimeString(),
-            'import_user_id' => $this->user->id,
+            'import_user_id' => $this->actorId,
         ];
 
         $addressType = $this->normalizeAddressType($mapped['address_type'] ?? null);
@@ -827,7 +839,7 @@ class Import116Job implements ShouldQueue
             return Import116Run::create([
                 'school_id' => $schoolId,
                 'schoolyear_id' => $schoolyearId,
-                'user_id' => $this->user->id ?? null,
+                'user_id' => $this->actorId,
                 'source_path' => $this->normalizedSourcePath(),
                 'status' => 'running',
                 'started_at' => now(),
@@ -860,6 +872,71 @@ class Import116Job implements ShouldQueue
         $value = str_replace('\\', '/', $value);
 
         return $value;
+    }
+
+    /**
+     * @return array{actor: User, full_path: string}|null
+     */
+    private function resolveExecutionContext(): ?array
+    {
+        if ($this->actorId <= 0 || $this->schoolId <= 0 || $this->schoolyearId <= 0) {
+            return null;
+        }
+
+        $actor = User::query()->find($this->actorId);
+        if (! $actor || ! (bool) $actor->is_active) {
+            return null;
+        }
+
+        if (! $actor->hasAnyRole(self::AUTHORIZED_ROLES)) {
+            return null;
+        }
+
+        if ((int) $actor->school_id !== $this->schoolId) {
+            return null;
+        }
+
+        if ((int) $actor->schoolyear_id !== $this->schoolyearId) {
+            return null;
+        }
+
+        $schoolyearBelongsToSchool = Schoolyear::query()
+            ->whereKey($this->schoolyearId)
+            ->where('school_id', $this->schoolId)
+            ->exists();
+        if (! $schoolyearBelongsToSchool) {
+            return null;
+        }
+
+        $sourcePath = $this->normalizedSourcePath();
+        $expectedDirectory = "app/private/{$this->schoolId}/import116-sources/{$this->schoolyearId}";
+        if (! $sourcePath || dirname($sourcePath) !== $expectedDirectory) {
+            return null;
+        }
+
+        $absoluteSourcePath = PrivateImportSourceFile::resolve($sourcePath, $expectedDirectory);
+        if (! $absoluteSourcePath) {
+            return null;
+        }
+
+        return [
+            'actor' => $actor,
+            'full_path' => $absoluteSourcePath,
+        ];
+    }
+
+    private function broadcastRejectedExecution(): void
+    {
+        if ($this->actorId <= 0) {
+            return;
+        }
+
+        broadcast(new Import116FinishedEvent(
+            403,
+            $this->actorId,
+            'Import 116 fehlgeschlagen: Berechtigung oder Importquelle ist nicht mehr gültig.',
+            ['path' => $this->path],
+        ));
     }
 
     /**

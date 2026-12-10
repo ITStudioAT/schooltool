@@ -58,11 +58,12 @@ class FileUploadController extends Controller
                 is_string($originalUploadName) ? $originalUploadName : null,
             );
             Import116Job::dispatch(
-                $auth_user,
+                (int) $auth_user->id,
                 $archivePath,
                 (int) $auth_user->schoolyear_id,
                 is_string($originalUploadName) ? $originalUploadName : null,
                 $request->is('api/admin/students-timetables/import116-upload/*'),
+                (int) $auth_user->school_id,
             );
         }
 
