@@ -17,7 +17,7 @@ class RestaurantLoginWithPasswordRequest extends FormRequest
             'data' => ['array'],
             'data.school_id' => ['required', 'integer', 'exists:schools,id'],
             'data.email' => ['required', 'string', 'email', 'max:255'],
-            'data.user_id' => ['required', 'integer', 'exists:users,id'],
+            'data.user_id' => ['sometimes', 'required', 'integer'],
             'data.password' => ['required', 'string', 'min:8', 'max:255'],
         ];
     }

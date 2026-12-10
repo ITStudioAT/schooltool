@@ -15,16 +15,22 @@ use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use Illuminate\Support\Timebox;
 use Illuminate\Validation\ValidationException;
+use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
+use Laravel\Fortify\Fortify;
 
 class RestaurantHomepageAuthService
 {
     private const PARENT_CHALLENGE_SESSION_KEY = 'restaurant.parent_login_challenge';
+
+    private const PASSWORD_CHALLENGE_SESSION_KEY = 'restaurant.password_challenge';
 
     public function __construct(
         public Import116Service $import116Service,
@@ -32,6 +38,7 @@ class RestaurantHomepageAuthService
         public TeacherListService $teacherListService,
         private readonly AdminEmailCodes $codes,
         private readonly AdminService $admin,
+        private readonly PrivilegedAuthenticatorEnrollment $authenticatorEnrollment,
     ) {}
 
     /**
@@ -48,8 +55,12 @@ class RestaurantHomepageAuthService
         if ($code === null) {
             $school = School::query()->findOrFail($schoolId);
             $directUser = $this->findDirectRestaurantUser($schoolId, $email);
+            $session->forget(['restaurant.verified_lookup', 'restaurant.lookup_challenge', self::PASSWORD_CHALLENGE_SESSION_KEY]);
+            if ($directUser && $this->requiresPasswordFactor($directUser)) {
+                return ['status' => 'VERIFY_EMAIL', 'email' => $email];
+            }
+
             $code = (string) random_int(100000, 999999);
-            $session->forget('restaurant.verified_lookup');
             $session->put('restaurant.lookup_challenge', [
                 'school_id' => $schoolId,
                 'email' => $email,
@@ -84,8 +95,7 @@ class RestaurantHomepageAuthService
         if (($data['login_after_verification'] ?? false) && $directUser && is_string($directAccount)
             && hash_equals($directAccount, $this->directLoginFingerprint($directUser))) {
             abort_if($directUser->isExplicitlyInactive(), 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
-            abort_if($directUser->is_2fa || $directUser->hasEnabledTwoFactorAuthentication(), 423,
-                'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
+            $this->ensureCodeLoginAllowed($directUser);
 
             return $this->completeRestaurantLogin($directUser, $schoolId, $email);
         }
@@ -122,6 +132,16 @@ class RestaurantHomepageAuthService
             $user->getAuthPassword(),
             $user->auth_session_version,
         ], JSON_THROW_ON_ERROR));
+    }
+
+    private function requiresPasswordFactor(User $user): bool
+    {
+        return $user->is_2fa || $user->hasEnabledTwoFactorAuthentication() || $user->requiresAuthenticator();
+    }
+
+    private function ensureCodeLoginAllowed(User $user): void
+    {
+        abort_if($this->requiresPasswordFactor($user), 423, 'Bitte melden Sie sich zuerst mit Ihrem Kennwort an.');
     }
 
     /** @return array<string, mixed> */
@@ -475,6 +495,7 @@ class RestaurantHomepageAuthService
         $schoolId = (int) $data['school_id'];
         $normalizedEmail = $this->normalizeEmail($data['email']);
         $user = $this->resolveLoginUser($schoolId, $normalizedEmail, (int) $data['user_id']);
+        $this->ensureCodeLoginAllowed($user);
 
         if ($this->normalizeEmail((string) $user->email) !== $normalizedEmail) {
             $this->sendParentLoginCode($user, $normalizedEmail);
@@ -503,6 +524,7 @@ class RestaurantHomepageAuthService
         $schoolId = (int) $data['school_id'];
         $normalizedEmail = $this->normalizeEmail($data['email']);
         $user = $this->resolveLoginUser($schoolId, $normalizedEmail, (int) $data['user_id']);
+        $this->ensureCodeLoginAllowed($user);
 
         $token = trim((string) $data['token_2fa']);
         $isParentLogin = $this->normalizeEmail((string) $user->email) !== $normalizedEmail;
@@ -524,30 +546,141 @@ class RestaurantHomepageAuthService
     }
 
     /**
-     * @param  array{school_id:int|string, email:string, user_id:int|string, password:string}  $data
+     * @param  array{school_id:int|string, email:string, user_id?:int|string, password:string}  $data
      * @return array<string, mixed>
      */
     public function loginWithPassword(array $data): array
     {
         $schoolId = (int) $data['school_id'];
         $normalizedEmail = $this->normalizeEmail($data['email']);
-        $user = $this->resolveLoginUser($schoolId, $normalizedEmail, (int) $data['user_id']);
+        abort_unless(request()->hasSession(), 419, 'Bitte öffnen Sie die Restaurant-Anmeldung erneut.');
+        $session = request()->session();
+        $session->forget(self::PASSWORD_CHALLENGE_SESSION_KEY);
 
-        if (! Hash::check((string) $data['password'], $user->password)) {
+        if (isset($data['user_id'])) {
+            $this->assertVerifiedLookup($data);
+            $user = $this->resolveLoginUser($schoolId, $normalizedEmail, (int) $data['user_id']);
+        } else {
+            $user = $this->findDirectRestaurantUser($schoolId, $normalizedEmail);
+        }
+
+        $validPassword = (new Timebox)->call(function (Timebox $timebox) use ($data, $user): bool {
+            if ($user?->getAuthPassword() && Hash::check($data['password'], $user->getAuthPassword())) {
+                $timebox->returnEarly();
+
+                return true;
+            }
+
+            return false;
+        }, (int) config('auth.timebox_duration', 200000));
+
+        if (! $validPassword) {
             return [
                 'status' => 'RETRY_PASSWORD',
                 'school_id' => $schoolId,
                 'email' => $normalizedEmail,
-                'user_id' => (int) $user->id,
-                'message' => 'Das Passwort ist falsch.',
+                'message' => 'E-Mail-Adresse oder Kennwort ist falsch.',
             ];
         }
 
-        if ($user->hasEnabledTwoFactorAuthentication()) {
-            abort(423, 'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
+        abort_if($user->isExplicitlyInactive(), 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
+
+        if (! $this->requiresPasswordFactor($user)) {
+            return $this->completeRestaurantLogin($user, $schoolId, $normalizedEmail);
         }
 
-        return $this->completeRestaurantLogin($user, $schoolId, $normalizedEmail);
+        $authenticator = $user->hasEnabledTwoFactorAuthentication();
+        $needsEnrollment = $user->requiresAuthenticator() && ! $authenticator;
+
+        $session->regenerate(true);
+        if ($needsEnrollment) {
+            abort_if(Auth::guard('web')->check(), 409, 'Bitte melden Sie sich zuerst ab.');
+            abort_unless($user->is_active && $user->confirmed_at, 423, 'Dieses Benutzerkonto ist noch nicht freigeschaltet.');
+            $this->admin->sendEmailCode(
+                $user, AdminEmailCodePurpose::RestaurantAuthenticatorEnrollment,
+                $this->authenticatorEnrollment->verifiedAddress($user),
+                'Authenticator-App für das Restaurant einrichten', $session->getId(), portalMail: true,
+            );
+        } elseif (! $authenticator) {
+            abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
+            $this->admin->sendEmailCode(
+                $user, AdminEmailCodePurpose::RestaurantPasswordLogin, $user->email_2fa,
+                'Ihr Zwei-Faktor-Code für das Restaurant', $session->getId(), portalMail: true,
+            );
+        }
+
+        $session->put(self::PASSWORD_CHALLENGE_SESSION_KEY, [
+            'school_id' => $schoolId,
+            'email' => $normalizedEmail,
+            'user_id' => (int) $user->id,
+            'credentials' => app(ImpersonationSession::class)->credentialFingerprint($user),
+            'authenticator' => $authenticator,
+            'enrollment' => $needsEnrollment ? 'email' : null,
+            'expires_at' => now()->addMinutes(AdminEmailCodes::LIFETIME_MINUTES)->timestamp,
+            'attempts' => 0,
+        ]);
+
+        return [
+            'status' => 'VERIFY_PASSWORD_CODE', 'email' => $normalizedEmail, 'authenticator' => $authenticator,
+            ...($needsEnrollment ? ['enrollment' => true] : []),
+        ];
+    }
+
+    /**
+     * @param  array{school_id:int|string, email:string, token_2fa:string}  $data
+     * @return array<string, mixed>
+     */
+    public function verifyPasswordCode(array $data): array
+    {
+        $schoolId = (int) $data['school_id'];
+        $email = $this->normalizeEmail($data['email']);
+        abort_unless(request()->hasSession(), 419, 'Bitte öffnen Sie die Restaurant-Anmeldung erneut.');
+        $session = request()->session();
+        $challenge = $session->get(self::PASSWORD_CHALLENGE_SESSION_KEY);
+        abort_unless(($challenge['school_id'] ?? null) === $schoolId && ($challenge['email'] ?? null) === $email
+            && ($challenge['expires_at'] ?? 0) > now()->timestamp && ($challenge['attempts'] ?? 5) < 5, 423,
+            'Bitte melden Sie sich zuerst mit Ihrem Kennwort an.');
+
+        $user = $this->resolveLoginUser($schoolId, $email, $challenge['user_id']);
+        $authenticator = $user->hasEnabledTwoFactorAuthentication();
+        $enrollment = $challenge['enrollment'] ?? null;
+        abort_unless($authenticator === $challenge['authenticator']
+            && ($authenticator || $user->requiresAuthenticator() === ($enrollment !== null))
+            && hash_equals($challenge['credentials'], app(ImpersonationSession::class)->credentialFingerprint($user)), 423,
+            'Bitte melden Sie sich zuerst mit Ihrem Kennwort an.');
+
+        $session->increment(self::PASSWORD_CHALLENGE_SESSION_KEY.'.attempts');
+        $code = $data['token_2fa'];
+        if ($enrollment === 'email') {
+            $setup = $this->authenticatorEnrollment->begin($user, $code, AdminEmailCodePurpose::RestaurantAuthenticatorEnrollment);
+            $session->put(self::PASSWORD_CHALLENGE_SESSION_KEY.'.enrollment', 'app');
+            $session->put(self::PASSWORD_CHALLENGE_SESSION_KEY.'.attempts', 0);
+            $session->put(self::PASSWORD_CHALLENGE_SESSION_KEY.'.expires_at', now()->addMinutes(AdminEmailCodes::LIFETIME_MINUTES)->timestamp);
+
+            return [
+                'status' => 'ENROLL_PASSWORD_AUTHENTICATOR', 'email' => $email,
+                'qr_code_svg' => $setup['qr_code_svg'], 'manual_key' => $setup['manual_key'],
+            ];
+        }
+
+        if ($enrollment === 'app') {
+            $user = $this->authenticatorEnrollment->confirm($code, AdminEmailCodePurpose::RestaurantAuthenticatorEnrollment);
+
+            return [
+                ...$this->completeRestaurantLogin($user, $schoolId, $email, authenticatorVerified: true),
+                'recovery_codes' => $user->recoveryCodes(),
+            ];
+        }
+
+        $verified = $authenticator
+            ? app(TwoFactorAuthenticationProvider::class)->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code)
+            : $user->is_2fa && filled($user->email_2fa) && $this->codes->verify(
+                $user, AdminEmailCodePurpose::RestaurantPasswordLogin, $user->email_2fa, $code, $session->getId(),
+            );
+
+        abort_unless($verified, 422, 'Der Code ist falsch oder abgelaufen.');
+
+        return $this->completeRestaurantLogin($user, $schoolId, $email, $authenticator);
     }
 
     /**
@@ -835,9 +968,9 @@ class RestaurantHomepageAuthService
     }
 
     /** @return array<string, mixed> */
-    private function completeRestaurantLogin(User $user, int $schoolId, string $email): array
+    private function completeRestaurantLogin(User $user, int $schoolId, string $email, ?bool $authenticatorVerified = null): array
     {
-        $this->loginRestaurantUser($user, $email);
+        $this->loginRestaurantUser($user, $email, $authenticatorVerified);
 
         return $this->sepaRequiredLoginResponse($user, $schoolId, $email) ?? [
             'status' => 'LOGGED_IN',
@@ -848,12 +981,20 @@ class RestaurantHomepageAuthService
         ];
     }
 
-    private function loginRestaurantUser(User $user, ?string $loginEmail = null): void
+    private function loginRestaurantUser(User $user, ?string $loginEmail = null, ?bool $authenticatorVerified = null): void
     {
         $isParentLogin = $loginEmail !== null && $this->normalizeEmail((string) $user->email) !== $loginEmail;
 
-        RestrictModuleSession::login($user, RestrictModuleSession::RESTAURANT);
-        $user->rememberLogin();
+        if ($authenticatorVerified === null) {
+            $this->ensureCodeLoginAllowed($user);
+            RestrictModuleSession::login($user, RestrictModuleSession::RESTAURANT);
+            $user->rememberLogin();
+        } else {
+            session()->invalidate();
+            Cookie::queue(Cookie::forget(Auth::guard('web')->getRecallerName()));
+            $this->admin->completeLogin($user, authenticatorVerified: $authenticatorVerified);
+            session()->put(RestrictModuleSession::SESSION_KEY, RestrictModuleSession::RESTAURANT);
+        }
 
         if ($isParentLogin) {
             session()->put(RestrictRestaurantParentSession::SESSION_KEY, (int) $user->id);
