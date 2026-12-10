@@ -13,6 +13,10 @@ class AbaAttachmentService
 {
     private const DEFAULT_MAX_UPLOAD_SIZE_KB = 30720; // 30 MB
 
+    public function __construct(
+        private readonly OfficeDocumentArchiveValidator $archiveValidator,
+    ) {}
+
     public function addAttachmentFromTempUpload(
         User $user,
         Aba $aba,
@@ -41,6 +45,7 @@ class AbaAttachmentService
 
         $tempFileName = basename($tempPath);
         $displayName = $this->normalizeDisplayName($originalName, $tempFileName);
+        $this->assertSafeDocument($tempPath, $displayName);
         $storedName = $this->storedFileNameFromOriginalName($displayName);
         $destinationPath = $this->attachmentDirectory($aba).'/'.$storedName;
 
@@ -74,6 +79,22 @@ class AbaAttachmentService
             'mime_type' => $normalizedMimeType !== '' ? $normalizedMimeType : null,
             'size_bytes' => $finalSize > 0 ? $finalSize : null,
             'uploaded_by_user_id' => $user->id,
+        ]);
+    }
+
+    private function assertSafeDocument(string $tempPath, string $displayName): void
+    {
+        $absolutePath = Storage::disk('local')->path($tempPath);
+        $extension = strtolower((string) pathinfo($displayName, PATHINFO_EXTENSION));
+
+        if ($this->archiveValidator->isSafe($absolutePath, $extension)) {
+            return;
+        }
+
+        Storage::disk('local')->delete($tempPath);
+
+        throw ValidationException::withMessages([
+            'data.upload_id' => 'Das Office-Dokument ist beschädigt oder überschreitet die sicheren Verarbeitungsgrenzen.',
         ]);
     }
 

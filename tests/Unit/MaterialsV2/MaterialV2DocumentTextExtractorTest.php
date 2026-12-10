@@ -59,6 +59,7 @@ it('extracts text from PDF documents without OCR', function () {
 it('extracts paragraphs and German umlauts from DOCX documents', function () {
     Storage::fake('local');
     $archive = createOfficeArchive([
+        '[Content_Types].xml' => '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
         'word/document.xml' => <<<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -90,6 +91,8 @@ XML,
 it('extracts slides in their natural order from PPTX documents', function () {
     Storage::fake('local');
     $archive = createOfficeArchive([
+        '[Content_Types].xml' => '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+        'ppt/presentation.xml' => '<p:presentation xmlns:p="p"/>',
         'ppt/slides/slide2.xml' => '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Zweite Folie</a:t></a:r></a:p></p:sld>',
         'ppt/slides/slide1.xml' => '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Erste Folie</a:t></a:r></a:p></p:sld>',
     ]);
@@ -131,7 +134,10 @@ it('returns an empty result for empty text and rejects malformed archives clearl
     expect(app(MaterialV2DocumentTextExtractor::class)->extract($emptyAttachment))->toBe('');
 
     app(MaterialV2DocumentTextExtractor::class)->extract($brokenAttachment);
-})->throws(RuntimeException::class, 'Dokumentarchiv konnte nicht geöffnet werden');
+})->throws(
+    RuntimeException::class,
+    'Das Office-Dokument ist beschädigt oder überschreitet die sicheren Verarbeitungsgrenzen.',
+);
 
 /**
  * @param  array<string, string>  $entries

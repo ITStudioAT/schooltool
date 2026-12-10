@@ -16,6 +16,7 @@ class AbaLocalDocumentTextExtractor
         private readonly AbaDocxPageMapper $pageMapper,
         private readonly AbaDocxPageImageCounter $pageImageCounter,
         private readonly AbaDocumentRuleService $documentRuleService,
+        private readonly OfficeDocumentArchiveValidator $archiveValidator,
     ) {}
 
     /**
@@ -34,6 +35,8 @@ class AbaLocalDocumentTextExtractor
             if (! is_file($absolutePath)) {
                 throw new \RuntimeException('Dokumentdatei wurde nicht gefunden.');
             }
+
+            $this->assertSafeDocument($attachment, $absolutePath);
 
             return ['absolute_path' => $absolutePath, 'is_temp' => false];
         }
@@ -58,7 +61,27 @@ class AbaLocalDocumentTextExtractor
 
         file_put_contents($tempPath, $content);
 
+        try {
+            $this->assertSafeDocument($attachment, $tempPath);
+        } catch (\Throwable $exception) {
+            @unlink($tempPath);
+
+            throw $exception;
+        }
+
         return ['absolute_path' => $tempPath, 'is_temp' => true];
+    }
+
+    private function assertSafeDocument(AbaAttachment $attachment, string $absolutePath): void
+    {
+        $extension = $this->guessExtension($attachment, $absolutePath);
+        if ($this->archiveValidator->isSafe($absolutePath, $extension)) {
+            return;
+        }
+
+        throw new \RuntimeException(
+            'Das Office-Dokument ist beschädigt oder überschreitet die sicheren Verarbeitungsgrenzen.',
+        );
     }
 
     public function extractText(AbaAttachment $attachment): string

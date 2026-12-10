@@ -68,7 +68,35 @@ function createParselExtractionAba(User $user, School $school, Schoolyear $schoo
 
 function createParselExtractionAttachment(Aba $aba, User $user, string $path = 'aba-tests/parsel-main.docx'): AbaAttachment
 {
-    Storage::disk('local')->put($path, 'fake docx bytes for parsel fake runner');
+    $temporaryPath = tempnam(sys_get_temp_dir(), 'aba-parsel-docx-');
+    if (! is_string($temporaryPath) || $temporaryPath === '') {
+        throw new RuntimeException('Temporary DOCX file could not be created.');
+    }
+
+    $archive = new ZipArchive;
+    if ($archive->open($temporaryPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        @unlink($temporaryPath);
+
+        throw new RuntimeException('Temporary DOCX archive could not be created.');
+    }
+
+    $archive->addFromString(
+        '[Content_Types].xml',
+        '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+    );
+    $archive->addFromString(
+        'word/document.xml',
+        '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Parsel fixture</w:t></w:r></w:p></w:body></w:document>',
+    );
+    $archive->close();
+
+    $contents = file_get_contents($temporaryPath);
+    @unlink($temporaryPath);
+    if (! is_string($contents)) {
+        throw new RuntimeException('Temporary DOCX archive could not be read.');
+    }
+
+    Storage::disk('local')->put($path, $contents);
 
     return AbaAttachment::factory()->create([
         'aba_id' => $aba->id,
