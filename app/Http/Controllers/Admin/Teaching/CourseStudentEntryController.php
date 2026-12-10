@@ -114,9 +114,7 @@ class CourseStudentEntryController extends Controller
         $this->authorizeTeachingCourseAccess($course, $auth_user);
 
         $student = User::findOrFail($validated['user_id']);
-        if ($student->school_id !== $auth_user->school_id) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        $this->authorizeTeachingCourseStudent($course, $student);
 
         $actor = $this->teachingCourseActor($auth_user, $course);
         $this->validateEduflowInfo($validated, $course, $actor, $entryService, $pdfs);
@@ -212,9 +210,8 @@ class CourseStudentEntryController extends Controller
         }
 
         $student = $course_student_entry->user;
-        if (! $student || $student->school_id !== $auth_user->school_id) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        abort_unless($student, 403, 'Sie haben keine Berechtigung');
+        $this->authorizeTeachingCourseStudent($course, $student);
 
         $actor = $this->teachingCourseActor($auth_user, $course);
         $this->validateEduflowInfo($validated, $course, $actor, $entryService, $pdfs, $course_student_entry);
@@ -268,8 +265,10 @@ class CourseStudentEntryController extends Controller
     {
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         $course = $course_student_entry->teachingCourse;
-        abort_unless($actor && $course && $course_student_entry->user?->school_id === $actor->school_id, 403, 'Sie haben keine Berechtigung');
+        $student = $course_student_entry->user;
+        abort_unless($actor && $course && $student, 403, 'Sie haben keine Berechtigung');
         $this->authorizeTeachingCourseAccess($course, $actor);
+        $this->authorizeTeachingCourseStudent($course, $student);
 
         return $pdfs->download($course_student_entry);
     }
@@ -283,8 +282,9 @@ class CourseStudentEntryController extends Controller
         $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
         $course = $course_student_entry->teachingCourse;
         $student = $course_student_entry->user;
-        abort_unless($actor && $course && $student && $student->school_id === $actor->school_id, 403, 'Sie haben keine Berechtigung');
+        abort_unless($actor && $course && $student, 403, 'Sie haben keine Berechtigung');
         $this->authorizeTeachingCourseAccess($course, $actor);
+        $this->authorizeTeachingCourseStudent($course, $student);
 
         $ready = $pdfs->hasStoredOriginal($course_student_entry);
         $definition = $ready ? $entryService->entryDefinitionsForCourse($actor, $course)->firstWhere('short_name', $course_student_entry->type) : null;

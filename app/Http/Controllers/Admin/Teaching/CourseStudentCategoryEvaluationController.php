@@ -64,9 +64,7 @@ class CourseStudentCategoryEvaluationController extends Controller
         $this->authorizeTeachingCourseAccess($course, $authUser);
 
         $student = User::findOrFail($baseValidated['user_id']);
-        if ($student->school_id !== $authUser->school_id) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        $this->authorizeTeachingCourseStudent($course, $student);
 
         $config = $service->configForCourse($course, $authUser);
 

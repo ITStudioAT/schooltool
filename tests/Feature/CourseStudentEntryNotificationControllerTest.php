@@ -102,6 +102,7 @@ beforeEach(function () {
         'title' => 'Deutsch 2A',
         'classes' => ['2A'],
     ]);
+    $this->course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
     TeachingClassHeadEmail::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -298,6 +299,41 @@ test('recipient previews reject students from another school', function () {
         'user_id' => $otherStudent->id,
         'type' => 'V',
     ]))->assertForbidden();
+});
+
+test('recipient previews return 403 for a same-school nonmember', function () {
+    $nonmember = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+    ]);
+
+    $this->getJson('/api/admin/teaching/course_student_entry_notification_recipients?'.http_build_query([
+        'course_id' => $this->course->id,
+        'user_id' => $nonmember->id,
+        'type' => 'V',
+    ]))->assertForbidden();
+});
+
+test('notification sends return 403 for a same-school nonmember entry', function () {
+    Mail::fake();
+    $nonmember = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => 'nonmember@example.test',
+    ]);
+    $entry = TeachingCourseStudentEntry::query()->create([
+        'teaching_course_id' => $this->course->id,
+        'user_id' => $nonmember->id,
+        'type' => 'V',
+        'date' => '2026-10-20',
+    ]);
+
+    $this->postJson("/api/admin/teaching/course_student_entries/{$entry->id}/notifications", [
+        'recipients' => [hash('sha256', 'student|nonmember@example.test')],
+    ])->assertForbidden();
+
+    Mail::assertNothingSent();
+    $this->assertDatabaseCount('teaching_course_student_entry_notifications', 0);
 });
 
 test('selected recipients are emailed and their informed time is stored', function () {

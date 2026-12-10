@@ -28,6 +28,7 @@ beforeEach(function () {
     $this->course = TeachingCourse::factory()->create([
         'school_id' => $this->school->id, 'schoolyear_id' => $year->id, 'user_id' => $this->teacher->id,
     ]);
+    $this->course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
     $this->reminder = TeachingCourseBehaviourEntry::create([
         'teaching_course_id' => $this->course->id,
         'user_id' => $this->student->id,
@@ -127,6 +128,21 @@ test('inactive course owners are not emailed', function () {
     $this->teacher->forceFill(['is_active' => false])->save();
     $this->artisan('teaching:send-reminders')->assertSuccessful();
     Mail::assertNothingSent();
+});
+
+test('reminders for canceled course members are not emailed', function () {
+    Mail::fake();
+    $this->course->teachingCourseStudents()->where('user_id', $this->student->id)->update(['canceled_at' => now()]);
+    $this->reminder->update([
+        'remind_student_by_email' => true,
+        'remind_teacher_by_email' => true,
+    ]);
+
+    $this->artisan('teaching:send-reminders')->assertSuccessful();
+
+    Mail::assertNothingSent();
+    expect($this->reminder->refresh()->reminder_email_sent_at)->toBeNull()
+        ->and($this->reminder->student_reminder_email_sent_at)->toBeNull();
 });
 
 test('due reminder endpoint shows only the authenticated owners open due reminders', function () {

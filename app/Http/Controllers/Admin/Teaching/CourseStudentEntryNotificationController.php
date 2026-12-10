@@ -29,7 +29,7 @@ class CourseStudentEntryNotificationController extends Controller
         $this->authorizeTeachingCourseAccess($course, $authUser);
 
         $student = User::findOrFail($validated['user_id']);
-        abort_unless((int) $student->school_id === (int) $authUser->school_id, 403, 'Sie haben keine Berechtigung');
+        $this->authorizeTeachingCourseStudent($course, $student);
 
         return response()->json([
             'data' => $notificationService->preview($course, $student, $validated['type']),
@@ -92,6 +92,7 @@ class CourseStudentEntryNotificationController extends Controller
         $this->authorizeTeachingCourseAccess($course, $authUser);
 
         $student = $entry->user;
-        abort_unless($student && (int) $student->school_id === (int) $authUser->school_id, 403, 'Sie haben keine Berechtigung');
+        abort_unless($student, 403, 'Sie haben keine Berechtigung');
+        $this->authorizeTeachingCourseStudent($course, $student);
     }
 }
