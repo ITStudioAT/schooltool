@@ -18,6 +18,9 @@ permissions:
   contents: read
   actions: read
 
+env:
+  APP_URL: http://localhost
+
 jobs:
   classify:
     name: Classify release changes

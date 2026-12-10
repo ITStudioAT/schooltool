@@ -33,12 +33,12 @@ class PrivilegedAuthenticatorEnrollment
         return $address;
     }
 
-    public function begin(User $user, string $code): array
+    public function begin(User $user, string $code, AdminEmailCodePurpose $purpose = AdminEmailCodePurpose::AuthenticatorEnrollment): array
     {
         abort_if(Auth::guard('web')->check() || $user->hasEnabledTwoFactorAuthentication(), 409);
 
         abort_unless($this->codes->verify(
-            $user, AdminEmailCodePurpose::AuthenticatorEnrollment, $this->verifiedAddress($user), $code, session()->getId(),
+            $user, $purpose, $this->verifiedAddress($user), $code, session()->getId(),
         ), 422, 'Der E-Mail-Code ist falsch oder abgelaufen.');
 
         $secretLength = (int) config('fortify-options.two-factor-authentication.secret-length', 16);
@@ -51,6 +51,7 @@ class PrivilegedAuthenticatorEnrollment
             'user_id' => $user->id,
             'credentials' => $this->fingerprint($user),
             'secret' => $encryptedSecret,
+            'purpose' => $purpose->value,
             'expires_at' => now()->addMinutes(10)->timestamp,
         ]);
 
@@ -61,11 +62,13 @@ class PrivilegedAuthenticatorEnrollment
         ];
     }
 
-    public function confirm(string $code): User
+    public function confirm(string $code, AdminEmailCodePurpose $purpose = AdminEmailCodePurpose::AuthenticatorEnrollment): User
     {
         abort_if(Auth::guard('web')->check(), 409);
         $pending = session()->get(self::SESSION_KEY, []);
-        abort_unless(($pending['expires_at'] ?? 0) > now()->timestamp, 401, 'Die Einrichtung ist abgelaufen. Melden Sie sich erneut an.');
+        abort_unless(($pending['expires_at'] ?? 0) > now()->timestamp
+            && ($pending['purpose'] ?? AdminEmailCodePurpose::AuthenticatorEnrollment->value) === $purpose->value, 401,
+            'Die Einrichtung ist abgelaufen. Melden Sie sich erneut an.');
 
         $user = DB::transaction(function () use ($pending, $code): User {
             $user = User::query()->lockForUpdate()->find($pending['user_id']);
