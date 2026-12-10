@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Rules\Iban;
 use App\Support\SafeHtml;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -272,7 +273,10 @@ class RestaurantSepaMandateService
 
         session()->forget('restaurant.sepa_flow_bindings.'.$mandate->flow_uuid);
 
-        if ($user->hasRole('lunch_user')) {
+        $protected = $user->is_2fa || $user->hasEnabledTwoFactorAuthentication() || $user->requiresAuthenticator();
+        if ($user->hasRole('lunch_user') && $protected) {
+            $loggedIn = (int) Auth::guard('web')->id() === (int) $user->id;
+        } elseif ($user->hasRole('lunch_user')) {
             $isParentLogin = (int) session(RestrictRestaurantParentSession::SESSION_KEY, 0) === (int) $user->id;
             $parentEmail = session('restaurant.parent_email');
             $user->rememberLogin();
