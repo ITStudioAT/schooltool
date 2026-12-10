@@ -701,8 +701,7 @@ class StudentsTimetablesStudentController extends Controller
         string $email,
         int $schoolId,
         ?int $schoolyearId = null,
-    ): Import116
-    {
+    ): Import116 {
         $activeSchoolyearId = SchoolTool::query()
             ->where('school_id', $schoolId)
             ->value('active_schoolyear_id');
