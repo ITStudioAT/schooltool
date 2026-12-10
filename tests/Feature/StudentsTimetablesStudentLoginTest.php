@@ -28,7 +28,7 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
-it('creates a real students timetables user from import116 and sends a code', function () {
+it('keeps the public email step read-only while sending a code for a new import', function () {
     Notification::fake();
 
     [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
@@ -41,18 +41,11 @@ it('creates a real students timetables user from import116 and sends a code', fu
         ->assertJsonPath('status', 'code_sent')
         ->assertJsonPath('schoolyear_id', $schoolyear->id);
 
-    $user = User::query()
+    expect(User::query()
         ->where('school_id', $school->id)
         ->where('email', $import116->email)
-        ->firstOrFail();
-
-    expect($user->hasRole('studentstimetables_user'))->toBeTrue()
-        ->and($user->hasRole('student'))->toBeFalse()
-        ->and($user->password)->toBeNull()
-        ->and($user->import116_id)->toBe($import116->id)
-        ->and($user->schoolclass)->toBe($import116->class);
-
-    expect($import116->refresh()->user_id)->toBe($user->id);
+        ->exists())->toBeFalse()
+        ->and($import116->refresh()->user_id)->toBeNull();
 });
 
 it('allows a new timetable account to choose its first password after code login', function () {
@@ -67,9 +60,9 @@ it('allows a new timetable account to choose its first password after code login
     ])->assertSuccessful();
     carryAdminSessionCookie($this, $start);
 
-    $user = User::query()
+    expect(User::query()
         ->where('email', $import116->email)
-        ->firstOrFail();
+        ->exists())->toBeFalse();
 
     $this->postJson('/api/homepage/students-timetables/login_step_code', [
         'type' => 'login_without_password',
@@ -82,8 +75,17 @@ it('allows a new timetable account to choose its first password after code login
         ->assertJsonPath('status', 'login_ok')
         ->assertJsonPath('user.email', $import116->email);
 
+    $user = User::query()
+        ->where('email', $import116->email)
+        ->firstOrFail();
+
     $this->assertAuthenticatedAs($user);
-    expect($user->refresh()->password)->toBeNull();
+    expect($user->hasRole('studentstimetables_user'))->toBeTrue()
+        ->and($user->hasRole('student'))->toBeFalse()
+        ->and($user->password)->toBeNull()
+        ->and($user->import116_id)->toBe($import116->id)
+        ->and($user->schoolclass)->toBe($import116->class)
+        ->and($import116->refresh()->user_id)->toBe($user->id);
 
     $password = Str::password(24);
     $this->postJson('/api/homepage/students-timetables/change_password', [
@@ -101,6 +103,137 @@ it('allows a new timetable account to choose its first password after code login
         'password' => $password,
     ])->assertOk()->assertJsonPath('status', 'login_ok');
     $this->assertAuthenticatedAs($user, 'web');
+});
+
+it('provisions an active imported account only after its password is verified', function () {
+    [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
+
+    $user = User::factory()->create([
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => 'previous-student@example.test',
+        'password' => Hash::make('secret123'),
+        'import116_id' => $import116->id,
+        'is_active' => true,
+    ]);
+    $import116->forceFill(['user_id' => $user->id])->save();
+
+    $this->postJson('/api/homepage/students-timetables/login_step_email', [
+        'type' => 'login_with_password',
+        'school_id' => $school->id,
+        'email' => $import116->email,
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('status', 'enter_password');
+
+    expect($user->refresh()->hasRole('studentstimetables_user'))->toBeFalse()
+        ->and($user->email)->toBe('previous-student@example.test');
+
+    $this->postJson('/api/homepage/students-timetables/login_step_password', [
+        'type' => 'login_with_password',
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'password' => 'wrong123',
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('status', 'password_not_valid');
+
+    expect($user->refresh()->hasRole('studentstimetables_user'))->toBeFalse()
+        ->and($user->email)->toBe('previous-student@example.test');
+
+    $this->postJson('/api/homepage/students-timetables/login_step_password', [
+        'type' => 'login_with_password',
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'password' => 'secret123',
+    ])
+        ->assertSuccessful()
+        ->assertJsonPath('status', 'login_ok')
+        ->assertJsonPath('user.id', $user->id);
+
+    expect($user->refresh()->hasRole('studentstimetables_user'))->toBeTrue()
+        ->and($user->email)->toBe($import116->email);
+    $this->assertAuthenticatedAs($user);
+});
+
+it('returns 403 without changing a suspended linked account that lacks the timetable role', function () {
+    [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
+
+    $user = User::factory()->create([
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => 'suspended-student@example.test',
+        'password' => Hash::make('secret123'),
+        'import116_id' => $import116->id,
+        'is_active' => true,
+    ]);
+    $import116->forceFill(['user_id' => $user->id])->save();
+    $user->forceFill(['is_active' => false])->save();
+    $authSessionVersion = $user->auth_session_version;
+
+    expect($authSessionVersion)->not->toBeNull();
+
+    $this->postJson('/api/homepage/students-timetables/login_step_email', [
+        'type' => 'login_with_password',
+        'school_id' => $school->id,
+        'email' => $import116->email,
+    ])->assertForbidden();
+
+    $this->postJson('/api/homepage/students-timetables/login_step_password', [
+        'type' => 'login_with_password',
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'password' => 'secret123',
+    ])->assertForbidden();
+
+    expect($user->refresh()->isExplicitlyInactive())->toBeTrue()
+        ->and($user->auth_session_version)->toBe($authSessionVersion)
+        ->and($user->hasRole('studentstimetables_user'))->toBeFalse()
+        ->and($user->email)->toBe('suspended-student@example.test');
+});
+
+it('returns 403 for a code issued before a timetable account is suspended', function () {
+    Notification::fake();
+
+    [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
+
+    $user = User::factory()->create([
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'import116_id' => $import116->id,
+        'is_active' => true,
+    ]);
+    $user->assignRole('studentstimetables_user');
+    $import116->forceFill(['user_id' => $user->id])->save();
+
+    $start = $this->postJson('/api/homepage/students-timetables/login_step_email', [
+        'type' => 'login_without_password',
+        'school_id' => $school->id,
+        'email' => $import116->email,
+    ])->assertSuccessful();
+    carryAdminSessionCookie($this, $start);
+    $code = lastAdminEmailCode();
+
+    $user->forceFill(['is_active' => false])->save();
+    $authSessionVersion = $user->auth_session_version;
+
+    expect($authSessionVersion)->not->toBeNull();
+
+    $this->postJson('/api/homepage/students-timetables/login_step_code', [
+        'type' => 'login_without_password',
+        'school_id' => $school->id,
+        'schoolyear_id' => $schoolyear->id,
+        'email' => $import116->email,
+        'login_code' => $code,
+    ])->assertForbidden();
+
+    expect($user->refresh()->isExplicitlyInactive())->toBeTrue()
+        ->and($user->auth_session_version)->toBe($authSessionVersion)
+        ->and($user->hasRole('studentstimetables_user'))->toBeTrue();
 });
 
 it('logs in an existing students timetables user with a password', function () {

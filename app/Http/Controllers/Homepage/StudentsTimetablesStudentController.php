@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\Admin\Teaching\SchoolHourResource;
 use App\Http\Resources\Homepage\SchoolWithLicenceRecource;
 use App\Http\Resources\Homepage\StudentsTimetablesUserResource;
+use App\Models\Import116;
 use App\Models\SchoolTool;
 use App\Models\User;
 use App\Services\AdminEmailCodes;
@@ -60,31 +61,11 @@ class StudentsTimetablesStudentController extends Controller
 
         $schoolId = (int) $validated['school_id'];
         $email = $validated['email'];
-        $schoolyearId = SchoolTool::query()
-            ->where('school_id', $schoolId)
-            ->value('active_schoolyear_id');
-
-        if (! $schoolyearId) {
-            abort(404, 'Kein aktives Schuljahr für die Schule gefunden. Wenden Sie sich an den Administrator.');
-        }
-
-        $user = $service->userForSchool($email, $schoolId);
-        $import116User = $service->importStudentForSchoolyear($email, $schoolId, (int) $schoolyearId);
-
-        if (! $import116User) {
-            abort(403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihre Schule oder einen Administrator.');
-        }
-
-        $user = $user && $user->hasRole(StudentsTimetablesStudentService::ROLE_NAME)
-            ? $user
-            : $service->createOrUpdateUserFromImport116($import116User);
-
-        if (! $user->hasRole(StudentsTimetablesStudentService::ROLE_NAME)) {
-            $service->assignRole($user);
-        }
+        $import116User = $this->validatedLoginImport($service, $email, $schoolId);
+        $user = $service->loginCandidateForImport116($import116User);
 
         $data = $validated;
-        $data['schoolyear_id'] = (int) $schoolyearId;
+        $data['schoolyear_id'] = (int) $import116User->schoolyear_id;
 
         if ($validated['type'] === 'login_with_password') {
             $data['status'] = 'enter_password';
@@ -111,17 +92,24 @@ class StudentsTimetablesStudentController extends Controller
         ]);
 
         $data = $validated;
-        $user = $this->validatedLoginUser($service, $validated['email'], (int) $validated['school_id']);
+        $import116User = $this->validatedLoginImport(
+            $service,
+            $validated['email'],
+            (int) $validated['school_id'],
+            (int) $validated['schoolyear_id'],
+        );
+        $loginCandidate = $service->loginCandidateForImport116($import116User);
 
         unset($data['login_code']);
         if (! app(AdminEmailCodes::class)->verify(
-            $user, AdminEmailCodePurpose::TimetableStudentLogin, $validated['email'], $validated['login_code'], session()->getId(),
+            $loginCandidate, AdminEmailCodePurpose::TimetableStudentLogin, $validated['email'], $validated['login_code'], session()->getId(),
         )) {
             $data['status'] = 'code_not_valid';
 
             return response()->json($data);
         }
 
+        $user = $service->createOrUpdateUserFromImport116($import116User);
         $service->performLogin($user);
         $data['user'] = new StudentsTimetablesUserResource($user);
         $data['status'] = 'login_ok';
@@ -142,18 +130,25 @@ class StudentsTimetablesStudentController extends Controller
         $data = $validated;
         unset($data['password']);
 
-        $user = $this->validatedLoginUser($service, $validated['email'], (int) $validated['school_id']);
+        $import116User = $this->validatedLoginImport(
+            $service,
+            $validated['email'],
+            (int) $validated['school_id'],
+            (int) $validated['schoolyear_id'],
+        );
+        $loginCandidate = $service->loginCandidateForImport116($import116User);
 
-        if (! $service->passwordIsValid($user, $validated['password'])) {
+        if (! $service->passwordIsValid($loginCandidate, $validated['password'])) {
             $data['status'] = 'password_not_valid';
 
             return response()->json($data);
         }
 
-        if ($user->hasEnabledTwoFactorAuthentication()) {
+        if ($loginCandidate->hasEnabledTwoFactorAuthentication()) {
             abort(423, 'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
         }
 
+        $user = $service->createOrUpdateUserFromImport116($import116User);
         $service->performLogin($user);
         $data['user'] = new StudentsTimetablesUserResource($user);
         $data['status'] = 'login_ok';
@@ -699,15 +694,31 @@ class StudentsTimetablesStudentController extends Controller
         ];
     }
 
-    private function validatedLoginUser(StudentsTimetablesStudentService $service, string $email, int $schoolId): User
-    {
-        $user = $service->userForSchool($email, $schoolId);
+    private function validatedLoginImport(
+        StudentsTimetablesStudentService $service,
+        string $email,
+        int $schoolId,
+        ?int $schoolyearId = null,
+    ): Import116 {
+        $activeSchoolyearId = SchoolTool::query()
+            ->where('school_id', $schoolId)
+            ->value('active_schoolyear_id');
 
-        if (! $user || ! $user->hasRole(StudentsTimetablesStudentService::ROLE_NAME)) {
+        if (! $activeSchoolyearId) {
+            abort(404, 'Kein aktives Schuljahr für die Schule gefunden. Wenden Sie sich an den Administrator.');
+        }
+
+        if ($schoolyearId !== null && $schoolyearId !== (int) $activeSchoolyearId) {
             abort(403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihre Schule oder einen Administrator.');
         }
 
-        return $user;
+        $import116User = $service->importStudentForSchoolyear($email, $schoolId, (int) $activeSchoolyearId);
+
+        if (! $import116User) {
+            abort(403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihre Schule oder einen Administrator.');
+        }
+
+        return $import116User;
     }
 
     private function ensureSchoolyearForUser(User $user): void
