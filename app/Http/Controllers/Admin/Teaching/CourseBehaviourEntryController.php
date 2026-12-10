@@ -99,9 +99,7 @@ class CourseBehaviourEntryController extends Controller
         }
 
         $student = User::findOrFail($validated['user_id']);
-        if ($student->school_id !== $auth_user->school_id) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        $this->authorizeTeachingCourseStudent($course, $student);
 
         $payload = [
             'teaching_course_id' => $validated['teaching_course_id'],
@@ -221,9 +219,8 @@ class CourseBehaviourEntryController extends Controller
         }
 
         $student = $course_behaviour_entry->user;
-        if (! $student || $student->school_id !== $auth_user->school_id) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        abort_unless($student, 403, 'Sie haben keine Berechtigung');
+        $this->authorizeTeachingCourseStudent($course, $student);
 
         $payload = [
             'kind' => $kind,
