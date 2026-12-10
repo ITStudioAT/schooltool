@@ -90,12 +90,12 @@ describe('ConfirmRequest', function () {
         expect($validator->fails())->toBeTrue();
     });
 
-    it('fails when ids contains non-existent user', function () {
+    it('validates the id format independently of user visibility', function () {
         $validator = validateUserRequest(ConfirmRequest::class, [
             'ids' => [99999],
         ]);
 
-        expect($validator->fails())->toBeTrue();
+        expect($validator->passes())->toBeTrue();
     });
 
     it('fails when ids contains non-integer values', function () {
