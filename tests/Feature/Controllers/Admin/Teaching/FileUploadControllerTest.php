@@ -405,8 +405,10 @@ describe('import 116 job dispatch', function () {
         $response->assertOk();
 
         Queue::assertPushed(Import116Job::class, function (Import116Job $job) use ($content) {
-            return $job->user->id === $this->admin->id
+            return $job->actorId === $this->admin->id
+                && $job->schoolId === $this->school->id
                 && $job->schoolyearId === $this->schoolyear->id
+                && ! property_exists($job, 'user')
                 && str_starts_with(
                     $job->path,
                     "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/",

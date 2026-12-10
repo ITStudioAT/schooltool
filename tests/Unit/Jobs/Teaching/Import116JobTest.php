@@ -40,6 +40,18 @@ use Spatie\Permission\Models\Role;
 use Spatie\SimpleExcel\SimpleExcelWriter;
 use Tests\TestCase;
 
+function writeImport116AuthorizationFixture(string $relativePath): void
+{
+    $writer = SimpleExcelWriter::create(storage_path($relativePath));
+    $writer->addRow([
+        'Klasse' => '5A',
+        'Schülerkennzahl' => 'AUTH-SCOPE-001',
+        'Familienname' => 'Scope',
+        'Vorname' => 'Authorized',
+    ]);
+    $writer->close();
+}
+
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
@@ -50,6 +62,7 @@ beforeEach(function () {
         'super_admin',
         'admin',
         'teaching_admin',
+        'studentstimetables_admin',
         'teacher',
         'student',
         'user',
@@ -73,11 +86,12 @@ beforeEach(function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => 'admin@import.test',
+        'is_active' => true,
     ]);
     $this->admin->assignRole('admin');
 
     // Ensure test directory exists
-    $this->testDir = storage_path("app/private/{$this->school->id}/excel");
+    $this->testDir = storage_path("app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}");
     if (! is_dir($this->testDir)) {
         mkdir($this->testDir, 0775, true);
     }
@@ -85,7 +99,7 @@ beforeEach(function () {
 
 afterEach(function () {
     // Clean up test files
-    $testFile = storage_path("app/private/{$this->school->id}/excel/116.xlsx");
+    $testFile = storage_path("app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx");
     if (file_exists($testFile)) {
         @unlink($testFile);
     }
@@ -96,14 +110,17 @@ afterEach(function () {
 // ============================================================================
 
 describe('job construction', function () {
-    test('stores user correctly', function () {
-        $job = new Import116Job($this->admin, 'app/private/1/excel/116.xlsx');
+    test('stores immutable actor and tenant identifiers', function () {
+        $job = new Import116Job($this->admin, 'app/private/1/import116-sources/1/116.xlsx');
 
-        expect($job->user->id)->toBe($this->admin->id);
+        expect($job->actorId)->toBe($this->admin->id)
+            ->and($job->schoolId)->toBe($this->school->id)
+            ->and($job->schoolyearId)->toBe($this->schoolyear->id)
+            ->and(property_exists($job, 'user'))->toBeFalse();
     });
 
     test('stores path correctly', function () {
-        $path = 'app/private/1/excel/116.xlsx';
+        $path = 'app/private/1/import116-sources/1/116.xlsx';
         $job = new Import116Job($this->admin, $path);
 
         expect($job->path)->toBe($path);
@@ -172,25 +189,27 @@ describe('address type detection', function () {
 });
 
 // ============================================================================
-// File Not Found Tests
+// Execution Context Tests
 // ============================================================================
 
-describe('file not found handling', function () {
-    test('broadcasts 404 event when file does not exist', function () {
-        $path = 'app/private/nonexistent/file.xlsx';
+describe('execution context validation', function () {
+    test('rejects a missing archived source before creating a run', function () {
+        $path = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/missing.xlsx";
         $job = new Import116Job($this->admin, $path);
 
         $job->handle();
 
         Event::assertDispatched(Import116FinishedEvent::class, function ($event) {
-            return $event->status === 404
+            return $event->status === 403
                 && $event->userId === $this->admin->id
-                && str_contains($event->message, 'nicht gefunden');
+                && str_contains($event->message, 'nicht mehr gültig');
         });
+
+        expect(Import116Run::query()->count())->toBe(0);
     });
 
     test('does not create any records when file does not exist', function () {
-        $path = 'app/private/nonexistent/file.xlsx';
+        $path = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/missing.xlsx";
         $job = new Import116Job($this->admin, $path);
 
         $initialCount = Import116::count();
@@ -200,8 +219,110 @@ describe('file not found handling', function () {
         expect(Import116::count())->toBe($initialCount);
     });
 
+    test('rejects an actor whose import role was revoked after dispatch', function () {
+        $path = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/revoked.xlsx";
+        writeImport116AuthorizationFixture($path);
+        $existingRecord = Import116::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'student_code' => 'PRESERVE-REVOKED',
+            'last_name' => 'Preserve',
+            'import_user_id' => $this->admin->id,
+        ]);
+        $job = new Import116Job($this->admin, $path);
+        $this->admin->syncRoles(['teacher']);
+
+        $job->handle();
+
+        expect($existingRecord->fresh()?->last_name)->toBe('Preserve')
+            ->and(Import116Run::query()->count())->toBe(0);
+        Event::assertDispatched(
+            Import116FinishedEvent::class,
+            fn (Import116FinishedEvent $event): bool => $event->status === 403,
+        );
+    });
+
+    test('rejects an actor deactivated after dispatch', function () {
+        $path = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/inactive.xlsx";
+        writeImport116AuthorizationFixture($path);
+        $job = new Import116Job($this->admin, $path);
+        $this->admin->forceFill(['is_active' => false])->save();
+
+        $job->handle();
+
+        expect(Import116::query()->count())->toBe(0)
+            ->and(Import116Run::query()->count())->toBe(0);
+        Event::assertDispatched(
+            Import116FinishedEvent::class,
+            fn (Import116FinishedEvent $event): bool => $event->status === 403,
+        );
+    });
+
+    test('rejects an actor reassigned after dispatch', function () {
+        $path = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/reassigned.xlsx";
+        writeImport116AuthorizationFixture($path);
+        $job = new Import116Job($this->admin, $path);
+        $otherSchool = School::factory()->create();
+        $otherSchoolyear = Schoolyear::factory()->create(['school_id' => $otherSchool->id]);
+        $this->admin->forceFill([
+            'school_id' => $otherSchool->id,
+            'schoolyear_id' => $otherSchoolyear->id,
+        ])->save();
+
+        $job->handle();
+
+        expect(Import116::query()->count())->toBe(0)
+            ->and(Import116Run::query()->count())->toBe(0);
+        Event::assertDispatched(
+            Import116FinishedEvent::class,
+            fn (Import116FinishedEvent $event): bool => $event->status === 403,
+        );
+    });
+
+    test('rejects a schoolyear that does not belong to the queued school', function () {
+        $otherSchool = School::factory()->create();
+        $foreignSchoolyear = Schoolyear::factory()->create(['school_id' => $otherSchool->id]);
+        $this->admin->forceFill(['schoolyear_id' => $foreignSchoolyear->id])->save();
+        $directory = storage_path("app/private/{$this->school->id}/import116-sources/{$foreignSchoolyear->id}");
+        if (! is_dir($directory)) {
+            mkdir($directory, 0775, true);
+        }
+        $path = "app/private/{$this->school->id}/import116-sources/{$foreignSchoolyear->id}/foreign-year.xlsx";
+        writeImport116AuthorizationFixture($path);
+        $job = new Import116Job($this->admin, $path);
+
+        $job->handle();
+
+        expect(Import116::query()->count())->toBe(0)
+            ->and(Import116Run::query()->count())->toBe(0);
+        Event::assertDispatched(
+            Import116FinishedEvent::class,
+            fn (Import116FinishedEvent $event): bool => $event->status === 403,
+        );
+    });
+
+    test('rejects a source outside the immutable queued scope', function () {
+        $otherSchool = School::factory()->create();
+        $directory = storage_path("app/private/{$otherSchool->id}/import116-sources/{$this->schoolyear->id}");
+        if (! is_dir($directory)) {
+            mkdir($directory, 0775, true);
+        }
+        $path = "app/private/{$otherSchool->id}/import116-sources/{$this->schoolyear->id}/foreign-school.xlsx";
+        writeImport116AuthorizationFixture($path);
+        $job = new Import116Job($this->admin, $path);
+
+        $job->handle();
+
+        expect(Import116::query()->count())->toBe(0)
+            ->and(Import116Run::query()->count())->toBe(0);
+        Event::assertDispatched(
+            Import116FinishedEvent::class,
+            fn (Import116FinishedEvent $event): bool => $event->status === 403,
+        );
+    });
+
     test('reports the exact required headers missing from an import file', function () {
-        $relativePath = "app/private/{$this->school->id}/excel/116-missing-headers.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116-missing-headers.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         $writer->addRow([
             'Klasse' => '1A',
@@ -221,7 +342,7 @@ describe('file not found handling', function () {
     });
 
     test('finishes the run when the spreadsheet parser fails without exposing internals', function () {
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
         file_put_contents(storage_path($relativePath), 'not a valid xlsx archive');
         $job = new Import116Job($this->admin, $relativePath, $this->schoolyear->id, '116.xlsx');
         $parserFailed = false;
@@ -350,7 +471,7 @@ describe('import record handling', function () {
     });
 
     test('imports Schulstufe Besuchsjahr and Religionsbekenntnis columns from spreadsheet', function () {
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         $writer->addRow([
             'Klasse' => '5A',
@@ -403,7 +524,7 @@ describe('import record handling', function () {
             ],
         ]);
 
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         $writer->addRow([
             'Klasse' => '5A',
@@ -451,7 +572,7 @@ describe('import record handling', function () {
         ]);
         $student->update(['import116_id' => $previousImport->id]);
 
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         $writer->addRow([
             'Klasse' => '3B',
@@ -479,7 +600,7 @@ describe('import record handling', function () {
     });
 
     test('aggregates repeated address rows before persisting a student', function () {
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
 
         foreach ([
@@ -534,7 +655,7 @@ describe('import record handling', function () {
     });
 
     test('removes the staging table when batched synchronization fails', function () {
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         $writer->addRow([
             'Klasse' => '5A',
@@ -571,7 +692,7 @@ describe('import record handling', function () {
     });
 
     test('creates inactive placeholder users without passwords', function () {
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         foreach (['NOEMAIL-001', 'NOEMAIL-002'] as $studentCode) {
             $writer->addRow([
@@ -603,7 +724,7 @@ describe('import record handling', function () {
     });
 
     test('activates an imported placeholder as a student when a real email arrives without reactivating suspended students', function (bool $emailAlreadyImported) {
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         $writer->addRow([
             'Klasse' => '5A', 'Schülerkennzahl' => 'EMAIL-UPGRADE',
@@ -1111,7 +1232,7 @@ describe('exists_date clearing', function () {
             'import_user_id' => $this->admin->id,
         ]);
 
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         $writer->addRow([
             'Klasse' => '5A',
@@ -1144,7 +1265,7 @@ describe('exists_date clearing', function () {
             'import_user_id' => $this->admin->id,
         ]);
 
-        $relativePath = "app/private/{$this->school->id}/excel/116-mixed.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116-mixed.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         $writer->addRows([
             [
@@ -1180,7 +1301,7 @@ describe('exists_date clearing', function () {
             'import_user_id' => $this->admin->id,
         ]);
 
-        $relativePath = "app/private/{$this->school->id}/excel/116-v3-invalid.xlsx";
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116-v3-invalid.xlsx";
         $writer = SimpleExcelWriter::create(storage_path($relativePath));
         $writer->addRow([
             'Klasse' => '2U',
@@ -1313,34 +1434,22 @@ describe('schoolyear_id handling', function () {
         expect($job->schoolyearId)->toBe(123);
     });
 
-    test('job constructor defaults schoolyearId to null', function () {
+    test('job constructor snapshots the actor schoolyear by default', function () {
         $job = new Import116Job($this->admin, 'test/path');
 
-        expect($job->schoolyearId)->toBeNull();
+        expect($job->schoolyearId)->toBe($this->schoolyear->id);
     });
 
-    test('re-imports a student without a schoolyear without creating duplicates', function () {
+    test('rejects an import without an immutable schoolyear scope', function () {
         $this->admin->forceFill(['schoolyear_id' => null])->save();
-        $relativePath = "app/private/{$this->school->id}/excel/116.xlsx";
-        $writer = SimpleExcelWriter::create(storage_path($relativePath));
-        $writer->addRow([
-            'Klasse' => '5A',
-            'Schülerkennzahl' => 'NO-SCHOOLYEAR-001',
-            'Familienname' => 'Ohne',
-            'Vorname' => 'Schuljahr',
-            'Mailadresse' => 'without-schoolyear@example.test',
-            'Adressart' => 'Eigen',
-        ]);
-        $writer->close();
+        $job = new Import116Job($this->admin, 'app/private/invalid.xlsx');
 
-        (new Import116Job($this->admin, $relativePath))->handle();
-        (new Import116Job($this->admin, $relativePath))->handle();
+        $job->handle();
 
         expect(Import116::query()
             ->where('school_id', $this->school->id)
-            ->whereNull('schoolyear_id')
-            ->where('student_code', 'NO-SCHOOLYEAR-001')
-            ->count())->toBe(1);
+            ->count())->toBe(0)
+            ->and(Import116Run::query()->count())->toBe(0);
     });
 
     test('Import116 record can store schoolyear_id', function () {
