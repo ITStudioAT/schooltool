@@ -120,7 +120,8 @@ test('login-required publication rejects guests and inactive accounts but admits
     $this->getJson('/api/explanations/'.basename($url))->assertOk();
     $student->forceFill(['is_active' => false])->save();
     explanationAs($this, $student->fresh());
-    $this->get($url)->assertUnauthorized();
+    $this->get($url)->assertRedirect('/admin/login');
+    $this->getJson('/api/explanations/'.basename($url))->assertUnauthorized();
 });
 
 test('changing access mode invalidates the previous public link', function (): void {
