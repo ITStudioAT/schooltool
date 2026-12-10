@@ -10,9 +10,8 @@ use Spatie\SimpleExcel\SimpleExcelWriter;
 
 class PrintRegisterService
 {
-    public function printSupervisor($user, $data)
+    public function printSupervisor(Register $register): string
     {
-        $register = Register::findOrFail($data['register_id']);
         $filename = Str::slug($register->name, '_').'_'.now()->format('Ymd_His').'_betreuer.pdf';
 
         $path = storage_path('app/private/pdf/'.$filename);
@@ -54,9 +53,8 @@ class PrintRegisterService
         return $path;
     }
 
-    public function printDate($user, $data)
+    public function printDate(Register $register): string
     {
-        $register = Register::findOrFail($data['register_id']);
         $filename = Str::slug($register->name, '_').'_'.now()->format('Ymd_His').'_betreuer.pdf';
 
         $path = storage_path('app/private/pdf/'.$filename);
@@ -100,10 +98,8 @@ class PrintRegisterService
         return $path;
     }
 
-    public function printExcel($user, $data)
+    public function printExcel(Register $register): string
     {
-
-        $register = Register::findOrFail($data['register_id']);
         $filename = Str::slug($register->name, '_').'_'.now()->format('Ymd_His').'.xlsx';
 
         $path = storage_path('app/private/excel/'.$filename);

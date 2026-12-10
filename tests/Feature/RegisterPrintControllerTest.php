@@ -54,11 +54,13 @@ beforeEach(function () {
     // Create roles
     Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'register_admin', 'guard_name' => 'web']);
+    Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'register_user', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'user', 'guard_name' => 'web']);
 
     // Create register
     $this->register = Register::factory()->create([
+        'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'name' => 'Test Register',
         'is_active' => true,
@@ -90,6 +92,58 @@ beforeEach(function () {
         'email_verified_at' => now(),
     ]);
     $this->regularUser->assignRole('user');
+});
+
+test('admin roles cannot dispatch cross-school register exports', function (string $endpoint, string $jobClass) {
+    $otherSchool = School::factory()->create();
+    $otherSchoolyear = Schoolyear::factory()->create([
+        'school_id' => $otherSchool->id,
+    ]);
+    $otherRegister = Register::factory()->create([
+        'school_id' => $otherSchool->id,
+        'schoolyear_id' => $otherSchoolyear->id,
+    ]);
+
+    foreach ([$this->adminUser, $this->registerAdminUser] as $user) {
+        $this->actingAs($user)
+            ->postJson($endpoint, ['register_id' => $otherRegister->id])
+            ->assertNotFound();
+    }
+
+    Queue::assertNotPushed($jobClass);
+})->with([
+    'Excel' => ['/api/admin/registers/print_excel', PrintRegisterExcelJob::class],
+    'supervisor PDF' => ['/api/admin/registers/print_supervisor', PrintRegisterSupervisorJob::class],
+    'date PDF' => ['/api/admin/registers/print_date', PrintRegisterDateJob::class],
+]);
+
+test('super admin can dispatch cross-school register exports', function () {
+    $otherSchool = School::factory()->create();
+    $otherSchoolyear = Schoolyear::factory()->create([
+        'school_id' => $otherSchool->id,
+    ]);
+    $otherRegister = Register::factory()->create([
+        'school_id' => $otherSchool->id,
+        'schoolyear_id' => $otherSchoolyear->id,
+    ]);
+    $superAdmin = User::factory()->create([
+        'school_id' => $this->school->id,
+        'email_verified_at' => now(),
+    ]);
+    $superAdmin->assignRole('super_admin');
+
+    $this->actingAs($superAdmin);
+
+    $this->postJson('/api/admin/registers/print_excel', ['register_id' => $otherRegister->id])
+        ->assertNoContent();
+    $this->postJson('/api/admin/registers/print_supervisor', ['register_id' => $otherRegister->id])
+        ->assertNoContent();
+    $this->postJson('/api/admin/registers/print_date', ['register_id' => $otherRegister->id])
+        ->assertNoContent();
+
+    Queue::assertPushed(PrintRegisterExcelJob::class);
+    Queue::assertPushed(PrintRegisterSupervisorJob::class);
+    Queue::assertPushed(PrintRegisterDateJob::class);
 });
 
 // ============================================================================
@@ -455,6 +509,7 @@ test('multiple users can print simultaneously', function () {
 
 test('print endpoints work with inactive register', function () {
     $inactiveRegister = Register::factory()->create([
+        'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'name' => 'Inactive Register',
         'is_active' => false,

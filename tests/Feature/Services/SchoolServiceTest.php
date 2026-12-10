@@ -471,7 +471,11 @@ describe('schoolInfos', function () {
             ->toHaveKey('admins');
 
         expect($result['licences'])->toHaveCount(2);
-        expect($result['admins'])->toHaveCount(2);
+        expect($result['admins'])->toBeEmpty();
+
+        $this->actingAs($admin);
+
+        expect($this->service->schoolInfos($school->id)['admins'])->toHaveCount(2);
     });
 });
 
@@ -554,7 +558,7 @@ describe('switchSchool', function () {
             ->and($result->school_id)->toBe($school2->id);
     });
 
-    it('preserves super admin role for same email switches', function () {
+    it('requires direct authentication when a super admin switches to a school with the same email', function () {
         $school1 = School::factory()->create();
         $school2 = School::factory()->create();
         $schoolyear1 = Schoolyear::factory()->create(['school_id' => $school1->id]);
@@ -575,10 +579,11 @@ describe('switchSchool', function () {
 
         $this->actingAs($user1);
 
-        $result = $this->service->switchSchool($user1, $school2->id);
+        expect(fn () => $this->service->switchSchool($user1, $school2->id))
+            ->toThrow(HttpException::class, 'Bitte melden Sie sich direkt bei der Zielschule an.');
 
-        expect($result->id)->toBe($user2->id)
-            ->and($result->fresh()->hasRole('super_admin'))->toBeTrue();
+        $this->assertAuthenticatedAs($user1, 'web');
+        expect($user2->fresh()->hasRole('super_admin'))->toBeFalse();
     });
 
     it('rejects school switches selecting a different account', function () {

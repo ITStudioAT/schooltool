@@ -16,6 +16,7 @@ use App\Models\School;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class RegisterService
 {
@@ -169,6 +170,21 @@ class RegisterService
             ->where('school_id', $schoolId)
             ->where('is_active', true)
             ->findOrFail($registerId);
+    }
+
+    public function findViewableBy(User $user, int $registerId): Register
+    {
+        $registerQuery = Register::query();
+
+        if (! $user->hasRole('super_admin')) {
+            $registerQuery->where('school_id', $user->school_id);
+        }
+
+        $register = $registerQuery->findOrFail($registerId);
+
+        Gate::forUser($user)->authorize('view', $register);
+
+        return $register;
     }
 
     public function setToUser(User $user, int $registerId): Register

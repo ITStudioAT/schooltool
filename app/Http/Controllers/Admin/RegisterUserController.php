@@ -7,13 +7,13 @@ use App\Http\Requests\Admin\RegisterUserDeleteRegisterUsersRequest;
 use App\Http\Requests\Admin\RegisterUserIndexRequest;
 use App\Http\Resources\Admin\PaginateResource;
 use App\Http\Resources\Admin\RegisterUserResource;
-use App\Models\Register;
 use App\Models\User;
+use App\Services\RegisterService;
 use App\Services\RegisterUserService;
 
 class RegisterUserController extends Controller
 {
-    public function index(RegisterUserIndexRequest $request)
+    public function index(RegisterUserIndexRequest $request, RegisterService $registerService)
     {
         if (! $auth_user = $this->userHasRole(['admin', 'register_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -23,7 +23,7 @@ class RegisterUserController extends Controller
         $currentPage = $validated['page'] ?? 1;
         $search_string = $validated['search_string'] ?? null;
 
-        $register = Register::findOrFail($validated['register_id']);
+        $register = $registerService->findViewableBy($auth_user, (int) $validated['register_id']);
 
         $users = $register->users()
             ->with([
