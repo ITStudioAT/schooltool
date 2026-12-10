@@ -174,7 +174,13 @@ test('course explanation access enforces school active year enrollment and activ
         $this->student->forceFill(['is_active' => false])->save();
     }
     curriculumExplanationAs($this, $this->student);
-    $this->getJson(route('student-material-explanations.show', $attachment, false))->assertForbidden();
+    $response = $this->getJson(route('student-material-explanations.show', $attachment, false));
+    if ($boundary === 'inactive') {
+        $response->assertUnauthorized();
+        $this->assertGuest('web');
+    } else {
+        $response->assertForbidden();
+    }
 })->with(['school', 'year', 'enrollment', 'canceled', 'inactive']);
 
 test('another teacher cannot manage or open a curriculum or teaching assignment', function (): void {

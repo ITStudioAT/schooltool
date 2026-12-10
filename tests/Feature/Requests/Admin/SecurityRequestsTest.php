@@ -306,11 +306,11 @@ describe('SendVerificationEmailInitializedFromUserRequest', function () {
         expect($validator->fails())->toBeTrue();
     });
 
-    it('fails when email does not exist', function () {
+    it('accepts a well-formed email without disclosing whether the account exists', function () {
         $validator = validateSecurityRequest(SendVerificationEmailInitializedFromUserRequest::class, [
             'email' => 'missing@example.com',
         ]);
 
-        expect($validator->fails())->toBeTrue();
+        expect($validator->passes())->toBeTrue();
     });
 });
