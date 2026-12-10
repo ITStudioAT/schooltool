@@ -282,6 +282,9 @@ test('teaching restore endpoints reject incomplete backups before creating resto
 })->with(['restore', 'restore-full']);
 
 test('queued teaching restore marks incomplete backups failed without creating a safety backup', function () {
+    Role::findOrCreate('admin', 'web');
+    $this->teacher->assignRole('admin');
+
     $backup = $this->service->createForUser($this->teacher);
     $payload = app(TeachingBackupArchiveReader::class)->readStorage($backup->disk, $backup->path);
     unset($payload['tables']['teaching_entry_areas'], $payload['tables']['teaching_entry_grading_parts'], $payload['tables']['teaching_entry_definitions']);
