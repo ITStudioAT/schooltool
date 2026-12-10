@@ -35,7 +35,7 @@ class RestaurantHomepageAuthService
     ) {}
 
     /**
-     * @param  array{school_id:int|string, email:string}  $data
+     * @param  array{school_id:int|string, email:string, code?:?string, login_after_verification?:bool}  $data
      * @return array<string, mixed>
      */
     public function verifyEmailForAccountLookup(array $data): array
@@ -47,12 +47,14 @@ class RestaurantHomepageAuthService
         $code = $data['code'] ?? null;
         if ($code === null) {
             $school = School::query()->findOrFail($schoolId);
+            $directUser = $this->findDirectRestaurantUser($schoolId, $email);
             $code = (string) random_int(100000, 999999);
             $session->forget('restaurant.verified_lookup');
             $session->put('restaurant.lookup_challenge', [
                 'school_id' => $schoolId,
                 'email' => $email,
                 'digest' => Hash::make($code),
+                'direct_account' => $directUser ? $this->directLoginFingerprint($directUser) : null,
                 'expires_at' => now()->addMinutes(10)->timestamp,
                 'attempts' => 0,
             ]);
@@ -77,12 +79,23 @@ class RestaurantHomepageAuthService
         abort_unless(Hash::check($code, $challenge['digest']), 422, 'Der Code ist falsch oder abgelaufen.');
 
         $session->forget('restaurant.lookup_challenge');
+        $directUser = $this->findDirectRestaurantUser($schoolId, $email);
+        $directAccount = $challenge['direct_account'] ?? null;
+        if (($data['login_after_verification'] ?? false) && $directUser && is_string($directAccount)
+            && hash_equals($directAccount, $this->directLoginFingerprint($directUser))) {
+            abort_if($directUser->isExplicitlyInactive(), 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
+            abort_if($directUser->is_2fa || $directUser->hasEnabledTwoFactorAuthentication(), 423,
+                'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
+
+            return $this->completeRestaurantLogin($directUser, $schoolId, $email);
+        }
+
         $session->regenerate(true);
         $session->put('restaurant.verified_lookup', [
             'school_id' => $schoolId, 'email' => $email, 'expires_at' => now()->addMinutes(15)->timestamp,
         ]);
 
-        return $this->checkEmail(['school_id' => $schoolId, 'email' => $email]);
+        return $this->checkEmail($schoolId, $email, $directUser);
     }
 
     public function assertVerifiedLookup(array $data): void
@@ -93,17 +106,27 @@ class RestaurantHomepageAuthService
             && ($proof['expires_at'] ?? 0) > now()->timestamp, 428, 'Bitte bestätigen Sie zuerst Ihre E-Mail-Adresse.');
     }
 
-    public function checkEmail(array $data): array
+    private function findDirectRestaurantUser(int $schoolId, string $email): ?User
     {
-        $schoolId = (int) $data['school_id'];
-        $normalizedEmail = $this->normalizeEmail($data['email']);
-
-        $directUser = User::query()
+        return User::query()
             ->bySchoolAndRole($schoolId, 'lunch_user')
-            ->whereRaw('LOWER(email) = ?', [$normalizedEmail])
+            ->whereRaw('LOWER(email) = ?', [$email])
             ->orderBy('id')
             ->first();
+    }
 
+    private function directLoginFingerprint(User $user): string
+    {
+        return hash('sha256', json_encode([
+            $user->getKey(),
+            $user->getAuthPassword(),
+            $user->auth_session_version,
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    /** @return array<string, mixed> */
+    private function checkEmail(int $schoolId, string $normalizedEmail, ?User $directUser): array
+    {
         if ($directUser) {
             $directUser->setAttribute(
                 'matched_children',
@@ -497,19 +520,7 @@ class RestaurantHomepageAuthService
             ];
         }
 
-        $this->loginRestaurantUser($user, $normalizedEmail);
-
-        if ($sepaResponse = $this->sepaRequiredLoginResponse($user, $schoolId, $normalizedEmail)) {
-            return $sepaResponse;
-        }
-
-        return [
-            'status' => 'LOGGED_IN',
-            'school_id' => $schoolId,
-            'email' => $normalizedEmail,
-            'user_id' => (int) $user->id,
-            'message' => 'Sie sind jetzt angemeldet.',
-        ];
+        return $this->completeRestaurantLogin($user, $schoolId, $normalizedEmail);
     }
 
     /**
@@ -536,19 +547,7 @@ class RestaurantHomepageAuthService
             abort(423, 'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
         }
 
-        $this->loginRestaurantUser($user, $normalizedEmail);
-
-        if ($sepaResponse = $this->sepaRequiredLoginResponse($user, $schoolId, $normalizedEmail)) {
-            return $sepaResponse;
-        }
-
-        return [
-            'status' => 'LOGGED_IN',
-            'school_id' => $schoolId,
-            'email' => $normalizedEmail,
-            'user_id' => (int) $user->id,
-            'message' => 'Sie sind jetzt angemeldet.',
-        ];
+        return $this->completeRestaurantLogin($user, $schoolId, $normalizedEmail);
     }
 
     /**
@@ -835,12 +834,26 @@ class RestaurantHomepageAuthService
         }
     }
 
+    /** @return array<string, mixed> */
+    private function completeRestaurantLogin(User $user, int $schoolId, string $email): array
+    {
+        $this->loginRestaurantUser($user, $email);
+
+        return $this->sepaRequiredLoginResponse($user, $schoolId, $email) ?? [
+            'status' => 'LOGGED_IN',
+            'school_id' => $schoolId,
+            'email' => $email,
+            'user_id' => (int) $user->id,
+            'message' => 'Sie sind jetzt angemeldet.',
+        ];
+    }
+
     private function loginRestaurantUser(User $user, ?string $loginEmail = null): void
     {
         $isParentLogin = $loginEmail !== null && $this->normalizeEmail((string) $user->email) !== $loginEmail;
 
-        $user->rememberLogin();
         RestrictModuleSession::login($user, RestrictModuleSession::RESTAURANT);
+        $user->rememberLogin();
 
         if ($isParentLogin) {
             session()->put(RestrictRestaurantParentSession::SESSION_KEY, (int) $user->id);

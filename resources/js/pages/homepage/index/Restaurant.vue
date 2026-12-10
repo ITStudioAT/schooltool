@@ -456,11 +456,16 @@
                         <div class="restaurant-login-email__value">{{ loginCheckResult.email }}</div>
                     </div>
 
-                    <v-form v-if="loginCheckResult?.status === 'VERIFY_EMAIL'" @submit.prevent="submitLookupCode">
+                    <v-form v-if="loginCheckResult?.status === 'VERIFY_EMAIL'" @submit.prevent="submitLookupCode()">
                         <p>Geben Sie den sechsstelligen Code aus Ihrer E-Mail ein.</p>
                         <v-otp-input v-model="lookupCode" length="6" type="number" autofocus />
-                        <v-btn block type="submit" color="#ea580c" :loading="loginCheckLoading">E-Mail bestätigen</v-btn>
-                        <v-btn block variant="text" :disabled="loginCheckLoading" @click="requestRestaurantLookup">
+                        <v-btn block type="submit" color="#ea580c" :loading="loginCheckLoading" :disabled="!canSubmitLookupCode">
+                            Mit Code anmelden
+                        </v-btn>
+                        <v-btn block type="button" variant="text" :disabled="!canSubmitLookupCode || loginCheckLoading" @click="submitLookupCode(true)">
+                            Mit Passwort fortfahren
+                        </v-btn>
+                        <v-btn block type="button" variant="text" :disabled="loginCheckLoading" @click="requestRestaurantLookup()">
                             Neuen Code senden
                         </v-btn>
                     </v-form>
@@ -1675,6 +1680,9 @@ export default {
         canSubmitLoginEmail() {
             return !!this.currentSchoolId && this.loginEmail.trim() !== ''
         },
+        canSubmitLookupCode() {
+            return /^\d{6}$/.test(String(this.lookupCode || '').trim())
+        },
         selectedLoginUser() {
             return this.loginCheckResult?.matched_users?.find(user => user.id === this.loginSelectedUserId) || null
         },
@@ -2694,12 +2702,15 @@ export default {
             await this.requestRestaurantLookup()
         },
 
-        async submitLookupCode() {
-            const code = String(this.lookupCode || '').trim()
-            if (/^\d{6}$/.test(code)) await this.requestRestaurantLookup(code)
+        async submitLookupCode(usePassword = false) {
+            if (!this.canSubmitLookupCode) {
+                return
+            }
+
+            await this.requestRestaurantLookup(String(this.lookupCode).trim(), usePassword)
         },
 
-        async requestRestaurantLookup(code = null) {
+        async requestRestaurantLookup(code = null, usePassword = false) {
             if (this.loginCheckLoading) return
 
             this.loginCheckLoading = true
@@ -2710,9 +2721,14 @@ export default {
                     data: {
                         school_id: this.currentSchoolId,
                         email: this.loginEmail.trim(),
-                        code: typeof code === 'string' ? code : null,
+                        code,
+                        login_after_verification: code !== null && !usePassword,
                     },
                 })
+
+                if (this.handleRestaurantLoginResult(response.data)) {
+                    return
+                }
 
                 this.loginCheckResult = response.data || null
                 this.lookupCode = ''
@@ -2723,6 +2739,9 @@ export default {
                 this.loginLoading = false
                 this.loginAuthError = ''
                 this.loginActionMessage = ''
+                if (usePassword && this.selectedLoginUser) {
+                    this.startPasswordLogin()
+                }
             } catch (error) {
                 this.loginCheckError = error.response?.data?.message || 'Die E-Mail-Adresse konnte nicht geprüft werden.'
             } finally {
@@ -2758,6 +2777,21 @@ export default {
             this.loginCodeToken = ''
             this.loginAuthError = ''
             this.loginActionMessage = ''
+        },
+
+        handleRestaurantLoginResult(result) {
+            if (result?.status === 'LOGGED_IN') {
+                window.location.href = `/homepage/restaurant?school=${this.currentSchoolShortName}`
+                return true
+            }
+
+            if (result?.status === 'SEPA_REQUIRED') {
+                this.closeLoginDialog()
+                this.openSepaDialog(result.sepa_flow || null, 'login')
+                return true
+            }
+
+            return false
         },
 
         async sendRestaurantLoginCode() {
@@ -2804,15 +2838,7 @@ export default {
                     },
                 })
 
-                if (response.data?.status === 'LOGGED_IN') {
-                    window.location.href = `/homepage/restaurant?school=${this.currentSchoolShortName}`
-
-                    return
-                }
-
-                if (response.data?.status === 'SEPA_REQUIRED') {
-                    this.loginActionMessage = ''
-                    this.openSepaDialog(response.data?.sepa_flow || null, 'login')
+                if (this.handleRestaurantLoginResult(response.data)) {
                     return
                 }
 
@@ -2851,14 +2877,7 @@ export default {
                     },
                 })
 
-                if (response.data?.status === 'LOGGED_IN') {
-                    window.location.href = `/homepage/restaurant?school=${this.currentSchoolShortName}`
-
-                    return
-                }
-
-                if (response.data?.status === 'SEPA_REQUIRED') {
-                    this.openSepaDialog(response.data?.sepa_flow || null, 'login')
+                if (this.handleRestaurantLoginResult(response.data)) {
                     return
                 }
 
