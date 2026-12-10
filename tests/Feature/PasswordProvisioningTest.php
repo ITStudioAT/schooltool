@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Import116;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -46,6 +47,19 @@ it('requires a configured account password in each regular password login', func
     ]);
     $established->assignRole($role);
 
+    if ($area === 'timetable') {
+        foreach ([$pending, $established] as $student) {
+            $import = Import116::factory()->create([
+                'school_id' => $school->id,
+                'schoolyear_id' => $schoolyear->id,
+                'user_id' => $student->id,
+                'email' => $student->email,
+                'exists_date' => now(),
+            ]);
+            $student->forceFill(['import116_id' => $import->id])->save();
+        }
+    }
+
     User::factory()->create([
         'school_id' => $school->id,
         'password' => null,
@@ -74,7 +88,18 @@ it('requires a configured account password in each regular password login', func
         };
     };
 
-    $response = $this->postJson($endpoint, $payload($pending));
+    $login = function (User $user) use ($area, $endpoint, $payload, $school) {
+        if ($area === 'restaurant') {
+            verifyRestaurantLookup($this, ['data' => [
+                'school_id' => $school->id,
+                'email' => $user->email,
+            ]])->assertOk()->assertJsonPath('status', 'USER_FOUND');
+        }
+
+        return $this->postJson($endpoint, $payload($user));
+    };
+
+    $response = $login($pending);
     match ($area) {
         'admin', 'homepage' => $response->assertUnauthorized(),
         'restaurant' => $response->assertOk()->assertJsonPath('status', 'RETRY_PASSWORD'),
@@ -83,10 +108,10 @@ it('requires a configured account password in each regular password login', func
     $this->assertGuest('web');
     expect($pending->refresh()->password)->toBeNull();
 
-    $this->postJson($endpoint, $payload($established))->assertOk();
+    $login($established)->assertOk();
     $this->assertAuthenticatedAs($established, 'web');
 })->with([
-    'admin' => ['admin', 'admin'],
+    'admin shell' => ['admin', 'teacher'],
     'homepage' => ['homepage', 'user'],
     'teaching' => ['teaching', 'student'],
     'timetable' => ['timetable', 'studentstimetables_user'],
@@ -135,7 +160,7 @@ it('requires a separate confirmed password change after a teacher signs in by em
 
 it('changes only the authenticated school account password from the profile', function () {
     $school = School::factory()->create();
-    $role = Role::findOrCreate('admin', 'web');
+    $role = Role::findOrCreate('teacher', 'web');
     $user = app(UserService::class)->store($school->id, [
         'email' => 'profile-setup@example.test',
         'last_name' => 'Testverwaltung',
