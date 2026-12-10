@@ -1,6 +1,5 @@
 <?php
 
-use App\Enums\AdminEmailCodePurpose;
 use App\Models\Licence;
 use App\Models\Register;
 use App\Models\RegisterDate;
@@ -9,22 +8,28 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
-use App\Services\AdminEmailCodes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
+use Tests\TestCase;
 
 uses(RefreshDatabase::class);
 
-function registerCodeForTest($test, User $user, int $registerId, AdminEmailCodePurpose $purpose): string
+function registerCodeForTest(TestCase $test, Register $register, string $email): string
 {
-    $start = $test->withHeader('Origin', config('app.url'))->get('/sanctum/csrf-cookie')->assertNoContent();
+    $start = $test->withHeader('Origin', config('app.url'))
+        ->postJson('/api/homepage/register/check_email', ['data' => [
+            'step' => 'EMAIL',
+            'school_id' => $register->school_id,
+            'register_id' => $register->id,
+            'email' => $email,
+        ]])->assertOk()->assertJsonPath('step', 'EMAIL_TOKEN');
     carryAdminSessionCookie($test, $start);
 
-    return app(AdminEmailCodes::class)->issue($user, $purpose, $user->email, session()->getId().':'.$registerId);
+    return lastAdminEmailCode();
 }
 
 beforeEach(function () {
@@ -363,15 +368,9 @@ describe('checkEmail', function () {
 
 describe('confirmEmail', function () {
     it('confirms email with valid token', function () {
-        $user = User::factory()->create([
-            'school_id' => $this->school->id,
-            'register_id' => $this->register->id,
-            'email' => 'confirm@school.com',
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
-            'email_verified_at' => null,
-            'confirmed_at' => null,
-        ]);
+        $email = 'confirm@school.com';
+        $code = registerCodeForTest($this, $this->register, $email);
+        $user = User::query()->where('school_id', $this->school->id)->where('email', $email)->firstOrFail();
 
         $data = [
             'data' => [
@@ -379,8 +378,8 @@ describe('confirmEmail', function () {
                 'user_id' => $user->id,
                 'school_id' => $this->school->id,
                 'register_id' => $this->register->id,
-                'email' => 'confirm@school.com',
-                'token_2fa' => registerCodeForTest($this, $user, $this->register->id, AdminEmailCodePurpose::SchoolRegistration),
+                'email' => $email,
+                'token_2fa' => $code,
             ],
         ];
 
@@ -464,15 +463,9 @@ describe('confirmEmail', function () {
 
 describe('saveUserData', function () {
     it('saves user data and logs in with valid token', function () {
-        $user = User::factory()->create([
-            'school_id' => $this->school->id,
-            'register_id' => $this->register->id,
-            'email' => 'savedata@school.com',
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
-            'last_name' => null,
-            'first_name' => null,
-        ]);
+        $email = 'savedata@school.com';
+        $code = registerCodeForTest($this, $this->register, $email);
+        $user = User::query()->where('school_id', $this->school->id)->where('email', $email)->firstOrFail();
 
         $data = [
             'data' => [
@@ -480,8 +473,8 @@ describe('saveUserData', function () {
                 'user_id' => $user->id,
                 'school_id' => $this->school->id,
                 'register_id' => $this->register->id,
-                'email' => 'savedata@school.com',
-                'token_2fa' => registerCodeForTest($this, $user, $this->register->id, AdminEmailCodePurpose::SchoolRegistration),
+                'email' => $email,
+                'token_2fa' => $code,
                 'last_name' => 'NewLast',
                 'first_name' => 'NewFirst',
                 'phone' => '1234567890',
@@ -534,8 +527,6 @@ describe('loginToken', function () {
         $user = User::factory()->create([
             'school_id' => $this->school->id,
             'email' => 'login@school.com',
-            'token_2fa' => '123456',
-            'token_2fa_expires_at' => now()->addMinutes(10),
         ]);
 
         $data = [
@@ -545,7 +536,7 @@ describe('loginToken', function () {
                 'school_id' => $this->school->id,
                 'register_id' => $this->register->id,
                 'email' => 'login@school.com',
-                'token_2fa' => registerCodeForTest($this, $user, $this->register->id, AdminEmailCodePurpose::SchoolRegistrationLogin),
+                'token_2fa' => registerCodeForTest($this, $this->register, $user->email),
             ],
         ];
 
