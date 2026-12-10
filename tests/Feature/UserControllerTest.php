@@ -845,7 +845,7 @@ test('super_admin cannot remove super_admin role from themselves via users20 upd
 });
 
 // ============================================================================
-// index (admin/user) with filters
+// index (admin) with filters
 // ============================================================================
 
 test('admin can filter users by active flag', function () {
@@ -880,11 +880,11 @@ test('admin can filter users by active flag', function () {
     expect($users->contains(fn ($user) => data_get($user, 'email') === 'inactive@test.com'))->toBeFalse();
 });
 
-test('standard user can access index endpoint', function () {
+test('standard user is forbidden from index endpoint', function () {
     $this->actingAs($this->standardUser, 'sanctum');
 
     $this->getJson('/api/admin/users')
-        ->assertStatus(200);
+        ->assertForbidden();
 });
 
 // ============================================================================
