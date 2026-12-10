@@ -488,8 +488,16 @@
                         </v-btn>
                     </v-form>
 
-                    <v-form v-else-if="loginCheckResult?.status === 'VERIFY_PASSWORD_CODE'" @submit.prevent="submitRestaurantPasswordCode">
-                        <p>{{ loginCheckResult.authenticator
+                    <v-form v-else-if="loginCheckResult?.status === 'VERIFY_PASSWORD_CODE' || loginCheckResult?.status === 'ENROLL_PASSWORD_AUTHENTICATOR'" @submit.prevent="submitRestaurantPasswordCode">
+                        <template v-if="loginCheckResult.status === 'ENROLL_PASSWORD_AUTHENTICATOR'">
+                            <p>Scannen Sie den QR-Code mit Ihrer Authenticator-App oder geben Sie den Schlüssel in der App ein. Bestätigen Sie dann den sechsstelligen Code aus der App.</p>
+                            <div class="d-flex justify-center my-3" v-html="loginCheckResult.qr_code_svg" />
+                            <p class="text-center text-break mb-3"><code>{{ loginCheckResult.manual_key }}</code></p>
+                        </template>
+                        <p v-else-if="loginCheckResult.enrollment">
+                            Bestätigen Sie den Code aus Ihrer E-Mail, um die Authenticator-App für dieses Konto einzurichten.
+                        </p>
+                        <p v-else>{{ loginCheckResult.authenticator
                             ? 'Geben Sie den sechsstelligen Code aus Ihrer Authenticator-App ein.'
                             : 'Geben Sie den sechsstelligen Code ein, den wir an Ihre hinterlegte Zwei-Faktor-Adresse gesendet haben.' }}</p>
                         <v-otp-input v-model="loginCodeToken" length="6" type="number" autofocus />
@@ -500,6 +508,16 @@
                             Zurück zum Kennwort
                         </v-btn>
                     </v-form>
+
+                    <template v-else-if="loginCheckResult?.status === 'SAVE_PASSWORD_RECOVERY_CODES'">
+                        <p>Speichern Sie die Wiederherstellungscodes an einem sicheren Ort. Sie werden nur einmal angezeigt.</p>
+                        <ul class="pl-5 my-3">
+                            <li v-for="code in loginCheckResult.recoveryCodes" :key="code"><code>{{ code }}</code></li>
+                        </ul>
+                        <v-btn block type="button" color="#ea580c" @click="handleRestaurantLoginResult(loginCheckResult.result)">
+                            Weiter zum Restaurant
+                        </v-btn>
+                    </template>
 
                     <div v-else-if="loginCheckResult?.status === 'USER_FOUND'" class="restaurant-login-state">
                         <p class="restaurant-login-state__text">
@@ -624,7 +642,7 @@
                 <v-card-actions class="px-6 pb-5">
                     <v-spacer />
                     <v-btn
-                        v-if="loginCheckResult?.status !== 'PENDING_CONFIRMATION'"
+                        v-if="loginCheckResult?.status !== 'PENDING_CONFIRMATION' && loginCheckResult?.status !== 'SAVE_PASSWORD_RECOVERY_CODES'"
                         variant="text"
                         color="secondary"
                         @click="closeLoginDialog">
@@ -2951,7 +2969,19 @@ export default {
                     },
                 })
 
-                this.handleRestaurantLoginResult(response.data)
+                this.loginCodeToken = ''
+                if (response.data?.status === 'ENROLL_PASSWORD_AUTHENTICATOR') {
+                    this.loginCheckResult = response.data
+                    return
+                }
+
+                const { recovery_codes: recoveryCodes, ...result } = response.data
+                if (recoveryCodes?.length) {
+                    this.loginCheckResult = { status: 'SAVE_PASSWORD_RECOVERY_CODES', recoveryCodes, result }
+                    return
+                }
+
+                this.handleRestaurantLoginResult(result)
             } catch (error) {
                 this.loginCodeToken = ''
                 this.loginAuthError = error.response?.data?.message || 'Der Code konnte nicht bestätigt werden.'
