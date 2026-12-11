@@ -13,7 +13,7 @@
             <p>{{ error }}</p>
             <a :href="tasksReturnUrl" class="mc-button">Arbeiten öffnen</a>
             <button class="mc-button mc-button-secondary" :disabled="retrySeconds > 0" @click="refresh(true)">{{ retrySeconds > 0 ? `Automatisch erneut verbinden in ${retrySeconds} Sekunden` : 'Erneut verbinden' }}</button>
-            <a v-if="!isPublic && !attempt" href="/student" class="mc-login">Zur Schüleranmeldung</a>
+            <a v-if="!attempt" href="/student" class="mc-login">Zur Schüleranmeldung</a>
         </div>
         <p v-if="loading" role="status" class="mc-empty">Deine Tests werden geladen …</p>
 
@@ -91,6 +91,7 @@
                             :question="reviewQuestion(result)" :position="position" />
                     </div>
                 </div>
+                <p v-else-if="!neverStarted && attempt.result_requires_account">Melde dich mit deinem <a href="/student">Schülerkonto</a> an, um freigegebene Ergebnisse einzusehen.</p>
                 <p v-else-if="!neverStarted">Deine Lehrperson gibt Ergebnisse und Lösungen gesondert frei. Du kannst später hier wieder nachsehen.</p>
             </section>
 

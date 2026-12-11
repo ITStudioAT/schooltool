@@ -251,9 +251,7 @@
                         <h2 id="student-entry-code-title">Code eingeben</h2>
                     </div>
                     <p class="login-copy">
-                        Ein 6-stelliger Code wurde an
-                        <strong>{{ login_email }}</strong>
-                        gesendet. Bitte gib den Code ein.
+                        Wenn <strong>{{ login_email }}</strong> für das Unterrichtstool registriert ist, erhältst du einen 6-stelligen Code.
                     </p>
 
                     <v-form ref="codeForm" v-model="is_code_valid" @submit.prevent="submitCode">
@@ -384,6 +382,9 @@
                                 variant="flat"
                                 :disabled="!canSubmitPassword">
                                 Anmelden
+                            </v-btn>
+                            <v-btn v-if="isCodeLoginAvailable" type="button" variant="text" @click="continueWithoutPassword">
+                                Mit E-Mail-Code anmelden
                             </v-btn>
                         </div>
                     </v-form>

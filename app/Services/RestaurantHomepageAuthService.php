@@ -97,7 +97,7 @@ class RestaurantHomepageAuthService
             abort_if($directUser->isExplicitlyInactive(), 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
             $this->ensureCodeLoginAllowed($directUser);
 
-            return $this->completeRestaurantLogin($directUser, $schoolId, $email);
+            return $this->completeRestaurantLogin($directUser, $schoolId, $email, mailboxVerified: true);
         }
 
         $session->regenerate(true);
@@ -297,7 +297,7 @@ class RestaurantHomepageAuthService
             $user = match ($registrationSource) {
                 'existing_user' => $this->registerExistingUser($context),
                 'teacher_list' => $this->registerTeacherUser($schoolId, $normalizedEmail),
-                'import116_student' => $this->registerImportStudentUser($context),
+                'import116_student' => $this->registerImportStudentUser($context, $normalizedEmail),
                 'import116_parent' => $this->registerImportParentUser($schoolId, $normalizedEmail, $context, $normalizedFirstName, $normalizedLastName),
                 'new_user' => $this->registerManualUser($schoolId, $normalizedEmail, $normalizedFirstName, $normalizedLastName),
                 default => throw ValidationException::withMessages([
@@ -491,7 +491,7 @@ class RestaurantHomepageAuthService
         abort_unless(RestrictModuleSession::canChangePassword($authUser, ['lunch_user', 'lunch_candidate', 'user']), 403,
             'Ändern Sie das Kennwort nach der regulären Anmeldung im Profil.');
 
-        $authUser->setPassword((string) $data['new_password']);
+        app(ModulePasswordChange::class)->change($authUser, $data['new_password'], $data['current_password'] ?? null);
 
         return [
             'status' => 'PASSWORD_CHANGED',
@@ -559,7 +559,7 @@ class RestaurantHomepageAuthService
             $user->verifyCurrentMailbox($normalizedEmail);
         }
 
-        return $this->completeRestaurantLogin($user, $schoolId, $normalizedEmail);
+        return $this->completeRestaurantLogin($user, $schoolId, $normalizedEmail, mailboxVerified: ! $isParentLogin);
     }
 
     /**
@@ -801,11 +801,11 @@ class RestaurantHomepageAuthService
         return $user->fresh();
     }
 
-    private function registerImportStudentUser(array $context): User
+    private function registerImportStudentUser(array $context, string $address): User
     {
         /** @var Import116 $importStudent */
         $importStudent = $context['import_student'];
-        $result = $this->import116Service->createUserFromImport116($importStudent);
+        $result = $this->import116Service->createUserFromImport116($importStudent, $address);
 
         return User::query()->findOrFail((int) $result['user_id']);
     }
@@ -861,6 +861,7 @@ class RestaurantHomepageAuthService
 
         $this->activateRestaurantUser($user);
         $this->loginRestaurantUser($user);
+        app(ModulePasswordChange::class)->allowInitialPassword($user);
 
         return true;
     }
@@ -984,9 +985,12 @@ class RestaurantHomepageAuthService
     }
 
     /** @return array<string, mixed> */
-    private function completeRestaurantLogin(User $user, int $schoolId, string $email, ?bool $authenticatorVerified = null): array
+    private function completeRestaurantLogin(User $user, int $schoolId, string $email, ?bool $authenticatorVerified = null, bool $mailboxVerified = false): array
     {
         $this->loginRestaurantUser($user, $email, $authenticatorVerified);
+        if ($mailboxVerified) {
+            app(ModulePasswordChange::class)->allowInitialPassword($user);
+        }
 
         return $this->sepaRequiredLoginResponse($user, $schoolId, $email) ?? [
             'status' => 'LOGGED_IN',

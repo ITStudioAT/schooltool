@@ -30,9 +30,13 @@ class StandardEmail extends Notification implements ShouldBeEncrypted, ShouldQue
         return ['mail'];
     }
 
-    /** Keep retired messages and legacy SEPA attachments out of mail delivery. */
+    /** Suppress retired notifications and register exports queued before delivery-time authorization. */
     public function shouldSend(object $notifiable, string $channel): bool
     {
+        if (($this->data['markdown'] ?? null) === 'mails.admin.sendPrint') {
+            return ($this->data['register_export_authorized_at_send'] ?? false) === true;
+        }
+
         return ! in_array($this->data['markdown'] ?? null, [
             'mails.admin.confirmTutoringUser',
             'mails.admin.informTutoringUserIsConfirmed',

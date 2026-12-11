@@ -209,33 +209,54 @@ class RegisterService
         return $register;
     }
 
-    public function createUserAndSendToken(array $data): array
+    public function sendRegistrationCode(array $data): void
     {
         $this->requireOpenRegister($data['school_id'], $data['register_id']);
-        $school = School::findOrFail($data['school_id']);
-
-        $user = User::query()->createOrFirst([
-            'school_id' => $school->id,
-            'email' => $data['email'],
-        ], [
-            'register_id' => $data['register_id'],
-            'last_name' => 'Nachname neuer Benutzer',
-            'first_name' => 'Vorname neuer Benutzer',
-            'password' => null,
-        ]);
-
-        if (! $user->wasRecentlyCreated) {
-            return $this->sendTokenForLogin($user, $data);
-        }
-
-        $adminService = new AdminService;
-        $adminService->sendEmailCode($user, AdminEmailCodePurpose::SchoolRegistration, $user->email,
+        $candidate = $this->pendingRegistration($data);
+        app(AdminService::class)->sendEmailCode($candidate, AdminEmailCodePurpose::SchoolRegistration, $candidate->email,
             'Code zur Bestätigung der E-Mail-Adresse', $this->codeContext($data));
+    }
 
-        $data['user_id'] = $user->id;
-        $data['step'] = 'EMAIL_TOKEN';
+    public function newRegistrationCodeIsValid(array $data, bool $consume = true): bool
+    {
+        $this->requireOpenRegister($data['school_id'], $data['register_id']);
+        $candidate = $this->pendingRegistration($data);
 
-        return $data;
+        return app(AdminEmailCodes::class)->verify($candidate, AdminEmailCodePurpose::SchoolRegistration, $candidate->email,
+            $data['token_2fa'], $this->codeContext($data), $consume);
+    }
+
+    public function completeRegistration(array $data): User
+    {
+        abort_unless($this->newRegistrationCodeIsValid($data), 401, 'Das Token ist falsch oder abgelaufen');
+
+        return DB::transaction(function () use ($data): User {
+            $register = Register::query()->whereKey($data['register_id'])->where('school_id', $data['school_id'])->lockForUpdate()->firstOrFail();
+            abort_unless($register->is_active, 403, 'Die Registrierung ist geschlossen.');
+            $user = User::query()->createOrFirst([
+                'school_id' => $register->school_id,
+                'email' => $this->pendingRegistration($data)->email,
+            ], [
+                'register_id' => $register->id,
+                'last_name' => $data['last_name'],
+                'first_name' => $data['first_name'] ?? null,
+                'phone' => $data['phone'] ?? null,
+            ]);
+            abort_unless($user->wasRecentlyCreated, 409, 'Bitte starten Sie die Anmeldung erneut.');
+            $user->forceFill(['confirmed_at' => now()])->save();
+            $user->verifyCurrentMailbox($user->email);
+            $user->assignRole('register_user');
+
+            return $user;
+        });
+    }
+
+    private function pendingRegistration(array $data): User
+    {
+        return new User([
+            'school_id' => $data['school_id'],
+            'email' => mb_strtolower(trim($data['email'])),
+        ]);
     }
 
     public function sendTokenForLogin($user, array $data): array

@@ -532,6 +532,10 @@
                                                     icon="mdi-open-in-new" size="small" variant="tonal" color="primary"
                                                     :aria-label="`Persönlichen Test von ${attempt.student_name} öffnen`" title="Persönlichen Testzugang öffnen" />
                                                 <v-btn v-if="attempt.access_url" icon="mdi-content-copy" size="small" variant="text" color="primary" :aria-label="`Zugangslink von ${attempt.student_name} kopieren`" title="Zugangslink kopieren" @click="copyAccessLink(attempt)" />
+                                                <v-btn v-if="selectedTest.status === 'published' && !selectedTest.access_links_disabled_at" variant="text" size="small"
+                                                    :disabled="!!busy" @click="changeAttemptAccessLink(attempt)">
+                                                    {{ attempt.access_url ? 'Link sperren' : 'Neuen Link erstellen' }}
+                                                </v-btn>
                                                 <span v-else class="text-caption">{{ selectedTest.status === 'draft' ? 'Schülerzugang noch gesperrt' : selectedTest.status === 'withdrawn' ? 'Schülerzugang gesperrt' : '—' }}</span>
                                             </td>
                                             <td>{{ statusLabel(attempt.status) }}
@@ -2777,6 +2781,17 @@ async function toggleAccessLinks() {
     })
 }
 
+async function changeAttemptAccessLink(attempt) {
+    await task('attempt-access-link', async () => {
+        const enabled = !attempt.access_url
+        await axios.patch(setAccessLinks.url(selectedTestId.value), { enabled, attempt_id: attempt.id })
+        resetInvitationPreview()
+        copyFallback.value = null
+        invitationDialog.value = false
+        await refreshMonitor()
+        notice.value = enabled ? 'Der neue Link ist 30 Tage gültig.' : 'Der persönliche Link ist gesperrt. Die Schüleranmeldung bleibt möglich.'
+    })
+}
 async function toggleExamMode() {
     await task('exam-mode', async () => {
         await axios.patch(setExamMode.url(selectedTestId.value), { enabled: !selectedTest.value.exam_mode })

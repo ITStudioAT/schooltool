@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Admin\Materials;
 use App\Http\Controllers\Controller;
 use App\Models\School;
 use App\Models\User;
+use App\Services\Materials\MaterialShareConsent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
 
 class MaterialShareLookupController extends Controller
 {
@@ -91,63 +91,24 @@ class MaterialShareLookupController extends Controller
         ]);
     }
 
-    public function externalUser(Request $request): JsonResponse
+    public function issueExternalConsent(MaterialShareConsent $consent): JsonResponse
     {
         $authUser = $this->materialsShareUser();
 
-        $data = $request->validate(
-            [
-                'target_school_id' => ['required', 'integer', 'min:1'],
-                'user_email' => ['required', 'string', 'email'],
-            ],
-            [
-                'target_school_id.required' => 'Bitte Schule wählen.',
-                'target_school_id.integer' => 'Bitte Schule wählen.',
-                'target_school_id.min' => 'Bitte Schule wählen.',
-                'user_email.required' => 'Bitte E-Mail-Adresse eingeben.',
-                'user_email.email' => 'Bitte eine gültige E-Mail-Adresse eingeben.',
-            ]
-        );
+        return response()->json(['data' => ['code' => $consent->issue($authUser)]], 201);
+    }
 
-        $targetSchoolId = (int) $data['target_school_id'];
-        $targetSchool = School::query()
-            ->where('id', '!=', (int) $authUser->school_id)
-            ->orderBy('long_name')
-            ->find($targetSchoolId);
-
-        if (! $targetSchool) {
-            throw ValidationException::withMessages([
-                'target_school_id' => ['Schule wurde nicht gefunden.'],
-            ]);
-        }
-
-        $email = mb_strtolower(trim((string) $data['user_email']));
-        $user = User::query()
-            ->where('school_id', $targetSchoolId)
-            ->whereHas('roles', function ($query) {
-                $query->whereIn('name', $this->materialsAccessRoleNames());
-            })
-            ->whereRaw('LOWER(email) = ?', [$email])
-            ->first(['id', 'school_id', 'first_name', 'last_name', 'email']);
-
-        if (! $user) {
-            return response()->json([
-                'data' => [
-                    'exists' => false,
-                ],
-            ]);
-        }
-
+    public function externalUser(Request $request, MaterialShareConsent $consent): JsonResponse
+    {
+        $authUser = $this->materialsShareUser();
+        $data = $request->validate(['consent_code' => ['required', 'string', 'regex:/\A[A-Za-z0-9]{32}\z/']]);
+        $user = $consent->recipient($authUser, $data['consent_code']);
         $fullName = trim((string) (($user->last_name ?? '').' '.($user->first_name ?? '')));
 
         return response()->json([
             'data' => [
-                'exists' => true,
-                'id' => (int) $user->id,
-                'school_id' => (int) $user->school_id,
-                'school_label' => trim((string) ($targetSchool->long_name ?: $targetSchool->short_name ?: 'Schule')),
-                'label' => $fullName !== '' ? $fullName : ((string) $user->email),
-                'email' => (string) $user->email,
+                'school_label' => trim((string) ($user->selectedSchool?->long_name ?: $user->selectedSchool?->short_name)),
+                'label' => $fullName !== '' ? $fullName : 'Freigegebener Kontakt',
             ],
         ]);
     }

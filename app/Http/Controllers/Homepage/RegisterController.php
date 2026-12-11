@@ -80,7 +80,7 @@ class RegisterController extends Controller
 
         // User existiert noch nicht,
         if (! $user) {
-            $registerService->createUserAndSendToken($data);
+            $registerService->sendRegistrationCode($data);
         } else {
             $registerService->sendTokenForLogin($user, $data);
         }
@@ -97,19 +97,16 @@ class RegisterController extends Controller
         $data = $validated['data'];
 
         $user = User::where('school_id', $data['school_id'])->where('email', $data['email'])->first();
-        abort_unless($user, 401, 'Das Token ist falsch oder abgelaufen');
-
-        if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration, consume: false)) {
-            return $this->completeExistingAccountLogin($user, $data, $registerService);
+        if ($user) {
+            if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration, consume: false)) {
+                return $this->completeExistingAccountLogin($user, $data, $registerService);
+            }
+            $data['user_id'] = $user->id;
+        } else {
+            abort_unless($registerService->newRegistrationCodeIsValid($data, consume: false), 401, 'Das Token ist falsch oder abgelaufen');
         }
 
-        // E-Mail verified_at  und confirmed_at setzen
-        $user->email_verified_at = now();
-        $user->confirmed_at = now();
-        $user->save();
-
         $data['step'] = 'ENTER_USER_DATA';
-        $data['user_id'] = $user->id;
         unset($data['token_2fa']);
 
         return response()->json($data, 200)->header('Cache-Control', 'no-store');
@@ -121,27 +118,25 @@ class RegisterController extends Controller
         $validated = $request->validated();
         $data = $validated['data'];
 
-        // Prüfen, ob es den User wirklich gibt, wenn nein, kann etwas nicht stimmen
-        if (! $user = User::where('id', $data['user_id'])->where('school_id', $data['school_id'])->where('email', $data['email'])->first()) {
-            abort(401, 'Das Token ist falsch oder abgelaufen');
+        if (isset($data['user_id'])) {
+            $user = User::whereKey($data['user_id'])->where('school_id', $data['school_id'])->where('email', $data['email'])->first();
+            abort_unless($user && $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration), 401, 'Das Token ist falsch oder abgelaufen');
+            $user->forceFill([
+                'last_name' => $data['last_name'],
+                'first_name' => $data['first_name'] ?? null,
+                'phone' => $data['phone'] ?? null,
+                'confirmed_at' => now(),
+            ])->save();
+            $user->verifyCurrentMailbox($data['email']);
+            $user->assignRole('register_user');
+        } else {
+            $user = $registerService->completeRegistration($data);
         }
 
-        if (! $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration)) {
-            abort(401, 'Das Token ist falsch oder abgelaufen');
-        }
-
-        // User-Daten aktualisieren
-        $user->update([
-            'last_name' => $data['last_name'] ?? null,
-            'first_name' => $data['first_name'] ?? null,
-            'phone' => $data['phone'] ?? null,
-        ]);
-
-        // User einloggen
-        $user->assignRole('register_user');
         Auth::guard('register')->login($user);
 
         $data['step'] = 'OK';
+        $data['user_id'] = $user->id;
         unset($data['token_2fa']);
 
         return response()->json($data, 200)->header('Cache-Control', 'no-store');

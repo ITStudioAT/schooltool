@@ -11,6 +11,7 @@ use App\Models\TimetableImport;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -80,10 +81,11 @@ it('downloads the stored timetable source file for the personal schoolyear', fun
     expect($response->baseResponse->getFile()->getContent())->toBe("TT\t2026-09-01\n");
 });
 
-it('downloads the stored recognition source file for the personal schoolyear', function () {
+it('downloads a recognition workbook as text cells and preserves the source as an archive', function () {
     $relativePath = "app/private/{$this->school->id}/recognition-imports/{$this->schoolyear->id}/anrechnungen.csv";
     File::ensureDirectoryExists(dirname(storage_path($relativePath)));
-    File::put(storage_path($relativePath), "Schüler;Fach;Note\nAnna;ME;1\n");
+    $csv = "Schüler;Fach;Referenz\nAnna;\"Musik; Praxis\";0001\n";
+    File::put(storage_path($relativePath), $csv);
 
     $import = StudentTimetableRecognitionImport::query()->create([
         'school_id' => $this->school->id,
@@ -108,8 +110,31 @@ it('downloads the stored recognition source file for the personal schoolyear', f
     $response = $this->actingAs($this->admin, 'sanctum')
         ->get("/api/admin/students-timetables/recognitions-csv/{$import->id}/download");
 
-    $response->assertSuccessful()->assertDownload('anrechnungen-8a.csv');
-    expect($response->baseResponse->getFile()->getContent())->toContain('Anna;ME;1');
+    $response->assertSuccessful()->assertDownload('anrechnungen-8a.xlsx');
+    $xlsxPath = $response->baseResponse->getFile()->getPathname();
+    $book = IOFactory::createReader('Xlsx')->load($xlsxPath);
+    $sheet = $book->getActiveSheet();
+    $reference = $sheet->getCell('C2');
+    expect((string) $sheet->getCell('B2')->getValue())->toBe('Musik; Praxis')
+        ->and((string) $reference->getValue())->toBe('0001')
+        ->and(in_array($reference->getDataType(), ['s', 'inlineStr'], true))->toBeTrue();
+    $book->disconnectWorksheets();
+
+    $archive = $this->get("/api/admin/students-timetables/recognitions-csv/{$import->id}/download?original=1")
+        ->assertSuccessful()->assertDownload('anrechnungen-8a.zip');
+    $zip = new ZipArchive;
+    expect($zip->open($archive->baseResponse->getFile()->getPathname()))->toBeTrue()
+        ->and($zip->getFromName('anrechnungen-8a.csv'))->toBe($csv);
+    $zip->close();
+    ob_start();
+    try {
+        $response->baseResponse->sendContent();
+        $archive->baseResponse->sendContent();
+    } finally {
+        ob_end_clean();
+    }
+    expect(is_file($xlsxPath))->toBeFalse()
+        ->and(File::get(storage_path($relativePath)))->toBe($csv);
 });
 
 it('downloads archived Sokrates sources and marks legacy runs as unavailable', function () {

@@ -28,7 +28,7 @@ class RegisterSaveUserDataRequest extends FormRequest
             'data.school_id' => ['required', 'integer', 'exists:schools,id'],
             'data.register_id' => ['required', 'integer', 'exists:registers,id'],
             'data.email' => ['required', 'string', 'max:255', 'email'],
-            'data.user_id' => ['required', 'integer'],
+            'data.user_id' => ['sometimes', 'integer'],
             'data.token_2fa' => ['required', 'string', 'size:6'],
             'data.last_name' => ['required', 'string', 'max:255'],
             'data.first_name' => ['nullable', 'string', 'max:255'],

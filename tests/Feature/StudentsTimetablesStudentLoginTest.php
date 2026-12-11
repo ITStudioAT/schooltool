@@ -106,7 +106,8 @@ it('allows a new timetable account to choose its first password after code login
     $this->assertAuthenticatedAs($user, 'web');
 });
 
-it('provisions an active imported account only after its password is verified', function () {
+it('provisions an imported account only after verifying the password for its current address', function () {
+    Notification::fake();
     [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
 
     $user = User::factory()->create([
@@ -118,6 +119,14 @@ it('provisions an active imported account only after its password is verified', 
         'is_active' => true,
     ]);
     $import116->forceFill(['user_id' => $user->id])->save();
+    $previousVerification = $user->email_verified_at;
+
+    $this->postJson('/api/homepage/students-timetables/login_step_email', [
+        'type' => 'login_without_password',
+        'school_id' => $school->id,
+        'email' => $import116->email,
+    ])->assertOk()->assertJsonPath('status', 'code_sent');
+    Notification::assertNothingSent();
 
     $this->postJson('/api/homepage/students-timetables/login_step_email', [
         'type' => 'login_with_password',
@@ -134,7 +143,7 @@ it('provisions an active imported account only after its password is verified', 
         'type' => 'login_with_password',
         'school_id' => $school->id,
         'schoolyear_id' => $schoolyear->id,
-        'email' => $import116->email,
+        'email' => $user->email,
         'password' => 'wrong123',
     ])
         ->assertSuccessful()
@@ -147,7 +156,7 @@ it('provisions an active imported account only after its password is verified', 
         'type' => 'login_with_password',
         'school_id' => $school->id,
         'schoolyear_id' => $schoolyear->id,
-        'email' => $import116->email,
+        'email' => $user->email,
         'password' => 'secret123',
     ])
         ->assertSuccessful()
@@ -155,12 +164,12 @@ it('provisions an active imported account only after its password is verified', 
         ->assertJsonPath('user.id', $user->id);
 
     expect($user->refresh()->hasRole('studentstimetables_user'))->toBeTrue()
-        ->and($user->email)->toBe($import116->email)
-        ->and($user->email_verified_at)->toBeNull();
+        ->and($user->email)->toBe('previous-student@example.test')
+        ->and($user->email_verified_at)->toEqual($previousVerification);
     $this->assertAuthenticatedAs($user);
 });
 
-it('returns 403 without changing a suspended linked account that lacks the timetable role', function () {
+it('returns generic login statuses without changing a suspended linked timetable account', function () {
     [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
 
     $user = User::factory()->create([
@@ -181,7 +190,7 @@ it('returns 403 without changing a suspended linked account that lacks the timet
         'type' => 'login_with_password',
         'school_id' => $school->id,
         'email' => $import116->email,
-    ])->assertForbidden();
+    ])->assertOk()->assertJsonPath('status', 'enter_password');
 
     $this->postJson('/api/homepage/students-timetables/login_step_password', [
         'type' => 'login_with_password',
@@ -189,7 +198,7 @@ it('returns 403 without changing a suspended linked account that lacks the timet
         'schoolyear_id' => $schoolyear->id,
         'email' => $import116->email,
         'password' => 'secret123',
-    ])->assertForbidden();
+    ])->assertOk()->assertJsonPath('status', 'password_not_valid')->assertJsonMissingPath('user');
 
     expect($user->refresh()->isExplicitlyInactive())->toBeTrue()
         ->and($user->auth_session_version)->toBe($authSessionVersion)
@@ -197,7 +206,7 @@ it('returns 403 without changing a suspended linked account that lacks the timet
         ->and($user->email)->toBe('suspended-student@example.test');
 });
 
-it('returns 403 for a code issued before a timetable account is suspended', function () {
+it('rejects a code issued before timetable account suspension with the generic status', function () {
     Notification::fake();
 
     [$school, $schoolyear, $import116] = studentsTimetablesStudentLoginSetup();
@@ -231,7 +240,7 @@ it('returns 403 for a code issued before a timetable account is suspended', func
         'schoolyear_id' => $schoolyear->id,
         'email' => $import116->email,
         'login_code' => $code,
-    ])->assertForbidden();
+    ])->assertOk()->assertJsonPath('status', 'code_not_valid')->assertJsonMissingPath('user');
 
     expect($user->refresh()->isExplicitlyInactive())->toBeTrue()
         ->and($user->auth_session_version)->toBe($authSessionVersion)
@@ -543,14 +552,16 @@ it('rejects an inactive super admin password from the same school', function () 
     $this->assertGuest();
 });
 
-it('denies an email that is not registered in import116', function () {
-    [$school] = studentsTimetablesStudentLoginSetup();
+it('accepts a code request generically for a missing import without sending mail', function () {
+    Notification::fake();
+    [$school, $schoolyear] = studentsTimetablesStudentLoginSetup();
 
     $this->postJson('/api/homepage/students-timetables/login_step_email', [
         'type' => 'login_without_password',
         'school_id' => $school->id,
         'email' => 'missing@example.test',
-    ])->assertForbidden();
+    ])->assertOk()->assertJsonPath('status', 'code_sent')->assertJsonPath('schoolyear_id', $schoolyear->id);
+    Notification::assertNothingSent();
 });
 
 it('changes the password for an authenticated students timetables user', function () {
@@ -571,8 +582,15 @@ it('changes the password for an authenticated students timetables user', functio
     $user->assignRole('studentstimetables_user');
     $user->createToken('compromised-timetable-client');
 
+    $this->actingAs($user)->postJson('/api/homepage/students-timetables/change_password', [
+        'new_password' => 'newsecret123',
+        'confirm_password' => 'newsecret123',
+    ])->assertUnprocessable()->assertJsonValidationErrors(['current_password']);
+    expect(Hash::check('oldsecret', $user->fresh()->password))->toBeTrue();
+
     $this->actingAs($user)
         ->postJson('/api/homepage/students-timetables/change_password', [
+            'current_password' => 'oldsecret',
             'new_password' => 'newsecret123',
             'confirm_password' => 'newsecret123',
         ])

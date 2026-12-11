@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use App\Services\LicenceService;
+use App\Services\ModulePasswordChange;
 use App\Services\ParentStudentAccessService;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\StudentService;
@@ -20,6 +21,8 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Timebox;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class StudentController extends Controller
 {
@@ -63,38 +66,32 @@ class StudentController extends Controller
             abort(404, 'Keine aktive Schuljahr für die Schule gefunden. Wenden Sie sich an den Administrator.');
         }
 
-        $data = $validated;
-
-        [$user, $import] = $service->loginCandidate($email, (int) $school_id, (int) $schoolyear_id);
-        if ($user) {
+        if ($type === 'login_without_password') {
             $parentAccess->clear();
-
-            if ($type === 'login_with_password') {
-                $data['status'] = 'enter_password';
-            } elseif ($type === 'login_without_password') {
-                app(AdminService::class)->sendEmailCode(
-                    $user, AdminEmailCodePurpose::TeachingStudentLogin, $email, 'Ihr Login-Code für das Unterrichtstool',
-                    $service->loginCodeContext($user, $import, (int) $schoolyear_id, $request->session()->getId()), portalMail: true,
-                );
-                $data['status'] = 'code_sent';
-            }
-
-            $data['login_context'] = 'student';
-            $data['schoolyear_id'] = $schoolyear_id;
-
-            return response()->json($data, 200);
+            app(Timebox::class)->call(function () use ($service, $parentAccess, $request, $email, $school_id, $schoolyear_id): void {
+                try {
+                    [$user, $import] = $service->loginCandidate($email, (int) $school_id, (int) $schoolyear_id);
+                    if ($user) {
+                        app(AdminService::class)->sendEmailCode(
+                            $user, AdminEmailCodePurpose::TeachingStudentLogin, $email, 'Ihr Login-Code für das Unterrichtstool',
+                            $service->loginCodeContext($user, $import, (int) $schoolyear_id, $request->session()->getId()), portalMail: true,
+                        );
+                    } elseif ($parentAccess->eligibleStudents($email, $school_id, $schoolyear_id)->isNotEmpty()) {
+                        $parentAccess->startChallenge($email, $school_id, $schoolyear_id);
+                    }
+                } catch (HttpExceptionInterface $exception) {
+                    if (! in_array($exception->getStatusCode(), [403, 429], true)) {
+                        report($exception);
+                    }
+                }
+            }, 400_000);
         }
 
-        if ($parentAccess->eligibleStudents($email, $school_id, $schoolyear_id)->isEmpty()) {
-            abort(403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
-        }
-
-        $parentAccess->startChallenge($email, $school_id, $schoolyear_id);
-        $data['status'] = 'code_sent';
-        $data['login_context'] = 'parent';
-        $data['schoolyear_id'] = $schoolyear_id;
-
-        return response()->json($data, 200);
+        return response()->json([
+            ...$validated,
+            'schoolyear_id' => $schoolyear_id,
+            'status' => $type === 'login_with_password' ? 'enter_password' : 'code_sent',
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function loginStepCode(
@@ -108,7 +105,6 @@ class StudentController extends Controller
             'schoolyear_id' => 'required|integer|exists:schoolyears,id',
             'email' => 'required|email',
             'login_code' => 'required|string|size:6',
-            'login_context' => 'nullable|string|in:student,parent',
         ]);
         $data = $validated;
         $school_id = $validated['school_id'];
@@ -116,29 +112,17 @@ class StudentController extends Controller
         $this->ensureSchoolyearIsActive($school_id, $validated['schoolyear_id']);
         unset($data['login_code']);
 
-        if (($validated['login_context'] ?? 'student') === 'parent') {
-            if (! $parentAccess->verifyChallenge(
-                $validated['login_code'],
-                $email,
-                $school_id,
-                $validated['schoolyear_id'],
-            )) {
-                $data['status'] = 'code_not_valid';
-
-                return response()->json($data, 200);
-            }
-
-            $data = array_merge($data, $this->parentStudentSelectionData($parentAccess));
-
-            return response()->json($data, 200);
-        }
-
         $schoolyearId = (int) $validated['schoolyear_id'];
-        $user = $service->verifyLogin($email, (int) $school_id, $schoolyearId,
+        if (app(Timebox::class)->call(fn (): bool => $parentAccess->verifyChallenge(
+            $validated['login_code'], $email, (int) $school_id, $schoolyearId,
+        ), 400_000)) {
+            return response()->json([...$data, ...$this->parentStudentSelectionData($parentAccess)])->header('Cache-Control', 'no-store');
+        }
+        $user = $this->verifyStudentLogin(fn (): ?User => $service->verifyLogin($email, (int) $school_id, $schoolyearId,
             fn (User $candidate, ?Import116 $import): bool => app(AdminEmailCodes::class)->verify(
                 $candidate, AdminEmailCodePurpose::TeachingStudentLogin, $email, $validated['login_code'],
                 $service->loginCodeContext($candidate, $import, $schoolyearId, $request->session()->getId()),
-            ), mailboxProof: true);
+            ), mailboxProof: true));
 
         if (! $user) {
             // Code ist ungültig
@@ -147,12 +131,13 @@ class StudentController extends Controller
             // Code ist gültig
             $parentAccess->clear();
             $service->performLogin($user);
+            app(ModulePasswordChange::class)->allowInitialPassword($user);
             $data['user'] = new UserResource($user);
             $data['viewer_type'] = 'student';
             $data['status'] = 'login_ok';
         }
 
-        return response()->json($data, 200);
+        return response()->json($data)->header('Cache-Control', 'no-store');
     }
 
     public function loginStepPassword(
@@ -172,8 +157,8 @@ class StudentController extends Controller
         $email = $validated['email'];
         $this->ensureSchoolyearIsActive($school_id, $validated['schoolyear_id']);
 
-        $user = $service->verifyLogin($email, (int) $school_id, (int) $validated['schoolyear_id'],
-            fn (User $candidate): bool => $service->isPasswordValid($candidate, $validated['password']));
+        $user = $this->verifyStudentLogin(fn (): ?User => $service->verifyLogin($email, (int) $school_id, (int) $validated['schoolyear_id'],
+            fn (User $candidate): bool => $service->isPasswordValid($candidate, $validated['password'])));
 
         if (! $user) {
             // Code ist ungültig
@@ -189,7 +174,7 @@ class StudentController extends Controller
 
         unset($data['password']);
 
-        return response()->json($data, 200);
+        return response()->json($data)->header('Cache-Control', 'no-store');
     }
 
     public function loginStepParentStudent(
@@ -247,16 +232,33 @@ class StudentController extends Controller
             'Ändern Sie das Kennwort nach der regulären Anmeldung im Profil.');
 
         $validated = $request->validate([
+            'current_password' => ['nullable', 'string', 'max:255'],
             'new_password' => 'required|string|min:8|max:255',
             'confirm_password' => 'required|string|min:8|max:255|same:new_password',
         ]);
 
-        $auth_user->setPassword($validated['new_password']);
+        app(ModulePasswordChange::class)->change($auth_user, $validated['new_password'], $validated['current_password'] ?? null);
 
         return response()->json([
             'status' => 'success',
             'message' => 'Passwort erfolgreich geändert',
         ], 200);
+    }
+
+    /** @param \Closure(): ?User $check */
+    private function verifyStudentLogin(\Closure $check): ?User
+    {
+        return app(Timebox::class)->call(static function () use ($check): ?User {
+            try {
+                return $check();
+            } catch (HttpExceptionInterface $exception) {
+                if (! in_array($exception->getStatusCode(), [403, 429], true)) {
+                    throw $exception;
+                }
+
+                return null;
+            }
+        }, 400_000);
     }
 
     private function isQueueWorking(): bool

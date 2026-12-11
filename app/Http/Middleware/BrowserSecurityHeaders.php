@@ -8,7 +8,9 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Vite;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedJsonResponse;
 
 class BrowserSecurityHeaders
 {
@@ -36,8 +38,9 @@ class BrowserSecurityHeaders
         $nonce = $enforceScripts ? Vite::useCspNonce() : null;
         $response = $next($request);
         $response->headers->set('X-Content-Type-Options', 'nosniff');
-        if (($response instanceof BinaryFileResponse || $response->headers->has('Content-Disposition'))
-            && $this->requiresAuthentication($request)) {
+        $isJson = $response instanceof JsonResponse || $response instanceof StreamedJsonResponse;
+        if (($isJson || $response instanceof BinaryFileResponse || $response->headers->has('Content-Disposition'))
+            && ($this->requiresAuthentication($request) || ($isJson && $request->user() !== null))) {
             $headers = $response->headers;
             if ($headers->getCacheControlDirective('private') !== true
                 || $headers->getCacheControlDirective('no-store') !== true

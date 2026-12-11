@@ -11,7 +11,9 @@ use App\Models\TeachingCourseWork;
 use App\Models\User;
 use App\Services\MultipleChoice\McTestService;
 use Carbon\CarbonImmutable;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
@@ -174,7 +176,7 @@ test('results and solutions are released separately and only for the personal at
         ->assertJsonPath('attempt.result.question_results.0.correct_option_ids.0', 'a');
 });
 
-test('withdrawing work grades hides even a separately released test result on the student and personal link', function (): void {
+test('withdrawing work grades hides even a separately released test result from the student account', function (): void {
     $test = $this->service->startCountdown($this->test);
     $this->travelTo($test->starts_at);
     $this->service->saveAnswers($this->attempt, ['q1' => ['a'], 'q2' => ['a'], 'q3' => ['a', 'b']]);
@@ -187,9 +189,39 @@ test('withdrawing work grades hides even a separately released test result on th
     $this->actingAs($this->student)->getJson($this->url)->assertOk()->assertJsonPath('attempt.result', null);
     Auth::logout();
     $this->withHeader('X-MC-Access', $this->attempt->access_token)->getJson('/api/multiple-choice/access')
-        ->assertOk()->assertJsonPath('attempt.result', null);
+        ->assertUnauthorized();
     $work->update(['status' => $binding + ['grade_visibility' => ['visible' => true]]]);
-    $this->getJson('/api/multiple-choice/access')->assertOk()->assertJsonPath('attempt.result.score', '10.00');
+    $this->getJson('/api/multiple-choice/access')->assertUnauthorized();
+    $this->flushHeaders();
+    $this->actingAs($this->student)->getJson($this->url)->assertOk()->assertJsonPath('attempt.result.score', '10.00');
+});
+
+test('exam mode asks for the student account while leaving account access available', function (): void {
+    McTest::query()->whereKey($this->test->id)->update(['exam_mode' => true]);
+    $this->withHeader('X-MC-Access', $this->attempt->access_token)->getJson('/api/multiple-choice/access')->assertUnauthorized();
+    $this->flushHeaders();
+    $this->actingAs($this->student)->getJson($this->url)->assertOk()->assertJsonPath('attempt.id', $this->attempt->id);
+});
+
+test('the first public Multiple Choice limiter can evaluate the request without database queries', function (): void {
+    $request = Request::create('/api/multiple-choice/access');
+    $request->headers->set('X-MC-Access', $this->attempt->access_token);
+    DB::enableQueryLog();
+    DB::flushQueryLog();
+    try {
+        $limit = app(RateLimiter::class)->limiter('global')($request);
+        expect($limit->key)->toStartWith('multiple-choice-ingress:')
+            ->and(DB::getQueryLog())->toBe([]);
+    } finally {
+        DB::disableQueryLog();
+    }
+});
+
+test('a personal link expires independently of the linked student account', function (): void {
+    $this->travel(McAttempt::ACCESS_LINK_LIFETIME_DAYS)->days();
+    $this->withHeader('X-MC-Access', $this->attempt->access_token)->getJson($this->url)->assertForbidden();
+    $this->flushHeaders();
+    $this->actingAs($this->student)->getJson($this->url)->assertOk()->assertJsonPath('attempt.id', $this->attempt->id);
 });
 
 test('the owning teacher can preview a personal link without entering or changing the student attempt', function (): void {

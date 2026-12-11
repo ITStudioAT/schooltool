@@ -32,7 +32,6 @@ use App\Models\MaterialTopicInboxImport;
 use App\Models\MaterialType;
 use App\Models\MaterialUnit;
 use App\Models\MaterialUnitInboxImport;
-use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Teacher;
 use App\Models\TeachingCourse;
@@ -42,6 +41,7 @@ use App\Models\UserGroupMember;
 use App\Services\Materials\MaterialInboxImportStatusStore;
 use App\Services\Materials\MaterialKeywordService;
 use App\Services\Materials\MaterialService;
+use App\Services\Materials\MaterialShareConsent;
 use App\Services\Materials\MaterialShareService;
 use App\Services\Materials\MaterialWorkspaceService;
 use Illuminate\Contracts\Filesystem\Filesystem;
@@ -5067,7 +5067,7 @@ class MaterialShareController extends Controller
         ]);
     }
 
-    public function storeTarget(Request $request)
+    public function storeTarget(Request $request, MaterialShareConsent $consent)
     {
         $authUser = $this->materialsShareUser();
         $this->abortIfShareTablesMissing();
@@ -5084,8 +5084,7 @@ class MaterialShareController extends Controller
             'audience_scope' => ['nullable', 'string', Rule::in(MaterialShareTarget::AUDIENCE_SCOPES)],
             'permission' => ['required', 'string', Rule::in(MaterialShareTarget::PERMISSIONS)],
             'user_id' => ['nullable', 'integer', 'min:1'],
-            'target_school_id' => ['nullable', 'integer', 'min:1'],
-            'user_email' => ['nullable', 'string', 'email'],
+            'consent_code' => ['nullable', 'string', 'regex:/\A[A-Za-z0-9]{32}\z/'],
             'user_group_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
@@ -5117,31 +5116,12 @@ class MaterialShareController extends Controller
                     ->where('school_id', (int) $authUser->school_id)
                     ->find($userId);
             } else {
-                $targetSchoolId = (int) ($data['target_school_id'] ?? 0);
-                $userEmail = trim((string) ($data['user_email'] ?? ''));
-
-                if ($targetSchoolId <= 0) {
+                if (! isset($data['consent_code'])) {
                     throw ValidationException::withMessages([
-                        'target_school_id' => ['Bitte Schule wählen.'],
+                        'consent_code' => ['Für eine schulübergreifende Freigabe ist ein Kontaktcode erforderlich.'],
                     ]);
                 }
-                if ($userEmail === '') {
-                    throw ValidationException::withMessages([
-                        'user_email' => ['Bitte E-Mail-Adresse eingeben.'],
-                    ]);
-                }
-
-                $school = School::query()->find($targetSchoolId);
-                if (! $school) {
-                    throw ValidationException::withMessages([
-                        'target_school_id' => ['Schule wurde nicht gefunden.'],
-                    ]);
-                }
-
-                $user = User::query()
-                    ->where('school_id', $targetSchoolId)
-                    ->whereRaw('LOWER(email) = ?', [mb_strtolower($userEmail)])
-                    ->first();
+                $user = $consent->recipient($authUser, $data['consent_code']);
             }
 
             if (! $user) {

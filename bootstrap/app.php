@@ -32,7 +32,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->prepend(BrowserSecurityHeaders::class);
         $isCspReport = static fn (Request $request): bool => $request->is(CspReportController::PATH);
-        $middleware->trimStrings(except: [$isCspReport]);
+        $middleware->trimStrings(except: [$isCspReport, 'data.current_password']);
         $middleware->convertEmptyStringsToNull(except: [$isCspReport]);
         $middleware->statefulApi();
         $middleware->appendToGroup('web', EnforceImpersonationSession::class);
@@ -56,5 +56,5 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        $exceptions->dontFlash(['new_password', 'confirm_password', 'data.current_password', 'data.new_password', 'data.confirm_password']);
     })->create();

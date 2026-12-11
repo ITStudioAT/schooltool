@@ -19,3 +19,15 @@ it('binds a one-time email code to the account, purpose and browser session', fu
         ->and($codes->verify($user, $teaching, $user->email, $code, 'browser-one'))->toBeTrue()
         ->and($codes->verify($user, $teaching, $user->email, $code, 'browser-one'))->toBeFalse();
 });
+
+it('keeps codes for two browsers valid independently', function () {
+    $user = User::factory()->create(['email' => 'parallel@example.test']);
+    $codes = app(AdminEmailCodes::class);
+    $purpose = AdminEmailCodePurpose::TeachingStudentLogin;
+    $first = $codes->issue($user, $purpose, $user->email, 'browser-one');
+    $second = $codes->issue($user, $purpose, $user->email, 'browser-two');
+
+    expect($codes->verify($user, $purpose, $user->email, $first, 'browser-one'))->toBeTrue()
+        ->and($codes->verify($user, $purpose, $user->email, $first, 'browser-one'))->toBeFalse()
+        ->and($codes->verify($user, $purpose, $user->email, $second, 'browser-two'))->toBeTrue();
+});

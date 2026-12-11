@@ -533,10 +533,29 @@ class MultipleChoiceController extends Controller
     public function setAccessLinks(Request $request, McTest $test): JsonResponse
     {
         $this->authorizeOwned($test);
-        $data = $request->validate(['enabled' => ['required', 'boolean']]);
+        $data = $request->validate([
+            'enabled' => ['required', 'boolean'],
+            'attempt_id' => ['sometimes', 'required', 'integer'],
+        ]);
         DB::transaction(function () use ($test, $data): void {
             $locked = McTest::query()->lockForUpdate()->findOrFail($test->id);
             $locked->assertWorkReleaseOpen();
+            if (isset($data['attempt_id'])) {
+                abort_unless($locked->status === 'published', 422, 'Der Test ist noch nicht freigegeben.');
+                $attempt = $locked->attempts()->lockForUpdate()->findOrFail($data['attempt_id']);
+                $changes = ['access_link_expires_at' => now()];
+                if ($data['enabled']) {
+                    $token = bin2hex(random_bytes(32));
+                    $changes = [
+                        'access_link_expires_at' => now()->addDays(McAttempt::ACCESS_LINK_LIFETIME_DAYS),
+                        'access_token' => encrypt($token, false),
+                        'access_token_hash' => hash('sha256', $token),
+                    ];
+                }
+                McAttempt::query()->whereKey($attempt->id)->update($changes);
+
+                return;
+            }
             McTest::query()->whereKey($locked->id)->update(['access_links_disabled_at' => $data['enabled'] ? null : ($locked->access_links_disabled_at ?? now())]);
         });
 
@@ -709,6 +728,9 @@ class MultipleChoiceController extends Controller
         }
 
         $participants = $attempts->map(function (McAttempt $attempt) use ($test): array {
+            if (! $attempt->accessLinkIsCurrent()) {
+                throw ValidationException::withMessages(['participants' => 'Für den Export benötigen alle Teilnehmenden einen gültigen Zugangslink.']);
+            }
             $student = $attempt->student;
             $email = trim((string) $attempt->email);
             if ($student === null || (int) $student->school_id !== (int) $test->school_id
@@ -777,21 +799,23 @@ class MultipleChoiceController extends Controller
         }
         $data = $request->validate(['address_form' => ['sometimes', 'required', 'in:sie,du']]);
         $addressForm = $data['address_form'] ?? 'sie';
-        $recipients = $test->attempts()->with('student')->orderBy('student_name')->get()->map(function (McAttempt $attempt) use ($test, $addressForm): array {
-            $url = $this->invitationUrl($attempt);
-            $mail = $this->invitationMail($test, $attempt, $addressForm);
+        $recipients = $test->attempts()->with('student')->orderBy('student_name')->get()
+            ->filter(fn (McAttempt $attempt): bool => $attempt->accessLinkIsCurrent())->values()
+            ->map(function (McAttempt $attempt) use ($test, $addressForm): array {
+                $url = $this->invitationUrl($attempt);
+                $mail = $this->invitationMail($test, $attempt, $addressForm);
 
-            return [
-                'attempt_id' => $attempt->id,
-                'student_name' => $attempt->student_name,
-                'email' => $attempt->email,
-                'url' => $url,
-                'invited_at' => $attempt->invited_at,
-                'subject' => $mail->envelope()->subject,
-                'html' => $mail->render(),
-                'body' => $mail->messageText(),
-            ];
-        });
+                return [
+                    'attempt_id' => $attempt->id,
+                    'student_name' => $attempt->student_name,
+                    'email' => $attempt->email,
+                    'url' => $url,
+                    'invited_at' => $attempt->invited_at,
+                    'subject' => $mail->envelope()->subject,
+                    'html' => $mail->render(),
+                    'body' => $mail->messageText(),
+                ];
+            });
 
         return response()->json(['test_id' => $test->id, 'address_form' => $addressForm, 'recipients' => $recipients, 'count' => $recipients->count()])->header('Cache-Control', 'private, no-store');
     }
@@ -831,7 +855,7 @@ class MultipleChoiceController extends Controller
                 if ($lockedTest->start_mode === 'individual' && ! $attempt->closingDeadline($lockedTest)?->isFuture()) {
                     throw ValidationException::withMessages(['closes_at' => ['Die Schlussfrist dieser Person ist abgelaufen. Bitte passen Sie die Frist vor einer Einladung an.']]);
                 }
-                if ($attempt->invited_at !== null) {
+                if ($attempt->invited_at !== null || ! $attempt->accessLinkIsCurrent()) {
                     return false;
                 }
 
@@ -1034,7 +1058,8 @@ class MultipleChoiceController extends Controller
                 'activity' => ($test->exam_mode || $attempt->activity_state !== null) ? app(McAttemptActivityService::class)->summary($attempt, $test) : null,
                 'effective_ends_at' => $test->hasWorkDeadlineConflict() ? null : $attempt->effectiveDeadline($test)?->toIso8601String(),
                 'fixed_closes_at' => $fixed?->toIso8601String(), 'closing_deadline' => $attempt->closingDeadline($test)?->toIso8601String(),
-                'access_url' => $test->status === 'published' && $test->access_links_disabled_at === null ? $this->invitationUrl($attempt) : null,
+                'access_url' => $test->status === 'published' && $test->access_links_disabled_at === null && $attempt->accessLinkIsCurrent()
+                    ? $this->invitationUrl($attempt) : null,
                 'status' => $status, 'questions' => $questions, 'answers' => $answers, 'evaluation' => $evaluation, 'question_results' => $evaluation];
         })->all();
     }

@@ -194,24 +194,11 @@
                         </template>
 
                         <template v-else>
-                            <v-select
-                                v-model="selectedExternalSchoolId"
-                                :items="externalSchools"
-                                item-title="label"
-                                item-value="id"
-                                label="Schule auswählen"
-                                variant="outlined"
-                                density="comfortable"
-                                clearable
-                                hide-details="auto"
-                                :loading="externalSchoolsLoading"
-                                @update:menu="onExternalSchoolsMenuOpen" />
                             <v-text-field
-                                v-model="externalUserEmail"
+                                v-model="externalConsentCode"
                                 class="mt-2"
-                                label="E-Mail-Adresse"
-                                placeholder="user@example.com"
-                                type="email"
+                                label="Kontaktcode der empfangenden Person"
+                                autocomplete="off"
                                 variant="outlined"
                                 density="comfortable"
                                 clearable
@@ -224,13 +211,11 @@
                                     :disabled="!canCheckExternalUser"
                                     :loading="externalUserLookupLoading"
                                     @click="checkExternalUser">
-                                    E-Mail prüfen
+                                    Kontaktcode prüfen
                                 </v-btn>
                                 <v-chip v-if="externalLookupResult" size="small" color="success" variant="flat">Gefunden</v-chip>
                             </div>
-                            <v-alert v-if="externalSchoolsError" type="warning" variant="tonal" density="compact" class="mt-2 mb-0">
-                                {{ externalSchoolsError }}
-                            </v-alert>
+                            <ExternalMaterialConsent />
                             <v-alert v-if="externalUserLookupError" type="warning" variant="tonal" density="compact" class="mt-2 mb-0">
                                 {{ externalUserLookupError }}
                             </v-alert>
@@ -339,8 +324,10 @@
 
 <script>
 import axios from 'axios'
+import ExternalMaterialConsent from './ExternalMaterialConsent.vue'
 
 export default {
+    components: { ExternalMaterialConsent },
     name: 'MaterialShareDraftDialog',
     props: {
         modelValue: { type: Boolean, required: true },
@@ -380,12 +367,7 @@ export default {
             ownGroupsLoading: false,
             ownGroupsError: '',
             ownGroupOptions: [],
-            externalSchoolsLoading: false,
-            externalSchoolsLoaded: false,
-            externalSchoolsError: '',
-            externalSchools: [],
-            selectedExternalSchoolId: null,
-            externalUserEmail: '',
+            externalConsentCode: '',
             externalUserLookupLoading: false,
             externalUserLookupError: '',
             externalLookupResult: null,
@@ -400,8 +382,8 @@ export default {
         normalizedSameSchoolSearch() {
             return String(this.sameSchoolSearch || '').trim()
         },
-        normalizedExternalUserEmail() {
-            return String(this.externalUserEmail || '').trim().toLowerCase()
+        normalizedExternalConsentCode() {
+            return String(this.externalConsentCode || '').trim()
         },
         selectedSameSchoolUser() {
             const userId = Number(this.selectedSameSchoolUserId || 0)
@@ -474,16 +456,8 @@ export default {
                 { value: 'own', label: 'Eigene Gruppen' },
             ]
         },
-        selectedExternalSchoolLabel() {
-            const schoolId = Number(this.selectedExternalSchoolId || 0)
-            if (schoolId <= 0) {
-                return ''
-            }
-
-            return this.externalSchools.find((school) => Number(school?.id || 0) === schoolId)?.label || ''
-        },
         canCheckExternalUser() {
-            return Number(this.selectedExternalSchoolId || 0) > 0 && this.normalizedExternalUserEmail !== ''
+            return /^[A-Za-z0-9]{32}$/.test(this.normalizedExternalConsentCode)
         },
         selectedRecipient() {
             if (this.recipientMode === 'same_school_person') {
@@ -517,12 +491,11 @@ export default {
             return {
                 type: 'external_person',
                 typeLabel: 'Person (andere Schule)',
-                label: String(this.externalLookupResult.label || '').trim() || this.normalizedExternalUserEmail,
-                metaLabel: String(this.externalLookupResult.school_label || '').trim() || this.selectedExternalSchoolLabel,
+                label: this.externalLookupResult.label,
+                metaLabel: this.externalLookupResult.school_label,
                 payload: {
                     target_type: 'user',
-                    target_school_id: Number(this.selectedExternalSchoolId || 0),
-                    user_email: this.normalizedExternalUserEmail,
+                    consent_code: this.normalizedExternalConsentCode,
                 },
             }
         },
@@ -548,11 +521,7 @@ export default {
             }
             this.initializeDialogState()
         },
-        selectedExternalSchoolId() {
-            this.externalLookupResult = null
-            this.externalUserLookupError = ''
-        },
-        externalUserEmail() {
+        externalConsentCode() {
             this.externalLookupResult = null
             this.externalUserLookupError = ''
         },
@@ -579,16 +548,11 @@ export default {
             this.selectedOwnGroupCategory = null
             this.ownGroupsError = ''
             this.ownGroupOptions = []
-            this.externalSchoolsError = ''
-            this.selectedExternalSchoolId = null
-            this.externalUserEmail = ''
+            this.externalConsentCode = ''
             this.externalUserLookupError = ''
             this.externalLookupResult = null
             this.resetSelectedGroupMembers()
 
-            if (!this.externalSchoolsLoaded) {
-                this.loadExternalSchools()
-            }
         },
         shareModeLabel(mode) {
             return ({ read_only: 'NUR LESEN', read_append: 'LESEN/HINZUFÜGEN', read_write: 'LESEN/SCHREIBEN', full_access: 'VOLLZUGRIFF' })[String(mode || '').trim()] || 'NUR LESEN'
@@ -786,36 +750,9 @@ export default {
                 this.materialsGroupsLoading = false
             }
         },
-        async loadExternalSchools() {
-            if (this.externalSchoolsLoading) {
-                return
-            }
-
-            this.externalSchoolsLoading = true
-            this.externalSchoolsError = ''
-            try {
-                const response = await axios.get('/api/admin/materials/shares/lookup-schools')
-                this.externalSchools = Array.isArray(response?.data?.data) ? response.data.data : []
-                this.externalSchoolsLoaded = true
-            } catch (error) {
-                this.externalSchools = []
-                this.externalSchoolsError = error?.response?.data?.message || 'Schulen konnten nicht geladen werden.'
-                this.externalSchoolsLoaded = false
-            } finally {
-                this.externalSchoolsLoading = false
-            }
-        },
-        onExternalSchoolsMenuOpen(isOpen) {
-            if (!isOpen) {
-                return
-            }
-            if (!this.externalSchoolsLoaded) {
-                this.loadExternalSchools()
-            }
-        },
         async checkExternalUser() {
             if (!this.canCheckExternalUser) {
-                this.externalUserLookupError = 'Bitte zuerst Schule und E-Mail angeben.'
+                this.externalUserLookupError = 'Bitte geben Sie den vollständigen Kontaktcode ein.'
                 this.externalLookupResult = null
                 return
             }
@@ -825,23 +762,8 @@ export default {
             this.externalLookupResult = null
 
             try {
-                const response = await axios.get('/api/admin/materials/shares/lookup-external-user', {
-                    params: {
-                        target_school_id: Number(this.selectedExternalSchoolId || 0),
-                        user_email: this.normalizedExternalUserEmail,
-                    },
-                })
-                const exists = !!response?.data?.data?.exists
-                if (!exists) {
-                    this.externalUserLookupError = 'Benutzer wurde nicht gefunden.'
-                    return
-                }
-
-                this.externalLookupResult = {
-                    label: String(response?.data?.data?.label || '').trim() || this.normalizedExternalUserEmail,
-                    school_label: String(response?.data?.data?.school_label || '').trim() || this.selectedExternalSchoolLabel,
-                    email: String(response?.data?.data?.email || '').trim() || this.normalizedExternalUserEmail,
-                }
+                const response = await axios.post('/api/admin/materials/shares/lookup-external-user', { consent_code: this.normalizedExternalConsentCode })
+                this.externalLookupResult = response.data.data
             } catch (error) {
                 const fieldErrors = error?.response?.data?.errors || {}
                 let firstFieldError = ''

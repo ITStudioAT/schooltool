@@ -15,6 +15,7 @@ use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\Import116Service;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -58,6 +59,25 @@ beforeEach(function () {
     ]);
 
     $this->service = new Import116Service;
+});
+
+test('public registration preserves a linked account mailbox when an import differs', function (): void {
+    $account = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'email' => 'current@school.test',
+        'is_active' => true,
+    ]);
+    $import = Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'import_user_id' => $this->admin->id,
+        'user_id' => $account->id,
+        'email' => 'archived@school.test',
+    ]);
+
+    expect(fn () => $this->service->createUserFromImport116($import, 'archived@school.test'))->toThrow(ValidationException::class);
+    expect($account->fresh()->email)->toBe('current@school.test');
 });
 
 // ============================================================================

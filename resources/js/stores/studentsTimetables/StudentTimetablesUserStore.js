@@ -241,7 +241,7 @@ export const useStudentTimetablesUserStore = defineStore('StudentTimetablesUserS
             }
         },
 
-        async changePassword(newPassword, confirmPassword) {
+        async changePassword(newPassword, confirmPassword, currentPassword) {
             const notification = useNotificationStore()
             const homepageStore = useHomepageStore()
             homepageStore.is_loading++
@@ -250,6 +250,7 @@ export const useStudentTimetablesUserStore = defineStore('StudentTimetablesUserS
                 await axios.post('/api/homepage/students-timetables/change_password', {
                     new_password: newPassword,
                     confirm_password: confirmPassword,
+                    current_password: currentPassword || null,
                 })
                 notification.notify({
                     message: 'Passwort erfolgreich geändert.',

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Import116;
 use App\Models\User;
+use Illuminate\Validation\ValidationException;
 
 class Import116Service
 {
@@ -17,13 +18,16 @@ class Import116Service
     /**
      * @return array{user_id:int,school_id:int,email:string}
      */
-    public function createUserFromImport116(Import116 $import116User): array
+    public function createUserFromImport116(Import116 $import116User, ?string $registrationAddress = null): array
     {
         $importEmail = trim((string) ($import116User->email ?? ''));
         $resolvedEmail = $importEmail !== '' ? $importEmail : "import116.{$import116User->id}@schooltool.noemail";
 
         $user = $this->resolveExistingUser($import116User);
         abort_if($user?->isExplicitlyInactive(), 423, 'Dieses Benutzerkonto ist gesperrt.');
+        if ($user && $registrationAddress !== null && strcasecmp(trim((string) $user->email), trim($registrationAddress)) !== 0) {
+            throw ValidationException::withMessages(['data.email' => 'Bitte verwenden Sie die aktuelle E-Mail-Adresse Ihres Kontos.']);
+        }
 
         if (! $user) {
             $user = new User;

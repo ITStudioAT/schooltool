@@ -674,11 +674,15 @@ test('cancellation and corrections retain an audit trail without inventing toile
 test('guest access is limited to its station, must be claimed and is revoked immediately', function () {
     [$owner, $session] = maturaFixture();
     $room = $session->rooms()->first();
+    $foreignVisit = maturaRequest($this->actingAs($owner), $session, 2);
     $result = $this->actingAs($owner)->postJson(route('admin.matura.invite', $session), ['room_id' => $room->id, 'name' => 'Gast Aufsicht', 'hours' => 4])->assertCreated();
     $token = explode('#', $result->json('url'))[1];
     expect($session->accesses()->first()->token_hash)->not->toBe($token);
     auth()->forgetGuards();
-    $this->postJson(route('matura.login'), ['token' => $token])->assertOk()->assertJsonCount(2, 'students')->assertJsonPath('actor.manager', false);
+    $this->postJson(route('matura.login'), ['token' => $token])->assertOk()
+        ->assertJsonCount(2, 'students')->assertJsonPath('actor.manager', false)
+        ->assertJsonPath('visits', [])->assertJsonPath('requested_count', 1)
+        ->assertJsonPath('next_request_room_id', $foreignVisit->matura_room_id);
     $payload = ['action' => 'request', 'operation_key' => (string) Str::uuid(), 'student_id' => $session->students()->first()->id];
     $this->postJson(route('matura.action'), $payload)->assertConflict();
     $this->postJson(route('matura.action'), ['action' => 'claim', 'operation_key' => (string) Str::uuid()])->assertOk();

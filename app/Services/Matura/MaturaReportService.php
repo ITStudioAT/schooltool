@@ -42,6 +42,9 @@ class MaturaReportService
         };
         $roomId = $actor['room_id'];
         $currentId = $roomId === null ? $session->station_access_id : $session->rooms->firstWhere('id', $roomId)?->supervisor_access_id;
+        $requested = $visits->where('status', 'requested');
+        $nextRequest = $requested->first();
+        $visibleVisits = $actor['manager'] || $roomId === null ? $visits : $visits->where('matura_room_id', $roomId);
 
         return [
             'session' => $session->only(['id', 'name', 'schoolyear_id', 'waiting_places', 'status']) + ['exam_date' => $session->exam_date->format('Y-m-d')] + $configuration,
@@ -55,16 +58,11 @@ class MaturaReportService
             'station_supervisor' => $supervisor($session->station_access_id),
             'students' => $session->assignedStudents->filter(fn ($student): bool => $actor['manager'] || $student->matura_room_id === $roomId)
                 ->map(fn ($student): array => $student->only(['id', 'matura_room_id', 'name', 'class_name', 'import116_id']))->values(),
-            'visits' => $visits->map(function (MaturaVisit $visit) use ($actor, $roomId): array {
-                $data = $this->visit($visit);
-                if (! $actor['manager'] && $roomId !== null && $visit->matura_room_id !== $roomId) {
-                    $data['student_name'] = 'Schüler aus '.$visit->room->name;
-                    $data['student_id'] = null;
-                    $data['class_name'] = null;
-                }
-
-                return $data;
-            }),
+            'visits' => $visibleVisits->map(fn (MaturaVisit $visit): array => $this->visit($visit))->values(),
+            'toilet_count' => $visits->where('status', 'toilet')->count(),
+            'requested_count' => $requested->count(),
+            'next_request_room_id' => $nextRequest?->matura_room_id,
+            'next_request_room_name' => $nextRequest?->room->name,
             'reserved' => $visits->whereIn('status', MaturaVisit::Reserved)->count(),
             'capacity' => $configuration['toilet_places'] + $session->waiting_places,
             'server_time' => now()->toIso8601String(),

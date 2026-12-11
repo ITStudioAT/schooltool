@@ -8,15 +8,25 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Services\PrintRegisterService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Notifications\Events\NotificationSending;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Spatie\Permission\Models\Role;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
+
+function sentRegisterExcelPath(): string
+{
+    return Notification::sent(new AnonymousNotifiable, StandardEmail::class)->sole()->attachments[0];
+}
 
 beforeEach(function () {
     // Clean up any existing Excel files BEFORE the test
@@ -157,9 +167,7 @@ test('job uses PrintRegisterService to generate Excel file', function () {
     $job = new PrintRegisterExcelJob($this->user, $this->data);
     $job->handle();
 
-    // Verify an Excel file was created
-    $files = glob(storage_path('app/private/excel/*.xlsx'));
-    expect(count($files))->toBeGreaterThan(0);
+    expect(sentRegisterExcelPath())->toEndWith('.xlsx');
 });
 
 test('job retrieves correct register from data', function () {
@@ -316,10 +324,7 @@ test('job creates Excel file with correct filename format', function () {
     $job = new PrintRegisterExcelJob($this->user, $this->data);
     $job->handle();
 
-    $files = glob(storage_path('app/private/excel/*.xlsx'));
-    expect(count($files))->toBe(1);
-
-    $filename = basename($files[0]);
+    $filename = basename(sentRegisterExcelPath());
     expect($filename)->toContain('test_register_2024')
         ->and($filename)->toEndWith('.xlsx');
 });
@@ -330,11 +335,9 @@ test('job generates Excel file in correct directory', function () {
     $job = new PrintRegisterExcelJob($this->user, $this->data);
     $job->handle();
 
-    $files = glob(storage_path('app/private/excel/*.xlsx'));
-    expect(count($files))->toBeGreaterThan(0);
-
-    $filePath = $files[0];
-    expect($filePath)->toContain('app/private/excel');
+    $filePath = sentRegisterExcelPath();
+    expect(dirname(dirname($filePath)))->toBe(storage_path('app/private/excel'))
+        ->and(is_dir(dirname($filePath)))->toBeFalse();
 });
 
 test('job handles empty register with no bookings', function () {
@@ -346,12 +349,18 @@ test('job handles empty register with no bookings', function () {
     // Should complete successfully even with no bookings
     Notification::assertSentOnDemand(StandardEmail::class);
 
-    $files = glob(storage_path('app/private/excel/*.xlsx'));
-    expect(count($files))->toBe(1);
+    expect(file_exists(sentRegisterExcelPath()))->toBeFalse();
 });
 
-test('job Excel file has correct structure with bookings', function () {
-    Notification::fake();
+test('job delivers its existing attachment through the array mailer and removes it immediately afterwards', function () {
+    config(['mail.default' => 'array']);
+    Queue::fake();
+    $attachment = null;
+    Event::listen(NotificationSending::class, function (NotificationSending $event) use (&$attachment): void {
+        $attachment = $event->notification->attachments[0];
+        expect(is_file($attachment))->toBeTrue()
+            ->and(filesize($attachment))->toBeGreaterThan(0);
+    });
 
     // Create a booking with full data
     $registerDate = RegisterDate::factory()->create([
@@ -373,12 +382,10 @@ test('job Excel file has correct structure with bookings', function () {
     $job = new PrintRegisterExcelJob($this->user, $this->data);
     $job->handle();
 
-    $files = glob(storage_path('app/private/excel/*.xlsx'));
-    expect(count($files))->toBe(1);
-
-    // Verify file exists and is not empty
-    $fileSize = filesize($files[0]);
-    expect($fileSize)->toBeGreaterThan(0);
+    expect($attachment)->toBeString()
+        ->and(file_exists($attachment))->toBeFalse()
+        ->and(is_dir(dirname($attachment)))->toBeFalse();
+    Queue::assertNothingPushed();
 });
 
 test('job uses correct email template', function () {
@@ -412,8 +419,7 @@ test('job handles register with special characters in name', function () {
 
     Notification::assertSentOnDemand(StandardEmail::class);
 
-    $files = glob(storage_path('app/private/excel/*.xlsx'));
-    expect(count($files))->toBe(1);
+    expect(basename(sentRegisterExcelPath()))->toStartWith('spezial_register_klasse_5a_gruppe_2024_');
 });
 
 test('job attaches file with correct path', function () {
@@ -431,7 +437,41 @@ test('job attaches file with correct path', function () {
 
             $attachmentPath = $notification->attachments[0];
 
-            return str_contains($attachmentPath, 'app/private/excel') && file_exists($attachmentPath);
+            return str_contains($attachmentPath, 'app/private/excel') && ! file_exists($attachmentPath);
         }
     );
+});
+
+test('export checks the current account again after rendering and removes the file when access was revoked', function () {
+    Notification::fake();
+    $service = app(PrintRegisterService::class);
+    $path = null;
+
+    expect(function () use ($service, &$path): void {
+        $service->sendExport($this->user->id, $this->register->id, function (Register $register) use ($service, &$path): string {
+            $path = $service->printExcel($register);
+            $this->user->forceFill(['is_active' => false])->save();
+
+            return $path;
+        }, 'Excel-Datei');
+    })->toThrow(HttpException::class);
+
+    expect($path)->toBeString()->and(file_exists($path))->toBeFalse();
+    Notification::assertNothingSent();
+});
+
+test('a queued export is rejected before rendering if the account was suspended', function () {
+    Notification::fake();
+    $job = new PrintRegisterExcelJob($this->user, $this->data);
+    $this->user->forceFill(['is_active' => false])->save();
+
+    expect(fn () => $job->handle())->toThrow(HttpException::class);
+    Notification::assertNothingSent();
+    expect(glob(storage_path('app/private/excel').'/*', GLOB_ONLYDIR))->toBe([]);
+});
+
+test('a legacy queued register notification cannot send an unchecked attachment', function () {
+    $legacy = new StandardEmail(['markdown' => 'mails.admin.sendPrint'], ['previous-export.xlsx']);
+
+    expect($legacy->shouldSend(new AnonymousNotifiable, 'mail'))->toBeFalse();
 });

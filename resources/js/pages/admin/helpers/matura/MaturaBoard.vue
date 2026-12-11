@@ -13,9 +13,9 @@
             <span v-else class="zero-badge zero-badge--green">✓ Aufsicht aktiv</span>
         </div>
         <div class="zero-metrics">
-            <section class="zero-metric" :class="toilets.length >= toiletPlaces ? 'zero-metric--occupied' : 'zero-metric--free'">
-                <span class="zero-eyebrow">AUF DER TOILETTE</span><strong>{{ toilets.length }} <small>/ {{ toiletPlaces }}</small></strong>
-                <span>{{ toiletPlaces - toilets.length }} Toilettenplätze frei</span>
+            <section class="zero-metric" :class="toiletCount >= toiletPlaces ? 'zero-metric--occupied' : 'zero-metric--free'">
+                <span class="zero-eyebrow">AUF DER TOILETTE</span><strong>{{ toiletCount }} <small>/ {{ toiletPlaces }}</small></strong>
+                <span>{{ toiletPlaces - toiletCount }} Toilettenplätze frei</span>
                 <small v-for="visit in toilets" :key="visit.id">{{ visit.student_name }} · {{ visit.room_name }} · seit {{ time(visit.entered_at) }}</small>
             </section>
             <section class="zero-metric">
@@ -25,8 +25,8 @@
                 <small>{{ toiletPlaces }} Toilettenplätze + {{ state.session.waiting_places }} Warteplätze</small>
             </section>
             <section class="zero-metric">
-                <span class="zero-eyebrow">ANFRAGEN IM RAUM</span><strong>{{ requested.length }}</strong>
-                <span>{{ requested.length ? `Als Nächstes: ${requested[0].room_name}` : 'Aktuell keine offenen Anfragen' }}</span>
+                <span class="zero-eyebrow">ANFRAGEN IM RAUM</span><strong>{{ requestCount }}</strong>
+                <span>{{ nextRequestRoom ? `Als Nächstes: ${nextRequestRoom}` : 'Aktuell keine offenen Anfragen' }}</span>
                 <small>Freigaben in der Reihenfolge der Anfrage</small>
             </section>
         </div>
@@ -94,8 +94,11 @@ const correctionVisit = ref(null)
 const reason = ref('')
 const claimOpen = ref(false)
 const toilets = computed(() => props.state.visits.filter((visit) => visit.status === 'toilet'))
+const toiletCount = computed(() => props.state.toilet_count ?? toilets.value.length)
 const toiletPlaces = computed(() => props.state.session.toilet_places ?? 1)
 const requested = computed(() => props.state.visits.filter((visit) => visit.status === 'requested'))
+const requestCount = computed(() => props.state.requested_count ?? requested.value.length)
+const nextRequestRoom = computed(() => props.state.next_request_room_name ?? requested.value[0]?.room_name)
 const cannotAct = computed(() => props.disabled || !props.state.actor.owns_station || props.state.session.status !== 'active')
 const isStation = computed(() => !props.state.actor.manager && props.state.actor.room_id === null)
 const ownStation = computed(() => props.state.actor.room_id === null ? 'Zwischenstation' : props.state.rooms.find((room) => room.id === props.state.actor.room_id)?.name)
@@ -109,7 +112,10 @@ const visibleVisits = computed(() => {
 const availableStudents = computed(() => props.state.students.filter((student) => student.matura_room_id === selectedRoom.value && !props.state.visits.some((visit) => visit.student_id === student.id)))
 watch(selectedRoom, () => { selectedStudent.value = null })
 function roomAllowed(visit) { return props.state.actor.manager || props.state.actor.room_id === visit.room_id }
-function canApprove(visit) { return props.state.reserved < props.state.capacity && requested.value[0]?.id === visit.id }
+function canApprove(visit) {
+    return props.state.reserved < props.state.capacity && requested.value[0]?.id === visit.id
+        && (props.state.next_request_room_id ?? requested.value[0]?.room_id) === visit.room_id
+}
 function actionsFor(visit) {
     const actions = []
     if (roomAllowed(visit)) {
@@ -119,7 +125,7 @@ function actionsFor(visit) {
     }
     if (props.state.actor.manager || props.state.actor.room_id === null) {
         if (visit.status === 'departed') actions.push({ action: 'arrive', label: 'Ankunft bestätigen' })
-        if (visit.status === 'arrived') actions.push({ action: 'enter', label: 'Toilette betreten', disabled: toilets.value.length >= toiletPlaces.value || props.state.visits.filter((row) => row.status === 'arrived').sort((a, b) => a.arrived_at.localeCompare(b.arrived_at) || a.id - b.id)[0]?.id !== visit.id })
+        if (visit.status === 'arrived') actions.push({ action: 'enter', label: 'Toilette betreten', disabled: toiletCount.value >= toiletPlaces.value || props.state.visits.filter((row) => row.status === 'arrived').sort((a, b) => a.arrived_at.localeCompare(b.arrived_at) || a.id - b.id)[0]?.id !== visit.id })
         if (visit.status === 'toilet') actions.push({ action: 'exit', label: 'Toilette verlassen' })
     }
     return actions

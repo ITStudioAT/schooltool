@@ -391,6 +391,18 @@ it('removes revoked solutions and then results from an already open student resu
 })
 
 
+it('links to the student sign-in when a personal link cannot display the completed result', async () => {
+    vi.mocked(axios.get).mockResolvedValue({ data: { attempt: fixture({
+        status: 'submitted', result_requires_account: true, questions: [],
+    }) } })
+    const wrapper = mount(MultipleChoice)
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.get('.mc-finished a').attributes('href')).toBe('/student')
+    expect(wrapper.text()).toContain('freigegebene Ergebnisse einzusehen')
+})
+
 it('shows personal questions and marked answers with results while keeping the solution key hidden', async () => {
     vi.mocked(axios.get).mockResolvedValue({ data: { attempt: fixture({
         status: 'submitted', result: { score: 10, percentage: 100, correct_count: 2, solutions_released: false,

@@ -13,7 +13,9 @@ use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Services\TeachingCourseService;
 use Carbon\Carbon;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -110,7 +112,7 @@ test('imported course members receive one reusable account and sign in to their 
         expect($course->teachingCourseStudents()->count())->toBe(0);
         $this->postJson('/api/homepage/student/login_step_email', [
             'type' => 'login_without_password', 'school_id' => $this->school->id, 'email' => $email,
-        ])->assertForbidden();
+        ])->assertOk()->assertJsonMissingPath('login_context');
         expect(User::query()->count())->toBe($usersBefore);
         Notification::assertNothingSent();
 
@@ -138,7 +140,7 @@ test('imported course members receive one reusable account and sign in to their 
         'type' => 'login_without_password', 'school_id' => $this->school->id, 'email' => $email,
     ]);
     if ($case === 'blocked student') {
-        $response->assertForbidden();
+        $response->assertOk()->assertJsonPath('status', 'code_sent');
         expect((bool) $linkedAccount->fresh()->is_active)->toBeFalse();
         expect($linkedAccount->fresh()->hasRole('student'))->toBeTrue();
         Notification::assertNothingSent();
@@ -291,8 +293,7 @@ test('student import does not reactivate an inactive account with the student ro
         'type' => $loginType,
         'school_id' => $this->school->id,
         'email' => $this->student->email,
-    ])->assertForbidden()
-        ->assertJsonPath('message', 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
+    ])->assertOk()->assertJsonMissingPath('login_context');
 
     $student = $this->student->fresh();
     expect((bool) $student->is_active)->toBeFalse()
@@ -321,7 +322,7 @@ test('student import does not reactivate a suspended account without the student
         'type' => 'login_without_password',
         'school_id' => $this->school->id,
         'email' => $this->student->email,
-    ])->assertForbidden();
+    ])->assertOk()->assertJsonMissingPath('login_context');
 
     expect($this->student->refresh()->isExplicitlyInactive())->toBeTrue()
         ->and($this->student->hasRole('student'))->toBeFalse();
@@ -355,7 +356,7 @@ test('matching import grants the student role to an existing account only after 
         'email' => $this->student->email,
     ])->assertOk()
         ->assertJsonPath('status', $loginType === 'login_with_password' ? 'enter_password' : 'code_sent')
-        ->assertJsonPath('login_context', 'student')
+        ->assertJsonMissingPath('login_context')
         ->assertJsonPath('schoolyear_id', $this->schoolyear->id);
 
     $student = $this->student->fresh();
@@ -435,7 +436,7 @@ test('an account without the student role is not released by a missing or mismat
         'type' => 'login_without_password',
         'school_id' => $this->school->id,
         'email' => $this->student->email,
-    ])->assertForbidden();
+    ])->assertOk()->assertJsonMissingPath('login_context');
 
     $student = $this->student->fresh();
     expect((bool) $student->is_active)->toBeFalse()
@@ -461,7 +462,7 @@ test('changed import email does not reactivate a linked inactive student', funct
         'type' => 'login_with_password',
         'school_id' => $this->school->id,
         'email' => $import->email,
-    ])->assertForbidden();
+    ])->assertOk()->assertJsonMissingPath('login_context');
 
     $student = $this->student->fresh();
     expect((bool) $student->is_active)->toBeFalse()
@@ -696,6 +697,7 @@ test('change password revokes authentication material for student and blocks oth
 
     $this->actingAs($this->student)
         ->postJson('/api/homepage/student/change_password', [
+            'current_password' => 'password123',
             'new_password' => 'new-password-123',
             'confirm_password' => 'new-password-123',
         ])
@@ -720,7 +722,7 @@ test('change password revokes authentication material for student and blocks oth
         ->assertStatus(403);
 });
 
-test('valid password is required before changing an import-linked account email', function () {
+test('uses the current account address for an import-linked student', function () {
     $importRow = Import116::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -739,6 +741,7 @@ test('valid password is required before changing an import-linked account email'
         'password' => Hash::make('password123'),
     ]);
     $existingLinkedUser->assignRole('student');
+    $previousVerification = $existingLinkedUser->email_verified_at;
 
     $usersBefore = User::query()->count();
 
@@ -763,7 +766,7 @@ test('valid password is required before changing an import-linked account email'
         'type' => 'login_with_password',
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
-        'email' => $importRow->email,
+        'email' => $existingLinkedUser->email,
     ];
     $this->postJson('/api/homepage/student/login_step_password', $credentials + ['password' => 'incorrect-password'])
         ->assertOk()->assertJsonPath('status', 'password_not_valid');
@@ -772,9 +775,9 @@ test('valid password is required before changing an import-linked account email'
     $this->postJson('/api/homepage/student/login_step_password', $credentials + ['password' => 'password123'])
         ->assertOk()->assertJsonPath('status', 'login_ok')->assertJsonPath('user.id', $existingLinkedUser->id);
     expect(User::query()->count())->toBe($usersBefore)
-        ->and($existingLinkedUser->refresh()->email)->toBe('new.import.email@student.test')
-        ->and($existingLinkedUser->email_verified_at)->toBeNull()
-        ->and((int) $importRow->refresh()->user_id)->toBe($existingLinkedUser->id);
+        ->and($existingLinkedUser->refresh()->email)->toBe('old.import.email@student.test')
+        ->and($existingLinkedUser->email_verified_at)->toEqual($previousVerification)
+        ->and($existingLinkedUser->import116_id)->toBe($importRow->id);
 });
 
 test('parent verifies its email and selects one of multiple eligible children without authenticating as the child', function () {
@@ -818,14 +821,14 @@ test('parent verifies its email and selects one of multiple eligible children wi
     ]);
 
     $emailResponse = $this->postJson('/api/homepage/student/login_step_email', [
-        'type' => 'login_with_password',
+        'type' => 'login_without_password',
         'school_id' => $this->school->id,
         'email' => $parentEmail,
     ]);
 
     $emailResponse->assertOk()
         ->assertJsonPath('status', 'code_sent')
-        ->assertJsonPath('login_context', 'parent')
+        ->assertJsonMissingPath('login_context')
         ->assertJsonMissingPath('students');
 
     $loginCode = null;
@@ -1062,7 +1065,7 @@ test('parent cannot select another parents child and loses access when the selec
     ]);
 
     $this->postJson('/api/homepage/student/login_step_email', [
-        'type' => 'login_with_password',
+        'type' => 'login_without_password',
         'school_id' => $this->school->id,
         'email' => $parentEmail,
     ])->assertOk();
@@ -1106,9 +1109,32 @@ test('student password endpoint rejects non-student users', function () {
         'schoolyear_id' => $this->schoolyear->id,
         'email' => $this->teacher->email,
         'password' => 'password',
-    ])->assertForbidden();
+    ])->assertOk()->assertJsonPath('status', 'password_not_valid');
 
     $this->assertGuest();
+});
+
+test('password failure limits are shared between the school account login routes', function (): void {
+    $limiter = app(RateLimiter::class)->limiter('account-password');
+    $teaching = Request::create('/api/homepage/student/login_step_password', 'POST', [
+        'email' => 'Member@example.test', 'school_id' => $this->school->id,
+    ], server: ['REMOTE_ADDR' => '192.0.2.10']);
+    $timetable = Request::create('/api/homepage/students-timetables/login_step_password', 'POST', [
+        'email' => 'member@example.test', 'school_id' => $this->school->id,
+    ], server: ['REMOTE_ADDR' => '192.0.2.20']);
+    $teachingLimits = $limiter($teaching);
+    expect(array_column($teachingLimits, 'key'))->toBe(array_column($limiter($timetable), 'key'))
+        ->and(($teachingLimits[0]->afterCallback)(response()->json(['status' => 'password_not_valid'])))->toBeTrue()
+        ->and(($teachingLimits[0]->afterCallback)(response()->json(['status' => 'login_ok'])))->toBeFalse()
+        ->and(($teachingLimits[0]->afterCallback)(response()->json([], 401)))->toBeTrue();
+
+    foreach (['/api/admin/login_step_2', '/api/admin/login_step_3'] as $path) {
+        $admin = Request::create($path, 'POST', [
+            'data' => ['email' => 'member@example.test', 'school' => ['id' => $this->school->id]],
+        ]);
+        expect(app('router')->getRoutes()->match($admin)->gatherMiddleware())->toContain('throttle:account-password')
+            ->and(array_column($limiter($admin), 'key'))->toBe(array_column($teachingLimits, 'key'));
+    }
 });
 
 test('student cannot open the parent child selection', function () {
@@ -1136,7 +1162,7 @@ test('student email takes precedence when the same address is also a parent cont
         'email' => $this->student->email,
     ])->assertOk()
         ->assertJsonPath('status', 'enter_password')
-        ->assertJsonPath('login_context', 'student');
+        ->assertJsonMissingPath('login_context');
 
     Notification::assertNothingSent();
 });
@@ -1167,7 +1193,7 @@ test('parent cannot start a login on or after the childs eighteenth birthday', f
         'type' => 'login_without_password',
         'school_id' => $this->school->id,
         'email' => 'adult-only.parent@example.test',
-    ])->assertForbidden();
+    ])->assertOk()->assertJsonMissingPath('login_context');
 
     Notification::assertNothingSent();
 })->with([

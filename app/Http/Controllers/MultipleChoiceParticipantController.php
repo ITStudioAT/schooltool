@@ -152,8 +152,11 @@ class MultipleChoiceParticipantController extends Controller
         if ($token !== null) {
             abort_unless(hash_equals((string) $attempt->access_token_hash, hash('sha256', $token)), 404);
             abort_if($attempt->test->access_links_disabled_at !== null, 403, 'Der persönliche Zugangslink wurde deaktiviert. Bitte verwende deine Schüleranmeldung oder wende dich an deine Lehrperson.');
+            abort_unless($attempt->accessLinkIsCurrent(), 403, 'Der persönliche Zugangslink ist abgelaufen oder gesperrt. Bitte verwende deine Schüleranmeldung.');
             $account = Auth::guard('web')->user();
             abort_if(app(ParentStudentAccessService::class)->isParentViewer(), 403);
+            abort_if(! $account && ($attempt->test->exam_mode || $attempt->test->deadlineWorks()->isNotEmpty()),
+                401, 'Für diesen Test melde dich bitte mit deinem Schülerkonto an.');
             if ($account && (int) $account->id !== (int) $student->id) {
                 $ownerPreview = $allowOwnerPreview
                     && (int) $account->id === (int) $attempt->test->owner_id
@@ -222,9 +225,14 @@ class MultipleChoiceParticipantController extends Controller
         if (! $ownerPreview && $test->hasWorkDeadlineConflict() && $attempt->completed_at === null) {
             $released = false;
         }
+        $account = Auth::guard('web')->user();
+        $canReadCompletedAttempt = $ownerPreview || ($account && (int) $account->id === (int) $attempt->student_id);
+        if ($attempt->completed_at && ! $canReadCompletedAttempt) {
+            $released = false;
+        }
         $questions = $released && $includeQuestions ? $attempt->questions : [];
         $result = null;
-        if ($attempt->completed_at && $test->results_released_at && ($ownerPreview || $this->workResultsVisible($attempt))) {
+        if ($attempt->completed_at && $canReadCompletedAttempt && $test->results_released_at && ($ownerPreview || $this->workResultsVisible($attempt))) {
             $solutionsReleased = $test->solutions_released_at !== null;
             $result = ['score' => $attempt->score, 'percentage' => $attempt->percentage, 'correct_count' => $attempt->correct_count,
                 'solutions_released' => $solutionsReleased];
@@ -263,6 +271,7 @@ class MultipleChoiceParticipantController extends Controller
                 'id' => $question['id'], 'prompt' => $question['prompt'], 'type' => $question['type'],
                 'options' => array_map(fn (array $option): array => ['id' => $option['id'], 'text' => $option['text']], $question['options']),
             ], $questions),
+            'result_requires_account' => $attempt->completed_at !== null && ! $canReadCompletedAttempt,
             'result' => $result,
         ];
     }

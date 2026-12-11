@@ -169,7 +169,7 @@ class RecognitionCsvUploadController extends Controller
         ]);
     }
 
-    public function downloadSource(StudentTimetableRecognitionImport $recognitionImport): BinaryFileResponse
+    public function downloadSource(Request $request, StudentTimetableRecognitionImport $recognitionImport): BinaryFileResponse
     {
         if (! $authUser = $this->userHasRole(self::ADMIN_ROLES)) {
             abort(403, 'Sie haben keine Berechtigung.');
@@ -186,10 +186,10 @@ class RecognitionCsvUploadController extends Controller
             abort(404, 'Die importierte Quelldatei ist nicht mehr verfügbar.');
         }
 
-        return response()->download(
+        return PrivateImportSourceFile::csvDownload(
             $sourcePath,
             PrivateImportSourceFile::downloadName($recognitionImport->original_filename, 'anrechnungen', 'csv'),
-            ['Content-Type' => 'text/csv; charset=UTF-8'],
+            $request->boolean('original'),
         );
     }
 

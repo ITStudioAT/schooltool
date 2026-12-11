@@ -276,7 +276,7 @@ describe('config', function () {
 });
 
 describe('checkEmail', function () {
-    it('creates new user and sends token for new email', function () {
+    it('sends a code for a new email without creating a user', function () {
         $data = [
             'data' => [
                 'step' => 'EMAIL',
@@ -291,16 +291,12 @@ describe('checkEmail', function () {
         $response->assertStatus(200)
             ->assertJsonPath('step', 'EMAIL_TOKEN')->assertJsonMissingPath('user_id');
 
-        // User should be created
-        $this->assertDatabaseHas('users', [
+        $this->assertDatabaseMissing('users', [
             'email' => 'newuser@school.com',
             'school_id' => $this->school->id,
-            'register_id' => $this->register->id,
         ]);
 
-        $user = User::where('email', 'newuser@school.com')->first();
         Notification::assertSentOnDemand(StandardEmail::class);
-        expect($user->token_2fa)->toBeNull();
     });
 
     it('sends token for existing user', function () {
@@ -370,12 +366,10 @@ describe('confirmEmail', function () {
     it('confirms email with valid token', function () {
         $email = 'confirm@school.com';
         $code = registerCodeForTest($this, $this->register, $email);
-        $user = User::query()->where('school_id', $this->school->id)->where('email', $email)->firstOrFail();
 
         $data = [
             'data' => [
                 'step' => 'EMAIL_TOKEN',
-                'user_id' => $user->id,
                 'school_id' => $this->school->id,
                 'register_id' => $this->register->id,
                 'email' => $email,
@@ -386,11 +380,11 @@ describe('confirmEmail', function () {
         $response = $this->postJson('/api/homepage/register/confirm_email', $data);
 
         $response->assertStatus(200)
-            ->assertJsonPath('step', 'ENTER_USER_DATA');
+            ->assertJsonPath('step', 'ENTER_USER_DATA')
+            ->assertJsonMissingPath('user_id')
+            ->assertJsonMissingPath('token_2fa');
 
-        $user->refresh();
-        expect($user->email_verified_at)->not->toBeNull()
-            ->and($user->confirmed_at)->not->toBeNull();
+        $this->assertDatabaseMissing('users', ['email' => $email, 'school_id' => $this->school->id]);
     });
 
     it('returns 401 with expired token', function () {
@@ -465,12 +459,10 @@ describe('saveUserData', function () {
     it('saves user data and logs in with valid token', function () {
         $email = 'savedata@school.com';
         $code = registerCodeForTest($this, $this->register, $email);
-        $user = User::query()->where('school_id', $this->school->id)->where('email', $email)->firstOrFail();
 
         $data = [
             'data' => [
                 'step' => 'ENTER_USER_DATA',
-                'user_id' => $user->id,
                 'school_id' => $this->school->id,
                 'register_id' => $this->register->id,
                 'email' => $email,
@@ -486,13 +478,40 @@ describe('saveUserData', function () {
         $response->assertStatus(200)
             ->assertJsonPath('step', 'OK');
 
-        $user->refresh();
+        $user = User::query()->where('school_id', $this->school->id)->where('email', $email)->firstOrFail();
         expect($user->last_name)->toBe('NewLast')
             ->and($user->first_name)->toBe('NewFirst')
             ->and($user->phone)->toBe('1234567890')
+            ->and($user->confirmed_at)->not->toBeNull()
+            ->and($user->hasCurrentMailboxProof())->toBeTrue()
+            ->and($user->register_id)->toBe($this->register->id)
+            ->and($user->password)->toBeNull()
             ->and($user->hasRole('register_user'))->toBeTrue();
         $this->assertAuthenticatedAs($user, 'register');
         $this->assertGuest('web');
+    });
+
+    it('does not overwrite an account created after a registration code was requested', function () {
+        $email = 'new-account@example.test';
+        $code = registerCodeForTest($this, $this->register, $email);
+        $existing = User::factory()->create([
+            'school_id' => $this->school->id,
+            'email' => $email,
+            'last_name' => 'Bestand',
+        ]);
+
+        $this->postJson('/api/homepage/register/save_user_data', ['data' => [
+            'step' => 'ENTER_USER_DATA',
+            'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
+            'email' => $email,
+            'token_2fa' => $code,
+            'last_name' => 'Neuanmeldung',
+        ]])->assertConflict();
+
+        expect($existing->fresh()->last_name)->toBe('Bestand')
+            ->and($existing->fresh()->hasRole('register_user'))->toBeFalse();
+        $this->assertGuest('register');
     });
 
     it('returns 401 with invalid token', function () {

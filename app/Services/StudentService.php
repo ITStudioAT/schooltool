@@ -26,16 +26,15 @@ class StudentService
             return [$user, null];
         }
 
-        $import = Import116::where('email', $email)
-            ->where('school_id', $schoolId)
-            ->where('schoolyear_id', $schoolyearId)
-            ->when($lock, fn ($query) => $query->lockForUpdate())
-            ->first();
+        $import = $this->importForLoginMailbox($email, $schoolId, $schoolyearId, $user, $lock);
         if (! $import) {
             return [null, null];
         }
 
         $user = $this->existingUserForImport116($import, $lock);
+        if ($user && strcasecmp(trim((string) $user->email), trim($email)) !== 0) {
+            return [null, null];
+        }
         $this->rejectBlockedAccount($user);
 
         return [
@@ -46,6 +45,24 @@ class StudentService
             ]),
             $import,
         ];
+    }
+
+    public function importForLoginMailbox(string $email, int $schoolId, int $schoolyearId, ?User $mailboxAccount, bool $lock = false): ?Import116
+    {
+        $imports = Import116::query()->where('school_id', $schoolId)->where('schoolyear_id', $schoolyearId);
+        if ($mailboxAccount) {
+            $linked = (clone $imports)->where(function ($query) use ($mailboxAccount): void {
+                $query->where('user_id', $mailboxAccount->id);
+                if ($mailboxAccount->import116_id) {
+                    $query->orWhere('id', $mailboxAccount->import116_id);
+                }
+            })->when($lock, fn ($query) => $query->lockForUpdate())->first();
+            if ($linked) {
+                return $linked;
+            }
+        }
+
+        return $imports->where('email', $email)->when($lock, fn ($query) => $query->lockForUpdate())->first();
     }
 
     public function loginCodeContext(User $user, ?Import116 $import, int $schoolyearId, string $sessionId): string
@@ -68,7 +85,7 @@ class StudentService
 
             RestrictModuleSession::assertLoginAllowed($user);
 
-            $user = $import ? $this->createUserFromImport116($import) : $user;
+            $user = $import ? $this->createUserFromImport116($import, preserveExistingEmail: true) : $user;
             if ($mailboxProof) {
                 $user->verifyCurrentMailbox($email);
             }
@@ -83,7 +100,7 @@ class StudentService
             403, 'Die E-Mail-Adresse ist nicht für diese Schule registriert. Bitte wenden Sie sich an Ihren Lehrer oder Administrator.');
     }
 
-    public function createUserFromImport116(Import116 $import116User, bool $preserveExistingProfile = false): User
+    public function createUserFromImport116(Import116 $import116User, bool $preserveExistingProfile = false, bool $preserveExistingEmail = false): User
     {
         $importEmail = trim((string) ($import116User->email ?? ''));
         $resolvedEmail = $importEmail !== '' ? $importEmail : "import116.{$import116User->id}@schooltool.noemail";
@@ -106,7 +123,9 @@ class StudentService
             $user = new User;
         }
 
-        if ($importEmail !== '' && $this->canUseEmailForUser($user, $importEmail)) {
+        if ($preserveExistingEmail && $user->exists) {
+            $resolvedEmail = $user->email;
+        } elseif ($importEmail !== '' && $this->canUseEmailForUser($user, $importEmail)) {
             $resolvedEmail = $importEmail;
         } elseif (trim((string) $user->email) !== '') {
             $resolvedEmail = trim((string) $user->email);

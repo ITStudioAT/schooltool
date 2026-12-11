@@ -2,45 +2,36 @@
 
 namespace App\Services;
 
+use App\Models\Register;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 class RegisterUserService
 {
     public function deleteRegisterUsers(int $school_id, int $register_id): int
     {
-        $count = 0;
-        $users = User::where('school_id', $school_id)
-            ->with([
-                'roles',
-                'registerDateBookings' => fn ($q) => $q->where('register_id', $register_id),
-            ])
-            ->get();
+        return DB::transaction(function () use ($school_id, $register_id): int {
+            $register = Register::where('school_id', $school_id)->lockForUpdate()->findOrFail($register_id);
+            $users = $this->deletableUsers($register)->with('roles')->orderBy('id')->lockForUpdate()->get();
 
-        foreach ($users as $user) {
-            // User hat nicht die Rolle register_user => continue
-            if (! $user->hasRole('register_user')) {
-                continue;
-            }
-
-            // User hat mindestens eine Buchung in diesem Register => continue
-            if ($user->registerDateBookings->count() > 0) {
-                continue;
-            }
-
-            $count++;
-
-            if ($user->roles->count() === 1) {
-                $user->removeRole('register_user');
-
-                if (! $user->registerDateBookings()->exists()) {
+            foreach ($users as $user) {
+                if ($user->roles->count() === 1) {
                     $user->delete();
+                } else {
+                    $user->removeRole('register_user');
                 }
-            } else {
-                // Weitere Rollen vorhanden => nur register_user Rolle entfernen
-                $user->removeRole('register_user');
             }
-        }
 
-        return $count;
+            return $users->count();
+        });
+    }
+
+    public function deletableUsers(Register $register): Builder
+    {
+        return User::query()->where('school_id', $register->school_id)
+            ->where('register_id', $register->id)
+            ->role('register_user')
+            ->whereDoesntHave('registerDateBookings');
     }
 }

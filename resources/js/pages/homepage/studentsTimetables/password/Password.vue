@@ -32,6 +32,15 @@
                 </div>
 
                 <v-form ref="passwordForm" v-model="isFormValid" @submit.prevent="handleSubmit">
+                    <v-text-field
+                        v-model="currentPassword"
+                        label="Aktuelles Kennwort"
+                        type="password"
+                        autocomplete="current-password"
+                        hint="Bei der Erstvergabe freilassen"
+                        persistent-hint
+                        variant="outlined"
+                        class="mb-3" />
                     <div class="password-fields">
                         <v-text-field
                             v-model="newPassword"
@@ -113,6 +122,7 @@ export default {
             showDrawer: false,
             showSuccessDialog: false,
             isFormValid: false,
+            currentPassword: '',
             newPassword: '',
             confirmPassword: '',
             showNewPassword: false,
@@ -144,10 +154,11 @@ export default {
             const { valid } = await this.$refs.passwordForm.validate()
             if (!valid) return
 
-            const success = await this.studentTimetablesStore.changePassword(this.newPassword, this.confirmPassword)
+            const success = await this.studentTimetablesStore.changePassword(this.newPassword, this.confirmPassword, this.currentPassword)
 
             if (success) {
                 this.showSuccessDialog = true
+                this.currentPassword = ''
                 this.newPassword = ''
                 this.confirmPassword = ''
                 this.$refs.passwordForm.reset()

@@ -35,7 +35,7 @@ beforeEach(function () {
 
 describe('deleteRegisterUsers', function () {
     it('deletes users with only register_user role and no bookings in this register', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+        $user = User::factory()->create(['school_id' => $this->school->id, 'register_id' => $this->register->id]);
         $user->assignRole('register_user');
 
         $count = $this->service->deleteRegisterUsers($this->school->id, $this->register->id);
@@ -45,7 +45,7 @@ describe('deleteRegisterUsers', function () {
     });
 
     it('strips register_user role from multi-role users with no bookings in this register', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+        $user = User::factory()->create(['school_id' => $this->school->id, 'register_id' => $this->register->id]);
         $user->assignRole('register_user');
         $user->assignRole('admin');
 
@@ -58,7 +58,7 @@ describe('deleteRegisterUsers', function () {
     });
 
     it('does not touch users with bookings in this register', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+        $user = User::factory()->create(['school_id' => $this->school->id, 'register_id' => $this->register->id]);
         $user->assignRole('register_user');
         RegisterDateBooking::factory()->create([
             'user_id' => $user->id,
@@ -74,10 +74,10 @@ describe('deleteRegisterUsers', function () {
             ->and($user->fresh()->hasRole('register_user'))->toBeTrue();
     });
 
-    it('processes users who have bookings in another register but not this one', function () {
-        $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    it('preserves selected users with bookings in another register', function () {
+        $user = User::factory()->create(['school_id' => $this->school->id, 'register_id' => $this->register->id]);
         $user->assignRole('register_user');
-        RegisterDateBooking::factory()->create([
+        $booking = RegisterDateBooking::factory()->create([
             'user_id' => $user->id,
             'school_id' => $this->school->id,
             'schoolyear_id' => $this->schoolyear->id,
@@ -86,9 +86,21 @@ describe('deleteRegisterUsers', function () {
 
         $count = $this->service->deleteRegisterUsers($this->school->id, $this->register->id);
 
-        expect($count)->toBe(1)
+        expect($count)->toBe(0)
             ->and(User::find($user->id))->not->toBeNull()
-            ->and($user->fresh()->hasRole('register_user'))->toBeFalse();
+            ->and($user->fresh()->hasRole('register_user'))->toBeTrue()
+            ->and($booking->fresh())->not->toBeNull();
+    });
+
+    it('preserves unbooked users associated with another or no register', function () {
+        $other = User::factory()->create(['school_id' => $this->school->id, 'register_id' => $this->other_register->id]);
+        $unassigned = User::factory()->create(['school_id' => $this->school->id, 'register_id' => null]);
+        $other->assignRole('register_user');
+        $unassigned->assignRole('register_user');
+
+        expect($this->service->deleteRegisterUsers($this->school->id, $this->register->id))->toBe(0)
+            ->and($other->fresh()->hasRole('register_user'))->toBeTrue()
+            ->and($unassigned->fresh()->hasRole('register_user'))->toBeTrue();
     });
 
     it('does not delete users without register_user role', function () {
@@ -106,10 +118,10 @@ describe('deleteRegisterUsers', function () {
         $otherSchoolyear = Schoolyear::factory()->create(['school_id' => $otherSchool->id]);
         $otherRegister = Register::factory()->create(['school_id' => $otherSchool->id, 'schoolyear_id' => $otherSchoolyear->id]);
 
-        $userInSchool = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+        $userInSchool = User::factory()->create(['school_id' => $this->school->id, 'register_id' => $this->register->id]);
         $userInSchool->assignRole('register_user');
 
-        $userInOtherSchool = User::factory()->create(['school_id' => $otherSchool->id, 'schoolyear_id' => $otherSchoolyear->id]);
+        $userInOtherSchool = User::factory()->create(['school_id' => $otherSchool->id, 'register_id' => $otherRegister->id]);
         $userInOtherSchool->assignRole('register_user');
 
         $count = $this->service->deleteRegisterUsers($this->school->id, $this->register->id);
@@ -121,7 +133,7 @@ describe('deleteRegisterUsers', function () {
 
     it('deletes multiple eligible users and returns correct count', function () {
         foreach (range(1, 3) as $i) {
-            $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+            $user = User::factory()->create(['school_id' => $this->school->id, 'register_id' => $this->register->id]);
             $user->assignRole('register_user');
         }
 

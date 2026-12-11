@@ -846,9 +846,17 @@
                                             variant="text"
                                             color="primary"
                                             :disabled="!importItem.source_available"
-                                            :title="importItem.source_available ? 'Importierte Quelldatei herunterladen' : 'Quelldatei nicht mehr verfügbar'"
+                                            :title="importItem.source_available ? 'Anrechnungen als Excel-Tabelle herunterladen' : 'Quelldatei nicht mehr verfügbar'"
                                             @click.stop>
-                                            Herunterladen
+                                            Excel
+                                        </v-btn>
+                                        <v-btn
+                                            :href="recognitionSourceDownloadUrl(importItem, true)"
+                                            size="small"
+                                            variant="text"
+                                            :disabled="!importItem.source_available"
+                                            @click.stop>
+                                            Original (ZIP)
                                         </v-btn>
                                     </div>
                                 </div>
@@ -2053,10 +2061,11 @@ export default {
                 ? downloadTimetableImportSource.url(importItem.id)
                 : undefined
         },
-        recognitionSourceDownloadUrl(importItem) {
-            return importItem?.source_available
-                ? downloadRecognitionImportSource.url(importItem.id)
-                : undefined
+        recognitionSourceDownloadUrl(importItem, original = false) {
+            if (!importItem?.source_available) return undefined
+
+            const url = downloadRecognitionImportSource.url(importItem.id)
+            return original ? `${url}?original=1` : url
         },
         import116SourceDownloadUrl(run) {
             return run?.source_available

@@ -8,6 +8,7 @@ use App\Models\Import116;
 use App\Models\StudentTimetableRecognitionImport;
 use App\Models\StudentTimetableRecognitionRow;
 use App\Models\User;
+use App\Support\PrivateImportSourceFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -45,7 +46,7 @@ class RecognitionImportService
             }
 
             $headerLine = preg_replace('/^\xEF\xBB\xBF/u', '', $headerLine) ?? $headerLine;
-            $delimiter = $this->detectDelimiter($headerLine);
+            $delimiter = PrivateImportSourceFile::csvDelimiter($headerLine);
             rewind($input);
             $headers = fgetcsv($input, null, $delimiter, '"', '') ?: [];
             if (isset($headers[0])) {
@@ -328,7 +329,7 @@ class RecognitionImportService
             }
 
             $headerLine = preg_replace('/^\xEF\xBB\xBF/u', '', $headerLine) ?? $headerLine;
-            $delimiter = $this->detectDelimiter($headerLine);
+            $delimiter = PrivateImportSourceFile::csvDelimiter($headerLine);
             rewind($input);
 
             $headers = fgetcsv($input, null, $delimiter, '"', '') ?: [];
@@ -375,7 +376,7 @@ class RecognitionImportService
         try {
             $headerLine = fgets($input);
             if ($headerLine !== false) {
-                $delimiter = $this->detectDelimiter($headerLine);
+                $delimiter = PrivateImportSourceFile::csvDelimiter($headerLine);
                 rewind($input);
                 $headers = fgetcsv($input, null, $delimiter, '"', '') ?: [];
                 if (isset($headers[0])) {
@@ -706,14 +707,6 @@ class RecognitionImportService
                     $bindings,
                 );
             });
-    }
-
-    private function detectDelimiter(string $headerLine): string
-    {
-        $delimiters = [';' => substr_count($headerLine, ';'), ',' => substr_count($headerLine, ','), "\t" => substr_count($headerLine, "\t")];
-        arsort($delimiters);
-
-        return array_key_first($delimiters) ?: ';';
     }
 
     /**

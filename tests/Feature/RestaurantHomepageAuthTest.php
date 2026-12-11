@@ -548,6 +548,7 @@ it('changes the password for an authenticated lunch user on the restaurant homep
         ->postJson('/api/homepage/restaurant/change_password', [
             'data' => [
                 'school_id' => $this->school->id,
+                'current_password' => 'old-secret-123',
                 'new_password' => 'new-secret-123',
                 'confirm_password' => 'new-secret-123',
             ],

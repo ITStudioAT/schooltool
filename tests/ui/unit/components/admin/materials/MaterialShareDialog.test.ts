@@ -46,7 +46,7 @@ describe('MaterialShareDialog', () => {
         axiosMock.patch.mockReset()
     })
 
-    it('flattens assigned targets and resolves external user assignment by school+email', () => {
+    it('lists existing external shares with their rule', () => {
         const ctx = createDialogCtx({
             assignments: [
                 {
@@ -62,13 +62,11 @@ describe('MaterialShareDialog', () => {
                     ],
                 },
             ],
-            selectedExternalSchoolId: 99,
-            externalUserEmail: 'REMOTE@example.test',
         })
 
         expect(ctx.allAssignedTargets).toHaveLength(2)
         expect(ctx.allAssignedTargets[1]._rule_id).toBe(11)
-        expect(ctx.assignedExternalUserTarget?.id).toBe(102)
+        expect(ctx.allAssignedTargets[1].id).toBe(102)
     })
 
     it('exposes the master group options for the group share panel', () => {
@@ -81,91 +79,29 @@ describe('MaterialShareDialog', () => {
         ])
     })
 
-    it('stages everyone and external-user share payloads', async () => {
-        const ctx = createDialogCtx({
-            shareEveryoneScope: 'global',
-            externalSchools: [{ id: 5, label: 'Partnerschule' }],
-            selectedExternalSchoolId: 5,
-            externalUserEmail: 'extern@test.local',
-        })
-
+    it('stages everyone and a recipient who supplied a contact code', async () => {
+        const consentCode = 'AbCd'.repeat(8)
+        const ctx = createDialogCtx({ shareEveryoneScope: 'global', externalConsentCode: consentCode })
         ctx.stageEveryoneShare()
-        expect(ctx.pendingShareTarget).toMatchObject({
-            typeLabel: 'Jeder',
-            payload: { target_type: 'everyone', audience_scope: 'global' },
-            busyKey: 'everyone:global',
-        })
+        expect(ctx.pendingShareTarget.payload).toEqual({ target_type: 'everyone', audience_scope: 'global' })
 
-        axiosMock.get.mockResolvedValueOnce({
-            data: {
-                data: {
-                    exists: true,
-                    label: 'Extern Eva',
-                    school_label: 'Partnerschule',
-                },
-            },
-        })
-
+        axiosMock.post.mockResolvedValueOnce({ data: { data: { label: 'Extern Eva', school_label: 'Partnerschule' } } })
         await ctx.stageExternalUserShare()
-        expect(axiosMock.get).toHaveBeenCalledWith('/api/admin/materials/shares/lookup-external-user', {
-            params: {
-                target_school_id: 5,
-                user_email: 'extern@test.local',
-            },
-        })
-        expect(ctx.externalUserLookupError).toBe('')
+
+        expect(axiosMock.post).toHaveBeenCalledWith('/api/admin/materials/shares/lookup-external-user', { consent_code: consentCode })
         expect(ctx.pendingShareTarget).toMatchObject({
-            typeLabel: 'Person (andere Schule)',
-            label: 'Extern Eva',
-            metaLabel: 'Partnerschule',
-            payload: { target_type: 'user', target_school_id: 5, user_email: 'extern@test.local' },
-            busyKey: 'external-user:5:extern@test.local',
+            label: 'Extern Eva', metaLabel: 'Partnerschule', payload: { target_type: 'user', consent_code: consentCode },
         })
     })
 
-    it('stageExternalUserShare shows error when external user does not exist', async () => {
-        const ctx = createDialogCtx({
-            externalSchools: [{ id: 5, label: 'Partnerschule' }],
-            selectedExternalSchoolId: 5,
-            externalUserEmail: 'missing@test.local',
-            pendingShareTarget: { keep: true },
-        })
-
-        axiosMock.get.mockResolvedValueOnce({
-            data: {
-                data: {
-                    exists: false,
-                },
-            },
-        })
+    it('keeps the recipient unset when the server rejects an expired contact code', async () => {
+        const ctx = createDialogCtx({ externalConsentCode: 'AbCd'.repeat(8) })
+        axiosMock.post.mockRejectedValueOnce({ response: { data: { errors: { consent_code: ['Der Kontaktcode ist abgelaufen.'] } } } })
 
         await ctx.stageExternalUserShare()
 
         expect(ctx.pendingShareTarget).toBeNull()
-        expect(ctx.externalUserLookupError).toBe('Benutzer wurde nicht gefunden.')
-    })
-
-    it('stageExternalUserShare shows backend validation message for invalid email', async () => {
-        const ctx = createDialogCtx({
-            externalSchools: [{ id: 5, label: 'Partnerschule' }],
-            selectedExternalSchoolId: 5,
-            externalUserEmail: 'invalid-email',
-        })
-
-        axiosMock.get.mockRejectedValueOnce({
-            response: {
-                data: {
-                    errors: {
-                        user_email: ['Bitte eine gültige E-Mail-Adresse eingeben.'],
-                    },
-                },
-            },
-        })
-
-        await ctx.stageExternalUserShare()
-
-        expect(ctx.pendingShareTarget).toBeNull()
-        expect(ctx.externalUserLookupError).toBe('Bitte eine gültige E-Mail-Adresse eingeben.')
+        expect(ctx.externalUserLookupError).toBe('Der Kontaktcode ist abgelaufen.')
     })
 
     it('requestStoreTarget posts payload and emits reload + changed on success', async () => {
@@ -300,11 +236,9 @@ describe('MaterialShareDialog', () => {
         expect(initializeDialogState).toHaveBeenCalledTimes(1)
     })
 
-    it('initializeDialogState resets state and loads schools + groups', () => {
-        const loadExternalSchools = vi.fn()
+    it('initializeDialogState resets state and loads groups', () => {
         const loadGroups = vi.fn()
         const ctx = createDialogCtx({
-            loadExternalSchools,
             loadGroups,
             shareTargetPanel: 4,
             pendingShareTarget: { foo: 'bar' },
@@ -312,9 +246,7 @@ describe('MaterialShareDialog', () => {
             lastActionError: 'x',
             peopleSearchError: 'y',
             peopleSearchResults: [{ id: 1 }],
-            externalSchoolsError: 'z',
-            selectedExternalSchoolId: 8,
-            externalUserEmail: 'a@b.c',
+            externalConsentCode: 'a@b.c',
         })
 
         ctx.initializeDialogState()
@@ -325,10 +257,7 @@ describe('MaterialShareDialog', () => {
         expect(ctx.lastActionError).toBe('')
         expect(ctx.peopleSearchError).toBe('')
         expect(ctx.peopleSearchResults).toEqual([])
-        expect(ctx.externalSchoolsError).toBe('')
-        expect(ctx.selectedExternalSchoolId).toBeNull()
-        expect(ctx.externalUserEmail).toBe('')
-        expect(loadExternalSchools).toHaveBeenCalledTimes(1)
+        expect(ctx.externalConsentCode).toBe('')
         expect(loadGroups).toHaveBeenNthCalledWith(1, 'materials')
         expect(loadGroups).toHaveBeenNthCalledWith(2, 'own')
     })
@@ -396,30 +325,6 @@ describe('MaterialShareDialog', () => {
         expect(ctx.clearPendingShareTarget).toHaveBeenCalledTimes(1)
     })
 
-    it('loadExternalSchools stores schools and error states', async () => {
-        const ctx = createDialogCtx()
-
-        axiosMock.get.mockResolvedValueOnce({
-            data: { data: [{ id: 2, label: 'Schule B' }] },
-        })
-        await ctx.loadExternalSchools()
-
-        expect(axiosMock.get).toHaveBeenCalledWith('/api/admin/materials/shares/lookup-schools')
-        expect(ctx.externalSchools).toEqual([{ id: 2, label: 'Schule B' }])
-        expect(ctx.externalSchoolsLoaded).toBe(true)
-        expect(ctx.externalSchoolsError).toBe('')
-        expect(ctx.externalSchoolsLoading).toBe(false)
-
-        axiosMock.get.mockRejectedValueOnce({
-            response: { data: { message: 'Schulen kaputt' } },
-        })
-        await ctx.loadExternalSchools()
-
-        expect(ctx.externalSchools).toEqual([])
-        expect(ctx.externalSchoolsError).toBe('Schulen kaputt')
-        expect(ctx.externalSchoolsLoading).toBe(false)
-    })
-
     it('loadGroups stores materials and own groups and handles errors', async () => {
         const ctx = createDialogCtx()
 
@@ -444,16 +349,11 @@ describe('MaterialShareDialog', () => {
 
     it('lazy menu open handlers only load when needed', () => {
         const ctx = createDialogCtx({
-            loadExternalSchools: vi.fn(),
             loadGroups: vi.fn(),
-            externalSchoolsLoaded: false,
             materialsGroupsLoaded: false,
             ownGroupsLoaded: true,
         })
 
-        ctx.onExternalSchoolsMenuOpen(false)
-        ctx.onExternalSchoolsMenuOpen(true)
-        expect(ctx.loadExternalSchools).toHaveBeenCalledTimes(1)
 
         ctx.onGroupsMenuOpen('materials', false)
         ctx.onGroupsMenuOpen('materials', true)

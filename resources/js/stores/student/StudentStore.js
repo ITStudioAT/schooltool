@@ -178,7 +178,7 @@ export const useStudentStore = defineStore('StudentStudentStore', {
             }
         },
 
-        async changePassword(newPassword, confirmPassword) {
+        async changePassword(newPassword, confirmPassword, currentPassword) {
             const notification = useNotificationStore()
             const homepageStore = useHomepageStore()
             homepageStore.is_loading++
@@ -186,6 +186,7 @@ export const useStudentStore = defineStore('StudentStudentStore', {
                 await axios.post('/api/homepage/student/change_password', {
                     new_password: newPassword,
                     confirm_password: confirmPassword,
+                    current_password: currentPassword || null,
                 })
                 notification.notify({
                     message: 'Passwort erfolgreich geändert.',

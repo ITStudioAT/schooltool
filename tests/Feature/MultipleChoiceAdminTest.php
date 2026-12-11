@@ -1164,6 +1164,34 @@ test('only the owner controls personal links and disabled links cannot be invite
     $this->patchJson($path.'/settings', [])->assertNotFound();
 });
 
+test('the owner can revoke and renew a link for one attempt', function () {
+    $context = mcAdminContext();
+    $otherStudent = User::factory()->create([
+        'school_id' => $context['school']->id,
+        'schoolyear_id' => $context['student']->schoolyear_id,
+        'is_active' => true,
+    ]);
+    $otherStudent->assignRole('student');
+    $test = mcAdminPublished($context['teacher'], $context['student']);
+    $otherTest = mcAdminPublished($context['teacher'], $otherStudent);
+    $attempt = $test->attempts()->sole();
+    $otherAttempt = $otherTest->attempts()->sole();
+    $token = $attempt->access_token;
+    $path = "/api/admin/multiple-choice/tests/{$test->id}/access-links";
+
+    $this->actingAs($context['teacher'])->patchJson($path, ['enabled' => false, 'attempt_id' => $otherAttempt->id])->assertNotFound();
+    $this->patchJson($path, ['enabled' => false, 'attempt_id' => $attempt->id])->assertOk();
+    expect($attempt->fresh()->accessLinkIsCurrent())->toBeFalse()
+        ->and($otherAttempt->fresh()->accessLinkIsCurrent())->toBeTrue()
+        ->and($test->fresh()->access_links_disabled_at)->toBeNull();
+
+    $this->patchJson($path, ['enabled' => true, 'attempt_id' => $attempt->id])->assertOk();
+    $new = $attempt->fresh();
+    expect($new->accessLinkIsCurrent())->toBeTrue()
+        ->and($new->access_token)->not->toBe($token)
+        ->and($new->access_token_hash)->toBe(hash('sha256', $new->access_token));
+});
+
 test('completed exam logs remain available after exam mode is switched off', function () {
     $context = mcAdminContext();
     $test = mcAdminPublished($context['teacher'], $context['student']);

@@ -378,6 +378,17 @@
 
                     <v-form ref="restaurantPasswordForm" @submit.prevent="submitRestaurantPasswordChange">
                         <v-text-field
+                            v-model="restaurantCurrentPassword"
+                            label="Aktuelles Kennwort"
+                            type="password"
+                            autocomplete="current-password"
+                            hint="Bei der Erstvergabe freilassen"
+                            persistent-hint
+                            variant="outlined"
+                            density="compact"
+                            class="mb-3"
+                            :disabled="restaurantPasswordLoading" />
+                        <v-text-field
                             v-model="restaurantPassword"
                             label="Neues Passwort"
                             type="password"
@@ -1495,6 +1506,7 @@ export default {
             },
             restaurantPassword: '',
             restaurantPasswordConfirmation: '',
+            restaurantCurrentPassword: '',
             restaurantPasswordLoading: false,
             restaurantPasswordError: '',
             restaurantPasswordSuccess: '',
@@ -2268,12 +2280,14 @@ export default {
                         school_id: this.currentSchoolId,
                         new_password: this.restaurantPassword,
                         confirm_password: this.restaurantPasswordConfirmation,
+                        current_password: this.restaurantCurrentPassword || null,
                     },
                 })
 
                 this.restaurantPasswordSuccess = response.data?.message || 'Passwort erfolgreich geändert.'
                 this.restaurantPassword = ''
                 this.restaurantPasswordConfirmation = ''
+                this.restaurantCurrentPassword = ''
                 form?.reset?.()
             } catch (error) {
                 this.restaurantPasswordError = error.response?.data?.message || 'Das Passwort konnte nicht geändert werden.'
@@ -3144,6 +3158,7 @@ export default {
         resetRestaurantPasswordDialogState() {
             this.restaurantPassword = ''
             this.restaurantPasswordConfirmation = ''
+            this.restaurantCurrentPassword = ''
             this.restaurantPasswordLoading = false
             this.restaurantPasswordError = ''
             this.restaurantPasswordSuccess = ''

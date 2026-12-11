@@ -311,6 +311,20 @@ test('prepares only recipients already released in the selected group and rechec
     Http::assertNothingSent();
 });
 
+test('queued assignment notifications are blocked when the responsible teacher is suspended', function (): void {
+    $batch = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview.batch');
+    $this->postJson($this->url.'/action', ['batch_id' => $batch['id'], 'action' => 'send', 'confirmed' => true])->assertOk();
+    $this->teacher->forceFill(['is_active' => false])->save();
+
+    foreach (Queue::pushed(SendTeachingWorkAssignments::class) as $job) {
+        $job->handle(app(TeachingWorkAssignmentMail::class));
+    }
+
+    $this->teacher->forceFill(['is_active' => true])->save();
+    $this->getJson($this->url)->assertOk()->assertJsonPath('preview.batch.recipients.0.state', 'rejected');
+    Http::assertNothingSent();
+});
+
 test('a portal notice preserves imported live task receipts', function () {
     $status = $this->work->status;
     $hash = hash('sha256', 'Versandprotokoll');

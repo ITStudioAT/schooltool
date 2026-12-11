@@ -7,10 +7,13 @@ use App\Models\RegisterDateBooking;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Notifications\StandardEmail;
 use App\Services\RegisterService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Notification;
+use Spatie\Permission\Models\Role;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
@@ -306,8 +309,8 @@ describe('toggle', function () {
     })->throws(ModelNotFoundException::class);
 });
 
-describe('createUserAndSendToken', function () {
-    it('creates a new user', function () {
+describe('sendRegistrationCode', function () {
+    it('sends a code without creating a user', function () {
         $initialCount = User::count();
 
         $data = [
@@ -316,65 +319,10 @@ describe('createUserAndSendToken', function () {
             'email' => 'newuser@example.com',
         ];
 
-        $result = $this->service->createUserAndSendToken($data);
+        $this->service->sendRegistrationCode($data);
 
-        expect(User::count())->toBe($initialCount + 1);
-    });
-
-    it('sets default names for new user', function () {
-        $data = [
-            'school_id' => $this->school->id,
-            'register_id' => $this->register->id,
-            'email' => 'newuser@example.com',
-        ];
-
-        $result = $this->service->createUserAndSendToken($data);
-
-        $user = User::find($result['user_id']);
-
-        expect($user->last_name)->toBe('Nachname neuer Benutzer')
-            ->and($user->first_name)->toBe('Vorname neuer Benutzer');
-    });
-
-    it('leaves the password unset when sending a registration code', function () {
-        $data = [
-            'school_id' => $this->school->id,
-            'register_id' => $this->register->id,
-            'email' => 'newuser@example.com',
-        ];
-
-        $result = $this->service->createUserAndSendToken($data);
-
-        $user = User::find($result['user_id']);
-
-        expect($user->password)->toBeNull();
-    });
-
-    it('returns user_id and step EMAIL_TOKEN', function () {
-        $data = [
-            'school_id' => $this->school->id,
-            'register_id' => $this->register->id,
-            'email' => 'newuser@example.com',
-        ];
-
-        $result = $this->service->createUserAndSendToken($data);
-
-        expect($result)->toHaveKey('user_id')
-            ->and($result['step'])->toBe('EMAIL_TOKEN');
-    });
-
-    it('assigns register to new user', function () {
-        $data = [
-            'school_id' => $this->school->id,
-            'register_id' => $this->register->id,
-            'email' => 'newuser@example.com',
-        ];
-
-        $result = $this->service->createUserAndSendToken($data);
-
-        $user = User::find($result['user_id']);
-
-        expect($user->register_id)->toBe($this->register->id);
+        expect(User::count())->toBe($initialCount);
+        Notification::assertSentOnDemand(StandardEmail::class);
     });
 
     it('throws exception for non-existent school', function () {
@@ -384,7 +332,7 @@ describe('createUserAndSendToken', function () {
             'email' => 'newuser@example.com',
         ];
 
-        $this->service->createUserAndSendToken($data);
+        $this->service->sendRegistrationCode($data);
     })->throws(ModelNotFoundException::class);
 });
 
@@ -450,21 +398,22 @@ describe('checkToken', function () {
 
 describe('integration scenarios', function () {
     it('handles complete registration flow', function () {
-        // Create user
+        Role::findOrCreate('register_user', 'web');
         $createData = [
             'school_id' => $this->school->id,
             'register_id' => $this->register->id,
             'email' => 'complete@example.com',
         ];
 
-        $createResult = $this->service->createUserAndSendToken($createData);
-        $user = User::find($createResult['user_id']);
-
-        // Verify user exists
-        expect($user)->not->toBeNull();
-
-        // Set register to user
-        $this->service->setToUser($user, $this->register->id);
+        $this->service->sendRegistrationCode($createData);
+        $message = Notification::sent(new AnonymousNotifiable, StandardEmail::class)->sole();
+        $user = $this->service->completeRegistration([
+            ...$createData,
+            'token_2fa' => $message->data['token_2fa'],
+            'last_name' => 'Muster',
+        ]);
+        expect($user->register_id)->toBe($this->register->id)
+            ->and($user->hasCurrentMailboxProof())->toBeTrue();
 
         // Make booking
         $bookingData = [

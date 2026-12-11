@@ -420,6 +420,17 @@ test('retraction prevents a queued delivery and re-release requires a newly prep
     Http::assertNothingSent();
 });
 
+test('a queued result is blocked when the responsible teacher is suspended', function (): void {
+    $draft = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data.draft_id');
+    $this->postJson($this->url.'/send', ['draft_id' => $draft, 'date' => $this->date])->assertOk();
+    $this->teacher->forceFill(['is_active' => false])->save();
+
+    runQueuedResultMail();
+
+    $this->assertDatabaseHas(TeachingWorkResultMail::DELIVERIES, ['state' => 'blocked']);
+    Http::assertNothingSent();
+});
+
 test('an address or account change invalidates preparation and a foreign user cannot access the draft', function (): void {
     $draft = $this->postJson($this->url.'/prepare', resultMailPrepareInput($this))->assertOk()->json('data.draft_id');
     $this->students[0]->update(['email' => 'new-address@example.test']);

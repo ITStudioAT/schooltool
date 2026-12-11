@@ -10,10 +10,11 @@ use App\Http\Resources\Admin\RegisterUserResource;
 use App\Models\User;
 use App\Services\RegisterService;
 use App\Services\RegisterUserService;
+use Illuminate\Support\Facades\Gate;
 
 class RegisterUserController extends Controller
 {
-    public function index(RegisterUserIndexRequest $request, RegisterService $registerService)
+    public function index(RegisterUserIndexRequest $request, RegisterService $registerService, RegisterUserService $accounts)
     {
         if (! $auth_user = $this->userHasRole(['admin', 'register_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -51,15 +52,7 @@ class RegisterUserController extends Controller
 
         $count_users_in_register = $register->users()->distinct()->count('users.id');
 
-        $count_deletable_users = User::query()
-            ->where('school_id', $register->school_id)
-            ->whereHas('roles', function ($q) {
-                $q->where('name', 'register_user');
-            })
-            ->whereDoesntHave('registerDateBookings', function ($q) use ($register) {
-                $q->where('register_id', $register->id);
-            })
-            ->count();
+        $count_deletable_users = $accounts->deletableUsers($register)->count();
 
         return response()->json([
             'count_all_register_users' => $count_all_register_users,
@@ -70,15 +63,17 @@ class RegisterUserController extends Controller
         ]);
     }
 
-    public function deleteRegisterUsers(RegisterUserDeleteRegisterUsersRequest $request, RegisterUserService $service)
+    public function deleteRegisterUsers(RegisterUserDeleteRegisterUsersRequest $request, RegisterUserService $service, RegisterService $registers)
     {
         if (! $auth_user = $this->userHasRole(['admin', 'register_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
         $validated = $request->validated();
-        $register_id = $validated['register_id'];
+        $register = $registers->findViewableBy($auth_user, (int) $validated['register_id']);
+        Gate::forUser($auth_user)->authorize('delete', $register);
+        abort_unless((int) $register->school_id === (int) $auth_user->school_id, 404);
 
-        $count = $service->deleteRegisterUsers($auth_user->school_id, (int) $validated['register_id']);
+        $count = $service->deleteRegisterUsers($auth_user->school_id, $register->id);
 
         return response()->json([
             'count' => $count,

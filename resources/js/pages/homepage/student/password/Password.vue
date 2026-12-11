@@ -34,6 +34,15 @@
                 <p class="content-copy">Wähle ein neues, sicheres Passwort für dein Konto.</p>
 
                 <v-form ref="passwordForm" v-model="isFormValid" @submit.prevent="handleSubmit">
+                    <v-text-field
+                        v-model="currentPassword"
+                        label="Aktuelles Kennwort"
+                        type="password"
+                        autocomplete="current-password"
+                        hint="Bei der Erstvergabe freilassen"
+                        persistent-hint
+                        variant="outlined"
+                        class="mb-3" />
                     <div class="password-fields">
                         <!-- New Password -->
                         <v-text-field
@@ -157,6 +166,7 @@ export default {
             showDrawer: false,
             showSuccessDialog: false,
             isFormValid: false,
+            currentPassword: '',
             newPassword: '',
             confirmPassword: '',
             showNewPassword: false,
@@ -238,10 +248,11 @@ export default {
             if (!valid) return
 
             // Call API to change password
-            const success = await this.studentStore.changePassword(this.newPassword, this.confirmPassword)
+            const success = await this.studentStore.changePassword(this.newPassword, this.confirmPassword, this.currentPassword)
 
             if (success) {
                 this.showSuccessDialog = true
+                this.currentPassword = ''
                 this.newPassword = ''
                 this.confirmPassword = ''
                 this.$refs.passwordForm.reset()

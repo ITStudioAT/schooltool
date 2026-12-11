@@ -4,9 +4,40 @@ use App\Models\MaterialV2Attachment;
 use App\Services\MaterialsV2\MaterialV2DocumentTextExtractor;
 use Dompdf\Dompdf;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use Tests\TestCase;
 
 uses(TestCase::class);
+
+it('extracts bounded worksheets without calculating formula cells', function (string $format, string $extension) {
+    $disk = Storage::fake('local');
+    $path = 'fixture.'.$extension;
+    $workbook = new Spreadsheet;
+    $sheet = $workbook->getActiveSheet();
+    $sheet->setCellValue('A1', 'Erlaubter Inhalt');
+    $sheet->setCellValue('A2', '=2+2');
+    $sheet->setCellValue('BL500', 'Innerhalb der Grenzen');
+    $sheet->setCellValue('BM1', 'Außerhalb der Spalten');
+    $sheet->setCellValue('A501', 'Außerhalb der Zeilen');
+    for ($index = 2; $index <= 21; $index++) {
+        $workbook->createSheet()->setTitle('Blatt '.$index);
+    }
+    $writer = IOFactory::createWriter($workbook, $format);
+    $writer->setPreCalculateFormulas(false);
+    $writer->save($disk->path($path));
+    $workbook->disconnectWorksheets();
+
+    $attachment = new MaterialV2Attachment(['disk' => 'local', 'path' => $path, 'original_name' => $path]);
+    $text = app(MaterialV2DocumentTextExtractor::class)->extract($attachment);
+
+    expect($text)->toContain('Erlaubter Inhalt', 'Innerhalb der Grenzen', 'Blatt 20')
+        ->not->toContain('Außerhalb', 'Blatt 21', '=2+2', "\n4\n");
+})->with([
+    'XLSX' => ['Xlsx', 'xlsx'],
+    'XLS' => ['Xls', 'xls'],
+    'ODS' => ['Ods', 'ods'],
+]);
 
 it('extracts and normalizes text files from storage', function () {
     Storage::fake('local');

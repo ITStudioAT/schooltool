@@ -2,14 +2,9 @@
 
 namespace App\Jobs;
 
-use App\Models\User;
-use App\Notifications\StandardEmail;
-use App\Services\EmailAliasResolver;
 use App\Services\PrintRegisterService;
-use App\Services\RegisterService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Notification;
 
 class PrintRegisterExcelJob implements ShouldQueue
 {
@@ -28,28 +23,7 @@ class PrintRegisterExcelJob implements ShouldQueue
      */
     public function handle(): void
     {
-        $user = User::query()->findOrFail($this->user->getKey());
-        $register = (new RegisterService)->findViewableBy($user, (int) $this->data['register_id']);
-
-        $service = new PrintRegisterService;
-        $path = $service->printExcel($register);
-
-        $school = $user->selectedSchool;
-
-        $email = [
-            'from_address' => config('schooltool.noreply_email'),
-            'from_name' => $school['long_name'],
-            'logo' => asset('/storage/images/'.$school['logo']),
-            'subject' => $register->name.': Excel-Datei',
-            'markdown' => 'mails.admin.sendPrint',
-        ];
-
-        Notification::route('mail', EmailAliasResolver::resolveConfigured($user->email))
-            ->notify(new StandardEmail(
-                $email,
-                [
-                    $path,
-                ]
-            ));
+        $service = app(PrintRegisterService::class);
+        $service->sendExport($this->user->getKey(), (int) $this->data['register_id'], $service->printExcel(...), 'Excel-Datei');
     }
 }

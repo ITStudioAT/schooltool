@@ -18,7 +18,10 @@ class TeachingWorkAssignmentMessage
     public function source(TeachingCourseWork $work, User $actor, ?string $date, string $transport): array
     {
         $course = $work->teachingCourse;
-        abort_unless($course && (int) $course->user_id === (int) $actor->id, 403);
+        abort_unless(! $actor->isExplicitlyInactive()
+            && $course && (int) $course->user_id === (int) $actor->id
+            && (int) $course->school_id === (int) $actor->school_id
+            && $actor->hasAnyRole(['admin', 'teaching_admin', 'teacher', 'super_admin']), 403);
         $work->assertStudentReleaseOpen();
         abort_if($transport === 'postmark' && isset($work->status['local_test_copy']['source_work_id']), 422,
             'Für eine Testkopie ist ausschließlich der lokale Testversand möglich.');
@@ -64,6 +67,7 @@ class TeachingWorkAssignmentMessage
 
         return [
             'title' => $work->title,
+            'actor_version' => $actor->auth_session_version,
             'people' => $people->all(),
             'portal_url' => $shareable ? $appUrl.'/student/overview?panel=tasks&course='.$course->id : null,
             'release' => $network ? $network->starts_at : $release['published_at'],

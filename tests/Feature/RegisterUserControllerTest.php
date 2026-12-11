@@ -95,6 +95,7 @@ beforeEach(function () {
     // Create register user without permissions
     $this->registerUser = User::factory()->create([
         'school_id' => $this->school->id,
+        'register_id' => $this->register->id,
         'first_name' => 'Register',
         'last_name' => 'User',
         'email' => 'registeruser@test.com',
@@ -512,34 +513,26 @@ test('index returns count_deletable_users correctly', function () {
     // Create register user with only register_user role and no bookings
     $deletableUser = User::factory()->create([
         'school_id' => $this->school->id,
+        'register_id' => $this->register->id,
         'first_name' => 'Deletable',
         'last_name' => 'User',
         'email' => 'deletable@test.com',
     ]);
     $deletableUser->assignRole('register_user');
 
-    // Attach to register
-    $this->register->users()->attach([
-        $deletableUser->id => [
-            'school_id' => $this->school->id,
-            'schoolyear_id' => $this->schoolyear->id,
-            'register_date_id' => $this->registerDate->id,
-        ],
-    ]);
-
     $response = $this->getJson('/api/admin/register_users?'.http_build_query([
         'register_id' => $this->register->id,
     ]));
 
     $response->assertStatus(200)
+        ->assertJsonPath('count_deletable_users', 2)
         ->assertJsonStructure([
             'count_deletable_users',
             'data',
             'meta',
         ]);
 
-    // Count should be >= 1 (at least the deletable user we created)
-    expect($response->json('count_deletable_users'))->toBeGreaterThanOrEqual(1);
+    expect($response->headers->hasCacheControlDirective('no-store'))->toBeTrue();
 });
 
 test('index excludes users with bookings from deletable count', function () {
@@ -699,6 +692,7 @@ test('delete removes users with only register_user role and no bookings', functi
     // Create deletable user
     $deletableUser = User::factory()->create([
         'school_id' => $this->school->id,
+        'register_id' => $this->register->id,
         'first_name' => 'Deletable',
         'last_name' => 'User',
         'email' => 'deletable@test.com',
@@ -729,6 +723,7 @@ test('delete does not remove users with bookings', function () {
     // Create user with booking
     $userWithBooking = User::factory()->create([
         'school_id' => $this->school->id,
+        'register_id' => $this->register->id,
         'first_name' => 'Booked',
         'last_name' => 'User',
         'email' => 'booked@test.com',
@@ -774,6 +769,7 @@ test('delete keeps users with multiple roles and removes register role', functio
     // Create user with multiple roles
     $multiRoleUser = User::factory()->create([
         'school_id' => $this->school->id,
+        'register_id' => $this->register->id,
         'first_name' => 'Multi',
         'last_name' => 'Role',
         'email' => 'multirole@test.com',
@@ -838,6 +834,7 @@ test('delete returns correct count of deleted users', function () {
     for ($i = 0; $i < 3; $i++) {
         $user = User::factory()->create([
             'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
             'first_name' => "Deletable{$i}",
             'last_name' => 'User',
             'email' => "deletable{$i}@test.com",

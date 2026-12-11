@@ -19,12 +19,13 @@ class AdminEmailCodes
 
     public function issue(User|Teacher $user, AdminEmailCodePurpose $purpose, string $address, ?string $context = null): string
     {
-        $key = $this->key($user, $purpose);
+        $subject = $this->key($user, $purpose);
+        $key = $this->challengeKey($subject, $context);
         $cache = Cache::store('database');
 
         try {
-            return $cache->lock($key, 10)->block(3, function () use ($cache, $key, $user, $address, $context): string {
-                $issueKey = $key.':issued';
+            return $cache->lock($subject, 10)->block(3, function () use ($cache, $subject, $key, $user, $address, $context): string {
+                $issueKey = $subject.':issued';
                 $cache->add($issueKey, 0, now()->addMinutes(self::LIFETIME_MINUTES));
                 abort_if((int) $cache->get($issueKey) >= self::MAX_ISSUES, 429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.');
                 $cache->increment($issueKey);
@@ -37,6 +38,11 @@ class AdminEmailCodes
                     'expires_at' => $expiresAt->timestamp,
                     'attempts' => 0,
                 ], $expiresAt), 503, 'Der Bestätigungscode konnte nicht gespeichert werden.');
+
+                if ($key !== $subject && ($legacy = $cache->get($subject)) !== null
+                    && hash_equals($legacy['binding'] ?? '', $this->digest($subject, $user, $address, $context, ''))) {
+                    $cache->forget($subject);
+                }
 
                 return $code;
             });
@@ -53,26 +59,32 @@ class AdminEmailCodes
         ?string $context = null,
         bool $consume = true,
     ): bool {
-        $key = $this->key($user, $purpose);
+        $subject = $this->key($user, $purpose);
+        $key = $this->challengeKey($subject, $context);
         $cache = Cache::store('database');
 
         try {
-            return $cache->lock($key, 10)->block(3, function () use ($cache, $key, $user, $address, $context, $code, $consume): bool {
-                $challenge = $cache->get($key);
+            return $cache->lock($subject, 10)->block(3, function () use ($cache, $subject, $key, $user, $address, $context, $code, $consume): bool {
+                $challengeKey = $key;
+                $challenge = $cache->get($challengeKey);
+                if ($challenge === null && $context !== null) {
+                    $challengeKey = $subject;
+                    $challenge = $cache->get($challengeKey);
+                }
                 if ($challenge === null || $challenge['expires_at'] <= now()->timestamp
-                    || ! hash_equals($challenge['binding'] ?? '', $this->digest($key, $user, $address, $context, ''))) {
+                    || ! hash_equals($challenge['binding'] ?? '', $this->digest($challengeKey, $user, $address, $context, ''))) {
                     return false;
                 }
 
-                if (hash_equals($challenge['digest'], $this->digest($key, $user, $address, $context, $code))) {
-                    return ! $consume || $cache->forget($key);
+                if (hash_equals($challenge['digest'], $this->digest($challengeKey, $user, $address, $context, $code))) {
+                    return ! $consume || $cache->forget($challengeKey);
                 }
 
                 $challenge['attempts']++;
                 if ($challenge['attempts'] >= self::MAX_ATTEMPTS) {
-                    $cache->forget($key);
+                    $cache->forget($challengeKey);
                 } else {
-                    $cache->put($key, $challenge, now()->setTimestamp($challenge['expires_at']));
+                    $cache->put($challengeKey, $challenge, now()->setTimestamp($challenge['expires_at']));
                 }
 
                 return false;
@@ -84,9 +96,18 @@ class AdminEmailCodes
 
     private function key(User|Teacher $user, AdminEmailCodePurpose $purpose): string
     {
+        if ($user instanceof User && $user->getKey() === null) {
+            return 'pending-email-code:'.$user->school_id.':'.hash('sha256', mb_strtolower(trim($user->email))).':'.$purpose->value;
+        }
+
         $prefix = $user instanceof Teacher ? 'teacher-email-code' : 'admin-email-code';
 
         return "{$prefix}:{$user->school_id}:{$user->getKey()}:{$purpose->value}";
+    }
+
+    private function challengeKey(string $subject, ?string $context): string
+    {
+        return $context === null ? $subject : $subject.':context:'.hash('sha256', $context);
     }
 
     private function digest(string $key, User|Teacher $user, string $address, ?string $context, string $code): string

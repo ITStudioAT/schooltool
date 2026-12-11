@@ -21,6 +21,7 @@ use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionRolledBack;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Notifications\Events\NotificationSending;
@@ -41,6 +42,7 @@ use Laravel\Pulse\Facades\Pulse;
 use Laravel\Sanctum\Events\TokenAuthenticated;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\Sanctum;
+use Symfony\Component\HttpFoundation\Response;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -120,12 +122,9 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(120)->by($actor);
         });
 
-        RateLimiter::for('global', function (Request $request) use ($multipleChoiceActor) {
+        RateLimiter::for('global', function (Request $request) {
             if ($request->is('api/multiple-choice/*')) {
-                $actor = $multipleChoiceActor($request);
-                if (! str_starts_with($actor, 'ip:')) {
-                    return Limit::perMinute(config('spa.global_throttle', 1000))->by('multiple-choice:'.$actor);
-                }
+                return Limit::perMinute(config('spa.multiple_choice_ingress_throttle', 1200))->by('multiple-choice-ingress:'.$request->ip());
             }
 
             return Limit::perMinute(config('spa.global_throttle', 1000))->by($request->ip());
@@ -170,6 +169,32 @@ class AppServiceProvider extends ServiceProvider
             return [
                 Limit::perMinute(10)->by("authentication:{$endpoint}|{$identity}|{$ip}"),
                 Limit::perMinute(60)->by("authentication-ip:{$ip}"),
+            ];
+        });
+
+        RateLimiter::for('account-password', function (Request $request): array {
+            [$email, $school] = match (true) {
+                $request->is('api/admin/login_step_2', 'api/admin/login_step_3') => [$request->input('data.email'), $request->input('data.school.id')],
+                $request->is('api/homepage/restaurant/login_with_password') => [$request->input('data.email'), $request->input('data.school_id')],
+                default => [$request->input('email'), $request->input('school_id')],
+            };
+            if (! is_string($email) || strlen($email) > 255 || ! is_scalar($school)
+                || filter_var($school, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+                return [];
+            }
+            $account = hash('sha256', (int) $school.'|'.Str::lower(trim($email)));
+            $failedPassword = static function (Response $response): bool {
+                if ($response->getStatusCode() === 401) {
+                    return true;
+                }
+                $data = $response instanceof JsonResponse ? $response->getData(true) : [];
+
+                return in_array($data['status'] ?? null, ['password_not_valid', 'RETRY_PASSWORD'], true);
+            };
+
+            return [
+                Limit::perMinutes(3, 12)->by('account-password-short:'.$account)->after($failedPassword),
+                Limit::perMinutes(15, 30)->by('account-password-long:'.$account)->after($failedPassword),
             ];
         });
 

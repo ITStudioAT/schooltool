@@ -30,6 +30,7 @@ use App\Models\UserGroup;
 use App\Services\Materials\MaterialInboxImportStatusStore;
 use App\Services\Materials\MaterialKeywordService;
 use App\Services\Materials\MaterialService;
+use App\Services\Materials\MaterialShareConsent;
 use App\Services\Materials\MaterialShareService;
 use Carbon\Carbon;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -6387,70 +6388,25 @@ test('lookup users excludes the authenticated user from search results', functio
         ->toBe([(int) $match->id]);
 });
 
-test('lookup external user checks selectable school and email', function () {
+test('looks up an external contact only after that person granted consent', function () {
+    $school = School::factory()->create(['long_name' => 'Partnerschule']);
+    $recipient = User::factory()->create(['school_id' => $school->id, 'first_name' => 'Eva', 'last_name' => 'Beispiel']);
+    $recipient->assignRole('materials_admin');
+    $code = app(MaterialShareConsent::class)->issue($recipient);
     $this->actingAs($this->materialsAdmin, 'sanctum');
+    $url = '/api/admin/materials/shares/lookup-external-user';
 
-    $otherSchool = School::factory()->create([
-        'is_selectable' => true,
-        'long_name' => 'Partnerschule',
-    ]);
-    $otherYear = Schoolyear::factory()->create(['school_id' => $otherSchool->id]);
-    $remoteUser = User::factory()->create([
-        'school_id' => $otherSchool->id,
-        'schoolyear_id' => $otherYear->id,
-        'first_name' => 'Eva',
-        'last_name' => 'Extern',
-        'email' => 'eva.extern@test.local',
-    ]);
-    $remoteUser->assignRole('materials_admin');
-
-    $remoteUserWithoutMaterialsRole = User::factory()->create([
-        'school_id' => $otherSchool->id,
-        'schoolyear_id' => $otherYear->id,
-        'first_name' => 'Una',
-        'last_name' => 'Role',
-        'email' => 'no.role@test.local',
-    ]);
-    $remoteUserWithoutMaterialsRole->assignRole('user');
-
-    $this->getJson('/api/admin/materials/shares/lookup-external-user?'.http_build_query([
-        'target_school_id' => $otherSchool->id,
-        'user_email' => 'EVA.EXTERN@test.local',
-    ]))
-        ->assertStatus(200)
-        ->assertJsonPath('data.exists', true)
-        ->assertJsonPath('data.id', (int) $remoteUser->id)
-        ->assertJsonPath('data.school_id', (int) $otherSchool->id)
-        ->assertJsonPath('data.email', 'eva.extern@test.local');
-
-    $this->getJson('/api/admin/materials/shares/lookup-external-user?'.http_build_query([
-        'target_school_id' => $otherSchool->id,
-        'user_email' => 'missing@test.local',
-    ]))
-        ->assertStatus(200)
-        ->assertJsonPath('data.exists', false);
-
-    $this->getJson('/api/admin/materials/shares/lookup-external-user?'.http_build_query([
-        'target_school_id' => $otherSchool->id,
-        'user_email' => 'no.role@test.local',
-    ]))
-        ->assertStatus(200)
-        ->assertJsonPath('data.exists', false);
-
-    $this->getJson('/api/admin/materials/shares/lookup-external-user?'.http_build_query([
-        'target_school_id' => $otherSchool->id,
-        'user_email' => 'not-an-email',
-    ]))
-        ->assertStatus(422)
-        ->assertJsonValidationErrors(['user_email'])
-        ->assertJsonPath('errors.user_email.0', 'Bitte eine gültige E-Mail-Adresse eingeben.');
-
-    $this->getJson('/api/admin/materials/shares/lookup-external-user?'.http_build_query([
-        'target_school_id' => $this->school->id,
-        'user_email' => 'someone@test.local',
-    ]))
-        ->assertStatus(422)
-        ->assertJsonValidationErrors(['target_school_id']);
+    $this->postJson($url, ['consent_code' => $code])->assertOk()
+        ->assertJsonPath('data.label', 'Beispiel Eva')
+        ->assertJsonPath('data.school_label', 'Partnerschule')
+        ->assertJsonMissingPath('data.email');
+    $otherSender = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $otherSender->assignRole('materials_admin');
+    $this->actingAs($otherSender, 'sanctum')->postJson($url, ['consent_code' => $code])
+        ->assertUnprocessable()->assertJsonValidationErrors(['consent_code']);
+    $this->travel(16)->minutes();
+    $this->actingAs($this->materialsAdmin, 'sanctum')->postJson($url, ['consent_code' => $code])
+        ->assertUnprocessable()->assertJsonValidationErrors(['consent_code']);
 });
 
 test('lookup groups validates type and returns category-filtered group lists', function () {
@@ -6964,7 +6920,7 @@ test('cannot patch or delete shares created by another user in the same school',
     ]);
 });
 
-test('can create cross-school user target by school and email', function () {
+test('can create cross-school user target with the recipient\'s contact code', function () {
     $this->actingAs($this->materialsAdmin, 'sanctum');
 
     $otherSchool = School::factory()->create([
@@ -6980,11 +6936,13 @@ test('can create cross-school user target by school and email', function () {
         'email' => 'eva.extern@test.local',
     ]);
 
+    $remoteUser->assignRole('materials_admin');
+    $code = app(MaterialShareConsent::class)->issue($remoteUser);
+
     $this->postJson('/api/admin/materials/shares/targets', [
         'scope_type' => MaterialShareRule::SCOPE_ALL,
         'target_type' => MaterialShareTarget::TARGET_USER,
-        'target_school_id' => $otherSchool->id,
-        'user_email' => 'eva.extern@test.local',
+        'consent_code' => $code,
         'permission' => MaterialShareTarget::PERMISSION_READ_ONLY,
     ])
         ->assertStatus(200)
@@ -7027,37 +6985,14 @@ test('store target validates required and referenced fields for different target
         'permission' => MaterialShareTarget::PERMISSION_READ_ONLY,
     ])
         ->assertStatus(422)
-        ->assertJsonValidationErrors(['target_school_id']);
-
-    $foreignSchool = School::factory()->create(['is_selectable' => true]);
-    $this->postJson('/api/admin/materials/shares/targets', [
-        'scope_type' => MaterialShareRule::SCOPE_ALL,
-        'target_type' => MaterialShareTarget::TARGET_USER,
-        'target_school_id' => $foreignSchool->id,
-        'permission' => MaterialShareTarget::PERMISSION_READ_ONLY,
-    ])
-        ->assertStatus(422)
-        ->assertJsonValidationErrors(['user_email']);
+        ->assertJsonValidationErrors(['consent_code']);
 
     $this->postJson('/api/admin/materials/shares/targets', [
         'scope_type' => MaterialShareRule::SCOPE_ALL,
         'target_type' => MaterialShareTarget::TARGET_USER,
-        'target_school_id' => 999999,
-        'user_email' => 'nobody@test.local',
+        'consent_code' => 'ungültig',
         'permission' => MaterialShareTarget::PERMISSION_READ_ONLY,
-    ])
-        ->assertStatus(422)
-        ->assertJsonValidationErrors(['target_school_id']);
-
-    $this->postJson('/api/admin/materials/shares/targets', [
-        'scope_type' => MaterialShareRule::SCOPE_ALL,
-        'target_type' => MaterialShareTarget::TARGET_USER,
-        'target_school_id' => $foreignSchool->id,
-        'user_email' => 'missing@test.local',
-        'permission' => MaterialShareTarget::PERMISSION_READ_ONLY,
-    ])
-        ->assertStatus(422)
-        ->assertJsonValidationErrors(['user_id']);
+    ])->assertUnprocessable()->assertJsonValidationErrors(['consent_code']);
 
     $this->postJson('/api/admin/materials/shares/targets', [
         'scope_type' => MaterialShareRule::SCOPE_ALL,
@@ -7332,7 +7267,7 @@ test('share mutation endpoints return 409 when share tables are missing but look
     $this->getJson('/api/admin/materials/shares/lookup-schools')
         ->assertStatus(200);
 
-    $this->getJson('/api/admin/materials/shares/lookup-external-user?target_school_id=1&user_email=test%40example.com')
+    $this->postJson('/api/admin/materials/shares/lookup-external-user', ['consent_code' => str_repeat('T', 32)])
         ->assertStatus(422);
 
     $this->getJson('/api/admin/materials/shares/lookup-groups?type=materials')

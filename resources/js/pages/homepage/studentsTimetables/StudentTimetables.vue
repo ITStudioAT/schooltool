@@ -131,9 +131,7 @@
                     <h2>Code eingeben</h2>
                 </div>
                 <p class="login-copy">
-                    Ein 6-stelliger Code wurde an
-                    <strong>{{ login_email }}</strong>
-                    gesendet.
+                    Wenn die Adresse <strong>{{ login_email }}</strong> für SEPP freigeschaltet ist, erhältst du einen 6-stelligen Code.
                 </p>
 
                 <v-form ref="codeForm" v-model="is_code_valid" @submit.prevent="submitCode">

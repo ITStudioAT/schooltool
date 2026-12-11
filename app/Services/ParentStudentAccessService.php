@@ -157,7 +157,7 @@ class ParentStudentAccessService
             return null;
         }
 
-        $student = $studentService->createUserFromImport116($importStudent);
+        $student = $studentService->createUserFromImport116($importStudent, preserveExistingEmail: true);
         if (! $this->isActiveStudentUser($student)) {
             return null;
         }

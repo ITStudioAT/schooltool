@@ -9,6 +9,8 @@ use App\Models\User;
 use App\Services\PrintRegisterService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Spatie\LaravelPdf\Facades\Pdf;
 use Spatie\SimpleExcel\SimpleExcelReader;
 use Tests\TestCase;
@@ -435,6 +437,35 @@ describe('printDate', function () {
 });
 
 describe('printExcel', function () {
+    it('isolates same-name exports and writes booking labels as literal text', function () {
+        $this->freezeSecond();
+        $otherSchool = School::factory()->create();
+        $otherRegister = Register::factory()->create([
+            'school_id' => $otherSchool->id,
+            'name' => $this->register->name,
+        ]);
+        foreach ([$this->register->id => '= Raumnummer', $otherRegister->id => 'Raum B'] as $registerId => $label) {
+            $date = RegisterDate::factory()->create(['register_id' => $registerId, 'supervisor' => $label]);
+            RegisterDateBooking::factory()->create([
+                'register_id' => $registerId,
+                'register_date_id' => $date->id,
+                'user_id' => $this->user->id,
+            ]);
+        }
+
+        $first = $this->service->printExcel($this->register);
+        $second = $this->service->printExcel($otherRegister);
+        expect(basename($first))->toBe(basename($second))
+            ->and(dirname($first))->not->toBe(dirname($second));
+        foreach ([$first => '= Raumnummer', $second => 'Raum B'] as $path => $label) {
+            $file = IOFactory::load($path);
+            $cell = $file->getActiveSheet()->getCell('E2');
+            expect((string) $cell->getValue())->toBe($label)
+                ->and(in_array($cell->getDataType(), [DataType::TYPE_STRING, DataType::TYPE_INLINE], true))->toBeTrue();
+            $file->disconnectWorksheets();
+        }
+    });
+
     it('throws exception when register does not exist', function () {
         $data = ['register_id' => 99999];
 

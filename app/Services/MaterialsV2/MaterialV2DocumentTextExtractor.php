@@ -7,8 +7,12 @@ use App\Services\OfficeDocumentArchiveValidator;
 use App\Services\PdfTextExtractor;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory as SpreadsheetIOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use RuntimeException;
+use Stringable;
 use ZipArchive;
 
 class MaterialV2DocumentTextExtractor
@@ -232,34 +236,60 @@ class MaterialV2DocumentTextExtractor
 
     private function extractSpreadsheet(string $path): string
     {
-        $spreadsheet = SpreadsheetIOFactory::load($path);
-        $lines = [];
+        $reader = SpreadsheetIOFactory::createReaderForFile($path, ['Xlsx', 'Xls', 'Ods']);
+        $reader->setReadDataOnly(true);
+        $reader->setReadEmptyCells(false);
+        $reader->setLoadSheetsOnly(array_slice($reader->listWorksheetNames($path), 0, 20));
+        $reader->setReadFilter(new class implements IReadFilter
+        {
+            private int $acceptedCells = 0;
 
-        foreach ($spreadsheet->getWorksheetIterator() as $sheetIndex => $worksheet) {
-            if ($sheetIndex >= 20) {
-                break;
-            }
-
-            $lines[] = $worksheet->getTitle();
-            foreach ($worksheet->toArray(null, true, true, false) as $rowIndex => $row) {
-                if ($rowIndex >= 500) {
-                    break;
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+            {
+                if ($row > 500 || $this->acceptedCells >= 60_000 || Coordinate::columnIndexFromString($columnAddress) > 64) {
+                    return false;
                 }
 
-                $line = collect($row)
-                    ->map(fn (mixed $value): string => trim((string) $value))
-                    ->filter()
-                    ->implode(' ');
+                $this->acceptedCells++;
 
-                if ($line !== '') {
-                    $lines[] = $line;
-                }
+                return true;
             }
+        });
+
+        $spreadsheet = $reader->load($path);
+        try {
+            $text = '';
+            foreach ($spreadsheet->getWorksheetIterator() as $worksheet) {
+                $text .= $worksheet->getTitle()."\n";
+                $lastRow = null;
+                foreach ($worksheet->getCoordinates() as $address) {
+                    $cell = $worksheet->getCell($address);
+                    if ($cell->getDataType() === DataType::TYPE_FORMULA) {
+                        continue;
+                    }
+                    $value = $cell->getValue();
+                    if (! is_scalar($value) && ! $value instanceof Stringable) {
+                        continue;
+                    }
+                    $value = trim((string) $value);
+                    if ($value === '') {
+                        continue;
+                    }
+
+                    $row = $cell->getRow();
+                    $text .= ($lastRow === $row ? ' ' : "\n").$value;
+                    $lastRow = $row;
+                    if (strlen($text) >= 4 * self::MAX_EXTRACTED_CHARACTERS) {
+                        break 2;
+                    }
+                }
+                $text .= "\n";
+            }
+
+            return $text;
+        } finally {
+            $spreadsheet->disconnectWorksheets();
         }
-
-        $spreadsheet->disconnectWorksheets();
-
-        return implode("\n", $lines);
     }
 
     private function extractRtf(string $path): string

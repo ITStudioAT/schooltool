@@ -23,26 +23,29 @@ class StudentsTimetablesStudentService
 
     public function importStudentForSchoolyear(string $email, int $schoolId, int $schoolyearId): ?Import116
     {
-        return Import116::query()
-            ->where('email', $email)
-            ->where('school_id', $schoolId)
-            ->where('schoolyear_id', $schoolyearId)
-            ->first();
+        return app(StudentService::class)->importForLoginMailbox($email, $schoolId, $schoolyearId, $this->userForSchool($email, $schoolId));
     }
 
-    public function createOrUpdateUserFromImport116(Import116 $import116User): User
+    public function createOrUpdateUserFromImport116(Import116 $import116User, ?User $verifiedCandidate = null): User
     {
         $importEmail = trim((string) ($import116User->email ?? ''));
         $resolvedEmail = $importEmail !== '' ? $importEmail : "import116.{$import116User->id}@schooltool.noemail";
 
         $user = $this->resolveExistingImportUser($import116User);
+        if ($verifiedCandidate && ($user || $verifiedCandidate->exists)) {
+            abort_unless($user && $user->is($verifiedCandidate)
+                && $user->auth_session_version === $verifiedCandidate->auth_session_version
+                && $user->email === $verifiedCandidate->email, 409, 'Bitte melden Sie sich erneut an.');
+        }
         $this->rejectExplicitlySuspendedUser($user);
 
         if (! $user) {
             $user = new User;
         }
 
-        if ($importEmail !== '' && $this->canUseEmailForUser($user, $importEmail)) {
+        if ($user->exists && filled($user->email)) {
+            $resolvedEmail = $user->email;
+        } elseif ($importEmail !== '' && $this->canUseEmailForUser($user, $importEmail)) {
             $resolvedEmail = $importEmail;
         } elseif (trim((string) $user->email) !== '') {
             $resolvedEmail = trim((string) $user->email);
@@ -74,10 +77,13 @@ class StudentsTimetablesStudentService
         return $user;
     }
 
-    public function loginCandidateForImport116(Import116 $import116User): User
+    public function loginCandidateForImport116(Import116 $import116User, string $address): ?User
     {
         $user = $this->resolveExistingImportUser($import116User);
-        $this->rejectExplicitlySuspendedUser($user);
+        if ($user && (strcasecmp(trim((string) $user->email), trim($address)) !== 0
+            || ($user->isExplicitlyInactive() && $user->auth_session_version !== null))) {
+            return null;
+        }
 
         if ($user) {
             return $user;

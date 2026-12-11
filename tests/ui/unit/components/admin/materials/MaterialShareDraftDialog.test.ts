@@ -39,24 +39,12 @@ describe('MaterialShareDraftDialog', () => {
         axiosMock.post.mockReset()
     })
 
-    it('initializes dialog state and lazily loads schools', () => {
-        const loadExternalSchools = vi.fn()
-        const ctx = createDialogCtx({
-            loadExternalSchools,
-            externalSchoolsLoaded: false,
-            recipientMode: 'group',
-            shareMode: 'full_access',
-            selectedExternalSchoolId: 5,
-            externalUserEmail: 'x@y.z',
-        })
-
+    it('resets the selected recipient and contact code when reopening', () => {
+        const ctx = createDialogCtx({ recipientMode: 'external_person', shareMode: 'full_access', externalConsentCode: 'AbCd'.repeat(8) })
         ctx.initializeDialogState()
-
         expect(ctx.recipientMode).toBe('same_school_person')
         expect(ctx.shareMode).toBe('read_only')
-        expect(ctx.selectedExternalSchoolId).toBeNull()
-        expect(ctx.externalUserEmail).toBe('')
-        expect(loadExternalSchools).toHaveBeenCalledTimes(1)
+        expect(ctx.externalConsentCode).toBe('')
     })
 
     it('exposes the staged group master and category options', () => {
@@ -222,44 +210,17 @@ describe('MaterialShareDraftDialog', () => {
         expect(ctx.sameSchoolSearchError).toBe('')
     })
 
-    it('checks external user email and sets recipient when user exists', async () => {
-        const ctx = createDialogCtx({
-            recipientMode: 'external_person',
-            selectedExternalSchoolId: 9,
-            externalSchools: [{ id: 9, label: 'CDGym' }],
-            externalUserEmail: 'EXTERN@test.local',
-        })
-
-        axiosMock.get.mockResolvedValueOnce({
-            data: {
-                data: {
-                    exists: true,
-                    label: 'Extern Eva',
-                    school_label: 'CDGym',
-                    email: 'extern@test.local',
-                },
-            },
-        })
+    it('uses the exact contact code when staging an external recipient', async () => {
+        const consentCode = 'AbCd'.repeat(8)
+        const ctx = createDialogCtx({ recipientMode: 'external_person', externalConsentCode: consentCode })
+        axiosMock.post.mockResolvedValueOnce({ data: { data: { label: 'Extern Eva', school_label: 'CDGym' } } })
 
         await ctx.checkExternalUser()
 
-        expect(axiosMock.get).toHaveBeenCalledWith('/api/admin/materials/shares/lookup-external-user', {
-            params: {
-                target_school_id: 9,
-                user_email: 'extern@test.local',
-            },
-        })
-        expect(ctx.externalUserLookupError).toBe('')
+        expect(axiosMock.post).toHaveBeenCalledWith('/api/admin/materials/shares/lookup-external-user', { consent_code: consentCode })
         expect(ctx.selectedRecipient).toMatchObject({
-            type: 'external_person',
-            typeLabel: 'Person (andere Schule)',
-            label: 'Extern Eva',
-            metaLabel: 'CDGym',
-            payload: {
-                target_type: 'user',
-                target_school_id: 9,
-                user_email: 'extern@test.local',
-            },
+            type: 'external_person', label: 'Extern Eva', metaLabel: 'CDGym',
+            payload: { target_type: 'user', consent_code: consentCode },
         })
     })
 

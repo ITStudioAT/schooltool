@@ -210,7 +210,8 @@ class TeachingWorkResultMail
                 $transport = $this->transport($work, $actor);
                 abort_unless($transport === $delivery->transport && $transport === $prepared->transport, 409);
                 $draft = $this->open($prepared);
-                abort_unless($draft['course_id'] === $work->teaching_course_id
+                abort_unless(($draft['actor_version'] ?? null) === hash('sha256', (string) $actor->auth_session_version)
+                    && $draft['course_id'] === $work->teaching_course_id
                     && $draft['bindings'][$delivery->student_id]['record_checksum'] === $delivery->revision, 409);
                 $message = collect($draft['messages'])->firstWhere('student_id', $delivery->student_id);
                 $source = $this->source($work, $actor, $prepared->slot === 'all' ? null : $prepared->slot, $transport, $delivery->id);
@@ -295,7 +296,7 @@ class TeachingWorkResultMail
 
     private function transport(TeachingCourseWork $work, User $actor): string
     {
-        abort_unless($work->teachingCourse && (int) $work->teachingCourse->user_id === (int) $actor->id
+        abort_unless(! $actor->isExplicitlyInactive() && $work->teachingCourse && (int) $work->teachingCourse->user_id === (int) $actor->id
             && (int) $work->teachingCourse->school_id === (int) $actor->school_id
             && (int) $work->teachingCourse->schoolyear_id === (int) $actor->schoolyear_id
             && $actor->hasAnyRole(['admin', 'teaching_admin', 'teacher', 'super_admin']), 403, 'Nur die zuständige Lehrkraft kann Ergebnisbenachrichtigungen versenden.');
@@ -398,7 +399,8 @@ class TeachingWorkResultMail
                     'paragraphs' => $paragraphs, 'resultUrl' => $url, 'resultNote' => $note, 'signature' => $identity['signature']])->render()];
         }
 
-        return [...$identity, 'course_id' => $work->teaching_course_id, 'subject' => $subject, 'body' => $body, 'student_ids' => $ids, 'messages' => $messages,
+        return [...$identity, 'actor_version' => hash('sha256', (string) $actor->auth_session_version),
+            'course_id' => $work->teaching_course_id, 'subject' => $subject, 'body' => $body, 'student_ids' => $ids, 'messages' => $messages,
             'bindings' => array_intersect_key($source['bindings'], array_flip($ids)), 'visibility' => $work->status['grade_visibility']['changed_at'] ?? null];
     }
 

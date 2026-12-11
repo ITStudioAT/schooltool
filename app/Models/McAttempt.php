@@ -9,6 +9,8 @@ use Illuminate\Validation\ValidationException;
 
 class McAttempt extends Model
 {
+    public const ACCESS_LINK_LIFETIME_DAYS = 30;
+
     protected $fillable = [
         'test_id', 'student_id', 'student_name', 'email', 'questions', 'answers',
         'ready_at', 'started_at', 'submitted_at', 'completed_at', 'completion_reason',
@@ -24,12 +26,13 @@ class McAttempt extends Model
         'ready_at' => 'immutable_datetime', 'started_at' => 'immutable_datetime',
         'submitted_at' => 'immutable_datetime', 'completed_at' => 'immutable_datetime',
         'closes_at' => 'immutable_datetime', 'invited_at' => 'immutable_datetime', 'reopened_until' => 'immutable_datetime', 'reopen_history' => 'array',
+        'access_link_expires_at' => 'immutable_datetime',
     ];
 
     protected static function booted(): void
     {
         static::updating(function (self $attempt): void {
-            if ($attempt->isDirty(['test_id', 'student_id', 'questions', 'access_token_hash', 'access_token', 'reopened_until', 'reopen_history', 'closes_at', 'pause_seconds', 'activity_state'])) {
+            if ($attempt->isDirty(['test_id', 'student_id', 'questions', 'access_token_hash', 'access_token', 'access_link_expires_at', 'reopened_until', 'reopen_history', 'closes_at', 'pause_seconds', 'activity_state'])) {
                 throw ValidationException::withMessages(['attempt' => 'Die persönliche Zuteilung ist unveränderlich.']);
             }
             if ($attempt->getRawOriginal('completed_at') !== null
@@ -37,6 +40,13 @@ class McAttempt extends Model
                 throw ValidationException::withMessages(['attempt' => 'Ein abgeschlossener Versuch ist unveränderlich.']);
             }
         });
+    }
+
+    public function accessLinkIsCurrent(): bool
+    {
+        $expiresAt = $this->access_link_expires_at ?? $this->created_at?->copy()->addDays(self::ACCESS_LINK_LIFETIME_DAYS);
+
+        return filled($this->access_token_hash) && $expiresAt?->isFuture() === true;
     }
 
     public function closingDeadline(?McTest $test = null): ?CarbonImmutable
