@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -23,6 +24,15 @@ class FileUploadService
     private const LOCK_SECONDS = 15;
 
     private const LOCK_WAIT_SECONDS = 5;
+
+    private const STAGING_BUDGET_LOCK = 'chunk-upload:staging-budget';
+
+    private const STAGING_METADATA_BYTES = 4096;
+
+    private const IMMUTABLE_LOCK_SECONDS = 300;
+
+    // Keep the scoped UUID path within the import history's 255-character source_path.
+    private const IMMUTABLE_MAX_BASENAME_LENGTH = 140;
 
     private const MAX_XLSX_ARCHIVE_ENTRIES = 20_000;
 
@@ -62,6 +72,7 @@ class FileUploadService
         ?Request $request = null,
         string $profile = 'default',
         ?int $maxBytes = null,
+        array $scope = [],
     ): string {
         $request ??= request();
         $configuration = $this->profile($profile, $maxBytes);
@@ -71,14 +82,13 @@ class FileUploadService
             $this->throwFileTooLarge();
         }
 
-        $id = Str::uuid()->toString();
-        $directory = $this->createUploadDirectory($id);
         $originalName = $this->normalizedOriginalName($request->header('Upload-Name'));
         $this->assertAllowedExtension($originalName, $configuration['allowed_extensions']);
+        $owner = $this->requestOwner($request);
 
         $metadata = [
-            'id' => $id,
-            'owner' => $this->requestOwner($request),
+            'owner' => $owner,
+            ...($scope === [] ? [] : ['scope' => $scope]),
             'endpoint' => $this->requestEndpoint($request),
             'profile' => $profile,
             'max_bytes' => $configuration['max_bytes'],
@@ -93,23 +103,133 @@ class FileUploadService
         $bytes = is_string($bytes) ? $bytes : '';
 
         if (strlen($bytes) > $configuration['max_bytes']) {
-            $this->discardUpload($directory);
             $this->throwFileTooLarge();
         }
 
         if ($declaredLength !== null && strlen($bytes) > $declaredLength) {
-            $this->discardUpload($directory);
             $this->throwInvalidUpload('Der Upload enthält mehr Daten als angekündigt.');
         }
 
-        $this->writeMetadata($directory, $metadata);
+        $reservation = [
+            'school_id' => $this->requestSchoolId($request),
+            'bytes' => max(1, $declaredLength ?? $configuration['max_bytes']),
+        ];
+        [$id, $directory] = $this->beginUpload($metadata, $reservation);
 
-        if ($bytes !== '' && file_put_contents($this->partPath($directory), $bytes, LOCK_EX) === false) {
-            $this->discardUpload($directory);
-            abort(500, 'Der Upload konnte nicht zwischengespeichert werden.');
+        if ($bytes !== '') {
+            if (! $this->hasStagingSpace($directory, strlen($bytes) + self::STAGING_METADATA_BYTES)) {
+                $this->discardUpload($directory);
+                $this->throwStagingSpaceUnavailable();
+            }
+            if (@file_put_contents($this->partPath($directory), $bytes, LOCK_EX) !== strlen($bytes)) {
+                $this->discardUpload($directory);
+                abort(500, 'Der Upload konnte nicht zwischengespeichert werden.');
+            }
         }
 
         return $id;
+    }
+
+    /**
+     * @param  array<string, mixed>  $metadata
+     * @param  array{school_id: int, bytes: int}  $reservation
+     * @return array{string, string}
+     */
+    private function beginUpload(array $metadata, array $reservation): array
+    {
+        return $this->withStagingBudgetLock(function () use ($metadata, $reservation): array {
+            $this->assertStagingBudget($metadata['owner']['user_id'], $reservation['school_id'], $reservation['bytes']);
+            $metadata['reservation'] = $reservation;
+            $id = Str::uuid()->toString();
+            $directory = $this->createUploadDirectory($id);
+            $this->writeMetadata($directory, ['id' => $id, ...$metadata]);
+
+            return [$id, $directory];
+        });
+    }
+
+    private function withStagingBudgetLock(Closure $operation): mixed
+    {
+        try {
+            return Cache::lock(self::STAGING_BUDGET_LOCK, self::IMMUTABLE_LOCK_SECONDS)
+                ->block(self::LOCK_WAIT_SECONDS, $operation);
+        } catch (LockTimeoutException) {
+            abort(423, 'Upload-Speicher wird gerade geprüft. Bitte erneut versuchen.');
+        }
+    }
+
+    private function assertStagingBudget(?string $ownerId, int $schoolId, int $bytes, ?string $resumingDirectory = null): void
+    {
+        $root = $this->tempRoot();
+        $this->ensureDirectory($root);
+        $ownerBytes = $schoolBytes = $globalBytes = $bytes;
+        $ownerUploads = $schoolUploads = $globalUploads = 1;
+        $resumedPartBytes = $resumingDirectory === null ? 0 : (int) $this->stagedPartBytes($resumingDirectory);
+        $unwrittenBytes = max(0, $bytes - $resumedPartBytes) + self::STAGING_METADATA_BYTES;
+        foreach (File::directories($root) as $directory) {
+            if (($resumingDirectory !== null && basename($directory) === basename($resumingDirectory))
+                || ! $this->isValidUploadId(basename($directory)) || is_link($directory) || ! $this->pathIsWithin($directory, $root)) {
+                continue;
+            }
+            $metadata = $this->readMetadata($directory, false);
+            $reservation = $metadata['reservation'] ?? null;
+            $partBytes = $this->stagedPartBytes($directory);
+            if (isset($metadata['verified']) && $partBytes === false) {
+                // Completed Import 116 receipts contain metadata only. The archive has its own lifecycle.
+                $globalBytes += self::STAGING_METADATA_BYTES;
+
+                continue;
+            }
+            $reservedBytes = max(1, (int) $partBytes, (int) ($reservation['bytes'] ?? $metadata['declared_length'] ?? $metadata['max_bytes'] ?? 0));
+            $globalBytes += $reservedBytes;
+            $unwrittenBytes += $reservedBytes - (int) $partBytes;
+            $globalUploads++;
+            if (is_array($reservation) && $ownerId !== null && ($metadata['owner']['user_id'] ?? null) === $ownerId) {
+                $ownerBytes += $reservedBytes;
+                $ownerUploads++;
+            }
+            if ($schoolId > 0 && ($reservation['school_id'] ?? null) === $schoolId) {
+                $schoolBytes += $reservedBytes;
+                $schoolUploads++;
+            }
+        }
+
+        $limits = config('schooltool.chunk_uploads.staging_budget');
+        abort_if(
+            $globalBytes > $limits['global_bytes'] || $globalUploads > $limits['global_uploads']
+            || ($ownerId !== null && ($ownerBytes > $limits['owner_bytes'] || $ownerUploads > $limits['owner_uploads']))
+            || ($schoolId > 0 && ($schoolBytes > $limits['school_bytes'] || $schoolUploads > $limits['school_uploads'])),
+            429,
+            'Der temporäre Upload-Speicher ist ausgelastet. Bitte schließen Sie laufende Uploads ab oder versuchen Sie es später erneut.',
+        );
+        if (! $this->hasStagingSpace($root, $unwrittenBytes)) {
+            $this->throwStagingSpaceUnavailable();
+        }
+    }
+
+    private function stagedPartBytes(string $directory): int|false
+    {
+        $part = $this->partPath($directory);
+        clearstatcache(true, $part);
+
+        return is_file($part) && ! is_link($part) ? @filesize($part) : false;
+    }
+
+    private function hasStagingSpace(string $directory, int $bytes): bool
+    {
+        $available = $this->stagingFreeBytes($directory);
+
+        return $available !== false && $available >= $bytes;
+    }
+
+    protected function stagingFreeBytes(string $directory): float|false
+    {
+        return @disk_free_space($directory);
+    }
+
+    private function throwStagingSpaceUnavailable(): never
+    {
+        abort(507, 'Für den temporären Upload ist derzeit nicht genug Speicher verfügbar.');
     }
 
     /**
@@ -122,29 +242,35 @@ class FileUploadService
         ?array $fit = null,
         string $profile = 'default',
         ?int $maxBytes = null,
+        array $scope = [],
+        ?Closure $afterImmutableUpload = null,
     ): string|Response {
         $id = $this->validatedUploadId($request->query('patch'));
-        $directory = $this->existingUploadDirectory($id);
-
         try {
-            return Cache::lock("chunk-upload:{$id}", self::LOCK_SECONDS)
+            $lockSeconds = $afterImmutableUpload ? self::IMMUTABLE_LOCK_SECONDS : self::LOCK_SECONDS;
+
+            return Cache::lock("chunk-upload:{$id}", $lockSeconds)
                 ->block(self::LOCK_WAIT_SECONDS, function () use (
                     $request,
-                    $directory,
+                    $id,
                     $uploadPath,
                     $newName,
                     $fit,
                     $profile,
                     $maxBytes,
+                    $scope,
+                    $afterImmutableUpload,
                 ): string|Response {
                     return $this->appendChunk(
                         $request,
-                        $directory,
+                        $this->existingUploadDirectory($id),
                         $uploadPath,
                         $newName,
                         $fit,
                         $profile,
                         $maxBytes,
+                        $scope,
+                        $afterImmutableUpload,
                     );
                 });
         } catch (LockTimeoutException) {
@@ -170,24 +296,56 @@ class FileUploadService
                 continue;
             }
 
-            $metadata = $this->readMetadata($directory, false);
-            $lastActivity = is_string($metadata['last_activity_at'] ?? null)
-                ? rescue(fn () => Carbon::parse($metadata['last_activity_at']), report: false)
-                : null;
-            $fallbackTimestamp = filemtime($directory);
-            $expired = $lastActivity
-                ? $lastActivity->isBefore($expiresBefore)
-                : $fallbackTimestamp !== false && $fallbackTimestamp < $expiresBefore->getTimestamp();
+            $deleted += (int) Cache::lock("chunk-upload:{$id}", self::LOCK_SECONDS)->get(function () use ($directory, $expiresBefore): bool {
+                clearstatcache(true, $directory);
+                if (! is_dir($directory)) {
+                    return false;
+                }
+                $metadata = $this->readMetadata($directory, false);
+                $lastActivity = is_string($metadata['last_activity_at'] ?? null)
+                    ? rescue(fn () => Carbon::parse($metadata['last_activity_at']), report: false)
+                    : null;
+                $fallbackTimestamp = filemtime($directory);
+                $expired = $lastActivity
+                    ? $lastActivity->isBefore($expiresBefore)
+                    : $fallbackTimestamp !== false && $fallbackTimestamp < $expiresBefore->getTimestamp();
+                if (! $expired) {
+                    return false;
+                }
+                $this->discardUpload($directory);
+                clearstatcache(true, $directory);
 
-            if (! $expired) {
-                continue;
-            }
-
-            $this->discardUpload($directory);
-            $deleted++;
+                return ! is_dir($directory);
+            });
         }
 
         return $deleted;
+    }
+
+    public function immutableUploadOffset(Request $request, string $profile, array $scope): int
+    {
+        $id = $this->validatedUploadId($request->query('patch'));
+        try {
+            return Cache::lock("chunk-upload:{$id}", self::IMMUTABLE_LOCK_SECONDS)
+                ->block(self::LOCK_WAIT_SECONDS, function () use ($request, $id, $profile, $scope): int {
+                    $directory = $this->existingUploadDirectory($id);
+                    $metadata = $this->readMetadata($directory);
+                    $this->assertUploadAccess($request, $metadata, $profile);
+                    $this->assertImmutableUploadScope($metadata, $directory, $scope);
+                    if ($metadata['verified']['notified'] ?? false) {
+                        return (int) $metadata['declared_length'];
+                    }
+
+                    $partPath = $this->partPath($directory);
+                    clearstatcache(true, $partPath);
+                    $size = is_file($partPath) ? (int) filesize($partPath) : 0;
+
+                    // Retry at the beginning if the last chunk had been written but the job might not have been dispatched.
+                    return $size === ($metadata['declared_length'] ?? null) ? 0 : $size;
+                });
+        } catch (LockTimeoutException) {
+            abort(423, 'Der Upload wird bereits verarbeitet. Bitte erneut versuchen.');
+        }
     }
 
     /**
@@ -201,11 +359,17 @@ class FileUploadService
         ?array $fit,
         string $profile,
         ?int $maxBytes,
+        array $scope,
+        ?Closure $afterImmutableUpload,
     ): string|Response {
         $metadata = $this->readMetadata($directory);
         $this->assertUploadAccess($request, $metadata, $profile);
+        if ($afterImmutableUpload) {
+            $this->assertImmutableUploadScope($metadata, $directory, $scope);
+        }
 
         $configuration = $this->profile($profile, $maxBytes);
+        $metadata = $this->reserveExistingUpload($request, $directory, $metadata, $configuration['max_bytes']);
         $effectiveMaxBytes = min(
             (int) ($metadata['max_bytes'] ?? $configuration['max_bytes']),
             $configuration['max_bytes'],
@@ -232,6 +396,7 @@ class FileUploadService
             $this->throwInvalidUpload('Die angekündigte Uploadgröße hat sich geändert.');
         }
 
+        $effectiveMaxBytes = min($effectiveMaxBytes, (int) ($metadata['reservation']['bytes'] ?? PHP_INT_MAX));
         $metadata['declared_length'] = $storedDeclaredLength ?? $declaredLength;
         $originalName = $this->resolveOriginalName($request, $metadata);
         $this->assertAllowedExtension($originalName, $allowedExtensions);
@@ -240,6 +405,10 @@ class FileUploadService
 
         $bytes = $request->getContent();
         $bytes = is_string($bytes) ? $bytes : '';
+
+        if ($afterImmutableUpload && isset($metadata['verified'])) {
+            return $this->finishImmutableUpload($request, $directory, $uploadPath, $metadata, $bytes, $afterImmutableUpload);
+        }
 
         if ($bytes === '') {
             $this->writeMetadata($directory, $metadata);
@@ -250,7 +419,18 @@ class FileUploadService
         $partPath = $this->partPath($directory);
         clearstatcache(true, $partPath);
         $currentSize = is_file($partPath) ? (int) (filesize($partPath) ?: 0) : 0;
-        $nextSize = $currentSize + strlen($bytes);
+        $append = true;
+        if ($afterImmutableUpload) {
+            $offset = $this->uploadOffset($request);
+            abort_if($offset === null && $currentSize > 0, 409, 'Für die Fortsetzung fehlt die Upload-Position.');
+            $offset ??= 0;
+            if ($offset !== $currentSize) {
+                abort_unless($offset < $currentSize && $this->matchesUploadBytes($partPath, $offset, $bytes), 409,
+                    'Die Upload-Position stimmt nicht überein.');
+                $append = false;
+            }
+        }
+        $nextSize = $currentSize + ($append ? strlen($bytes) : 0);
         $expectedSize = $metadata['declared_length'];
 
         if ($nextSize > $effectiveMaxBytes) {
@@ -263,8 +443,14 @@ class FileUploadService
             $this->throwInvalidUpload('Der Upload enthält mehr Daten als angekündigt.');
         }
 
-        if (file_put_contents($partPath, $bytes, FILE_APPEND | LOCK_EX) === false) {
-            abort(500, 'Der Upload-Teil konnte nicht gespeichert werden.');
+        if ($append) {
+            if (! $this->hasStagingSpace($directory, strlen($bytes) + self::STAGING_METADATA_BYTES)) {
+                $this->throwStagingSpaceUnavailable();
+            }
+            if (@file_put_contents($partPath, $bytes, FILE_APPEND | LOCK_EX) !== strlen($bytes)) {
+                $this->discardUpload($directory);
+                abort(500, 'Der Upload-Teil konnte nicht gespeichert werden.');
+            }
         }
 
         $this->writeMetadata($directory, $metadata);
@@ -275,6 +461,19 @@ class FileUploadService
 
         $this->validateCompletedFile($partPath, $originalName, $allowedExtensions);
         $request->attributes->set('upload_original_name', $originalName);
+
+        if ($afterImmutableUpload) {
+            $sha256 = hash_file('sha256', $partPath);
+            abort_unless(is_string($sha256), 500, 'Die Importdatei konnte nicht geprüft werden.');
+            $metadata['verified'] = [
+                'name' => $this->immutableDestinationName($metadata['id'], $originalName),
+                'sha256' => $sha256,
+                'notified' => false,
+            ];
+            $this->writeMetadata($directory, $metadata);
+
+            return $this->finishImmutableUpload($request, $directory, $uploadPath, $metadata, $bytes, $afterImmutableUpload);
+        }
 
         $destinationDirectory = $this->destinationDirectory($uploadPath);
         $destinationName = $this->destinationName($originalName, $newName);
@@ -291,6 +490,99 @@ class FileUploadService
         return $destinationName;
     }
 
+    private function finishImmutableUpload(Request $request, string $directory, string $uploadPath, array $metadata, string $bytes, Closure $afterUpload): Response
+    {
+        $verified = $metadata['verified'];
+        $name = $this->immutableDestinationName($metadata['id'], $metadata['original_name']);
+        abort_unless($verified['name'] === $name, 409, 'Die Upload-ID passt nicht zur geprüften Datei.');
+
+        $destinationDirectory = $this->destinationDirectory($uploadPath);
+        $expectedDirectory = $this->normalizeAbsolutePath($this->joinPath(realpath(storage_path()), $uploadPath));
+        if (PHP_OS_FAMILY === 'Windows') {
+            abort_unless(strcasecmp($destinationDirectory, $expectedDirectory) === 0, 409, 'Das Archivverzeichnis passt nicht zum Upload.');
+        } else {
+            abort_unless($destinationDirectory === $expectedDirectory, 409, 'Das Archivverzeichnis passt nicht zum Upload.');
+        }
+        $destination = $this->joinPath($destinationDirectory, $name);
+        abort_if(is_link($destination) || (file_exists($destination) && ! is_file($destination)), 409, 'Der Archivpfad ist nicht verfügbar.');
+        $published = is_file($destination);
+        $stored = $published ? $destination : $this->partPath($directory);
+        $checksum = is_file($stored) && ! is_link($stored) ? hash_file('sha256', $stored) : false;
+        abort_unless(is_string($checksum) && hash_equals($verified['sha256'], $checksum), 409, 'Die geprüfte Importdatei ist nicht mehr verfügbar.');
+        if ($bytes !== '') {
+            $offset = $this->uploadOffset($request) ?? 0;
+            abort_unless($this->matchesUploadBytes($stored, $offset, $bytes), 409, 'Der wiederholte Upload enthält abweichende Daten.');
+        }
+
+        if (! $published) {
+            abort_unless(@rename($stored, $destination), 500, 'Die geprüfte Importdatei konnte nicht archiviert werden.');
+            $archivedChecksum = hash_file('sha256', $destination);
+            abort_unless(is_string($archivedChecksum) && hash_equals($checksum, $archivedChecksum), 409, 'Die archivierte Importdatei stimmt nicht mit dem Upload überein.');
+        }
+
+        if (! $verified['notified']) {
+            $afterUpload($name, $metadata['original_name'], $checksum);
+            $metadata['verified']['notified'] = true;
+            $this->writeMetadata($directory, $metadata);
+        }
+
+        return response($name, 200)->header('Content-Type', 'text/plain');
+    }
+
+    private function uploadOffset(Request $request): ?int
+    {
+        $header = $request->header('Upload-Offset');
+        if ($header === null) {
+            return null;
+        }
+
+        $offset = filter_var($header, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+        if ($offset === false) {
+            $this->throwInvalidUpload('Ungültige Upload-Position.');
+        }
+
+        return $offset;
+    }
+
+    private function assertImmutableUploadScope(array $metadata, string $directory, array $scope): void
+    {
+        abort_unless(($metadata['scope'] ?? null) === $scope, 409, 'Dieser Upload wurde für einen anderen Schulbereich gestartet.');
+        abort_unless(($metadata['id'] ?? null) === basename($directory), 409, 'Die Upload-ID passt nicht zur gespeicherten Datei.');
+    }
+
+    private function reserveExistingUpload(Request $request, string $directory, array $metadata, int $maxBytes): array
+    {
+        $ownerId = $metadata['owner']['user_id'] ?? null;
+        if (isset($metadata['reservation'])) {
+            return $metadata;
+        }
+
+        return $this->withStagingBudgetLock(function () use ($request, $directory, $metadata, $ownerId, $maxBytes): array {
+            $schoolId = $this->requestSchoolId($request);
+            $reservedBytes = max(1, min($maxBytes, (int) ($metadata['declared_length'] ?? $metadata['max_bytes'] ?? $maxBytes)));
+            $this->assertStagingBudget($ownerId, $schoolId, $reservedBytes, $directory);
+            $metadata['reservation'] = ['school_id' => $schoolId, 'bytes' => $reservedBytes];
+            $this->writeMetadata($directory, $metadata);
+
+            return $metadata;
+        });
+    }
+
+    private function matchesUploadBytes(string $path, int $offset, string $bytes): bool
+    {
+        $file = fopen($path, 'rb');
+        if ($file === false) {
+            return false;
+        }
+        try {
+            $original = fseek($file, $offset) === 0 ? stream_get_contents($file, strlen($bytes)) : false;
+
+            return is_string($original) && hash_equals($original, $bytes);
+        } finally {
+            fclose($file);
+        }
+    }
+
     /**
      * @param  array<string, mixed>  $metadata
      */
@@ -303,6 +595,10 @@ class FileUploadService
 
         if ($storedUserId !== null && ! hash_equals((string) $storedUserId, (string) ($currentOwner['user_id'] ?? ''))) {
             abort(403, 'Dieser Upload gehört einem anderen Benutzer.');
+        }
+
+        if (isset($metadata['reservation']) && $metadata['reservation']['school_id'] !== $this->requestSchoolId($request)) {
+            abort(409, 'Dieser Upload wurde in einer anderen Schule gestartet.');
         }
 
         if (
@@ -344,6 +640,11 @@ class FileUploadService
     private function requestEndpoint(Request $request): string
     {
         return '/'.trim($request->path(), '/');
+    }
+
+    private function requestSchoolId(Request $request): int
+    {
+        return (int) ($request->user()?->school_id ?? 0);
     }
 
     private function validatedUploadId(mixed $id): string
@@ -440,7 +741,12 @@ class FileUploadService
         return $this->normalizeAbsolutePath($canonicalDirectory);
     }
 
-    private function destinationName(string $originalName, ?string $newName): string
+    private function immutableDestinationName(string $id, string $originalName): string
+    {
+        return $id.'--'.$this->destinationName($originalName, null, self::IMMUTABLE_MAX_BASENAME_LENGTH);
+    }
+
+    private function destinationName(string $originalName, ?string $newName, int $maxBaseLength = 180): string
     {
         $extension = Str::lower((string) pathinfo($originalName, PATHINFO_EXTENSION));
         $baseName = trim((string) $newName);
@@ -462,7 +768,7 @@ class FileUploadService
             $this->throwInvalidUpload('Ungültiger Zieldateiname.');
         }
 
-        $baseName = mb_substr($baseName, 0, 180);
+        $baseName = mb_substr($baseName, 0, $maxBaseLength);
 
         return $extension !== '' ? "{$baseName}.{$extension}" : $baseName;
     }
@@ -792,12 +1098,12 @@ class FileUploadService
         $temporaryPath = $this->joinPath($directory, self::METADATA_FILE.'.tmp');
         $metadataPath = $this->joinPath($directory, self::METADATA_FILE);
 
-        if (file_put_contents($temporaryPath, $json, LOCK_EX) === false) {
+        if (@file_put_contents($temporaryPath, $json, LOCK_EX) !== strlen($json)) {
             @unlink($temporaryPath);
             abort(500, 'Upload-Metadaten konnten nicht gespeichert werden.');
         }
 
-        if (is_file($metadataPath)) {
+        if (! isset($metadata['scope']) && ! isset($metadata['reservation']) && is_file($metadataPath)) {
             @unlink($metadataPath);
         }
 
@@ -813,7 +1119,7 @@ class FileUploadService
     private function readMetadata(string $directory, bool $required = true): array
     {
         $path = $this->joinPath($directory, self::METADATA_FILE);
-        $json = is_file($path) ? file_get_contents($path) : false;
+        $json = is_file($path) ? @file_get_contents($path) : false;
 
         if (! is_string($json)) {
             if ($required) {
@@ -846,6 +1152,11 @@ class FileUploadService
         $root = $this->tempRoot();
 
         if (! $this->pathIsWithin($directory, $root) || ! $this->isValidUploadId(basename($directory))) {
+            return;
+        }
+
+        $partPath = $this->partPath($directory);
+        if ((is_file($partPath) || is_link($partPath)) && ! @unlink($partPath)) {
             return;
         }
 

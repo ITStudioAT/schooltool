@@ -29,10 +29,22 @@
                     type="info"
                     variant="tonal"
                     rounded="lg"
-                    title="Import läuft"
+                    :title="applyingImport ? 'Import läuft' : 'Datei wird geprüft'"
                     class="mt-4">
-                    Die Lehrerliste wird importiert. Bitte warten Sie, bis die Verarbeitung abgeschlossen ist.
+                    {{ applyingImport ? 'Die Lehrerliste wird übernommen.' : 'Die Vorschau für die Lehrerliste wird erstellt.' }}
                     <v-progress-linear color="primary" indeterminate rounded height="6" class="mt-3" />
+                </v-alert>
+
+                <v-alert v-else-if="pendingImport" type="info" variant="tonal" title="Importvorschau" class="mt-4">
+                    {{ pendingImport.rows }} Einträge aus der Datei werden übernommen.
+                    <p class="mt-2">Bestehende Konten, die aktiviert werden: {{ pendingImport.activations.length }}</p>
+                    <ul v-if="pendingImport.activations.length" class="ps-4">
+                        <li v-for="account in pendingImport.activations" :key="account.id">{{ account.last_name }} {{ account.first_name }} ({{ account.email }})</li>
+                    </ul>
+                    <p v-if="pendingImport.source_activations.length" class="mt-2">Vormerkungen, die aktiviert werden: {{ pendingImport.source_activations.length }}</p>
+                    <ul v-if="pendingImport.source_activations.length" class="ps-4">
+                        <li v-for="entry in pendingImport.source_activations" :key="entry.id">{{ entry.last_name }} {{ entry.first_name }} ({{ entry.email }})</li>
+                    </ul>
                 </v-alert>
 
                 <v-alert
@@ -57,8 +69,11 @@
                     @click="closeDialog">
                     Abbruch
                 </v-btn>
+                <v-btn v-if="pendingImport" color="primary" variant="flat" @click="confirmingImport = true">
+                    Import bestätigen
+                </v-btn>
                 <v-btn
-                    v-else
+                    v-if="is_import_finished"
                     color="success"
                     variant="flat"
                     rounded="lg"
@@ -69,6 +84,8 @@
             </v-card-actions>
         </v-card>
     </v-dialog>
+    <ProfileSecurityConfirmation v-if="pendingImport" v-model="confirmingImport" purpose="teacher-roster-import"
+        :context="{ preview: pendingImport.preview }" title="Lehrerimport bestätigen" @confirmed="applyConfirmedImport" />
 </template>
 
 <script>
@@ -76,9 +93,10 @@ import { teachersListApi } from '@/domains/teachersList/api'
 import FileUpload from '@/pages/components/FileUpload.vue'
 import { useTeacherStore } from '@/stores/admin/TeacherStore'
 import { useTeachersListStore } from '@/stores/admin/TeachersListStore'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
-    components: { FileUpload },
+    components: { FileUpload, ProfileSecurityConfirmation },
 
     props: {
         modelValue: {
@@ -111,6 +129,9 @@ export default {
             import_message: '',
             import_status_poll_timer: null,
             import_status_poll_in_flight: false,
+            pendingImport: null,
+            confirmingImport: false,
+            applyingImport: false,
         }
     },
 
@@ -185,11 +206,29 @@ export default {
 
                 if (response.data?.state === 'finished') {
                     await this.applyImportCompletion(response.data)
+                } else if (response.data?.state === 'preview' && !this.applyingImport) {
+                    this.stopImportStatusPolling()
+                    this.pendingImport = response.data.data
+                    this.is_import_running = false
                 }
             } catch {
                 return
             } finally {
                 this.import_status_poll_in_flight = false
+            }
+        },
+
+        async applyConfirmedImport() {
+            const preview = this.pendingImport?.preview
+            if (!preview) return
+            this.pendingImport = null
+            this.applyingImport = true
+            this.is_import_running = true
+            try {
+                await axios.post(teachersListApi.confirmImport(), { preview })
+                this.startImportStatusPolling()
+            } catch (error) {
+                await this.applyImportCompletion({ status: error.response?.status || 500, message: error.response?.data?.message })
             }
         },
 
@@ -233,6 +272,9 @@ export default {
             this.is_import_finished = false
             this.import_status = null
             this.import_message = ''
+            this.pendingImport = null
+            this.confirmingImport = false
+            this.applyingImport = false
         },
     },
 }

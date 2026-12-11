@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\PersonalTeachingBackupPayload;
 use Illuminate\Database\Eloquent\Model;
 
 class PersonalTeachingBackup extends Model
@@ -13,7 +14,7 @@ class PersonalTeachingBackup extends Model
     protected function casts(): array
     {
         return [
-            'payload' => 'encrypted:array',
+            'payload' => PersonalTeachingBackupPayload::class,
             'summary' => 'array',
             'mailed_at' => 'datetime',
             'recovery_requested_at' => 'datetime',

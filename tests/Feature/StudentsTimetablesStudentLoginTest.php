@@ -83,6 +83,7 @@ it('allows a new timetable account to choose its first password after code login
     expect($user->hasRole('studentstimetables_user'))->toBeTrue()
         ->and($user->hasRole('student'))->toBeFalse()
         ->and($user->password)->toBeNull()
+        ->and($user->email_verified_at)->not->toBeNull()
         ->and($user->import116_id)->toBe($import116->id)
         ->and($user->schoolclass)->toBe($import116->class)
         ->and($import116->refresh()->user_id)->toBe($user->id);
@@ -154,7 +155,8 @@ it('provisions an active imported account only after its password is verified', 
         ->assertJsonPath('user.id', $user->id);
 
     expect($user->refresh()->hasRole('studentstimetables_user'))->toBeTrue()
-        ->and($user->email)->toBe($import116->email);
+        ->and($user->email)->toBe($import116->email)
+        ->and($user->email_verified_at)->toBeNull();
     $this->assertAuthenticatedAs($user);
 });
 

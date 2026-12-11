@@ -114,7 +114,7 @@ describe('store', function () {
             ->and($user->first_name)->toBe('John')
             ->and($user->last_name)->toBe('Doe')
             ->and($user->school_id)->toBe($this->school->id)
-            ->and($user->email_verified_at)->not->toBeNull()
+            ->and($user->fresh()->email_verified_at)->toBeNull()
             ->and($user->is_active)->toBeTrue()
             ->and((bool) $user->fresh()->is_active)->toBeTrue()
             ->and($user->confirmed_at)->not->toBeNull()

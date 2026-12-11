@@ -7,6 +7,7 @@ use App\Events\Import116FinishedEvent;
 use App\Models\Import116;
 use App\Models\Import116Run;
 use App\Models\Import116RunChange;
+use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\TeachingCourseStudent;
@@ -15,6 +16,7 @@ use App\Models\UserGroupMember;
 use App\Services\StudentsTimetables\StudentTimetablesStudentOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableStudySelectionRefreshService;
 use App\Services\TeachingCourseStudentRole;
+use App\Services\UserService;
 use App\Support\PrivateImportSourceFile;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
@@ -22,6 +24,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -36,6 +39,10 @@ class Import116Job implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $timeout = 600;
+
+    public int $tries = 48;
+
+    public int $maxExceptions = 1;
 
     public bool $failOnTimeout = true;
 
@@ -92,6 +99,8 @@ class Import116Job implements ShouldQueue
 
     public int $schoolyearId = 0;
 
+    public ?string $sourceSha256 = null;
+
     public function __construct(
         User|int $actorId,
         public string $path,
@@ -99,11 +108,18 @@ class Import116Job implements ShouldQueue
         public ?string $originalFilename = null,
         public bool $requiresStudentTimetableData = false,
         ?int $schoolId = null,
+        ?string $sourceSha256 = null,
     ) {
         $this->actorId = $actorId instanceof User ? (int) $actorId->id : $actorId;
         $this->schoolId = $schoolId ?? ($actorId instanceof User ? (int) $actorId->school_id : 0);
         $this->schoolyearId = $schoolyearId ?? ($actorId instanceof User ? (int) $actorId->schoolyear_id : 0);
+        $this->sourceSha256 = $sourceSha256;
         $this->onQueue('imports');
+    }
+
+    public function middleware(): array
+    {
+        return [(new WithoutOverlapping("import116:{$this->schoolId}:{$this->schoolyearId}"))->releaseAfter(15)->expireAfter(660)];
     }
 
     public function handle(
@@ -125,7 +141,24 @@ class Import116Job implements ShouldQueue
             : null;
         $schoolId = $this->schoolId;
         $schoolyearId = $this->schoolyearId;
-        $run = $this->createRun($schoolId, $schoolyearId);
+        $run = DB::transaction(function () use ($schoolId, $schoolyearId): Import116Run|false|null {
+            School::query()->lockForUpdate()->findOrFail($schoolId);
+            if ($this->sourceSha256 !== null && $this->isRunTrackingAvailable()
+                && Import116Run::query()->where('school_id', $schoolId)->where('schoolyear_id', $schoolyearId)
+                    ->where('source_path', $this->normalizedSourcePath())->exists()) {
+                return false;
+            }
+
+            return $this->createRun($schoolId, $schoolyearId);
+        });
+        if ($run === false) {
+            return;
+        }
+        if ($this->sourceSha256 !== null && $run === null) {
+            $this->broadcastRejectedExecution();
+
+            return;
+        }
 
         $report = ['counts' => $this->emptyReportCounts()];
         $stagingTable = $this->newStagingTableName();
@@ -223,6 +256,7 @@ class Import116Job implements ShouldQueue
                 $actor,
                 &$report,
             ): void {
+                School::query()->lockForUpdate()->findOrFail($schoolId);
                 $report['counts'] = $initialReportCounts;
 
                 if ($run) {
@@ -253,14 +287,6 @@ class Import116Job implements ShouldQueue
                     $this->mergeReportCounts($report['counts'], $batchReport['counts']);
                     $this->storeRunChanges($run, $batchReport['changes'], $schoolId, $schoolyearId);
                 }
-
-                $this->deleteMissingImport116Rows(
-                    $schoolId,
-                    $schoolyearId,
-                    $stagingTable,
-                    $run,
-                    $report['counts'],
-                );
 
                 $this->completeRun($run, $report['counts'], $report['warnings']);
 
@@ -605,7 +631,7 @@ class Import116Job implements ShouldQueue
                     if (! $emailTaken) {
                         unset($usersByEmail[$this->normalizedEmail($linkedUser->email)]);
                         $linkedUser->email = $record->email;
-                        $linkedUser->save();
+                        app(UserService::class)->revokeAfterEmailChange($linkedUser);
                         $usersByEmail[$this->normalizedEmail($linkedUser->email)] = $linkedUser;
                     }
                 }
@@ -918,6 +944,12 @@ class Import116Job implements ShouldQueue
         if (! $absoluteSourcePath) {
             return null;
         }
+        if ($this->sourceSha256 !== null) {
+            $checksum = hash_file('sha256', $absoluteSourcePath);
+            if (! is_string($checksum) || ! hash_equals($this->sourceSha256, $checksum)) {
+                return null;
+            }
+        }
 
         return [
             'actor' => $actor,
@@ -1131,49 +1163,6 @@ class Import116Job implements ShouldQueue
             ->get()
             ->mapWithKeys(fn (Import116 $record) => [(string) $record->student_code => $this->snapshotImport116($record)])
             ->all();
-    }
-
-    /**
-     * @param  array<string, int>  $counts
-     */
-    private function deleteMissingImport116Rows(
-        int $schoolId,
-        ?int $schoolyearId,
-        string $stagingTable,
-        ?Import116Run $run,
-        array &$counts,
-    ): void {
-        Import116::query()
-            ->where('school_id', $schoolId)
-            ->where('schoolyear_id', $schoolyearId)
-            ->whereNotExists(function ($query) use ($stagingTable): void {
-                $query
-                    ->selectRaw('1')
-                    ->from($stagingTable)
-                    ->whereColumn($stagingTable.'.student_code', 'import116.student_code');
-            })
-            ->chunkById(self::BATCH_SIZE, function ($records) use ($schoolId, $schoolyearId, $run, &$counts): void {
-                $beforeSnapshots = $records
-                    ->mapWithKeys(fn (Import116 $record): array => [
-                        (string) $record->student_code => $this->snapshotImport116($record),
-                    ])
-                    ->all();
-                $ids = $records
-                    ->pluck('id')
-                    ->map(fn ($id): int => (int) $id)
-                    ->all();
-
-                if ($this->tableExists('users')) {
-                    User::query()->whereIn('import116_id', $ids)->update(['import116_id' => null]);
-                }
-
-                Import116::query()->whereIn('id', $ids)->delete();
-
-                $batchReport = $this->buildRunReport($beforeSnapshots, [], 0, 0);
-                $this->mergeReportCounts($counts, $batchReport['counts']);
-                $this->storeRunChanges($run, $batchReport['changes'], $schoolId, $schoolyearId);
-            });
-
     }
 
     private function syncImport116ReferencesToCurrentRecord(int $schoolId, Import116 $record): void

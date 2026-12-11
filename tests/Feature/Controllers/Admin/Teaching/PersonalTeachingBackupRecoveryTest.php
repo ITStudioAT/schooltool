@@ -27,6 +27,10 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     config(['app.key' => 'base64:'.base64_encode(str_repeat('r', 32))]);
+    config([
+        'personal_teaching_backups.active_key' => 'personal-fixture',
+        'personal_teaching_backups.keys' => json_encode(['personal-fixture' => base64_encode(random_bytes(32))], JSON_THROW_ON_ERROR),
+    ]);
     Storage::fake('local');
     Mail::fake();
     foreach (['admin', 'teacher', 'student', 'teaching_admin', 'studentstimetables_user'] as $role) {

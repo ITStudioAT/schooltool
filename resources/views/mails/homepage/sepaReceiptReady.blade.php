@@ -2,7 +2,7 @@
 # {{ $data['subject'] }}
 
 @if ($data['owner'])
-Ihr bestätigter SEPA-Beleg liegt im Restaurantportal bereit. Der Link ist sieben Tage gültig. Für den Download benötigen Sie Ihr eigenes Restaurant-Konto, Ihr aktuelles Kennwort und einen Bestätigungscode.
+Ihr bestätigter SEPA-Beleg liegt im Restaurantportal bereit. Der Link ist sieben Tage gültig. Zum Ansehen oder verschlüsselten Speichern benötigen Sie Ihr eigenes Restaurant-Konto, Ihr aktuelles Kennwort und einen Bestätigungscode.
 @else
 Ein SEPA-Lastschriftmandat wurde bestätigt. Berechtigte Mitarbeitende können es nach Sicherheitsbestätigung in der Restaurantverwaltung einsehen.
 @endif

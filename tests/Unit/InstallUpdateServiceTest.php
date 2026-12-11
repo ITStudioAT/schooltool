@@ -114,158 +114,47 @@ describe('createRoles', function () {
 
 describe('checkSuperAdmins', function () {
     beforeEach(function () {
-        // Create super_admin role for tests
         Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
     });
 
-    it('creates super admin for school without one', function () {
+    it('reports all schools missing a superadmin without creating accounts', function () {
+        $schools = School::factory()->count(3)->create();
+
+        expect($this->service->checkSuperAdmins())->toBe($schools->pluck('id')->all())
+            ->and(User::query()->exists())->toBeFalse();
+    });
+
+    it('treats a preexisting non-admin identity as insufficient without changing it', function () {
         $school = School::factory()->create();
+        $user = User::factory()->unverified()->create(['school_id' => $school->id, 'email' => 'kron@naturwelt.at']);
 
-        $this->service->checkSuperAdmins();
-
-        $superAdmins = $school->users()->whereHas('roles', function ($q) {
-            $q->where('name', 'super_admin');
-        })->count();
-
-        expect($superAdmins)->toBe(1);
+        expect($this->service->checkSuperAdmins())->toBe([$school->id])
+            ->and($user->fresh()->hasRole('super_admin'))->toBeFalse()
+            ->and($user->fresh()->email_verified_at)->toBeNull();
     });
 
-    it('creates super admin with correct attributes', function () {
+    it('keeps schools that already have a superadmin and their credential state unchanged', function () {
         $school = School::factory()->create();
+        $other = School::factory()->create();
+        $admin = User::factory()->create(['school_id' => $school->id])->assignRole('super_admin');
+        $savedHash = $admin->getAuthPassword();
 
-        $this->service->checkSuperAdmins();
-
-        $superAdmin = $school->users()->whereHas('roles', function ($q) {
-            $q->where('name', 'super_admin');
-        })->first();
-
-        expect($superAdmin)->not->toBeNull()
-            ->and($superAdmin->last_name)->toBe('Kron')
-            ->and($superAdmin->first_name)->toBe('Günther')
-            ->and($superAdmin->email)->toBe('kron@naturwelt.at');
+        expect($this->service->checkSuperAdmins())->toBe([$other->id])
+            ->and($school->users()->count())->toBe(1)
+            ->and($other->users()->count())->toBe(0)
+            ->and($admin->fresh()->getAuthPassword())->toBe($savedHash);
     });
 
-    it('uses default password when SA_PW is not set', function () {
+    it('excludes archived schools from the inventory', function () {
         $school = School::factory()->create();
+        $school->delete();
 
-        $this->service->checkSuperAdmins();
-
-        $superAdmin = $school->users()->whereHas('roles', function ($q) {
-            $q->where('name', 'super_admin');
-        })->first();
-
-        expect($superAdmin)->not->toBeNull()
-            ->and($superAdmin->password)->not->toBeEmpty()
-            ->and($superAdmin->password)->not->toBeNull();
-    });
-
-    it('does not create duplicate super admin if one exists', function () {
-        $school = School::factory()->create();
-
-        // Create existing super admin
-        $existingAdmin = $school->users()->create([
-            'last_name' => 'Test',
-            'first_name' => 'Admin',
-            'email' => 'test@example.com',
-            'password' => bcrypt('password123'),
-        ]);
-        $existingAdmin->assignRole('super_admin');
-
-        config(['app.env.SA_PW' => 'TestPassword123!']);
-
-        $this->service->checkSuperAdmins();
-
-        $superAdminCount = $school->users()->whereHas('roles', function ($q) {
-            $q->where('name', 'super_admin');
-        })->count();
-
-        expect($superAdminCount)->toBe(1);
-    });
-
-    it('handles multiple schools correctly', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-        $school3 = School::factory()->create();
-
-        $this->service->checkSuperAdmins();
-
-        $school1Admins = $school1->users()->whereHas('roles', function ($q) {
-            $q->where('name', 'super_admin');
-        })->count();
-
-        $school2Admins = $school2->users()->whereHas('roles', function ($q) {
-            $q->where('name', 'super_admin');
-        })->count();
-
-        $school3Admins = $school3->users()->whereHas('roles', function ($q) {
-            $q->where('name', 'super_admin');
-        })->count();
-
-        expect($school1Admins)->toBe(1)
-            ->and($school2Admins)->toBe(1)
-            ->and($school3Admins)->toBe(1);
-    });
-
-    it('creates super admin only for schools missing one', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-
-        // School1 already has super admin
-        $existingAdmin = $school1->users()->create([
-            'last_name' => 'Existing',
-            'first_name' => 'Admin',
-            'email' => 'existing@example.com',
-            'password' => bcrypt('HashedPassword123!'),
-        ]);
-        $existingAdmin->assignRole('super_admin');
-
-        $this->service->checkSuperAdmins();
-
-        // School1 should still have 1, School2 should now have 1
-        $school1Admins = $school1->users()->whereHas('roles', function ($q) {
-            $q->where('name', 'super_admin');
-        })->count();
-
-        $school2Admins = $school2->users()->whereHas('roles', function ($q) {
-            $q->where('name', 'super_admin');
-        })->count();
-
-        expect($school1Admins)->toBe(1)
-            ->and($school2Admins)->toBe(1)
-            ->and($school1->users()->count())->toBe(1) // Only the existing one
-            ->and($school2->users()->count())->toBe(1); // Only the new one
+        expect($this->service->checkSuperAdmins())->toBe([]);
     });
 
     it('does nothing when no schools exist', function () {
-        $this->service->checkSuperAdmins();
-
-        expect(User::count())->toBe(0);
-    });
-
-    it('assigns super_admin role to created user', function () {
-        $school = School::factory()->create();
-
-        $this->service->checkSuperAdmins();
-
-        $superAdmin = $school->users()->first();
-
-        expect($superAdmin->hasRole('super_admin'))->toBeTrue();
-    });
-
-    it('creates super admin with school relationship', function () {
-        $school = School::factory()->create(['short_name' => 'TEST']);
-
-        $this->service->checkSuperAdmins();
-
-        $superAdmin = User::where('email', 'kron@naturwelt.at')->first();
-
-        expect($superAdmin)->not->toBeNull()
-            ->and($superAdmin->school_id)->toBe($school->id);
-
-        // Reload to get the relationship
-        $superAdmin->refresh();
-        $loadedSchool = School::find($superAdmin->school_id);
-        expect($loadedSchool->short_name)->toBe('TEST');
+        expect($this->service->checkSuperAdmins())->toBe([])
+            ->and(User::count())->toBe(0);
     });
 });
 
@@ -321,7 +210,7 @@ describe('findOrCreateFolders', function () {
             ->and(Storage::disk('public')->exists('images'))->toBeTrue();
     });
 
-    it('cleans existing temp directory for each school', function () {
+    it('preserves existing temp files for each school', function () {
         $school = School::factory()->create();
 
         // Create directory with files
@@ -334,11 +223,11 @@ describe('findOrCreateFolders', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/temp"))->toBeTrue()
-            ->and(Storage::exists("{$school->id}/temp/test.txt"))->toBeFalse()
-            ->and(Storage::exists("{$school->id}/temp/test2.txt"))->toBeFalse();
+            ->and(Storage::exists("{$school->id}/temp/test.txt"))->toBeTrue()
+            ->and(Storage::exists("{$school->id}/temp/test2.txt"))->toBeTrue();
     });
 
-    it('cleans existing excel directory for each school', function () {
+    it('preserves existing excel files for each school', function () {
         $school = School::factory()->create();
 
         Storage::makeDirectory("{$school->id}/excel");
@@ -347,10 +236,10 @@ describe('findOrCreateFolders', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/excel"))->toBeTrue()
-            ->and(Storage::exists("{$school->id}/excel/report.xlsx"))->toBeFalse();
+            ->and(Storage::exists("{$school->id}/excel/report.xlsx"))->toBeTrue();
     });
 
-    it('cleans existing pdf directory for each school', function () {
+    it('preserves existing pdf files for each school', function () {
         $school = School::factory()->create();
 
         Storage::makeDirectory("{$school->id}/pdf");
@@ -359,7 +248,7 @@ describe('findOrCreateFolders', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/pdf"))->toBeTrue()
-            ->and(Storage::exists("{$school->id}/pdf/document.pdf"))->toBeFalse();
+            ->and(Storage::exists("{$school->id}/pdf/document.pdf"))->toBeTrue();
     });
 
     it('does not clean images directory in public disk', function () {
@@ -375,7 +264,7 @@ describe('findOrCreateFolders', function () {
             ->and(Storage::disk('public')->exists('images/logo.png'))->toBeTrue();
     });
 
-    it('removes subdirectories in temp directory for each school', function () {
+    it('preserves subdirectories in temp directory for each school', function () {
         $school = School::factory()->create();
 
         Storage::makeDirectory("{$school->id}/temp/subdir1");
@@ -385,11 +274,11 @@ describe('findOrCreateFolders', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/temp"))->toBeTrue()
-            ->and(Storage::exists("{$school->id}/temp/subdir1"))->toBeFalse()
-            ->and(Storage::exists("{$school->id}/temp/subdir2"))->toBeFalse();
+            ->and(Storage::exists("{$school->id}/temp/subdir1/file.txt"))->toBeTrue()
+            ->and(Storage::exists("{$school->id}/temp/subdir2"))->toBeTrue();
     });
 
-    it('removes subdirectories in excel directory for each school', function () {
+    it('preserves subdirectories in excel directory for each school', function () {
         $school = School::factory()->create();
 
         Storage::makeDirectory("{$school->id}/excel/archive");
@@ -398,10 +287,10 @@ describe('findOrCreateFolders', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/excel"))->toBeTrue()
-            ->and(Storage::exists("{$school->id}/excel/archive"))->toBeFalse();
+            ->and(Storage::exists("{$school->id}/excel/archive/old.xlsx"))->toBeTrue();
     });
 
-    it('removes subdirectories in pdf directory for each school', function () {
+    it('preserves subdirectories in pdf directory for each school', function () {
         $school = School::factory()->create();
 
         Storage::makeDirectory("{$school->id}/pdf/reports");
@@ -410,7 +299,7 @@ describe('findOrCreateFolders', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/pdf"))->toBeTrue()
-            ->and(Storage::exists("{$school->id}/pdf/reports"))->toBeFalse();
+            ->and(Storage::exists("{$school->id}/pdf/reports/report.pdf"))->toBeTrue();
     });
 
     it('handles multiple files in directories for each school', function () {
@@ -424,7 +313,7 @@ describe('findOrCreateFolders', function () {
         $this->service->findOrCreateFolders();
 
         $files = Storage::allFiles("{$school->id}/temp");
-        expect(count($files))->toBe(0);
+        expect(count($files))->toBe(10);
     });
 
     it('handles nested subdirectories for each school', function () {
@@ -436,7 +325,7 @@ describe('findOrCreateFolders', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/temp"))->toBeTrue()
-            ->and(Storage::exists("{$school->id}/temp/level1"))->toBeFalse();
+            ->and(Storage::exists("{$school->id}/temp/level1/level2/level3/deep.txt"))->toBeTrue();
     });
 
     it('can be called multiple times safely', function () {
@@ -478,7 +367,7 @@ describe('findOrCreateFolders', function () {
     });
 });
 
-describe('createOrCleanDirectory (private method testing)', function () {
+describe('folder preservation', function () {
     it('creates directory when it does not exist', function () {
         // Test indirectly through findOrCreateFolders
         $school = School::factory()->create();
@@ -491,7 +380,7 @@ describe('createOrCleanDirectory (private method testing)', function () {
         expect(Storage::exists("{$school->id}/temp"))->toBeTrue();
     });
 
-    it('cleans directory when it exists', function () {
+    it('keeps content in an existing directory', function () {
         // Test indirectly through findOrCreateFolders
         $school = School::factory()->create();
         Storage::makeDirectory("{$school->id}/temp");
@@ -500,10 +389,10 @@ describe('createOrCleanDirectory (private method testing)', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/temp"))->toBeTrue()
-            ->and(Storage::allFiles("{$school->id}/temp"))->toBeEmpty();
+            ->and(Storage::get("{$school->id}/temp/old-file.txt"))->toBe('old content');
     });
 
-    it('preserves directory structure while cleaning content', function () {
+    it('preserves both directory structure and contents', function () {
         $school = School::factory()->create();
         Storage::makeDirectory("{$school->id}/excel/subfolder");
         Storage::put("{$school->id}/excel/file.xlsx", 'content');
@@ -512,8 +401,8 @@ describe('createOrCleanDirectory (private method testing)', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/excel"))->toBeTrue()
-            ->and(Storage::allFiles("{$school->id}/excel"))->toBeEmpty()
-            ->and(Storage::allDirectories("{$school->id}/excel"))->toBeEmpty();
+            ->and(Storage::get("{$school->id}/excel/file.xlsx"))->toBe('content')
+            ->and(Storage::get("{$school->id}/excel/subfolder/nested.xlsx"))->toBe('nested content');
     });
 });
 
@@ -529,11 +418,11 @@ describe('integration tests', function () {
         // Verify roles are created
         expect(Role::count())->toBeGreaterThanOrEqual(3);
 
-        // Verify super admin exists
+        // Maintenance reports missing school operators.
         $superAdmins = $school->users()->whereHas('roles', function ($q) {
             $q->where('name', 'super_admin');
         })->count();
-        expect($superAdmins)->toBe(1);
+        expect($superAdmins)->toBe(0);
 
         // Verify directories exist for the school
         expect(Storage::exists("{$school->id}/temp"))->toBeTrue()
@@ -549,12 +438,12 @@ describe('integration tests', function () {
         $this->service->checkSuperAdmins();
         $this->service->findOrCreateFolders();
 
-        // Each school should have a super admin
+        // Each school should have its own directories without automatic account creation.
         foreach ($schools as $school) {
             $admins = $school->users()->whereHas('roles', function ($q) {
                 $q->where('name', 'super_admin');
             })->count();
-            expect($admins)->toBe(1);
+            expect($admins)->toBe(0);
 
             // Each school should have its own directories
             expect(Storage::exists("{$school->id}/temp"))->toBeTrue()
@@ -562,8 +451,7 @@ describe('integration tests', function () {
                 ->and(Storage::exists("{$school->id}/pdf"))->toBeTrue();
         }
 
-        // Total users should equal number of schools
-        expect(User::count())->toBe(3);
+        expect(User::count())->toBe(0);
     });
 
     it('can safely rerun installation process', function () {
@@ -587,7 +475,7 @@ describe('integration tests', function () {
             ->and(User::count())->toBe($firstRunUserCount);
     });
 
-    it('cleans temporary directories while preserving system state', function () {
+    it('preserves temporary files and system state across runs', function () {
         $school = School::factory()->create();
 
         // Create initial state
@@ -600,14 +488,14 @@ describe('integration tests', function () {
         Storage::put("{$school->id}/excel/excel1.xlsx", 'excel');
         Storage::put("{$school->id}/pdf/pdf1.pdf", 'pdf');
 
-        // Run again - should clean directories but not affect roles/users
+        // Check setup leaves both the existing files and roles in place.
         $this->service->findOrCreateFolders();
 
         expect(Role::count())->toBeGreaterThan(0)
-            ->and(User::count())->toBeGreaterThan(0)
-            ->and(Storage::allFiles("{$school->id}/temp"))->toBeEmpty()
-            ->and(Storage::allFiles("{$school->id}/excel"))->toBeEmpty()
-            ->and(Storage::allFiles("{$school->id}/pdf"))->toBeEmpty();
+            ->and(User::count())->toBe(0)
+            ->and(Storage::get("{$school->id}/temp/temp1.txt"))->toBe('temp')
+            ->and(Storage::get("{$school->id}/excel/excel1.xlsx"))->toBe('excel')
+            ->and(Storage::get("{$school->id}/pdf/pdf1.pdf"))->toBe('pdf');
     });
 });
 
@@ -618,7 +506,7 @@ describe('edge cases and error handling', function () {
 
         $this->service->checkSuperAdmins();
 
-        expect(User::count())->toBe(1);
+        expect(User::count())->toBe(0);
     });
 
     it('handles empty role array', function () {
@@ -637,10 +525,9 @@ describe('edge cases and error handling', function () {
         expect(Role::where('name', 'Super Admin')->exists())->toBeTrue();
     });
 
-    it('handles concurrent directory operations', function () {
+    it('preserves files written between repeated folder setup operations', function () {
         $school = School::factory()->create();
 
-        // Simulate multiple calls
         $this->service->findOrCreateFolders();
         Storage::put("{$school->id}/temp/file1.txt", 'content1');
 
@@ -650,6 +537,7 @@ describe('edge cases and error handling', function () {
         $this->service->findOrCreateFolders();
 
         expect(Storage::exists("{$school->id}/temp"))->toBeTrue()
-            ->and(Storage::allFiles("{$school->id}/temp"))->toBeEmpty();
+            ->and(Storage::get("{$school->id}/temp/file1.txt"))->toBe('content1')
+            ->and(Storage::get("{$school->id}/temp/file2.txt"))->toBe('content2');
     });
 });

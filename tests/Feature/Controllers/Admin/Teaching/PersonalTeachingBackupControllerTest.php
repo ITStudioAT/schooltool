@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\Import116;
 use App\Models\PersonalTeachingBackup;
 use App\Models\School;
@@ -27,6 +28,8 @@ use App\Models\TeachingSchema;
 use App\Models\User;
 use App\Models\UserGroup;
 use App\Models\UserGroupMember;
+use App\Services\PersonalTeachingBackupEncryption;
+use App\Services\PersonalTeachingBackupFileService;
 use App\Services\PersonalTeachingBackupRecoveryService;
 use App\Services\PersonalTeachingBackupService;
 use App\Services\ProfileSecurityConfirmation;
@@ -50,6 +53,10 @@ use Spatie\Permission\Models\Role;
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
+    config([
+        'personal_teaching_backups.active_key' => 'personal-fixture-one',
+        'personal_teaching_backups.keys' => json_encode(['personal-fixture-one' => base64_encode(random_bytes(32))], JSON_THROW_ON_ERROR),
+    ]);
     Storage::fake('local');
     Mail::fake();
     Role::findOrCreate('teacher', 'web');
@@ -380,22 +387,161 @@ test('personal backup import rejects files owned by another user and tampered fi
     expect(PersonalTeachingBackup::query()->count())->toBe(1);
 });
 
-test('personal backup import rejects downloads when the application encryption key no longer matches', function () {
+test('new personal backup files remain readable after an application key change', function () {
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
-    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT, $backup->id);
-    $contents = $this->get("/api/admin/teaching/personal-backups/{$backup->id}/download")->assertOk()->streamedContent();
+    $files = app(PersonalTeachingBackupFileService::class);
+    $contents = $files->contents($backup);
+    $expected = $backup->payload;
     $originalEncrypter = Crypt::getFacadeRoot();
     Crypt::swap(new Encrypter(random_bytes(32), 'AES-256-CBC'));
 
     try {
-        $this->postJson('/api/admin/teaching/personal-backups/import', [
-            'backup' => UploadedFile::fake()->createWithContent('alter-schluessel.schooltool', $contents),
-        ])->assertUnprocessable()->assertJsonValidationErrors('backup');
+        expect($files->import($this->owner, $contents)->payload)->toBe($expected)
+            ->and($backup->fresh()->payload)->toBe($expected);
     } finally {
         Crypt::swap($originalEncrypter);
     }
 
-    expect(PersonalTeachingBackup::query()->count())->toBe(1);
+    expect(PersonalTeachingBackup::query()->count())->toBe(2);
+});
+
+test('personal backup key rotation reads older files and writes the new active key', function () {
+    $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $files = app(PersonalTeachingBackupFileService::class);
+    $contents = $files->contents($backup);
+    $prefix = PersonalTeachingBackupEncryption::PREFIX;
+    expect($contents)->toStartWith($prefix.'1:file:personal-fixture-one:')
+        ->and($backup->getRawOriginal('payload'))->toStartWith($prefix.'1:record:personal-fixture-one:');
+
+    $ring = json_decode(config('personal_teaching_backups.keys'), true, flags: JSON_THROW_ON_ERROR);
+    $ring['personal-fixture-two'] = base64_encode(random_bytes(32));
+    config([
+        'personal_teaching_backups.active_key' => 'personal-fixture-two',
+        'personal_teaching_backups.keys' => json_encode($ring, JSON_THROW_ON_ERROR),
+    ]);
+    $imported = $files->import($this->owner, $contents);
+    expect($imported->payload)->toBe($backup->fresh()->payload)
+        ->and($imported->getRawOriginal('payload'))->toStartWith($prefix.'1:record:personal-fixture-two:')
+        ->and($files->contents($backup))->toStartWith($prefix.'1:file:personal-fixture-two:');
+
+    unset($ring['personal-fixture-one']);
+    config(['personal_teaching_backups.keys' => json_encode($ring, JSON_THROW_ON_ERROR)]);
+    expect(fn () => $files->import($this->owner, $contents))->toThrow(ValidationException::class);
+    expect($imported->fresh()->payload)->toBe($imported->payload);
+});
+
+test('personal backup keeps legacy rows readable and imports only independently encrypted files', function () {
+    $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $payload = $backup->payload;
+    DB::table('personal_teaching_backups')->where('id', $backup->id)
+        ->update(['payload' => Crypt::encryptString(json_encode($payload, JSON_THROW_ON_ERROR)), 'created_at' => '2026-01-02 03:04:05']);
+    $backup->refresh();
+    $legacy = Crypt::encryptString(json_encode([
+        'format' => 'personal-teaching-backup', 'created_at' => $backup->created_at->toISOString(),
+        'payload' => $payload, 'summary' => $backup->summary,
+    ], JSON_THROW_ON_ERROR));
+    $files = app(PersonalTeachingBackupFileService::class);
+    expect($backup->fresh()->payload)->toBe($payload);
+    $this->actingAs($this->owner, 'sanctum');
+    $this->postJson('/api/admin/teaching/personal-backups/import', [
+        'backup' => UploadedFile::fake()->createWithContent('legacy.schooltool', $legacy),
+    ])->assertUnprocessable()->assertJsonValidationErrors('backup');
+
+    $protected = $files->rekeyLegacyPortableFile((int) $this->owner->school_id, $this->owner->id, $legacy);
+
+    $originalEncrypter = Crypt::getFacadeRoot();
+    Crypt::swap(new Encrypter(random_bytes(32), 'AES-256-CBC'));
+    try {
+        $imported = $files->import($this->owner, $protected);
+        expect($imported->getRawOriginal('payload'))->toStartWith(PersonalTeachingBackupEncryption::PREFIX)
+            ->and($imported->payload)->toBe($payload)
+            ->and($imported->summary)->toBe($backup->summary)
+            ->and($imported->fresh()->created_at->toISOString())->toBe($backup->created_at->toISOString());
+    } finally {
+        Crypt::swap($originalEncrypter);
+    }
+});
+
+test('personal backup writes fail closed without an independently configured key', function () {
+    $this->actingAs($this->owner, 'sanctum');
+    config(['personal_teaching_backups.active_key' => null]);
+    $this->postJson('/api/admin/teaching/personal-backups')->assertServiceUnavailable();
+    config([
+        'personal_teaching_backups.active_key' => 'conflicting-app-key',
+        'personal_teaching_backups.keys' => json_encode(['conflicting-app-key' => base64_encode(Crypt::getKey())], JSON_THROW_ON_ERROR),
+    ]);
+    $this->postJson('/api/admin/teaching/personal-backups')->assertServiceUnavailable();
+    expect(PersonalTeachingBackup::query()->exists())->toBeFalse();
+    Mail::assertNothingSent();
+});
+
+test('personal backup creation and import share a count quota without modifying existing backups', function () {
+    config(['personal_teaching_backups.max_count' => 1]);
+    $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $file = app(PersonalTeachingBackupFileService::class)->contents($backup);
+    $this->actingAs($this->owner, 'sanctum');
+
+    $this->postJson('/api/admin/teaching/personal-backups')->assertConflict();
+    $this->postJson('/api/admin/teaching/personal-backups/import', [
+        'backup' => UploadedFile::fake()->createWithContent('same-owner.schooltool', $file),
+    ])->assertConflict();
+    $this->getJson('/api/admin/teaching/personal-backups')->assertOk()->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $backup->id)->assertJsonPath('limits.count', 1);
+    expect($backup->fresh()->payload)->toBe($backup->payload);
+    expect(app(PersonalTeachingBackupService::class)->create($this->peer)->user_id)->toBe($this->peer->id);
+    Mail::assertNothingSent();
+});
+
+test('the byte quota measures stored encrypted bytes including legacy records and allows an exact fit', function () {
+    $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $files = app(PersonalTeachingBackupFileService::class);
+    $file = $files->contents($backup);
+    $legacy = Crypt::encryptString(json_encode($backup->payload, JSON_THROW_ON_ERROR));
+    $currentBytes = strlen($backup->getRawOriginal('payload'));
+    DB::table('personal_teaching_backups')->where('id', $backup->id)->update(['payload' => $legacy]);
+    config(['personal_teaching_backups.max_bytes' => strlen($legacy) + $currentBytes - 1]);
+    $this->actingAs($this->owner, 'sanctum');
+
+    $this->postJson('/api/admin/teaching/personal-backups/import', [
+        'backup' => UploadedFile::fake()->createWithContent('same-owner.schooltool', $file),
+    ])->assertConflict();
+    config(['personal_teaching_backups.max_bytes' => strlen($legacy) + $currentBytes]);
+    $this->postJson('/api/admin/teaching/personal-backups/import', [
+        'backup' => UploadedFile::fake()->createWithContent('same-owner.schooltool', $file),
+    ])->assertCreated();
+    expect($backup->fresh()->getRawOriginal('payload'))->toBe($legacy);
+    expect(PersonalTeachingBackup::where('user_id', $this->owner->id)->count())->toBe(2);
+});
+
+test('only an exact owner confirmation can delete one personal backup and free capacity', function () {
+    config(['personal_teaching_backups.max_count' => 2]);
+    $service = app(PersonalTeachingBackupService::class);
+    $first = $service->create($this->owner);
+    $second = $service->create($this->owner);
+    $url = '/api/admin/teaching/personal-backups';
+
+    $this->actingAs($this->peer, 'sanctum')->deleteJson("$url/{$first->id}")->assertNotFound();
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->owner, 'sanctum')->actingAs($this->owner, 'web');
+    $this->deleteJson("$url/{$first->id}")->assertStatus(428);
+    $this->postJson($url)->assertConflict();
+    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_DELETE, $first->id);
+    $this->deleteJson("$url/{$second->id}")->assertStatus(428);
+    $this->deleteJson("$url/{$first->id}")->assertNoContent();
+    $this->assertModelMissing($first);
+    $this->assertModelExists($second);
+    $this->postJson($url)->assertCreated();
+    expect($second->fresh()->payload)->toBe($second->payload);
+    $audit = AdminUserChangeAudit::where('event', 'personal_backup_deleted')->where('target_id', $this->owner->id)->sole();
+    expect($audit->before['backup_id'])->toBe($first->id)->and($audit->after['deleted'])->toBeTrue();
+});
+
+test('personal backup deletion leaves a pending recovery available even with a valid proof', function () {
+    $pending = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $pending->forceFill(['recovery_requested_at' => now()])->save();
+    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_DELETE, $pending->id);
+    $this->deleteJson('/api/admin/teaching/personal-backups/'.$pending->id)->assertConflict();
+    $this->assertModelExists($pending);
+    expect(AdminUserChangeAudit::where('event', 'personal_backup_deleted')->exists())->toBeFalse();
 });
 
 test('personal backup download checks the password and configured second email factor of its owner', function () {

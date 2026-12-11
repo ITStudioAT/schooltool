@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import axios from 'axios'
 import PersonalBackupRecovery from '@/pages/admin/teaching/settings/components/PersonalBackupRecovery.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 
@@ -9,6 +10,7 @@ function renderRecovery() {
     return mount(PersonalBackupRecovery, {
         global: {
             stubs: {
+                ProfileSecurityConfirmation: true,
                 ItsGridBox: { template: '<section><slot /></section>' },
                 'v-alert': { template: '<div role="status"><slot /></div>' },
                 'v-btn': { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
@@ -58,11 +60,17 @@ describe('Administrative teaching backup recovery', () => {
         await wrapper.find('input[type="checkbox"]').setValue(true)
         vi.mocked(axios.post).mockResolvedValue({ data: { data: { resolved: true } } })
         await approve.trigger('click')
+        const selection = { student_mappings: { 9: 10 }, import_mappings: { 8: 11 }, confirm_identity: true }
+        const confirmation = wrapper.getComponent(ProfileSecurityConfirmation)
+        expect(confirmation.props()).toMatchObject({
+            modelValue: true, purpose: 'personal-teaching-backup-mapping', targetId: 7, context: selection,
+        })
+        expect(axios.post).not.toHaveBeenCalled()
+        confirmation.vm.$emit('update:modelValue', false)
+        confirmation.vm.$emit('confirmed')
         await flushPromises()
 
-        expect(axios.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backup-recovery/7/resolve', {
-            student_mappings: { 9: 10 }, import_mappings: { 8: 11 }, confirm_identity: true,
-        })
+        expect(axios.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backup-recovery/7/resolve', selection)
         expect(wrapper.text()).toContain('Die Zuordnung wurde freigegeben.')
         wrapper.unmount()
     })
@@ -70,13 +78,23 @@ describe('Administrative teaching backup recovery', () => {
     it('shows an authorization failure while retaining the pending request', async () => {
         const wrapper = renderRecovery()
         await flushPromises()
+        await wrapper.findAll('select')[0].setValue('10')
         await wrapper.find('input[type="checkbox"]').setValue(true)
         vi.mocked(axios.post).mockRejectedValue({ response: { data: { message: 'Keine Berechtigung.' } } })
         await wrapper.findAll('button').find(button => button.text() === 'Zuordnung freigeben')!.trigger('click')
+        const confirmation = wrapper.getComponent(ProfileSecurityConfirmation)
+        const selection = { student_mappings: { 9: 10 }, import_mappings: {}, confirm_identity: true }
+        expect(confirmation.props('context')).toEqual(selection)
+        expect(axios.post).not.toHaveBeenCalled()
+        confirmation.vm.$emit('update:modelValue', false)
+        confirmation.vm.$emit('confirmed')
         await flushPromises()
 
+        expect(axios.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backup-recovery/7/resolve', selection)
         expect(wrapper.text()).toContain('Keine Berechtigung.')
         expect(wrapper.text()).toContain('bisherige ID 9')
+        expect((wrapper.findAll('select')[0].element as HTMLSelectElement).value).toBe('10')
+        expect(axios.get).toHaveBeenCalledTimes(1)
         wrapper.unmount()
     })
 })

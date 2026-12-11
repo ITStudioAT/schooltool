@@ -6,9 +6,7 @@ use App\Models\QueueTest;
 use App\Models\School;
 use App\Models\User;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 class InstallUpdateService
@@ -82,49 +80,24 @@ class InstallUpdateService
         return $summary;
     }
 
-    public function checkSuperAdmins()
+    /** @return list<int> */
+    public function checkSuperAdmins(): array
     {
-        // Super-Admins must exists for each school
-        $schools = School::all();
+        return School::query()
+            ->whereDoesntHave('users.roles', fn ($query) => $query->where('name', 'super_admin')->where('guard_name', 'web'))
+            ->orderBy('id')->pluck('id')->all();
+    }
 
-        foreach ($schools as $school) {
-            $users = $school->users()->whereHas('roles', function ($q) {
-                $q->where('name', 'super_admin');
-            })->count();
-            if ($users === 0) {
-                // Create one super-admin for this school
-                $user = $school->users()->create([
-                    'last_name' => 'Kron',
-                    'first_name' => 'Günther',
-                    'email' => 'kron@naturwelt.at',
-                    'password' => $this->superAdminPassword(),
-                ]);
-                $user->assignRole('super_admin');
+    public function findOrCreateFolders(): void
+    {
+        $disk = Storage::disk('local');
+        foreach (School::query()->pluck('id') as $schoolId) {
+            foreach (['temp', 'excel', 'pdf'] as $directory) {
+                $path = "{$schoolId}/{$directory}";
+                if (! $disk->directoryExists($path)) {
+                    $disk->makeDirectory($path);
+                }
             }
-        }
-    }
-
-    private function superAdminPassword(): string
-    {
-        $configuredPassword = config('schooltool.sa_pw');
-
-        return is_string($configuredPassword) && $configuredPassword !== ''
-            ? $configuredPassword
-            : Hash::make(Str::random(64));
-    }
-
-    public function findOrCreateFolders()
-    {
-
-        $schools = School::query()->get();
-
-        foreach ($schools as $school) {
-            $path = $school->id.'/temp';
-            $this->createOrCleanDirectory($path);
-            $path = $school->id.'/excel';
-            $this->createOrCleanDirectory($path);
-            $path = $school->id.'/pdf';
-            $this->createOrCleanDirectory($path);
         }
 
         $path = 'images'; // relative to storage/app/public
@@ -138,86 +111,11 @@ class InstallUpdateService
         }
     }
 
-    public function pruneOrphanPrivateSchoolFolders(bool $delete = true): array
+    /**
+     * @return array{orphans: list<string>, quarantined: list<string>, retained: list<string>, restored: list<string>, failed: list<string>}
+     */
+    public function pruneOrphanPrivateSchoolFolders(bool $apply = true): array
     {
-        $schoolIds = School::withTrashed()->pluck('id')->map(fn ($id) => (string) $id)->all();
-        $schoolIdLookup = array_fill_keys($schoolIds, true);
-        $orphanPaths = [];
-
-        foreach (Storage::disk('local')->directories() as $directory) {
-            $directoryName = basename($directory);
-            if ($this->isOrphanSchoolScopedDirectory($directoryName, $schoolIdLookup)) {
-                $orphanPaths[] = $directory;
-            }
-        }
-
-        foreach (['materials/schools', 'materials/temp'] as $basePath) {
-            if (! Storage::disk('local')->directoryExists($basePath)) {
-                continue;
-            }
-
-            foreach (Storage::disk('local')->directories($basePath) as $directory) {
-                $directoryName = basename($directory);
-                if ($this->isOrphanSchoolScopedDirectory($directoryName, $schoolIdLookup)) {
-                    $orphanPaths[] = $directory;
-                }
-            }
-        }
-
-        $orphanPaths = array_values(array_unique($orphanPaths));
-        sort($orphanPaths);
-
-        if (! $delete) {
-            return [
-                'school_ids' => array_values($schoolIds),
-                'orphans' => $orphanPaths,
-                'deleted' => [],
-                'failed' => [],
-            ];
-        }
-
-        $deletedPaths = [];
-        $failedPaths = [];
-
-        foreach ($orphanPaths as $orphanPath) {
-            try {
-                Storage::disk('local')->deleteDirectory($orphanPath);
-            } catch (\Throwable $e) {
-                // Ignore and verify existence below.
-            }
-
-            if (! Storage::disk('local')->directoryExists($orphanPath)) {
-                $deletedPaths[] = $orphanPath;
-            } else {
-                $failedPaths[] = $orphanPath;
-            }
-        }
-
-        return [
-            'school_ids' => array_values($schoolIds),
-            'orphans' => $orphanPaths,
-            'deleted' => $deletedPaths,
-            'failed' => $failedPaths,
-        ];
-    }
-
-    private function createOrCleanDirectory($path)
-    {
-        if (! Storage::directoryExists($path)) {
-            Storage::makeDirectory($path);
-        } else {
-            $files = Storage::allFiles($path);
-            $directories = Storage::allDirectories($path);
-
-            Storage::delete($files); // delete all files
-            foreach ($directories as $directory) {
-                Storage::deleteDirectory($directory); // delete subfolders
-            }
-        }
-    }
-
-    private function isOrphanSchoolScopedDirectory(string $directoryName, array $schoolIdLookup): bool
-    {
-        return ctype_digit($directoryName) && ! array_key_exists($directoryName, $schoolIdLookup);
+        return app(SchoolFolderQuarantine::class)->scan($apply);
     }
 }

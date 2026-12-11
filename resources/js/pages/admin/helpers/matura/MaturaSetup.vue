@@ -189,7 +189,8 @@ import { computed, reactive, ref, watch } from 'vue'
 import { restoreSetupDraft, selectedSetupClasses } from './maturaSetupDraft'
 const props = defineProps({ roster: { type: Array, default: () => [] }, schoolyearId: Number, existing: Object, busy: Boolean, draft: Object, viewOnly: Boolean, basicsOnly: Boolean, classesOnly: Boolean, roomsOnly: Boolean, initialStep: { type: Number, default: null }, roomOnly: Boolean, initialRoomIndex: { type: Number, default: 0 } })
 const emit = defineEmits(['save', 'cancel', 'draft', 'step'])
-const restoredDraft = props.draft && !props.basicsOnly ? restoreSetupDraft(props.draft, props.roster, props.existing?.session.selected_classes ?? []) : null
+const restoredDraft = props.draft && !props.basicsOnly
+    ? restoreSetupDraft(props.draft, props.roster, props.existing?.session.selected_classes ?? [], props.existing?.students ?? []) : null
 const tasks = [
     { title: 'Matura & Klassen', description: props.viewOnly ? 'Name, Datum und teilnehmende Klassen ansehen.' : props.existing ? 'Teilnehmende Klassen festlegen.' : 'Name, Datum und teilnehmende Klassen festlegen.' },
     { title: 'Räume & Schüler', description: props.viewOnly ? 'Räume und zugeordnete Schüler ansehen.' : props.roomsOnly ? 'Räume benennen, hinzufügen und entfernen.' : props.roomOnly ? 'Schüler dieses Raums zuordnen.' : 'Räume anlegen und Schüler zuordnen.' },
@@ -203,7 +204,9 @@ const roomIndex = ref(props.roomOnly ? props.initialRoomIndex : restoredDraft?.r
 const stepForm = ref(null)
 const roomRemovalOpen = ref(false)
 const validationError = ref('')
-const assignmentNotice = ref(restoredDraft?.removedStudents ? 'Einige Schüler sind nicht mehr im aktuellen Import oder Klassenpool verfügbar. Bitte prüfe die Raumzuordnung und übernimm sie erneut.' : '')
+const assignmentNotice = ref(restoredDraft?.removedStudents
+    ? 'Einige Schüler sind nicht mehr im aktuellen Import oder Klassenpool verfügbar. Bitte prüfe die Raumzuordnung und übernimm sie erneut.'
+    : props.draft?.structureOnly && !props.basicsOnly ? 'Bitte prüfe die Raumzuordnung. Ungespeicherte Namen und Zuteilungen bleiben nur im geöffneten Tab erhalten.' : '')
 let roomKey = 0
 function blankRoom() { return { key: ++roomKey, name: '', student_ids: [], classFilter: '', search: '', manualText: '' } }
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Vienna' }).format(new Date())

@@ -6,6 +6,7 @@ use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\Teacher;
 use App\Models\User;
+use App\Services\HopperAuthentication;
 use App\Services\SchoolService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -490,92 +491,41 @@ describe('schoolInfos', function () {
 });
 
 describe('loadSwitchableSchools', function () {
-    it('returns schools where user has accounts', function () {
-        $school1 = School::factory()->create(['long_name' => 'School A']);
-        $school2 = School::factory()->create(['long_name' => 'School B']);
-        $school3 = School::factory()->create(['long_name' => 'School C']);
+    it('lists only linked schools with the same verified email', function () {
+        $school = School::factory()->create(['long_name' => 'Current School']);
+        $source = User::factory()->create(['school_id' => $school->id, 'is_active' => true]);
+        $source->assignRole('super_admin');
+        foreach (['Z School', 'A School', 'Unlinked School'] as $label) {
+            $target = User::factory()->create([
+                'school_id' => School::factory()->create(['long_name' => $label])->id,
+                'email' => $source->email,
+                'is_active' => true,
+            ]);
+            $target->assignRole('super_admin');
+            if ($label !== 'Unlinked School') {
+                app(HopperAuthentication::class)->rememberVerifiedLink($source->refresh(), $target->refresh());
+            }
+        }
 
-        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id]);
-        $user2 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school2->id]);
-
-        $schools = $this->service->loadSwitchableSchools($user1);
-
-        expect($schools)->toHaveCount(2);
-
-        $schoolIds = $schools->pluck('id')->toArray();
-        expect($schoolIds)->toContain($school1->id)
-            ->and($schoolIds)->toContain($school2->id)
-            ->and($schoolIds)->not->toContain($school3->id);
+        expect($this->service->loadSwitchableSchools($source)->pluck('long_name')->all())->toBe(['A School', 'Z School']);
     });
 
-    it('returns schools sorted by long_name', function () {
-        $school1 = School::factory()->create(['long_name' => 'Z School']);
-        $school2 = School::factory()->create(['long_name' => 'A School']);
-        $school3 = School::factory()->create(['long_name' => 'M School']);
+    it('rejects listing schools for a different email address', function () {
+        $source = User::factory()->create(['email' => 'my-account@example.test']);
 
-        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id]);
-        $user2 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school2->id]);
-        $user3 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school3->id]);
-
-        $schools = $this->service->loadSwitchableSchools($user1);
-
-        expect($schools->first()->long_name)->toBe('A School')
-            ->and($schools->last()->long_name)->toBe('Z School');
-    });
-
-    it('returns unique schools only', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-
-        // Same email, same school - should appear only once
-        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id]);
-        $user2 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school2->id]);
-
-        $schools = $this->service->loadSwitchableSchools($user1);
-
-        expect($schools)->toHaveCount(2);
+        expect(fn () => $this->service->loadSwitchableSchools($source, 'different-account@example.test'))
+            ->toThrow(HttpException::class, 'Andere Konten können Sie über „Hopp“ aufrufen.');
     });
 });
 
 describe('switchSchool', function () {
-    it('switches user to different school successfully', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
+    it('denies a school with no account and preserves the current identity', function () {
+        $source = User::factory()->create();
+        $school = School::factory()->create();
+        $this->actingAs($source, 'web');
 
-        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id, 'is_active' => true]);
-        $user2 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school2->id, 'is_active' => true]);
-
-        Auth::login($user1);
-
-        $targetUser = $this->service->switchSchool($user1, $school2->id);
-
-        expect($targetUser->id)->toBe($user2->id)
-            ->and($targetUser->school_id)->toBe($school2->id)
-            ->and(Auth::id())->toBe($user2->id);
-    });
-
-    it('aborts when user does not exist in target school', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-
-        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id]);
-        // No user with this email in school2
-
-        $this->service->switchSchool($user1, $school2->id);
-    })->throws(HttpException::class, 'Wechsel zu der Schule nicht möglich.');
-
-    it('logs out current user before switching', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-
-        $user1 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school1->id, 'is_active' => true]);
-        $user2 = User::factory()->create(['email' => 'test@example.com', 'school_id' => $school2->id, 'is_active' => true]);
-
-        Auth::login($user1);
-        expect(Auth::id())->toBe($user1->id);
-
-        $this->service->switchSchool($user1, $school2->id);
-
-        expect(Auth::id())->toBe($user2->id);
+        expect(fn () => $this->service->switchSchool(request(), $source, $school->id))
+            ->toThrow(HttpException::class, 'Bestätigen Sie zuerst die Kontoverknüpfung unter „Hopp“.');
+        $this->assertAuthenticatedAs($source, 'web');
     });
 });

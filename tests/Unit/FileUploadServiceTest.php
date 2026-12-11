@@ -3,6 +3,8 @@
 use App\Services\FileUploadService;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -34,6 +36,32 @@ function cleanupTempDirectory(string $dir): void
 function startChunkUpload(FileUploadService $service, string $path = '/uploadLogo'): string
 {
     return $service->upload(Request::create($path, 'POST'));
+}
+
+function stagedUploadRequest(GenericUser $user, ?int $length, ?string $uploadId = null, string $bytes = ''): Request
+{
+    $request = Request::create(
+        $uploadId === null ? '/stage' : "/stage?patch={$uploadId}",
+        $uploadId === null ? 'POST' : 'PATCH',
+        [],
+        [],
+        [],
+        $length === null ? [] : ['HTTP_Upload-Length' => $length, 'HTTP_Upload-Name' => 'fixture.txt'],
+        $bytes,
+    );
+    $request->setUserResolver(fn (): GenericUser => $user);
+
+    return $request;
+}
+
+function assertStagingUploadStatus(Closure $operation, int $status): void
+{
+    try {
+        $operation();
+        test()->fail("Expected upload to return status {$status}.");
+    } catch (HttpException $exception) {
+        expect($exception->getStatusCode())->toBe($status);
+    }
 }
 
 beforeEach(function () {
@@ -119,6 +147,168 @@ describe('upload', function () {
         expect($id1)->not->toBe($id2)
             ->and(is_dir(storage_path("app/private/temp/{$id1}")))->toBeTrue()
             ->and(is_dir(storage_path("app/private/temp/{$id2}")))->toBeTrue();
+    });
+});
+
+describe('authenticated staging budgets', function () {
+    it('fails safely on low or unmeasurable space at the staging volume before reserving or appending', function () {
+        $service = new class extends FileUploadService
+        {
+            public float|false $available = false;
+
+            public array $checked = [];
+
+            protected function stagingFreeBytes(string $directory): float|false
+            {
+                $this->checked[] = realpath($directory);
+
+                return $this->available;
+            }
+        };
+        $actor = new GenericUser(['id' => 1, 'school_id' => 10]);
+        $other = new GenericUser(['id' => 2, 'school_id' => 11]);
+        assertStagingUploadStatus(fn () => $service->upload(stagedUploadRequest($actor, 6)), 507);
+        $service->available = 4096 + 9;
+        $id = $service->upload(stagedUploadRequest($actor, 6));
+        assertStagingUploadStatus(fn () => $service->upload(stagedUploadRequest($other, 4)), 507);
+        $root = storage_path('app/private/temp');
+        expect(File::directories($root))->toHaveCount(1)
+            ->and(array_unique($service->checked))->toBe([realpath($root)]);
+
+        $service->available = 4096 + 2;
+        $next = fn (string $contents) => $service->uploadNext(stagedUploadRequest($actor, 6, $id, $contents), 'app/test-uploads');
+        assertStagingUploadStatus(fn () => $next('sam'), 507);
+        expect(is_file("$root/$id/file.part"))->toBeFalse()
+            ->and(end($service->checked))->toBe(realpath("$root/$id"));
+        $service->available = 4096 + 6;
+        expect($next('sample'))->toBe('fixture.txt');
+    });
+
+    it('shares byte capacity across schools and session-independent staging requests', function () {
+        config(['schooltool.chunk_uploads.staging_budget.global_bytes' => 10]);
+        $a = new GenericUser(['id' => 1, 'school_id' => 10]);
+        $b = new GenericUser(['id' => 2, 'school_id' => 11]);
+        $anonymous = Request::create('/stage', 'POST', [], [], [], ['HTTP_Upload-Length' => 3]);
+        $firstId = $this->service->upload(stagedUploadRequest($a, 6));
+        $this->service->upload(stagedUploadRequest($b, 4));
+
+        assertStagingUploadStatus(fn () => $this->service->upload($anonymous), 429);
+        $this->service->uploadNext(stagedUploadRequest($a, 6, $firstId, 'sample'), 'app/test-uploads');
+
+        expect($this->service->upload($anonymous))->toBeString();
+        assertStagingUploadStatus(fn () => $this->service->upload(stagedUploadRequest($a, 4)), 429);
+    });
+
+    it('counts old resumable receipts in global capacity and reserves a continued receipt only once', function () {
+        config([
+            'schooltool.chunk_uploads.staging_budget.global_bytes' => 13,
+            'schooltool.chunk_uploads.staging_budget.global_uploads' => 2,
+        ]);
+        $a = new GenericUser(['id' => 1, 'school_id' => 10]);
+        $b = new GenericUser(['id' => 2, 'school_id' => 11]);
+        $old = $this->service->upload(stagedUploadRequest($a, 6));
+        $metadataPath = storage_path("app/private/temp/{$old}/upload.json");
+        $metadata = json_decode(file_get_contents($metadataPath), true);
+        unset($metadata['reservation']);
+        file_put_contents($metadataPath, json_encode($metadata));
+        assertStagingUploadStatus(fn () => $this->service->upload(stagedUploadRequest($b, 8)), 429);
+        $second = $this->service->upload(stagedUploadRequest($b, 7));
+        assertStagingUploadStatus(fn () => $this->service->upload(stagedUploadRequest($b, 1)), 429);
+
+        expect($this->service->uploadNext(stagedUploadRequest($a, 6, $old, 'sam'), 'app/test-uploads')->getStatusCode())
+            ->toBe(200)
+            ->and(json_decode(file_get_contents($metadataPath), true)['reservation']['bytes'])->toBe(6);
+        $this->service->uploadNext(stagedUploadRequest($b, 7, $second, 'content'), 'app/test-uploads');
+        expect($this->service->upload(stagedUploadRequest($b, 7)))->toBeString();
+    });
+
+    it('reserves bytes per owner and school and releases staged capacity on completion', function () {
+        config([
+            'schooltool.chunk_uploads.staging_budget.owner_bytes' => 10,
+            'schooltool.chunk_uploads.staging_budget.school_bytes' => 15,
+        ]);
+        $a = new GenericUser(['id' => 1, 'school_id' => 10]);
+        $b = new GenericUser(['id' => 2, 'school_id' => 10]);
+        $c = new GenericUser(['id' => 3, 'school_id' => 11]);
+        $start = fn (GenericUser $actor, int $length): string => $this->service->upload(stagedUploadRequest($actor, $length));
+
+        $firstId = $start($a, 6);
+        assertStagingUploadStatus(fn () => $start($a, 5), 429);
+        expect($start($b, 9))->toBeString();
+        assertStagingUploadStatus(fn () => $start($b, 1), 429);
+        expect($start($c, 10))->toBeString();
+        expect(File::directories(storage_path('app/private/temp')))->toHaveCount(3);
+
+        $moved = new GenericUser(['id' => 1, 'school_id' => 11]);
+        assertStagingUploadStatus(
+            fn () => $this->service->uploadNext(stagedUploadRequest($moved, 6, $firstId, 'sample'), 'app/test-uploads'),
+            409,
+        );
+        expect($this->service->uploadNext(stagedUploadRequest($a, 6, $firstId, 'sample'), 'app/test-uploads'))
+            ->toBe('fixture.txt');
+        expect($start($b, 1))->toBeString();
+    });
+
+    it('limits concurrent receipt counts and releases expired reservations only when cleanup runs', function () {
+        config([
+            'schooltool.chunk_uploads.staging_budget.owner_uploads' => 2,
+            'schooltool.chunk_uploads.staging_budget.school_uploads' => 3,
+        ]);
+        $a = new GenericUser(['id' => 1, 'school_id' => 10]);
+        $b = new GenericUser(['id' => 2, 'school_id' => 10]);
+        $start = fn (GenericUser $actor, ?int $length = null): string => $this->service->upload(stagedUploadRequest($actor, $length), maxBytes: 8);
+
+        $firstId = $start($a);
+        $receipt = json_decode(file_get_contents(storage_path("app/private/temp/{$firstId}/upload.json")), true);
+        expect($receipt['reservation']['bytes'])->toBe(8);
+        expect($start($a, 1))->toBeString();
+        assertStagingUploadStatus(fn () => $start($a, 1), 429);
+        expect($start($b, 1))->toBeString();
+        assertStagingUploadStatus(fn () => $start($b, 1), 429);
+
+        $this->travel(2)->hours();
+        try {
+            assertStagingUploadStatus(fn () => $start($b, 1), 429);
+            expect($this->service->cleanupExpiredUploads(1))->toBe(3);
+            expect($start($b, 1))->toBeString();
+        } finally {
+            $this->travelBack();
+        }
+    });
+
+    it('creates no staged receipt when another reservation holds the shared budget lock', function () {
+        $actor = new GenericUser(['id' => 1, 'school_id' => 10]);
+        $lock = Cache::lock('chunk-upload:staging-budget', 30);
+        expect($lock->get())->toBeTrue();
+        try {
+            assertStagingUploadStatus(fn () => $this->service->upload(stagedUploadRequest($actor, 5)), 423);
+            expect(is_dir(storage_path('app/private/temp')) ? File::directories(storage_path('app/private/temp')) : [])
+                ->toBeEmpty();
+        } finally {
+            $lock->release();
+        }
+        expect($this->service->upload(stagedUploadRequest($actor, 5)))->toBeString();
+    });
+
+    it('reserves an older authenticated receipt before writing any additional staged bytes', function () {
+        config(['schooltool.chunk_uploads.staging_budget.owner_bytes' => 10]);
+        $actor = new GenericUser(['id' => 1, 'school_id' => 10]);
+        $old = $this->service->upload(stagedUploadRequest($actor, 6));
+        $metadataPath = storage_path("app/private/temp/{$old}/upload.json");
+        $metadata = json_decode(file_get_contents($metadataPath), true);
+        unset($metadata['reservation']);
+        file_put_contents($metadataPath, json_encode($metadata));
+        $current = $this->service->upload(stagedUploadRequest($actor, 6));
+
+        $continue = fn (string $id, string $bytes) => $this->service->uploadNext(
+            stagedUploadRequest($actor, 6, $id, $bytes),
+            'app/test-uploads',
+        );
+        assertStagingUploadStatus(fn () => $continue($old, 'sam'), 429);
+        expect(is_file(storage_path("app/private/temp/{$old}/file.part")))->toBeFalse();
+        $continue($current, 'sample');
+        expect($continue($old, 'sam')->getStatusCode())->toBe(200)
+            ->and(json_decode(file_get_contents($metadataPath), true)['reservation']['bytes'])->toBe(6);
     });
 });
 

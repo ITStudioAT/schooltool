@@ -12,10 +12,13 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 beforeEach(function () {
     config(['mail.default' => 'smtp']);
     Mail::fake();
-    $this->teacher = User::factory()->make([
+    $teacher = User::factory()->make([
         'id' => 23, 'school_id' => 4, 'schoolyear_id' => 7,
         'email' => 'teacher@example.test',
     ]);
+    $this->teacher = Mockery::mock(User::class)->makePartial()->forceFill($teacher->getAttributes());
+    $this->teacher->shouldReceive('fresh')->andReturnSelf()->byDefault();
+    $this->teacher->shouldReceive('hasCurrentMailboxProof')->andReturnTrue()->byDefault();
     $this->backup = Mockery::mock(PersonalTeachingBackup::class)->makePartial();
     $this->backup->forceFill([
         'id' => 17, 'user_id' => 23, 'school_id' => 4,
@@ -26,7 +29,7 @@ beforeEach(function () {
     $this->delivery = new PersonalTeachingBackupDeliveryService($this->files);
 });
 
-test('personal backups are immediately emailed once to the stored owner address', function () {
+test('personal backups are emailed once to the verified mailbox of the owner', function () {
     $this->files->shouldReceive('contents')->once()->with($this->backup)->andReturn('authenticated-encrypted-backup');
     $this->files->shouldReceive('filename')->once()->with($this->backup)->andReturn('unterricht-sicherung-17.schooltool');
     $this->backup->shouldReceive('save')->once()->andReturn(true);
@@ -43,6 +46,44 @@ test('personal backups are immediately emailed once to the stored owner address'
     Mail::assertNothingQueued();
     expect($this->backup->mail_status)->toBe('sent')
         ->and($this->backup->mailed_at)->not->toBeNull();
+});
+
+test('personal backup email is skipped for a valid but unverified mailbox', function () {
+    $this->teacher->forceFill(['email_verified_at' => null]);
+    $this->teacher->shouldReceive('hasCurrentMailboxProof')->once()->andReturnFalse();
+    $this->files->shouldNotReceive('contents');
+
+    $this->delivery->deliver($this->teacher, $this->backup);
+
+    Mail::assertNothingOutgoing();
+    expect($this->backup->mail_status)->toBe('failed')
+        ->and($this->backup->mail_message)->toContain('Bestätigen Sie Ihre aktuelle E-Mail-Adresse', 'heruntergeladen');
+});
+
+test('a legacy verification date is insufficient for sending a personal backup', function () {
+    $this->teacher->shouldReceive('hasCurrentMailboxProof')->passthru();
+    expect($this->teacher->email_verified_at)->not->toBeNull();
+    $this->files->shouldNotReceive('contents');
+
+    $this->delivery->deliver($this->teacher, $this->backup);
+
+    Mail::assertNothingOutgoing();
+    expect($this->backup->mail_status)->toBe('failed');
+});
+
+test('delivery rechecks the verified current address after preparing the attachment', function () {
+    $changed = User::factory()->unverified()->make([
+        'id' => 23, 'school_id' => 4, 'schoolyear_id' => 7, 'email' => 'changed@example.test',
+    ]);
+    $this->teacher->shouldReceive('fresh')->twice()->andReturn($this->teacher, $changed);
+    $this->files->shouldReceive('contents')->once()->andReturn('authenticated-encrypted-backup');
+    $this->files->shouldReceive('filename')->once()->andReturn('unterricht-sicherung-17.schooltool');
+
+    $this->delivery->deliver($this->teacher, $this->backup);
+
+    Mail::assertNothingOutgoing();
+    expect($this->backup->mail_status)->toBe('failed')
+        ->and($this->backup->mail_message)->toContain('hat sich geändert', 'heruntergeladen');
 });
 
 test('a failed personal backup email keeps the backup and records a download fallback', function () {

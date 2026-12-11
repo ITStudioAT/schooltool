@@ -2,6 +2,11 @@
 <html lang="de">
 <head>
     <meta charset="utf-8">
+    @if ($browserPreview ?? false)
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="referrer" content="no-referrer">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+    @endif
     <title>{{ $mandate['title'] }}</title>
     <style>
         * {
@@ -207,6 +212,16 @@
             font-size: 10.5pt;
             word-break: break-all;
         }
+
+        @if ($browserPreview ?? false)
+        body {
+            padding: clamp(12px, 4vw, 40px);
+            font-size: 15px;
+        }
+        @media print {
+            body { display: none; }
+        }
+        @endif
     </style>
 </head>
 <body>

@@ -71,7 +71,7 @@ import MaturaRoomsDialog from './MaturaRoomsDialog.vue'
 import MaturaSelectionEditor from './MaturaSelectionEditor.vue'
 import MaturaSetup from './MaturaSetup.vue'
 import { errorMessage } from './maturaFormat'
-import { readActiveSetup, readSetupDraft, removeSetupDraft, setupDraftKey, setupDraftScope, writeSetupDraft } from './maturaSetupDraft'
+import { readActiveSetup, readSetupDraft, removeSetupDraft, retainTabDraftsForScope, scrubSetupDraftStorage, setupDraftKey, setupDraftScope, writeSetupDraft } from './maturaSetupDraft'
 import '../../../../../css/matura-manager.css'
 
 const adminStore = useAdminStore()
@@ -224,12 +224,15 @@ watch(() => route.fullPath, () => {
     }
 }, { immediate: true })
 
+scrubSetupDraftStorage()
+
 watch(creating, (isCreating) => {
     initialDraft.value = isCreating ? readSetupDraft(draftKey.value) : null
     draftWarning.value = ''
 }, { immediate: true, flush: 'sync' })
 
 watch([schoolyearId, draftScope], (_, previous) => {
+    retainTabDraftsForScope(draftScope.value)
     contextVersion++
     selectionTarget.value = null
     sessions.value = []

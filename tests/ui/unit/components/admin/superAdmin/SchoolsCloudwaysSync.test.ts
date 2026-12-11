@@ -13,19 +13,29 @@ describe('Schools Cloudways synchronization', () => {
         })).toEqual({ id: 2, long_name: 'Two' })
     })
 
-    it('requires the exact school name as confirmation', () => {
+    it('requires a current preview, explicit copy consent and the exact school name', () => {
         const matches = (Schools as any).computed.cloudwaysSyncConfirmationMatches
+        const context = {
+            cloudways_sync_preview: { copy_plan: 'current-plan' },
+            cloudways_sync_copy_confirmed: true,
+            cloudways_sync_confirmation: 'School A',
+            selectedSchool: { long_name: 'School A' },
+        }
 
-        expect(matches.call({ cloudways_sync_confirmation: 'School A', selectedSchool: { long_name: 'School A' } })).toBe(true)
-        expect(matches.call({ cloudways_sync_confirmation: 'school a', selectedSchool: { long_name: 'School A' } })).toBe(false)
+        expect(matches.call(context)).toBe(true)
+        expect(matches.call({ ...context, cloudways_sync_confirmation: 'school a' })).toBe(false)
+        expect(matches.call({ ...context, cloudways_sync_copy_confirmed: false })).toBe(false)
+        expect(matches.call({ ...context, cloudways_sync_preview: null })).toBe(false)
     })
 
     it('opens the persistent dialog only after a successful preview', async () => {
-        const previewCloudwaysSchoolSynchronization = vi.fn().mockResolvedValue({ rows: 20, tables: 4 })
+        const preview = { rows: 20, tables: 4, copy_plan: 'current-plan' }
+        const previewCloudwaysSchoolSynchronization = vi.fn().mockResolvedValue(preview)
         const context: any = {
             selectedSchool: { id: 7, long_name: 'School A' },
             schoolStore: { previewCloudwaysSchoolSynchronization },
             cloudways_sync_confirmation: 'old',
+            cloudways_sync_copy_confirmed: true,
             cloudways_sync_preview: null,
             cloudways_sync_result: { rows: 1 },
             cloudways_sync_dialog: false,
@@ -36,7 +46,8 @@ describe('Schools Cloudways synchronization', () => {
         expect(previewCloudwaysSchoolSynchronization).toHaveBeenCalledWith(7)
         expect(context.cloudways_sync_dialog).toBe(true)
         expect(context.cloudways_sync_confirmation).toBe('')
-        expect(context.cloudways_sync_preview).toEqual({ rows: 20, tables: 4 })
+        expect(context.cloudways_sync_copy_confirmed).toBe(false)
+        expect(context.cloudways_sync_preview).toEqual(preview)
         expect(context.cloudways_sync_result).toBeNull()
     })
 
@@ -47,6 +58,8 @@ describe('Schools Cloudways synchronization', () => {
             selectedSchool: { id: 7, long_name: 'School A' },
             cloudwaysSyncConfirmationMatches: true,
             cloudways_sync_confirmation: 'School A',
+            cloudways_sync_copy_confirmed: true,
+            cloudways_sync_preview: { copy_plan: 'current-plan' },
             cloudways_sync_result: null,
             is_synchronizing: false,
             schoolStore: { synchronizeCloudwaysSchool, index },
@@ -54,17 +67,17 @@ describe('Schools Cloudways synchronization', () => {
 
         await (Schools as any).methods.synchronizeCloudwaysSchool.call(context)
 
-        expect(synchronizeCloudwaysSchool).toHaveBeenCalledWith(7, 'School A')
+        expect(synchronizeCloudwaysSchool).toHaveBeenCalledWith(7, 'School A', 'current-plan', true)
         expect(index).toHaveBeenCalledOnce()
         expect(context.cloudways_sync_result).toEqual({ rows: 120, tables: 8 })
         expect(context.is_synchronizing).toBe(false)
     })
 
-    it('uses a persistent dialog and warns that files are not downloaded', () => {
+    it('shows the specific school structure scope before local import', () => {
         const source = readFileSync('resources/js/pages/admin/superAdmin/components/Schools.vue', 'utf8')
 
         expect(source).toContain('v-model="cloudways_sync_dialog" persistent')
-        expect(source).toContain('Dateien, Anhänge, Bilder, Logos, PDFs und Importdateien')
-        expect(source).toContain('Lokale Schuldaten ersetzen')
+        expect(source).toContain('Personendaten, Freitexte und Dateien sind ausgeschlossen.')
+        expect(source).toContain('Schulstruktur lokal ergänzen')
     })
 })

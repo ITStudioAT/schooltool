@@ -13,6 +13,7 @@ use App\Policies\TeachingBackupPolicy;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingBackupEnvelope;
 use App\Services\TeachingBackupService;
+use App\Services\TeachingBackupTemporaryFile;
 use App\Support\TeachingBackupRestoreSelection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use JsonException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -150,17 +152,14 @@ class TeachingBackupController extends Controller
         ], $result['imported'] ? 201 : 200);
     }
 
-    public function download(Request $request, TeachingBackup $backup, ProfileSecurityConfirmation $profileSecurity): StreamedResponse
+    public function download(Request $request, TeachingBackup $backup, ProfileSecurityConfirmation $profileSecurity, TeachingBackupEnvelope $envelope): StreamedResponse
     {
         if (! $authUser = $this->userHasRole(['admin', 'teaching_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        if ($backup->school_id !== $authUser->school_id || $backup->schoolyear_id !== $authUser->schoolyear_id) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-
-        $profileSecurity->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT);
+        Gate::forUser($authUser)->authorize('download', $backup);
+        $profileSecurity->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT, $backup->id, consume: true);
 
         try {
             $disk = Storage::disk($backup->disk);
@@ -189,18 +188,23 @@ class TeachingBackupController extends Controller
             abort(404, 'Datensicherung nicht gefunden');
         }
 
-        $prefix = '';
+        $snapshot = null;
         if ($contentType === 'application/octet-stream') {
-            $prefix = fread($stream, strlen(TeachingBackupEnvelope::MAGIC));
-            if ($prefix !== TeachingBackupEnvelope::MAGIC) {
+            try {
+                $snapshot = $this->copyAndVerifyForDownload($stream, $size, $backup, $envelope);
+            } catch (TeachingBackupKeyUnavailable) {
+                abort(503, self::KEY_UNAVAILABLE);
+            } catch (JsonException) {
+                abort(422, 'Die Integrität der Datensicherung konnte nicht bestätigt werden.');
+            } finally {
                 fclose($stream);
-                abort(422, 'Das gespeicherte Backup verfügt über kein gültiges verschlüsseltes Dateiformat.');
             }
+            $stream = fopen($snapshot->path, 'rb');
+            abort_unless(is_resource($stream), 503, 'Die Datensicherung konnte nicht geöffnet werden.');
         }
 
-        return response()->streamDownload(static function () use ($stream, $prefix): void {
+        return response()->streamDownload(static function () use ($stream, $snapshot): void {
             try {
-                echo $prefix;
                 while (! feof($stream)) {
                     $chunk = fread($stream, 8192);
 
@@ -212,6 +216,7 @@ class TeachingBackupController extends Controller
                 }
             } finally {
                 fclose($stream);
+                unset($snapshot);
             }
         }, $filename, [
             'Cache-Control' => 'private, no-store',
@@ -219,6 +224,30 @@ class TeachingBackupController extends Controller
             'Content-Length' => $size,
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    /** @param resource $input */
+    private function copyAndVerifyForDownload($input, int $size, TeachingBackup $backup, TeachingBackupEnvelope $envelope): TeachingBackupTemporaryFile
+    {
+        if ($size > TeachingBackupEnvelope::MAX_ENVELOPE_BYTES) {
+            throw new JsonException('Backup exceeds the verified container limit.');
+        }
+        $snapshot = new TeachingBackupTemporaryFile;
+        $output = fopen($snapshot->path, 'wb');
+        if ($output === false) {
+            throw new JsonException('Backup snapshot is unavailable.');
+        }
+        try {
+            $copied = stream_copy_to_stream($input, $output, $size + 1);
+        } finally {
+            fclose($output);
+        }
+        if ($copied !== $size) {
+            throw new JsonException('Backup snapshot has a different size.');
+        }
+        $envelope->assertStoredIntegrity($snapshot->path, $backup->summary['archive_integrity'] ?? []);
+
+        return $snapshot;
     }
 
     public function destroy(Request $request, TeachingBackup $backup, TeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
@@ -287,7 +316,9 @@ class TeachingBackupController extends Controller
         }
 
         try {
-            $service->assertRestorable($backup);
+            $reference = $service->assertAuthorizedRestoreSource($backup,
+                $selection[TeachingBackupRestoreSelection::LEGACY_DIGEST] ?? null,
+                $selection[TeachingBackupRestoreSelection::LEGACY_REFERENCE] ?? null);
             app(TeachingBackupEnvelope::class)->assertCanSeal();
         } catch (TeachingBackupKeyUnavailable) {
             abort(503, self::KEY_UNAVAILABLE);
@@ -295,7 +326,7 @@ class TeachingBackupController extends Controller
             abort(422, 'Datensicherung kann nicht gelesen werden');
         }
 
-        $run = $this->startRestoreRun($backup, $authUser, 'partial', $selection, 'running', $this->restoreAuditMetadata($request, $backup, $authUser, 'partial', $selection));
+        $run = $this->startRestoreRun($backup, $authUser, 'partial', $selection, 'running', $this->restoreAuditMetadata($request, $backup, $authUser, 'partial', $selection, $reference));
 
         try {
             $preRestoreBackup = $service->createForUser($authUser, 'pre_restore');
@@ -308,6 +339,10 @@ class TeachingBackupController extends Controller
             ]);
 
             $result = $service->restoreSelection($backup, $authUser, $selection);
+        } catch (ValidationException $exception) {
+            $this->failRestoreRun($run, $exception->getMessage(), 'invalid_backup');
+
+            throw $exception;
         } catch (JsonException) {
             $this->failRestoreRun($run, 'Datensicherung kann nicht gelesen werden', 'invalid_backup');
 
@@ -331,19 +366,22 @@ class TeachingBackupController extends Controller
     public function restoreFull(Request $request, TeachingBackup $backup, TeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
     {
         Gate::authorize('restore', $backup);
-        $profileSecurity->assertConfirmed($request, $request->user(), ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, (int) $backup->id, consume: true);
+        $selection = TeachingBackupRestoreSelection::validatedLegacy($request);
+        $profileSecurity->assertConfirmed($request, $request->user(), ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE,
+            (int) $backup->id, consume: true, context: $selection ?: null);
 
-        return $this->queueRestore($request, $backup, $service, 'full');
+        return $this->queueRestore($request, $backup, $service, 'full', $selection);
     }
 
     public function recoverPortalFiles(Request $request, TeachingBackup $backup, TeachingBackupService $service, ProfileSecurityConfirmation $profileSecurity): JsonResponse
     {
         Gate::authorize('restore', $backup);
         $request->validate(['confirm_missing_only' => ['accepted']]);
+        $selection = TeachingBackupRestoreSelection::MISSING_PORTAL_FILES + TeachingBackupRestoreSelection::validatedLegacy($request, missingFilesOnly: true);
         $profileSecurity->assertConfirmed($request, $request->user(), ProfileSecurityConfirmation::TEACHING_BACKUP_PORTAL_RECOVERY,
-            (int) $backup->id, consume: true, context: TeachingBackupRestoreSelection::MISSING_PORTAL_FILES);
+            (int) $backup->id, consume: true, context: $selection);
 
-        return $this->queueRestore($request, $backup, $service, TeachingBackupService::PORTAL_RECOVERY, TeachingBackupRestoreSelection::MISSING_PORTAL_FILES);
+        return $this->queueRestore($request, $backup, $service, TeachingBackupService::PORTAL_RECOVERY, $selection);
     }
 
     /** @param array<string, mixed> $selection */
@@ -360,7 +398,10 @@ class TeachingBackupController extends Controller
         }
 
         try {
-            $service->assertRestorable($backup);
+            $reference = $service->assertAuthorizedRestoreSource($backup,
+                $selection[TeachingBackupRestoreSelection::LEGACY_DIGEST] ?? null,
+                $selection[TeachingBackupRestoreSelection::LEGACY_REFERENCE] ?? null,
+                missingFilesOnly: $type === TeachingBackupService::PORTAL_RECOVERY);
             if ($type !== TeachingBackupService::PORTAL_RECOVERY) {
                 app(TeachingBackupEnvelope::class)->assertCanSeal();
             }
@@ -370,7 +411,7 @@ class TeachingBackupController extends Controller
             abort(422, 'Datensicherung kann nicht gelesen werden');
         }
 
-        $run = $this->startRestoreRun($backup, $authUser, $type, $selection, 'pending', $this->restoreAuditMetadata($request, $backup, $authUser, $type, $selection));
+        $run = $this->startRestoreRun($backup, $authUser, $type, $selection, 'pending', $this->restoreAuditMetadata($request, $backup, $authUser, $type, $selection, $reference));
         $run->update([
             'message' => 'Wiederherstellung wurde in die Warteschlange gestellt.',
         ]);
@@ -536,7 +577,7 @@ class TeachingBackupController extends Controller
      * @param  array<string, mixed>  $selection
      * @return array<string, mixed>
      */
-    private function restoreAuditMetadata(Request $request, TeachingBackup $backup, User $authUser, string $type, array $selection): array
+    private function restoreAuditMetadata(Request $request, TeachingBackup $backup, User $authUser, string $type, array $selection, ?array $legacyReference): array
     {
         return [
             'requested_at' => now()->toIso8601String(),
@@ -559,6 +600,7 @@ class TeachingBackupController extends Controller
                 'user_agent' => $request->userAgent(),
             ],
             'selection' => $selection,
+            ...($legacyReference === null ? [] : ['legacy_provenance' => $legacyReference]),
         ];
     }
 }

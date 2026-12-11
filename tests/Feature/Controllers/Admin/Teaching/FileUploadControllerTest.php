@@ -22,16 +22,17 @@ use App\Models\User;
 use App\Services\FileUploadService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
 use Spatie\Permission\Models\Role;
 
-function validTeachingXlsxContents(): string
+function validTeachingXlsxContents(string $marker = ''): string
 {
-    static $contents;
+    static $fixtures = [];
 
-    if (is_string($contents)) {
-        return $contents;
+    if (isset($fixtures[$marker])) {
+        return $fixtures[$marker];
     }
 
     $path = tempnam(sys_get_temp_dir(), 'schooltool-xlsx-');
@@ -52,6 +53,7 @@ function validTeachingXlsxContents(): string
         'xl/workbook.xml',
         '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>',
     );
+    $archive->setArchiveComment($marker);
     $archive->close();
 
     $contents = file_get_contents($path);
@@ -61,7 +63,7 @@ function validTeachingXlsxContents(): string
         throw new RuntimeException('Could not read the XLSX fixture archive.');
     }
 
-    return $contents;
+    return $fixtures[$marker] = $contents;
 }
 
 uses(RefreshDatabase::class);
@@ -403,11 +405,14 @@ describe('import 116 job dispatch', function () {
         ], $content);
 
         $response->assertOk();
+        expect($response->getContent())->toBe($uploadId.'--116.xlsx');
+        expect(is_file(storage_path("app/private/{$this->school->id}/excel/116.xlsx")))->toBeFalse();
 
         Queue::assertPushed(Import116Job::class, function (Import116Job $job) use ($content) {
             return $job->actorId === $this->admin->id
                 && $job->schoolId === $this->school->id
                 && $job->schoolyearId === $this->schoolyear->id
+                && $job->sourceSha256 === hash('sha256', $content)
                 && ! property_exists($job, 'user')
                 && str_starts_with(
                     $job->path,
@@ -416,6 +421,87 @@ describe('import 116 job dispatch', function () {
                 && is_file(storage_path($job->path))
                 && file_get_contents(storage_path($job->path)) === $content;
         });
+    });
+
+    test('archives interleaved same-name uploads independently and accepts only exact scoped retries', function () {
+        config(['schooltool.chunk_uploads.staging_budget.owner_uploads' => 1]);
+        config(['schooltool.chunk_uploads.staging_budget.global_uploads' => 2]);
+        $otherYear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+        $this->teachingAdmin->update(['schoolyear_id' => $otherYear->id]);
+        $a = validTeachingXlsxContents('year A');
+        $b = validTeachingXlsxContents('year B');
+        $aOffset = intdiv(strlen($a), 2);
+        $bOffset = intdiv(strlen($b), 2);
+        $patch = fn (string $id, string $contents, int $size, int $offset) => $this->call(
+            'PATCH',
+            "/api/admin/teaching_upload/116?patch={$id}",
+            [],
+            [],
+            [],
+            [
+                'HTTP_Upload-Name' => '116.xlsx',
+                'HTTP_Upload-Length' => $size,
+                'HTTP_Upload-Offset' => $offset,
+                'CONTENT_TYPE' => 'application/octet-stream',
+            ],
+            $contents,
+        );
+        $head = fn (string $id) => $this->call('HEAD', "/api/admin/teaching_upload/116?patch={$id}");
+
+        $this->actingAs($this->admin, 'sanctum');
+        $idA = $this->post('/api/admin/teaching_upload/116')->assertOk()->getContent();
+        $head($idA)->assertOk()->assertHeader('Upload-Offset', '0');
+        $patch($idA, substr($a, 0, $aOffset), strlen($a), 0)->assertOk();
+        $head($idA)->assertOk()->assertHeader('Upload-Offset', (string) $aOffset);
+        $patch($idA, substr($a, 0, $aOffset), strlen($a), 0)->assertOk();
+        $patch($idA, substr($a, $aOffset), strlen($a), $aOffset + 1)->assertConflict();
+
+        $this->actingAs($this->teachingAdmin, 'sanctum');
+        $idB = $this->post('/api/admin/teaching_upload/116')->assertOk()->getContent();
+        $patch($idB, substr($b, 0, $bOffset), strlen($b), 0)->assertOk();
+        $patch($idA, substr($a, $aOffset), strlen($a), $aOffset)->assertForbidden();
+        $head($idA)->assertForbidden()->assertHeaderMissing('Upload-Offset');
+
+        $this->admin->update(['schoolyear_id' => $otherYear->id]);
+        $this->actingAs($this->admin, 'sanctum');
+        $patch($idA, substr($a, $aOffset), strlen($a), $aOffset)->assertConflict();
+        $head($idA)->assertConflict()->assertHeaderMissing('Upload-Offset');
+        $this->admin->update(['schoolyear_id' => $this->schoolyear->id]);
+        $this->actingAs($this->admin, 'sanctum');
+
+        $finishedA = $patch($idA, substr($a, $aOffset), strlen($a), $aOffset)->assertOk()->getContent();
+        $head($idA)->assertOk()->assertHeader('Upload-Offset', (string) strlen($a));
+        expect($patch($idA, substr($a, $aOffset), strlen($a), $aOffset)->assertOk()->getContent())->toBe($finishedA);
+        $patch($idA, substr($b, $aOffset), strlen($a), $aOffset)->assertConflict();
+        $this->actingAs($this->teachingAdmin, 'sanctum');
+        $finishedB = $patch($idB, substr($b, $bOffset), strlen($b), $bOffset)->assertOk()->getContent();
+        expect($finishedA)->toBe($idA.'--116.xlsx')
+            ->and($finishedB)->toBe($idB.'--116.xlsx');
+
+        Queue::assertPushed(Import116Job::class, 2);
+        $sourceA = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/{$finishedA}";
+        $sourceB = "app/private/{$this->school->id}/import116-sources/{$otherYear->id}/{$finishedB}";
+        Queue::assertPushed(Import116Job::class, fn (Import116Job $job): bool => $job->path === $sourceA
+            && $job->actorId === $this->admin->id && $job->sourceSha256 === hash('sha256', $a));
+        Queue::assertPushed(Import116Job::class, fn (Import116Job $job): bool => $job->path === $sourceB
+            && $job->actorId === $this->teachingAdmin->id && $job->sourceSha256 === hash('sha256', $b));
+
+        $this->travel(2)->hours();
+        $lock = Cache::lock("chunk-upload:{$idA}", 300);
+        expect($lock->get())->toBeTrue();
+        try {
+            $uploads = app(FileUploadService::class);
+            expect($uploads->cleanupExpiredUploads(1))->toBe(1)
+                ->and(is_dir(storage_path("app/private/temp/{$idA}")))->toBeTrue()
+                ->and(is_dir(storage_path("app/private/temp/{$idB}")))->toBeFalse();
+        } finally {
+            $lock->release();
+            $this->travelBack();
+        }
+        expect(file_get_contents(storage_path($sourceA)))->toBe($a)
+            ->and(file_get_contents(storage_path($sourceB)))->toBe($b);
+        $this->actingAs($this->admin, 'sanctum');
+        $this->post('/api/admin/teaching_upload/116')->assertOk();
     });
 
     test('marks Import116 jobs from the students timetables upload for Test V3 semantic validation', function () {
@@ -432,17 +518,23 @@ describe('import 116 job dispatch', function () {
         $uploadId = $this->post('/api/admin/students-timetables/import116-upload/116')
             ->assertSuccessful()
             ->getContent();
+        $this->call('HEAD', "/api/admin/students-timetables/import116-upload/116?patch={$uploadId}")
+            ->assertOk()->assertHeader('Upload-Offset', '0');
         $content = validTeachingXlsxContents();
+        $longName = str_repeat('a', 180).'.xlsx';
 
         $this->call('PATCH', "/api/admin/students-timetables/import116-upload/116?patch={$uploadId}", [], [], [], [
-            'HTTP_Upload-Name' => '116.xlsx',
+            'HTTP_Upload-Name' => $longName,
             'HTTP_Upload-Length' => strlen($content),
             'CONTENT_TYPE' => 'application/octet-stream',
         ], $content)->assertSuccessful();
 
         Queue::assertPushed(
             Import116Job::class,
-            fn (Import116Job $job): bool => $job->requiresStudentTimetableData,
+            fn (Import116Job $job): bool => $job->requiresStudentTimetableData
+                && $job->originalFilename === $longName
+                && basename($job->path) === $uploadId.'--'.str_repeat('a', 140).'.xlsx'
+                && strlen($job->path) <= 255,
         );
     });
 

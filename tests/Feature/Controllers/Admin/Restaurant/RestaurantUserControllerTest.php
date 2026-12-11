@@ -1,11 +1,13 @@
 <?php
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\Import116;
 use App\Models\RestaurantSepaMandate;
 use App\Models\School;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
@@ -374,7 +376,12 @@ test('restaurant user sepa can be confirmed for a lunch user in the same school'
     ]);
     $user->assignRole('lunch_user');
 
-    $this->actingAs($this->admin, 'sanctum');
+    $this->actingAs($this->admin, 'web')->putJson("/api/admin/restaurant/users/{$user->id}/sepa", [
+        'data' => ['has_sepa' => true],
+    ])->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::SEPA_ACCOUNT_STATUS,
+        $user->id, ['has_sepa' => true]);
+    $this->putJson("/api/admin/restaurant/users/{$user->id}/sepa", ['data' => ['has_sepa' => false]])->assertStatus(428);
 
     $this->putJson("/api/admin/restaurant/users/{$user->id}/sepa", [
         'data' => [
@@ -384,6 +391,7 @@ test('restaurant user sepa can be confirmed for a lunch user in the same school'
         ->assertJsonPath('data.id', $user->id)
         ->assertJsonPath('data.has_sepa', true);
 
+    $this->putJson("/api/admin/restaurant/users/{$user->id}/sepa", ['data' => ['has_sepa' => true]])->assertStatus(428);
     expect($user->fresh()->sepa_at)->not->toBeNull();
 });
 
@@ -395,7 +403,8 @@ test('restaurant user sepa can be refused for a lunch user in the same school', 
     ]);
     $user->assignRole('lunch_user');
 
-    $this->actingAs($this->admin, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::SEPA_ACCOUNT_STATUS,
+        $user->id, ['has_sepa' => false]);
 
     $this->putJson("/api/admin/restaurant/users/{$user->id}/sepa", [
         'data' => [
@@ -434,7 +443,8 @@ test('restaurant user sepa removal deletes stored mandates for the same school',
         'completed_at' => now(),
     ]);
 
-    $this->actingAs($this->admin, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::SEPA_ACCOUNT_STATUS,
+        $user->id, ['has_sepa' => false]);
 
     $this->putJson("/api/admin/restaurant/users/{$user->id}/sepa", [
         'data' => [
@@ -445,7 +455,9 @@ test('restaurant user sepa removal deletes stored mandates for the same school',
         ->assertJsonPath('data.has_sepa', false);
 
     expect($user->fresh()->sepa_at)->toBeNull()
-        ->and(RestaurantSepaMandate::query()->where('user_id', $user->id)->exists())->toBeFalse();
+        ->and(RestaurantSepaMandate::query()->where('user_id', $user->id)->exists())->toBeFalse()
+        ->and(AdminUserChangeAudit::where('event', 'restaurant_sepa_status_changed')->sole()->after)
+        ->toBe(['has_sepa' => false, 'removed_mandates' => 1]);
 });
 
 test('restaurant lunch candidate can be confirmed for the same school after email verification', function () {
@@ -528,7 +540,9 @@ test('restaurant lunch candidate can be deleted for the same school', function (
     ]);
     $user->assignRole('lunch_candidate');
 
-    $this->actingAs($this->admin, 'sanctum');
+    $this->actingAs($this->admin, 'web')->deleteJson("/api/admin/restaurant/users/{$user->id}")->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::RESTAURANT_CANDIDATE_DELETE,
+        $user->id, ['action' => 'delete-account']);
 
     $this->deleteJson("/api/admin/restaurant/users/{$user->id}")
         ->assertNoContent();
@@ -550,7 +564,11 @@ test('restaurant lunch candidate deletion keeps the user when additional roles e
     $user->assignRole('lunch_candidate');
     $user->assignRole('teacher');
 
-    $this->actingAs($this->admin, 'sanctum');
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::RESTAURANT_CANDIDATE_DELETE,
+        $user->id, ['action' => 'delete-account']);
+    $this->deleteJson("/api/admin/restaurant/users/{$user->id}")->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::RESTAURANT_CANDIDATE_DELETE,
+        $user->id, ['action' => 'remove-role']);
 
     $this->deleteJson("/api/admin/restaurant/users/{$user->id}")
         ->assertNoContent();
@@ -558,4 +576,18 @@ test('restaurant lunch candidate deletion keeps the user when additional roles e
     expect($user->fresh())->not->toBeNull()
         ->and($user->fresh()->hasRole('lunch_candidate'))->toBeFalse()
         ->and($user->fresh()->hasRole('teacher'))->toBeTrue();
+});
+
+test('confirmed restaurant candidate deletion preserves linked mandate records', function () {
+    $target = User::factory()->create(['school_id' => $this->school->id]);
+    $target->assignRole('lunch_candidate');
+    $mandate = RestaurantSepaMandate::query()->create([
+        'user_id' => $target->id, 'school_id' => $this->school->id,
+        'flow_uuid' => (string) Str::uuid(), 'status' => 'draft',
+    ]);
+
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::RESTAURANT_CANDIDATE_DELETE,
+        $target->id, ['action' => 'delete-account']);
+    $this->deleteJson("/api/admin/restaurant/users/{$target->id}")->assertConflict();
+    expect($target->fresh())->not->toBeNull()->and($mandate->fresh())->not->toBeNull();
 });

@@ -5,7 +5,7 @@ Ihre persönliche Datensicherung vom {{ $createdAtLabel }} wurde erstellt. Die S
 
 Bewahren Sie die Datei sicher auf. Sie können sie in Unterricht → Einstellungen → Datensicherung wieder hochladen und nach Bestätigung wiederherstellen.
 
-Die Datei ist verschlüsselt und Ihrem Benutzerkonto zugeordnet. Zum Wiederherstellen benötigen Sie dasselbe Benutzerkonto und den passenden Anwendungsschlüssel dieser schooltool-Installation. Ohne diesen Schlüssel kann die Datei nicht entschlüsselt werden.
+Die Datei ist verschlüsselt und Ihrem Benutzerkonto zugeordnet. Zum Wiederherstellen benötigen Sie dasselbe Benutzerkonto und den passenden Schlüssel für persönliche Unterrichtssicherungen dieser Schooltool-Installation.
 
 Freundliche Grüße<br>
 {{ config('app.name') }}

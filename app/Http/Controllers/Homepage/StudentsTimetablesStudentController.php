@@ -112,6 +112,7 @@ class StudentsTimetablesStudentController extends Controller
 
         RestrictModuleSession::assertLoginAllowed($loginCandidate);
         $user = $service->createOrUpdateUserFromImport116($import116User);
+        $user->verifyCurrentMailbox($validated['email']);
         $service->performLogin($user);
         $data['user'] = new StudentsTimetablesUserResource($user);
         $data['status'] = 'login_ok';

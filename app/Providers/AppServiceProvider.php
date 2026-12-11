@@ -211,6 +211,15 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        RateLimiter::for('hopper-enrollment', function (Request $request) {
+            $userId = (string) ($request->user()?->getAuthIdentifier() ?? 'missing');
+
+            return [
+                Limit::perMinute(5)->by("hopper-enrollment-user:{$userId}"),
+                Limit::perMinute(30)->by('hopper-enrollment-ip:'.$request->ip()),
+            ];
+        });
+
         RateLimiter::for('sepa-flow', function (Request $request) {
             $userId = (string) ($request->user()?->getAuthIdentifier() ?? 'missing');
             $flowUuid = (string) data_get($request->input('data'), 'flow_uuid', 'missing');

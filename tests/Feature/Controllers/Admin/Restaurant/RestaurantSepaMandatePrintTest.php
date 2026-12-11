@@ -11,6 +11,7 @@ use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Laravel\Fortify\Fortify;
 use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
+use Tests\Support\SepaArchiveFixture;
 
 uses(RefreshDatabase::class);
 
@@ -44,7 +45,7 @@ beforeEach(function (): void {
     $this->admin->assignRole('admin');
 });
 
-test('restaurant sepa mandate print streams private bytes without writing a file', function (): void {
+test('requires a target- and operation-bound proof for a private SEPA preview and retires the PDF route', function (): void {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => null,
@@ -86,28 +87,72 @@ test('restaurant sepa mandate print streams private bytes without writing a file
         'two_factor_confirmed_at' => now(),
     ])->save();
     $this->actingAs($operator, 'web');
-    $url = "/api/admin/restaurant/sepa-users/{$mandate->flow_uuid}/print";
-    $this->getJson($url)->assertStatus(428);
+    $base = "/api/admin/restaurant/sepa-users/{$mandate->flow_uuid}";
+    $this->getJson("$base/print")->assertNotFound();
+    $this->postJson("$base/preview")->assertStatus(428);
     $code = (new Google2FA)->getCurrentOtp($secret);
-    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'sepa-export', 'password' => 'password'])
+    $confirmation = [
+        'purpose' => 'sepa-export', 'password' => 'password',
+        'context' => ['flow_uuid' => $mandate->flow_uuid, 'operation' => 'preview'],
+    ];
+    $this->postJson('/api/admin/users/confirm-security', $confirmation)
         ->assertOk()->assertJson(['confirmed' => false, 'factor' => 'authenticator']);
-    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'sepa-export', 'password' => 'password', 'code' => $code])
+    $this->postJson('/api/admin/users/confirm-security', $confirmation + ['code' => $code])
         ->assertOk()->assertJsonPath('confirmed', true);
 
-    $filename = 'sepa_lastschriftmandat_flow_register_uuid_002.pdf';
-    $download = $this->get($url)
+    $other = $mandate->replicate();
+    $other->flow_uuid = 'different-mandate';
+    $other->save();
+    $this->postJson("/api/admin/restaurant/sepa-users/{$other->flow_uuid}/preview")->assertStatus(428);
+    $this->postJson("$base/archive")->assertStatus(428);
+    $this->getJson("$base/print")->assertNotFound();
+    $preview = $this->postJson("$base/preview")
         ->assertSuccessful()
-        ->assertStreamed()
-        ->assertDownload($filename)
-        ->assertHeader('content-type', 'application/pdf')
+        ->assertJsonPath('expires_in', 90)
+        ->assertHeaderMissing('content-disposition')
+        ->assertHeader('referrer-policy', 'no-referrer')
         ->assertHeader('x-content-type-options', 'nosniff');
-    $pdf = $download->streamedContent();
-    expect($pdf)->toStartWith('%PDF-')
-        ->and($download->headers->get('cache-control'))->toContain('private', 'no-store');
-    $download->assertHeader('content-length', (string) strlen($pdf));
-    $this->assertFileDoesNotExist(storage_path('app/private/pdf/'.$filename));
-    $this->travel(11)->minutes();
-    $this->getJson($url)->assertStatus(428);
+    expect($preview->json('preview'))->toContain('Anna Mittag', 'SEPA-Lastschriftmandat', 'default-src')
+        ->not->toContain('%PDF-')
+        ->and($preview->headers->get('cache-control'))->toContain('private', 'no-store');
+    $this->postJson("$base/preview")->assertStatus(428);
+
+    $currentSchool = School::factory()->create(['long_name' => 'Current School Synthetic']);
+    $user->forceFill(['school_id' => $currentSchool->id, 'email' => 'current.school@example.test'])->save();
+    $user->forceFill(['sepa_at' => now()])->save();
+    $this->postJson("$base/preview")->assertNotFound();
+    $this->getJson('/api/admin/restaurant/sepa-users')->assertOk()->assertJsonCount(0, 'data');
+});
+
+test('permits a deliberate protected export only as an independently readable AES-256 ZIP', function (): void {
+    $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => null, 'sepa_at' => now()]);
+    $user->assignRole('lunch_user');
+    $mandate = RestaurantSepaMandate::query()->create([
+        'user_id' => $user->id, 'school_id' => $this->school->id, 'flow_uuid' => 'flow-archive-test',
+        'status' => 'completed', 'entry_point' => 'register', 'account_holder_name' => 'Synthetic Archive Holder',
+        'confirmed_at' => now(), 'completed_at' => now(),
+    ]);
+    $secret = app(TwoFactorAuthenticationProvider::class)->generateSecretKey();
+    $this->admin->forceFill([
+        'two_factor_secret' => Fortify::currentEncrypter()->encrypt($secret),
+        'two_factor_confirmed_at' => now(),
+    ])->save();
+    $this->actingAs($this->admin, 'web');
+    $base = "/api/admin/restaurant/sepa-users/{$mandate->flow_uuid}";
+    $this->postJson("$base/archive")->assertStatus(428);
+    $confirmation = [
+        'purpose' => 'sepa-export', 'password' => 'password', 'code' => (new Google2FA)->getCurrentOtp($secret),
+        'context' => ['flow_uuid' => $mandate->flow_uuid, 'operation' => 'archive'],
+    ];
+    $this->postJson('/api/admin/users/confirm-security', $confirmation)->assertOk()->assertJsonPath('confirmed', true);
+    $this->postJson("$base/preview")->assertStatus(428);
+    $response = $this->postJson("$base/archive")->assertOk()
+        ->assertJsonPath('filename', 'SEPA-Mandat.zip')->assertJsonPath('expires_in', 90)
+        ->assertHeaderMissing('content-disposition')->assertHeader('referrer-policy', 'no-referrer')
+        ->assertDontSee('Synthetic Archive Holder')->assertDontSee('%PDF-');
+    expect($response->headers->get('cache-control'))->toContain('private', 'no-store');
+    SepaArchiveFixture::readVerifiedPdf($response->json('archive'), $response->json('key'));
+    $this->postJson("$base/archive")->assertStatus(428);
 });
 
 test('restaurant sepa users endpoint paginates completed mandates', function (): void {

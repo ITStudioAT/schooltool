@@ -212,6 +212,7 @@ class User extends Authenticatable implements MustVerifyEmailContract
         'password',
         'remember_token',
         'auth_session_version',
+        'mailbox_proof',
         'token_2fa',
         'token_2fa_expires_at',
         'token_2fa_2',
@@ -228,6 +229,12 @@ class User extends Authenticatable implements MustVerifyEmailContract
             if ($user->isDirty('school_id') || ($user->isDirty('is_active') && ! $user->isExplicitlyInactive())) {
                 abort_if(School::onlyTrashed()->whereKey([$user->school_id, $user->getOriginal('school_id')])->exists(),
                     409, 'Das Konto gehört zu einer archivierten Schule.');
+            }
+            if ($user->exists && $user->isDirty(['email', 'school_id', 'email_verified_at'])) {
+                $user->mailbox_proof = null;
+            }
+            if ($user->exists && $user->isDirty('school_id')) {
+                $user->sepa_at = null;
             }
         });
 
@@ -414,6 +421,32 @@ class User extends Authenticatable implements MustVerifyEmailContract
         Notification::route('mail', EmailAliasResolver::resolveConfigured($this->email))->notify(new StandardEmail($data));
     }
 
+    public function verifyCurrentMailbox(string $address): void
+    {
+        if (! $this->exists || $this->hasCurrentMailboxProof() || $this->isDirty(['email', 'school_id'])
+            || blank($address) || strcasecmp(trim((string) $this->email), trim($address)) !== 0) {
+            return;
+        }
+
+        $attributes = ['email_verified_at' => $this->email_verified_at ?? now(), 'mailbox_proof' => $this->mailboxProofDigest()];
+        if (self::query()->whereKey($this->id)->where('email', $this->email)->where('school_id', $this->school_id)
+            ->where('email_verified_at', $this->getRawOriginal('email_verified_at'))
+            ->update($attributes) === 1) {
+            $this->forceFill($attributes)->syncOriginalAttributes(array_keys($attributes));
+        }
+    }
+
+    public function hasCurrentMailboxProof(): bool
+    {
+        return $this->hasVerifiedEmail() && filled($this->email) && is_string($this->mailbox_proof)
+            && hash_equals($this->mailbox_proof, $this->mailboxProofDigest());
+    }
+
+    private function mailboxProofDigest(): string
+    {
+        return hash('sha256', json_encode([(int) $this->id, (int) $this->school_id, $this->email], JSON_THROW_ON_ERROR));
+    }
+
     public function sendEmailVerificationNotification(): void
     {
         $this->sendVerificationEmail();
@@ -447,10 +480,10 @@ class User extends Authenticatable implements MustVerifyEmailContract
             $user = self::query()->lockForUpdate()->find((int) Str::before($token, '.'));
             abort_unless($user?->matchesEmailVerificationToken($token), 403, 'Der Bestätigungslink ist ungültig oder abgelaufen.');
 
-            $alreadyVerified = $user->hasVerifiedEmail();
+            $alreadyVerified = $user->hasCurrentMailboxProof();
             $user->emailVerified();
 
-            return ! $alreadyVerified;
+            return ! $alreadyVerified && $user->hasCurrentMailboxProof();
         });
     }
 
@@ -459,9 +492,7 @@ class User extends Authenticatable implements MustVerifyEmailContract
         $this->uuid = null;
         $this->uuid_at = null;
         $this->save();
-        if (! $this->hasVerifiedEmail()) {
-            $this->markEmailAsVerified();
-        }
+        $this->verifyCurrentMailbox((string) $this->email);
 
         return true;
     }

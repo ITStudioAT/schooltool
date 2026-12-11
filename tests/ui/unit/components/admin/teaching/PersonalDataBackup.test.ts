@@ -5,7 +5,7 @@ import PersonalDataBackup from '@/pages/admin/teaching/settings/components/Perso
 import PersonalBackupRecovery from '@/pages/admin/teaching/settings/components/PersonalBackupRecovery.vue'
 import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
-vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
+vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
 
 const backup = { id: 17, created_at: '2026-09-10T10:00:00Z', summary: { courses: 2 }, mail_message: 'E-Mail versendet.' }
 const review = {
@@ -150,6 +150,32 @@ describe('Personal teaching backups', () => {
         expect(axios.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backups/17/request-recovery')
         expect(wrapper.text()).toContain('Die Sicherung steht der Administration zur Prüfung')
         expect(go).not.toHaveBeenCalled()
+        wrapper.unmount()
+    })
+
+    it('shows the quota and removes only the backup explicitly confirmed by its owner', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: {
+                data: [{ ...backup, recovery_requested_at: null }, { ...backup, id: 18, recovery_requested_at: '2026-09-10T12:00:00Z' }],
+                limits: { count: 20, bytes: 268435456 },
+            },
+        })
+        vi.mocked(axios.delete).mockResolvedValue({ status: 204 })
+        const { wrapper, button } = renderPage()
+        await flushPromises()
+
+        expect(wrapper.text()).toContain('bis zu 20 Sicherungen und zusammen 256 MiB')
+        expect(wrapper.findAll('article')[1].findAll('button').find((entry) => entry.text() === 'Löschen')?.attributes('disabled')).toBeDefined()
+        await button('Löschen').trigger('click')
+        const confirmation = wrapper.findAllComponents(ProfileSecurityConfirmation).find((component) => component.props('purpose') === 'personal-teaching-backup-delete')!
+        expect(confirmation.props()).toMatchObject({ modelValue: true, targetId: 17 })
+        expect(axios.delete).not.toHaveBeenCalled()
+        confirmation.vm.$emit('confirmed')
+        await flushPromises()
+
+        expect(axios.delete).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backups/17')
+        expect(wrapper.findAll('article')).toHaveLength(1)
+        expect(wrapper.find('article').text()).toContain('Die Administration kann')
         wrapper.unmount()
     })
 })

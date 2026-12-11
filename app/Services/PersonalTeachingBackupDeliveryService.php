@@ -23,9 +23,16 @@ class PersonalTeachingBackupDeliveryService
             return;
         }
 
-        $email = trim((string) $user->email);
+        $recipient = $user->fresh();
+        $email = trim((string) $recipient?->email);
         if (! filter_var($email, FILTER_VALIDATE_EMAIL) || str_ends_with(strtolower($email), '.noemail')) {
             $this->setStatus($backup, 'failed', 'Keine gültige E-Mail-Adresse hinterlegt. Die Sicherung wurde erstellt und kann heruntergeladen werden.');
+
+            return;
+        }
+
+        if (! $this->verifiedRecipient($recipient, $backup)) {
+            $this->setStatus($backup, 'failed', 'Bestätigen Sie Ihre aktuelle E-Mail-Adresse über die E-Mail-Verifikation. Die Sicherung kann heruntergeladen werden.');
 
             return;
         }
@@ -44,11 +51,19 @@ class PersonalTeachingBackupDeliveryService
                 return;
             }
 
-            Mail::to($email)->send(new PersonalTeachingBackupMail(
+            $mail = new PersonalTeachingBackupMail(
                 $contents,
                 $this->files->filename($backup),
                 $backup->created_at?->format('d.m.Y H:i') ?? now()->format('d.m.Y H:i'),
-            ));
+            );
+            $current = $recipient->fresh();
+            if (! $this->verifiedRecipient($current, $backup) || trim((string) $current->email) !== $email) {
+                $this->setStatus($backup, 'failed', 'Die bestätigte E-Mail-Adresse hat sich geändert. Die Sicherung kann heruntergeladen werden.');
+
+                return;
+            }
+
+            Mail::to($email)->send($mail);
         } catch (Throwable $exception) {
             Log::warning('personal_teaching_backup.mail_failed', [
                 'backup_id' => $backup->id,
@@ -60,6 +75,12 @@ class PersonalTeachingBackupDeliveryService
         }
 
         $this->setStatus($backup, 'sent', 'Die Sicherung wurde an Ihre hinterlegte E-Mail-Adresse versendet.');
+    }
+
+    private function verifiedRecipient(?User $recipient, PersonalTeachingBackup $backup): bool
+    {
+        return $recipient && (int) $recipient->id === (int) $backup->user_id && (int) $recipient->school_id === (int) $backup->school_id
+            && ! $recipient->isExplicitlyInactive() && $recipient->hasCurrentMailboxProof();
     }
 
     private function setStatus(PersonalTeachingBackup $backup, string $status, string $message): void

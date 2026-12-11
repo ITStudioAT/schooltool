@@ -351,6 +351,10 @@ test('keeps a matching local Mailpit message separate from actual student delive
 });
 
 test('backs up the exact private notices and restores an interrupted queue without sending', function () {
+    config([
+        'personal_teaching_backups.active_key' => 'assignment-mail-test-key',
+        'personal_teaching_backups.keys' => json_encode(['assignment-mail-test-key' => base64_encode(random_bytes(32))], JSON_THROW_ON_ERROR),
+    ]);
     $draft = $this->postJson($this->url.'/prepare', ['transport' => 'postmark'])->assertOk()->json('preview');
     $this->postJson($this->url.'/action', ['batch_id' => $draft['batch']['id'], 'action' => 'send', 'confirmed' => true])->assertOk();
     $backups = app(PersonalTeachingBackupService::class);

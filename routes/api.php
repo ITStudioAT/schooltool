@@ -526,12 +526,16 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::patch('/admin/students-timetables/import116-upload/{slug}', [FileUploadController::class, 'uploadNext'])
             ->middleware('throttle:uploads')
             ->whereIn('slug', ['116']);
+        Route::match(['HEAD'], '/admin/students-timetables/import116-upload/116', [FileUploadController::class, 'resumeImport116'])
+            ->middleware('throttle:uploads');
         Route::get('/admin/students-timetables/import116/runs', [Import116Controller::class, 'runs']);
         Route::get('/admin/students-timetables/import116/runs/{import116_run}/download', [Import116Controller::class, 'downloadSource'])
             ->whereNumber('import116_run');
         Route::get('/admin/students-timetables/import116/runs/{import116_run}', [Import116Controller::class, 'runDetails']);
-        Route::post('/admin/students-timetables/import116/runs/reset', [Import116Controller::class, 'resetRuns']);
-        Route::delete('/admin/students-timetables/import116/runs/{import116_run}', [Import116Controller::class, 'destroyRun']);
+        Route::post('/admin/students-timetables/import116/runs/reset-preview', [Import116Controller::class, 'previewResetRuns'])->name('admin.students-timetables.import116.preview-reset');
+        Route::post('/admin/students-timetables/import116/runs/reset', [Import116Controller::class, 'resetRuns'])->middleware(StartSession::class)->name('admin.students-timetables.import116.reset');
+        Route::delete('/admin/students-timetables/import116/runs/{import116_run}', [Import116Controller::class, 'destroyRun'])
+            ->middleware(StartSession::class)->name('admin.students-timetables.import116.destroy-run');
     });
 
     Route::post('/admin/login_step_email', [AdminController::class, 'loginStepEmail'])->middleware('throttle:authentication');
@@ -679,11 +683,11 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/users/save_2fa', [UserController::class, 'save2Fa'])->middleware(StartSession::class);
         Route::post('/admin/users/save_2fa_with_code', [UserController::class, 'save2FaWithCode'])->middleware(StartSession::class);
         Route::get('/admin/hopper_accounts', [UserHopperAccountController::class, 'index']);
-        Route::post('/admin/hopper_accounts', [UserHopperAccountController::class, 'store'])->middleware(StartSession::class);
+        Route::post('/admin/hopper_accounts', [UserHopperAccountController::class, 'store'])
+            ->middleware([StartSession::class, 'throttle:hopper-enrollment']);
         Route::delete('/admin/hopper_accounts', [UserHopperAccountController::class, 'destroy']);
         Route::post('/admin/hopper_accounts/switch', [UserHopperAccountController::class, 'switch'])->middleware(StartSession::class);
-        Route::post('/admin/hopper_accounts/load_switchable_schools', [UserHopperAccountController::class, 'loadSwitchableSchools']);
-        Route::post('/admin/hopper_accounts/search_users', [UserHopperAccountController::class, 'searchUsers']);
+        Route::get('/admin/hopper_accounts/schools', [UserHopperAccountController::class, 'schools']);
     });
 
     /* SANCTUM - user */
@@ -721,6 +725,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::patch('/admin/teachers_list_upload', [TeachersListController::class, 'uploadNext'])
             ->middleware('throttle:uploads');
         Route::get('/admin/teachers_list_import_status', [TeachersListController::class, 'importStatus']);
+        Route::post('/admin/teachers_list/confirm_import', [TeachersListController::class, 'confirmImport'])->middleware(StartSession::class);
 
         // SchoolTool - Active Schoolyear
         Route::post('/admin/school_tools/set_active_schoolyear', [SchoolToolController::class, 'setActiveSchoolyear']);
@@ -735,6 +740,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware('throttle:uploads');
         Route::patch('/admin/teaching_upload/{slug}', [FileUploadController::class, 'uploadNext'])
             ->middleware('throttle:uploads');
+        Route::match(['HEAD'], '/admin/teaching_upload/116', [FileUploadController::class, 'resumeImport116'])
+            ->middleware('throttle:uploads');
     });
 
     /* SANCTUM - admin, lunch_admin */
@@ -745,14 +752,16 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/restaurant/users', [RestaurantUserController::class, 'index']);
         Route::get('/admin/restaurant/users/{user}/children', [RestaurantUserController::class, 'children']);
         Route::get('/admin/restaurant/sepa-users', [RestaurantUserController::class, 'sepaUsers']);
-        Route::get('/admin/restaurant/sepa-users/{flowUuid}/print', [RestaurantUserController::class, 'printSepaMandate'])
+        Route::post('/admin/restaurant/sepa-users/{flowUuid}/preview', [RestaurantUserController::class, 'previewSepaMandate'])
+            ->middleware(StartSession::class);
+        Route::post('/admin/restaurant/sepa-users/{flowUuid}/archive', [RestaurantUserController::class, 'archiveSepaMandate'])
             ->middleware(StartSession::class);
         Route::put('/admin/restaurant/users/{user}/confirm', [RestaurantUserController::class, 'confirm']);
-        Route::delete('/admin/restaurant/users/{user}', [RestaurantUserController::class, 'destroy']);
-        Route::put('/admin/restaurant/users/{user}/sepa', [RestaurantUserController::class, 'updateSepa']);
+        Route::delete('/admin/restaurant/users/{user}', [RestaurantUserController::class, 'destroy'])->middleware(StartSession::class);
+        Route::put('/admin/restaurant/users/{user}/sepa', [RestaurantUserController::class, 'updateSepa'])->middleware(StartSession::class);
         Route::put('/admin/restaurant/general-settings', [RestaurantGeneralSettingsController::class, 'update']);
         Route::get('/admin/restaurant/sepa-settings/preview', [RestaurantSepaSettingsController::class, 'preview']);
-        Route::put('/admin/restaurant/sepa-settings', [RestaurantSepaSettingsController::class, 'update']);
+        Route::put('/admin/restaurant/sepa-settings', [RestaurantSepaSettingsController::class, 'update'])->middleware(StartSession::class);
         Route::put('/admin/restaurant/online-settings', [RestaurantOnlineSettingsController::class, 'update']);
         Route::put('/admin/restaurant/user-settings', [RestaurantUserSettingsController::class, 'update']);
         Route::get('/admin/restaurant/free-days', [RestaurantFreeDayController::class, 'index']);
@@ -826,6 +835,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/teaching/personal-backups', [PersonalTeachingBackupController::class, 'index'])->name('admin.teaching.personalBackups.index');
         Route::post('/admin/teaching/personal-backups', [PersonalTeachingBackupController::class, 'store'])->name('admin.teaching.personalBackups.store');
         Route::post('/admin/teaching/personal-backups/import', [PersonalTeachingBackupController::class, 'import'])->name('admin.teaching.personalBackups.import');
+        Route::delete('/admin/teaching/personal-backups/{backup}', [PersonalTeachingBackupController::class, 'destroy'])
+            ->whereNumber('backup')->name('admin.teaching.personalBackups.destroy');
         Route::get('/admin/teaching/personal-backups/{backup}/download', [PersonalTeachingBackupController::class, 'download'])
             ->middleware(StartSession::class)->name('admin.teaching.personalBackups.download');
         Route::get('/admin/teaching/personal-backups/{backup}/restore-review', [PersonalTeachingBackupController::class, 'restoreReview'])
@@ -932,8 +943,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/teaching/import116/load_class_students', [Import116Controller::class, 'loadClassStudents']);
         Route::get('/admin/teaching/import116/runs', [Import116Controller::class, 'runs']);
         Route::get('/admin/teaching/import116/runs/{import116_run}', [Import116Controller::class, 'runDetails']);
-        Route::post('/admin/teaching/import116/runs/reset', [Import116Controller::class, 'resetRuns']);
-        Route::delete('/admin/teaching/import116/runs/{import116_run}', [Import116Controller::class, 'destroyRun']);
+        Route::post('/admin/teaching/import116/runs/reset-preview', [Import116Controller::class, 'previewResetRuns'])->name('admin.teaching.import116.preview-reset');
+        Route::post('/admin/teaching/import116/runs/reset', [Import116Controller::class, 'resetRuns'])->middleware(StartSession::class)->name('admin.teaching.import116.reset');
+        Route::delete('/admin/teaching/import116/runs/{import116_run}', [Import116Controller::class, 'destroyRun'])
+            ->middleware(StartSession::class)->name('admin.teaching.import116.destroy-run');
         Route::get('/admin/teaching/course_works/{course_work}/ai-export', [CourseWorkController::class, 'aiExport'])->name('teaching.course-works.ai-export');
         Route::get('/admin/teaching/course_works/{course_work}/groups-pdf', [CourseWorkController::class, 'groupsPdf'])->name('teaching.course-works.groups-pdf');
         Route::get('/admin/teaching/course_works/{course_work}/email-preparation-preview', [CourseWorkController::class, 'emailPreparationPreview'])->name('teaching.course-works.email-preparation-preview');
@@ -1225,7 +1238,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/schools/delete_schools', [SchoolController::class, 'deleteSchools']);
         Route::post('/admin/schools/load_switchable_schools', [SchoolController::class, 'loadSwitchableSchools']);
         Route::post('/admin/schools/search_switch_users', [SchoolController::class, 'searchSwitchUsers']);
-        Route::post('/admin/schools/switch_school', [SchoolController::class, 'switchSchool']);
+        Route::post('/admin/schools/switch_school', [SchoolController::class, 'switchSchool'])->middleware(StartSession::class);
         Route::post('/admin/schools/add_licence', [SchoolController::class, 'addLicence']);
         Route::post('/admin/schools/delete_licence', [SchoolController::class, 'deleteLicence']);
         Route::put('/admin/school_licences/{school_licence}/save_school', [SchoolController::class, 'saveSchoolLicenceSchool']);
@@ -1243,6 +1256,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         // schoolyears
         Route::apiResource('/admin/schoolyears', SchoolyearController::class)->except(['index']);
         Route::get('/admin/schoolyears_paginate', [SchoolyearController::class, 'indexPaginate']);
+        Route::post('/admin/schoolyears/delete-preview', [SchoolyearController::class, 'previewDeletion']);
+        Route::post('/admin/schoolyears/delete', [SchoolyearController::class, 'destroySelection']);
 
         // registers
         Route::apiResource('/admin/registers', App\Http\Controllers\Admin\RegisterController::class)->middleware('tool-licensed:Anmeldetool,auto,scope:staff_admin_access');

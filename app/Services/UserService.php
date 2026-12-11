@@ -9,6 +9,7 @@ use App\Models\RegisterDateBooking;
 use App\Models\Role;
 use App\Models\School;
 use App\Models\Schoolyear;
+use App\Models\TeachingCourse;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Support\UserAdministrationChange;
@@ -24,6 +25,9 @@ use Illuminate\Support\Str;
 
 class UserService
 {
+    /** @var array<string, list<array{string, string}>> */
+    private array $userForeignKeys = [];
+
     public function delete(User $actor, array $ids, ?Request $request = null): void
     {
         $ids = array_unique(array_map('intval', $ids));
@@ -65,8 +69,56 @@ class UserService
 
     public function recordDeletion(User $actor, User $target): void
     {
+        abort_if($this->hasDeletionDependencies($target), 409, 'Das Konto hat noch verknüpfte Datensätze.');
         $this->recordAdministration($actor, $target, $this->securityState($target), ['deleted' => true]);
         $target->tokens()->delete();
+    }
+
+    public function hasDeletionDependencies(User $user): bool
+    {
+        if ($user->hasDependencies() || $user->permissions()->exists() || $user->teachingCourseStudents()->exists()
+            || $user->teachingSchemas()->exists() || TeachingCourse::where('user_id', $user->id)->exists()) {
+            return true;
+        }
+
+        $connection = $user->getConnection();
+        $references = $this->userForeignKeys[$connection->getName()] ??= $this->findUserForeignKeys($user);
+        foreach ($references as [$table, $column]) {
+            if ($connection->table($table)->where($column, $user->id)->exists()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<array{string, string}> */
+    private function findUserForeignKeys(User $user): array
+    {
+        $connection = $user->getConnection();
+        if (in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $database = $connection->getDatabaseName();
+            $rows = $connection->select(
+                'SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE
+                    WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_SCHEMA = ?
+                    AND REFERENCED_TABLE_NAME = ? AND REFERENCED_COLUMN_NAME = ?',
+                [$database, $database, $user->getTable(), $user->getKeyName()],
+            );
+
+            return array_map(fn (object $row): array => [$row->TABLE_NAME, $row->COLUMN_NAME], $rows);
+        }
+
+        $schema = $connection->getSchemaBuilder();
+        $references = [];
+        foreach ($schema->getTables() as $table) {
+            foreach ($schema->getForeignKeys($table['name']) as $foreignKey) {
+                if ($foreignKey['foreign_table'] === $user->getTable() && $foreignKey['foreign_columns'] === [$user->getKeyName()]) {
+                    $references[] = [$table['name'], $foreignKey['columns'][0]];
+                }
+            }
+        }
+
+        return $references;
     }
 
     public function store(int $schoolId, array $data, ?User $actor = null, ?Request $request = null): User
@@ -148,24 +200,33 @@ class UserService
     public function updateManagedProfile(User $user, array $data, User $actor, Request $request, bool $updateAccountStatus = false): User
     {
         return DB::transaction(function () use ($user, $data, $actor, $request, $updateAccountStatus): User {
-            $target = User::query()->where('school_id', $actor->school_id)->lockForUpdate()->findOrFail($user->id);
+            $users = User::query()->where('school_id', $actor->school_id)->whereIn('id', [$actor->id, $user->id])
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $actor = $users->get($actor->id) ?? abort(403);
+            $target = $users->get($user->id) ?? abort(404);
             Gate::forUser($actor)->authorize('update', [$target, $data['email']]);
             $emailChanged = $data['email'] !== $target->email;
+            $before = $this->securityState($target);
+            $active = $updateAccountStatus && array_key_exists('is_active', $data) ? (bool) $data['is_active'] : null;
+            $statusChanged = $active !== null && $active !== $before['is_active'];
+            if ($statusChanged) {
+                abort_if(! $active && ($target->is($actor) || $target->hasAnyRole(['admin', 'super_admin'])),
+                    403, 'Dieses Konto kann nicht deaktiviert werden.');
+                abort_if($emailChanged, 422, 'Ändern Sie den Kontostatus und die Login-Adresse separat.');
+                app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS,
+                    consume: true, context: self::accountSelection([$target->id]) + ['active' => $active]);
+            }
             if ($emailChanged) {
                 $this->confirmAdministration($actor, $request, UserAdministrationChange::account('profile', $data['email'], id: $target->id));
             }
-            $before = $this->securityState($target);
 
-            if ($updateAccountStatus) {
-                abort_if(array_key_exists('is_active', $data) && ! $data['is_active'] && $target->hasRole('super_admin'),
-                    403, 'Super-Admins können nicht deaktiviert werden.');
-                $statusFields = ['is_active'];
-                $target->fill(Arr::except($data, ['id', ...$statusFields]))->forceFill(Arr::only($data, $statusFields))->save();
-            } else {
-                $target->update($data);
+            $target->fill(Arr::except($data, ['id', 'is_active']));
+            if ($statusChanged) {
+                $target->forceFill(['is_active' => $active]);
             }
-            if ($emailChanged) {
-                $this->finishAdministration($actor, $target, $before, emailChanged: true);
+            $target->save();
+            if ($emailChanged || $statusChanged) {
+                $this->finishAdministration($actor, $target, $before, emailChanged: $emailChanged);
             }
 
             return $target;
@@ -251,9 +312,9 @@ class UserService
     {
         $email = mb_strtolower($email);
         RateLimiter::attempt('resend-verification:'.hash('sha256', $email), 1, function () use ($email): void {
-            $users = User::where('email', $email)->whereNull('email_verified_at')->get();
+            $users = User::where('email', $email)->get();
             foreach ($users as $user) {
-                if (! $user->isExplicitlyInactive()) {
+                if (! $user->isExplicitlyInactive() && ! $user->hasCurrentMailboxProof()) {
                     $user->sendVerificationEmail();
                 }
             }
@@ -415,6 +476,9 @@ class UserService
             'token_2fa_2' => null,
             'token_2fa_2_expires_at' => null,
         ])->save();
+        if ($verified) {
+            $user->verifyCurrentMailbox($user->email);
+        }
         $user->tokens()->delete();
     }
 

@@ -8,6 +8,7 @@ import { createTestingPinia } from '@pinia/testing'
 import { reactive } from 'vue'
 import DataRefresh from '@/pages/admin/studentsTimetables/timetable/DataRefresh.vue'
 import Timetable from '@/pages/admin/studentsTimetables/timetable/Timetable.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 vi.mock('@/pages/admin/studentsTimetables/overview/Overview.vue', () => ({
     default: { name: 'Overview', template: '<div />' },
@@ -447,6 +448,30 @@ describe('Students timetable timetable page', () => {
             await flushPromises()
             expect(wrapper.get('[data-testid="tt-diagnostics"]').text()).toContain('Quelldatei ist nicht verfügbar')
             expect(wrapper.text()).toContain('72 TT-Einträge werden automatisch übersprungen')
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('deletes only the confirmed Import 116 history in the timetable view', async () => {
+        const run = { id: 24, status: 'completed', delete_preview: 'a'.repeat(64), counts: {} }
+        const get = vi.fn(async (url: string) => ({ data: { data: url.endsWith('/import116/runs') ? [run] : [] } }))
+        const remove = vi.fn().mockResolvedValue({ data: { message: 'Importprotokoll gelöscht.', source_status: 'quarantined' } })
+        vi.stubGlobal('axios', { get, delete: remove })
+        const wrapper = mountImport116Page()
+        try {
+            await flushPromises()
+            ;(wrapper.vm as any).import116OpenDeleteDialog(run)
+            await wrapper.setData({ import116ConfirmDelete: true })
+            const confirmation = wrapper.getComponent(ProfileSecurityConfirmation)
+            expect(confirmation.props('targetId')).toBe(run.id)
+            expect(confirmation.props('context')).toEqual({ preview: run.delete_preview })
+            expect(remove).not.toHaveBeenCalled()
+            confirmation.vm.$emit('confirmed')
+            await flushPromises()
+            expect(remove).toHaveBeenCalledExactlyOnceWith('/api/admin/students-timetables/import116/runs/24', { data: { preview: run.delete_preview } })
+            expect((wrapper.vm as any).import116RunActionMessage).toContain('Die Quelldatei liegt in Quarantäne.')
         } finally {
             wrapper.unmount()
             vi.unstubAllGlobals()
@@ -1085,7 +1110,7 @@ describe('Students timetable timetable page', () => {
         expect(componentSource).toContain('this.timetablePreview = timetableResponse.data?.preview || null')
         expect(componentSource.match(/Schuljahr:\s*\{\{ personalImportSchoolyearLabel \}\}/g)?.length).toBeGreaterThanOrEqual(2)
         expect(componentSource).toContain('@click.stop="import116OpenDeleteDialog(run)"')
-        expect(componentSource).toContain('Die aktiven Schülerdaten bleiben unverändert.')
+        expect(componentSource).toContain('Wenn das letzte Protokoll zur Quelldatei gelöscht wird, wird die Datei in Quarantäne verschoben.')
         expect(fileUploadSource).toContain('onerror: onServerError')
         expect(fileUploadSource).toContain("this.$emit('error', message)")
         expect(componentSource).toContain(':allowMultiple="activeImportUploadAllowsMultiple"')

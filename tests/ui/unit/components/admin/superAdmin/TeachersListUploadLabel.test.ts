@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs'
+import { createTestingPinia } from '@pinia/testing'
+import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import TeachersListImportDialog from '@/pages/admin/superAdmin/components/TeachersListImportDialog.vue'
+import FileUpload from '@/pages/components/FileUpload.vue'
 
 afterEach(() => {
     vi.unstubAllGlobals()
@@ -89,18 +93,69 @@ describe('Teachers list upload label', () => {
         expect(context.import_status_poll_in_flight).toBe(false)
     })
 
-    it('keeps the running indicator active after upload completion', () => {
-        const importDialogSource = readFileSync(
-            'resources/js/pages/admin/superAdmin/components/TeachersListImportDialog.vue',
-            'utf8',
-        )
+    it('shows progress for the preview and the confirmed import until the backend finishes', async () => {
+        const preview = 'a'.repeat(64)
+        const previewResponse = Promise.withResolvers<{ data: unknown }>()
+        const get = vi.fn().mockReturnValueOnce(previewResponse.promise).mockResolvedValue({ data: { state: 'running' } })
+        const post = vi.fn().mockResolvedValue({ data: { state: 'running' } })
+        vi.stubGlobal('axios', { get, post })
+        const removeListener = vi.spyOn(window, 'removeEventListener')
+        const wrapper = mount(TeachersListImportDialog, {
+            props: { modelValue: true },
+            global: {
+                plugins: [createTestingPinia({ stubActions: true })],
+                stubs: {
+                    FileUpload: true,
+                    ProfileSecurityConfirmation: true,
+                    'v-alert': { props: ['title'], template: '<div role="status">{{ title }} <slot /></div>' },
+                    'v-btn': {
+                        props: { disabled: Boolean },
+                        emits: ['click'],
+                        template: '<button type="button" :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
+                    },
+                    'v-progress-linear': {
+                        props: { indeterminate: Boolean },
+                        template: '<div role="progressbar" :aria-busy="indeterminate" />',
+                    },
+                },
+            },
+        })
 
-        expect(importDialogSource).toContain('title="Import läuft"')
-        expect(importDialogSource).toContain('<v-progress-linear color="primary" indeterminate')
-        expect(importDialogSource).toContain("window.addEventListener('teachers-list-import-finished'")
-        expect(importDialogSource).toContain("window.removeEventListener('teachers-list-import-finished'")
-        expect(importDialogSource).toContain('this.startImportStatusPolling()')
-        expect(importDialogSource).toContain('teachersListApi.importStatus()')
+        try {
+            const upload = wrapper.getComponent(FileUpload)
+            upload.vm.$emit('uploadStart')
+            upload.vm.$emit('fileUploadFinished')
+            await flushPromises()
+            expect(get).toHaveBeenCalledWith('/api/admin/teachers_list_import_status')
+            expect(wrapper.get('[role="status"]').text()).toContain('Datei wird geprüft')
+            expect(wrapper.get('[role="progressbar"]').attributes('aria-busy')).toBe('true')
+            expect(post).not.toHaveBeenCalled()
+
+            previewResponse.resolve({ data: { state: 'preview', data: { preview, rows: 1, activations: [], source_activations: [] } } })
+            await flushPromises()
+            expect(wrapper.get('[role="status"]').text()).toContain('Importvorschau')
+            expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
+            await wrapper.findAll('button').find((button) => button.text() === 'Import bestätigen')!.trigger('click')
+            const confirmation = wrapper.getComponent(ProfileSecurityConfirmation)
+            expect(confirmation.props()).toMatchObject({ modelValue: true, purpose: 'teacher-roster-import', context: { preview } })
+            expect(post).not.toHaveBeenCalled()
+
+            confirmation.vm.$emit('update:modelValue', false)
+            confirmation.vm.$emit('confirmed')
+            await flushPromises()
+            expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teachers_list/confirm_import', { preview })
+            expect(wrapper.get('[role="status"]').text()).toContain('Import läuft')
+            expect(wrapper.get('[role="progressbar"]').attributes('aria-busy')).toBe('true')
+
+            window.dispatchEvent(new CustomEvent('teachers-list-import-finished', { detail: { status: 200, message: 'Lehrerliste importiert.' } }))
+            await flushPromises()
+            expect(wrapper.get('[role="status"]').text()).toContain('Import abgeschlossen')
+            expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
+        } finally {
+            wrapper.unmount()
+            expect(removeListener).toHaveBeenCalledWith('teachers-list-import-finished', expect.any(Function))
+            removeListener.mockRestore()
+        }
     })
 
     it('places the import action in Lehrer instead of Lehrerliste', () => {

@@ -98,6 +98,10 @@ test('hiding attendance preserves recorded data and existing attendance API acce
 });
 
 test('personal and school backups restore the attendance display and older personal backups keep the current choice', function () {
+    config([
+        'personal_teaching_backups.active_key' => 'attendance-test-key',
+        'personal_teaching_backups.keys' => json_encode(['attendance-test-key' => base64_encode(random_bytes(32))], JSON_THROW_ON_ERROR),
+    ]);
     Storage::fake('local');
     $this->teacher->forceFill(['teaching_show_attendance' => false])->save();
     $personalService = app(PersonalTeachingBackupService::class);

@@ -14,7 +14,9 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\RestaurantHomepageAuthService;
+use App\Services\RestaurantSepaArchive;
 use App\Services\RestaurantSepaMandatePdfService;
+use App\Services\UserService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,7 +25,6 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class RestaurantUserController extends Controller
 {
@@ -154,12 +155,13 @@ class RestaurantUserController extends Controller
     private function completedSepaMandatesQuery(int $schoolId): Builder
     {
         return RestaurantSepaMandate::query()
-            ->with(['user.roles'])
+            ->with(['user' => fn ($query) => $query->where('school_id', $schoolId)->with('roles')])
             ->where('school_id', $schoolId)
             ->whereIn('entry_point', ['login', 'register'])
             ->whereNotNull('completed_at')
-            ->whereHas('user', function (Builder $userQuery): void {
+            ->whereHas('user', function (Builder $userQuery) use ($schoolId): void {
                 $userQuery
+                    ->where('school_id', $schoolId)
                     ->whereNotNull('sepa_at')
                     ->whereHas('roles', function (Builder $roleQuery): void {
                         $roleQuery->where('name', 'lunch_user');
@@ -167,30 +169,38 @@ class RestaurantUserController extends Controller
             });
     }
 
-    public function updateSepa(RestaurantUserSepaUpdateRequest $request, User $user): JsonResponse
+    public function updateSepa(RestaurantUserSepaUpdateRequest $request, User $user, ProfileSecurityConfirmation $security, UserService $accounts): JsonResponse
     {
         if (! $authUser = $this->userHasRole(['admin', 'lunch_admin'])) {
             abort(403, 'Sie haben keine Berechtigung.');
         }
 
-        $targetUser = User::query()
-            ->whereKey($user->id)
-            ->bySchoolAndRole($authUser->school_id, 'lunch_user')
-            ->with('roles')
-            ->firstOrFail();
-
         $hasSepa = (bool) $request->validated()['data']['has_sepa'];
 
-        DB::transaction(function () use ($authUser, $hasSepa, $targetUser): void {
+        $targetUser = DB::transaction(function () use ($request, $authUser, $hasSepa, $user, $security, $accounts): User {
+            $users = User::query()->where('school_id', $authUser->school_id)->whereIn('id', [$authUser->id, $user->id])
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $actor = $users->get($authUser->id);
+            $targetUser = $users->get($user->id);
+            abort_unless($actor?->hasAnyRole(['admin', 'lunch_admin']), 403);
+            abort_unless($targetUser?->hasRole('lunch_user'), 404);
+            $security->assertConfirmed($request, $actor, ProfileSecurityConfirmation::SEPA_ACCOUNT_STATUS,
+                $targetUser->id, consume: true, context: ['has_sepa' => $hasSepa]);
+            $before = $targetUser->sepa_at !== null;
+
             $targetUser->sepa_at = $hasSepa ? ($targetUser->sepa_at ?? now()) : null;
             $targetUser->save();
 
-            if (! $hasSepa) {
-                RestaurantSepaMandate::query()
-                    ->where('school_id', $authUser->school_id)
-                    ->where('user_id', $targetUser->id)
-                    ->delete();
+            $removed = $hasSepa ? 0 : RestaurantSepaMandate::query()
+                ->where('school_id', $actor->school_id)
+                ->where('user_id', $targetUser->id)
+                ->delete();
+            if ($before !== $hasSepa || $removed > 0) {
+                $accounts->recordSecurityEvent($actor, 'restaurant_sepa_status_changed', $targetUser->id,
+                    ['has_sepa' => $before], ['has_sepa' => $hasSepa, 'removed_mandates' => $removed]);
             }
+
+            return $targetUser;
         });
 
         return response()->json([
@@ -216,12 +226,40 @@ class RestaurantUserController extends Controller
         ]);
     }
 
-    public function printSepaMandate(
+    public function previewSepaMandate(
         Request $request,
         string $flowUuid,
         RestaurantSepaMandatePdfService $pdfService,
         ProfileSecurityConfirmation $profileSecurity,
-    ): StreamedResponse {
+    ): JsonResponse {
+        $mandate = $this->confirmedSepaMandate($request, $flowUuid, $profileSecurity, 'preview');
+
+        return response()->json([
+            'preview' => $pdfService->previewHtml($mandate),
+            'expires_in' => RestaurantSepaMandatePdfService::PREVIEW_SECONDS,
+        ], headers: RestaurantSepaMandatePdfService::PRIVATE_HEADERS);
+    }
+
+    public function archiveSepaMandate(
+        Request $request,
+        string $flowUuid,
+        RestaurantSepaArchive $archive,
+        ProfileSecurityConfirmation $profileSecurity,
+    ): JsonResponse {
+        $mandate = $this->confirmedSepaMandate($request, $flowUuid, $profileSecurity, 'archive');
+
+        return response()->json([
+            ...$archive->create($mandate),
+            'expires_in' => RestaurantSepaMandatePdfService::PREVIEW_SECONDS,
+        ], headers: RestaurantSepaMandatePdfService::PRIVATE_HEADERS);
+    }
+
+    private function confirmedSepaMandate(
+        Request $request,
+        string $flowUuid,
+        ProfileSecurityConfirmation $profileSecurity,
+        string $operation,
+    ): RestaurantSepaMandate {
         if (! $authUser = $this->userHasRole(['admin', 'lunch_admin'])) {
             abort(403, 'Sie haben keine Berechtigung.');
         }
@@ -229,30 +267,20 @@ class RestaurantUserController extends Controller
         $mandate = $this->completedSepaMandatesQuery($authUser->school_id)
             ->where('flow_uuid', $flowUuid)
             ->firstOrFail();
+        abort_unless($mandate->user, 404);
 
         Gate::authorize('viewSensitive', $mandate);
-        $profileSecurity->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::SEPA_EXPORT);
+        $profileSecurity->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::SEPA_EXPORT,
+            consume: true, context: ['flow_uuid' => $mandate->flow_uuid, 'operation' => $operation]);
 
-        $pdf = $pdfService->createPdfContent($mandate);
-
-        return response()->streamDownload(
-            static function () use ($pdf): void {
-                echo $pdf;
-            },
-            $pdfService->filename($mandate),
-            [
-                'Content-Type' => 'application/pdf',
-                'Content-Length' => (string) strlen($pdf),
-                'Cache-Control' => 'private, no-store, max-age=0',
-                'X-Content-Type-Options' => 'nosniff',
-            ],
-        );
+        return $mandate;
     }
 
     private function completedSepaMandatesPaginator(int $schoolId, int $page, int $perPage): LengthAwarePaginator
     {
         $mandates = $this->completedSepaMandatesQuery($schoolId)
             ->get()
+            ->filter(fn (RestaurantSepaMandate $mandate): bool => $mandate->user !== null)
             ->unique('user_id')
             ->sort(function (RestaurantSepaMandate $left, RestaurantSepaMandate $right): int {
                 $leftUser = $left->user;
@@ -359,34 +387,37 @@ class RestaurantUserController extends Controller
         ]);
     }
 
-    public function destroy(User $user): Response
+    public function destroy(Request $request, User $user, ProfileSecurityConfirmation $security, UserService $accounts): Response
     {
         if (! $authUser = $this->userHasRole(['admin', 'lunch_admin'])) {
             abort(403, 'Sie haben keine Berechtigung.');
         }
 
-        $targetUser = User::query()
-            ->whereKey($user->id)
-            ->where('school_id', $authUser->school_id)
-            ->whereHas('roles', function (Builder $query): void {
-                $query->where('name', 'lunch_candidate');
-            })
-            ->with('roles')
-            ->firstOrFail();
+        DB::transaction(function () use ($request, $authUser, $user, $security, $accounts): void {
+            $users = User::query()->where('school_id', $authUser->school_id)->whereIn('id', [$authUser->id, $user->id])
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $actor = $users->get($authUser->id);
+            $target = $users->get($user->id);
+            abort_unless($actor?->hasAnyRole(['admin', 'lunch_admin']), 403);
+            abort_unless($target?->hasRole('lunch_candidate'), 404);
+            abort_if($actor->is($target) || $target->hasRole('super_admin')
+                || ($target->requiresAuthenticator() && ! $actor->hasRole('admin')), 403);
 
-        DB::transaction(function () use ($targetUser): void {
-            if ($targetUser->roles->count() > 1) {
-                $targetUser->removeRole('lunch_candidate');
+            $removeRoleOnly = $target->roles->count() > 1;
+            $security->assertConfirmed($request, $actor, ProfileSecurityConfirmation::RESTAURANT_CANDIDATE_DELETE, $target->id,
+                consume: true, context: ['action' => $removeRoleOnly ? 'remove-role' : 'delete-account']);
+
+            if ($removeRoleOnly) {
+                $before = $accounts->securityState($target);
+                $target->removeRole('lunch_candidate');
+                $accounts->finishAdministration($actor, $target, $before, emailChanged: false);
 
                 return;
             }
 
-            if ($targetUser->hasDependencies()) {
-                abort(409, 'Der Benutzer hat noch Abhängigkeiten und kann nicht gelöscht werden.');
-            }
-
-            $targetUser->syncRoles([]);
-            $targetUser->delete();
+            $accounts->recordDeletion($actor, $target);
+            $target->syncRoles([]);
+            $target->delete();
         });
 
         return response()->noContent();

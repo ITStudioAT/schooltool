@@ -1,5 +1,15 @@
 # UPDATES
 
+## 3.56.9
+
+### Sicherheit
+
+- Alte Unterrichtsarchive brauchen vor einer Wiederherstellung einen verifizierten Herkunftsnachweis. Wiederherstellungen vergeben keine Rollen. Persönliche Unterrichtssicherungen verwenden einen eigenen Schlüssel.
+- Hopp verknüpft Konten über die bestätigte Anmeldung beider Konten. Der schnelle Wechsel zwischen bestätigten Konten bleibt verfügbar. Inaktive Lehrkräfte können die Selbstregistrierung nicht abschließen.
+- Die lokale Cloudways-Kopie übernimmt nur ausgewählte Schulstrukturen ohne Personendaten. SEPA-Mandate können nach Bestätigung als verschlüsseltes Archiv gespeichert werden. Entwürfe bleiben an die jeweilige Schule gebunden.
+- Geschützte Downloads erhalten passende Cache-Header. Der Browser speichert keine personenbezogenen Daten aus Matura-Entwürfen dauerhaft.
+- Die Verwaltung von Schulen, Schuljahren, Lehrkräften und Stundenplanimporten prüft Berechtigungen und sicherheitsrelevante Änderungen genauer.
+
 ## 3.56.8
 
 ### Sicherheit

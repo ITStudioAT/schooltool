@@ -9,6 +9,7 @@ use App\Models\MaturaEvent;
 use App\Models\MaturaRoom;
 use App\Models\MaturaSession;
 use App\Models\MaturaVisit;
+use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -23,6 +24,7 @@ class MaturaSetupService
     public function save(User $user, array $data, ?MaturaSession $existing = null): MaturaSession
     {
         return DB::transaction(function () use ($user, $data, $existing): MaturaSession {
+            School::query()->lockForUpdate()->findOrFail($user->school_id);
             Schoolyear::query()->where('school_id', $user->school_id)->findOrFail($data['schoolyear_id']);
             $rooms = $data['rooms'] ?? [];
             $attributes = collect($data)->only(['schoolyear_id', 'name', 'exam_date', 'waiting_places'])->all();

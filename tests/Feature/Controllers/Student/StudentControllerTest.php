@@ -267,7 +267,8 @@ test('provisions an imported student only after confirming the first login code'
         'login_code' => $validCode,
     ])->assertOk()->assertJsonPath('status', 'login_ok');
     $student = User::findOrFail($import->refresh()->user_id);
-    expect($student->password)->toBeNull()->and($student->hasRole('student'))->toBeTrue();
+    expect($student->password)->toBeNull()->and($student->hasRole('student'))->toBeTrue()
+        ->and($student->email_verified_at)->not->toBeNull();
     $this->assertAuthenticatedAs($student, 'web');
 });
 
@@ -772,6 +773,7 @@ test('valid password is required before changing an import-linked account email'
         ->assertOk()->assertJsonPath('status', 'login_ok')->assertJsonPath('user.id', $existingLinkedUser->id);
     expect(User::query()->count())->toBe($usersBefore)
         ->and($existingLinkedUser->refresh()->email)->toBe('new.import.email@student.test')
+        ->and($existingLinkedUser->email_verified_at)->toBeNull()
         ->and((int) $importRow->refresh()->user_id)->toBe($existingLinkedUser->id);
 });
 

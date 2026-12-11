@@ -753,7 +753,15 @@ test('a schoolyear with a matura cannot be removed through the schoolyear endpoi
     [$owner, $session, $year] = maturaFixture();
     Role::findOrCreate('admin', 'web');
     $owner->assignRole('admin');
-    $this->actingAs($owner)->deleteJson('/api/admin/schoolyears/'.$year->id)->assertConflict();
+    $year->update(['is_active' => false]);
+    $owner->update(['schoolyear_id' => Schoolyear::factory()->create(['school_id' => $owner->school_id])->id]);
+    $this->actingAs($owner);
+    $preview = $this->postJson('/api/admin/schoolyears/delete-preview', [
+        'school_id' => $owner->school_id, 'ids' => [$year->id],
+    ])->assertOk()->assertJsonPath('years.0.blocked', 'Für dieses Schuljahr sind noch Daten gespeichert.');
+    $this->deleteJson('/api/admin/schoolyears/'.$year->id, [
+        'school_id' => $owner->school_id, 'preview' => $preview->json('preview'),
+    ])->assertConflict();
     $this->assertModelExists($session);
     $this->assertModelExists($year);
 });

@@ -7,6 +7,7 @@ use App\Models\TeachingBackupRestoreRun;
 use App\Models\User;
 use App\Policies\TeachingBackupPolicy;
 use App\Services\TeachingBackupService;
+use App\Support\TeachingBackupRestoreSelection;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
@@ -97,8 +98,9 @@ class RestoreTeachingBackupJob implements ShouldQueue
         }
 
         try {
+            $legacyArchiveDigest = $run->selection[TeachingBackupRestoreSelection::LEGACY_DIGEST] ?? null;
             if ($run->type === TeachingBackupService::PORTAL_RECOVERY) {
-                $counts = $service->recoverMissingPortalSubmissions($backup, $user);
+                $counts = $service->recoverMissingPortalSubmissions($backup, $user, $legacyArchiveDigest);
                 $failed = $counts['failed'] > 0;
                 $message = sprintf('%d OVH-Abgaben ergänzt, %d vorhanden, %d übersprungen.', $counts['recovered'], $counts['present'], $counts['skipped']);
                 $run->update([
@@ -112,7 +114,8 @@ class RestoreTeachingBackupJob implements ShouldQueue
                 return;
             }
 
-            $service->assertRestorable($backup);
+            $legacyReference = $run->selection[TeachingBackupRestoreSelection::LEGACY_REFERENCE] ?? null;
+            $service->assertAuthorizedRestoreSource($backup, $legacyArchiveDigest, $legacyReference);
             $preRestoreBackup = $service->createForRestoreRun($run, $user);
             $service->pruneBackupRetention((int) $run->school_id, (int) $run->schoolyear_id);
             $run->update([
@@ -121,7 +124,7 @@ class RestoreTeachingBackupJob implements ShouldQueue
                 'message' => 'Sicherheitskopie vor Wiederherstellung erstellt.',
             ]);
 
-            $result = $service->restoreFull($backup, $user);
+            $result = $service->restoreFull($backup, $user, $legacyArchiveDigest, $legacyReference);
         } catch (ValidationException $exception) {
             $this->markFailed($run, $exception->getMessage(), 'invalid_backup');
 

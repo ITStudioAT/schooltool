@@ -121,26 +121,49 @@ final class TeachingBackupEnvelope
     {
         $this->assertSodium();
         $file = new TeachingBackupTemporaryFile;
-        $integrity = $this->transform($path, $file->path, function ($input, $output): array {
-            [$header, $keyId, $origin, $signingKeyId, $streamHeader] = $this->verifiedHeader($input);
-            if (fseek($input, strlen($header)) !== 0) {
-                throw new JsonException(self::INVALID);
-            }
-            $key = $this->key($keyId);
-            try {
-                $state = sodium_crypto_secretstream_xchacha20poly1305_init_pull($streamHeader, $key);
-                $sha256 = $this->readFrames($input, $output, $state, $header);
-
-                return ['sha256' => $sha256, 'origin' => $origin, 'key_id' => $keyId, 'signing_key_id' => $signingKeyId];
-            } finally {
-                sodium_memzero($key);
-                if (isset($state)) {
-                    sodium_memzero($state);
-                }
-            }
-        });
+        $integrity = $this->transform($path, $file->path, fn ($input, $output): array => $this->decrypt($input, $output));
 
         return ['file' => $file, 'integrity' => $integrity];
+    }
+
+    /** @param resource $input @param resource|null $output */
+    private function decrypt($input, $output): array
+    {
+        [$header, $keyId, $origin, $signingKeyId, $streamHeader] = $this->verifiedHeader($input);
+        if (fseek($input, strlen($header)) !== 0) {
+            throw new JsonException(self::INVALID);
+        }
+        $key = $this->key($keyId);
+        try {
+            $state = sodium_crypto_secretstream_xchacha20poly1305_init_pull($streamHeader, $key);
+            $sha256 = $this->readFrames($input, $output, $state, $header);
+
+            return ['sha256' => $sha256, 'origin' => $origin, 'key_id' => $keyId, 'signing_key_id' => $signingKeyId];
+        } finally {
+            sodium_memzero($key);
+            if (isset($state)) {
+                sodium_memzero($state);
+            }
+        }
+    }
+
+    public function assertStoredIntegrity(string $path, array $expected): void
+    {
+        $this->assertSodium();
+        $input = @fopen($path, 'rb');
+        if ($input === false) {
+            throw new JsonException(self::INVALID);
+        }
+        try {
+            $actual = $this->decrypt($input, null);
+            foreach ($actual as $key => $value) {
+                if ($value !== ($expected[$key] ?? null)) {
+                    throw new JsonException(self::INVALID);
+                }
+            }
+        } finally {
+            fclose($input);
+        }
     }
 
     /** @return array{origin: string, key_id: string, signing_key_id: string} */
@@ -159,6 +182,27 @@ final class TeachingBackupEnvelope
         } finally {
             fclose($input);
         }
+    }
+
+    public function usesVerificationKey(string $key): bool
+    {
+        $configured = config('teaching_backups.verification_keys');
+        $keys = is_string($configured) ? json_decode($configured, true) : $configured;
+        foreach (is_array($keys) ? $keys : [] as $encoded) {
+            if (is_string($encoded) && hash_equals($key, base64_decode($encoded, true) ?: '')) {
+                return true;
+            }
+        }
+
+        if (app()->environment(['local', 'testing'])) {
+            try {
+                return hash_equals($key, $this->verificationKey(self::LOCAL_KEY_ID));
+            } catch (TeachingBackupKeyUnavailable) {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     /** @param resource $input @return array{string, string, string, string, string} */
@@ -220,7 +264,7 @@ final class TeachingBackupEnvelope
         return self::SIGNATURE_DOMAIN.sodium_crypto_generichash_final($hash, 64);
     }
 
-    /** @param resource $input @param resource $output */
+    /** @param resource $input @param resource|null $output */
     private function readFrames($input, $output, string &$state, string $header): string
     {
         $hash = hash_init('sha256');
@@ -250,7 +294,9 @@ final class TeachingBackupEnvelope
                 throw new JsonException(self::INVALID);
             }
             hash_update($hash, $chunk);
-            $this->write($output, $chunk);
+            if ($output !== null) {
+                $this->write($output, $chunk);
+            }
         }
     }
 

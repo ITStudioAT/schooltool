@@ -199,10 +199,11 @@ it('runs the full update workflow end to end', function (): void {
         'studentstimetables_user',
         'Director',
     ])->once();
+    $install->shouldReceive('checkSuperAdmins')->once()->andReturn([]);
     $install->shouldReceive('findOrCreateFolders')->once();
     $install->shouldReceive('pruneOrphanPrivateSchoolFolders')
         ->once()
-        ->andReturn(['deleted' => [], 'failed' => []]);
+        ->andReturn(['quarantined' => [], 'restored' => [], 'failed' => []]);
     $install->shouldReceive('clearDebugbar')->once();
     $install->shouldReceive('normalizeRestaurantUserRoles')
         ->once()
@@ -293,9 +294,10 @@ it('uses an installed frontend artifact without rebuilding the frontend', functi
     $install = Mockery::spy(InstallUpdateService::class);
     $records = Mockery::spy(RecordsCreateService::class);
 
+    $install->shouldReceive('checkSuperAdmins')->once()->andReturn([]);
     $install->shouldReceive('pruneOrphanPrivateSchoolFolders')
         ->once()
-        ->andReturn(['deleted' => [], 'failed' => []]);
+        ->andReturn(['quarantined' => [], 'restored' => [], 'failed' => []]);
     $install->shouldReceive('normalizeRestaurantUserRoles')
         ->once()
         ->andReturn([
@@ -448,10 +450,11 @@ it('removes existing node modules before npm ci on non windows hosts', function 
 
     $install->shouldReceive('clearModels')->once();
     $install->shouldReceive('createRoles')->once();
+    $install->shouldReceive('checkSuperAdmins')->once()->andReturn([]);
     $install->shouldReceive('findOrCreateFolders')->once();
     $install->shouldReceive('pruneOrphanPrivateSchoolFolders')
         ->once()
-        ->andReturn(['deleted' => [], 'failed' => []]);
+        ->andReturn(['quarantined' => [], 'restored' => [], 'failed' => []]);
     $install->shouldReceive('clearDebugbar')->once();
     $install->shouldReceive('normalizeRestaurantUserRoles')
         ->once()
@@ -551,10 +554,11 @@ it('retries npm ci when a windows lock error is transient', function (): void {
 
     $install->shouldReceive('clearModels')->once();
     $install->shouldReceive('createRoles')->once();
+    $install->shouldReceive('checkSuperAdmins')->once()->andReturn([]);
     $install->shouldReceive('findOrCreateFolders')->once();
     $install->shouldReceive('pruneOrphanPrivateSchoolFolders')
         ->once()
-        ->andReturn(['deleted' => [], 'failed' => []]);
+        ->andReturn(['quarantined' => [], 'restored' => [], 'failed' => []]);
     $install->shouldReceive('clearDebugbar')->once();
     $install->shouldReceive('normalizeRestaurantUserRoles')
         ->once()

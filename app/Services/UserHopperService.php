@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\School;
 use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -14,40 +13,10 @@ class UserHopperService
      */
     public function loadHopperAccounts(User $user): array
     {
-        return $this->linkedAccountUsers($user)
+        return $this->verifiedLinkedAccounts($user)
             ->map(fn (User $account) => $this->hopperAccountPayload($account))
             ->values()
             ->all();
-    }
-
-    /**
-     * @return Collection<int, User>
-     */
-    public function linkedAccountUsers(User $user): Collection
-    {
-        $accountIds = $this->normalizeHopperAccountIds($user->hopper_account_ids);
-        if ($accountIds === []) {
-            return collect();
-        }
-
-        $accounts = $this->availableHopperTargets($accountIds)
-            ->keyBy('id');
-
-        $resolvedAccountIds = collect($accountIds)
-            ->filter(fn (int $accountId) => $accounts->has($accountId))
-            ->values()
-            ->all();
-
-        if ($resolvedAccountIds !== $accountIds) {
-            $user->forceFill([
-                'hopper_account_ids' => $resolvedAccountIds,
-            ])->save();
-        }
-
-        return collect($resolvedAccountIds)
-            ->map(fn (int $accountId) => $accounts->get($accountId))
-            ->filter()
-            ->values();
     }
 
     /**
@@ -118,108 +87,7 @@ class UserHopperService
             ->filter(fn (User $target): bool => $this->canUseAsHopperTarget($target));
     }
 
-    /**
-     * @return Collection<int, School>
-     */
-    public function loadSwitchableSchools(User $user, ?string $email = null): Collection
-    {
-        $normalizedEmail = is_string($email) ? trim($email) : '';
-        if ($normalizedEmail === '') {
-            $normalizedEmail = trim((string) $user->email);
-        }
-
-        if ($normalizedEmail === '') {
-            return collect();
-        }
-
-        return User::query()
-            ->with(['selectedSchool:id,long_name,short_name', 'roles'])
-            ->where('email', $normalizedEmail)
-            ->get()
-            ->reject(fn (User $candidate) => $candidate->id === $user->id)
-            ->filter(fn (User $candidate) => $this->canUseAsHopperTarget($candidate))
-            ->map(fn (User $candidate) => $candidate->selectedSchool)
-            ->filter()
-            ->unique('id')
-            ->sortBy(fn (School $school) => mb_strtolower(trim((string) ($school->long_name ?: $school->short_name))))
-            ->values();
-    }
-
-    /**
-     * @return array<int, array<string, mixed>>
-     */
-    public function searchUsers(User $user, ?string $lastName = null): array
-    {
-        $search = is_string($lastName) ? trim($lastName) : '';
-        if ($search === '') {
-            return [];
-        }
-
-        $users = User::query()
-            ->with(['roles', 'selectedSchool:id,long_name,short_name'])
-            ->whereNotNull('email')
-            ->where('email', '!=', '')
-            ->where('last_name', 'like', "{$search}%")
-            ->orderBy('last_name')
-            ->orderBy('first_name')
-            ->orderBy('email')
-            ->limit(100)
-            ->get()
-            ->reject(fn (User $candidate) => $candidate->id === $user->id)
-            ->filter(fn (User $candidate) => $this->canUseAsHopperTarget($candidate));
-
-        return $users
-            ->groupBy(fn (User $candidate) => mb_strtolower(trim((string) $candidate->email)))
-            ->map(function (Collection $group) {
-                /** @var User $first */
-                $first = $group->first();
-                $schools = $group
-                    ->map(function (User $candidate) {
-                        $label = trim((string) ($candidate->selectedSchool?->long_name ?: $candidate->selectedSchool?->short_name));
-
-                        return [
-                            'id' => (int) $candidate->school_id,
-                            'label' => $label !== '' ? $label : ('Schule #'.(int) $candidate->school_id),
-                        ];
-                    })
-                    ->unique('id')
-                    ->sortBy('label')
-                    ->values()
-                    ->all();
-
-                $fullName = trim(((string) ($first->last_name ?? '')).' '.((string) ($first->first_name ?? '')));
-                $schoolsText = collect($schools)->pluck('label')->implode(', ');
-
-                return [
-                    'email' => (string) $first->email,
-                    'first_name' => $first->first_name,
-                    'last_name' => $first->last_name,
-                    'school_count' => count($schools),
-                    'schools' => $schools,
-                    'label' => trim(($fullName !== '' ? $fullName : (string) $first->email).' • '.(string) $first->email),
-                    'subtitle' => $schoolsText,
-                ];
-            })
-            ->sortBy([
-                ['last_name', 'asc'],
-                ['first_name', 'asc'],
-                ['email', 'asc'],
-            ])
-            ->values()
-            ->take(20)
-            ->all();
-    }
-
-    public function findHopperTarget(string $email, int $schoolId): ?User
-    {
-        return User::query()
-            ->with(['roles', 'selectedSchool:id,long_name,short_name'])
-            ->where('email', trim($email))
-            ->where('school_id', $schoolId)
-            ->first();
-    }
-
-    public function storeHopperAccount(User $user, User $targetUser): array
+    public function storeHopperAccount(User $user, User $targetUser): void
     {
         if ($user->id === $targetUser->id) {
             abort(422, 'Das aktuelle Konto kann nicht als Hopper-Konto gespeichert werden.');
@@ -256,9 +124,6 @@ class UserHopperService
             ])->save();
         });
 
-        $refreshedUser = $user->fresh();
-
-        return $this->loadHopperAccounts($refreshedUser instanceof User ? $refreshedUser : $user);
     }
 
     /**
@@ -311,16 +176,11 @@ class UserHopperService
         }
 
         $targetUser = User::query()
-            ->with('roles')
+            ->with(['roles', 'selectedSchool'])
             ->find($targetUserId);
 
-        if (! $targetUser) {
-            abort(404, 'Das Hopper-Konto wurde nicht gefunden.');
-        }
-
-        if (! $this->canUseAsHopperTarget($targetUser) || ! $this->isActiveHopperTarget($targetUser)) {
-            abort(403, 'Dieses Hopper-Konto ist nicht mehr verfügbar.');
-        }
+        abort_unless($targetUser && app(HopperAuthentication::class)->verifiedLink($user, $targetUser), 403,
+            'Bestätigen Sie dieses Konto erneut über „Konto hinzufügen“.');
 
         return $targetUser;
     }

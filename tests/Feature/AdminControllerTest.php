@@ -22,6 +22,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Services\AdminEmailCodes;
+use App\Services\HopperAuthentication;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -109,7 +110,8 @@ test('new teachers can log in with the emailed code in the requesting session', 
     $this->postJson('/api/admin/new_teacher_step_code', $payload)
         ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_OK')->assertJsonMissingPath('token');
     $user = User::where('school_id', $this->school->id)->where('email', $teacher->email)->firstOrFail();
-    expect($user->hasRole('teacher'))->toBeTrue();
+    expect($user->hasRole('teacher'))->toBeTrue()
+        ->and($user->hasCurrentMailboxProof())->toBeTrue();
     $this->assertAuthenticatedAs($user, 'web');
     $this->postJson('/api/admin/new_teacher_step_code', $payload)
         ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_TOKEN_WRONG');
@@ -141,6 +143,34 @@ test('public teacher setup gives the same school options and code responses for 
     }
 
     Notification::assertSentOnDemandTimes(StandardEmail::class, 1);
+    $this->assertGuest('web');
+});
+
+test('only an active teacher roster entry can receive and redeem an enrollment code', function () {
+    Notification::fake();
+    $teacher = Teacher::create([
+        'school_id' => $this->school->id, 'short' => 'T3', 'last_name' => 'Test',
+        'email' => 'inactive-roster@example.test', 'is_active' => false,
+    ]);
+    $this->withHeader('Origin', config('app.url'));
+    $selection = ['school_id' => $teacher->school_id, 'email' => $teacher->email];
+    $choose = '/api/admin/new_teacher_step_school';
+    $selectionInput = $selection + ['step' => 'NEW_TEACHER_SELECT_SCHOOL'];
+
+    $start = $this->postJson($choose, $selectionInput)->assertOk()
+        ->assertExactJson($selection + ['step' => 'NEW_TEACHER_INPUT_CODE']);
+    Notification::assertNothingSent();
+
+    $teacher->update(['is_active' => true]);
+    carryAdminSessionCookie($this, $start);
+    $start = $this->postJson($choose, $selectionInput)->assertOk();
+    Notification::assertSentOnDemandTimes(StandardEmail::class, 1);
+
+    $teacher->update(['is_active' => false]);
+    carryAdminSessionCookie($this, $start);
+    $this->postJson('/api/admin/new_teacher_step_code', $selection + ['step' => 'NEW_TEACHER_INPUT_CODE', 'token' => lastAdminEmailCode()])
+        ->assertOk()->assertExactJson($selection + ['step' => 'NEW_TEACHER_TOKEN_WRONG']);
+    $this->assertDatabaseMissing('users', ['email' => $teacher->email]);
     $this->assertGuest('web');
 });
 
@@ -1185,6 +1215,7 @@ test('register step 3 updates user with valid data', function () {
     $registerUser->refresh();
     expect($registerUser->last_name)->toBe('Smith')
         ->and($registerUser->first_name)->toBe('Jane')
+        ->and($registerUser->hasCurrentMailboxProof())->toBeTrue()
         ->and($registerUser->token_2fa)->toBeNull()
         ->and($registerUser->token_2fa_expires_at)->toBeNull();
 });
@@ -1212,7 +1243,7 @@ test('authenticated user config includes navigation menu', function () {
     expect($data)->toHaveKey('menu');
 });
 
-test('authenticated user config includes hopper menu below logout when hopper accounts exist', function () {
+test('authenticated user config shows only verified hopper accounts below logout', function () {
     $otherSchool = School::factory()->create([
         'long_name' => 'Second School',
         'short_name' => 'SS',
@@ -1239,6 +1270,11 @@ test('authenticated user config includes hopper menu below logout when hopper ac
 
     $this->actingAs($this->user);
 
+    $this->getJson('/api/admin/config')->assertSuccessful()
+        ->assertJsonMissing(['title' => 'Hopp'])
+        ->assertDontSee($targetUser->email);
+
+    app(HopperAuthentication::class)->rememberVerifiedLink($this->user->refresh(), $targetUser->refresh());
     $response = $this->getJson('/api/admin/config');
 
     $response->assertSuccessful();

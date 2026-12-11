@@ -6,7 +6,10 @@ use App\Events\TeachersListImportFinishedEvent;
 use App\Models\School;
 use App\Models\Teacher;
 use App\Models\User;
+use App\Services\TeacherBulkActionPreview;
+use App\Services\UserService;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Cache;
@@ -18,6 +21,7 @@ use PhpOffice\PhpSpreadsheet\IOFactory as SpreadsheetIOFactory;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use Spatie\Permission\Models\Role;
 use Spatie\SimpleExcel\SimpleExcelReader;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class ImportTeachersListJob implements ShouldQueue
@@ -33,7 +37,7 @@ class ImportTeachersListJob implements ShouldQueue
     /**
      * Create a new job instance.
      */
-    public function __construct(public $user, public string $path)
+    public function __construct(public $user, public string $path, public ?string $approvedPreview = null)
     {
         $this->schoolId = (int) $user->school_id;
         $this->userId = (int) $user->id;
@@ -76,6 +80,12 @@ class ImportTeachersListJob implements ShouldQueue
                 return;
             }
 
+            if ($this->approvedPreview === null) {
+                $this->preparePreview($importedTeachers);
+
+                return;
+            }
+
             $counts = $this->synchronizeTeachers($importedTeachers);
             $message = 'Die Lehrerliste wurde erfolgreich importiert ('
                 .$counts['created'].' neu, '
@@ -91,6 +101,8 @@ class ImportTeachersListJob implements ShouldQueue
                 $message,
                 $counts,
             ));
+        } catch (HttpExceptionInterface $e) {
+            $this->broadcastFailed($e->getMessage(), $e->getStatusCode());
         } catch (Throwable $e) {
             report($e);
             $message = str_contains(strtolower($e->getMessage()), 'no readers supporting the given type: xls')
@@ -113,6 +125,76 @@ class ImportTeachersListJob implements ShouldQueue
     public static function statusCacheKey(int $schoolId, int $userId): string
     {
         return "teachers-list-import:status:{$schoolId}:{$userId}";
+    }
+
+    public static function approvalCacheKey(int $schoolId, int $userId): string
+    {
+        return "teachers-list-import:approval:{$schoolId}:{$userId}";
+    }
+
+    private function preparePreview(array $importedTeachers): void
+    {
+        $plan = DB::transaction(function () use ($importedTeachers): array {
+            School::query()->lockForUpdate()->findOrFail($this->schoolId);
+            $actor = $this->actorForImport();
+            $users = $this->registeredAccounts($importedTeachers);
+            $sources = $this->teacherSources($importedTeachers);
+            $preview = $this->fingerprint($actor, $importedTeachers, $users, $sources);
+            $activations = $users->filter(fn (User $user): bool => $this->canActivate($user))
+                ->map(fn (User $user): array => $user->only(['id', 'first_name', 'last_name', 'email']))->values()->all();
+            $sourceActivations = $sources->filter(fn (Teacher $teacher, string $email): bool => ! $teacher->is_active
+                && ! $users->get($email)?->hasRole('super_admin'))
+                ->map(fn (Teacher $teacher): array => $teacher->only(['id', 'first_name', 'last_name', 'email']))->values()->all();
+
+            return ['preview' => $preview, 'rows' => count($importedTeachers), 'activations' => $activations, 'source_activations' => $sourceActivations];
+        });
+        abort_unless(Cache::put(self::approvalCacheKey($this->schoolId, $this->userId), [
+            'preview' => $plan['preview'], 'path' => $this->path,
+        ], now()->addMinutes(15)), 503, 'Die Vorschau konnte nicht gespeichert werden.');
+        self::storeStatus($this->schoolId, $this->userId, ['state' => 'preview', 'status' => 202, 'message' => '', 'data' => $plan]);
+    }
+
+    private function actorForImport(): User
+    {
+        $actor = User::query()->where('school_id', $this->schoolId)->lockForUpdate()->find($this->userId);
+        abort_unless($actor && ! $actor->isExplicitlyInactive() && $actor->hasAnyRole(['admin', 'super_admin']), 403,
+            'Der Import ist für dieses Benutzerkonto nicht mehr erlaubt.');
+
+        return $actor;
+    }
+
+    private function registeredAccounts(array $importedTeachers): Collection
+    {
+        return User::query()->where('school_id', $this->schoolId)->whereNotNull('email')
+            ->whereIn(DB::raw('LOWER(TRIM(email))'), array_keys($importedTeachers))
+            ->with('roles')->orderBy('id')->lockForUpdate()->get()
+            ->keyBy(fn (User $user): string => mb_strtolower(trim((string) $user->email)));
+    }
+
+    private function teacherSources(array $importedTeachers): Collection
+    {
+        return Teacher::query()->where('school_id', $this->schoolId)
+            ->whereIn(DB::raw('LOWER(TRIM(email))'), array_keys($importedTeachers))
+            ->orderBy('id')->lockForUpdate()->get()
+            ->keyBy(fn (Teacher $teacher): string => mb_strtolower(trim((string) $teacher->email)));
+    }
+
+    private function fingerprint(User $actor, array $importedTeachers, Collection $users, Collection $sources): string
+    {
+        return TeacherBulkActionPreview::fingerprint($actor, 'import-roster', [
+            $actor->auth_session_version,
+            $this->path,
+            $importedTeachers,
+            $users->map(fn (User $user): array => $user->only(['id', 'email', 'first_name', 'last_name', 'short', 'is_active', 'students_timetables_teacher_listed'])
+                + ['roles' => $user->roles->pluck('name')->sort()->values()->all(), 'can_activate' => $this->canActivate($user)])->all(),
+            $sources->map(fn (Teacher $teacher): array => $teacher->only(['id', 'email', 'first_name', 'last_name', 'short', 'is_active']))->all(),
+        ]);
+    }
+
+    private function canActivate(User $user): bool
+    {
+        return ! $user->is_active && ! $user->requiresAuthenticator()
+            && ! $user->roles->contains(fn (Role $role): bool => (bool) $role->is_admin && $role->name !== 'teacher');
     }
 
     public static function markRunning(int $schoolId, int $userId): void
@@ -204,29 +286,11 @@ class ImportTeachersListJob implements ShouldQueue
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            User::teachers($this->schoolId)
-                ->whereDoesntHave('roles', fn ($query) => $query->whereIn('name', ['admin', 'super_admin']))
-                ->where(fn ($query) => $query->whereNull('email')
-                    ->orWhereNotIn(DB::raw('LOWER(TRIM(email))'), array_keys($importedTeachers)))
-                ->where(fn ($query) => $query->whereNull('is_active')->orWhere('is_active', true))
-                ->lockForUpdate()
-                ->eachById(fn (User $user) => $user->forceFill(['is_active' => false])->save());
-
-            $registeredUsersByEmail = User::query()
-                ->where('school_id', $this->schoolId)
-                ->whereNotNull('email')
-                ->whereIn(DB::raw('LOWER(TRIM(email))'), array_keys($importedTeachers))
-                ->with('roles')
-                ->lockForUpdate()
-                ->get()
-                ->keyBy(fn (User $user): string => mb_strtolower(trim((string) $user->email)));
-
-            $teacherSourcesByEmail = Teacher::query()
-                ->where('school_id', $this->schoolId)
-                ->whereIn(DB::raw('LOWER(TRIM(email))'), array_keys($importedTeachers))
-                ->lockForUpdate()
-                ->get()
-                ->keyBy(fn (Teacher $teacher): string => mb_strtolower(trim((string) $teacher->email)));
+            $actor = $this->actorForImport();
+            $registeredUsersByEmail = $this->registeredAccounts($importedTeachers);
+            $teacherSourcesByEmail = $this->teacherSources($importedTeachers);
+            TeacherBulkActionPreview::assertMatches($this->fingerprint($actor, $importedTeachers, $registeredUsersByEmail, $teacherSourcesByEmail), $this->approvedPreview);
+            $accounts = app(UserService::class);
 
             Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web']);
 
@@ -237,6 +301,9 @@ class ImportTeachersListJob implements ShouldQueue
             foreach ($importedTeachers as $normalizedEmail => $importedTeacher) {
                 $registeredUser = $registeredUsersByEmail->get($normalizedEmail);
                 $teacher = $teacherSourcesByEmail->get($normalizedEmail);
+                if ($registeredUser?->hasRole('super_admin')) {
+                    continue;
+                }
 
                 if (! $registeredUser || $teacher) {
                     $teacher ??= new Teacher(['school_id' => $this->schoolId]);
@@ -250,11 +317,17 @@ class ImportTeachersListJob implements ShouldQueue
                         $teacherAttributes['short'] = $importedTeacher['short'];
                     }
 
+                    $sourceWasInactive = $teacher->exists && ! $teacher->is_active;
                     $teacher->fill($teacherAttributes)->save();
+                    if ($sourceWasInactive) {
+                        $accounts->recordSecurityEvent($actor, 'imported_teacher_activated', $teacher->id,
+                            ['is_active' => false], ['is_active' => true]);
+                    }
                 }
 
-                $wasActive = (bool) $registeredUser?->is_active;
                 $isNewAccount = $registeredUser === null;
+                $activate = $registeredUser && $this->canActivate($registeredUser);
+                $before = $registeredUser ? $accounts->securityState($registeredUser) : ['created' => false];
 
                 if ($isNewAccount) {
                     $registeredUser = new User;
@@ -263,16 +336,15 @@ class ImportTeachersListJob implements ShouldQueue
                         'short' => $teacher->short,
                         'password' => Hash::make(Str::random(64)),
                         'confirmed_at' => now(),
-                        'email_verified_at' => now(),
+                        'email' => $importedTeacher['email'],
                     ]);
                 }
 
                 $userAttributes = [
-                    'email' => $importedTeacher['email'],
                     'last_name' => $importedTeacher['last_name'],
                     'first_name' => $importedTeacher['first_name'],
-                    'is_active' => true,
                     'students_timetables_teacher_listed' => true,
+                    ...($isNewAccount || $activate ? ['is_active' => true] : []),
                 ];
                 if ($importedTeacher['short'] !== null) {
                     $userAttributes['short'] = $importedTeacher['short'];
@@ -282,14 +354,18 @@ class ImportTeachersListJob implements ShouldQueue
                 $registeredUser->assignRole('teacher');
 
                 if ($isNewAccount) {
+                    $accounts->recordAdministration($actor, $registeredUser, $before);
                     $created++;
 
                     continue;
                 }
 
                 $updated++;
-                if (! $wasActive) {
+                if ($activate) {
                     $activated++;
+                }
+                if ($before !== $accounts->securityState($registeredUser)) {
+                    $accounts->finishAdministration($actor, $registeredUser, $before, emailChanged: false);
                 }
             }
 
@@ -441,12 +517,12 @@ class ImportTeachersListJob implements ShouldQueue
         };
     }
 
-    private function broadcastFailed(string $message): void
+    private function broadcastFailed(string $message, int $status = 500): void
     {
-        self::markFinished($this->schoolId, $this->userId, 500, $message);
+        self::markFinished($this->schoolId, $this->userId, $status, $message);
 
         broadcast(new TeachersListImportFinishedEvent(
-            500,
+            $status,
             $this->userId,
             $message,
             []

@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\Licence;
 use App\Models\RestaurantCategory;
 use App\Models\RestaurantFood;
@@ -11,6 +12,7 @@ use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use Barryvdh\DomPDF\Facade\Pdf as DomPdf;
 use Barryvdh\DomPDF\PDF;
 use Illuminate\Database\Schema\Blueprint;
@@ -54,6 +56,27 @@ beforeEach(function () {
         'schoolyear_id' => null,
     ]);
     $this->admin->assignRole('admin');
+});
+
+test('SEPA settings require one matching confirmation and record the saved values', function () {
+    $url = '/api/admin/restaurant/sepa-settings';
+    $settings = [
+        'restaurant_sepa_online_enabled' => true,
+        'restaurant_sepa_payee' => '<p>Beispielverein</p>',
+        'restaurant_sepa_mandate_text' => '<p>Beispielmandat</p>',
+    ];
+    $this->actingAs($this->admin, 'web')->putJson($url, ['data' => $settings])->assertStatus(428);
+
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::SEPA_SETTINGS_CHANGE,
+        context: $settings);
+    $this->putJson($url, ['data' => [...$settings, 'restaurant_sepa_payee' => '<p>Anderer Verein</p>']])->assertStatus(428);
+    $this->putJson($url, ['data' => $settings])->assertOk()->assertJsonPath('data.sepa_payee', '<p>Beispielverein</p>');
+    $this->putJson($url, ['data' => $settings])->assertStatus(428);
+
+    $audit = AdminUserChangeAudit::where('event', 'restaurant_sepa_settings_changed')->sole();
+    expect($audit->school_id)->toBe($this->school->id)
+        ->and($audit->after['sepa_payee'])->toBe('<p>Beispielverein</p>')
+        ->and($audit->getRawOriginal('after'))->not->toContain('Beispielverein');
 });
 
 test('overview groups all current and future plan weeks and counts bookings regardless of quantities locks and deadlines', function () {

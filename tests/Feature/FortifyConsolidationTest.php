@@ -155,6 +155,22 @@ it('invalidates a verification token after the login address changes', function 
     expect($user->refresh()->hasVerifiedEmail())->toBeFalse();
 });
 
+it('records mailbox proof from a fresh single-use link and clears it when the address changes', function (): void {
+    $user = User::factory()->create(['school_id' => $this->school->id]);
+    expect($user->hasVerifiedEmail())->toBeTrue()
+        ->and($user->hasCurrentMailboxProof())->toBeFalse();
+
+    $token = $user->issueEmailVerificationToken();
+    $this->postJson('/api/admin/users/email_verification', ['token' => $token])->assertOk();
+    expect($user->refresh()->hasCurrentMailboxProof())->toBeTrue();
+    $this->postJson('/api/admin/users/email_verification', ['token' => $token])->assertForbidden();
+
+    $previous = $user->email;
+    $user->update(['email' => 'different-address@example.test']);
+    $user->update(['email' => $previous]);
+    expect($user->refresh()->hasCurrentMailboxProof())->toBeFalse();
+});
+
 it('sends an email confirmation link without a query string or a cleartext database token', function (): void {
     Notification::fake();
     $user = User::factory()->unverified()->create(['school_id' => $this->school->id]);

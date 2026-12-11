@@ -109,6 +109,10 @@ class AppUpdateCommand extends Command
 
         $recordsCreateService->initRecords();
         $this->info('✅ Init Records checked');
+        $schoolsWithoutSuperAdmin = $service->checkSuperAdmins();
+        if ($schoolsWithoutSuperAdmin !== []) {
+            $this->warn('Schulen ohne Superadmin: '.implode(', ', $schoolsWithoutSuperAdmin));
+        }
         $restaurantRoleNormalization = $service->normalizeRestaurantUserRoles();
         $this->info('✅ Restaurant-Benutzer normalisiert');
         $this->line('   restaurant_confirmed_at ergänzt: '.$restaurantRoleNormalization['restaurant_confirmed_backfilled']);
@@ -119,13 +123,14 @@ class AppUpdateCommand extends Command
         // ✅ Folders
         $this->info('▶ FOLDERS');
         $this->waitingLine('Making sure every folder has a proper place to live.');
+        $cleanup = $service->pruneOrphanPrivateSchoolFolders();
+        $this->info('✅ Orphan school folders quarantined: '.count($cleanup['quarantined']));
+        $this->info('✅ Private school folders restored: '.count($cleanup['restored']));
+        if ($cleanup['failed'] !== []) {
+            $this->warn('⚠️ Private school folders require review: '.count($cleanup['failed']));
+        }
         $service->findOrCreateFolders();
         $this->info('✅ Folders checked');
-        $cleanup = $service->pruneOrphanPrivateSchoolFolders();
-        $this->info('✅ Orphan school folders cleaned: '.count($cleanup['deleted']));
-        if (! empty($cleanup['failed'])) {
-            $this->warn('⚠️ Failed to delete orphan school folders: '.count($cleanup['failed']));
-        }
         $this->line(str_repeat('.', 50));
 
         // ✅ DEV-Debugbar

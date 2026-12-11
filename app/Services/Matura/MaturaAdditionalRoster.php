@@ -6,6 +6,7 @@ use App\Models\Import116;
 use App\Models\MaturaAdditionalClass;
 use App\Models\MaturaAdditionalStudent;
 use App\Models\MaturaSession;
+use App\Models\School;
 use App\Models\Schoolyear;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
@@ -147,6 +148,7 @@ class MaturaAdditionalRoster
     private function edit(MaturaSession $existing, Closure $change): void
     {
         DB::transaction(function () use ($existing, $change): void {
+            School::query()->lockForUpdate()->findOrFail($existing->school_id);
             $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
             abort_unless($session->canEditSetup(), 409, 'Diese Matura ist bereits schreibgeschützt.');
             Schoolyear::query()->where('school_id', $session->school_id)->lockForUpdate()->findOrFail($session->schoolyear_id);

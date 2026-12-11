@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '3.56.8',
+    'version' => '3.56.9',
     'windows_explorer_msix_sha256' => null,
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),
@@ -24,6 +24,14 @@ return [
     'chunk_uploads' => [
         'default_max_size_kb' => 102400,
         'expiry_hours' => 24,
+        'staging_budget' => [
+            'global_bytes' => 8 * 1024 * 1024 * 1024,
+            'global_uploads' => 400,
+            'owner_bytes' => 512 * 1024 * 1024,
+            'owner_uploads' => 16,
+            'school_bytes' => 2 * 1024 * 1024 * 1024,
+            'school_uploads' => 100,
+        ],
         'profiles' => [
 
             'default' => [
@@ -68,6 +76,8 @@ return [
             ],
         ],
     ],
+
+    'import116_quarantine_retention_days' => 90,
 
     'legacy_restaurant' => [
         'driver' => 'mysql',

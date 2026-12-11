@@ -71,6 +71,7 @@
                         Sokrates-Abfrage 116. Pflichtspalten und mindestens ein vollständiger Studierendendatensatz
                         werden vor jeder Änderung geprüft. Für Test V3 muss außerdem bei jeder Person eine zur
                         Studienform passende Schulstufe vorhanden sein.
+                        Der Import ergänzt oder aktualisiert die Einträge aus der Datei.
                     </v-alert>
 
                     <div class="text-caption">Es muss sich um eine Excel-Datei (*.xlsx) handeln.</div>
@@ -210,6 +211,7 @@
                                     </v-btn>
                                     <div class="d-flex flex-column align-start ga-1">
                                         <v-btn
+                                            v-if="run.delete_preview"
                                             size="small"
                                             color="error"
                                             variant="text"
@@ -1494,19 +1496,23 @@
                     Sokrates-Import löschen
                 </v-card-title>
                 <v-card-text>
-                    Soll das Protokoll von Import <strong>#{{ import116DeleteTargetRun?.id }}</strong> gelöscht werden?
-                    Die aktiven Schülerdaten bleiben unverändert. Gelöscht werden nur das Importprotokoll und die zugehörigen Rücksetzdaten.
+                    Importprotokoll <strong>#{{ import116DeleteTargetRun?.id }}</strong> und seine Rücksetzdaten löschen?
+                    Wenn das letzte Protokoll zur Quelldatei gelöscht wird, wird die Datei in Quarantäne verschoben.
                 </v-card-text>
                 <v-card-actions>
                     <v-spacer />
                     <v-btn variant="text" :disabled="Boolean(import116DeletingImportId)" @click="import116CloseDeleteDialog">Abbrechen</v-btn>
-                    <v-btn color="error" variant="flat" :loading="Boolean(import116DeletingImportId)" @click="import116DeleteImport">
+                    <v-btn color="error" variant="flat" :loading="Boolean(import116DeletingImportId)" @click="import116ConfirmDelete = true">
                         Löschen
                     </v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
     </v-col>
+    <Import116ResetConfirmation v-model:plan="import116ResetPlan" @confirmed="import116ApplyResetPlan" />
+    <ProfileSecurityConfirmation v-if="import116DeleteTargetRun" v-model="import116ConfirmDelete" purpose="import116-history-delete"
+        :target-id="import116DeleteTargetRun.id" :context="{ preview: import116DeleteTargetRun.delete_preview }"
+        :title="`Importprotokoll #${import116DeleteTargetRun.id} löschen`" @confirmed="import116DeleteImport" />
 </template>
 
 <script>
@@ -1525,6 +1531,9 @@ import {
     downloadSource as downloadTimetableImportSource,
 } from '@/actions/App/Http/Controllers/Admin/StudentsTimetables/TimetableImportController'
 import { downloadSource as downloadImport116Source } from '@/actions/App/Http/Controllers/Admin/Teaching/Import116Controller'
+import Import116ResetConfirmation from '@/pages/admin/teaching/admin/import116/Import116ResetConfirmation.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
+import { destroyRun as destroyImport116Run, previewReset as previewImport116Reset, reset as resetImport116 } from '@/routes/admin/students-timetables/import116'
 
 const FileUpload = defineAsyncComponent(() => import('@/pages/components/FileUpload.vue'))
 const LoadingAnimation = defineAsyncComponent(() => import('@/pages/components/LoadingAnimation.vue'))
@@ -1547,7 +1556,7 @@ export default {
     setup() {
         return useValidationRulesSetup()
     },
-    components: { DataRefresh, FileUpload, LoadingAnimation, Overview, TimetableImportDiagnostics, VDataTable, VRadio, VRadioGroup, VSelect, VTextField },
+    components: { DataRefresh, FileUpload, Import116ResetConfirmation, LoadingAnimation, Overview, ProfileSecurityConfirmation, TimetableImportDiagnostics, VDataTable, VRadio, VRadioGroup, VSelect, VTextField },
     data() {
         return {
             subAction: this.normalizedSubAction(this.$route.params.subsection),
@@ -1617,9 +1626,11 @@ export default {
             import116LoadingRuns: false,
             import116LoadingRunId: null,
             import116ResettingRuns: false,
+            import116ResetPlan: null,
             import116DeletingImportId: null,
             import116DeleteTargetRun: null,
             import116DeleteDialog: false,
+            import116ConfirmDelete: false,
             import116SelectedRestoreTargetId: null,
             import116RunTrackingError: '',
             import116RunActionMessage: '',
@@ -2847,11 +2858,24 @@ export default {
         },
         async import116ResetRecentRuns() {
             if (!this.import116CanRestoreSelection) return
+            const selection = { target_import_id: this.import116SelectedRestoreTargetId }
             this.import116ResettingRuns = true
             this.import116RunActionMessage = ''
             this.import116RunActionError = ''
             try {
-                const response = await axios.post('/api/admin/students-timetables/import116/runs/reset', { target_import_id: this.import116SelectedRestoreTargetId })
+                const response = await axios.post(previewImport116Reset.url(), selection)
+                this.import116ResetPlan = { ...response.data.data, selection }
+            } catch (error) {
+                this.import116RunActionError = error?.response?.data?.message || 'Die Vorschau konnte nicht geladen werden.'
+            } finally {
+                this.import116ResettingRuns = false
+            }
+        },
+        async import116ApplyResetPlan(plan) {
+            this.import116ResetPlan = null
+            this.import116ResettingRuns = true
+            try {
+                const response = await axios.post(resetImport116.url(), { ...plan.selection, preview: plan.preview })
                 this.import116RunActionMessage = response?.data?.message || 'Importe wurden zurückgesetzt.'
                 this.import116RunDetails = {}
                 this.import116ExpandedRunIds = {}
@@ -2865,6 +2889,7 @@ export default {
             }
         },
         import116OpenDeleteDialog(run) {
+            if (!run?.delete_preview) return
             this.import116DeleteTargetRun = run
             this.import116DeleteDialog = true
             this.import116RunActionError = ''
@@ -2878,14 +2903,15 @@ export default {
         async import116DeleteImport() {
             const run = this.import116DeleteTargetRun
             const id = Number(run?.id || 0)
-            if (!id) return
+            if (!id || !run.delete_preview) return
 
             this.import116DeletingImportId = id
             this.import116RunActionMessage = ''
             this.import116RunActionError = ''
             try {
-                const response = await axios.delete(`/api/admin/students-timetables/import116/runs/${id}`)
+                const response = await axios.delete(destroyImport116Run.url(id), { data: { preview: run.delete_preview } })
                 this.import116RunActionMessage = response?.data?.message || `Import #${id} wurde gelöscht.`
+                if (response?.data?.source_status === 'quarantined') this.import116RunActionMessage += ' Die Quelldatei liegt in Quarantäne.'
                 if (Number(this.import116SelectedRestoreTargetId || 0) === id) {
                     this.import116SelectedRestoreTargetId = null
                 }

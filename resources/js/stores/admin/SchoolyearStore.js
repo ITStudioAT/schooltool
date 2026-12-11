@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
+import { destroySelection, previewDeletion } from '@/actions/App/Http/Controllers/Admin/SchoolyearController'
 import { useAdminStore } from '@/stores/admin/AdminStore'
-import { useRegisterStore } from '@/stores/admin/RegisterStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 
 export const useSchoolyearStore = defineStore('AdminSchoolyearStore', {
@@ -101,22 +101,36 @@ export const useSchoolyearStore = defineStore('AdminSchoolyearStore', {
             }
         },
 
-        async destroy(data) {
+        async previewDeletion(context) {
+            const notification = useNotificationStore()
+            try {
+                const response = await axios.post(previewDeletion.url(), context)
+                return response.data
+            } catch (error) {
+                notification.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Löschvorschau konnte nicht geladen werden.',
+                    type: 'error',
+                    timeout: 3000,
+                })
+                return null
+            }
+        },
+
+        async deleteSelection(context) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
-            const registerStore = useRegisterStore()
             adminStore.is_loading++
 
             try {
-                const response = await axios.delete(`/api/admin/schoolyears/${data.id}`)
-                this.schoolyears = this.schoolyears.filter((sy) => sy.id !== this.selected_schoolyear.id)
+                await axios.post(destroySelection.url(), context)
                 return true
             } catch (error) {
                 notification.notify({
-                    status: error.response.status,
-                    message: error.response.data.message || 'Fehler passiert.',
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Schuljahre konnten nicht gelöscht werden.',
                     type: 'error',
-                    timeout: this.timeout,
+                    timeout: 3000,
                 })
                 return false
             } finally {

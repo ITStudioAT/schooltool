@@ -186,13 +186,13 @@ class TeacherListService
         return app(Timebox::class)->call(function (Timebox $timebox) use ($schoolId, $email, $code): ?User {
             try {
                 $user = DB::transaction(function () use ($schoolId, $email, $code): ?User {
-                    $teacher = Teacher::where('school_id', $schoolId)->where('email', $email)->lockForUpdate()->first();
+                    $teacher = Teacher::where('school_id', $schoolId)->where('email', $email)->where('is_active', true)->lockForUpdate()->first();
                     if (! $teacher || User::where('school_id', $schoolId)->where('email', $email)->exists() || ! $this->consumeToken($teacher, $code)) {
                         return null;
                     }
 
                     $user = $this->createUserFromTeacher(['school_id' => $schoolId, 'email' => $email]);
-                    $user->forceFill(['email_verified_at' => now()])->save();
+                    $user->verifyCurrentMailbox($email);
 
                     return $user->assignRole('teacher');
                 });
@@ -217,7 +217,7 @@ class TeacherListService
     public function sendCode(int $schoolId, string $email): void
     {
         abort_if(User::where('school_id', $schoolId)->where('email', $email)->exists(), 404);
-        $teacher = Teacher::where('school_id', $schoolId)->where('email', $email)->first();
+        $teacher = Teacher::where('school_id', $schoolId)->where('email', $email)->where('is_active', true)->first();
         abort_unless($teacher, 404);
 
         $school = School::find($schoolId);
@@ -240,7 +240,9 @@ class TeacherListService
 
     public function checkToken(Teacher $teacher, string $code, bool $consume = false): bool
     {
-        return app(AdminEmailCodes::class)->verify($teacher, AdminEmailCodePurpose::TeacherEnrollment, $teacher->email, $code, session()->getId(), $consume);
+        return $teacher->is_active && app(AdminEmailCodes::class)->verify(
+            $teacher, AdminEmailCodePurpose::TeacherEnrollment, $teacher->email, $code, session()->getId(), $consume,
+        );
     }
 
     public function consumeToken(Teacher $teacher, string $token): bool
@@ -252,6 +254,7 @@ class TeacherListService
     {
         $teacher = Teacher::where('school_id', $data['school_id'])
             ->where('email', $data['email'])
+            ->where('is_active', true)
             ->lockForUpdate()
             ->firstOrFail();
 

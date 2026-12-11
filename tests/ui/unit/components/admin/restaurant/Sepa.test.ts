@@ -5,6 +5,7 @@ import RestaurantSepa from '@/pages/admin/restaurant/components/RestaurantSepa.v
 describe('Restaurant SEPA page', () => {
     const axiosMock = {
         get: vi.fn(),
+        post: vi.fn(),
     }
     const createObjectURL = vi.fn(() => 'blob:sepa-test')
     const revokeObjectURL = vi.fn()
@@ -25,11 +26,15 @@ describe('Restaurant SEPA page', () => {
 
     beforeEach(() => {
         axiosMock.get.mockReset()
+        axiosMock.post.mockReset()
+        createObjectURL.mockClear()
+        revokeObjectURL.mockClear()
         globalThis.axios = axiosMock as never
         vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }))
     })
 
     afterEach(() => {
+        vi.useRealTimers()
         vi.unstubAllGlobals()
         vi.restoreAllMocks()
     })
@@ -84,9 +89,6 @@ describe('Restaurant SEPA page', () => {
                 },
             })
             .mockResolvedValueOnce({
-                data: new Blob(['PDF'], { type: 'application/pdf' }),
-            })
-            .mockResolvedValueOnce({
                 data: {
                     data: secondPageUsers,
                     meta: {
@@ -99,6 +101,10 @@ describe('Restaurant SEPA page', () => {
                     },
                 },
             })
+        const key = '0123456789ab'.repeat(4)
+        axiosMock.post
+            .mockResolvedValueOnce({ data: { preview: '<p>Geschütztes Mandat</p>', expires_in: 90 } })
+            .mockResolvedValueOnce({ data: { archive: btoa('PK synthetic'), filename: 'SEPA-Mandat.zip', key, expires_in: 90 } })
 
         const wrapper = mount(RestaurantSepa, {
             global: {
@@ -106,18 +112,29 @@ describe('Restaurant SEPA page', () => {
                     'v-alert': { template: '<div><slot /></div>' },
                     'v-card': { template: '<div><slot /></div>' },
                     'v-card-text': { template: '<div><slot /></div>' },
+                    'v-card-title': { template: '<div><slot /></div>' },
+                    'v-card-actions': { template: '<div><slot /></div>' },
                     'v-chip': { template: '<span><slot /></span>' },
                     'v-col': { template: '<div><slot /></div>' },
-                    'v-btn': { template: '<button @click="$emit(\'click\')"><slot /></button>' },
+                    'v-dialog': { template: '<div><slot /></div>' },
+                    'v-spacer': { template: '<div />' },
+                    'v-btn': {
+                        props: ['href', 'download'],
+                        template: '<a v-if="href" :href="href" :download="download"><slot /></a><button v-else @click="$emit(\'click\')"><slot /></button>',
+                    },
                     'v-pagination': {
                         props: ['modelValue', 'length'],
                         template: '<button class="pagination" @click="$emit(\'update:modelValue\', Number(modelValue || 1) + 1)">Seite {{ modelValue }} von {{ length }}</button>',
                     },
                     'v-progress-linear': { template: '<div />' },
+                    'v-text-field': {
+                        props: ['modelValue', 'label', 'readonly'],
+                        template: '<input :value="modelValue" :aria-label="label" :readonly="readonly" />',
+                    },
                     ProfileSecurityConfirmation: {
-                        props: ['modelValue', 'purpose'],
+                        props: ['modelValue', 'purpose', 'context'],
                         emits: ['confirmed'],
-                        template: '<button v-if="modelValue" class="confirm-export" @click="$emit(\'confirmed\')">{{ purpose }}</button>',
+                        template: '<button v-if="modelValue" class="confirm-export" :data-flow="context?.flow_uuid" :data-operation="context?.operation" @click="$emit(\'confirmed\')">{{ purpose }}</button>',
                     },
                     ItsGridBox: {
                         props: ['title'],
@@ -142,21 +159,60 @@ describe('Restaurant SEPA page', () => {
         expect(wrapper.text()).toContain('Login')
         expect(wrapper.text()).toContain('flow-login-uuid-001')
 
-        const printButtons = wrapper.findAll('button').filter((button) => button.text().includes('Drucken'))
-        expect(printButtons).toHaveLength(30)
+        const previewButtons = wrapper.findAll('button').filter((button) => button.text() === 'Mandat ansehen')
+        expect(previewButtons).toHaveLength(30)
 
-        await printButtons[0].trigger('click')
-        expect(axiosMock.get).toHaveBeenCalledTimes(1)
+        await previewButtons[0].trigger('click')
+        expect(axiosMock.post).not.toHaveBeenCalled()
+        expect(wrapper.find('a[download]').exists()).toBe(false)
         const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
         const confirmation = wrapper.get('.confirm-export')
         expect(confirmation.text()).toBe('sepa-export')
+        expect(confirmation.attributes('data-flow')).toBe('flow-register-uuid-002')
+        expect(confirmation.attributes('data-operation')).toBe('preview')
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         await confirmation.trigger('click')
         await flushPromises()
-        expect(axiosMock.get).toHaveBeenLastCalledWith(
-            '/api/admin/restaurant/sepa-users/flow-register-uuid-002/print',
-            expect.objectContaining({ responseType: 'blob' }),
+        expect(axiosMock.post).toHaveBeenLastCalledWith(
+            '/api/admin/restaurant/sepa-users/flow-register-uuid-002/preview',
+            {},
+            expect.objectContaining({ headers: { Accept: 'application/json' } }),
         )
-        expect(anchorClick).toHaveBeenCalledOnce()
+        expect(anchorClick).not.toHaveBeenCalled()
+        expect(wrapper.get('iframe').attributes()).toMatchObject({
+            sandbox: '',
+            referrerpolicy: 'no-referrer',
+            srcdoc: '<p>Geschütztes Mandat</p>',
+        })
+        expect(wrapper.find('a[download]').exists()).toBe(false)
+        expect(createObjectURL).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(90_000)
+        expect(wrapper.find('iframe').exists()).toBe(false)
+        vi.useRealTimers()
+
+        const archiveButton = wrapper.findAll('button').find((button) => button.text() === 'Verschlüsselt speichern')
+        await archiveButton!.trigger('click')
+        expect(axiosMock.post).toHaveBeenCalledTimes(1)
+        const archiveConfirmation = wrapper.get('.confirm-export')
+        expect(archiveConfirmation.attributes('data-operation')).toBe('archive')
+        await archiveConfirmation.trigger('click')
+        await flushPromises()
+        expect(axiosMock.post).toHaveBeenLastCalledWith(
+            '/api/admin/restaurant/sepa-users/flow-register-uuid-002/archive',
+            {},
+            expect.objectContaining({ headers: { Accept: 'application/json' } }),
+        )
+        expect(wrapper.get('input[aria-label="Archivschlüssel"]').element.value).toBe(key)
+        expect(wrapper.get('a[download]').attributes()).toMatchObject({ href: 'blob:sepa-test', download: 'SEPA-Mandat.zip' })
+        expect(createObjectURL.mock.calls[0][0].type).toBe('application/zip')
+        expect(wrapper.get('a[download]').attributes('href')).not.toContain(key)
+        expect(anchorClick).not.toHaveBeenCalled()
+
+        window.dispatchEvent(new Event('pagehide'))
+        await flushPromises()
+        expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:sepa-test')
+        expect(wrapper.find('input[aria-label="Archivschlüssel"]').exists()).toBe(false)
+        expect(wrapper.find('a[download]').exists()).toBe(false)
 
         await wrapper.find('button.pagination').trigger('click')
         await flushPromises()
@@ -167,5 +223,6 @@ describe('Restaurant SEPA page', () => {
         expect(wrapper.text()).toContain('Celine Seite Zwei')
         expect(wrapper.text()).toContain('flow-page-two-uuid')
         expect(wrapper.text()).not.toContain('Berta Register')
+        wrapper.unmount()
     })
 })

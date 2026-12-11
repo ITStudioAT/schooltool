@@ -23,6 +23,12 @@ class ProfileSecurityConfirmation
 
     public const SEPA_EXPORT = 'sepa-export';
 
+    public const SEPA_SETTINGS_CHANGE = 'sepa-settings-change';
+
+    public const SEPA_ACCOUNT_STATUS = 'sepa-account-status';
+
+    public const RESTAURANT_CANDIDATE_DELETE = 'restaurant-candidate-delete';
+
     public const TEACHING_BACKUP_EXPORT = 'teaching-backup-export';
 
     public const TEACHING_BACKUP_DELETE = 'teaching-backup-delete';
@@ -39,6 +45,8 @@ class ProfileSecurityConfirmation
 
     public const PERSONAL_TEACHING_BACKUP_RESTORE = 'personal-teaching-backup-restore';
 
+    public const PERSONAL_TEACHING_BACKUP_DELETE = 'personal-teaching-backup-delete';
+
     public const PERSONAL_TEACHING_BACKUP_MAPPING = 'personal-teaching-backup-mapping';
 
     public const USER_ADMINISTRATION = 'user-administration';
@@ -49,7 +57,15 @@ class ProfileSecurityConfirmation
 
     public const SCHOOL_DELETION = 'school-deletion';
 
+    public const SCHOOLYEAR_DELETE = 'schoolyear-delete';
+
     public const TIMETABLE_ACCOUNT_CHANGE = 'timetable-account-change';
+
+    public const TEACHER_ROSTER_IMPORT = 'teacher-roster-import';
+
+    public const IMPORT116_RESET = 'import116-reset';
+
+    public const IMPORT116_HISTORY_DELETE = 'import116-history-delete';
 
     public const ADMIN_ACCOUNT_DELETE = 'admin-account-delete';
 
@@ -68,11 +84,14 @@ class ProfileSecurityConfirmation
     private const CHALLENGE = 'auth.profile_confirmation_challenge';
 
     private const ONE_USE_PURPOSES = [
-        self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
+        self::TEACHING_BACKUP_EXPORT, self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
         self::TEACHING_BACKUP_PORTAL_RECOVERY, self::PERSONAL_TEACHING_BACKUP_RESTORE, self::USER_ADMINISTRATION,
         self::TIMETABLE_ACCOUNT_CHANGE, self::ADMIN_ACCOUNT_DELETE, self::ADMIN_ACCOUNT_STATUS,
         self::ADMIN_ACCOUNT_APPROVAL, self::ROLE_CATALOG_CHANGE, self::TEACHING_BACKUP_LEGACY_IMPORT, self::PERSONAL_TEACHING_BACKUP_MAPPING,
-        self::SCHOOL_ADMIN_CHANGE, self::SCHOOL_DELETION, self::SCHOOL_LICENCE_ROLE_CHANGE,
+        self::SCHOOL_ADMIN_CHANGE, self::SCHOOL_DELETION, self::SCHOOL_LICENCE_ROLE_CHANGE, self::TEACHER_ROSTER_IMPORT, self::IMPORT116_RESET,
+        self::SCHOOLYEAR_DELETE,
+        self::SEPA_EXPORT, self::SEPA_SETTINGS_CHANGE, self::SEPA_ACCOUNT_STATUS, self::RESTAURANT_CANDIDATE_DELETE,
+        self::IMPORT116_HISTORY_DELETE, self::PERSONAL_TEACHING_BACKUP_DELETE,
     ];
 
     private const CONTEXT_PURPOSES = [
@@ -81,6 +100,10 @@ class ProfileSecurityConfirmation
         self::ADMIN_ACCOUNT_APPROVAL, self::ROLE_CATALOG_CHANGE, self::TEACHING_BACKUP_LEGACY_IMPORT,
         self::PERSONAL_TEACHING_BACKUP_MAPPING, self::PERSONAL_TEACHING_BACKUP_RESTORE,
         self::USER_ADMINISTRATION, self::SCHOOL_ADMIN_CHANGE, self::SCHOOL_DELETION, self::SCHOOL_LICENCE_ROLE_CHANGE,
+        self::SCHOOLYEAR_DELETE,
+        self::TEACHER_ROSTER_IMPORT, self::IMPORT116_RESET,
+        self::SEPA_EXPORT, self::SEPA_SETTINGS_CHANGE, self::SEPA_ACCOUNT_STATUS, self::IMPORT116_HISTORY_DELETE,
+        self::RESTAURANT_CANDIDATE_DELETE,
     ];
 
     public function __construct(
@@ -101,15 +124,16 @@ class ProfileSecurityConfirmation
         $this->ensureBrowserIdentity($request, $user);
         $data = $request->validate([
             'purpose' => ['required', 'in:'.implode(',', [
-                self::EMAIL, self::PASSWORD, self::SEPA_EXPORT, self::TEACHING_BACKUP_EXPORT, self::SPECIALIST_ADMIN_INVITATION, self::TWO_FACTOR,
+                self::EMAIL, self::PASSWORD, self::SPECIALIST_ADMIN_INVITATION, self::TWO_FACTOR,
                 self::PERSONAL_TEACHING_BACKUP_EXPORT, ...self::ONE_USE_PURPOSES,
             ])],
             'password' => ['required', 'string', 'max:255'],
             'code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/'],
             'target_id' => ['required_if:purpose,'.implode(',', [
-                self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
+                self::TEACHING_BACKUP_EXPORT, self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
                 self::TEACHING_BACKUP_PORTAL_RECOVERY, self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PERSONAL_TEACHING_BACKUP_RESTORE,
-                self::PERSONAL_TEACHING_BACKUP_MAPPING, self::SCHOOL_LICENCE_ROLE_CHANGE,
+                self::PERSONAL_TEACHING_BACKUP_MAPPING, self::SCHOOL_LICENCE_ROLE_CHANGE, self::IMPORT116_HISTORY_DELETE,
+                self::PERSONAL_TEACHING_BACKUP_DELETE, self::SEPA_ACCOUNT_STATUS, self::RESTAURANT_CANDIDATE_DELETE,
             ]), 'nullable', 'integer', 'min:1'],
         ]);
         if (! $user->getAuthPassword() || ! Hash::check($data['password'], $user->getAuthPassword())) {
@@ -123,9 +147,10 @@ class ProfileSecurityConfirmation
         $code = $data['code'] ?? null;
         $session = $request->session();
         $factor = $this->factor($user);
-        $requiresAuthenticator = in_array($purpose, [self::SEPA_EXPORT, self::TEACHING_BACKUP_EXPORT, self::SPECIALIST_ADMIN_INVITATION], true)
-            || (in_array($purpose, self::ONE_USE_PURPOSES, true) && $purpose !== self::PERSONAL_TEACHING_BACKUP_RESTORE)
-            || (in_array($purpose, [self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PERSONAL_TEACHING_BACKUP_RESTORE, self::PASSWORD], true)
+        $personalBackupChange = in_array($purpose, [self::PERSONAL_TEACHING_BACKUP_RESTORE, self::PERSONAL_TEACHING_BACKUP_DELETE], true);
+        $requiresAuthenticator = $purpose === self::SPECIALIST_ADMIN_INVITATION
+            || (in_array($purpose, self::ONE_USE_PURPOSES, true) && ! $personalBackupChange)
+            || (($personalBackupChange || in_array($purpose, [self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PASSWORD], true))
                 && $user->requiresAuthenticator());
         abort_if($requiresAuthenticator && $factor !== 'authenticator', 428, 'Richten Sie zuerst Ihre Authenticator-App ein.');
         if ($factor === 'authenticator') {

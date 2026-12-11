@@ -970,7 +970,7 @@ it('allows existing dashboard users with a pending lunch role to register withou
     expect($user->fresh()->hasRole('lunch_user'))->toBeTrue()
         ->and($user->fresh()->hasRole('lunch_candidate'))->toBeFalse()
         ->and($user->fresh()->hasRole('teacher'))->toBeTrue()
-        ->and($user->fresh()->email_verified_at)->not->toBeNull()
+        ->and($user->fresh()->email_verified_at)->toBeNull()
         ->and($user->fresh()->confirmed_at)->not->toBeNull()
         ->and($user->fresh()->restaurant_confirmed_at)->not->toBeNull();
 
@@ -1020,7 +1020,7 @@ it('allows existing users with pending lunch role and direct access roles to reg
     expect($user->fresh()->hasRole('lunch_user'))->toBeTrue()
         ->and($user->fresh()->hasRole('lunch_candidate'))->toBeFalse()
         ->and($user->fresh()->hasRole($roleName))->toBeTrue()
-        ->and($user->fresh()->email_verified_at)->not->toBeNull()
+        ->and($user->fresh()->email_verified_at)->toBeNull()
         ->and($user->fresh()->confirmed_at)->not->toBeNull()
         ->and($user->fresh()->restaurant_confirmed_at)->not->toBeNull();
 
@@ -1091,7 +1091,7 @@ it('creates a lunch user from the teacher list without restaurant confirmation w
         ->and($user->hasRole('lunch_user'))->toBeTrue()
         ->and($user->hasRole('lunch_candidate'))->toBeFalse()
         ->and($user->short)->toBe('TS')
-        ->and($user->email_verified_at)->not->toBeNull()
+        ->and($user->email_verified_at)->toBeNull()
         ->and($user->confirmed_at)->not->toBeNull()
         ->and($user->restaurant_confirmed_at)->not->toBeNull();
 
@@ -1164,7 +1164,7 @@ it('creates a lunch user from import116 student data without restaurant confirma
         ->and($user->hasRole('lunch_candidate'))->toBeFalse()
         ->and((int) $user->import116_id)->toBe($import->id)
         ->and($user->schoolclass)->toBe('3B')
-        ->and($user->email_verified_at)->not->toBeNull()
+        ->and($user->email_verified_at)->toBeNull()
         ->and($user->confirmed_at)->not->toBeNull()
         ->and($user->restaurant_confirmed_at)->not->toBeNull();
 
@@ -1264,7 +1264,7 @@ it('creates a dedicated parent lunch user from import116 contact data without re
         ->and($user->first_name)->toBe('Eva')
         ->and($user->last_name)->toBe('Muster')
         ->and($user->import116_id)->toBeNull()
-        ->and($user->email_verified_at)->not->toBeNull()
+        ->and($user->email_verified_at)->toBeNull()
         ->and($user->confirmed_at)->not->toBeNull()
         ->and($user->restaurant_confirmed_at)->not->toBeNull();
 

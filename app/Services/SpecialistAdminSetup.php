@@ -61,7 +61,11 @@ class SpecialistAdminSetup
             ), 422, 'Der Einrichtungscode ist falsch oder abgelaufen.');
 
             $this->reset->reset($user, ['password' => $password, 'password_confirmation' => $password]);
-            $user->forceFill([$user->is_2fa ? 'email_2fa_verified_at' : 'email_verified_at' => now()])->save();
+            if ($user->is_2fa) {
+                $user->forceFill(['email_2fa_verified_at' => now()])->save();
+            } else {
+                $user->verifyCurrentMailbox($user->email);
+            }
             Cache::store('database')->forget($this->cacheKey($user));
 
             return $user;

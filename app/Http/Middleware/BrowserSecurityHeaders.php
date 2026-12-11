@@ -3,8 +3,11 @@
 namespace App\Http\Middleware;
 
 use Closure;
+use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Vite;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
 
 class BrowserSecurityHeaders
@@ -33,6 +36,21 @@ class BrowserSecurityHeaders
         $nonce = $enforceScripts ? Vite::useCspNonce() : null;
         $response = $next($request);
         $response->headers->set('X-Content-Type-Options', 'nosniff');
+        if (($response instanceof BinaryFileResponse || $response->headers->has('Content-Disposition'))
+            && $this->requiresAuthentication($request)) {
+            $headers = $response->headers;
+            if ($headers->getCacheControlDirective('private') !== true
+                || $headers->getCacheControlDirective('no-store') !== true
+                || $headers->hasCacheControlDirective('public')
+                || $headers->hasCacheControlDirective('s-maxage')
+                || $headers->hasCacheControlDirective('must-understand')
+                || ! in_array($headers->getCacheControlDirective('max-age'), [null, '0'], true)) {
+                $headers->set('Cache-Control', 'private, no-store, max-age=0');
+            }
+            foreach (['Expires', 'CDN-Cache-Control', 'Surrogate-Control'] as $name) {
+                $headers->remove($name);
+            }
+        }
         if ($request->isSecure()) {
             $response->headers->set('Strict-Transport-Security', 'max-age=31536000');
         }
@@ -61,6 +79,22 @@ class BrowserSecurityHeaders
         }
 
         return $response;
+    }
+
+    private function requiresAuthentication(Request $request): bool
+    {
+        $route = $request->route();
+        if (! $route instanceof Route) {
+            return false;
+        }
+
+        foreach ($route->gatherMiddleware() as $middleware) {
+            if (is_string($middleware) && in_array(explode(':', $middleware, 2)[0], ['auth', Authenticate::class], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function developmentScriptOrigin(): string

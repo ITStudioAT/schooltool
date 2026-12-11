@@ -15,8 +15,17 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 uses(RefreshDatabase::class);
+
+function additionalSepaSchool(): School
+{
+    $school = School::factory()->create(['short_name' => 'SEPA-SCOPE', 'is_selectable' => true]);
+    SchoolTool::factory()->create(['school_id' => $school->id, 'restaurant_sepa_online_enabled' => true]);
+
+    return $school;
+}
 
 beforeEach(function () {
     Notification::fake();
@@ -63,6 +72,95 @@ test('requires a new restaurant mandate session after an account has been suspen
     $this->postJson('/api/homepage/restaurant/sepa/complete', ['data' => ['flow_uuid' => $flow['flow_uuid']]])
         ->assertUnauthorized();
     $this->assertGuest('web');
+});
+
+test('binds SEPA draft resume and confirmation to the current school for guests and signed-in users', function () {
+    $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $user->assignRole('lunch_user');
+    $draft = RestaurantSepaMandate::query()->create([
+        'user_id' => $user->id, 'school_id' => $this->school->id, 'flow_uuid' => (string) Str::uuid(),
+        'status' => 'pending_code', 'entry_point' => 'login', 'account_holder_name' => 'Synthetic previous school',
+    ]);
+    $service = app(RestaurantSepaMandateService::class);
+    expect($service->bootstrapFlow($user)['flow_uuid'])->toBe($draft->flow_uuid);
+    expect(session('restaurant.sepa_flow_bindings.'.$draft->flow_uuid.'.school_id'))->toBe($this->school->id);
+
+    $newSchool = additionalSepaSchool();
+    $moved = $user->fresh();
+    $moved->forceFill(['school_id' => $newSchool->id, 'schoolyear_id' => null])->save();
+    $input = ['data' => ['flow_uuid' => $draft->flow_uuid]];
+    $this->postJson('/api/homepage/restaurant/sepa/resend_code', $input)->assertUnauthorized();
+    $this->actingAs($moved, 'web')->postJson('/api/homepage/restaurant/sepa/resend_code', $input)->assertNotFound();
+    $this->postJson('/api/homepage/restaurant/sepa/confirm_code', [
+        'data' => ['flow_uuid' => $draft->flow_uuid, 'code' => '123456'],
+    ])->assertNotFound();
+    expect(fn () => $service->confirmCode($user, ['flow_uuid' => $draft->flow_uuid, 'code' => '123456'], '127.0.0.1'))
+        ->toThrow(HttpException::class);
+
+    $newDraft = $service->bootstrapFlow($moved);
+    expect($newDraft['flow_uuid'])->not->toBe($draft->flow_uuid)
+        ->and($newDraft['account_holder_name'])->toBe('')
+        ->and($service->bootstrapFlow($moved)['flow_uuid'])->toBe($newDraft['flow_uuid'])
+        ->and($draft->fresh()->status)->toBe('pending_code')
+        ->and($moved->fresh()->sepa_at)->toBeNull();
+    Notification::assertNothingSent();
+});
+
+test('clears only the current SEPA flag on school transfer and preserves the former approval record', function () {
+    $confirmation = now()->subDays(3)->startOfSecond();
+    $user = User::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'sepa_at' => $confirmation,
+    ]);
+    $user->assignRole('lunch_user');
+    $mandate = RestaurantSepaMandate::query()->create([
+        'user_id' => $user->id, 'school_id' => $this->school->id, 'flow_uuid' => (string) Str::uuid(),
+        'status' => 'completed', 'entry_point' => 'login', 'confirmed_at' => $confirmation, 'completed_at' => $confirmation,
+    ]);
+    $service = app(RestaurantSepaMandateService::class);
+    expect($service->requiresMandate($user))->toBeFalse()
+        ->and($service->bootstrapFlow($user))->toBeNull();
+
+    $newSchool = additionalSepaSchool();
+    $user->forceFill(['school_id' => $newSchool->id, 'schoolyear_id' => null])->save();
+    expect($user->fresh()->sepa_at)->toBeNull()
+        ->and($service->requiresMandate($user))->toBeTrue()
+        ->and($mandate->fresh()->school_id)->toBe($this->school->id)
+        ->and($mandate->fresh()->status)->toBe('completed')
+        ->and($mandate->fresh()->confirmed_at->equalTo($confirmation))->toBeTrue();
+});
+
+test('recognizes provably foreign legacy online status while preserving unattributed manual approvals', function () {
+    $confirmation = now()->subDays(2)->startOfSecond();
+    $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'sepa_at' => $confirmation]);
+    $user->assignRole('lunch_user');
+    RestaurantSepaMandate::query()->create([
+        'user_id' => $user->id, 'school_id' => $this->school->id, 'flow_uuid' => (string) Str::uuid(),
+        'status' => 'completed', 'confirmed_at' => $confirmation, 'completed_at' => $confirmation,
+    ]);
+    $newSchool = additionalSepaSchool();
+    DB::table('users')->where('id', $user->id)->update(['school_id' => $newSchool->id, 'schoolyear_id' => null]);
+    $moved = $user->fresh();
+    $manual = User::factory()->create(['school_id' => $newSchool->id, 'schoolyear_id' => null, 'sepa_at' => $confirmation]);
+    $manual->assignRole('lunch_user');
+    $service = app(RestaurantSepaMandateService::class);
+
+    expect($service->requiresMandate($moved))->toBeTrue()
+        ->and($service->bootstrapFlow($moved)['status'])->toBe('draft')
+        ->and($moved->fresh()->sepa_at)->toBeNull()
+        ->and($service->requiresMandate($manual))->toBeFalse()
+        ->and($service->bootstrapFlow($manual))->toBeNull()
+        ->and($manual->fresh()->sepa_at->equalTo($confirmation))->toBeTrue();
+});
+
+test('rejects SEPA mutations when the current account lost its Restaurant role', function () {
+    $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $user->assignRole('lunch_user');
+    $flow = app(RestaurantSepaMandateService::class)->bootstrapFlow($user);
+    $user->removeRole('lunch_user');
+
+    $this->postJson('/api/homepage/restaurant/sepa/resend_code', ['data' => ['flow_uuid' => $flow['flow_uuid']]])
+        ->assertForbidden();
+    Notification::assertNothingSent();
 });
 
 test('resends the restaurant sepa confirmation code for an active pending flow', function () {

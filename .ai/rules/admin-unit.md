@@ -5,8 +5,8 @@ paths:
 
 # Admin Unit
 
-## Synchronize registered teachers without schoolyear scope
-Teacher-list imports are school-scoped snapshots, never schoolyear-scoped. Registered users with the teacher role are deactivated unless present in the import, imported registered teachers are reactivated without creating Teacher allowlist rows, and admin/super_admin accounts remain active. Only emails without an existing same-school user belong in the Teacher preregistration allowlist; hide legacy allowlist rows that already have a same-school user.
+## Preview school-scoped teacher-list imports before applying
+Teacher-list imports use the school's scope and affect the emails in the file. Preview the existing accounts to activate, bind an expiring Authenticator confirmation to that plan, and recompute it under the school lock before applying. Audit status and role changes and revoke affected authentication material in the transaction. Preserve the status of omitted and protected accounts. Hide legacy allowlist rows that already have a same-school user.
 
 ## Scope teacher-import status to school and user
 Persist teacher-list import progress in cache under both the current school ID and importing user ID. Mark it running only after the initial upload request succeeds and finished before broadcasting success or failure, so the authenticated polling endpoint cannot expose another school's or user's import state.

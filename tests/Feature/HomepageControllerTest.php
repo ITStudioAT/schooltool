@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Sleep;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -46,6 +47,60 @@ beforeEach(function () {
 
     Role::firstOrCreate(['name' => 'user', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'lunch_user', 'guard_name' => 'web']);
+});
+
+test('homepage email step returns the same next screen regardless of account or school existence', function () {
+    $account = User::factory()->create(['school_id' => $this->school->id, 'is_active' => true]);
+    $inactive = User::factory()->create(['school_id' => $this->school->id, 'is_active' => false]);
+
+    foreach ([
+        [$account->email, $this->school->id],
+        [$inactive->email, $this->school->id],
+        ['missing-account@example.test', $this->school->id],
+        [$account->email, 999999999],
+    ] as [$email, $schoolId]) {
+        $this->postJson('/api/homepage/login_step_email', ['email' => $email, 'school_id' => $schoolId])
+            ->assertOk()->assertExactJson(['step' => 'LOGIN_ENTER_PASSWORD']);
+    }
+
+    $this->assertGuest('web');
+});
+
+test('bad homepage credentials share a generic failure with configured hash work and a timing floor', function () {
+    $account = User::factory()->create(['school_id' => $this->school->id, 'is_active' => true]);
+    $withoutPassword = User::factory()->create(['school_id' => $this->school->id, 'password' => null]);
+    $invalidHash = User::factory()->create(['school_id' => $this->school->id]);
+    DB::table('users')->where('id', $invalidHash->id)->update(['password' => 'unsupported-legacy-digest']);
+    $attempts = [
+        [$account->email, $this->school->id],
+        [$withoutPassword->email, $this->school->id],
+        [$invalidHash->email, $this->school->id],
+        ['missing-account@example.test', $this->school->id],
+        [$account->email, 999999999],
+    ];
+
+    $hasher = Hash::getFacadeRoot();
+    $observedHasher = Mockery::mock($hasher);
+    $observedHasher->shouldReceive('make')->times(4)->passthru();
+    $observedHasher->shouldReceive('check')->once()->passthru();
+    Hash::swap($observedHasher);
+    Sleep::fake();
+    try {
+        foreach ($attempts as [$email, $schoolId]) {
+            $this->postJson('/api/homepage/login_step_password', [
+                'email' => $email, 'school_id' => $schoolId, 'password' => 'incorrect-fixture-password',
+            ])->assertUnauthorized()->assertExactJson([
+                'message' => 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.',
+            ]);
+        }
+
+        Sleep::assertSleptTimes(count($attempts));
+    } finally {
+        Sleep::fake(false);
+        Hash::swap($hasher);
+    }
+
+    $this->assertGuest('web');
 });
 
 test('homepage password login rejects a different account password', function (string $credentialType) {

@@ -16,6 +16,7 @@ use App\Models\SchoolLicence;
 use App\Models\SchoolUserLicence;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\HopperAuthentication;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\SchoolService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -466,25 +467,27 @@ test('school color must be a six digit hex value', function (string $color) {
 // loadSwitchableSchools
 // ============================================================================
 
-test('super admin can load switchable schools sorted by name', function () {
+test('super admin can load only confirmed school links', function () {
     $otherSchool = School::factory()->create(['long_name' => 'Beta School', 'short_name' => 'BTA']);
 
-    // Create another user with same email in the other school to make it switchable
-    User::factory()->create([
+    $target = User::factory()->create([
         'school_id' => $otherSchool->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => $this->superAdmin->email,
+        'is_active' => true,
     ]);
+    $target->assignRole('super_admin');
 
     $this->actingAs($this->superAdmin, 'sanctum');
+    $this->postJson('/api/admin/schools/load_switchable_schools')->assertExactJson([]);
+    app(HopperAuthentication::class)->rememberVerifiedLink($this->superAdmin->refresh(), $target->refresh());
 
     $response = $this->postJson('/api/admin/schools/load_switchable_schools');
 
     $response->assertStatus(200)
-        ->assertJsonCount(2)
+        ->assertJsonCount(1)
         ->assertJson([
             ['long_name' => 'Beta School'],
-            ['long_name' => 'Main School'],
         ]);
 });
 
@@ -499,25 +502,39 @@ test('non super admin cannot load switchable schools', function () {
 // switchSchool
 // ============================================================================
 
-test('super admin can switch school via service', function () {
+test('super admin can switch school in one step after confirming an ordinary Hopp link', function () {
     $targetSchool = School::factory()->create(['long_name' => 'Target School', 'short_name' => 'TRG']);
 
     $targetUser = User::factory()->create([
         'school_id' => $targetSchool->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => $this->superAdmin->email,
+        'is_active' => true,
     ]);
+    $targetUser->assignRole(Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web'], ['is_admin' => true]));
+    $source = $this->superAdmin->refresh();
+    $this->actingAs($source, 'web')->postJson('/api/admin/schools/switch_school', ['school_id' => $targetSchool->id])
+        ->assertForbidden();
+    $this->assertAuthenticatedAs($source, 'web');
+    app(HopperAuthentication::class)->rememberVerifiedLink($source->refresh(), $targetUser->refresh());
+    $this->withSession(['auth.hopper.primary' => $source->id]);
 
-    $this->mock(SchoolService::class, function ($mock) use ($targetUser) {
-        $mock->shouldReceive('switchSchool')
-            ->once()
-            ->andReturn($targetUser);
-    });
+    $this->postJson('/api/admin/schools/switch_school', ['school_id' => $targetSchool->id])->assertNoContent();
+    $this->assertAuthenticatedAs($targetUser, 'web');
+});
 
-    $this->actingAs($this->superAdmin, 'sanctum');
+test('a protected target school without a fresh browser proof requests direct authentication', function () {
+    $source = $this->superAdmin->refresh();
+    $target = User::factory()->create([
+        'school_id' => School::factory()->create()->id, 'email' => $source->email, 'is_active' => true,
+    ]);
+    $target->assignRole('super_admin');
+    app(HopperAuthentication::class)->rememberVerifiedLink($source->refresh(), $target->refresh());
 
-    $this->postJson('/api/admin/schools/switch_school', ['school_id' => $targetSchool->id])
-        ->assertStatus(204);
+    $this->actingAs($source, 'web')->withSession(['auth.hopper.primary' => $source->id])
+        ->postJson('/api/admin/schools/switch_school', ['school_id' => $target->school_id])
+        ->assertAccepted()->assertJsonPath('reauthentication_required', true)->assertJsonPath('login_hint.school_id', $target->school_id);
+    $this->assertGuest('web');
 });
 
 test('school switching rejects selection of another account by a super admin', function () {

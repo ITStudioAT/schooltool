@@ -16,10 +16,7 @@ use App\Http\Requests\Admin\PasswordUnknownStep4Request;
 use App\Http\Requests\Admin\RegisterStep1Request;
 use App\Http\Requests\Admin\RegisterStep2Request;
 use App\Http\Requests\Admin\RegisterStep3Request;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Validator;
-
-uses(RefreshDatabase::class);
 
 // Helper function to validate request rules
 function validateRequest(string $requestClass, array $data): Illuminate\Validation\Validator
@@ -173,34 +170,18 @@ describe('PasswordUnknownStep4Request', function () {
 });
 
 // ============================================================================
-// RegisterStep1Request
+// Registration
 // ============================================================================
 
-describe('RegisterStep1Request', function () {
-    it('authorizes all requests', function () {
-        $request = new RegisterStep1Request;
-        expect($request->authorize())->toBeTrue();
-    });
-});
+it('honours the configured admin registration gate', function (string $requestClass, bool $enabled) {
+    config(['spa.register_admin_allowed' => $enabled]);
 
-// ============================================================================
-// RegisterStep2Request
-// ============================================================================
-
-describe('RegisterStep2Request', function () {
-    it('authorizes all requests', function () {
-        $request = new RegisterStep2Request;
-        expect($request->authorize())->toBeTrue();
-    });
-});
-
-// ============================================================================
-// RegisterStep3Request
-// ============================================================================
-
-describe('RegisterStep3Request', function () {
-    it('authorizes all requests', function () {
-        $request = new RegisterStep3Request;
-        expect($request->authorize())->toBeTrue();
-    });
-});
+    expect((new $requestClass)->authorize())->toBe($enabled);
+})->with([
+    'email step' => RegisterStep1Request::class,
+    'confirmation step' => RegisterStep2Request::class,
+    'account details step' => RegisterStep3Request::class,
+])->with([
+    'registration enabled' => true,
+    'registration disabled' => false,
+]);

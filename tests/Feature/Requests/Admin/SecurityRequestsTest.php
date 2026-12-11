@@ -211,31 +211,31 @@ describe('EmailVerificationRequest', function () {
         expect($request->authorize())->toBeTrue();
     });
 
-    it('passes with valid email and uuid', function () {
+    it('passes with a verification token issued for the account', function () {
         $validator = validateSecurityRequest(EmailVerificationRequest::class, [
-            'email' => $this->user->email,
-            'uuid' => 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+            'token' => $this->user->issueEmailVerificationToken(),
         ]);
 
         expect($validator->passes())->toBeTrue();
     });
 
-    it('fails when uuid is missing', function () {
+    it('fails when only the former email and UUID fields are present', function () {
         $validator = validateSecurityRequest(EmailVerificationRequest::class, [
             'email' => $this->user->email,
+            'uuid' => 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
         ]);
 
         expect($validator->fails())->toBeTrue()
-            ->and($validator->errors()->has('uuid'))->toBeTrue();
+            ->and($validator->errors()->has('token'))->toBeTrue();
     });
 
-    it('fails when uuid is invalid', function () {
+    it('fails when the submitted verification token does not have the issued format', function () {
         $validator = validateSecurityRequest(EmailVerificationRequest::class, [
-            'email' => $this->user->email,
-            'uuid' => 'not-a-uuid',
+            'token' => 'not-a-verification-token',
         ]);
 
-        expect($validator->fails())->toBeTrue();
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->errors()->has('token'))->toBeTrue();
     });
 });
 

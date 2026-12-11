@@ -50,6 +50,11 @@ Schedule::command('private:prune-orphan-school-folders')
     ->onOneServer()
     ->withoutOverlapping();
 
+Schedule::command('private:prune-import116-sources', ['--apply' => true])
+    ->dailyAt('03:20')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 Schedule::command('model:prune', [
     '--model' => [QueueTest::class, StudentTimetableV3Timetable::class],
 ])

@@ -45,6 +45,7 @@ class RestaurantBookingService
                 }
 
                 $recipients = $this->normalizeRecipients($data, $lockedUser);
+                $this->lockLinkedRecipients($lockedUser, $recipients);
                 $primaryRecipient = $recipients[0] ?? $this->defaultSelfRecipient($lockedUser);
                 $booking = RestaurantMenuPlanBooking::query()->create([
                     'school_id' => $lockedUser->school_id,
@@ -177,7 +178,7 @@ class RestaurantBookingService
     /**
      * @return array<int, array{id:int,name:string,email:?string,schoolclass:?string}>
      */
-    public function getChildOptionsForUser(User $user, ?int $schoolyearId = null): array
+    public function getChildOptionsForUser(User $user, ?int $schoolyearId = null, bool $lock = false): array
     {
         $normalizedEmail = mb_strtolower(trim((string) $user->email));
         if ($normalizedEmail === '') {
@@ -194,6 +195,7 @@ class RestaurantBookingService
             ->orderBy('class')
             ->orderBy('last_name')
             ->orderBy('first_name')
+            ->when($lock, fn ($query) => $query->sharedLock())
             ->get(['id', 'first_name', 'last_name', 'email', 'class'])
             ->map(function (Import116 $import): array {
                 return [
@@ -210,6 +212,17 @@ class RestaurantBookingService
             ->unique(fn (array $child): int => $child['id'])
             ->values()
             ->all();
+    }
+
+    private function lockLinkedRecipients(User $user, array $recipients): void
+    {
+        $selectedIds = array_values(array_filter(array_column($recipients, 'import116_id')));
+        if ($selectedIds === []) {
+            return;
+        }
+
+        $currentIds = array_column($this->getChildOptionsForUser($user, lock: true), 'id');
+        abort_if(array_diff($selectedIds, $currentIds) !== [], 409, 'Die Zuordnung eines ausgewählten Kindes hat sich geändert.');
     }
 
     /**

@@ -54,9 +54,9 @@ class StudentService
     }
 
     /** @param Closure(User, ?Import116): bool $verify */
-    public function verifyLogin(string $email, int $schoolId, int $schoolyearId, Closure $verify): ?User
+    public function verifyLogin(string $email, int $schoolId, int $schoolyearId, Closure $verify, bool $mailboxProof = false): ?User
     {
-        return DB::transaction(function () use ($email, $schoolId, $schoolyearId, $verify): ?User {
+        return DB::transaction(function () use ($email, $schoolId, $schoolyearId, $verify, $mailboxProof): ?User {
             $activeSchoolyearId = SchoolTool::query()->where('school_id', $schoolId)->sharedLock()->value('active_schoolyear_id');
             abort_unless((int) $activeSchoolyearId === $schoolyearId, 403, 'Das Schuljahr ist für diese Schule nicht aktiv.');
             [$user, $import] = $this->loginCandidate($email, $schoolId, $schoolyearId, lock: true);
@@ -68,7 +68,12 @@ class StudentService
 
             RestrictModuleSession::assertLoginAllowed($user);
 
-            return $import ? $this->createUserFromImport116($import) : $user;
+            $user = $import ? $this->createUserFromImport116($import) : $user;
+            if ($mailboxProof) {
+                $user->verifyCurrentMailbox($email);
+            }
+
+            return $user;
         }, attempts: 3);
     }
 
@@ -116,8 +121,11 @@ class StudentService
         $user->is_active = 1;
         $user->sex = $import116User->sex;
         $user->import116_id = (int) $import116User->id;
-        $user->email_verified_at = $user->email_verified_at ?? now();
-        $user->save();
+        if ($user->exists && $user->isDirty('email')) {
+            app(UserService::class)->revokeAfterEmailChange($user);
+        } else {
+            $user->save();
+        }
 
         if ((int) ($import116User->user_id ?? 0) !== (int) $user->id) {
             $import116User->user_id = (int) $user->id;

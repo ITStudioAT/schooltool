@@ -52,70 +52,51 @@
                     </div>
                     <div>
                         <div class="hopper-card__header-title">Hopper-Konto hinzufügen</div>
-                        <div class="hopper-card__header-sub">Konto und Schule auswählen. Für die Verknüpfung bestätigt Schooltool die Inhaberschaft beider Konten über die normale Anmeldung.</div>
+                        <div class="hopper-card__header-sub">E-Mail-Adresse und Schule des Zielkontos eingeben. Die Verknüpfung wird bei der Anmeldung im Zielkonto bestätigt.</div>
                     </div>
                 </div>
 
-                <v-form ref="form" v-model="is_valid" @submit.prevent="saveAccount">
+                <v-form @submit.prevent="saveAccount">
                     <v-text-field
                         v-model="email"
                         variant="outlined"
                         density="comfortable"
                         rounded="lg"
-                        label="E-Mail"
+                        type="email"
+                        label="E-Mail-Adresse des Zielkontos"
                         prepend-inner-icon="mdi-email-outline"
-                        class="mb-3"
-                        @keydown.enter.prevent="loadCandidateSchools" />
-
-                    <div class="hopper-inline-actions mb-3">
-                        <div class="hopper-inline-actions__copy">Schulen zu dieser E-Mail laden</div>
-                        <v-btn color="primary" variant="tonal" rounded="lg" size="small" prepend-icon="mdi-refresh" @click="loadCandidateSchools">
-                            Liste laden
-                        </v-btn>
-                    </div>
-
-                    <v-text-field
-                        v-model="last_name"
-                        variant="outlined"
-                        density="comfortable"
-                        rounded="lg"
-                        label="Nachname"
-                        prepend-inner-icon="mdi-account-search-outline"
-                        class="mb-3"
-                        @keydown.enter.prevent="loadCandidateUsers" />
-
-                    <div v-if="hopper_user_match_chips.length > 0" class="mb-3">
-                        <div class="hopper-section-label mb-2">Schnelltreffer nach Nachname</div>
-                        <div class="hopper-chip-list">
-                            <v-chip
-                                v-for="chip in hopper_user_match_chips"
-                                :key="`hopper-user-${chip.email}-${chip.school_id}`"
-                                size="small"
-                                color="primary"
-                                variant="outlined"
-                                @click="selectCandidate(chip)">
-                                {{ chip.last_name }} {{ chip.first_name }} • {{ chip.email }} • {{ chip.school_label }}
-                            </v-chip>
-                        </div>
-                    </div>
+                        class="mb-3" />
 
                     <v-autocomplete
+                        v-if="!use_manual_school"
                         v-model="selected_school_id"
-                        :items="hopper_switchable_schools"
+                        :items="hopper_enrollment_schools"
                         item-title="long_name"
                         item-value="id"
                         variant="outlined"
                         density="comfortable"
                         rounded="lg"
                         label="Auswahl Schule"
-                        class="mb-3"
+                        hide-details="auto" />
+                    <v-text-field
+                        v-else
+                        v-model="manual_school_id"
+                        variant="outlined"
+                        density="comfortable"
+                        rounded="lg"
+                        label="Schulnummer"
+                        inputmode="numeric"
+                        maxlength="15"
                         hide-details="auto" />
 
+                    <v-btn type="button" variant="text" size="small" @click="use_manual_school = !use_manual_school">
+                        {{ use_manual_school ? 'Schule aus Liste wählen' : 'Schulnummer eingeben' }}
+                    </v-btn>
                 </v-form>
             </v-card-text>
 
             <v-card-actions class="pa-5 pt-0 ga-2">
-                <v-btn color="success" variant="flat" rounded="lg" :loading="saving" :disabled="!selected_school_id || !email.trim()" @click="saveAccount" class="flex-1-1">
+                <v-btn color="success" variant="flat" rounded="lg" :loading="saving" :disabled="!targetSchoolId || !email.trim()" @click="saveAccount" class="flex-1-1">
                     Verknüpfen
                 </v-btn>
                 <v-btn color="warning" variant="text" rounded="lg" @click="cancelAddForm" class="flex-1-1">
@@ -145,37 +126,24 @@ export default {
             adminStore: null,
             schoolStore: null,
             show_add_form: false,
-            is_valid: false,
             email: '',
-            last_name: '',
             selected_school_id: null,
+            manual_school_id: '',
+            use_manual_school: false,
             saving: false,
         }
     },
 
     computed: {
         ...mapWritableState(useAdminStore, ['config']),
-        ...mapWritableState(useSchoolStore, ['hopper_accounts', 'hopper_switchable_schools', 'hopper_user_matches']),
+        ...mapWritableState(useSchoolStore, ['hopper_accounts', 'hopper_enrollment_schools']),
         currentUserEmail() {
             return String(this.config?.user?.email || '').trim()
         },
-        currentUserLastName() {
-            return String(this.config?.user?.last_name || '').trim()
-        },
-        hopper_user_match_chips() {
-            return (Array.isArray(this.hopper_user_matches) ? this.hopper_user_matches : [])
-                .flatMap((match) => {
-                    const schools = Array.isArray(match?.schools) ? match.schools : []
+        targetSchoolId() {
+            const value = this.use_manual_school ? String(this.manual_school_id ?? '').trim() : String(this.selected_school_id ?? '')
 
-                    return schools.map((school) => ({
-                        email: String(match?.email || '').trim(),
-                        first_name: String(match?.first_name || '').trim(),
-                        last_name: String(match?.last_name || '').trim(),
-                        school_id: Number(school?.id || 0),
-                        school_label: String(school?.label || '').trim(),
-                    }))
-                })
-                .filter((chip) => chip.email && chip.school_id > 0)
+            return /^[1-9]\d{0,14}$/.test(value) ? Number(value) : null
         },
     },
 
@@ -183,56 +151,27 @@ export default {
         async openAddForm() {
             this.show_add_form = true
             this.email = this.currentUserEmail
-            this.last_name = this.currentUserLastName
             this.selected_school_id = null
-            await this.loadCandidateSchools()
-            await this.loadCandidateUsers()
+            this.manual_school_id = ''
+            this.use_manual_school = false
+            await this.schoolStore.loadHopperEnrollmentSchools()
         },
         cancelAddForm() {
             this.show_add_form = false
             this.email = ''
-            this.last_name = ''
             this.selected_school_id = null
-            this.hopper_switchable_schools = []
-            this.hopper_user_matches = []
-        },
-        async loadCandidateSchools() {
-            const ok = await this.schoolStore.loadHopperSwitchableSchools(this.email)
-            if (!ok) {
-                return false
-            }
-
-            const selectedStillExists = (this.hopper_switchable_schools || []).some((school) => school?.id === this.selected_school_id)
-            if (!selectedStillExists) {
-                this.selected_school_id = null
-            }
-
-            return true
-        },
-        async loadCandidateUsers() {
-            const search = String(this.last_name || '').trim()
-            if (search === '') {
-                this.hopper_user_matches = []
-                return true
-            }
-
-            const result = await this.schoolStore.searchHopperUsers(search)
-            return !!result
-        },
-        async selectCandidate(chip) {
-            this.email = String(chip?.email || '').trim()
-            await this.loadCandidateSchools()
-            this.selected_school_id = Number(chip?.school_id || 0) || null
+            this.manual_school_id = ''
+            this.use_manual_school = false
         },
         async saveAccount() {
-            if (this.saving || !this.selected_school_id || !this.email.trim()) {
+            if (this.saving || !this.targetSchoolId || !this.email.trim()) {
                 return
             }
 
             this.saving = true
             try {
                 const saved = await this.schoolStore.storeHopperAccount({
-                    school_id: this.selected_school_id,
+                    school_id: this.targetSchoolId,
                     email: this.email.trim(),
                 })
                 if (saved) this.cancelAddForm()
@@ -385,25 +324,6 @@ export default {
     background: rgba(255, 255, 255, 0.72);
 }
 
-.hopper-inline-actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-}
-
-.hopper-inline-actions__copy,
-.hopper-section-label {
-    font-size: 0.78rem;
-    color: rgba(16, 38, 58, 0.86);
-}
-
-.hopper-chip-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
 .hopper-card :deep(.v-card-actions) {
     border-top: 1px solid rgba(16, 38, 58, 0.08);
 }
@@ -424,8 +344,7 @@ export default {
         align-items: flex-start;
     }
 
-    .hopper-item__actions,
-    .hopper-inline-actions {
+    .hopper-item__actions {
         width: 100%;
         justify-content: flex-start;
     }

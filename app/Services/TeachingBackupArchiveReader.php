@@ -4,9 +4,6 @@ namespace App\Services;
 
 use Illuminate\Support\Facades\Storage;
 use JsonException;
-use League\Flysystem\Local\LocalFilesystemAdapter;
-use RuntimeException;
-use Throwable;
 use ZipArchive;
 
 class TeachingBackupArchiveReader
@@ -43,23 +40,27 @@ class TeachingBackupArchiveReader
         }
 
         try {
-            $temporaryPath = $this->copyToTemporaryPath($stream);
+            $snapshot = new TeachingBackupTemporaryFile;
+            $this->copyToTemporaryPath($stream, $snapshot->path);
         } finally {
             fclose($stream);
         }
 
-        try {
-            if ($expectedIntegrity !== null || ! $this->isZipPath($temporaryPath)) {
-                return $this->readPath($temporaryPath, $expectedIntegrity);
-            }
-
-            return $this->readZip($temporaryPath, [
-                'disk' => $diskName,
-                'path' => $path,
-            ]);
-        } finally {
-            @unlink($temporaryPath);
+        $payload = $this->readPath($snapshot->path, $expectedIntegrity);
+        if (($payload['_archive_integrity']['origin'] ?? null) === 'schooltool') {
+            return $payload;
         }
+
+        $digest = hash_file('sha256', $snapshot->path);
+        if ($digest === false) {
+            throw new JsonException('The legacy backup could not be fingerprinted.');
+        }
+
+        $payload['_archive_legacy_sha256'] = $digest;
+        // Unsigned ZIP attachments must come from the inspected snapshot.
+        $payload['_archive_workspace'] ??= $snapshot;
+
+        return $payload;
     }
 
     /**
@@ -104,9 +105,7 @@ class TeachingBackupArchiveReader
         fclose($stream);
 
         if (is_string($magic) && str_starts_with($magic, "PK\x03\x04")) {
-            return $this->readZip($path, [
-                'source_path' => $path,
-            ]);
+            return $this->readZip($path);
         }
 
         $size = filesize($path);
@@ -128,7 +127,7 @@ class TeachingBackupArchiveReader
         if (($payload['meta']['format_version'] ?? null) !== 1) {
             throw new JsonException('Raw JSON backups must use the legacy version one format.');
         }
-        unset($payload['_archive_integrity'], $payload['_archive_workspace']);
+        unset($payload['_archive_integrity'], $payload['_archive_workspace'], $payload['_archive_legacy_sha256']);
         unset($payload['meta']['content_hash']);
         if (is_array($payload['files'] ?? null)) {
             foreach ($payload['files'] as &$file) {
@@ -142,20 +141,6 @@ class TeachingBackupArchiveReader
         return $payload;
     }
 
-    public function isZipPath(string $path): bool
-    {
-        $stream = @fopen($path, 'rb');
-
-        if ($stream === false) {
-            return false;
-        }
-
-        $magic = fread($stream, 4);
-        fclose($stream);
-
-        return is_string($magic) && str_starts_with($magic, "PK\x03\x04");
-    }
-
     /**
      * @param  array<string, mixed>  $file
      *
@@ -163,57 +148,28 @@ class TeachingBackupArchiveReader
      */
     public function copyFileToStorage(array $file, string $targetDisk, string $targetPath, bool $createOnly = false): bool
     {
-        $archivePath = null;
-        $deleteArchivePath = false;
-
-        if (is_string($file['_archive_source_path'] ?? null)) {
-            $archivePath = $file['_archive_source_path'];
-        } elseif (is_string($file['_archive_disk'] ?? null) && is_string($file['_archive_path'] ?? null)) {
-            $disk = Storage::disk($file['_archive_disk']);
-            if ($disk->getAdapter() instanceof LocalFilesystemAdapter) {
-                $archivePath = $disk->path($file['_archive_path']);
-            } else {
-                $archiveStream = $disk->readStream($file['_archive_path']);
-                if (! is_resource($archiveStream)) {
-                    throw new JsonException('Backup archive could not be read while restoring a file.');
-                }
-                try {
-                    $archivePath = $this->copyToTemporaryPath($archiveStream);
-                    $deleteArchivePath = true;
-                } finally {
-                    fclose($archiveStream);
-                }
-            }
-        }
-
+        $archivePath = $file['_archive_source_path'] ?? null;
         if (! is_string($archivePath) || ! is_string($file['_archive_entry'] ?? null)) {
             throw new JsonException('Backup file stream metadata is invalid.');
         }
 
-        try {
-            return $this->copyVerifiedArchiveEntry(
-                $archivePath,
-                $file['_archive_entry'],
-                (string) ($file['_archive_sha256'] ?? ''),
-                (int) ($file['size_bytes'] ?? -1),
-                $targetDisk,
-                $targetPath,
-                $createOnly,
-            );
-        } finally {
-            if ($deleteArchivePath) {
-                @unlink($archivePath);
-            }
-        }
+        return $this->copyVerifiedArchiveEntry(
+            $archivePath,
+            $file['_archive_entry'],
+            (string) ($file['_archive_sha256'] ?? ''),
+            (int) ($file['size_bytes'] ?? -1),
+            $targetDisk,
+            $targetPath,
+            $createOnly,
+        );
     }
 
     /**
-     * @param  array{disk?:string,path?:string,source_path?:string}  $source
      * @return array<string, mixed>
      *
      * @throws JsonException
      */
-    private function readZip(string $path, array $source): array
+    private function readZip(string $path): array
     {
         if (! class_exists(ZipArchive::class)) {
             throw new JsonException('The ZIP extension is required to read this backup.');
@@ -229,7 +185,7 @@ class TeachingBackupArchiveReader
             $entries = $this->validateArchiveEntries($archive);
             $manifest = $this->manifest($archive, $entries);
             $tables = $this->tables($archive, $manifest, $entries);
-            $files = $this->files($archive, $manifest, $entries, $source);
+            $files = $this->files($archive, $manifest, $entries, $path);
             $expectedEntries = collect($manifest['tables'])
                 ->pluck('entry')
                 ->merge(collect($manifest['files'])->pluck('entry')->filter())
@@ -460,12 +416,11 @@ class TeachingBackupArchiveReader
     /**
      * @param  array<string, mixed>  $manifest
      * @param  array<string, array<string, mixed>>  $entries
-     * @param  array{disk?:string,path?:string,source_path?:string}  $source
      * @return array<int, array<string, mixed>>
      *
      * @throws JsonException
      */
-    private function files(ZipArchive $archive, array $manifest, array $entries, array $source): array
+    private function files(ZipArchive $archive, array $manifest, array $entries, string $sourcePath): array
     {
         $files = [];
         $logicalPaths = [];
@@ -536,9 +491,7 @@ class TeachingBackupArchiveReader
                 'size_bytes' => (int) $descriptor['size_bytes'],
                 '_archive_entry' => $entry,
                 '_archive_sha256' => $sha256,
-                '_archive_disk' => $source['disk'] ?? null,
-                '_archive_path' => $source['path'] ?? null,
-                '_archive_source_path' => $source['source_path'] ?? null,
+                '_archive_source_path' => $sourcePath,
             ] + $portalReference;
         }
 
@@ -741,20 +694,12 @@ class TeachingBackupArchiveReader
     /**
      * @param  resource  $source
      */
-    private function copyToTemporaryPath($source): string
+    private function copyToTemporaryPath($source, string $path): void
     {
-        $path = tempnam(sys_get_temp_dir(), 'schooltool-teaching-backup-read-');
-
-        if (! is_string($path)) {
-            throw new RuntimeException('A temporary backup file could not be created.');
-        }
-
         $target = fopen($path, 'w+b');
 
         if ($target === false) {
-            @unlink($path);
-
-            throw new RuntimeException('A temporary backup file could not be opened.');
+            throw new JsonException('A temporary backup file could not be opened.');
         }
 
         try {
@@ -762,15 +707,8 @@ class TeachingBackupArchiveReader
             if ($bytes === false || $bytes > TeachingBackupEnvelope::MAX_ENVELOPE_BYTES) {
                 throw new JsonException('The backup stream could not be copied within the permitted size.');
             }
-        } catch (Throwable $exception) {
+        } finally {
             fclose($target);
-            @unlink($path);
-
-            throw $exception;
         }
-
-        fclose($target);
-
-        return $path;
     }
 }

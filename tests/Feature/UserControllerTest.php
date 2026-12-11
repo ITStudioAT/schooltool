@@ -1282,6 +1282,7 @@ test('email confirmation applies only to the requested address and authenticated
         ->assertOk()->assertJsonPath('email', $form['email']);
     $updated = $user->fresh();
     expect($updated->email_verified_at)->not->toBeNull()
+        ->and($updated->hasCurrentMailboxProof())->toBeTrue()
         ->and($updated->auth_session_version)->not->toBe($oldSessionVersion)
         ->and($updated->remember_token)->toBeNull()
         ->and($updated->token_2fa)->toBeNull()

@@ -15,12 +15,19 @@ use App\Models\Import116;
 use App\Models\Import116Run;
 use App\Models\Import116RunChange;
 use App\Models\Licence;
+use App\Models\MaturaSession;
+use App\Models\RestaurantMenuPlan;
+use App\Models\RestaurantMenuPlanBooking;
+use App\Models\RestaurantMenuPlanEntry;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseStudent;
 use App\Models\User;
+use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Role;
 
@@ -101,6 +108,40 @@ beforeEach(function () {
 // ============================================================================
 // Authorization Tests
 // ============================================================================
+
+test('marks an authorized Import 116 source download private and non-storable', function () {
+    enableSchoolToolModuleForTests($this->school, 'students_timetables');
+    $licence = Licence::firstOrCreate(
+        ['name' => 'StudentsTimetables'],
+        ['long_name' => 'Tool zum Verwalten von Schülerstundenplänen', 'is_selectable' => true],
+    );
+    $this->school->licences()->syncWithoutDetaching([
+        $licence->id => ['valid_until' => now()->addYear()->toDateString()],
+    ]);
+
+    $relative = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/cache-fixture.xlsx";
+    $file = storage_path($relative);
+    File::ensureDirectoryExists(dirname($file));
+    File::put($file, 'Synthetic Import 116 workbook fixture');
+    $run = Import116Run::query()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->admin->id,
+        'source_path' => $relative,
+        'status' => 'completed',
+        'started_at' => now()->subMinute(),
+        'finished_at' => now(),
+    ]);
+
+    try {
+        $response = $this->actingAs($this->admin, 'sanctum')
+            ->get("/api/admin/students-timetables/import116/runs/{$run->id}/download")
+            ->assertOk()->assertDownload('cache-fixture.xlsx');
+        expect($response->headers->get('Cache-Control'))->toContain('private', 'no-store')->not->toContain('public');
+    } finally {
+        File::delete($file);
+    }
+});
 
 describe('authorization', function () {
     test('returns 401 when user is not authenticated', function () {
@@ -736,14 +777,21 @@ describe('import run history integration', function () {
             ->assertJsonPath('changes.restored.0.student_code', 'REST-001');
     });
 
-    test('destroy_run removes run and cascades related run changes', function () {
+    test('destroy_run removes only the confirmed history and records an audit', function () {
         $this->actingAs($this->admin, 'sanctum');
+
+        $relative = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/test-source.xlsx";
+        $source = storage_path($relative);
+        File::ensureDirectoryExists(dirname($source));
+        File::put($source, 'workbook fixture');
+        $checksum = hash_file('sha256', $source);
 
         $run = Import116Run::query()->create([
             'school_id' => $this->school->id,
             'schoolyear_id' => $this->schoolyear->id,
             'user_id' => $this->admin->id,
             'status' => 'completed',
+            'source_path' => $relative,
             'started_at' => now()->subMinute(),
             'finished_at' => now(),
         ]);
@@ -764,9 +812,21 @@ describe('import run history integration', function () {
             'summary' => [],
         ]);
 
-        $response = $this->deleteJson("/api/admin/teaching/import116/runs/{$run->id}");
+        $url = "/api/admin/teaching/import116/runs/{$run->id}";
+        $this->withHeader('Origin', config('app.url'))->actingAs($this->admin, 'web');
+        $preview = $this->getJson('/api/admin/teaching/import116/runs')->assertOk()->json('data.0.delete_preview');
+        $this->deleteJson($url, ['preview' => $preview])->assertStatus(428);
+        confirmSensitiveAdminAction($this, $this->admin, 'import116-history-delete', $run->id, ['preview' => $preview]);
+        $run->update(['counts' => ['inserted' => 1]]);
+        $this->deleteJson($url, ['preview' => $preview])->assertConflict();
+        expect($source)->toBeFile();
+        $this->assertDatabaseHas('import116_run_changes', ['id' => $change->id]);
+        $preview = $this->getJson('/api/admin/teaching/import116/runs')->assertOk()->json('data.0.delete_preview');
+        confirmSensitiveAdminAction($this, $this->admin, 'import116-history-delete', $run->id, ['preview' => $preview]);
+        $response = $this->deleteJson($url, ['preview' => $preview]);
 
         $response->assertStatus(200)
+            ->assertJsonPath('source_status', 'quarantined')
             ->assertJsonPath('message', "Import #{$run->id} wurde gelöscht.");
 
         $this->assertDatabaseMissing('import116_runs', [
@@ -775,6 +835,67 @@ describe('import run history integration', function () {
         $this->assertDatabaseMissing('import116_run_changes', [
             'id' => $change->id,
         ]);
+        $this->assertDatabaseHas('admin_user_change_audits', ['event' => 'import116_history_deleted', 'target_id' => $run->id, 'actor_id' => $this->admin->id]);
+
+        $vault = storage_path("app/private/{$this->school->id}/.import116-source-quarantine/{$this->schoolyear->id}/{$run->id}");
+        expect($source)->not->toBeFile()
+            ->and(hash_file('sha256', "$vault/source.xlsx"))->toBe($checksum)
+            ->and(File::get("$vault/manifest.encrypted"))->not->toContain('test-source.xlsx');
+        $this->artisan('private:restore-import116-source', ['school' => $this->school->id, 'schoolyear' => $this->schoolyear->id + 1, 'run' => $run->id])->assertFailed();
+        File::put("$vault/source.xlsx", 'modified workbook fixture');
+        $this->artisan('private:restore-import116-source', ['school' => $this->school->id, 'schoolyear' => $this->schoolyear->id, 'run' => $run->id])->assertFailed();
+        expect($source)->not->toBeFile();
+        File::put("$vault/source.xlsx", 'workbook fixture');
+        $this->artisan('private:restore-import116-source', ['school' => $this->school->id, 'schoolyear' => $this->schoolyear->id, 'run' => $run->id])->assertSuccessful();
+        expect(hash_file('sha256', $source))->toBe($checksum)->and("$vault/source.xlsx")->not->toBeFile();
+    });
+
+    test('destroy_run retains a shared source and restores a moved file if the audit fails', function () {
+        $relative = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/shared-source.xlsx";
+        $source = storage_path($relative);
+        File::ensureDirectoryExists(dirname($source));
+        File::put($source, 'shared workbook fixture');
+        $attributes = [
+            'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+            'status' => 'completed', 'started_at' => now()->subMinute(), 'finished_at' => now(),
+        ];
+        $retained = Import116Run::create(array_replace($attributes, ['schoolyear_id' => null, 'source_path' => dirname($relative).'/./shared-source.xlsx']));
+        $first = Import116Run::create($attributes + ['source_path' => $relative]);
+        $base = '/api/admin/teaching/import116/runs';
+
+        $this->actingAs($this->admin, 'web')->withHeader('Origin', config('app.url'));
+        $preview = $this->getJson($base)->assertOk()->json('data.0.delete_preview');
+        confirmSensitiveAdminAction($this, $this->admin, 'import116-history-delete', $first->id, ['preview' => $preview]);
+        $this->deleteJson("$base/{$first->id}", ['preview' => $preview])->assertOk()->assertJsonPath('source_status', 'referenced');
+        expect(File::get($source))->toBe('shared workbook fixture');
+
+        $retained->update(['schoolyear_id' => $this->schoolyear->id]);
+        $preview = $this->getJson($base)->assertOk()->json('data.0.delete_preview');
+        confirmSensitiveAdminAction($this, $this->admin, 'import116-history-delete', $retained->id, ['preview' => $preview]);
+        $this->mock(UserService::class)->shouldReceive('recordSecurityEvent')->once()->andThrow(new RuntimeException('Fiktiver Fehler im Audit.'));
+        $this->deleteJson("$base/{$retained->id}", ['preview' => $preview])->assertInternalServerError();
+        $this->assertDatabaseHas('import116_runs', ['id' => $retained->id]);
+        expect(File::get($source))->toBe('shared workbook fixture');
+    });
+
+    test('destroy_run never moves a source outside its archive scope', function () {
+        $otherSchool = School::factory()->create();
+        $relative = "app/private/{$otherSchool->id}/import116-sources/{$this->schoolyear->id}/other-source.xlsx";
+        $source = storage_path($relative);
+        File::ensureDirectoryExists(dirname($source));
+        File::put($source, 'different school fixture');
+        File::ensureDirectoryExists(storage_path("app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}"));
+        $run = Import116Run::create([
+            'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+            'status' => 'completed', 'started_at' => now()->subMinute(), 'source_path' => $relative,
+        ]);
+        $base = '/api/admin/teaching/import116/runs';
+        $this->actingAs($this->admin, 'web')->withHeader('Origin', config('app.url'));
+        $preview = $this->getJson($base)->assertOk()->json('data.0.delete_preview');
+        confirmSensitiveAdminAction($this, $this->admin, 'import116-history-delete', $run->id, ['preview' => $preview]);
+
+        $this->deleteJson("$base/{$run->id}", ['preview' => $preview])->assertOk()->assertJsonPath('source_status', 'unavailable');
+        expect(File::get($source))->toBe('different school fixture');
     });
 
     test('runs endpoint validates limit parameter', function (mixed $limit) {
@@ -850,6 +971,65 @@ describe('validation', function () {
 // ============================================================================
 
 describe('reset runs', function () {
+    test('rechecks scoped Matura and restaurant references when applying an approved reset', function (string $reference, bool $inScope) {
+        $student = Import116::factory()->create([
+            'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+            'import_user_id' => $this->admin->id, 'student_code' => 'LINKED-001',
+        ]);
+        $scope = ['school_id' => $student->school_id, 'schoolyear_id' => $student->schoolyear_id];
+        $run = Import116Run::create($scope + ['status' => 'completed', 'started_at' => now()->subMinute(), 'finished_at' => now()]);
+        Import116RunChange::create($scope + [
+            'import116_run_id' => $run->id, 'student_code' => $student->student_code, 'change_type' => 'inserted',
+            'after_snapshot' => ['student_code' => $student->student_code],
+        ]);
+        $base = '/api/admin/teaching/import116/runs';
+        $this->actingAs($this->admin, 'web')->withHeader('Origin', config('app.url'));
+        $preview = $this->postJson("$base/reset-preview", ['count' => 1])->assertOk()->json('data.preview');
+        confirmSensitiveAdminAction($this, $this->admin, 'import116-reset', context: ['preview' => $preview]);
+
+        if ($reference === 'matura-session') {
+            if (! $inScope) {
+                $scope['schoolyear_id'] = Schoolyear::factory()->create(['school_id' => $this->school->id])->id;
+            }
+            $session = MaturaSession::create($scope + ['created_by' => $this->admin->id, 'name' => 'Fixture', 'exam_date' => now()]);
+            $session->students()->create(['import116_id' => $student->id, 'name' => 'Fixture']);
+        } elseif ($reference === 'matura-additional') {
+            $classId = DB::table('matura_additional_classes')->insertGetId($scope + ['name' => 'Fixture', 'name_key' => 'fixture', 'deleted_at' => now()]);
+            DB::table('matura_additional_students')->insert(['matura_additional_class_id' => $classId, 'import116_id' => $student->id]);
+        } else {
+            $school = $inScope ? $this->school : School::factory()->create();
+            $booker = $inScope ? $this->admin : User::factory()->create(['school_id' => $school->id]);
+            $plan = RestaurantMenuPlan::factory()->create(['school_id' => $school->id]);
+            $entry = RestaurantMenuPlanEntry::factory()->create(['restaurant_menu_plan_id' => $plan->id]);
+            RestaurantMenuPlanBooking::create([
+                'school_id' => $school->id, 'user_id' => $booker->id, 'restaurant_menu_plan_entry_id' => $entry->id,
+                'import116_id' => $reference === 'restaurant-direct' ? $student->id : null,
+                'metadata' => $reference === 'restaurant-secondary' ? ['recipients' => [
+                    ['name' => 'First', 'import116_id' => null], ['name' => 'Second', 'import116_id' => (string) $student->id],
+                ]] : null,
+            ]);
+        }
+
+        $response = $this->postJson("$base/reset", ['count' => 1, 'preview' => $preview]);
+        if ($inScope) {
+            $response->assertConflict();
+            $this->postJson("$base/reset-preview", ['count' => 1])->assertConflict();
+            $this->assertDatabaseHas('import116', ['id' => $student->id]);
+            $this->assertDatabaseHas('import116_runs', ['id' => $run->id, 'status' => 'completed']);
+            $this->assertDatabaseMissing('admin_user_change_audits', ['event' => 'import116_run_reset', 'target_id' => $run->id]);
+        } else {
+            $response->assertOk();
+            $this->assertDatabaseMissing('import116', ['id' => $student->id]);
+        }
+    })->with([
+        'Matura session' => ['matura-session', true],
+        'archived additional Matura class' => ['matura-additional', true],
+        'restaurant primary recipient' => ['restaurant-direct', true],
+        'restaurant secondary recipient' => ['restaurant-secondary', true],
+        'Matura from another year' => ['matura-session', false],
+        'restaurant from another school' => ['restaurant-direct', false],
+    ]);
+
     test('rejects reset count above configured maximum', function () {
         $this->actingAs($this->admin, 'sanctum');
         config()->set('schooltool.import116_reset_max_runs', 2);
@@ -975,9 +1155,22 @@ describe('reset runs', function () {
             'summary' => [],
         ]);
 
-        $response = $this->postJson('/api/admin/teaching/import116/runs/reset', [
-            'target_import_id' => $runMid->id,
-        ]);
+        $selection = ['target_import_id' => $runMid->id];
+        $this->withHeader('Origin', config('app.url'))->actingAs($this->admin, 'web');
+        $preview = $this->postJson('/api/admin/teaching/import116/runs/reset-preview', $selection)->assertOk()
+            ->assertJsonPath('data.runs.0.id', $runNew->id)->assertJsonPath('data.runs.1.id', $runMid->id)->json('data.preview');
+        $this->postJson('/api/admin/teaching/import116/runs/reset', $selection + ['preview' => $preview])->assertStatus(428);
+        confirmSensitiveAdminAction($this, $this->admin, 'import116-reset', context: ['preview' => $preview]);
+        $this->postJson('/api/admin/teaching/import116/runs/reset', ['target_import_id' => $runNew->id, 'preview' => $preview])->assertConflict();
+        $changed = Import116::query()->where('student_code', 'MID-001')->firstOrFail();
+        $changed->update(['first_name' => 'Später gespeichert']);
+        $this->postJson('/api/admin/teaching/import116/runs/reset', $selection + ['preview' => $preview])->assertConflict();
+        $this->assertDatabaseHas('import116_runs', ['id' => $runNew->id, 'status' => 'completed']);
+        $this->assertDatabaseHas('import116', ['student_code' => 'NEW-001']);
+        $changed->update(['first_name' => 'Run']);
+        $preview = $this->postJson('/api/admin/teaching/import116/runs/reset-preview', $selection)->assertOk()->json('data.preview');
+        confirmSensitiveAdminAction($this, $this->admin, 'import116-reset', context: ['preview' => $preview]);
+        $response = $this->postJson('/api/admin/teaching/import116/runs/reset', $selection + ['preview' => $preview]);
 
         $response->assertStatus(200)
             ->assertJsonPath('result.requested_count', 2)
@@ -1086,9 +1279,7 @@ describe('reset runs', function () {
             'import116_id' => $importRow->id,
         ]);
 
-        $response = $this->postJson('/api/admin/teaching/import116/runs/reset', [
-            'count' => 1,
-        ]);
+        $response = $this->postJson('/api/admin/teaching/import116/runs/reset-preview', ['count' => 1]);
 
         $response->assertStatus(409);
         expect((string) $response->json('message'))->toContain('wird noch in Kursen verwendet');
@@ -1183,9 +1374,14 @@ describe('reset runs', function () {
             'summary' => [],
         ]);
 
-        $response = $this->postJson('/api/admin/teaching/import116/runs/reset', [
-            'count' => 1,
-        ]);
+        $selection = ['count' => 1];
+        $otherStudent = Import116::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+        $linkedUser->update(['import116_id' => $otherStudent->id]);
+        $this->postJson('/api/admin/teaching/import116/runs/reset-preview', $selection)->assertConflict();
+        $linkedUser->update(['import116_id' => null]);
+        $preview = $this->postJson('/api/admin/teaching/import116/runs/reset-preview', $selection)->assertOk()->json('data.preview');
+        confirmSensitiveAdminAction($this, $this->admin, 'import116-reset', context: ['preview' => $preview]);
+        $response = $this->postJson('/api/admin/teaching/import116/runs/reset', $selection + ['preview' => $preview]);
 
         $response->assertStatus(200)
             ->assertJsonPath('result.reset_count', 1);

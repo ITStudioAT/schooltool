@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Teachers from '@/pages/admin/superAdmin/components/Teachers.vue'
 import TeacherAdministration from '@/pages/admin/teaching/admin/TeacherAdministration.vue'
 import TeachersListImportDialog from '@/pages/admin/superAdmin/components/TeachersListImportDialog.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import { useTeacherStore } from '@/stores/admin/TeacherStore'
 import { useTeachersListStore } from '@/stores/admin/TeachersListStore'
 
@@ -30,6 +31,32 @@ function deferred() {
 }
 
 describe('Teacher import completion refresh', () => {
+    it('reviews the exact activated accounts and queues the import only after confirmation', async () => {
+        const preview = 'a'.repeat(64)
+        const get = vi.fn()
+            .mockResolvedValueOnce({ data: { state: 'preview', data: { preview, rows: 1, activations: [{ id: 8, last_name: 'Geprüft', email: 'teacher@example.test' }], source_activations: [] } } })
+            .mockResolvedValue({ data: { state: 'finished', status: 200 } })
+        const post = vi.fn().mockResolvedValue({ data: { state: 'running' } })
+        vi.stubGlobal('axios', { get, post })
+        vi.spyOn(useTeacherStore(), 'index').mockResolvedValue(true)
+        vi.spyOn(useTeachersListStore(), 'index').mockResolvedValue(true)
+        wrapper = mount(TeachersListImportDialog, {
+            props: { modelValue: true },
+            global: { stubs: { FileUpload: true, ProfileSecurityConfirmation: true } },
+        })
+        wrapper.vm.importStarted()
+        wrapper.vm.fileUploadFinished()
+        await flushPromises()
+
+        expect(wrapper.text()).toContain('teacher@example.test')
+        expect(post).not.toHaveBeenCalled()
+        const dialog = wrapper.findComponent(ProfileSecurityConfirmation)
+        expect(dialog.props('context')).toEqual({ preview })
+        dialog.vm.$emit('confirmed')
+        await flushPromises()
+        expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/teachers_list/confirm_import', { preview })
+    })
+
     it.each(['event', 'polling'])('refreshes both lists before enabling Fertig via %s', async (completionSource) => {
         const teacherStore = useTeacherStore()
         const teachersListStore = useTeachersListStore()

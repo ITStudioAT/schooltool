@@ -7,8 +7,10 @@ use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
+use DomainException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
+use SensitiveParameter;
 use Spatie\Permission\Models\Role;
 
 class RecordsCreateService
@@ -21,10 +23,47 @@ class RecordsCreateService
         $this->checkOrCreateLicences();
 
         foreach (School::all() as $school) {
-            $this->checkOrCreateAdmins($school);
             $this->checkOrCreateSchoolyears($school);
             $this->checkOrCreateSchoolTool($school);
         }
+    }
+
+    public function bootstrapLocalSuperAdmin(int $schoolId, array $identity, #[SensitiveParameter] string $password): User
+    {
+        if (! app()->runningInConsole() || ! app()->environment(['local', 'testing'])) {
+            throw new DomainException('Die manuelle Ersteinrichtung ist nur auf einem lokalen System möglich.');
+        }
+        if (mb_strlen($password) < 24 || strlen($password) > 72 || trim($password) !== $password || preg_match('/[\x00-\x1F\x7F]/', $password)) {
+            throw new DomainException('Verwenden Sie ein im Passwortmanager erzeugtes Passwort mit mindestens 24 Zeichen und höchstens 72 Bytes.');
+        }
+
+        $passwordHash = Hash::make($password);
+
+        return DB::transaction(function () use ($schoolId, $identity, $passwordHash): User {
+            // Serialize all first-operator requests across schools.
+            School::query()->orderBy('id')->lockForUpdate()->firstOrFail();
+            $school = School::query()->lockForUpdate()->findOrFail($schoolId);
+            if (User::role('super_admin')->exists()) {
+                throw new DomainException('Es gibt bereits ein Superadmin-Konto. Verwenden Sie die Benutzerverwaltung.');
+            }
+            if ($school->users()->where('email', $identity['email'])->exists()) {
+                throw new DomainException('Die E-Mail-Adresse ist bereits einem Konto dieser Schule zugeordnet.');
+            }
+            $schoolyear = $school->activeSchoolyear()->first() ?? $school->schoolyears()->orderByDesc('id')->firstOrFail();
+
+            $user = new User([
+                'school_id' => $school->id,
+                'schoolyear_id' => $schoolyear->id,
+                'first_name' => $identity['first_name'],
+                'last_name' => $identity['last_name'],
+                'email' => $identity['email'],
+                'password' => $passwordHash,
+            ]);
+            $user->forceFill(['confirmed_at' => now(), 'is_active' => true])->save();
+            $user->assignRole('super_admin');
+
+            return $user;
+        });
     }
 
     private function checkOrCreateLicences(): void
@@ -303,46 +342,6 @@ class RecordsCreateService
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
         Role::firstOrCreate(['name' => 'studentstimetables_admin', 'guard_name' => 'web']);
         Role::firstOrCreate(['name' => 'tutoring_admin', 'guard_name' => 'web'], ['is_admin' => true]);
-    }
-
-    private function checkOrCreateAdmins(School $school): void
-    {
-        $schoolyear = Schoolyear::where('school_id', $school->id)->first();
-        $this->checkOrCreateAdmin($school, $schoolyear, 'kron@naturwelt.at', 'super_admin');
-    }
-
-    private function checkOrCreateAdmin(School $school, ?Schoolyear $schoolyear, string $email, string $role): User
-    {
-        $user = User::where('school_id', $school->id)->where('email', $email)->first();
-
-        if (! $user) {
-            $user = User::create([
-                'school_id' => $school->id,
-                'schoolyear_id' => $schoolyear?->id,
-                'email' => $email,
-                'password' => $this->superAdminPassword(),
-                'first_name' => 'Günther',
-                'last_name' => 'Kron',
-            ]);
-
-            $user->email_verified_at = now();
-            $user->confirmed_at = now();
-            $user->is_active = 1;
-            $user->save();
-        }
-
-        $user->assignRole($role);
-
-        return $user;
-    }
-
-    private function superAdminPassword(): string
-    {
-        $configuredPassword = config('schooltool.sa_pw');
-
-        return is_string($configuredPassword) && $configuredPassword !== ''
-            ? $configuredPassword
-            : Hash::make(Str::random(64));
     }
 
     public function checkOrCreateSchoolTool(School $school): SchoolTool

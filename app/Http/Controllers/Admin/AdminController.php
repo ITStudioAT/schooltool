@@ -427,6 +427,7 @@ class AdminController extends Controller
         }
 
         $user = $adminService->updateRegisterUser($user, $validated['data']);
+        $user->verifyCurrentMailbox($validated['data']['email']);
 
         $data = ['step' => $user->confirmed_at ? 'REGISTER_FINISHED' : 'REGISTER_MUST_BE_CONFIRMED'];
 

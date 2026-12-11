@@ -11,6 +11,11 @@ class TeachingBackupPolicy
 
     public const RESTORE_PERMISSION = 'teaching.backups.restore';
 
+    public function download(User $user, TeachingBackup $backup): bool
+    {
+        return $this->matchesScope($user, $backup) && $user->hasAnyRole(['admin', 'teaching_admin']);
+    }
+
     public function delete(User $user, TeachingBackup $backup): bool
     {
         return $this->matchesScope($user, $backup) && $this->mayDelete($user);

@@ -180,7 +180,7 @@ describe('createUserFromImport116', function () {
             ->and($user->school_id)->toBe($this->school->id);
     });
 
-    test('created user has email verified', function () {
+    test('importing a student does not verify its mailbox', function () {
         $importRecord = Import116::factory()->create([
             'school_id' => $this->school->id,
             'email' => 'verified@student.test',
@@ -190,7 +190,24 @@ describe('createUserFromImport116', function () {
         $result = $this->service->createUserFromImport116($importRecord);
         $user = User::find($result['user_id']);
 
-        expect($user->email_verified_at)->not->toBeNull();
+        expect($user->email_verified_at)->toBeNull();
+    });
+
+    test('a changed imported address loses verification and old sessions', function () {
+        $record = Import116::factory()->create(['school_id' => $this->school->id, 'email' => 'old@student.test']);
+        $user = User::findOrFail($this->service->createUserFromImport116($record)['user_id']);
+        $user->forceFill(['email_verified_at' => now(), 'remember_token' => 'old-token'])->save();
+        $user->createToken('old-api-token');
+
+        $this->service->createUserFromImport116($record->fresh());
+        expect($user->fresh()->email_verified_at)->not->toBeNull();
+
+        $record->refresh()->update(['email' => 'updated@student.test']);
+        $this->service->createUserFromImport116($record->fresh());
+        expect($user->fresh()->email)->toBe('updated@student.test')
+            ->and($user->fresh()->email_verified_at)->toBeNull()
+            ->and($user->fresh()->remember_token)->toBeNull()
+            ->and($user->tokens()->count())->toBe(0);
     });
 
     test('created user is active', function () {

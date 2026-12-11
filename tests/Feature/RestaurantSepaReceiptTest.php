@@ -16,6 +16,7 @@ use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Laravel\Fortify\Fortify;
 use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
+use Tests\Support\SepaArchiveFixture;
 
 uses(RefreshDatabase::class);
 
@@ -53,8 +54,8 @@ it('keeps a signed restaurant receipt restricted to the active direct owner and 
         ->get($this->receiptUrl)->assertForbidden();
     $this->app['session']->forget(RestrictRestaurantParentSession::SESSION_KEY);
     $this->withoutMiddleware(EnforceImpersonationSession::class);
-    $this->partialMock(ImpersonateManager::class)->shouldReceive('isImpersonating')->andReturn(true);
-    $this->get($this->receiptUrl)->assertForbidden();
+    $impersonationKey = app(ImpersonateManager::class)->getSessionKey();
+    $this->withSession([$impersonationKey => $other->id])->get($this->receiptUrl)->assertForbidden();
 });
 
 it('rejects expired links and lets the owner obtain a new one without exposing the PDF', function (): void {
@@ -67,11 +68,12 @@ it('rejects expired links and lets the owner obtain a new one without exposing t
     $this->get($renewed)->assertOk()->assertHeader('referrer-policy', 'no-referrer')->assertDontSee('Testkontoinhaber');
 });
 
-it('streams PDF bytes after password and a single-use verified mailbox code', function (): void {
+it('opens only a protected non-downloadable preview after a single-use mailbox code', function (): void {
     $this->actingAs($this->owner, 'web');
     $this->post($this->receiptUrl, ['action' => 'send-code', 'password' => 'incorrect'])->assertUnprocessable();
     Notification::assertNothingSent();
     $this->post($this->receiptUrl, ['password' => 'password'])->assertUnprocessable();
+    $this->travel(61)->seconds();
     $issued = $this->post($this->receiptUrl, ['action' => 'send-code', 'password' => 'password'])->assertOk();
     carryAdminSessionCookie($this, $issued);
     $code = null;
@@ -81,12 +83,38 @@ it('streams PDF bytes after password and a single-use verified mailbox code', fu
         return $notifiable->routes['mail'] === $this->owner->email_2fa && $notification->attachments === null;
     });
 
-    $download = $this->post($this->receiptUrl, ['password' => 'password', 'code' => $code])
-        ->assertOk()->assertStreamed()->assertDownload('sepa_lastschriftmandat_'.Str::slug($this->mandate->flow_uuid, '_').'.pdf')
-        ->assertHeader('content-type', 'application/pdf')->assertHeader('referrer-policy', 'no-referrer');
-    expect($download->streamedContent())->toStartWith('%PDF-')
-        ->and($download->headers->get('cache-control'))->toContain('private', 'no-store');
+    $input = ['password' => 'password', 'code' => $code];
+    $this->post($this->receiptUrl, $input + ['action' => 'download'])->assertUnprocessable();
+    $this->post($this->receiptUrl, $input + ['operation' => 'archive'])->assertUnprocessable();
+    $preview = $this->post($this->receiptUrl, $input)
+        ->assertOk()->assertHeaderMissing('content-disposition')->assertHeader('referrer-policy', 'no-referrer')
+        ->assertSee('Testkontoinhaber')->assertSee('sandbox', false)->assertSee('data-expires-in="90"', false)
+        ->assertDontSee('download=', false)->assertDontSee('%PDF-');
+    expect($preview->headers->get('cache-control'))->toContain('private', 'no-store');
     $this->post($this->receiptUrl, ['password' => 'password', 'code' => $code])->assertUnprocessable();
+});
+
+it('delivers an encrypted archive with its fresh key outside all URLs only after an archive confirmation', function (): void {
+    $this->actingAs($this->owner, 'web');
+    $issued = $this->post($this->receiptUrl, ['action' => 'send-code', 'password' => 'password', 'operation' => 'archive'])->assertOk();
+    carryAdminSessionCookie($this, $issued);
+    $code = null;
+    Notification::assertSentOnDemand(StandardEmail::class, function (StandardEmail $notification) use (&$code): bool {
+        return is_string($code = $notification->data['token_2fa']);
+    });
+
+    $this->post($this->receiptUrl, ['password' => 'password', 'code' => $code])->assertUnprocessable();
+    $input = ['password' => 'password', 'code' => $code, 'operation' => 'archive'];
+    $response = $this->post($this->receiptUrl, $input)->assertOk()
+        ->assertHeaderMissing('content-disposition')->assertHeader('referrer-policy', 'no-referrer')
+        ->assertSee('download="SEPA-Mandat.zip"', false)->assertSee('data:application/zip;base64,', false)
+        ->assertDontSee('Testkontoinhaber')->assertDontSee('%PDF-');
+    $archive = $response->viewData('archive');
+    SepaArchiveFixture::readVerifiedPdf($archive['archive'], $archive['key']);
+    preg_match_all('/href="([^"]+)"/', $response->getContent(), $links);
+    expect(implode(' ', $links[1]))->not->toContain($archive['key'])
+        ->and($response->headers->get('cache-control'))->toContain('private', 'no-store');
+    $this->post($this->receiptUrl, $input)->assertUnprocessable();
 });
 
 it('binds a mailbox confirmation to the particular mandate and browser session', function (): void {
@@ -116,8 +144,11 @@ it('requires the authenticator for an enrolled account and refuses a mail fallba
     $this->get($this->receiptUrl)->assertOk()->assertSee('Authenticator-App')->assertDontSee('Code anfordern');
     $this->post($this->receiptUrl, ['action' => 'send-code', 'password' => 'password'])->assertUnprocessable();
     Notification::assertNothingSent();
-    $this->post($this->receiptUrl, ['password' => 'password', 'code' => (new Google2FA)->getCurrentOtp($secret)])
-        ->assertOk()->assertStreamed();
+    $code = (new Google2FA)->getCurrentOtp($secret);
+    $this->post($this->receiptUrl, ['password' => 'password', 'code' => $code])
+        ->assertOk()->assertSee('Testkontoinhaber')->assertHeaderMissing('content-disposition');
+    $this->post($this->receiptUrl, ['password' => 'password', 'code' => $code, 'operation' => 'archive'])
+        ->assertUnprocessable();
 });
 
 it('denies a secondary address without independent verification', function (): void {

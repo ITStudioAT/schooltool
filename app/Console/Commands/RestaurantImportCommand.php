@@ -63,7 +63,6 @@ class RestaurantImportCommand extends Command
                     'users.email',
                     'users.first_name',
                     'users.last_name',
-                    'users.email_verified_at',
                     'roles.name as role_name',
                 ]);
             $legacySepaRows = $legacyConnection->table('lunch_users as lunch_users')

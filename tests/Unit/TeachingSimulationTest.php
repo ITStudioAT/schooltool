@@ -15,6 +15,7 @@ use App\Services\TeachingSimulationMailpit;
 use App\Services\TeachingWorkAiExport;
 use App\Support\SchooltoolAssessmentJson;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Smalot\PdfParser\Parser;
@@ -173,6 +174,18 @@ test('the local simulator is rejected outside the local environment before any s
 });
 
 test('collection saves actual MIME and matching Mailpit bytes once and retains the first collection time', function (): void {
+    // libzip needs room for its staging paths even in a deeply nested Windows test checkout.
+    $temporaryRoot = realpath(sys_get_temp_dir());
+    expect($temporaryRoot)->toBeString();
+    $simulationStorage = $temporaryRoot.DIRECTORY_SEPARATOR.'st-sim-'.bin2hex(random_bytes(6));
+    expect(mkdir($simulationStorage, 0700))->toBeTrue();
+    $this->beforeApplicationDestroyed(static function () use ($simulationStorage): void {
+        if (realpath($simulationStorage) === $simulationStorage && ! is_link($simulationStorage)) {
+            (new Filesystem)->deleteDirectory($simulationStorage);
+        }
+    });
+    Storage::set('local', Storage::build(['driver' => 'local', 'root' => $simulationStorage, 'throw' => true]));
+
     [$service, $mailpit, $work, $actor] = simulationFixture();
     $run = $service->create($work, $actor, 'mixed', null);
     $mailpit->shouldReceive('find')->times(6)->andReturnNull();

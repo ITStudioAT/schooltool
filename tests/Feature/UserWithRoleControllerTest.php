@@ -303,6 +303,21 @@ test('admin can update user details', function () {
     $response->assertOk()->assertJsonPath('is_verified', false)->assertJsonPath('is_confirmed', false);
 });
 
+test('legacy user status changes require one exact proof and revoke credentials', function () {
+    $target = User::factory()->create(['school_id' => $this->adminUser->school_id, 'is_active' => true]);
+    $token = $target->createToken('test session')->accessToken;
+    $url = "/api/admin/users_with_roles/{$target->id}";
+    $data = ['id' => $target->id, 'last_name' => $target->last_name, 'email' => $target->email, 'is_active' => false];
+
+    $this->actingAs($this->adminUser, 'web')->putJson($url, $data)->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::ADMIN_ACCOUNT_STATUS,
+        context: ['ids' => [$target->id], 'active' => false]);
+    $this->putJson($url, [...$data, 'email' => 'different-account@example.test'])->assertUnprocessable();
+    $this->putJson($url, $data)->assertOk()->assertJsonPath('is_active', false);
+    expect($token->fresh())->toBeNull();
+    $this->putJson($url, [...$data, 'is_active' => true])->assertStatus(428);
+});
+
 test('admin cannot deactivate a super admin', function () {
     $this->actingAs($this->adminUser, 'sanctum');
 

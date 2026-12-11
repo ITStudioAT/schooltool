@@ -9,7 +9,6 @@ use App\Models\SchoolTool;
 use App\Models\SchoolUserLicence;
 use App\Models\Schoolyear;
 use App\Models\Teacher;
-use App\Models\TeachingCourse;
 use App\Models\User;
 use App\Support\SchoolSecurityChange;
 use Carbon\Carbon;
@@ -20,7 +19,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
@@ -646,67 +644,34 @@ class SchoolService
         }
     }
 
-    public function loadSwitchableSchools($user, ?string $email = null)
+    public function loadSwitchableSchools(User $user, ?string $email = null): Collection
     {
-        $email = is_string($email) && trim($email) !== '' ? trim($email) : $user->email;
-        $users = User::where('email', $email)->get();
-        $ids = $users->pluck('id');
+        $this->assertOwnSchoolSwitchEmail($user, $email);
 
-        $schools = User::whereIn('id', $ids)
-            ->with('selectedSchool')
-            ->get()
+        return app(UserHopperService::class)->linkedAccountsWithSameVerifiedEmail($user)
             ->pluck('selectedSchool')
             ->filter()
             ->unique('id')
             ->sortBy('long_name')
             ->values();
-
-        return $schools;
     }
 
-    public function switchSchool($user, $school_id, ?string $email = null)
+    public function switchSchool(Request $request, User $user, int $schoolId, ?string $email = null): ?array
     {
         $user = $user->fresh() ?? abort(403);
-        if ($email !== null && trim($email) !== '' && strcasecmp((string) $user->email, trim($email)) !== 0) {
-            abort(403, 'Andere Konten können Sie über „Account öffnen“ aufrufen.');
-        }
+        $this->assertOwnSchoolSwitchEmail($user, $email);
 
-        // Prüfen, ob es den User mit der Schule gibt
-        $targetUser = User::where('email', $user->email)
-            ->where('school_id', $school_id)
-            ->first();
+        $target = app(UserHopperService::class)->linkedAccountsWithSameVerifiedEmail($user)
+            ->first(fn (User $account): bool => $account->selectedSchool?->id === $schoolId);
+        abort_unless($target, 403, 'Bestätigen Sie zuerst die Kontoverknüpfung unter „Hopp“.');
 
-        if (! $targetUser) {
-            abort(403, 'Wechsel zu der Schule nicht möglich.');
-        }
+        return app(HopperAuthentication::class)->switch($request, $user, $target);
+    }
 
-        if ($targetUser->requiresAuthenticator() || $user->hasRole('super_admin')
-            || $targetUser->is_2fa || $targetUser->hasEnabledTwoFactorAuthentication()) {
-            abort(423, 'Dieses Konto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte melden Sie sich direkt bei der Zielschule an.');
-        }
-
-        abort_unless($user->is_active && $user->confirmed_at && $user->hasVerifiedEmail()
-            && $targetUser->is_active && $targetUser->confirmed_at && $targetUser->hasVerifiedEmail(),
-            423, 'Der Schulwechsel setzt in beiden Schulen ein aktives Konto mit bestätigter E-Mail-Adresse voraus.');
-
-        if (Auth::check()) {
-            Auth::guard('web')->logout();
-        }
-
-        session()->forget([
-            'auth.password_confirmed_at',
-            'login.id',
-            'login.remember',
-            'login.two_factor_started_at',
-            'login.context',
-            'two_factor_empty_at',
-            'two_factor_confirming_at',
-        ]);
-
-        Auth::guard('web')->login($targetUser, true);
-        session()->regenerate();
-
-        return $targetUser;
+    private function assertOwnSchoolSwitchEmail(User $user, ?string $email): void
+    {
+        abort_if(filled($email) && strcasecmp((string) $user->email, trim($email)) !== 0,
+            403, 'Andere Konten können Sie über „Hopp“ aufrufen.');
     }
 
     private function moveLogo(School $school, string $path): School
@@ -810,7 +775,7 @@ class SchoolService
                 abort_if(array_diff($roles, SchoolSecurityChange::ADMIN_ROLES) !== []
                     || in_array('super_admin', $roles, true), 409, 'Diese Rollen können hier nicht entfernt werden.');
                 if ($delete) {
-                    $this->assertAdminHasNoDependencies($user);
+                    abort_if($accounts->hasDeletionDependencies($user), 409, 'Das Konto hat noch verknüpfte Datensätze.');
                 }
 
                 app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor,
@@ -841,23 +806,5 @@ class SchoolService
         abort_unless($actor->hasRole('super_admin') && ! $actor->isExplicitlyInactive(), 403);
 
         return $actor;
-    }
-
-    private function assertAdminHasNoDependencies(User $user): void
-    {
-        abort_if($user->hasDependencies(), 409, 'Das Konto hat noch gebuchte Anmeldungen.');
-        abort_if($user->permissions()->exists() || $user->teachingCourseStudents()->exists()
-            || $user->teachingSchemas()->exists() || TeachingCourse::where('user_id', $user->id)->exists(),
-            409, 'Das Konto hat noch individuelle Rechte oder verknüpfte Unterrichtsdaten.');
-        foreach (Schema::getTables() as $table) {
-            $name = $table['name'];
-            foreach (Schema::getForeignKeys($name) as $foreignKey) {
-                if ($foreignKey['foreign_table'] === $user->getTable()
-                    && $foreignKey['foreign_columns'] === [$user->getKeyName()]) {
-                    abort_if(DB::table($name)->where($foreignKey['columns'][0], $user->id)->exists(), 409,
-                        'Das Konto hat noch verknüpfte Datensätze.');
-                }
-            }
-        }
     }
 }

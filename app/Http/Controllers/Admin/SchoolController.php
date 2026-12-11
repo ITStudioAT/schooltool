@@ -297,11 +297,16 @@ class SchoolController extends Controller
 
         $validated = $request->validated();
 
-        $auth_user = $service->switchSchool(
+        $login = $service->switchSchool(
+            $request,
             $auth_user,
-            $validated['school_id'],
+            (int) $validated['school_id'],
             $validated['email'] ?? null
         );
+
+        if ($login !== null) {
+            return response()->json($login, 202)->header('Cache-Control', 'private, no-store');
+        }
 
         return response()->noContent();
     }

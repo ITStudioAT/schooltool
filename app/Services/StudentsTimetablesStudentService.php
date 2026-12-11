@@ -58,8 +58,11 @@ class StudentsTimetablesStudentService
         $user->sex = $import116User->sex;
         $user->schoolclass = $import116User->class;
         $user->import116_id = (int) $import116User->id;
-        $user->email_verified_at = $user->email_verified_at ?? now();
-        $user->save();
+        if ($user->exists && $user->isDirty('email')) {
+            app(UserService::class)->revokeAfterEmailChange($user);
+        } else {
+            $user->save();
+        }
 
         if ((int) ($import116User->user_id ?? 0) !== (int) $user->id) {
             $import116User->user_id = (int) $user->id;

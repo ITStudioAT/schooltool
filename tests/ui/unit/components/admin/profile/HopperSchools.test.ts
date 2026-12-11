@@ -5,13 +5,30 @@ describe('HopperSchools', () => {
     it('starts linking with the account identity alone and leaves pending confirmation open', async () => {
         const storeHopperAccount = vi.fn().mockResolvedValue(false)
         const cancelAddForm = vi.fn()
-        const ctx = { schoolStore: { storeHopperAccount }, cancelAddForm, selected_school_id: 23, email: ' ziel@example.test ', saving: false }
+        const ctx = { schoolStore: { storeHopperAccount }, cancelAddForm, targetSchoolId: 23, email: ' ziel@example.test ', saving: false }
 
         await (HopperSchools as any).methods.saveAccount.call(ctx)
 
         expect(storeHopperAccount).toHaveBeenCalledExactlyOnceWith({ school_id: 23, email: 'ziel@example.test' })
         expect(cancelAddForm).not.toHaveBeenCalled()
         expect(ctx.saving).toBe(false)
+    })
+
+    it('opens the institutional directory without submitting any person search', async () => {
+        const loadHopperEnrollmentSchools = vi.fn().mockResolvedValue([{ id: 2, long_name: 'Schule' }])
+        const ctx = { schoolStore: { loadHopperEnrollmentSchools }, currentUserEmail: 'own@example.test' }
+
+        await (HopperSchools as any).methods.openAddForm.call(ctx)
+
+        expect(loadHopperEnrollmentSchools).toHaveBeenCalledExactlyOnceWith()
+        expect(ctx).toMatchObject({ show_add_form: true, email: 'own@example.test', selected_school_id: null })
+    })
+
+    it('accepts a known school number outside the public directory', () => {
+        const targetSchoolId = (HopperSchools as any).computed.targetSchoolId
+
+        expect(targetSchoolId.call({ use_manual_school: true, manual_school_id: ' 23 ' })).toBe(23)
+        expect(targetSchoolId.call({ use_manual_school: true, manual_school_id: '12a' })).toBeNull()
     })
 
     it('redirects to a full page reload after switching accounts', async () => {

@@ -59,7 +59,7 @@ describe('store', function () {
 
         expect($user->school_id)->toBe($school->id)
             ->and($user->is_active)->toBeTrue()
-            ->and($user->email_verified_at)->not->toBeNull()
+            ->and($user->fresh()->email_verified_at)->toBeNull()
             ->and($user->confirmed_at)->not->toBeNull()
             ->and($user->hasRole('admin'))->toBeTrue()
             ->and($user->hasRole('teacher'))->toBeFalse()

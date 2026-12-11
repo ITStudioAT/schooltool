@@ -14,8 +14,10 @@ use App\Models\ClassRepresentativeElection;
 use App\Models\Import116;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\SchoolyearDeletionService;
 use App\Services\SchoolyearService;
 use App\Services\UserService;
+use App\Support\SchoolyearDeletion;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -158,21 +160,30 @@ class SchoolyearController extends Controller
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(Schoolyear $schoolyear, UserService $userService)
+    public function destroy(Request $request, Schoolyear $schoolyear, SchoolyearDeletionService $deletion)
     {
-        if (! $auth_user = $this->userHasRole(['admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
-        $this->assertSchoolyearBelongsToSchool($schoolyear, $auth_user->school_id);
+        $actor = $this->schoolyearDeletionActor($request);
+        $this->assertSchoolyearBelongsToSchool($schoolyear, (int) $actor->school_id);
+        $input = $request->validate(SchoolyearDeletion::rules(requiresPreview: true, isBatch: false));
+        $context = SchoolyearDeletion::context($actor, $input + ['ids' => [$schoolyear->id]]);
+        $deletion->remove($request, $actor, $context);
 
-        if ($schoolyear->hasDependencies()) {
-            abort(409, 'Das Schuljahr hat noch Abhängigkeiten und kann nicht gelöscht werden');
-        }
+        return response()->noContent();
+    }
 
-        // Setzen eines des Schuljahres auf NULL für alle Benutzer, die das zu löschendes Schuljahr benutzen.
-        $userService->setSchoolyearToNull($schoolyear);
+    public function previewDeletion(Request $request, SchoolyearDeletionService $deletion): JsonResponse
+    {
+        $actor = $this->schoolyearDeletionActor($request);
+        $context = SchoolyearDeletion::context($actor, $request->validate(SchoolyearDeletion::rules(requiresPreview: false)));
 
-        $schoolyear->delete();
+        return response()->json($deletion->preview($context))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function destroySelection(Request $request, SchoolyearDeletionService $deletion)
+    {
+        $actor = $this->schoolyearDeletionActor($request);
+        $context = SchoolyearDeletion::context($actor, $request->validate(SchoolyearDeletion::rules(requiresPreview: true)));
+        $deletion->remove($request, $actor, $context);
 
         return response()->noContent();
     }
@@ -195,5 +206,14 @@ class SchoolyearController extends Controller
         if ((int) $schoolyear->school_id !== $schoolId) {
             abort(404);
         }
+    }
+
+    private function schoolyearDeletionActor(Request $request): User
+    {
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
+        SchoolyearDeletion::authorize($actor);
+
+        return $actor;
     }
 }

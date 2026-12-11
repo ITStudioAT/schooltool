@@ -3,53 +3,69 @@
 namespace App\Console\Commands;
 
 use App\Services\InstallUpdateService;
+use App\Services\SchoolFolderQuarantine;
 use Illuminate\Console\Command;
+use RuntimeException;
 
 class PruneOrphanSchoolFoldersCommand extends Command
 {
-    protected $signature = 'private:prune-orphan-school-folders {--dry-run : Show orphan folders without deleting them}';
+    protected $signature = 'private:prune-orphan-school-folders
+        {--dry-run : Inspect candidates, retained paths or one exact restore target without changing files}
+        {--restore= : Restore one retained folder to its original relative path}';
 
-    protected $description = 'Remove orphan school folders from storage/app/private';
+    protected $description = 'Quarantine confirmed orphan school folders and recover retained folders';
 
-    public function handle(InstallUpdateService $service): int
+    public function handle(InstallUpdateService $service, SchoolFolderQuarantine $quarantine): int
     {
         $dryRun = (bool) $this->option('dry-run');
-        $result = $service->pruneOrphanPrivateSchoolFolders(! $dryRun);
+        $restore = $this->option('restore');
+        try {
+            if ($this->input->hasParameterOption('--restore')) {
+                $problem = $quarantine->restoreProblem((string) $restore);
+                if ($problem !== null) {
+                    $this->error($problem);
 
-        $orphans = $result['orphans'];
-        $deleted = $result['deleted'];
-        $failed = $result['failed'];
+                    return self::FAILURE;
+                }
+                if ($dryRun) {
+                    $this->info("Restore target available: {$restore}. No files were changed.");
 
-        $schoolIdsLine = empty($result['school_ids']) ? '-' : implode(', ', $result['school_ids']);
-        $this->line("School IDs in DB: {$schoolIdsLine}");
+                    return self::SUCCESS;
+                }
+                if (! $quarantine->restore($restore)) {
+                    $this->error('The restore could not be completed. Check the original location and rerun the dry-run.');
 
-        if (empty($orphans)) {
-            $this->info('No orphan school folders found in storage/app/private.');
+                    return self::FAILURE;
+                }
+                $this->info("Restored folder: {$restore}");
 
-            return self::SUCCESS;
-        }
-
-        $this->line('Orphan folders:');
-        foreach ($orphans as $path) {
-            $this->line(" - {$path}");
-        }
-
-        if ($dryRun) {
-            $this->warn('Dry-run mode: no folders were deleted.');
-
-            return self::SUCCESS;
-        }
-
-        $this->info('Deleted folders: '.count($deleted));
-        if (! empty($failed)) {
-            $this->error('Failed to delete folders: '.count($failed));
-            foreach ($failed as $path) {
-                $this->error(" - {$path}");
+                return self::SUCCESS;
             }
+            $result = $service->pruneOrphanPrivateSchoolFolders(! $dryRun);
+        } catch (RuntimeException $exception) {
+            $this->error($exception->getMessage());
 
             return self::FAILURE;
         }
 
-        return self::SUCCESS;
+        foreach (['orphans' => 'Orphan candidates', 'retained' => 'Retained quarantine paths', 'failed' => 'Folders requiring review'] as $key => $label) {
+            if ($result[$key] !== []) {
+                $this->line("{$label}:");
+                foreach ($result[$key] as $path) {
+                    $this->line(" - {$path}");
+                }
+            }
+        }
+
+        if ($dryRun) {
+            $this->info('Dry-run mode: no files were changed.');
+
+            return self::SUCCESS;
+        }
+
+        $this->info('Quarantined folders: '.count($result['quarantined']));
+        $this->info('Restored folders: '.count($result['restored']));
+
+        return $result['failed'] === [] ? self::SUCCESS : self::FAILURE;
     }
 }

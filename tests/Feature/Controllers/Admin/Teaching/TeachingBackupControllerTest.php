@@ -35,6 +35,7 @@ use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeachingBackupArchiveReader;
 use App\Services\TeachingBackupArchiveWriter;
 use App\Services\TeachingBackupEnvelope;
+use App\Services\TeachingBackupLegacyProvenance;
 use App\Services\TeachingBackupService;
 use App\Services\TeachingFileRollback;
 use Illuminate\Database\DatabaseTransactionsManager;
@@ -49,6 +50,7 @@ use Laravel\Fortify\Fortify;
 use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Tests\Support\TeachingBackupProvenanceFixture;
 use Tests\TestCase;
 
 uses(RefreshDatabase::class);
@@ -130,11 +132,12 @@ function prepareTeachingBackupAuthenticator(TestCase $test, User $actor): string
     return (new Google2FA)->getCurrentOtp($secret);
 }
 
-function confirmTeachingBackupExport(TestCase $test, User $actor): void
+function confirmTeachingBackupExport(TestCase $test, User $actor, TeachingBackup $backup): void
 {
     $code = prepareTeachingBackupAuthenticator($test, $actor);
     $test->postJson('/api/admin/users/confirm-security', [
         'purpose' => ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT,
+        'target_id' => $backup->id,
         'password' => 'password',
         'code' => $code,
     ])->assertOk()->assertJsonPath('confirmed', true);
@@ -717,7 +720,7 @@ test('index and download are scoped to the active school and schoolyear', functi
         ->assertJsonCount(1, 'data')
         ->assertJsonPath('data.0.id', $current->id);
 
-    confirmTeachingBackupExport($this, $this->admin);
+    confirmTeachingBackupExport($this, $this->admin, $current);
 
     $this->get("/api/admin/teaching/backups/{$current->id}/download")
         ->assertOk()
@@ -727,7 +730,6 @@ test('index and download are scoped to the active school and schoolyear', functi
 
 test('download uses an ascii filename for imported backup names', function () {
     Storage::fake('local');
-    confirmTeachingBackupExport($this, $this->admin);
 
     Storage::disk('local')->put('teaching-backups/current.json', '{"ok":true}');
     $backup = TeachingBackup::query()->create([
@@ -739,6 +741,7 @@ test('download uses an ascii filename for imported backup names', function () {
         'filename' => 'Datensicherung-äöü.json',
         'summary' => ['total_rows' => 1],
     ]);
+    confirmTeachingBackupExport($this, $this->admin, $backup);
 
     $this->get("/api/admin/teaching/backups/{$backup->id}/download")
         ->assertOk()
@@ -747,7 +750,6 @@ test('download uses an ascii filename for imported backup names', function () {
 
 test('download streams the stored backup without loading it into the controller response', function () {
     Storage::fake('local');
-    confirmTeachingBackupExport($this, $this->admin);
 
     $content = '{"streamed":true}';
     Storage::disk('local')->put('teaching-backups/streamed.json', $content);
@@ -760,6 +762,7 @@ test('download streams the stored backup without loading it into the controller 
         'filename' => 'streamed.json',
         'summary' => ['total_rows' => 1],
     ]);
+    confirmTeachingBackupExport($this, $this->admin, $backup);
 
     $response = $this->get("/api/admin/teaching/backups/{$backup->id}/download");
 
@@ -770,7 +773,6 @@ test('download streams the stored backup without loading it into the controller 
 
 test('download returns not found when the stored backup file is missing', function () {
     Storage::fake('local');
-    confirmTeachingBackupExport($this, $this->admin);
 
     $backup = TeachingBackup::query()->create([
         'school_id' => $this->school->id,
@@ -781,9 +783,27 @@ test('download returns not found when the stored backup file is missing', functi
         'filename' => 'missing.json',
         'summary' => ['total_rows' => 1],
     ]);
+    confirmTeachingBackupExport($this, $this->admin, $backup);
 
     $this->getJson("/api/admin/teaching/backups/{$backup->id}/download")
         ->assertNotFound();
+});
+
+test('download verifies signed backup content against the selected backup record', function () {
+    Storage::fake('local');
+    $backup = app(TeachingBackupService::class)->createForUser($this->admin);
+    $stored = Storage::disk('local')->get($backup->path);
+    $url = "/api/admin/teaching/backups/{$backup->id}/download";
+
+    confirmTeachingBackupExport($this, $this->admin, $backup);
+    $response = $this->get($url)->assertOk();
+    expect(hash('sha256', $response->streamedContent()))->toBe(hash('sha256', $stored));
+
+    $summary = $backup->summary;
+    $summary['archive_integrity']['sha256'] = hash('sha256', 'different test snapshot');
+    $backup->update(['summary' => $summary]);
+    confirmTeachingBackupExport($this, $this->admin, $backup);
+    $this->getJson($url)->assertUnprocessable();
 });
 
 test('a teaching administrator needs a recent password and authenticator confirmation to export a backup', function () {
@@ -800,7 +820,11 @@ test('a teaching administrator needs a recent password and authenticator confirm
     ]);
 
     $code = prepareTeachingBackupAuthenticator($this, $this->teachingAdmin);
-    $confirmation = ['purpose' => ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT, 'password' => 'password'];
+    $confirmation = ['purpose' => ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT, 'target_id' => $backup->id, 'password' => 'password'];
+    $other = $backup->replicate();
+    $other->filename = 'other.json';
+    $other->path = 'teaching-backups/other.json';
+    $other->save();
     $url = "/api/admin/teaching/backups/{$backup->id}/download";
 
     $this->getJson($url)->assertStatus(428);
@@ -812,8 +836,8 @@ test('a teaching administrator needs a recent password and authenticator confirm
 
     $this->postJson('/api/admin/users/confirm-security', $confirmation + ['code' => $code])
         ->assertOk()->assertJsonPath('confirmed', true);
+    $this->getJson("/api/admin/teaching/backups/{$other->id}/download")->assertStatus(428);
     $this->get($url)->assertDownload('current.json');
-    $this->travel(11)->minutes();
     $this->getJson($url)->assertStatus(428);
 });
 
@@ -1240,7 +1264,7 @@ test('restore recreates selected missing courses and curricula as new records', 
         'courses' => [$courseId],
         'curricula' => [$curriculumId],
         'settings' => [],
-    ];
+    ] + TeachingBackupProvenanceFixture::authorize($backup);
     $url = "/api/admin/teaching/backups/{$backup->id}/restore";
     $this->actingAs($this->teachingAdmin, 'web')->postJson($url, $selection)->assertForbidden();
     $this->actingAs($this->admin, 'web')->postJson($url, $selection)->assertStatus(428);
@@ -1376,7 +1400,7 @@ test('restore can overwrite selected existing courses when explicitly requested'
     $selection = [
         'courses' => [$currentCourse->id],
         'overwrite_existing' => true,
-    ];
+    ] + TeachingBackupProvenanceFixture::authorize($backup);
     confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
     $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertOk()
         ->assertJsonPath('data.restored.courses.0.overwritten', true);
@@ -1470,6 +1494,106 @@ test('full restore can be queued even when backup matches current data', functio
     expect(TeachingBackup::query()->count())->toBe(1)
         ->and(TeachingBackupRestoreRun::query()->where('type', 'full')->where('status', 'pending')->exists())->toBeTrue();
 });
+
+test('school restore binds independent legacy trust to the previewed archive and rechecks it in the worker', function (string $endpoint, string $purpose, bool $sealed, bool $revoke = false): void {
+    $disk = Storage::fake('local');
+    Queue::fake();
+    $this->actingAs($this->admin, 'web');
+    $source = app(TeachingBackupService::class)->createForUser($this->admin);
+    $archive = app(TeachingBackupEnvelope::class)->open($disk->path($source->path));
+    if ($sealed) {
+        $sealedArchive = app(TeachingBackupEnvelope::class)->seal($archive['file']->path, legacy: true);
+        $disk->put('legacy-trust-backup.schooltool-backup', file_get_contents($sealedArchive['file']->path));
+    } else {
+        $disk->put('legacy-trust-backup.zip', file_get_contents($archive['file']->path));
+    }
+    $backup = TeachingBackup::query()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->admin->id, 'disk' => 'local',
+        'path' => $sealed ? 'legacy-trust-backup.schooltool-backup' : 'legacy-trust-backup.zip',
+        'filename' => 'legacy-trust-backup',
+        'summary' => $sealed ? ['container_format' => 'encrypted', 'archive_integrity' => $sealedArchive['integrity']] : [],
+    ]);
+    $target = "/api/admin/teaching/backups/{$backup->id}";
+    $digest = $this->getJson($target.'/preview')->assertOk()
+        ->assertJsonPath('data.archive_provenance.origin', $sealed ? 'legacy' : 'unsigned_legacy')
+        ->assertJsonPath('data.archive_provenance.legacy_trusted_reference', null)
+        ->json('data.archive_provenance.legacy_archive_sha256');
+    expect($digest)->toBe(hash('sha256', $disk->get($backup->path)));
+
+    $selection = match ($endpoint) {
+        'restore' => ['courses' => [], 'settings' => ['basic_settings']],
+        'recover-portal-files' => ['confirm_missing_only' => true],
+        default => [],
+    };
+    confirmSensitiveAdminAction($this, $this->admin, $purpose, $backup->id, $selection ?: null);
+    $this->postJson($target.'/'.$endpoint, $selection)->assertUnprocessable()->assertJsonValidationErrors('legacy_archive_sha256');
+    Queue::assertNothingPushed();
+    expect(TeachingBackupRestoreRun::query()->count())->toBe(0);
+
+    $confirmed = $selection + ['legacy_archive_sha256' => $digest];
+    $portal = $endpoint === 'recover-portal-files';
+    if (! $portal) {
+        $selfReported = $confirmed + ['legacy_trusted_reference' => $digest];
+        confirmSensitiveAdminAction($this, $this->admin, $purpose, $backup->id, $selfReported);
+        $this->postJson($target.'/'.$endpoint, $selfReported)->assertUnprocessable()->assertJsonValidationErrors('legacy_trusted_reference');
+        Queue::assertNothingPushed();
+        expect(TeachingBackupRestoreRun::query()->count())->toBe(0);
+
+        if ($sealed) {
+            // External evidence for a subsequently sealed archive must match the original payload.
+            TeachingBackupProvenanceFixture::register((int) $backup->school_id, (int) $backup->schoolyear_id, $digest);
+            $this->getJson($target.'/preview')->assertOk()->assertJsonPath('data.archive_provenance.legacy_trusted_reference', null);
+        }
+        $confirmed += TeachingBackupProvenanceFixture::authorize($backup, $sealed ? $archive['integrity']['sha256'] : null);
+        expect($confirmed['legacy_trusted_reference'])->toBeString();
+    }
+    confirmSensitiveAdminAction($this, $this->admin, $purpose, $backup->id, $confirmed);
+    $this->postJson($target.'/'.$endpoint, array_replace($confirmed, ['legacy_archive_sha256' => str_repeat('0', 64)]))->assertStatus(428);
+    if (! $portal) {
+        $this->postJson($target.'/'.$endpoint, array_replace($confirmed, ['legacy_trusted_reference' => str_repeat('0', 64)]))->assertStatus(428);
+    }
+    $expectedStatus = $endpoint === 'restore' ? 200 : 202;
+    $this->postJson($target.'/'.$endpoint, $confirmed)->assertStatus($expectedStatus);
+    $run = TeachingBackupRestoreRun::query()->sole();
+    expect($run->selection['legacy_archive_sha256'])->toBe($digest)
+        ->and($run->audit_metadata['selection']['legacy_archive_sha256'])->toBe($digest);
+    if (! $portal) {
+        expect($run->audit_metadata['legacy_provenance']['token'])->toBe($confirmed['legacy_trusted_reference'])
+            ->and($run->audit_metadata['legacy_provenance']['evidence_id'])->toBe('test-inventory-record')
+            ->and($run->audit_metadata['legacy_provenance']['sha256'])->toBe($sealed ? $archive['integrity']['sha256'] : $digest);
+    }
+
+    if ($expectedStatus === 202) {
+        if ($revoke) {
+            config(['teaching_backups.legacy_provenance_references' => []]);
+            expect(hash('sha256', $disk->get($backup->path)))->toBe($digest);
+        } else {
+            TeachingCourse::factory()->create([
+                'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id,
+            ]);
+            $replacement = app(TeachingBackupService::class)->createForUser($this->admin);
+            $replacementArchive = app(TeachingBackupEnvelope::class)->open($disk->path($replacement->path));
+            if ($sealed) {
+                $replacementArchive = app(TeachingBackupEnvelope::class)->seal($replacementArchive['file']->path, legacy: true);
+                $backup->update(['summary' => ['container_format' => 'encrypted', 'archive_integrity' => $replacementArchive['integrity']]]);
+            }
+            $disk->put($backup->path, file_get_contents($replacementArchive['file']->path));
+            expect(hash('sha256', $disk->get($backup->path)))->not->toBe($digest);
+        }
+
+        (new RestoreTeachingBackupJob($run->id, $this->school->id, $this->schoolyear->id))->handle(app(TeachingBackupService::class));
+
+        expect($run->fresh()->status)->toBe('failed')
+            ->and($run->fresh()->result['reason'])->toBe('invalid_backup')
+            ->and($run->fresh()->pre_restore_backup_id)->toBeNull();
+    }
+})->with([
+    'unsigned partial restore' => ['restore', ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, false],
+    'sealed legacy full restore' => ['restore-full', ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, true],
+    'revoked legacy evidence' => ['restore-full', ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, true, true],
+    'unsigned OVH recovery' => ['recover-portal-files', ProfileSecurityConfirmation::TEACHING_BACKUP_PORTAL_RECOVERY, false],
+]);
 
 test('restore is rejected while another restore is active', function () {
     Storage::fake('local');
@@ -1930,7 +2054,7 @@ test('restore run is marked failed when partial restore throws unexpectedly', fu
         'summary' => ['total_rows' => 0],
     ]);
 
-    $this->app->instance(TeachingBackupService::class, new class(app(TeachingBackupArchiveWriter::class), app(TeachingBackupArchiveReader::class), app(TeachingFileRollback::class)) extends TeachingBackupService
+    $this->app->instance(TeachingBackupService::class, new class(app(TeachingBackupArchiveWriter::class), app(TeachingBackupArchiveReader::class), app(TeachingFileRollback::class), app(TeachingBackupLegacyProvenance::class)) extends TeachingBackupService
     {
         public function restoreSelection(TeachingBackup $backup, User $user, array $selection): array
         {
@@ -1938,7 +2062,7 @@ test('restore run is marked failed when partial restore throws unexpectedly', fu
         }
     });
 
-    $selection = ['courses' => [123]];
+    $selection = ['courses' => [123]] + TeachingBackupProvenanceFixture::authorize($backup);
     confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
     $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertServerError();
 
@@ -2040,7 +2164,9 @@ test('restore overwrites selected active schoolyear setting sections', function 
         'summary' => ['total_rows' => 3],
     ]);
 
-    $selection = ['settings' => ['basic_settings', 'behaviour', 'grading_schemas']];
+    $selection = [
+        'settings' => ['basic_settings', 'behaviour', 'grading_schemas'],
+    ] + TeachingBackupProvenanceFixture::authorize($backup);
     confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
     $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertOk()
         ->assertJsonCount(3, 'data.restored.settings');
@@ -2543,8 +2669,9 @@ test('full restore replaces active teaching data and restores imported records w
 
     Queue::fake();
 
-    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backup->id);
-    $response = $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore-full");
+    $selection = TeachingBackupProvenanceFixture::authorize($backup);
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backup->id, $selection);
+    $response = $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore-full", $selection);
 
     $response->assertStatus(202)
         ->assertJsonPath('data.queued', true)
@@ -2602,7 +2729,7 @@ test('full restore replaces active teaching data and restores imported records w
         ->and((int) $restoredCourse->user_id)->toBe($restoredUser->id)
         ->and((int) $restoredCourse->teaching_curriculum_id)->toBe($restoredCurriculum->id)
         ->and((bool) $restoredUser->is_active)->toBeFalse()
-        ->and($restoredUser->hasRole('user'))->toBeTrue();
+        ->and($restoredUser->getRoleNames()->all())->toBe([]);
 
     $this->assertDatabaseMissing('teaching_courses', [
         'title' => 'Wird ersetzt',
@@ -2635,19 +2762,26 @@ test('full restore replaces active teaching data and restores imported records w
         ->not->toBe('materials/full-demo.txt');
 });
 
-test('full restore matches missing backup users by same school email before creating placeholders', function () {
+test('full restore reconciles existing accounts without reverting live roles or the active schoolyear', function (bool $matchByEmail) {
     Storage::fake('local');
     $this->actingAs($this->admin, 'sanctum');
 
     $existingUser = User::factory()->create([
         'school_id' => $this->school->id,
-        'schoolyear_id' => $this->schoolyear->id,
+        'schoolyear_id' => $this->otherSchoolyear->id,
         'email' => 'matched.teacher@example.test',
         'first_name' => 'Existing',
         'last_name' => 'Teacher',
     ]);
+    $existingUser->assignRole('user');
+    $currentImport = Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->otherSchoolyear->id,
+        'user_id' => $existingUser->id,
+    ]);
+    $existingUser->forceFill(['import116_id' => $currentImport->id])->save();
 
-    $backupUserId = $existingUser->id + 10000;
+    $backupUserId = $matchByEmail ? $existingUser->id + 10000 : $existingUser->id;
     $backupCourseId = $existingUser->id + 10001;
     $now = now()->toDateTimeString();
     $tables = array_fill_keys([
@@ -2727,8 +2861,9 @@ test('full restore matches missing backup users by same school email before crea
 
     Queue::fake();
 
-    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backup->id);
-    $response = $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore-full");
+    $selection = TeachingBackupProvenanceFixture::authorize($backup);
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE, $backup->id, $selection);
+    $response = $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore-full", $selection);
 
     $response->assertStatus(202)
         ->assertJsonPath('data.queued', true)
@@ -2744,9 +2879,11 @@ test('full restore matches missing backup users by same school email before crea
     $run = TeachingBackupRestoreRun::query()->findOrFail($restoreRunId);
 
     expect($run->result['counts']['users_created'])->toBe(0)
-        ->and($run->result['counts']['users_matched_by_email'])->toBe(1)
-        ->and($run->result['user_reconciliation']['matched_by_email'][0]['user_id'])->toBe($existingUser->id)
-        ->and($run->result['user_reconciliation']['matched_by_email'][0]['email'])->toBe('matched.teacher@example.test');
+        ->and($run->result['counts']['users_matched_by_email'])->toBe($matchByEmail ? 1 : 0);
+    if ($matchByEmail) {
+        expect($run->result['user_reconciliation']['matched_by_email'][0]['user_id'])->toBe($existingUser->id)
+            ->and($run->result['user_reconciliation']['matched_by_email'][0]['email'])->toBe('matched.teacher@example.test');
+    }
 
     $restoredCourse = TeachingCourse::query()->where('title', 'Per E-Mail zugeordneter Kurs')->firstOrFail();
     $existingUser->refresh();
@@ -2754,5 +2891,7 @@ test('full restore matches missing backup users by same school email before crea
     expect((int) $restoredCourse->user_id)->toBe($existingUser->id)
         ->and(User::query()->where('email', 'matched.teacher@example.test')->count())->toBe(1)
         ->and((int) $existingUser->teaching_active_semester)->toBe(2)
-        ->and($existingUser->hasRole('teacher'))->toBeTrue();
-});
+        ->and((int) $existingUser->schoolyear_id)->toBe($this->otherSchoolyear->id)
+        ->and((int) $existingUser->import116_id)->toBe($currentImport->id)
+        ->and($existingUser->getRoleNames()->all())->toBe(['user']);
+})->with(['same account ID' => [false], 'same school email' => [true]]);

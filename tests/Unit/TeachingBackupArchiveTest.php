@@ -43,6 +43,7 @@ $writer = app(TeachingBackupArchiveWriter::class);
 $reader = app(TeachingBackupArchiveReader::class);
 $writer->write($payload, 'local', 'backup.zip');
 $restored = $reader->readStorage('local', 'backup.zip');
+Storage::disk('local')->put('backup.zip', 'replacement fixture');
 $reader->copyFileToStorage($restored['files'][0], 'local', 'restored.txt');
 $result = [
     'tmpfile_available' => function_exists('tmpfile'),
@@ -67,6 +68,8 @@ try {
     $result['restore_error'] = $exception->getMessage();
 }
 $result['temporary_files_after_restore_failure'] = array_values(array_diff(scandir(sys_get_temp_dir()), ['.', '..']));
+unset($restored);
+$result['temporary_files_after_release'] = array_values(array_diff(scandir(sys_get_temp_dir()), ['.', '..']));
 echo json_encode($result, JSON_THROW_ON_ERROR);
 PHP,
         Storage::disk('local')->path(''),
@@ -79,11 +82,12 @@ PHP,
     expect($result['tmpfile_available'])->toBeFalse()
         ->and($result['tables_match'])->toBeTrue()
         ->and($result['files_match'])->toBeTrue()
-        ->and($result['temporary_files_after_success'])->toBe([])
+        ->and($result['temporary_files_after_success'])->toHaveCount(1)
         ->and($result['write_error'])->toBe('Teaching backup contains an unsafe logical file path.')
-        ->and($result['temporary_files_after_write_failure'])->toBe([])
+        ->and($result['temporary_files_after_write_failure'])->toBe($result['temporary_files_after_success'])
         ->and($result['restore_error'])->toBe('Backup file entry integrity check failed.')
-        ->and($result['temporary_files_after_restore_failure'])->toBe([])
+        ->and($result['temporary_files_after_restore_failure'])->toBe($result['temporary_files_after_success'])
+        ->and($result['temporary_files_after_release'])->toBe([])
         ->and(Storage::disk('local')->allFiles())->toEqualCanonicalizing([
             'source.txt', 'backup.zip', 'restored.txt',
         ]);

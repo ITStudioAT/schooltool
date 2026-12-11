@@ -65,11 +65,11 @@
                             hide-details="auto"
                             class="mt-3"
                             v-if="switchable_schools" />
-                        <div class="text-caption mt-2">Andere Konten über „Account öffnen“ aufrufen.</div>
+                        <div class="text-caption mt-2">Verknüpfen Sie Ihre Konten zuerst unter „Hopp“.</div>
 
                         <div class="d-flex flex-row align-center justify-space-between mt-4 ga-2">
                             <v-btn color="warning" variant="tonal" rounded="lg" @click="action = ''">Abbruch</v-btn>
-                            <v-btn color="primary" variant="flat" rounded="lg" type="submit">Wechseln</v-btn>
+                            <v-btn color="primary" variant="flat" rounded="lg" type="submit" :disabled="!selected_school_id">Wechseln</v-btn>
                         </div>
                     </v-form>
                 </div>

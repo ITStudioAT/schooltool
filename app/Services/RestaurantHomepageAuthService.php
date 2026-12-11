@@ -309,6 +309,19 @@ class RestaurantHomepageAuthService
             if ($registrationSource === 'existing_user' && $user->hasRole('lunch_candidate') && ! $user->hasRole('lunch_user')) {
                 if ($this->newUsersMustConfirmEmail($schoolId) && ! $this->userCanSkipRestaurantConfirmation($user)) {
                     $this->preparePendingRestaurantUser($user);
+                    if ($user->hasVerifiedEmail()) {
+                        $this->notifyPendingRestaurantConfirmation($user);
+
+                        return [
+                            'status' => 'PENDING_CONFIRMATION',
+                            'school_id' => $schoolId,
+                            'email' => $normalizedEmail,
+                            'user_id' => (int) $user->id,
+                            'registration_source' => $registrationSource,
+                            'requires_email_confirmation' => false,
+                            'message' => 'Die E-Mail-Adresse ist bestätigt. Die Freischaltung für das Restaurant steht noch aus.',
+                        ];
+                    }
                     $this->sendPendingRegistrationCode($user);
 
                     return [
@@ -542,6 +555,10 @@ class RestaurantHomepageAuthService
             ];
         }
 
+        if (! $isParentLogin) {
+            $user->verifyCurrentMailbox($normalizedEmail);
+        }
+
         return $this->completeRestaurantLogin($user, $schoolId, $normalizedEmail);
     }
 
@@ -704,6 +721,7 @@ class RestaurantHomepageAuthService
         $teacher = Teacher::query()
             ->where('school_id', $schoolId)
             ->whereRaw('LOWER(email) = ?', [$normalizedEmail])
+            ->where('is_active', true)
             ->orderBy('id')
             ->first();
 
@@ -828,8 +846,8 @@ class RestaurantHomepageAuthService
 
     private function completeVerifiedManualRestaurantRegistration(User $user, int $schoolId): bool
     {
+        $user->verifyCurrentMailbox($user->email);
         if ($this->newUsersMustConfirmEmail($schoolId)) {
-            $user->email_verified_at = now();
             $user->confirmed_at = null;
             $user->restaurant_confirmed_at = null;
             $user->is_active = 1;
@@ -849,7 +867,6 @@ class RestaurantHomepageAuthService
 
     private function activateRestaurantUser(User $user): void
     {
-        $user->email_verified_at = $user->email_verified_at ?? now();
         $user->confirmed_at = $user->confirmed_at ?? now();
         $user->restaurant_confirmed_at = $user->restaurant_confirmed_at ?? now();
         $user->is_active = 1;
@@ -873,7 +890,6 @@ class RestaurantHomepageAuthService
 
     private function preparePendingRestaurantUser(User $user): void
     {
-        $user->email_verified_at = null;
         $user->confirmed_at = null;
         $user->restaurant_confirmed_at = null;
         $user->is_active = 1;
@@ -1164,7 +1180,8 @@ class RestaurantHomepageAuthService
         abort_unless($user && ! $user->isExplicitlyInactive() && ! $user->email_verified_at && $this->codes->verify(
             $user, AdminEmailCodePurpose::RestaurantRegistration, $user->email, $code, session()->getId(),
         ), 401, 'Der Code ist falsch oder abgelaufen.');
-        $user->forceFill(['email_verified_at' => now()])->save();
+        $user->verifyCurrentMailbox($email);
+        abort_unless($user->hasVerifiedEmail(), 409, 'Die E-Mail-Adresse wurde inzwischen geändert.');
         $this->notifyPendingRestaurantConfirmation($user);
 
         return [

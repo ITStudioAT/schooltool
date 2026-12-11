@@ -19,6 +19,15 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
+it('loads the public school options without sending an email address', async () => {
+    const schools = [{ id: 17, long_name: 'Zielschule' }]
+    const get = vi.fn().mockResolvedValue({ data: { data: schools } })
+    vi.stubGlobal('axios', { get })
+
+    expect(await useSchoolStore().loadHopperEnrollmentSchools()).toEqual(schools)
+    expect(get).toHaveBeenCalledExactlyOnceWith('/api/admin/hopper_accounts/schools')
+})
+
 it.each([
     ['link', '/api/admin/hopper_accounts', { email: target.email, school_id: target.school_id }],
     ['switch', '/api/admin/hopper_accounts/switch', { target_user_id: 37 }],

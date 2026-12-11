@@ -96,8 +96,8 @@ test('live sync creates a new local user in the target school and assigns import
         ->and((int) $user->schoolyear_id)->toBe($schoolyear->id)
         ->and($user->first_name)->toBe('Lena')
         ->and($user->last_name)->toBe('Mittag')
-        ->and($user->email_verified_at?->format('Y-m-d H:i:s'))->toBe('2026-03-01 10:00:00')
-        ->and((string) $user->confirmed_at)->toBe('2026-03-01 10:00:00')
+        ->and($user->email_verified_at)->toBeNull()
+        ->and($user->confirmed_at)->toBeNull()
         ->and($user->hasRole('lunch_user'))->toBeTrue()
         ->and($user->hasRole('lunch_admin'))->toBeTrue();
 });
@@ -113,6 +113,7 @@ test('live sync only assigns missing imported roles when the email already exist
         'school_id' => $school->id,
         'schoolyear_id' => $schoolyear->id,
         'email' => 'existing@example.test',
+        'email_verified_at' => '2025-11-30 10:00:00',
     ]);
     $existingUser->assignRole('lunch_user');
 
@@ -123,6 +124,7 @@ test('live sync only assigns missing imported roles when the email already exist
             'email' => 'EXISTING@example.test',
             'first_name' => 'Should',
             'last_name' => 'Stay',
+            'email_verified_at' => '2026-03-01 10:00:00',
             'role_name' => 'lunch_user',
         ],
         [
@@ -146,6 +148,7 @@ test('live sync only assigns missing imported roles when the email already exist
             ->count())->toBe(1)
         ->and($existingUser->hasRole('lunch_user'))->toBeTrue()
         ->and($existingUser->hasRole('lunch_admin'))->toBeTrue()
+        ->and($existingUser->email_verified_at?->format('Y-m-d H:i:s'))->toBe('2025-11-30 10:00:00')
         ->and($existingUser->first_name)->not->toBe('Should');
 });
 

@@ -11,11 +11,26 @@ use Illuminate\Support\Str;
 
 class RestaurantSepaMandatePdfService
 {
+    public const PRIVATE_HEADERS = [
+        'Cache-Control' => 'private, no-store, max-age=0',
+        'Referrer-Policy' => 'no-referrer',
+        'X-Content-Type-Options' => 'nosniff',
+    ];
+
+    public const PREVIEW_SECONDS = 90;
+
     public function createPdfContent(RestaurantSepaMandate $mandate): string
     {
         $mandate->loadMissing(['user.selectedSchool']);
 
         return $this->pdf($this->viewData($mandate))->output();
+    }
+
+    public function previewHtml(RestaurantSepaMandate $mandate): string
+    {
+        $mandate->loadMissing(['user.selectedSchool']);
+
+        return $this->browserPreview($this->viewData($mandate));
     }
 
     /**
@@ -97,6 +112,15 @@ class RestaurantSepaMandatePdfService
             'mandate' => $mandate,
         ])
             ->setPaper('a4', 'portrait');
+    }
+
+    private function browserPreview(array $mandate): string
+    {
+        foreach (['sepa_payee', 'sepa_mandate_text'] as $field) {
+            $mandate[$field] = strip_tags($mandate[$field], '<p><br><ul><ol><li><b><strong><i><em><u><blockquote><div><span>');
+        }
+
+        return view('pdfs.restaurantSepaMandate', ['mandate' => $mandate, 'browserPreview' => true])->render();
     }
 
     public function filename(RestaurantSepaMandate $mandate): string

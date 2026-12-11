@@ -5,13 +5,11 @@ namespace App\Http\Controllers\Admin\Teaching;
 use App\Http\Controllers\Controller;
 use App\Jobs\Teaching\Import116Job;
 use App\Models\SchoolTool;
+use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\FileUploadService;
-use App\Support\PrivateImportSourceFile;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\File;
-use Illuminate\Support\Str;
 
 class FileUploadController extends Controller
 {
@@ -22,9 +20,9 @@ class FileUploadController extends Controller
         }
 
         $this->ensureAllowedSlug($slug);
-        $this->ensurePersonalSchoolyear($auth_user, $slug);
         $this->ensureSpreadsheetType($request, $slug);
-        $id = $fileUploadService->upload($request, 'teaching-import');
+        $scope = $slug === '116' ? $this->import116Scope($auth_user) : [];
+        $id = $fileUploadService->upload($request, 'teaching-import', scope: $scope);
 
         return response($id, 200)->header('Content-Type', 'text/plain');
     }
@@ -36,8 +34,19 @@ class FileUploadController extends Controller
         }
 
         $this->ensureAllowedSlug($slug);
-        $this->ensurePersonalSchoolyear($auth_user, $slug);
         $this->ensureSpreadsheetType($request, $slug);
+
+        if ($slug === '116') {
+            $scope = $this->import116Scope($auth_user);
+            $archive = "app/private/{$scope['school_id']}/import116-sources/{$scope['schoolyear_id']}";
+            $requiresTimetableData = $request->is('api/admin/students-timetables/import116-upload/*');
+
+            return $fileUploadService->uploadNext($request, $archive, profile: 'teaching-import', scope: $scope,
+                afterImmutableUpload: function (string $name, string $originalName, string $checksum) use ($auth_user, $scope, $archive, $requiresTimetableData): void {
+                    Import116Job::dispatch((int) $auth_user->id, "$archive/$name", $scope['schoolyear_id'], $originalName,
+                        $requiresTimetableData, $scope['school_id'], $checksum);
+                });
+        }
 
         $result = $fileUploadService->uploadNext(
             $request,
@@ -50,30 +59,20 @@ class FileUploadController extends Controller
             return $result;
         }
 
-        if ($slug === '116') {
-            $originalUploadName = $request->attributes->get('upload_original_name') ?: $request->header('Upload-Name');
-            $archivePath = $this->archiveImport116Source(
-                $auth_user,
-                "app/private/{$auth_user->school_id}/excel/{$result}",
-                is_string($originalUploadName) ? $originalUploadName : null,
-            );
-            Import116Job::dispatch(
-                (int) $auth_user->id,
-                $archivePath,
-                (int) $auth_user->schoolyear_id,
-                is_string($originalUploadName) ? $originalUploadName : null,
-                $request->is('api/admin/students-timetables/import116-upload/*'),
-                (int) $auth_user->school_id,
-            );
-        }
-
-        if ($this->isImport166Upload($request, $slug)) {
-            $schoolTool = SchoolTool::firstOrCreate(['school_id' => $auth_user->school_id]);
-            $schoolTool->import_166_at = now();
-            $schoolTool->save();
-        }
+        $schoolTool = SchoolTool::firstOrCreate(['school_id' => $auth_user->school_id]);
+        $schoolTool->import_166_at = now();
+        $schoolTool->save();
 
         return response($result, 200)->header('Content-Type', 'text/plain');
+    }
+
+    public function resumeImport116(Request $request, FileUploadService $fileUploadService): Response
+    {
+        $actor = $this->userHasRole(['admin', 'teaching_admin', 'studentstimetables_admin']);
+        abort_unless($actor, 403, 'Sie haben keine Berechtigung');
+        $offset = $fileUploadService->immutableUploadOffset($request, 'teaching-import', $this->import116Scope($actor));
+
+        return response('', 200)->header('Upload-Offset', (string) $offset)->header('Cache-Control', 'no-store');
     }
 
     private function ensureSpreadsheetType(Request $request, string $slug): void
@@ -103,47 +102,15 @@ class FileUploadController extends Controller
         }
     }
 
-    private function ensurePersonalSchoolyear(User $authUser, string $slug): void
+    /** @return array{school_id: int, schoolyear_id: int} */
+    private function import116Scope(User $user): array
     {
-        if ($slug !== '116') {
-            return;
-        }
+        $schoolId = (int) $user->school_id;
+        $schoolyearId = (int) $user->schoolyear_id;
+        abort_if($schoolyearId === 0, 422, 'Kein persönliches Schuljahr ausgewählt.');
+        abort_unless(Schoolyear::query()->where('school_id', $schoolId)->whereKey($schoolyearId)->exists(),
+            422, 'Kein gültiges persönliches Schuljahr ausgewählt.');
 
-        if (! $authUser->schoolyear_id) {
-            abort(422, 'Kein persönliches Schuljahr ausgewählt.');
-        }
-    }
-
-    private function archiveImport116Source(User $authUser, string $sourcePath, ?string $originalFilename): string
-    {
-        $extension = strtolower((string) pathinfo($sourcePath, PATHINFO_EXTENSION));
-        $downloadName = PrivateImportSourceFile::downloadName($originalFilename, '116', $extension);
-        $archiveDirectory = "app/private/{$authUser->school_id}/import116-sources/{$authUser->schoolyear_id}";
-        $archivePath = "{$archiveDirectory}/".Str::ulid()."--{$downloadName}";
-        $absoluteArchiveDirectory = storage_path($archiveDirectory);
-
-        File::ensureDirectoryExists($absoluteArchiveDirectory);
-
-        if (! File::copy(storage_path($sourcePath), storage_path($archivePath))) {
-            abort(500, 'Die Importdatei konnte nicht archiviert werden.');
-        }
-
-        return $archivePath;
-    }
-
-    private function isImport166Upload(Request $request, string $slug): bool
-    {
-        if ($slug === '166') {
-            return true;
-        }
-
-        $originalName = $request->header('Upload-Name');
-        if (! $originalName) {
-            return false;
-        }
-
-        $base = pathinfo($originalName, PATHINFO_FILENAME);
-
-        return $base === '166';
+        return ['school_id' => $schoolId, 'schoolyear_id' => $schoolyearId];
     }
 }

@@ -10,6 +10,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfirmRequest;
 use App\Http\Requests\Admin\EmailVerificationRequest;
 use App\Http\Requests\Admin\IndexUserRequest;
+use App\Http\Requests\Admin\Restaurant\RestaurantSepaSettingsUpdateRequest;
 use App\Http\Requests\Admin\Save2FaRequest;
 use App\Http\Requests\Admin\Save2FaWithCodeRequest;
 use App\Http\Requests\Admin\SavePasswordRequest;
@@ -29,6 +30,7 @@ use App\Http\Resources\Admin\PaginateResource;
 use App\Http\Resources\Admin\UserListResource;
 use App\Http\Resources\Admin\UserResource;
 use App\Models\PersonalTeachingBackup;
+use App\Models\RestaurantSepaMandate;
 use App\Models\Role;
 use App\Models\TeachingBackup;
 use App\Models\User;
@@ -40,6 +42,7 @@ use App\Services\ProfileSecurityConfirmation;
 use App\Services\SpecialistAdminSetup;
 use App\Services\UserService;
 use App\Support\SchoolSecurityChange;
+use App\Support\SchoolyearDeletion;
 use App\Support\TeachingBackupRestoreSelection;
 use App\Support\UserAdministrationChange;
 use App\Traits\PaginationTrait;
@@ -62,17 +65,33 @@ class UserController extends Controller
         abort_unless($user instanceof User
             && ($request->input('purpose') === ProfileSecurityConfirmation::TWO_FACTOR || $user->hasAdminShellAccess()),
             403, 'Sie haben keine Berechtigung.');
-        if ($request->input('purpose') === ProfileSecurityConfirmation::SEPA_EXPORT) {
-            abort_unless($user->hasAnyRole(['admin', 'lunch_admin']), 403);
-        }
         if ($request->input('purpose') === ProfileSecurityConfirmation::TEACHING_BACKUP_EXPORT) {
             abort_unless($user->hasAnyRole(['admin', 'teaching_admin']), 403);
+            $target = $request->validate(['target_id' => ['required', 'integer', 'min:1']])['target_id'];
+            Gate::forUser($user)->authorize('download', TeachingBackup::findOrFail($target));
         }
         if ($request->input('purpose') === ProfileSecurityConfirmation::SPECIALIST_ADMIN_INVITATION) {
             abort_unless($user->hasAnyRole(['admin', 'super_admin']), 403);
         }
         $context = null;
         $purpose = $request->input('purpose');
+        if ($purpose === ProfileSecurityConfirmation::SEPA_EXPORT) {
+            abort_unless($user->hasAnyRole(['admin', 'lunch_admin']), 403);
+            $input = $request->validate([
+                'target_id' => ['prohibited'],
+                'context' => ['required', 'array:flow_uuid,operation'],
+                'context.flow_uuid' => ['required', 'string', 'max:255'],
+                'context.operation' => ['required', 'in:preview,archive'],
+            ])['context'];
+            $mandate = RestaurantSepaMandate::query()
+                ->where('school_id', $user->school_id)
+                ->where('flow_uuid', $input['flow_uuid'])
+                ->whereNotNull('completed_at')
+                ->whereHas('user', fn ($query) => $query->where('school_id', $user->school_id))
+                ->firstOrFail();
+            Gate::forUser($user)->authorize('viewSensitive', $mandate);
+            $context = ['flow_uuid' => $mandate->flow_uuid, 'operation' => $input['operation']];
+        }
         if ($purpose === ProfileSecurityConfirmation::USER_ADMINISTRATION) {
             abort_unless($user->hasAnyRole(['admin', 'super_admin']), 403);
             $context = UserAdministrationChange::fromRequest($request);
@@ -82,6 +101,50 @@ class UserController extends Controller
         }
         if ($purpose === ProfileSecurityConfirmation::SCHOOL_LICENCE_ROLE_CHANGE) {
             $context = SchoolSecurityChange::licenceRoleConfirmation($request, $user);
+        }
+        if ($purpose === ProfileSecurityConfirmation::SCHOOLYEAR_DELETE) {
+            $context = SchoolyearDeletion::confirmationContext($request, $user);
+        }
+        if ($purpose === ProfileSecurityConfirmation::SEPA_SETTINGS_CHANGE) {
+            abort_unless($user->hasAnyRole(['admin', 'lunch_admin']), 403);
+            $input = $request->validate(RestaurantSepaSettingsUpdateRequest::settingsRules('context') + ['target_id' => ['prohibited']]);
+            $context = RestaurantSepaSettingsUpdateRequest::confirmationContext($input['context']);
+        }
+        if ($purpose === ProfileSecurityConfirmation::SEPA_ACCOUNT_STATUS) {
+            abort_unless($user->hasAnyRole(['admin', 'lunch_admin']), 403);
+            $input = $request->validate([
+                'target_id' => ['required', 'integer', 'min:1'],
+                'context' => ['required', 'array:has_sepa'],
+                'context.has_sepa' => ['required', 'boolean'],
+            ]);
+            User::query()->bySchoolAndRole($user->school_id, 'lunch_user')->findOrFail($input['target_id']);
+            $context = ['has_sepa' => (bool) $input['context']['has_sepa']];
+        }
+        if ($purpose === ProfileSecurityConfirmation::RESTAURANT_CANDIDATE_DELETE) {
+            abort_unless($user->hasAnyRole(['admin', 'lunch_admin']), 403);
+            $input = $request->validate([
+                'target_id' => ['required', 'integer', 'min:1'],
+                'context' => ['required', 'array:action'],
+                'context.action' => ['required', 'in:delete-account,remove-role'],
+            ]);
+            User::query()->bySchoolAndRole($user->school_id, 'lunch_candidate')->findOrFail($input['target_id']);
+            $context = $input['context'];
+        }
+        if (in_array($purpose, [
+            ProfileSecurityConfirmation::TEACHER_ROSTER_IMPORT, ProfileSecurityConfirmation::IMPORT116_RESET,
+            ProfileSecurityConfirmation::IMPORT116_HISTORY_DELETE,
+        ], true)) {
+            $roles = $purpose === ProfileSecurityConfirmation::TEACHER_ROSTER_IMPORT
+                ? ['admin', 'super_admin']
+                : ['admin', 'super_admin', 'teaching_admin', 'studentstimetables_admin'];
+            abort_unless($user->hasAnyRole($roles), 403);
+            $context = $request->validate([
+                'target_id' => $purpose === ProfileSecurityConfirmation::IMPORT116_HISTORY_DELETE
+                    ? ['required', 'integer', 'min:1']
+                    : ['prohibited'],
+                'context' => ['required', 'array:preview'],
+                'context.preview' => ['required', 'regex:/\A[a-f0-9]{64}\z/'],
+            ])['context'];
         }
         if ($purpose === ProfileSecurityConfirmation::ADMIN_ACCOUNT_APPROVAL) {
             abort_unless($user->hasAnyRole(['admin', 'super_admin']), 403);
@@ -171,14 +234,19 @@ class UserController extends Controller
             if ($request->input('purpose') === ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE) {
                 $context = TeachingBackupRestoreSelection::validated($request, confirmation: true);
             }
+            if ($request->input('purpose') === ProfileSecurityConfirmation::TEACHING_BACKUP_RESTORE) {
+                $request->validate(['context' => ['nullable', 'array:'.TeachingBackupRestoreSelection::LEGACY_FIELDS]]);
+                $context = TeachingBackupRestoreSelection::validatedLegacy($request, confirmation: true) ?: null;
+            }
             if ($request->input('purpose') === ProfileSecurityConfirmation::TEACHING_BACKUP_PORTAL_RECOVERY) {
-                $request->validate(['context' => ['required', 'array:confirm_missing_only'], 'context.confirm_missing_only' => ['accepted']]);
-                $context = TeachingBackupRestoreSelection::MISSING_PORTAL_FILES;
+                $request->validate(['context' => ['required', 'array:confirm_missing_only,'.TeachingBackupRestoreSelection::LEGACY_DIGEST], 'context.confirm_missing_only' => ['accepted']]);
+                $context = TeachingBackupRestoreSelection::MISSING_PORTAL_FILES + TeachingBackupRestoreSelection::validatedLegacy($request, confirmation: true, missingFilesOnly: true);
             }
         }
         if (in_array($request->input('purpose'), [
             ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT,
             ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE,
+            ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_DELETE,
         ], true)) {
             abort_unless($user->school_id && $user->hasAnyRole(['admin', 'super_admin', 'teaching_admin', 'teacher']), 403);
             $target = $request->validate(['target_id' => ['required', 'integer', 'min:1']])['target_id'];

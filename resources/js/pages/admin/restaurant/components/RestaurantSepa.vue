@@ -70,9 +70,17 @@
                                             variant="tonal"
                                             size="small"
                                             rounded="lg"
-                                            prepend-icon="mdi-printer"
-                                            @click="openPrint(user.flow_uuid)">
-                                            Drucken
+                                            prepend-icon="mdi-file-document-outline"
+                                            :disabled="mandateRequestAbort !== null"
+                                            @click="confirmMandate(user.flow_uuid, 'preview')">
+                                            Mandat ansehen
+                                        </v-btn>
+                                        <v-btn
+                                            variant="text"
+                                            size="small"
+                                            :disabled="mandateRequestAbort !== null"
+                                            @click="confirmMandate(user.flow_uuid, 'archive')">
+                                            Verschlüsselt speichern
                                         </v-btn>
                                     </div>
                                 </div>
@@ -95,15 +103,46 @@
                     </div>
                 </template>
             </div>
-            <ProfileSecurityConfirmation v-model="exportConfirmation" purpose="sepa-export" @confirmed="downloadMandate" />
+            <ProfileSecurityConfirmation v-model="exportConfirmation" purpose="sepa-export"
+                :title="mandateOperation === 'archive' ? 'Verschlüsseltes SEPA-Archiv erstellen' : 'SEPA-Mandat ansehen'"
+                :context="mandateToOpen ? { flow_uuid: mandateToOpen, operation: mandateOperation } : null"
+                @confirmed="openMandate" />
+            <v-dialog
+                v-if="mandatePreview || mandateArchive"
+                :model-value="true"
+                max-width="900"
+                :aria-label="mandateArchive ? 'Verschlüsseltes SEPA-Archiv' : 'SEPA-Mandat'"
+                @update:model-value="closeMandate">
+                <v-card class="restaurant-sepa__protected">
+                    <v-card-title>{{ mandateArchive ? 'Verschlüsseltes SEPA-Archiv' : 'SEPA-Mandat' }}</v-card-title>
+                    <v-card-text>
+                        <iframe v-if="mandatePreview" class="restaurant-sepa__preview" title="SEPA-Mandat"
+                            sandbox referrerpolicy="no-referrer" :srcdoc="mandatePreview"></iframe>
+                        <template v-else>
+                            <p>Bewahren Sie den Archivschlüssel getrennt vom ZIP auf. Er wird nur hier angezeigt.</p>
+                            <v-text-field class="mt-3" label="Archivschlüssel" :model-value="mandateArchive.key"
+                                readonly autocomplete="off" :spellcheck="false" />
+                            <p>Zum Öffnen benötigen Sie ein Programm für AES-verschlüsselte ZIP-Dateien.</p>
+                        </template>
+                        <p class="mt-3 text-body-2">Die Ansicht schließt sich nach 90 Sekunden oder beim Verlassen der Seite.</p>
+                    </v-card-text>
+                    <v-card-actions>
+                        <v-spacer />
+                        <v-btn variant="text" @click="closeMandate">Schließen</v-btn>
+                        <v-btn v-if="mandateArchive" :href="mandateArchive.url" download="SEPA-Mandat.zip"
+                            color="primary">Verschlüsseltes ZIP speichern</v-btn>
+                    </v-card-actions>
+                </v-card>
+            </v-dialog>
         </ItsGridBox>
     </v-col>
 </template>
 
 <script>
+import { markRaw } from 'vue'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
-import { printSepaMandate } from '@/actions/App/Http/Controllers/Admin/Restaurant/RestaurantUserController'
+import { archiveSepaMandate, previewSepaMandate } from '@/actions/App/Http/Controllers/Admin/Restaurant/RestaurantUserController'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 
 export default {
@@ -120,12 +159,25 @@ export default {
             isLoading: false,
             errorMessage: '',
             exportConfirmation: false,
-            mandateToPrint: null,
+            mandateToOpen: null,
+            mandateOperation: 'preview',
+            mandatePreview: null,
+            mandateArchive: null,
+            mandateTimeout: null,
+            mandateRequestAbort: null,
         }
     },
 
     mounted() {
         this.loadSepaUsers()
+        window.addEventListener('pagehide', this.clearMandate)
+        document.addEventListener('visibilitychange', this.clearHiddenMandate)
+    },
+
+    beforeUnmount() {
+        window.removeEventListener('pagehide', this.clearMandate)
+        document.removeEventListener('visibilitychange', this.clearHiddenMandate)
+        this.clearMandate()
     },
 
     computed: {
@@ -143,40 +195,73 @@ export default {
             await this.loadSepaUsers(page)
         },
 
-        openPrint(flowUuid) {
-            if (!flowUuid) return
+        confirmMandate(flowUuid, operation) {
+            if (!flowUuid || this.mandateRequestAbort) return
 
-            this.mandateToPrint = flowUuid
+            this.closeMandate()
+            this.mandateToOpen = flowUuid
+            this.mandateOperation = operation
             this.exportConfirmation = true
         },
 
-        async downloadMandate() {
-            const flowUuid = this.mandateToPrint
-            this.mandateToPrint = null
-            if (!flowUuid) return
+        async openMandate() {
+            const flowUuid = this.mandateToOpen
+            const operation = this.mandateOperation
+            this.mandateToOpen = null
+            if (!flowUuid || this.mandateRequestAbort) return
 
+            const controller = markRaw(new AbortController())
+            this.mandateRequestAbort = controller
             try {
-                const response = await axios.get(printSepaMandate.url(flowUuid), {
-                    responseType: 'blob',
-                    headers: { Accept: 'application/pdf, application/json' },
+                const endpoint = operation === 'archive' ? archiveSepaMandate : previewSepaMandate
+                const { data } = await axios.post(endpoint.url(flowUuid), {}, {
+                    headers: { Accept: 'application/json' },
+                    signal: controller.signal,
                 })
-                const url = URL.createObjectURL(response.data)
-                try {
-                    const link = document.createElement('a')
-                    link.href = url
-                    link.download = 'SEPA-Mandat.pdf'
-                    link.click()
-                } finally {
-                    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+                if (controller.signal.aborted) return
+                if (!(data.expires_in > 0 && data.expires_in <= 90)) throw new Error('Invalid SEPA response')
+                if (operation === 'archive') {
+                    if (data.filename !== 'SEPA-Mandat.zip' || !/^[a-f0-9]{48}$/.test(data.key)) throw new Error('Invalid SEPA archive')
+                    const bytes = Uint8Array.from(atob(data.archive), (character) => character.charCodeAt(0))
+                    const archive = new Blob([bytes], { type: 'application/zip' })
+                    this.mandateArchive = { key: data.key, url: URL.createObjectURL(archive) }
+                } else {
+                    if (typeof data.preview !== 'string' || !data.preview) throw new Error('Invalid SEPA response')
+                    this.mandatePreview = data.preview
                 }
+                this.mandateTimeout = window.setTimeout(this.closeMandate, data.expires_in * 1000)
             } catch (error) {
+                if (controller.signal.aborted) return
+
                 useNotificationStore().notify({
                     status: error.response?.status,
-                    message: 'Das SEPA-Mandat konnte nicht heruntergeladen werden.',
+                    message: 'Das SEPA-Mandat konnte nicht geöffnet werden.',
                     type: 'error',
                     timeout: 3000,
                 })
+            } finally {
+                if (this.mandateRequestAbort === controller) this.mandateRequestAbort = null
             }
+        },
+
+        closeMandate() {
+            window.clearTimeout(this.mandateTimeout)
+            this.mandateTimeout = null
+            if (this.mandateArchive) URL.revokeObjectURL(this.mandateArchive.url)
+            this.mandateArchive = null
+            this.mandatePreview = null
+        },
+
+        clearHiddenMandate() {
+            if (document.visibilityState === 'hidden') this.clearMandate()
+        },
+
+        clearMandate() {
+            this.mandateRequestAbort?.abort()
+            this.mandateRequestAbort = null
+            this.mandateToOpen = null
+            this.exportConfirmation = false
+            this.closeMandate()
         },
 
         async loadSepaUsers(page = 1) {
@@ -287,9 +372,23 @@ export default {
 
 .restaurant-sepa__actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-end;
     justify-content: flex-end;
     flex: 0 0 auto;
+}
+
+.restaurant-sepa__preview {
+    display: block;
+    width: 100%;
+    height: min(60vh, 60rem);
+    border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+@media print {
+    .restaurant-sepa__protected {
+        display: none;
+    }
 }
 
 .restaurant-sepa__meta-row {

@@ -11,7 +11,7 @@
                 <v-btn color="primary" variant="text" prepend-icon="mdi-arrow-left" @click="selectedId = null">Übersicht</v-btn>
             </div>
             <p v-if="loading && !state" class="zero-loading" role="status">Koordination wird geladen …</p>
-            <p v-if="setupOpen && !classesOnly && !roomsOnly && (editing || draftWarning)" class="zero-help mb-3" role="status">{{ editingRoomId ? 'Änderungen speichern gilt nur für diesen Raum. Abbruch lässt die gespeicherten Angaben unverändert.' : draftWarning || 'Deine Eingaben bleiben als Entwurf in diesem Browser erhalten, bis du speicherst.' }}</p>
+            <p v-if="setupOpen && !classesOnly && !roomsOnly && (editing || draftWarning)" class="zero-help mb-3" role="status">{{ editingRoomId ? 'Änderungen speichern gilt nur für diesen Raum. Abbruch lässt die gespeicherten Angaben unverändert.' : draftWarning || 'Prüfungsdaten und Raumaufbau werden als Entwurf gesichert. Ungespeicherte Namen und Zuteilungen bleiben nur im geöffneten Tab erhalten.' }}</p>
             <MaturaSetup v-if="setupOpen" :key="setupKey || setupYear" :roster="roster.students" :schoolyear-id="setupYear" :existing="editing ? state : null" :busy="busy" :draft="editingRoomId || classesOnly || roomsOnly ? null : setupDraft" :basics-only="!editing" :classes-only="classesOnly" :rooms-only="roomsOnly" :initial-step="editing ? editingSetupStep : null" :room-only="Boolean(editingRoomId)" :initial-room-index="editingRoomIndex" @draft="persistDraft" @save="saveSetup" @cancel="cancelSetup" />
             <template v-else-if="state && state.actor.manager">
                 <nav class="zero-tabs" aria-label="00-Manager Ansichten"><button :class="{ active: tab === 'setup' }" :aria-pressed="tab === 'setup'" @click="tab = 'setup'">Vorbereitung</button><button :class="{ active: tab === 'access' }" :aria-pressed="tab === 'access'" @click="openAccess">Aufsichten & Start</button><button :class="{ active: tab === 'live' }" :aria-pressed="tab === 'live'" @click="tab = 'live'">Live-Übersicht</button><button :class="{ active: tab === 'report' }" :aria-pressed="tab === 'report'" @click="tab = 'report'">Protokoll & PDF</button></nav>
@@ -109,7 +109,7 @@ import MaturaBoard from './MaturaBoard.vue'
 import MaturaSetup from './MaturaSetup.vue'
 import MaturaReport from './MaturaReport.vue'
 import { errorMessage, operationKey, time } from './maturaFormat'
-import { setupDraftScope, setupDraftKey, readSetupDraft, readActiveSetup, writeSetupDraft, removeSetupDraft } from './maturaSetupDraft'
+import { setupDraftScope, setupDraftKey, readSetupDraft, readActiveSetup, writeSetupDraft, removeSetupDraft, retainTabDraftsForScope, scrubSetupDraftStorage } from './maturaSetupDraft'
 import '../../../../../css/matura-manager.css'
 const adminStore = useAdminStore()
 const route = useRoute()
@@ -452,6 +452,7 @@ watch(() => route.query.matura, (id) => {
     if (value && !selectedId.value) void router.replace({ query: { ...route.query, matura: undefined } })
 })
 watch(() => `${schoolyearId.value}:${draftScope.value}`, () => {
+    retainTabDraftsForScope(draftScope.value)
     contextVersion++
     sessions.value = []
     currentPage.value = 1
@@ -463,7 +464,7 @@ watch(() => `${schoolyearId.value}:${draftScope.value}`, () => {
     void refresh()
 }, { flush: 'sync' })
 async function poll() { if (destroyed) return; if (!document.hidden && !busy.value) await loadState(); timer = setTimeout(poll, 3000) }
-onMounted(async () => { await refresh(); poll() })
+onMounted(async () => { scrubSetupDraftStorage(); await refresh(); poll() })
 onBeforeUnmount(() => { destroyed = true; clearTimeout(timer) })
 </script>
 <style scoped>

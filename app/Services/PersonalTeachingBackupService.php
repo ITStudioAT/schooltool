@@ -71,17 +71,15 @@ class PersonalTeachingBackupService
     public function __construct(
         private PersonalTeachingBackupRecoveryService $recovery,
         private TeachingFileRollback $fileRollback,
+        private PersonalTeachingBackupStorage $backups,
     ) {}
 
     public function create(User $user): PersonalTeachingBackup
     {
-        return DB::transaction(function () use ($user): PersonalTeachingBackup {
-            $user = User::query()->lockForUpdate()->findOrFail($user->id);
-            $payload = $this->snapshot($user);
+        return $this->backups->create($user, function (User $owner): PersonalTeachingBackup {
+            $payload = $this->snapshot($owner);
 
-            return PersonalTeachingBackup::query()->create([
-                'user_id' => $user->id,
-                'school_id' => $user->school_id,
+            return new PersonalTeachingBackup([
                 'payload' => $payload,
                 'summary' => [
                     'courses' => count($payload['tables']['teaching_courses']),

@@ -1,4 +1,5 @@
 import {
+    confirmImport,
     deleteTeachers,
     importStatus,
     index,
@@ -15,5 +16,6 @@ export const teachersListApi = Object.freeze({
     previewDeleteTeachers: () => previewDeleteTeachers.url(),
     deleteTeachers: () => deleteTeachers.url(),
     importStatus: () => importStatus.url(),
+    confirmImport: () => confirmImport.url(),
     upload: () => upload.url(),
 })

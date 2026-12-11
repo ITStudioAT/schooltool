@@ -7,6 +7,7 @@ use App\Models\TeachingCurriculum;
 use App\Models\TeachingImportedCurriculum;
 use App\Models\User;
 use App\Services\Teaching\TeachingExplanationCatalog;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -32,7 +33,17 @@ test('curriculum package preserves stable explanation assignments without public
 });
 
 beforeEach(function () {
-    Storage::fake('local');
+    // Keep the path to the ZIP reopened during adoption within Windows libzip limits.
+    $temporaryRoot = realpath(sys_get_temp_dir());
+    expect($temporaryRoot)->toBeString();
+    $archiveDisk = $temporaryRoot.DIRECTORY_SEPARATOR.'st-curr-'.bin2hex(random_bytes(6));
+    expect(mkdir($archiveDisk, 0700))->toBeTrue();
+    $this->beforeApplicationDestroyed(static function () use ($archiveDisk): void {
+        if (realpath($archiveDisk) === $archiveDisk && ! is_link($archiveDisk)) {
+            (new Filesystem)->deleteDirectory($archiveDisk);
+        }
+    });
+    Storage::set('local', Storage::build(['driver' => 'local', 'root' => $archiveDisk, 'throw' => true]));
     Storage::fake('s3');
     config(['filesystems.default' => 'local']);
 

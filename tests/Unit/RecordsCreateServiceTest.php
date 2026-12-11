@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\RecordsCreateService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -47,15 +48,10 @@ describe('initRecords', function () {
             ->and(Role::where('name', 'studentstimetables_admin')->exists())->toBeTrue();
     });
 
-    it('creates super admin user for school', function () {
+    it('creates school records without provisioning a super admin', function () {
         $this->service->initRecords();
 
-        $user = User::where('email', 'kron@naturwelt.at')->first();
-
-        expect($user)->not->toBeNull()
-            ->and($user->hasRole('super_admin'))->toBeTrue()
-            ->and($user->first_name)->toBe('Günther')
-            ->and($user->last_name)->toBe('Kron');
+        expect(User::query()->exists())->toBeFalse();
     });
 
     it('does not create duplicate school on multiple calls', function () {
@@ -76,8 +72,8 @@ describe('initRecords', function () {
 
         expect(Schoolyear::where('school_id', $school1->id)->exists())->toBeTrue()
             ->and(Schoolyear::where('school_id', $school2->id)->exists())->toBeTrue()
-            ->and(User::where('school_id', $school1->id)->where('email', 'kron@naturwelt.at')->exists())->toBeTrue()
-            ->and(User::where('school_id', $school2->id)->where('email', 'kron@naturwelt.at')->exists())->toBeTrue();
+            ->and($school1->users()->exists())->toBeFalse()
+            ->and($school2->users()->exists())->toBeFalse();
     });
 
     it('creates schoolyears from config for each school', function () {
@@ -94,14 +90,15 @@ describe('initRecords', function () {
             ->and(Schoolyear::where('school_id', $school->id)->where('name', 'Test Year 2')->exists())->toBeTrue();
     });
 
-    it('sets user as active and confirmed', function () {
+    it('keeps an existing blocked and unverified account unchanged', function () {
+        $school = School::factory()->create();
+        $account = User::factory()->unverified()->create(['school_id' => $school->id, 'is_active' => false, 'confirmed_at' => null]);
         $this->service->initRecords();
 
-        $user = User::where('email', 'kron@naturwelt.at')->first();
-
-        expect($user->is_active)->toBe(1)
-            ->and($user->confirmed_at)->not->toBeNull()
-            ->and($user->email_verified_at)->not->toBeNull();
+        $account->refresh();
+        expect($account->isExplicitlyInactive())->toBeTrue()
+            ->and($account->confirmed_at)->toBeNull()
+            ->and($account->email_verified_at)->toBeNull();
     });
 
     it('creates Lehrertool licence', function () {
@@ -341,101 +338,113 @@ describe('checkOrCreateAdminRoles (private method behavior)', function () {
     });
 });
 
-describe('checkOrCreateAdmins (private method behavior)', function () {
-    it('creates admin with super_admin role', function () {
+describe('explicit first local superadmin setup', function () {
+    it('sets only a named account with a new hashed password and unverified address', function () {
+        config(['schooltool.sa_pw' => 'unused-shared-fixture']);
         $this->service->initRecords();
+        $school = School::firstOrFail();
+        $password = 'Named-Operator-Test-Secret!';
+        $user = $this->service->bootstrapLocalSuperAdmin($school->id, [
+            'first_name' => 'Named', 'last_name' => 'Operator', 'email' => 'named-operator@example.test',
+        ], $password);
 
-        $user = User::where('email', 'kron@naturwelt.at')->first();
-
-        expect($user)->not->toBeNull()
-            ->and($user->hasRole('super_admin'))->toBeTrue();
+        expect($user->first_name)->toBe('Named')
+            ->and($user->last_name)->toBe('Operator')
+            ->and($user->email)->toBe('named-operator@example.test')
+            ->and($user->hasRole('super_admin'))->toBeTrue()
+            ->and($user->email_verified_at)->toBeNull()
+            ->and($user->hasEnabledTwoFactorAuthentication())->toBeFalse()
+            ->and(Hash::check($password, $user->getAuthPassword()))->toBeTrue()
+            ->and(Hash::check('unused-shared-fixture', $user->getAuthPassword()))->toBeFalse();
     });
 
-    it('creates admin for each school', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-
-        $this->service->initRecords();
-
-        expect(User::where('school_id', $school1->id)->where('email', 'kron@naturwelt.at')->exists())->toBeTrue()
-            ->and(User::where('school_id', $school2->id)->where('email', 'kron@naturwelt.at')->exists())->toBeTrue();
-    });
-
-    it('associates admin with schoolyear when available', function () {
-        $this->service->initRecords();
-
-        $user = User::where('email', 'kron@naturwelt.at')->first();
-
-        expect($user->schoolyear_id)->not->toBeNull();
-    });
-});
-
-describe('checkOrCreateAdmin (private method behavior)', function () {
-    it('creates user with correct attributes', function () {
-        $this->service->initRecords();
-
-        $user = User::where('email', 'kron@naturwelt.at')->first();
-
-        expect($user->first_name)->toBe('Günther')
-            ->and($user->last_name)->toBe('Kron')
-            ->and($user->email)->toBe('kron@naturwelt.at')
-            ->and($user->is_active)->toBe(1);
-    });
-
-    it('sets password from environment variable', function () {
-        $this->service->initRecords();
-
-        $user = User::where('email', 'kron@naturwelt.at')->first();
-
-        expect($user->password)->not->toBeNull();
-    });
-
-    it('verifies and confirms user email', function () {
-        $this->service->initRecords();
-
-        $user = User::where('email', 'kron@naturwelt.at')->first();
-
-        expect($user->email_verified_at)->not->toBeNull()
-            ->and($user->confirmed_at)->not->toBeNull();
-    });
-
-    it('does not duplicate user when called multiple times', function () {
-        $this->service->initRecords();
-        $firstUser = User::where('email', 'kron@naturwelt.at')->first();
-
-        $this->service->initRecords();
-
-        expect(User::where('email', 'kron@naturwelt.at')->count())->toBe(1)
-            ->and(User::where('email', 'kron@naturwelt.at')->first()->id)->toBe($firstUser->id);
-    });
-
-    it('assigns role to existing user', function () {
+    it('rejects elevating an existing identity via local setup or routine maintenance', function () {
         $school = School::factory()->create();
-        $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
-
-        $existingUser = User::factory()->create([
-            'school_id' => $school->id,
-            'schoolyear_id' => $schoolyear->id,
-            'email' => 'kron@naturwelt.at',
-        ]);
-
-        Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
-
+        $uncertified = User::factory()->unverified()->create(['school_id' => $school->id, 'email' => 'kron@naturwelt.at']);
         $this->service->initRecords();
 
-        expect($existingUser->fresh()->hasRole('super_admin'))->toBeTrue();
+        expect(fn () => $this->service->bootstrapLocalSuperAdmin($school->id, [
+            'first_name' => 'Named', 'last_name' => 'Operator', 'email' => $uncertified->email,
+        ], 'Named-Operator-Test-Secret!'))->toThrow(DomainException::class, 'Die E-Mail-Adresse ist bereits einem Konto dieser Schule zugeordnet.');
+        expect($uncertified->fresh()->hasRole('super_admin'))->toBeFalse()
+            ->and($uncertified->fresh()->email_verified_at)->toBeNull();
     });
 
-    it('handles null schoolyear gracefully', function () {
-        $school = School::factory()->create();
-
-        Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
-
+    it('never provisions a second superadmin even for a different school', function () {
+        $initial = School::factory()->create();
+        $second = School::factory()->create();
         $this->service->initRecords();
+        $this->service->bootstrapLocalSuperAdmin($initial->id, [
+            'first_name' => 'First', 'last_name' => 'Operator', 'email' => 'first@example.test',
+        ], 'Named-Operator-Test-Secret!');
 
-        $user = User::where('school_id', $school->id)->where('email', 'kron@naturwelt.at')->first();
+        expect(fn () => $this->service->bootstrapLocalSuperAdmin($second->id, [
+            'first_name' => 'Second', 'last_name' => 'Operator', 'email' => 'second@example.test',
+        ], 'Second-Operator-Test-Secret!'))->toThrow(DomainException::class, 'Es gibt bereits ein Superadmin-Konto.');
+        expect($second->users()->exists())->toBeFalse();
+    });
 
-        expect($user)->not->toBeNull();
+    it('requires an interactive local command to provision an operator', function () {
+        $this->service->initRecords();
+        $school = School::firstOrFail();
+        $this->artisan('records:create', ['--bootstrap-super-admin' => (string) $school->id, '--no-interaction' => true])
+            ->expectsOutputToContain('interaktive lokale Konsole')
+            ->assertFailed();
+        expect(User::query()->exists())->toBeFalse();
+    });
+
+    it('blocks manual provisioning in production before writing an account', function () {
+        $this->service->initRecords();
+        $school = School::firstOrFail();
+        $environment = $this->app['env'];
+        $this->app->instance('env', 'production');
+        try {
+            expect(fn () => $this->service->bootstrapLocalSuperAdmin($school->id, [
+                'first_name' => 'First', 'last_name' => 'Operator', 'email' => 'operator@example.test',
+            ], 'Named-Operator-Test-Secret!'))->toThrow(DomainException::class, 'Die manuelle Ersteinrichtung ist nur auf einem lokalen System möglich.');
+        } finally {
+            $this->app->instance('env', $environment);
+        }
+        expect(User::query()->exists())->toBeFalse();
+    });
+
+    it('provisions an operator only after showing the exact school and mailbox for confirmation', function () {
+        $this->service->initRecords();
+        $school = School::firstOrFail();
+        $password = 'Named-Operator-Test-Secret!';
+        $this->artisan('records:create', ['--bootstrap-super-admin' => (string) $school->id])
+            ->expectsQuestion('E-Mail-Adresse des ersten Superadmins', 'verified-after-setup@example.test')
+            ->expectsQuestion('Vorname', 'First')
+            ->expectsQuestion('Nachname', 'Operator')
+            ->expectsConfirmation("Erstes Superadmin-Konto für verified-after-setup@example.test in {$school->long_name} (Nr. {$school->id}) anlegen?", 'yes')
+            ->expectsQuestion('Passwort aus dem Passwortmanager eingeben', $password)
+            ->expectsQuestion('Passwort wiederholen', $password)
+            ->doesntExpectOutputToContain($password)
+            ->assertSuccessful();
+
+        $user = $school->users()->sole();
+        expect($user->email)->toBe('verified-after-setup@example.test')
+            ->and($user->email_verified_at)->toBeNull()
+            ->and($user->hasRole('super_admin'))->toBeTrue()
+            ->and(Hash::check($password, $user->getAuthPassword()))->toBeTrue();
+    });
+
+    it('does not provision an operator after mismatched hidden password inputs', function () {
+        $this->service->initRecords();
+        $school = School::firstOrFail();
+        $email = 'operator@example.test';
+
+        $this->artisan('records:create', ['--bootstrap-super-admin' => (string) $school->id])
+            ->expectsQuestion('E-Mail-Adresse des ersten Superadmins', $email)
+            ->expectsQuestion('Vorname', 'First')
+            ->expectsQuestion('Nachname', 'Operator')
+            ->expectsConfirmation("Erstes Superadmin-Konto für {$email} in {$school->long_name} (Nr. {$school->id}) anlegen?", 'yes')
+            ->expectsQuestion('Passwort aus dem Passwortmanager eingeben', 'Named-Operator-Test-Secret!')
+            ->expectsQuestion('Passwort wiederholen', 'Other-Operator-Test-Secret!')
+            ->expectsOutputToContain('stimmen nicht überein')
+            ->assertFailed();
+
+        expect(User::query()->exists())->toBeFalse();
     });
 });
 
@@ -500,7 +509,7 @@ describe('integration scenarios', function () {
         expect(School::count())->toBeGreaterThan(0)
             ->and(Schoolyear::count())->toBeGreaterThan(0)
             ->and(Role::query()->pluck('name')->all())->toEqualCanonicalizing([...$migratedRoles, ...$standardRoles])
-            ->and(User::count())->toBeGreaterThan(0);
+            ->and(User::count())->toBe(0);
     });
 
     it('is idempotent when called multiple times', function () {
@@ -516,13 +525,16 @@ describe('integration scenarios', function () {
             ->and(Role::count())->toBe($roleCount);
     });
 
-    it('creates complete user with all relationships', function () {
+    it('associates the explicitly provisioned operator with the selected school and year', function () {
         $this->service->initRecords();
+        $school = School::firstOrFail();
 
-        $user = User::where('email', 'kron@naturwelt.at')->first();
+        $user = $this->service->bootstrapLocalSuperAdmin($school->id, [
+            'email' => 'operator@example.test', 'first_name' => 'Local', 'last_name' => 'Operator',
+        ], 'Named-Operator-Test-Secret!');
 
         expect($user)->not->toBeNull()
-            ->and($user->school_id)->not->toBeNull()
+            ->and($user->school_id)->toBe($school->id)
             ->and($user->schoolyear_id)->not->toBeNull()
             ->and($user->hasRole('super_admin'))->toBeTrue()
             ->and(School::find($user->school_id))->not->toBeNull()
@@ -537,7 +549,7 @@ describe('integration scenarios', function () {
 
         expect(School::where('short_name', 'Existing')->exists())->toBeTrue()
             ->and(Schoolyear::where('school_id', $existingSchool->id)->exists())->toBeTrue()
-            ->and(User::where('school_id', $existingSchool->id)->where('email', 'kron@naturwelt.at')->exists())->toBeTrue();
+            ->and($existingSchool->users()->exists())->toBeFalse();
     });
 
     it('maintains data integrity across multiple schools', function () {
@@ -549,7 +561,7 @@ describe('integration scenarios', function () {
 
         foreach ($schools as $school) {
             expect(Schoolyear::where('school_id', $school->id)->exists())->toBeTrue()
-                ->and(User::where('school_id', $school->id)->where('email', 'kron@naturwelt.at')->exists())->toBeTrue();
+                ->and($school->users()->exists())->toBeFalse();
         }
     });
 });
@@ -564,15 +576,12 @@ describe('edge cases', function () {
         expect(Schoolyear::count())->toBeGreaterThan(0);
     });
 
-    it('handles missing environment password', function () {
+    it('seeds without using an environment password', function () {
         Config::set('schooltool.sa_pw');
 
         $this->service->initRecords();
 
-        $user = User::where('email', 'kron@naturwelt.at')->first();
-
-        expect($user)->not->toBeNull()
-            ->and($user->password)->not->toBeEmpty();
+        expect(User::query()->exists())->toBeFalse();
     });
 
     it('preserves existing school attributes', function () {
@@ -591,15 +600,15 @@ describe('edge cases', function () {
             ->and($school->logo)->toBe('custom.png');
     });
 
-    it('handles user without schoolyear assignment', function () {
+    it('initializes a missing year without creating an account', function () {
         $school = School::factory()->create();
 
         Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
 
         $this->service->initRecords();
 
-        // Even if schoolyear is missing initially, user should be created
-        expect(User::where('school_id', $school->id)->where('email', 'kron@naturwelt.at')->exists())->toBeTrue();
+        expect($school->schoolyears()->exists())->toBeTrue()
+            ->and($school->users()->exists())->toBeFalse();
     });
 });
 

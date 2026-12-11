@@ -953,6 +953,29 @@ describe('00-Manager selected schoolyear', () => {
         expect(axios.put).not.toHaveBeenCalled()
     })
 
+    it('cleans stored candidate details when reopening Matura and repopulates assignments from the current server state', async () => {
+        const saved = roomFixture()
+        Object.assign(saved.session, { can_manage: true, selected_classes: ['8B'] })
+        const scope = setupDraftScope(7, 8, 10)
+        const key = setupDraftKey(scope, 1)
+        const draft = draftFixture({ activeStep: 1, roomIndex: 1, form: {
+            ...draftFixture().form, selected_classes: ['8B'], rooms: saved.rooms.map((room) => ({
+                ...room, student_ids: [839124], manualText: 'Alter privater Testname', classFilter: '', search: 'Alte Namenssuche',
+            })),
+        } })
+        window.localStorage.setItem(key, JSON.stringify({ version: 1, updatedAt: 123, data: draft }))
+        window.sessionStorage.setItem(`${scope}:active`, JSON.stringify({ version: 1, updatedAt: 123, data: { sessionId: 1 } }))
+        mountManager(true)
+
+        expect(await screen.findByPlaceholderText('Nachname Vorname')).toHaveValue('Gast B')
+        expect(screen.getByPlaceholderText('Nachname oder Vorname')).toHaveValue('')
+        expect(screen.getByRole('checkbox', { name: /Müller Änne/ })).toBeChecked()
+        const stored = JSON.parse(window.localStorage.getItem(key)!)
+        expect(stored.data.form.rooms).toEqual(saved.rooms.map((room) => ({ ...room, classFilter: '' })))
+        expect(window.localStorage.getItem(key)).not.toContain('Gast B')
+        expect(axios.put).not.toHaveBeenCalled()
+    })
+
     it('preserves older local preparation for later editing without submitting it during creation', async () => {
         const students = [
             { id: 1, first_name: 'Änne', last_name: 'Müller', class: '8A' },

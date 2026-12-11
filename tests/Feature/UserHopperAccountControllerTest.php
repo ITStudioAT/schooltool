@@ -50,18 +50,21 @@ beforeEach(function () {
         'long_name' => 'Main School',
         'short_name' => 'MAIN',
         'email' => 'main@example.com',
+        'is_selectable' => true,
     ]);
 
     $this->otherSchool = School::factory()->create([
         'long_name' => 'Second School',
         'short_name' => 'SEC',
         'email' => 'second@example.com',
+        'is_selectable' => true,
     ]);
 
     $this->thirdSchool = School::factory()->create([
         'long_name' => 'Third School',
         'short_name' => 'THI',
         'email' => 'third@example.com',
+        'is_selectable' => false,
     ]);
 
     $this->schoolyear = Schoolyear::factory()->create([
@@ -186,59 +189,107 @@ test('logging into the target in another browser does not complete the first bro
     $this->assertDatabaseCount('hopper_verified_links', 0);
 });
 
-test('admin shell user can load switchable schools and search matching accounts', function () {
-    $sameEmailTarget = User::factory()->create([
-        'school_id' => $this->thirdSchool->id,
-        'schoolyear_id' => $this->thirdSchoolyear->id,
-        'last_name' => 'Teacher',
-        'first_name' => 'Anna',
-        'email' => 'anna.shared@example.com',
-    ]);
-    $sameEmailTarget->assignRole('teacher');
-
-    $otherSameLastName = User::factory()->create([
-        'school_id' => $this->otherSchool->id,
-        'schoolyear_id' => $this->otherSchoolyear->id,
-        'last_name' => 'Teacher',
-        'first_name' => 'Berta',
-        'email' => 'berta.teacher@example.com',
-    ]);
-    $otherSameLastName->assignRole('teacher');
-
+test('Hopp school selection exposes only the public admin login directory', function () {
     $this->actingAs($this->currentUser, 'sanctum');
 
+    $this->getJson('/api/admin/hopper_accounts/schools')
+        ->assertOk()
+        ->assertExactJson(['data' => [
+            ['id' => $this->school->id, 'long_name' => 'Main School'],
+            ['id' => $this->otherSchool->id, 'long_name' => 'Second School'],
+        ]]);
     $this->postJson('/api/admin/hopper_accounts/load_switchable_schools', [
-        'email' => 'anna.shared@example.com',
-    ])->assertOk()
-        ->assertJsonCount(1)
-        ->assertJsonPath('0.id', $this->thirdSchool->id)
-        ->assertJsonPath('0.long_name', 'Third School');
-
+        'email' => $this->targetUser->email,
+    ])->assertNotFound();
     $this->postJson('/api/admin/hopper_accounts/search_users', [
         'last_name' => 'Teacher',
-    ])->assertOk()
-        ->assertJsonFragment([
-            'email' => $this->targetUser->email,
-        ])
-        ->assertJsonFragment([
-            'email' => $otherSameLastName->email,
-        ]);
+    ])->assertNotFound();
 });
 
-test('reciprocal legacy bookmarks only start a normal login', function () {
+test('enrollment starts the same login for a known, absent or inactive target', function (string $targetState) {
+    $requestedEmail = $this->targetUser->email;
+    if ($targetState === 'absent') {
+        $this->targetUser->forceFill(['email' => 'different-account@example.test'])->save();
+    } elseif ($targetState === 'inactive') {
+        $this->targetUser->forceFill(['is_active' => false])->save();
+    }
+    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+
+    carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', [
+        'school_id' => $this->otherSchool->id,
+        'email' => $requestedEmail,
+    ])->assertAccepted()->assertExactJson([
+        'reauthentication_required' => true,
+        'redirect' => '/admin/login',
+        'login_hint' => [
+            'email' => $requestedEmail,
+            'school_id' => $this->otherSchool->id,
+            'school_label' => 'Second School',
+        ],
+    ]));
+
+    $this->assertGuest('web');
+    $this->assertDatabaseCount('hopper_verified_links', 0);
+})->with(['known', 'absent', 'inactive']);
+
+test('an exact school number still supports known accounts in unlisted institutions', function () {
+    $this->otherSchool->forceFill(['is_selectable' => false])->save();
+    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', [
+        'school_id' => $this->otherSchool->id,
+        'email' => $this->targetUser->email,
+    ])->assertAccepted()->assertJsonPath('login_hint.school_label', null));
+
+    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->targetUser, 'target-password')->assertOk());
+    $this->assertDatabaseCount('hopper_verified_links', 1);
+});
+
+test('successful authentication at a different school does not finish pending enrollment', function () {
+    $otherAccount = User::factory()->create([
+        'email' => $this->targetUser->email,
+        'school_id' => $this->thirdSchool->id,
+        'schoolyear_id' => $this->thirdSchoolyear->id,
+        'password' => Hash::make('third-password'),
+    ])->assignRole('teacher');
+    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', [
+        'school_id' => $this->otherSchool->id,
+        'email' => $this->targetUser->email,
+    ])->assertAccepted());
+    carryHopperBrowserSession($this, hopperPasswordLogin($this, $otherAccount, 'third-password')->assertOk());
+
+    $this->assertAuthenticatedAs($otherAccount, 'web');
+    $this->assertDatabaseCount('hopper_verified_links', 0);
+});
+
+test('the enrollment rate limit counts attempts without a recent source proof', function () {
+    $this->actingAs($this->currentUser, 'web')->withHeader('Origin', config('app.url'));
+    $identity = ['school_id' => $this->otherSchool->id, 'email' => $this->targetUser->email];
+
+    foreach (range(1, 5) as $attempt) {
+        $this->postJson('/api/admin/hopper_accounts', $identity)->assertStatus(428);
+    }
+
+    $this->postJson('/api/admin/hopper_accounts', $identity)->assertTooManyRequests();
+});
+
+test('unverified legacy bookmarks expose no identity and can be verified again by normal login', function () {
     $this->currentUser->forceFill(['hopper_account_ids' => [$this->targetUser->id]])->save();
     $this->targetUser->forceFill(['hopper_account_ids' => [$this->currentUser->id]])->save();
     carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
 
-    carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
+    $this->getJson('/api/admin/hopper_accounts')->assertOk()->assertExactJson(['data' => []]);
+    $this->postJson('/api/admin/hopper_accounts/switch', [
         'target_user_id' => $this->targetUser->id,
-    ])->assertAccepted()
-        ->assertJsonPath('reauthentication_required', true)
-        ->assertJsonPath('login_hint.email', $this->targetUser->email)
-        ->assertJsonMissingPath('token'));
+    ])->assertForbidden()->assertJsonMissingPath('login_hint');
+    $this->assertAuthenticatedAs($this->currentUser, 'web');
 
-    $this->assertGuest('web');
-    $this->assertDatabaseCount('hopper_verified_links', 0);
+    carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', [
+        'school_id' => $this->otherSchool->id,
+        'email' => $this->targetUser->email,
+    ])->assertAccepted());
+    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->targetUser, 'target-password')->assertOk());
+    $this->assertDatabaseCount('hopper_verified_links', 1);
 });
 
 test('a fast hop to a privileged account requires its own recent authenticator proof in this browser', function () {
@@ -264,6 +315,7 @@ test('a fast hop to a privileged account requires its own recent authenticator p
     ])->assertNoContent());
     $this->assertAuthenticatedAs($this->currentUser, 'web');
 
+    $this->travel(1)->minute();
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
         'target_user_id' => $this->targetUser->id,
     ])->assertNoContent());
@@ -273,7 +325,7 @@ test('a fast hop to a privileged account requires its own recent authenticator p
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
         'target_user_id' => $this->currentUser->id,
     ])->assertNoContent());
-    $this->travel(11)->minutes();
+    $this->travel(1)->minute();
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
         'target_user_id' => $this->targetUser->id,
     ])->assertAccepted()->assertJsonPath('reauthentication_required', true));

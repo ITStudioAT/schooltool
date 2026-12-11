@@ -28,6 +28,23 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
+it('queues the approved roster only after exact confirmation and only once', function () {
+    $preview = str_repeat('a', 64);
+    $path = "app/private/{$this->school->id}/excel/teachers_list_{$this->adminUser->id}.csv";
+    Cache::put(ImportTeachersListJob::approvalCacheKey($this->school->id, $this->adminUser->id), ['preview' => $preview, 'path' => $path]);
+    $url = '/api/admin/teachers_list/confirm_import';
+    $this->actingAs($this->adminUser)->withHeader('Origin', config('app.url'))
+        ->postJson($url, ['preview' => $preview])->assertStatus(428);
+    Queue::assertNothingPushed();
+
+    confirmSensitiveAdminAction($this, $this->adminUser, 'teacher-roster-import', context: ['preview' => $preview]);
+    $this->postJson($url, ['preview' => str_repeat('b', 64)])->assertConflict();
+    $this->postJson($url, ['preview' => $preview])->assertAccepted();
+    Queue::assertPushed(ImportTeachersListJob::class, fn (ImportTeachersListJob $job): bool => $job->path === $path && $job->approvedPreview === $preview);
+    $this->postJson($url, ['preview' => $preview])->assertConflict();
+    Queue::assertPushed(ImportTeachersListJob::class, 1);
+});
+
 it('removes only the unchanged previewed imported teachers with exact security confirmation and audit', function () {
     $teachers = collect(['anna', 'bea', 'cora'])->map(fn ($name) => Teacher::create([
         'school_id' => $this->school->id,

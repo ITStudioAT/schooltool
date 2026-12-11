@@ -14,10 +14,25 @@ class RestaurantSepaSettingsUpdateRequest extends FormRequest
 
     public function rules(): array
     {
+        return self::settingsRules('data');
+    }
+
+    public static function settingsRules(string $prefix): array
+    {
         return [
-            'data.restaurant_sepa_online_enabled' => ['required', 'boolean'],
-            'data.restaurant_sepa_payee' => ['nullable', 'string', 'max:5000'],
-            'data.restaurant_sepa_mandate_text' => ['nullable', 'string', 'max:10000'],
+            $prefix => ['required', 'array:restaurant_sepa_online_enabled,restaurant_sepa_payee,restaurant_sepa_mandate_text'],
+            $prefix.'.restaurant_sepa_online_enabled' => ['required', 'boolean'],
+            $prefix.'.restaurant_sepa_payee' => ['nullable', 'string', 'max:5000'],
+            $prefix.'.restaurant_sepa_mandate_text' => ['nullable', 'string', 'max:10000'],
+        ];
+    }
+
+    public static function confirmationContext(array $settings): array
+    {
+        return [
+            'restaurant_sepa_online_enabled' => (bool) $settings['restaurant_sepa_online_enabled'],
+            'restaurant_sepa_payee' => $settings['restaurant_sepa_payee'] ?? null,
+            'restaurant_sepa_mandate_text' => $settings['restaurant_sepa_mandate_text'] ?? null,
         ];
     }
 

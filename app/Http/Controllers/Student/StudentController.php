@@ -138,7 +138,7 @@ class StudentController extends Controller
             fn (User $candidate, ?Import116 $import): bool => app(AdminEmailCodes::class)->verify(
                 $candidate, AdminEmailCodePurpose::TeachingStudentLogin, $email, $validated['login_code'],
                 $service->loginCodeContext($candidate, $import, $schoolyearId, $request->session()->getId()),
-            ));
+            ), mailboxProof: true);
 
         if (! $user) {
             // Code ist ungültig

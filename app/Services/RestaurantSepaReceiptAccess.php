@@ -6,9 +6,11 @@ use App\Enums\AdminEmailCodePurpose;
 use App\Http\Middleware\RestrictRestaurantParentSession;
 use App\Models\RestaurantSepaMandate;
 use App\Models\User;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\URL;
 use Lab404\Impersonate\Services\ImpersonateManager;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
@@ -70,7 +72,7 @@ class RestaurantSepaReceiptAccess
         return $this->emailAddress($user) !== null ? 'email' : null;
     }
 
-    public function sendCode(Request $request, User $user, RestaurantSepaMandate $mandate): void
+    public function sendCode(Request $request, User $user, RestaurantSepaMandate $mandate, string $operation): void
     {
         if ($this->factor($user) !== 'email' || ($email = $this->emailAddress($user)) === null) {
             abort(403);
@@ -81,24 +83,33 @@ class RestaurantSepaReceiptAccess
             AdminEmailCodePurpose::RestaurantSepaReceipt,
             $email,
             'SEPA-Beleg im Restaurantportal bestätigen',
-            $this->context($request, $user, $mandate),
+            $this->context($request, $user, $mandate, $operation),
             portalMail: true,
         );
     }
 
-    public function verify(Request $request, User $user, RestaurantSepaMandate $mandate, string $code): bool
+    public function verify(Request $request, User $user, RestaurantSepaMandate $mandate, string $operation, string $code): bool
     {
         return match ($this->factor($user)) {
-            'authenticator' => $this->authenticator->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code),
+            'authenticator' => $this->verifyAuthenticator($user, $code),
             'email' => $this->codes->verify(
                 $user,
                 AdminEmailCodePurpose::RestaurantSepaReceipt,
                 $this->emailAddress($user),
                 $code,
-                $this->context($request, $user, $mandate),
+                $this->context($request, $user, $mandate, $operation),
             ),
             default => false,
         };
+    }
+
+    private function verifyAuthenticator(User $user, string $code): bool
+    {
+        try {
+            return Cache::lock('restaurant-sepa-factor:'.$user->getKey(), 10)->block(2, fn (): bool => $this->authenticator->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code));
+        } catch (LockTimeoutException) {
+            return false;
+        }
     }
 
     private function emailAddress(User $user): ?string
@@ -114,12 +125,13 @@ class RestaurantSepaReceiptAccess
         return null;
     }
 
-    private function context(Request $request, User $user, RestaurantSepaMandate $mandate): string
+    private function context(Request $request, User $user, RestaurantSepaMandate $mandate, string $operation): string
     {
         return implode(':', [
             $request->session()->getId(),
             $mandate->getKey(),
             $user->auth_session_version,
+            $operation,
         ]);
     }
 }

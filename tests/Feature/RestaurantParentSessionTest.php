@@ -194,18 +194,23 @@ it('restricts parent password sessions without changing the child password or di
 });
 
 it('preserves parent confinement when the restaurant SEPA flow logs the child in again', function () {
-    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_password', ['data' => [
-        ...$this->parentLoginData,
-        'password' => 'student-password',
-    ]])->assertOk();
-
+    SchoolTool::query()->where('school_id', $this->school->id)->update(['restaurant_sepa_online_enabled' => true]);
+    $confirmedAt = now();
+    $this->student->forceFill(['sepa_at' => $confirmedAt])->save();
     $mandate = RestaurantSepaMandate::query()->create([
         'user_id' => $this->student->id,
         'school_id' => $this->school->id,
         'flow_uuid' => (string) Str::uuid(),
         'status' => 'confirmed',
-        'confirmed_at' => now(),
+        'confirmed_at' => $confirmedAt,
     ]);
+
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_password', ['data' => [
+        ...$this->parentLoginData,
+        'password' => 'student-password',
+    ]])->assertOk()
+        ->assertJsonPath('status', 'LOGGED_IN')
+        ->assertSessionHas(RestrictRestaurantParentSession::SESSION_KEY, $this->student->id);
 
     $this->postJson('/api/homepage/restaurant/sepa/complete', ['data' => ['flow_uuid' => $mandate->flow_uuid]])
         ->assertOk()

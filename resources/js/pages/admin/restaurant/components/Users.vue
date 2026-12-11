@@ -155,8 +155,8 @@
                                     :color="user.has_sepa ? 'warning' : 'success'"
                                     :variant="user.has_sepa ? 'outlined' : 'flat'"
                                     :prepend-icon="user.has_sepa ? 'mdi-close-circle-outline' : 'mdi-check-circle-outline'"
-                                    :loading="sepaUserId === user.id || sepaRemovalUserId === user.id"
-                                    :disabled="sepaUserId === user.id || sepaRemovalUserId === user.id || user.roles?.includes('lunch_candidate')"
+                                    :loading="sepaUserId === user.id"
+                                    :disabled="sepaUserId === user.id || user.roles?.includes('lunch_candidate')"
                                     @click="toggleSepa(user)">
                                     {{ user.has_sepa ? 'SEPA entfernen' : 'SEPA bestätigen' }}
                                 </v-btn>
@@ -276,14 +276,22 @@
                         <v-btn
                             color="error"
                             variant="flat"
-                            :loading="sepaRemovalUserId === pendingSepaRemovalUser?.id"
-                            :disabled="sepaRemovalUserId === pendingSepaRemovalUser?.id"
                             @click="confirmSepaRemoval">
                             SEPA entfernen
                         </v-btn>
                     </v-card-actions>
                 </v-card>
             </v-dialog>
+            <ProfileSecurityConfirmation v-model="sepaConfirmationOpen" purpose="sepa-account-status"
+                :target-id="pendingSepaChange?.id ?? null"
+                :context="pendingSepaChange ? { has_sepa: pendingSepaChange.hasSepa } : null"
+                :title="pendingSepaChange?.hasSepa ? 'SEPA bestätigen' : 'SEPA entfernen bestätigen'"
+                @confirmed="applySepaChange" />
+            <ProfileSecurityConfirmation v-model="candidateConfirmationOpen" purpose="restaurant-candidate-delete"
+                :target-id="pendingCandidateChange?.id ?? null"
+                :context="pendingCandidateChange ? { action: pendingCandidateChange.action } : null"
+                title="Entfernen der Restaurant-Anmeldung bestätigen"
+                @confirmed="applyCandidateRemoval" />
         </ItsGridBox>
     </v-col>
 </template>
@@ -292,10 +300,11 @@
 import { mapState } from 'pinia'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import { useRestaurantUserStore } from '@/stores/admin/restaurant/RestaurantUserStore'
 
 export default {
-    components: { ItsGridBox, ImpersonateAccountButton },
+    components: { ItsGridBox, ImpersonateAccountButton, ProfileSecurityConfirmation },
 
     async beforeMount() {
         this.restaurantUserStore = useRestaurantUserStore()
@@ -309,10 +318,13 @@ export default {
             restaurantUserStore: null,
             searchDraft: '',
             sepaUserId: null,
-            sepaRemovalUserId: null,
+            sepaConfirmationOpen: false,
+            pendingSepaChange: null,
             confirmUserId: null,
             deleteUserId: null,
             deleteDialog: false,
+            candidateConfirmationOpen: false,
+            pendingCandidateChange: null,
             sepaDialog: false,
             pendingDeleteUser: null,
             pendingSepaRemovalUser: null,
@@ -362,7 +374,7 @@ export default {
 
     methods: {
         isCardBusy(user) {
-            return this.confirmUserId === user.id || this.deleteUserId === user.id || this.sepaUserId === user.id || this.sepaRemovalUserId === user.id
+            return this.confirmUserId === user.id || this.deleteUserId === user.id || this.sepaUserId === user.id
         },
         cardBusyStyle(user) {
             const base = { transition: 'opacity 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease' }
@@ -445,19 +457,13 @@ export default {
             this.syncFilterRoute()
             await this.restaurantUserStore.index(1)
         },
-        async toggleSepa(user) {
+        toggleSepa(user) {
             if (user?.has_sepa) {
                 this.openSepaRemovalDialog(user)
                 return
             }
 
-            this.sepaUserId = user?.id ?? null
-
-            try {
-                await this.restaurantUserStore.updateSepa(user.id, !user.has_sepa)
-            } finally {
-                this.sepaUserId = null
-            }
+            this.confirmSepaChange(user, true)
         },
         openSepaRemovalDialog(user) {
             this.pendingSepaRemovalUser = user ?? null
@@ -467,22 +473,28 @@ export default {
             this.sepaDialog = false
             this.pendingSepaRemovalUser = null
         },
-        async confirmSepaRemoval() {
-            if (!this.pendingSepaRemovalUser?.id) {
-                return
-            }
+        confirmSepaRemoval() {
+            this.confirmSepaChange(this.pendingSepaRemovalUser, false)
+            this.closeSepaRemovalDialog()
+        },
+        confirmSepaChange(user, hasSepa) {
+            if (!user?.id) return
+            this.pendingSepaChange = { id: user.id, hasSepa }
+            this.sepaConfirmationOpen = true
+        },
+        async applySepaChange() {
+            const change = this.pendingSepaChange
+            this.pendingSepaChange = null
+            if (!change) return
 
-            this.sepaRemovalUserId = this.pendingSepaRemovalUser.id
-
+            this.sepaUserId = change.id
             try {
-                const removed = await this.restaurantUserStore.updateSepa(this.pendingSepaRemovalUser.id, false)
-
-                if (removed) {
+                const updated = await this.restaurantUserStore.updateSepa(change.id, change.hasSepa)
+                if (updated && !change.hasSepa) {
                     await this.restaurantUserStore.index(this.currentPage)
-                    this.closeSepaRemovalDialog()
                 }
             } finally {
-                this.sepaRemovalUserId = null
+                this.sepaUserId = null
             }
         },
         async confirmRestaurantUser(user) {
@@ -506,21 +518,26 @@ export default {
             this.deleteDialog = false
             this.pendingDeleteUser = null
         },
-        async confirmDeleteCandidate() {
-            if (!this.pendingDeleteUser?.id) {
-                return
-            }
-
+        confirmDeleteCandidate() {
+            const user = this.pendingDeleteUser
+            if (!user?.id) return
             const targetPage = this.users.length === 1 && this.currentPage > 1 ? this.currentPage - 1 : this.currentPage
+            this.pendingCandidateChange = { id: user.id, targetPage, action: user.roles?.length > 1 ? 'remove-role' : 'delete-account' }
+            this.closeDeleteCandidateDialog()
+            this.candidateConfirmationOpen = true
+        },
+        async applyCandidateRemoval() {
+            const change = this.pendingCandidateChange
+            this.pendingCandidateChange = null
+            if (!change) return
 
-            this.deleteUserId = this.pendingDeleteUser.id
+            this.deleteUserId = change.id
 
             try {
-                const deleted = await this.restaurantUserStore.destroyCandidate(this.pendingDeleteUser.id)
+                const deleted = await this.restaurantUserStore.destroyCandidate(change.id)
 
                 if (deleted) {
-                    await this.restaurantUserStore.index(targetPage)
-                    this.closeDeleteCandidateDialog()
+                    await this.restaurantUserStore.index(change.targetPage)
                 }
             } finally {
                 this.deleteUserId = null

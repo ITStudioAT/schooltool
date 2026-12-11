@@ -24,7 +24,7 @@ class StoreUserHopperAccountRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'school_id' => ['required', 'integer', 'exists:schools,id'],
+            'school_id' => ['required', 'integer', 'min:1', 'max:999999999999999'],
             'email' => ['required', 'string', 'email', 'max:255'],
         ];
     }

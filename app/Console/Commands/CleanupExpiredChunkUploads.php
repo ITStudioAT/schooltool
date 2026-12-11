@@ -8,7 +8,7 @@ use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 
 #[Signature('uploads:cleanup-expired {--hours= : Uploads older than this number of hours are deleted}')]
-#[Description('Delete expired incomplete chunk uploads')]
+#[Description('Delete expired chunk upload staging data and receipts')]
 class CleanupExpiredChunkUploads extends Command
 {
     public function handle(FileUploadService $fileUploadService): int

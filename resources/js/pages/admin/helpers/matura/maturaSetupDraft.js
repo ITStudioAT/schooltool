@@ -1,3 +1,7 @@
+const draftKeyPattern = /^schooltool:matura-setup:v1:[1-9]\d*:[1-9]\d*:[1-9]\d*:(?:new|active|[1-9]\d*)$/
+const stores = ['localStorage', 'sessionStorage']
+const tabDrafts = new Map()
+
 export function setupDraftScope(userId, schoolId, schoolyearId) {
     const ids = [userId, schoolId, schoolyearId].map(Number)
     return ids.every((id) => Number.isSafeInteger(id) && id > 0)
@@ -8,28 +12,108 @@ export function setupDraftKey(scope, sessionId = null) {
     return scope ? `${scope}:${sessionId ?? 'new'}` : null
 }
 
-function readStored(key, isValid) {
-    if (!key) return null
-    const records = ['localStorage', 'sessionStorage'].map((storageName) => {
+function safeDraft(key, data, version) {
+    if (key.endsWith(':active')) {
+        return data && (data.sessionId === null || (Number.isSafeInteger(data.sessionId) && data.sessionId > 0))
+            ? { sessionId: data.sessionId } : null
+    }
+    const candidate = version === 1 ? data : withEmptyAssignments(data)
+    if (!isSetupDraft(candidate)) return null
+    const { name, exam_date, exam_start_time, exam_end_time, selected_classes, waiting_places, toilet_places } = candidate.form
+    return {
+        form: {
+            name, exam_date, exam_start_time, exam_end_time, selected_classes, waiting_places, toilet_places,
+            rooms: candidate.form.rooms.map((room) => ({
+                ...(Number.isSafeInteger(room.id) && room.id > 0 ? { id: room.id } : {}),
+                name: room.name,
+                classFilter: room.classFilter,
+            })),
+        },
+        completed: candidate.completed,
+        activeStep: candidate.activeStep,
+        roomIndex: candidate.roomIndex,
+        ...(candidate.basicsOnly ? { basicsOnly: true } : {}),
+    }
+}
+
+function withEmptyAssignments(data) {
+    if (!Array.isArray(data?.form?.rooms)) return null
+    return {
+        ...data,
+        form: {
+            ...data.form,
+            rooms: data.form.rooms.map((room) => room && {
+                ...room, student_ids: [], manualText: '', search: '', classFilter: room.classFilter ?? '',
+            }),
+        },
+    }
+}
+
+function scrubStoredDraft(storage, key) {
+    let raw
+    try { raw = storage.getItem(key) } catch { return null }
+    if (raw === null) return null
+    let record = null
+    try {
+        const stored = raw.length <= 1024 * 1024 ? JSON.parse(raw) : null
+        if ([1, 2].includes(stored?.version) && Number.isFinite(stored.updatedAt) && stored.updatedAt >= 0) {
+            const data = safeDraft(key, stored.data, stored.version)
+            if (data) {
+                const sanitized = JSON.stringify({ version: 2, updatedAt: stored.updatedAt, data })
+                record = { raw: sanitized, data, updatedAt: stored.updatedAt }
+                if (sanitized !== raw) storage.setItem(key, sanitized)
+            }
+        }
+    } catch { /* An invalid or unwritable old draft must not stay in durable storage. */ }
+    if (!record || (record.raw !== raw && !storedMatches(storage, key, record.raw))) {
+        try { storage.removeItem(key) } catch { /* Storage may be unavailable. */ }
+    }
+    return record
+}
+
+function storedMatches(storage, key, expected) {
+    try { return storage.getItem(key) === expected } catch { return false }
+}
+
+export function scrubSetupDraftStorage() {
+    for (const storageName of stores) {
         try {
-            const raw = window[storageName].getItem(key)
-            if (!raw || raw.length > 1024 * 1024) return null
-            const stored = JSON.parse(raw)
-            return stored.version === 1 && Number.isFinite(stored.updatedAt) && stored.updatedAt >= 0 && isValid(stored.data)
-                ? { ...stored, raw, storageName } : null
+            const storage = window[storageName]
+            const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index))
+            for (const key of keys.filter((candidate) => draftKeyPattern.test(candidate))) scrubStoredDraft(storage, key)
+        } catch { /* Storage may be unavailable. */ }
+    }
+}
+
+export function retainTabDraftsForScope(scope) {
+    for (const key of tabDrafts.keys()) {
+        if (!scope || !key.startsWith(`${scope}:`)) tabDrafts.delete(key)
+    }
+}
+
+function readStored(key) {
+    if (!draftKeyPattern.test(key)) return null
+    const records = stores.map((storageName) => {
+        try {
+            const record = scrubStoredDraft(window[storageName], key)
+            return record && { ...record, storageName }
         } catch { return null }
     }).filter(Boolean).sort((first, second) => second.updatedAt - first.updatedAt)
     const record = records[0]
     if (!record) return null
     if (record.storageName === 'sessionStorage') {
-        try { window.localStorage.setItem(key, record.raw) } catch { /* Keep the existing tab draft if migration is unavailable. */ }
+        try { window.localStorage.setItem(key, record.raw) } catch { /* Keep the safe tab fallback. */ }
     }
-    return record.data
+    return record
 }
 
 export function writeSetupDraft(key, data) {
-    if (!key) return false
-    const raw = JSON.stringify({ version: 1, updatedAt: Date.now(), data })
+    if (!draftKeyPattern.test(key)) return false
+    const structure = safeDraft(key, data, 1)
+    if (!structure) return false
+    const raw = JSON.stringify({ version: 2, updatedAt: Date.now(), data: structure })
+    if (!key.endsWith(':active') && !data.structureOnly) tabDrafts.set(key, { raw, data: JSON.parse(JSON.stringify(data)) })
+    else tabDrafts.delete(key)
     try {
         window.localStorage.setItem(key, raw)
         return true
@@ -41,19 +125,25 @@ export function writeSetupDraft(key, data) {
 
 export function removeSetupDraft(key) {
     if (!key) return
-    for (const storageName of ['localStorage', 'sessionStorage']) {
+    tabDrafts.delete(key)
+    for (const storageName of stores) {
         try { window[storageName].removeItem(key) } catch { /* Storage may be unavailable. */ }
     }
 }
 
 export function readActiveSetup(scope) {
-    const active = readStored(scope ? `${scope}:active` : null, (data) => data && (data.sessionId === null || (Number.isSafeInteger(data.sessionId) && data.sessionId > 0)))
+    const active = readStored(scope ? `${scope}:active` : null)?.data
     if (!active) return null
     return readSetupDraft(setupDraftKey(scope, active.sessionId)) ? active : null
 }
 
 export function readSetupDraft(key) {
-    return readStored(key, isSetupDraft)
+    const record = readStored(key)
+    const currentTab = tabDrafts.get(key)
+    if (record && currentTab?.raw === record.raw) return JSON.parse(JSON.stringify(currentTab.data))
+    tabDrafts.delete(key)
+    if (!record || key.endsWith(':active')) return null
+    return { ...withEmptyAssignments(record.data), structureOnly: true }
 }
 
 function isSetupDraft(data) {
@@ -86,16 +176,25 @@ export function selectedSetupClasses(form, roster, retainedClasses = []) {
     return [...new Set(roster.filter((student) => ids.has(student.id)).map((student) => student.class).filter(Boolean))]
 }
 
-export function restoreSetupDraft(data, roster, retainedClasses = []) {
-    const selectedClasses = selectedSetupClasses(data.form, roster, retainedClasses)
+export function restoreSetupDraft(data, roster, retainedClasses = [], existingStudents = []) {
+    const savedStudentIds = new Set(existingStudents.map((student) => student.import116_id).filter(Boolean))
+    const fallbackClasses = [...new Set([...retainedClasses, ...roster.filter((student) => savedStudentIds.has(student.id)).map((student) => student.class).filter(Boolean)])]
+    const form = data.structureOnly && data.form.selected_classes === undefined
+        ? { ...data.form, selected_classes: fallbackClasses } : data.form
+    const selectedClasses = selectedSetupClasses(form, roster, retainedClasses)
     const availableIds = new Set(roster.filter((student) => selectedClasses.includes(student.class)).map((student) => student.id))
     const assignedIds = new Set()
     let removedStudents = false
-    const rooms = data.form.rooms.map((room) => ({ ...room, student_ids: room.student_ids.filter((id) => {
-        if (!availableIds.has(id) || assignedIds.has(id)) { removedStudents = true; return false }
-        assignedIds.add(id)
-        return true
-    }) }))
+    const rooms = data.form.rooms.map((room) => {
+        const savedStudents = data.structureOnly && room.id ? existingStudents.filter((student) => student.matura_room_id === room.id) : null
+        const studentIds = savedStudents ? savedStudents.filter((student) => student.import116_id).map((student) => student.import116_id) : room.student_ids
+        const manualText = savedStudents ? savedStudents.filter((student) => !student.import116_id).map((student) => student.name).join('\n') : room.manualText
+        return { ...room, manualText, student_ids: studentIds.filter((id) => {
+            if (!availableIds.has(id) || assignedIds.has(id)) { removedStudents = true; return false }
+            assignedIds.add(id)
+            return true
+        }) }
+    })
     const classesChanged = data.form.selected_classes?.some((item) => !selectedClasses.includes(item)) ?? false
     const basicsValid = !classesChanged && Boolean(data.form.name.trim()) && /^\d{4}-\d{2}-\d{2}$/.test(data.form.exam_date)
         && !Number.isNaN(Date.parse(data.form.exam_date))
@@ -109,10 +208,10 @@ export function restoreSetupDraft(data, roster, retainedClasses = []) {
     const waitingValid = Number.isInteger(data.form.waiting_places) && data.form.waiting_places >= 0 && data.form.waiting_places <= 10
         && Number.isInteger(toiletPlaces) && toiletPlaces >= 1 && toiletPlaces <= 10
     const completed = [data.completed[0] && basicsValid, false, false]
-    completed[1] = completed[0] && data.completed[1] && roomsValid
+    completed[1] = completed[0] && data.completed[1] && roomsValid && !data.structureOnly
     completed[2] = completed[1] && data.completed[2] && waitingValid
     let activeStep = data.activeStep
-    if (removedStudents && completed[0]) activeStep = 1
+    if ((removedStudents || data.structureOnly) && completed[0]) activeStep = 1
     if (activeStep !== null && !completed.slice(0, activeStep).every(Boolean)) activeStep = completed.findIndex((value) => !value)
     return { form: { ...data.form, selected_classes: selectedClasses, rooms }, completed, activeStep, roomIndex: data.roomIndex, removedStudents }
 }

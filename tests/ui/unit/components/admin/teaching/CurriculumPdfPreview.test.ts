@@ -173,6 +173,7 @@ describe('CurriculumPdfPreview', () => {
         const cancelRenderTasks = vi.fn()
         const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
         const context = {
+            allowNativeFallback: true,
             cancelRenderTasks,
             errorMessage: 'Previous error',
             isLoading: true,
@@ -191,6 +192,23 @@ describe('CurriculumPdfPreview', () => {
         expect(context.useNativePreview).toBe(true)
 
         consoleError.mockRestore()
+    })
+
+    it('keeps a failed protected preview out of the native browser viewer', () => {
+        const methods = (CurriculumPdfPreview as any).methods
+        const context = {
+            allowNativeFallback: false,
+            cancelRenderTasks: vi.fn(),
+            errorMessage: '',
+            isLoading: true,
+            useNativePreview: false,
+        }
+
+        methods.activateNativePreview.call(context, new Error('Malformed embedded font'))
+
+        expect(context.errorMessage).toBe('Die PDF-Vorschau konnte nicht angezeigt werden.')
+        expect(context.isLoading).toBe(false)
+        expect(context.useNativePreview).toBe(false)
     })
 
     it('creates a same-origin worker URL when Vite runs on a different port', async () => {

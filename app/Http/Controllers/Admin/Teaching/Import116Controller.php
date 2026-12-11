@@ -7,11 +7,20 @@ use App\Http\Resources\Admin\Teaching\Import116Resource;
 use App\Models\Import116;
 use App\Models\Import116Run;
 use App\Models\Import116RunChange;
+use App\Models\School;
+use App\Models\User;
+use App\Services\Import116SourceQuarantine;
+use App\Services\ProfileSecurityConfirmation;
+use App\Services\UserService;
 use App\Support\PrivateImportSourceFile;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Throwable;
 
 class Import116Controller extends Controller
 {
@@ -83,7 +92,9 @@ class Import116Controller extends Controller
             ->where('schoolyear_id', $auth_user->schoolyear_id)
             ->orderByDesc('id')
             ->limit($limit)
+            ->withCount('changes')->withMax('changes', 'updated_at')
             ->get();
+        $canDelete = $auth_user->hasAnyRole(['admin', 'super_admin', 'teaching_admin', 'studentstimetables_admin']);
 
         $availableResetRuns = Import116Run::query()
             ->where('school_id', $auth_user->school_id)
@@ -93,7 +104,9 @@ class Import116Controller extends Controller
             ->count();
 
         return response()->json([
-            'data' => $runs->map(fn (Import116Run $run) => $this->serializeRun($run))->values(),
+            'data' => $runs->map(fn (Import116Run $run): array => $this->serializeRun($run) + [
+                'delete_preview' => $canDelete && $this->canDeleteHistory($run) ? $this->historyDeletePreview($auth_user, $run) : null,
+            ])->values(),
             'meta' => [
                 'history_limit' => $historyLimit,
                 'reset_max_runs' => $this->resetMaxRuns(),
@@ -163,14 +176,68 @@ class Import116Controller extends Controller
         );
     }
 
-    public function resetRuns(Request $request)
+    public function previewResetRuns(Request $request): JsonResponse
     {
-        if (! $auth_user = $this->userHasRole(['admin', 'teaching_admin', 'studentstimetables_admin'])) {
-            abort(403, 'Sie haben keine Berechtigung');
-        }
+        $actor = $this->userHasRole(['admin', 'teaching_admin', 'studentstimetables_admin']) ?: abort(403);
+        $this->ensureRunTrackingTables();
+        $data = DB::transaction(function () use ($request, $actor): array {
+            $actor = $this->lockResetScope($actor);
+            [$runs, , $preview] = $this->resetPlan($request, $actor);
 
+            return ['preview' => $preview, 'runs' => $runs->map(fn (Import116Run $run): array => $this->serializeRun($run))];
+        });
+
+        return response()->json(['data' => $data])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function resetRuns(Request $request, ProfileSecurityConfirmation $security, UserService $accounts): JsonResponse
+    {
+        $actor = $this->userHasRole(['admin', 'teaching_admin', 'studentstimetables_admin']) ?: abort(403);
         $this->ensureRunTrackingTables();
 
+        $result = DB::transaction(function () use ($request, $actor, $security, $accounts): array {
+            $actor = $this->lockResetScope($actor);
+            [$runs, $changes, $preview] = $this->resetPlan($request, $actor);
+            $submitted = $request->validate(['preview' => ['required', 'regex:/\A[a-f0-9]{64}\z/']])['preview'];
+            abort_unless(hash_equals($preview, $submitted), 409, 'Die Importdaten wurden geändert. Rufen Sie die Vorschau erneut auf.');
+            $security->assertConfirmed($request, $actor, ProfileSecurityConfirmation::IMPORT116_RESET,
+                consume: true, context: ['preview' => $preview]);
+
+            foreach ($runs as $run) {
+                foreach ($changes->get($run->id, []) as $change) {
+                    if ($change->before_snapshot === null) {
+                        $this->rollbackInsertedStudent($change, $change->after_snapshot);
+                    } else {
+                        $this->restoreImport116Snapshot(array_replace($change->before_snapshot, [
+                            'student_code' => $change->student_code,
+                            'school_id' => $run->school_id,
+                            'schoolyear_id' => $run->schoolyear_id,
+                        ]));
+                    }
+                }
+
+                $run->forceFill(['status' => 'undone', 'undone_at' => now(), 'undone_by_user_id' => $actor->id])->save();
+                $accounts->recordSecurityEvent($actor, 'import116_run_reset', $run->id,
+                    ['status' => 'completed', 'schoolyear_id' => $run->schoolyear_id], ['status' => 'undone']);
+            }
+
+            return [
+                'requested_count' => $runs->count(),
+                'reset_count' => $runs->count(),
+                'runs' => $runs->map(fn (Import116Run $run): array => $this->serializeRun($run)),
+            ];
+        });
+
+        return response()->json([
+            'message' => $result['reset_count'] === 1
+                ? '1 Import wurde zurückgesetzt.'
+                : "{$result['reset_count']} Importe wurden zurückgesetzt.",
+            'result' => $result,
+        ]);
+    }
+
+    private function resetPlan(Request $request, User $actor): array
+    {
         $validated = $request->validate([
             'count' => ['nullable', 'integer', 'min:1'],
             'target_import_id' => ['nullable', 'integer', 'min:1'],
@@ -178,12 +245,15 @@ class Import116Controller extends Controller
 
         $targetImportId = isset($validated['target_import_id']) ? (int) $validated['target_import_id'] : null;
         $maxResetRuns = $this->resetMaxRuns();
-        $activeRuns = Import116Run::query()
-            ->where('school_id', $auth_user->school_id)
-            ->where('schoolyear_id', $auth_user->schoolyear_id)
+        $scope = Import116Run::query()->where('school_id', $actor->school_id)->where('schoolyear_id', $actor->schoolyear_id);
+        abort_if((clone $scope)->where('status', 'running')->where('started_at', '>=', now()->subMinutes(15))->exists(),
+            409, 'Ein Schülerimport läuft. Warten Sie auf seinen Abschluss.');
+        $activeRuns = $scope
             ->where('status', 'completed')
             ->whereNull('undone_at')
             ->orderByDesc('id')
+            ->limit($maxResetRuns + 1)
+            ->lockForUpdate()
             ->get();
 
         if ($activeRuns->isEmpty()) {
@@ -213,70 +283,142 @@ class Import116Controller extends Controller
             abort(422, 'Es sind nicht genügend abgeschlossene Importe zum Zurücksetzen vorhanden.');
         }
 
-        $result = [
-            'requested_count' => $requestedCount,
-            'reset_count' => 0,
-            'runs' => [],
-        ];
+        $changes = Import116RunChange::query()->whereIn('import116_run_id', $runs->modelKeys())
+            ->orderByDesc('id')->lockForUpdate()->get();
+        $records = Import116::query()->where('school_id', $actor->school_id)->where('schoolyear_id', $actor->schoolyear_id)
+            ->whereIn('student_code', $changes->pluck('student_code')->unique())->orderBy('id')->lockForUpdate()->get();
+        $restoreUserIds = $changes->map(fn (Import116RunChange $change) => $change->before_snapshot['user_id'] ?? null)->filter()->unique();
+        $linkedUsers = User::query()->where('school_id', $actor->school_id)
+            ->where(fn ($query) => $query->whereIn('import116_id', $records->modelKeys())->orWhereIn('id', $restoreUserIds))
+            ->orderBy('id')->lockForUpdate()->get(['id', 'import116_id']);
+        $byRun = $changes->groupBy('import116_run_id');
+        $this->assertResetSnapshots($actor, $runs, $byRun, $records, $linkedUsers->keyBy('id'));
+        $preview = hash_hmac('sha256', json_encode([
+            $actor->id, $actor->school_id, $actor->schoolyear_id,
+            $runs->modelKeys(), $changes->toArray(), $records->toArray(), $linkedUsers->toArray(),
+        ], JSON_THROW_ON_ERROR), Crypt::getKey());
 
-        foreach ($runs as $run) {
-            DB::transaction(function () use ($run, $auth_user, &$result) {
-                $changes = Import116RunChange::query()
-                    ->where('import116_run_id', $run->id)
-                    ->orderByDesc('id')
-                    ->get();
-
-                foreach ($changes as $change) {
-                    $before = is_array($change->before_snapshot) ? $change->before_snapshot : null;
-                    $after = is_array($change->after_snapshot) ? $change->after_snapshot : null;
-
-                    if ($before === null) {
-                        $this->rollbackInsertedStudent($change, $after);
-
-                        continue;
-                    }
-
-                    $this->restoreImport116Snapshot($before);
-                }
-
-                $run->status = 'undone';
-                $run->undone_at = now();
-                $run->undone_by_user_id = $auth_user->id;
-                $run->save();
-
-                $result['reset_count']++;
-                $result['runs'][] = [
-                    'id' => $run->id,
-                    'started_at' => optional($run->started_at)->toISOString(),
-                    'finished_at' => optional($run->finished_at)->toISOString(),
-                    'counts' => $run->counts ?? [],
-                ];
-            });
-        }
-
-        return response()->json([
-            'message' => $result['reset_count'] === 1
-                ? '1 Import wurde zurückgesetzt.'
-                : "{$result['reset_count']} Importe wurden zurückgesetzt.",
-            'result' => $result,
-        ]);
+        return [$runs, $byRun, $preview];
     }
 
-    public function destroyRun(Request $request, Import116Run $import116_run)
+    private function lockResetScope(User $actor): User
+    {
+        School::query()->lockForUpdate()->findOrFail($actor->school_id);
+        $lockedActor = User::query()->where('school_id', $actor->school_id)->lockForUpdate()->find($actor->id);
+        abort_unless($lockedActor && ! $lockedActor->isExplicitlyInactive()
+            && $lockedActor->hasAnyRole(['admin', 'super_admin', 'teaching_admin', 'studentstimetables_admin']), 403);
+
+        return $lockedActor;
+    }
+
+    private function assertResetSnapshots(User $actor, Collection $runs, Collection $byRun, Collection $records, Collection $linkedUsers): void
+    {
+        $rows = $records->keyBy('student_code');
+        $expectedState = $rows->map(fn (Import116 $record): array => $record->getRawOriginal())->all();
+        foreach ($runs as $run) {
+            foreach ($byRun->get($run->id, []) as $change) {
+                $code = $change->student_code;
+                $before = $change->before_snapshot;
+                $after = $change->after_snapshot;
+                abort_if(blank($code) || (int) $change->school_id !== (int) $actor->school_id
+                    || (int) $change->schoolyear_id !== (int) $actor->schoolyear_id, 409, 'Das Importprotokoll passt nicht zum aktuellen Schuljahr.');
+                foreach ([$before, $after] as $snapshot) {
+                    if ($snapshot !== null) {
+                        abort_if(($snapshot['student_code'] ?? $code) !== $code
+                            || (int) ($snapshot['school_id'] ?? $actor->school_id) !== (int) $actor->school_id
+                            || (int) ($snapshot['schoolyear_id'] ?? $actor->schoolyear_id) !== (int) $actor->schoolyear_id,
+                            409, 'Das Importprotokoll enthält Daten außerhalb der Auswahl.');
+                    }
+                }
+
+                $current = $expectedState[$code] ?? null;
+                abort_unless($this->matchesResetSnapshot($current, $after), 409, 'Betroffene Schülerdaten wurden seit dem Import geändert.');
+                $row = $rows->get($code);
+                if (! empty($before['user_id'])) {
+                    $user = $linkedUsers->get($before['user_id']);
+                    abort_unless($user && ($user->import116_id === null || (int) $user->import116_id === $row?->id),
+                        409, 'Die Zuordnung eines betroffenen Kontos wurde geändert.');
+                }
+                if ($before === null && $row) {
+                    $this->assertNoResetReferences($row, $code, $after);
+                }
+                $expectedState[$code] = $before;
+            }
+        }
+    }
+
+    private function matchesResetSnapshot(?array $current, ?array $after): bool
+    {
+        if ($current === null || $after === null) {
+            return $current === $after;
+        }
+
+        foreach (array_diff_key($after, array_flip(['id', 'import_date', 'exists_date', 'import_user_id'])) as $field => $expected) {
+            $actual = $current[$field] ?? null;
+            if ($field === 'birth_date' && $actual !== null) {
+                $actual = substr((string) $actual, 0, 10);
+            }
+            if ($actual !== $expected && ($actual === null || $expected === null || (string) $actual !== (string) $expected)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public function destroyRun(Request $request, Import116Run $import116_run, ProfileSecurityConfirmation $security, UserService $accounts, Import116SourceQuarantine $sources): JsonResponse
     {
         if (! $auth_user = $this->userHasRole(['admin', 'teaching_admin', 'studentstimetables_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
         $this->ensureRunTrackingTables();
-        $this->assertRunInCurrentSchoolyear($import116_run, (int) $auth_user->school_id, $auth_user->schoolyear_id);
-
         $importId = (int) $import116_run->id;
-        $import116_run->delete(); // cascades changes
+        $source = [];
+        $restoreScope = [];
+        try {
+            DB::transaction(function () use ($request, $auth_user, $importId, $security, $accounts, $sources, &$source, &$restoreScope): void {
+                $actor = $this->lockResetScope($auth_user);
+                $run = Import116Run::query()->withCount('changes')->withMax('changes', 'updated_at')->lockForUpdate()->findOrFail($importId);
+                $this->assertRunInCurrentSchoolyear($run, (int) $actor->school_id, $actor->schoolyear_id);
+                abort_unless($this->canDeleteHistory($run), 409, 'Dieser Import läuft noch.');
+                $preview = $request->validate(['preview' => ['required', 'regex:/\A[a-f0-9]{64}\z/']])['preview'];
+                abort_unless(hash_equals($this->historyDeletePreview($actor, $run), $preview), 409,
+                    'Das Importprotokoll wurde geändert. Laden Sie die Übersicht erneut.');
+                $security->assertConfirmed($request, $actor, ProfileSecurityConfirmation::IMPORT116_HISTORY_DELETE,
+                    $run->id, consume: true, context: ['preview' => $preview]);
+
+                $restoreScope = [(int) $run->school_id, (int) $run->schoolyear_id, $run->id];
+                $source = $sources->retainAfterHistoryDeletion($run);
+                $accounts->recordSecurityEvent($actor, 'import116_history_deleted', $run->id,
+                    ['schoolyear_id' => $run->schoolyear_id, 'status' => $run->status, 'changes' => (int) $run->changes_count],
+                    ['deleted' => true, 'source' => $source]);
+                abort_unless($run->delete(), 409, 'Das Importprotokoll konnte nicht gelöscht werden.');
+            });
+        } catch (Throwable $exception) {
+            if (($source['state'] ?? null) === 'quarantined') {
+                rescue(fn () => $sources->restore(...$restoreScope));
+            }
+
+            throw $exception;
+        }
 
         return response()->json([
             'message' => "Import #{$importId} wurde gelöscht.",
+            'source_status' => $source['state'],
         ], 200);
+    }
+
+    private function canDeleteHistory(Import116Run $run): bool
+    {
+        return $run->status !== 'running' || $run->started_at?->lt(now()->subMinutes(15));
+    }
+
+    private function historyDeletePreview(User $actor, Import116Run $run): string
+    {
+        return hash_hmac('sha256', json_encode([
+            'delete-import116-history', $actor->id, $actor->school_id, $actor->schoolyear_id, $run->getRawOriginal(),
+        ], JSON_THROW_ON_ERROR), Crypt::getKey());
     }
 
     private function ensureRunTrackingTables(): void
@@ -348,7 +490,7 @@ class Import116Controller extends Controller
         $normalized = str_replace('\\', '/', trim($value));
         $basename = basename($normalized);
 
-        $displayName = preg_replace('/^[0-9A-Z]{26}--/', '', $basename);
+        $displayName = preg_replace('/^(?:[0-9A-Z]{26}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})--/i', '', $basename);
 
         return $displayName !== '' ? $displayName : $normalized;
     }
@@ -397,22 +539,38 @@ class Import116Controller extends Controller
             return;
         }
 
-        $hasTeachingReferences = Schema::hasTable('teaching_course_students')
+        $this->assertNoResetReferences($row, $studentCode, $afterSnapshot);
+        DB::table('users')->where('school_id', $change->school_id)->where('import116_id', $row->id)->update(['import116_id' => null]);
+        $row->delete();
+    }
+
+    private function assertNoResetReferences(Import116 $row, string $studentCode, ?array $afterSnapshot): void
+    {
+        if (Schema::hasTable('teaching_course_students')
             && DB::table('teaching_course_students')
                 ->where('import116_id', $row->id)
                 ->whereNull('deleted_at')
-                ->exists();
-
-        if ($hasTeachingReferences) {
+                ->lockForUpdate()->value('id') !== null) {
             $label = trim(((string) ($afterSnapshot['last_name'] ?? '')).' '.((string) ($afterSnapshot['first_name'] ?? '')));
             abort(409, "Import kann nicht zurückgesetzt werden: Schüler {$label} ({$studentCode}) wird noch in Kursen verwendet.");
         }
 
-        if (Schema::hasTable('users')) {
-            DB::table('users')->where('import116_id', $row->id)->update(['import116_id' => null]);
+        foreach (['matura_students' => ['matura_sessions', 'matura_session_id'],
+            'matura_additional_students' => ['matura_additional_classes', 'matura_additional_class_id']] as $table => [$scope, $foreignKey]) {
+            abort_if(Schema::hasTable($table) && Schema::hasTable($scope)
+                && DB::table($table)->join($scope, "$scope.id", '=', "$table.$foreignKey")
+                    ->where("$scope.school_id", $row->school_id)->where("$scope.schoolyear_id", $row->schoolyear_id)
+                    ->where("$table.import116_id", $row->id)->lockForUpdate()->value("$table.id") !== null,
+                409, 'Import kann nicht zurückgesetzt werden: Eine betroffene Person ist der Matura zugeordnet.');
         }
 
-        $row->delete();
+        abort_if(Schema::hasTable('restaurant_menu_plan_bookings')
+            && DB::table('restaurant_menu_plan_bookings')->where('school_id', $row->school_id)
+                ->where(fn ($query) => $query->where('import116_id', $row->id)
+                    ->orWhereJsonContains('metadata->recipients', [['import116_id' => $row->id]])
+                    ->orWhereJsonContains('metadata->recipients', [['import116_id' => (string) $row->id]]))
+                ->lockForUpdate()->value('id') !== null,
+            409, 'Import kann nicht zurückgesetzt werden: Eine betroffene Person ist mit einer Restaurantbuchung verknüpft.');
     }
 
     private function restoreImport116Snapshot(array $snapshot): void
@@ -461,15 +619,14 @@ class Import116Controller extends Controller
             $payload
         );
 
-        if (
-            $row
-            && Schema::hasTable('users')
-            && isset($payload['user_id'])
-            && is_int($payload['user_id'])
-            && $payload['user_id'] > 0
-        ) {
+        DB::table('users')->where('school_id', $schoolId)->where('import116_id', $row->id)
+            ->when($payload['user_id'], fn ($query, int $userId) => $query->where('id', '!=', $userId))
+            ->update(['import116_id' => null]);
+
+        if ($payload['user_id']) {
             DB::table('users')
                 ->where('id', $payload['user_id'])
+                ->where('school_id', $schoolId)
                 ->update(['import116_id' => $row->id]);
         }
     }

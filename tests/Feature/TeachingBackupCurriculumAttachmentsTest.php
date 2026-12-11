@@ -66,6 +66,10 @@ trait RefreshCurriculumAttachmentBackupMemoryDatabase
 uses(RefreshCurriculumAttachmentBackupMemoryDatabase::class);
 
 beforeEach(function () {
+    config([
+        'personal_teaching_backups.active_key' => 'personal-fixture',
+        'personal_teaching_backups.keys' => json_encode(['personal-fixture' => base64_encode(random_bytes(32))], JSON_THROW_ON_ERROR),
+    ]);
     Storage::fake('local');
     $school = School::factory()->create();
     $year = Schoolyear::factory()->create(['school_id' => $school->id]);

@@ -9,12 +9,15 @@
  * - Setting the active schoolyear for a user
  */
 
+use App\Models\AdminUserChangeAudit;
 use App\Models\ClassRepresentativeElection;
 use App\Models\Import116;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
+use App\Models\TeachingCourse;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\SchoolyearService;
 use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -318,28 +321,33 @@ test('admin can delete schoolyear without dependencies', function () {
     $deletable = Schoolyear::factory()->create([
         'school_id' => $this->school->id,
         'name' => 'Deletable',
+        'is_active' => false,
     ]);
 
-    $this->mock(UserService::class, function ($mock) use ($deletable) {
-        $mock->shouldReceive('setSchoolyearToNull')
-            ->once()
-            ->withArgs(function ($schoolyear) use ($deletable) {
-                return $schoolyear->id === $deletable->id;
-            });
-    });
-
-    $this->actingAs($this->adminUser, 'sanctum');
-
-    $this->deleteJson("/api/admin/schoolyears/{$deletable->id}")
-        ->assertStatus(204);
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->adminUser, 'sanctum')->actingAs($this->adminUser, 'web');
+    $selection = ['school_id' => $this->school->id, 'ids' => [$deletable->id]];
+    $preview = $this->postJson('/api/admin/schoolyears/delete-preview', $selection)->assertOk()
+        ->assertJsonPath('years.0.blocked', null);
+    $context = $selection + ['preview' => $preview->json('preview')];
+    $input = ['school_id' => $this->school->id, 'preview' => $context['preview']];
+    $url = "/api/admin/schoolyears/{$deletable->id}";
+    $this->deleteJson($url, $input)->assertStatus(428);
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::SCHOOLYEAR_DELETE, context: $context);
+    $this->deleteJson($url, $input)->assertNoContent();
 
     $this->assertDatabaseMissing('schoolyears', ['id' => $deletable->id]);
+    $audit = AdminUserChangeAudit::where('event', 'schoolyear_deleted')->where('target_id', $deletable->id)->sole();
+    expect($audit->school_id)->toBe($this->school->id)
+        ->and($audit->actor_id)->toBe($this->adminUser->id)
+        ->and($audit->before['name'])->toBe('Deletable')
+        ->and($audit->after)->toBe(['deleted' => true, 'selection' => [$deletable->id]]);
 });
 
 test('destroy is blocked when dependencies exist', function () {
     $dependentYear = Schoolyear::factory()->create([
         'school_id' => $this->school->id,
         'name' => 'With Users',
+        'is_active' => false,
     ]);
 
     User::factory()->create([
@@ -347,16 +355,53 @@ test('destroy is blocked when dependencies exist', function () {
         'schoolyear_id' => $dependentYear->id,
         'email' => 'dependent@test.com',
     ]);
-    User::factory()->create([
-        'school_id' => $this->school->id,
-        'schoolyear_id' => $dependentYear->id,
-        'email' => 'dependent2@test.com',
-    ]);
-
     $this->actingAs($this->adminUser, 'sanctum');
 
-    $this->deleteJson("/api/admin/schoolyears/{$dependentYear->id}")
-        ->assertStatus(409);
+    $selection = ['school_id' => $this->school->id, 'ids' => [$dependentYear->id]];
+    $preview = $this->postJson('/api/admin/schoolyears/delete-preview', $selection)->assertOk()
+        ->assertJsonPath('years.0.blocked', 'Dieses Schuljahr ist in mindestens einem Konto ausgewählt oder gespeichert.');
+    $this->postJson('/api/admin/schoolyears/delete', $selection + ['preview' => $preview->json('preview')])->assertConflict();
+    expect($dependentYear->fresh())->not->toBeNull();
+});
+
+test('schoolyear preview protects current dates, the schoolwide selection and saved year settings', function () {
+    $current = Schoolyear::factory()->create([
+        'school_id' => $this->school->id, 'is_active' => false, 'from' => now()->subDay()->toDateString(), 'until' => now()->addDay()->toDateString(),
+    ]);
+    $schoolwide = Schoolyear::factory()->create(['school_id' => $this->school->id, 'is_active' => false]);
+    $settings = Schoolyear::factory()->create(['school_id' => $this->school->id, 'is_active' => false]);
+    SchoolTool::create(['school_id' => $this->school->id, 'active_schoolyear_id' => $schoolwide->id]);
+    $this->teacherUser->forceFill(['teaching_behaviour_by_schoolyear' => [$settings->id => ['mode' => 'fixture']]])->save();
+    $this->actingAs($this->adminUser, 'sanctum')->postJson('/api/admin/schoolyears/delete-preview', [
+        'school_id' => $this->school->id, 'ids' => [$current->id, $schoolwide->id, $settings->id],
+    ])->assertOk()
+        ->assertJsonPath('years.0.blocked', 'Dieses Schuljahr ist aktiv oder umfasst den heutigen Tag.')
+        ->assertJsonPath('years.1.blocked', 'Dieses Schuljahr ist schulweit ausgewählt.')
+        ->assertJsonPath('years.2.blocked', 'Dieses Schuljahr ist in mindestens einem Konto ausgewählt oder gespeichert.');
+});
+
+test('a late schoolyear dependency blocks the full batch and a fresh exact proof can delete the remaining empty years', function () {
+    $years = Schoolyear::factory()->count(3)->create(['school_id' => $this->school->id, 'is_active' => false]);
+    $this->withHeader('Origin', config('app.url'))->actingAs($this->adminUser, 'sanctum')->actingAs($this->adminUser, 'web');
+    $selection = ['school_id' => $this->school->id, 'ids' => [$years[1]->id, $years[0]->id]];
+    $previewUrl = '/api/admin/schoolyears/delete-preview';
+    $url = '/api/admin/schoolyears/delete';
+    $context = $selection + ['preview' => $this->postJson($previewUrl, $selection)->assertOk()->json('preview')];
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::SCHOOLYEAR_DELETE, context: $context);
+    TeachingCourse::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $years[1]->id, 'user_id' => $this->teacherUser->id]);
+    $this->postJson($url, $context)->assertConflict();
+    expect(Schoolyear::whereKey($years->modelKeys())->count())->toBe(3);
+    expect(AdminUserChangeAudit::where('event', 'schoolyear_deleted')->exists())->toBeFalse();
+
+    $selection['ids'] = [$years[2]->id, $years[0]->id];
+    $context = $selection + ['preview' => $this->postJson($previewUrl, $selection)->assertOk()->json('preview')];
+    confirmSensitiveAdminAction($this, $this->adminUser, ProfileSecurityConfirmation::SCHOOLYEAR_DELETE, context: $context);
+    $subset = ['school_id' => $this->school->id, 'ids' => [$years[0]->id]];
+    $subset['preview'] = $this->postJson($previewUrl, $subset)->assertOk()->json('preview');
+    $this->postJson($url, $subset)->assertStatus(428);
+    $this->postJson($url, $context)->assertNoContent();
+    expect(Schoolyear::whereKey($years->modelKeys())->pluck('id')->all())->toBe([$years[1]->id]);
+    expect(AdminUserChangeAudit::where('event', 'schoolyear_deleted')->count())->toBe(2);
 });
 
 test('register admin cannot delete schoolyear', function () {

@@ -3,10 +3,31 @@
 use Illuminate\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
 
+/** @return array<string, string|false> */
+function localDeploymentFixtureEnvironment(): array
+{
+    $environment = [
+        'GIT_ALLOW_PROTOCOL' => 'file',
+        'GIT_CONFIG_GLOBAL' => PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null',
+        'GIT_CONFIG_NOSYSTEM' => '1',
+        'GIT_TERMINAL_PROMPT' => '0',
+        'SCHOOLTOOL_PREVIEW_INSTANCE' => 'false',
+    ];
+
+    foreach (array_keys(getenv()) as $key) {
+        $normalized = strtoupper($key);
+        if (str_starts_with($normalized, 'GIT_') && ! array_key_exists($normalized, $environment)) {
+            $environment[$key] = false;
+        }
+    }
+
+    return $environment;
+}
+
 /** @param array<int, string> $arguments */
 function runLocalDeploymentFixtureGit(string $directory, array $arguments): string
 {
-    $process = new Process(['git', ...$arguments], $directory);
+    $process = new Process(['git', ...$arguments], $directory, localDeploymentFixtureEnvironment());
     $process->mustRun();
 
     return trim($process->getOutput());
@@ -18,7 +39,7 @@ function runLocalDeploymentFixture(string $directory, array $arguments = []): Pr
     $process = new Process(
         [PHP_BINARY, 'scripts/update.php', '--target=local', ...$arguments],
         $directory,
-        ['SCHOOLTOOL_PREVIEW_INSTANCE' => 'false'],
+        localDeploymentFixtureEnvironment(),
     );
     $process->run();
 

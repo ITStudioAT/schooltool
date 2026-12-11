@@ -106,8 +106,10 @@ class TeacherService
         $accounts = [];
         $state = [];
         $eligible = new Collection;
+        $userService = app(UserService::class);
         foreach ($users as $user) {
-            $deletable = $actor->isNot($user) && $this->canDeleteTeacher($user);
+            $deletable = $actor->isNot($user) && $user->roles->count() === 1 && $user->hasRole('teacher')
+                && ! $userService->hasDeletionDependencies($user);
             $row = [
                 'id' => $user->id,
                 'first_name' => $user->first_name,
@@ -138,10 +140,5 @@ class TeacherService
             $teacher->syncRoles([]);
             $teacher->delete();
         }
-    }
-
-    private function canDeleteTeacher(User $user): bool
-    {
-        return $user->roles->count() === 1 && $user->hasRole('teacher') && ! $user->hasDependencies();
     }
 }

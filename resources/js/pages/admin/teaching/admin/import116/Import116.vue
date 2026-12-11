@@ -21,6 +21,7 @@
                         Sokrates-Abfrage 116. Pflichtspalten und mindestens ein vollständiger Studierendendatensatz
                         werden vor jeder Änderung geprüft; bei Abweichungen bleibt der bestehende Datenbestand erhalten.
                         Unpassende Schulstufen werden als Hinweise gemeldet; die betroffenen Personen werden trotzdem importiert.
+                        Der Import ergänzt oder aktualisiert die Einträge aus der Datei.
                     </v-alert>
 
                     <div class="text-caption">Es muss sich um eine Excel-Datei (*.xlsx) handeln.</div>
@@ -171,7 +172,7 @@
                                         color="error"
                                         variant="text"
                                         :loading="deleting_import_id === run.id"
-                                        @click.stop="deleteImport(run)">
+                                        @click.stop="requestDeleteImport(run)">
                                         Import löschen
                                     </v-btn>
                                 </div>
@@ -218,6 +219,10 @@
             </div>
         </ItsGridBox>
     </v-col>
+    <Import116ResetConfirmation v-model:plan="reset_plan" @confirmed="applyResetPlan" />
+    <ProfileSecurityConfirmation v-if="delete_target_run" v-model="confirm_delete_run" purpose="import116-history-delete"
+        :target-id="delete_target_run.id" :context="{ preview: delete_target_run.delete_preview }"
+        :title="`Importprotokoll #${delete_target_run.id} löschen`" @confirmed="deleteImport(delete_target_run)" />
 </template>
 
 <script>
@@ -225,11 +230,14 @@ import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import FileUpload from '@/pages/components/FileUpload.vue'
+import Import116ResetConfirmation from './Import116ResetConfirmation.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
+import { destroyRun, previewReset, reset } from '@/routes/admin/teaching/import116'
 
 const importStatusPollDelay = 1500
 
 export default {
-    components: { ItsGridBox, FileUpload },
+    components: { ItsGridBox, FileUpload, Import116ResetConfirmation, ProfileSecurityConfirmation },
 
     props: {
         uploadPath: { type: String, default: '/api/admin/teaching_upload/116' },
@@ -269,6 +277,9 @@ export default {
             is_loading_runs: false,
             loading_run_id: null,
             is_resetting_runs: false,
+            reset_plan: null,
+            delete_target_run: null,
+            confirm_delete_run: false,
             deleting_import_id: null,
             selected_restore_target_id: null,
             run_tracking_error: '',
@@ -323,7 +334,12 @@ export default {
             return this.restorableImports.some((item) => Number(item?.id) === Number(run?.id))
         },
         canDeleteImport(run) {
-            return !!run && !!run.id
+            return Boolean(run?.id && run.delete_preview)
+        },
+        requestDeleteImport(run) {
+            if (!this.canDeleteImport(run)) return
+            this.delete_target_run = run
+            this.confirm_delete_run = true
         },
         async handleImportFinished(event) {
             const detail = event?.detail || {}
@@ -482,11 +498,24 @@ export default {
         },
         async resetRecentRuns() {
             if (!this.canRestoreSelection) return
+            const selection = { target_import_id: this.selected_restore_target_id }
             this.is_resetting_runs = true
             this.run_action_message = ''
             this.run_action_error = ''
             try {
-                const response = await axios.post(`${this.apiBasePath}/runs/reset`, { target_import_id: this.selected_restore_target_id })
+                const response = await axios.post(previewReset.url(), selection)
+                this.reset_plan = { ...response.data.data, selection }
+            } catch (error) {
+                this.run_action_error = error?.response?.data?.message || 'Die Vorschau konnte nicht geladen werden.'
+            } finally {
+                this.is_resetting_runs = false
+            }
+        },
+        async applyResetPlan(plan) {
+            this.reset_plan = null
+            this.is_resetting_runs = true
+            try {
+                const response = await axios.post(reset.url(), { ...plan.selection, preview: plan.preview })
                 this.run_action_message = response?.data?.message || 'Importe wurden zurückgesetzt.'
                 this.run_details = {}
                 this.expanded_run_ids = {}
@@ -504,12 +533,14 @@ export default {
             const id = Number(run?.id || 0)
             if (!id) return
 
+            this.delete_target_run = null
             this.deleting_import_id = id
             this.run_action_message = ''
             this.run_action_error = ''
             try {
-                const response = await axios.delete(`${this.apiBasePath}/runs/${id}`)
+                const response = await axios.delete(destroyRun.url(id), { data: { preview: run.delete_preview } })
                 this.run_action_message = response?.data?.message || `Import #${id} wurde gelöscht.`
+                if (response?.data?.source_status === 'quarantined') this.run_action_message += ' Die Quelldatei liegt in Quarantäne.'
                 if (Number(this.selected_restore_target_id || 0) === id) {
                     this.selected_restore_target_id = null
                 }

@@ -87,6 +87,13 @@ it('keeps the original and the pointer when the legacy backup cannot be verified
     $original = $backup->path;
     $bytes = $disk->get($original);
 
+    $service = app(TeachingBackupService::class);
+    $preview = $service->preview($backup);
+    expect($preview['validation']['is_valid'])->toBeFalse()
+        ->and($preview['archive_provenance']['legacy_archive_sha256'])->toBe(hash('sha256', $bytes));
+    expect(fn () => $service->assertAuthorizedRestoreSource($backup, hash('sha256', $bytes)))
+        ->toThrow(JsonException::class, 'The backup belongs to a different school or schoolyear.');
+
     $this->artisan('teaching:backup-migrate-legacy', [
         'school' => $backup->school_id + 1, '--id' => [(string) $backup->id], '--apply' => true,
     ])->assertFailed();

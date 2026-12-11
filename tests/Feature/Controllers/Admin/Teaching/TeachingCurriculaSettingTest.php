@@ -206,6 +206,10 @@ test('students lose curriculum content and attachment access until their course 
 });
 
 test('personal backups retain the curricula preference and older backups preserve the current choice', function () {
+    config([
+        'personal_teaching_backups.active_key' => 'curricula-test-key',
+        'personal_teaching_backups.keys' => json_encode(['curricula-test-key' => base64_encode(random_bytes(32))], JSON_THROW_ON_ERROR),
+    ]);
     Storage::fake('local');
     Storage::disk('local')->put($this->attachment->file_path, 'Inhalt');
     $this->teacher->forceFill(['teaching_curricula_enabled' => false])->save();

@@ -21,6 +21,9 @@ class SynchronizeCloudwaysSchoolRequest extends FormRequest
 
         return [
             'confirmation' => ['required', 'string', Rule::in([$schoolName])],
+            'copy_structure' => ['required', 'accepted'],
+            'copy_personal_data' => ['prohibited'],
+            'copy_plan' => ['required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
         ];
     }
 
@@ -28,6 +31,9 @@ class SynchronizeCloudwaysSchoolRequest extends FormRequest
     {
         return [
             'confirmation.in' => 'Zur Bestätigung muss der vollständige Schulname eingegeben werden.',
+            'copy_structure.accepted' => 'Bitte bestätigen Sie die lokale Ergänzung der Schulstruktur.',
+            'copy_personal_data.prohibited' => 'In dieser Funktion sind ausschließlich Schulstrukturen verfügbar.',
+            'copy_plan.required' => 'Öffnen Sie zuerst eine aktuelle Vorschau der Schulstruktur.',
         ];
     }
 }

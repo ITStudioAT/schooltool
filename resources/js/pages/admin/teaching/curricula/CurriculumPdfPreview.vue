@@ -30,7 +30,7 @@
         <div v-show="!useNativePreview" ref="viewport" class="curriculum-pdf-preview__viewport" @scroll.passive="handleScroll">
             <div v-if="errorMessage" class="curriculum-pdf-preview__state curriculum-pdf-preview__state--error">
                 <span>{{ errorMessage }}</span>
-                <a :href="src" target="_blank" rel="noopener">PDF direkt öffnen</a>
+                <a v-if="allowNativeFallback" :href="src" target="_blank" rel="noopener">PDF direkt öffnen</a>
             </div>
             <div v-else-if="isLoading && !pageCount" class="curriculum-pdf-preview__state" role="status">
                 <span class="curriculum-pdf-preview__spinner" aria-hidden="true" />
@@ -82,6 +82,10 @@ export async function resolvePdfWorkerUrl(baseUrl = window.location.href, source
 export default {
     name: 'CurriculumPdfPreview',
     props: {
+        allowNativeFallback: {
+            type: Boolean,
+            default: true,
+        },
         documentId: {
             type: [Number, String],
             required: true,
@@ -265,10 +269,15 @@ export default {
             this.renderTasks = []
         },
         activateNativePreview(error) {
-            console.error('Curriculum PDF canvas rendering failed; using the native preview.', error)
             this.cancelRenderTasks()
-            this.errorMessage = ''
             this.isLoading = false
+            if (!this.allowNativeFallback) {
+                this.errorMessage = 'Die PDF-Vorschau konnte nicht angezeigt werden.'
+                return
+            }
+
+            console.error('Curriculum PDF canvas rendering failed; using the native preview.', error)
+            this.errorMessage = ''
             this.useNativePreview = true
         },
         async renderPages() {

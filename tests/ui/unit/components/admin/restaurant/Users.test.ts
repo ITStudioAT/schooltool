@@ -236,6 +236,10 @@ describe('Restaurant users component', () => {
         await (wrapper.vm as any).toggleSepa(store.users[0])
         await (wrapper.vm as any).confirmSepaRemoval()
 
+        expect(store.updateSepa).not.toHaveBeenCalled()
+        expect((wrapper.vm as any).pendingSepaChange).toEqual({ id: 1, hasSepa: false })
+        await (wrapper.vm as any).applySepaChange()
+
         expect(store.updateSepa).toHaveBeenCalledWith(1, false)
         expect(store.index).toHaveBeenCalledWith(1)
         expect((wrapper.vm as any).sepaDialog).toBe(false)
@@ -293,6 +297,10 @@ describe('Restaurant users component', () => {
         ;(wrapper.vm as any).pendingDeleteUser = store.users[0]
 
         await (wrapper.vm as any).confirmDeleteCandidate()
+
+        expect(store.destroyCandidate).not.toHaveBeenCalled()
+        expect((wrapper.vm as any).pendingCandidateChange).toMatchObject({ id: 1, action: 'delete-account' })
+        await (wrapper.vm as any).applyCandidateRemoval()
 
         expect(store.destroyCandidate).toHaveBeenCalledWith(1)
         expect(store.index).toHaveBeenCalledWith(1)

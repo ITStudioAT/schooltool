@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\DeleteUserHopperAccountRequest;
 use App\Http\Requests\Admin\StoreUserHopperAccountRequest;
 use App\Http\Requests\Admin\SwitchUserHopperAccountRequest;
+use App\Models\School;
 use App\Models\User;
+use App\Services\AdminService;
 use App\Services\HopperAuthentication;
 use App\Services\UserHopperService;
 use Illuminate\Http\JsonResponse;
@@ -21,57 +23,26 @@ class UserHopperAccountController extends Controller
 
         return response()->json([
             'data' => $service->loadHopperAccounts($authUser),
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function loadSwitchableSchools(Request $request, UserHopperService $service): JsonResponse
+    public function schools(Request $request, AdminService $admin): JsonResponse
     {
-        $authUser = $this->authorizedUser($request);
+        $this->authorizedUser($request);
 
-        $validated = $request->validate([
-            'email' => ['nullable', 'string', 'email', 'max:255'],
-        ]);
-
-        return response()->json(
-            $service->loadSwitchableSchools($authUser, $validated['email'] ?? null)->values(),
-            200
-        );
+        return response()->json(['data' => $admin->loginSchools()]);
     }
 
-    public function searchUsers(Request $request, UserHopperService $service): JsonResponse
-    {
-        $authUser = $this->authorizedUser($request);
-
-        $validated = $request->validate([
-            'last_name' => ['nullable', 'string', 'max:255'],
-        ]);
-
-        return response()->json(
-            $service->searchUsers($authUser, $validated['last_name'] ?? null),
-            200
-        );
-    }
-
-    public function store(StoreUserHopperAccountRequest $request, UserHopperService $service, HopperAuthentication $authentication): JsonResponse
+    public function store(StoreUserHopperAccountRequest $request, HopperAuthentication $authentication): JsonResponse
     {
         $authUser = $this->authorizedUser($request);
         $validated = $request->validated();
 
-        $targetUser = $service->findHopperTarget(
-            $validated['email'],
-            (int) $validated['school_id']
-        );
+        $schoolId = (int) $validated['school_id'];
+        $schoolLabel = School::selectables()->whereKey($schoolId)->value('long_name');
+        $login = $authentication->prepareLink($request, $authUser, $schoolId, trim($validated['email']), $schoolLabel);
 
-        if (! $targetUser) {
-            abort(422, 'Kein passendes Konto gefunden.');
-        }
-
-        $login = $authentication->prepareLink($request, $authUser, $targetUser);
-        if ($login !== null) {
-            return response()->json($login, 202)->header('Cache-Control', 'private, no-store');
-        }
-
-        return response()->json(['data' => $service->loadHopperAccounts($authUser->fresh())]);
+        return response()->json($login, 202)->header('Cache-Control', 'private, no-store');
     }
 
     public function destroy(DeleteUserHopperAccountRequest $request, UserHopperService $service): JsonResponse

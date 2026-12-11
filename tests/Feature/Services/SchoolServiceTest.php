@@ -4,6 +4,7 @@ use App\Models\Licence;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\HopperAuthentication;
 use App\Services\SchoolService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
@@ -203,168 +204,33 @@ describe('schoolInfos', function () {
 });
 
 describe('loadSwitchableSchools', function () {
-    it('returns all schools where user has accounts', function () {
-        $school1 = School::factory()->create(['long_name' => 'School A']);
-        $school2 = School::factory()->create(['long_name' => 'School B']);
-        $schoolyear1 = Schoolyear::factory()->create(['school_id' => $school1->id]);
-        $schoolyear2 = Schoolyear::factory()->create(['school_id' => $school2->id]);
-
-        // Create user in both schools with same email
-        $user1 = User::factory()->create([
-            'email' => 'user@example.com',
-            'school_id' => $school1->id,
-            'schoolyear_id' => $schoolyear1->id,
+    it('does not advertise a school just because both accounts use the same verified email', function () {
+        $source = User::factory()->create(['is_active' => true]);
+        $target = User::factory()->create([
+            'school_id' => School::factory()->create()->id, 'email' => $source->email, 'is_active' => true,
         ]);
+        $source->assignRole('super_admin');
+        $target->assignRole('super_admin');
 
-        $user2 = User::factory()->create([
-            'email' => 'user@example.com',
-            'school_id' => $school2->id,
-            'schoolyear_id' => $schoolyear2->id,
-        ]);
-
-        $schools = $this->service->loadSwitchableSchools($user1);
-
-        expect($schools)->toHaveCount(2);
-        expect($schools->pluck('id'))->toContain($school1->id, $school2->id);
-    });
-
-    it('returns unique schools sorted by long_name', function () {
-        $school1 = School::factory()->create(['long_name' => 'Zebra School']);
-        $school2 = School::factory()->create(['long_name' => 'Alpha School']);
-        $schoolyear1 = Schoolyear::factory()->create(['school_id' => $school1->id]);
-        $schoolyear2 = Schoolyear::factory()->create(['school_id' => $school2->id]);
-
-        $user1 = User::factory()->create([
-            'email' => 'user@example.com',
-            'school_id' => $school1->id,
-            'schoolyear_id' => $schoolyear1->id,
-        ]);
-
-        $user2 = User::factory()->create([
-            'email' => 'user@example.com',
-            'school_id' => $school2->id,
-            'schoolyear_id' => $schoolyear2->id,
-        ]);
-
-        $schools = $this->service->loadSwitchableSchools($user1);
-
-        expect($schools->first()->long_name)->toBe('Alpha School');
-        expect($schools->last()->long_name)->toBe('Zebra School');
+        expect($this->service->loadSwitchableSchools($source))->toBeEmpty();
+        app(HopperAuthentication::class)->rememberVerifiedLink($source->refresh(), $target->refresh());
+        expect($this->service->loadSwitchableSchools($source)->pluck('id')->all())->toBe([$target->school_id]);
     });
 });
 
 describe('switchSchool', function () {
-    it('requires an active approved and verified account in both schools', function () {
-        $source = User::factory()->create(['email' => 'switch@example.test', 'is_active' => true]);
-        $targetSchool = School::factory()->create();
+    it('rejects an unverified target even when it has a recorded Hopp link', function () {
+        $source = User::factory()->create(['is_active' => true]);
         $target = User::factory()->create([
-            'school_id' => $targetSchool->id,
-            'email' => $source->email,
-            'email_verified_at' => null,
-            'is_active' => true,
+            'school_id' => School::factory()->create()->id,
+            'email' => $source->email, 'email_verified_at' => null, 'is_active' => true,
         ]);
+        $source->assignRole('super_admin');
+        $target->assignRole('super_admin');
+        app(HopperAuthentication::class)->rememberVerifiedLink($source->refresh(), $target->refresh());
         $this->actingAs($source, 'web');
-
-        expect(fn () => $this->service->switchSchool($source, $targetSchool->id))
-            ->toThrow(HttpException::class, 'Der Schulwechsel setzt in beiden Schulen ein aktives Konto mit bestätigter E-Mail-Adresse voraus.');
-        $target->markEmailAsVerified();
-        expect($this->service->switchSchool($source, $targetSchool->id)->id)->toBe($target->id);
+        expect(fn () => $this->service->switchSchool(request(), $source, $target->school_id))
+            ->toThrow(HttpException::class, 'Bestätigen Sie zuerst die Kontoverknüpfung unter „Hopp“.');
+        $this->assertAuthenticatedAs($source, 'web');
     });
-
-    it('switches user to different school', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-        $schoolyear1 = Schoolyear::factory()->create(['school_id' => $school1->id]);
-        $schoolyear2 = Schoolyear::factory()->create(['school_id' => $school2->id]);
-
-        $user1 = User::factory()->create([
-            'email' => 'user@example.com',
-            'school_id' => $school1->id,
-            'schoolyear_id' => $schoolyear1->id,
-            'is_active' => true,
-        ]);
-
-        $user2 = User::factory()->create([
-            'email' => 'user@example.com',
-            'school_id' => $school2->id,
-            'schoolyear_id' => $schoolyear2->id,
-            'is_active' => true,
-        ]);
-
-        // Act as the user for actual authentication
-        $this->actingAs($user1);
-
-        $result = $this->service->switchSchool($user1, $school2->id);
-
-        expect($result->id)->toBe($user2->id)
-            ->and($result->school_id)->toBe($school2->id);
-    });
-
-    it('requires direct authentication when a super admin switches to a school with the same email', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-        $schoolyear1 = Schoolyear::factory()->create(['school_id' => $school1->id]);
-        $schoolyear2 = Schoolyear::factory()->create(['school_id' => $school2->id]);
-
-        $user1 = User::factory()->create([
-            'email' => 'super@example.com',
-            'school_id' => $school1->id,
-            'schoolyear_id' => $schoolyear1->id,
-        ]);
-        $user1->assignRole('super_admin');
-
-        $user2 = User::factory()->create([
-            'email' => 'super@example.com',
-            'school_id' => $school2->id,
-            'schoolyear_id' => $schoolyear2->id,
-        ]);
-
-        $this->actingAs($user1);
-
-        expect(fn () => $this->service->switchSchool($user1, $school2->id))
-            ->toThrow(HttpException::class, 'Bitte melden Sie sich direkt bei der Zielschule an.');
-
-        $this->assertAuthenticatedAs($user1, 'web');
-        expect($user2->fresh()->hasRole('super_admin'))->toBeFalse();
-    });
-
-    it('rejects school switches selecting a different account', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-        $schoolyear1 = Schoolyear::factory()->create(['school_id' => $school1->id]);
-        $schoolyear2 = Schoolyear::factory()->create(['school_id' => $school2->id]);
-
-        $user1 = User::factory()->create([
-            'email' => 'super@example.com',
-            'school_id' => $school1->id,
-            'schoolyear_id' => $schoolyear1->id,
-        ]);
-        $user1->assignRole('super_admin');
-
-        $targetUser = User::factory()->create([
-            'email' => 'other@example.com',
-            'school_id' => $school2->id,
-            'schoolyear_id' => $schoolyear2->id,
-        ]);
-
-        $this->actingAs($user1);
-
-        expect(fn () => $this->service->switchSchool($user1, $school2->id, $targetUser->email))
-            ->toThrow(HttpException::class, 'Andere Konten können Sie über „Account öffnen“ aufrufen.');
-        $this->assertAuthenticatedAs($user1, 'web');
-    });
-
-    it('throws exception when user does not exist in target school', function () {
-        $school1 = School::factory()->create();
-        $school2 = School::factory()->create();
-        $schoolyear1 = Schoolyear::factory()->create(['school_id' => $school1->id]);
-
-        $user = User::factory()->create([
-            'email' => 'user@example.com',
-            'school_id' => $school1->id,
-            'schoolyear_id' => $schoolyear1->id,
-        ]);
-
-        $this->service->switchSchool($user, $school2->id);
-    })->throws(Exception::class, 'Wechsel zu der Schule nicht möglich.');
 });

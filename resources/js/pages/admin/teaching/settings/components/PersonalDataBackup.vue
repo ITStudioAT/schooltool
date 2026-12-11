@@ -10,9 +10,12 @@
             Größere E-Mail-Anhänge bleiben zum Download verfügbar. Beim Überschreiten des Sicherungslimits wird keine unvollständige Sicherung erstellt.
         </p>
         <p class="text-body-2 mb-3">
-            Neue Sicherungen werden automatisch an Ihre hinterlegte E-Mail-Adresse gesendet.
-            Sie können jede Sicherung herunterladen und später hier wieder hochladen.
-            Die verschlüsselte Datei ist nur mit Ihrem Konto und dem passenden Anwendungsschlüssel dieser Schooltool-Installation verwendbar.
+            Neue Sicherungen werden automatisch an Ihre bestätigte E-Mail-Adresse gesendet.
+            Sie können jede verschlüsselte Sicherung herunterladen und mit demselben Konto und dem passenden Sicherungsschlüssel wieder importieren.
+        </p>
+        <p v-if="limits" class="text-caption mb-3">
+            Pro Konto können bis zu {{ limits.count }} Sicherungen und zusammen {{ quotaLimitMiB }} MiB gespeichert werden.
+            Vorhandene Sicherungen bleiben beim Erreichen des Limits verfügbar.
         </p>
         <v-alert type="info" variant="tonal" class="mb-3">
             Gemeinsame Schülerkonten, zentrale Schülerstammdaten und verknüpfte Materialkarten bleiben unverändert.
@@ -49,6 +52,9 @@
                 </v-btn>
                 <v-btn variant="text" :disabled="busy" :loading="action === `recovery:${backup.id}`" @click="requestRecovery(backup)">
                     Schülerzuordnung anfragen
+                </v-btn>
+                <v-btn variant="text" color="error" :disabled="busy || Boolean(backup.recovery_requested_at)" @click="confirmDelete(backup)">
+                    Löschen
                 </v-btn>
             </div>
             <p v-if="backup.recovery_requested_at" class="text-caption mt-2">
@@ -102,12 +108,18 @@
             :context="restoreConfirmationContext"
             title="Wiederherstellung der persönlichen Sicherung bestätigen"
             @confirmed="restoreBackup" />
+        <ProfileSecurityConfirmation
+            v-model="deleteConfirmationOpen"
+            purpose="personal-teaching-backup-delete"
+            :target-id="deleteBackup?.id"
+            :title="`Sicherung vom ${formatDate(deleteBackup?.created_at)} löschen`"
+            @confirmed="deleteConfirmedBackup" />
     </ItsGridBox>
 </template>
 
 <script>
 import axios from 'axios'
-import { index, store, importMethod, restore, restoreReview, download } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupController'
+import { destroy, index, store, importMethod, restore, restoreReview, download } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupController'
 import { requestRecovery as requestStudentRecovery } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupRecoveryController'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import PersonalBackupRecovery from './PersonalBackupRecovery.vue'
@@ -122,6 +134,7 @@ export default {
     data() {
         return {
             backups: [],
+            limits: null,
             loading: false,
             action: null,
             file: null,
@@ -134,6 +147,8 @@ export default {
             restoreConfirmationOpen: false,
             exportBackupId: null,
             exportConfirmationOpen: false,
+            deleteBackup: null,
+            deleteConfirmationOpen: false,
             error: '',
             message: '',
         }
@@ -144,6 +159,9 @@ export default {
         },
         selectedFile() {
             return Array.isArray(this.file) ? this.file[0] : this.file
+        },
+        quotaLimitMiB() {
+            return (Number(this.limits?.bytes ?? 0) / (1024 * 1024)).toLocaleString('de-AT', { maximumFractionDigits: 2 })
         },
     },
     mounted() {
@@ -157,6 +175,7 @@ export default {
             try {
                 const response = await axios.get(index.url())
                 this.backups = response.data.data
+                this.limits = response.data.limits ?? null
             } catch (error) {
                 this.error = this.errorMessage(error)
             } finally {
@@ -266,6 +285,28 @@ export default {
             if (this.exportBackupId) {
                 window.location.assign(download.url(this.exportBackupId))
                 this.exportBackupId = null
+            }
+        },
+        confirmDelete(backup) {
+            if (this.busy || backup.recovery_requested_at) return
+            this.deleteBackup = backup
+            this.deleteConfirmationOpen = true
+        },
+        async deleteConfirmedBackup() {
+            const backup = this.deleteBackup
+            this.deleteBackup = null
+            if (this.busy || !backup) return
+            this.action = 'delete'
+            this.error = ''
+            this.message = ''
+            try {
+                await axios.delete(destroy.url(backup.id))
+                this.backups = this.backups.filter((entry) => entry.id !== backup.id)
+                this.message = 'Die ausgewählte Sicherung wurde gelöscht.'
+            } catch (error) {
+                this.error = this.errorMessage(error)
+            } finally {
+                this.action = null
             }
         },
         formatDate(value) {

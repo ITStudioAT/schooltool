@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createTestingPinia } from '@pinia/testing'
 import Import116 from '@/pages/admin/teaching/admin/import116/Import116.vue'
+import Import116ResetConfirmation from '@/pages/admin/teaching/admin/import116/Import116ResetConfirmation.vue'
 
 describe('Teaching import116 page', () => {
     const axiosMock = {
@@ -15,6 +16,34 @@ describe('Teaching import116 page', () => {
         axiosMock.post.mockReset()
         axiosMock.delete.mockReset()
         globalThis.axios = axiosMock as never
+    })
+
+    it('applies only the confirmed preview of the selected import runs', async () => {
+        const preview = 'a'.repeat(64)
+        const run = { id: 116, status: 'completed' }
+        axiosMock.get.mockResolvedValue({ data: { data: [run], meta: { reset_max_runs: 3 } } })
+        axiosMock.post.mockResolvedValueOnce({ data: { data: { preview, runs: [run] } } })
+            .mockResolvedValueOnce({ data: { message: 'Import zurückgesetzt.' } })
+        const wrapper = shallowMount(Import116, {
+            global: {
+                plugins: [createTestingPinia({ createSpy: vi.fn })],
+                stubs: { 'v-divider': true, 'v-list-item-title': true },
+            },
+        })
+        try {
+            await flushPromises()
+            await wrapper.setData({ selected_restore_target_id: 116 })
+            await (wrapper.vm as any).resetRecentRuns()
+            expect(axiosMock.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/import116/runs/reset-preview', { target_import_id: 116 })
+            const dialog = wrapper.getComponent(Import116ResetConfirmation)
+            expect(dialog.props('plan')).toEqual({ preview, runs: [run], selection: { target_import_id: 116 } })
+            await wrapper.setData({ selected_restore_target_id: 999 })
+            dialog.vm.$emit('confirmed', dialog.props('plan'))
+            await flushPromises()
+            expect(axiosMock.post).toHaveBeenLastCalledWith('/api/admin/teaching/import116/runs/reset', { target_import_id: 116, preview })
+        } finally {
+            wrapper.unmount()
+        }
     })
 
     it('reconciles a completed import and clears the running state', () => {
@@ -299,7 +328,7 @@ describe('Teaching import116 page', () => {
         expect(ctx.run_action_error).toBe('Import-Details konnten nicht geladen werden.')
     })
 
-    it('resetRecentRuns clears detail state and refreshes run list after success', async () => {
+    it('clears detail state and refreshes run list after applying the confirmed reset', async () => {
         axiosMock.post.mockResolvedValue({
             data: { message: '2 Importe wurden zurückgesetzt.' },
         })
@@ -317,7 +346,7 @@ describe('Teaching import116 page', () => {
             loadRuns: loadRunsMock,
         }
 
-        await (Import116 as any).methods.resetRecentRuns.call(ctx)
+        await (Import116 as any).methods.applyResetPlan.call(ctx, { selection: { target_import_id: 77 }, preview: 'a'.repeat(64) })
 
         expect(ctx.is_resetting_runs).toBe(false)
         expect(ctx.run_action_message).toBe('2 Importe wurden zurückgesetzt.')
@@ -345,7 +374,13 @@ describe('Teaching import116 page', () => {
             loadRuns: loadRunsMock,
         }
 
-        await (Import116 as any).methods.deleteImport.call(ctx, { id: 33 })
+        const run = { id: 33, delete_preview: 'a'.repeat(64) }
+        ;(Import116 as any).methods.requestDeleteImport.call(ctx, run)
+        expect(ctx.delete_target_run).toEqual(run)
+        expect(ctx.confirm_delete_run).toBe(true)
+        expect(axiosMock.delete).not.toHaveBeenCalled()
+        await (Import116 as any).methods.deleteImport.call(ctx, run)
+        expect(axiosMock.delete).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/import116/runs/33', { data: { preview: run.delete_preview } })
 
         expect(ctx.deleting_import_id).toBeNull()
         expect(ctx.run_action_message).toBe('Import #33 wurde gelöscht.')
@@ -406,7 +441,7 @@ describe('Teaching import116 page', () => {
             loadRuns: loadRunsMock,
         }
 
-        await (Import116 as any).methods.deleteImport.call(ctx, { id: 33 })
+        await (Import116 as any).methods.deleteImport.call(ctx, { id: 33, delete_preview: 'a'.repeat(64) })
 
         expect(ctx.deleting_import_id).toBeNull()
         expect(ctx.run_action_error).toBe('Import konnte nicht gelöscht werden.')

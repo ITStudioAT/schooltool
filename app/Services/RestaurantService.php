@@ -235,14 +235,20 @@ class RestaurantService
 
     public function updateSepaSettings(User $user, array $settings): array
     {
-        $schoolTool = $this->schoolToolForUser($user);
+        $schoolTool = SchoolTool::query()->lockForUpdate()->findOrFail($this->schoolToolForUser($user)->id);
+        $before = $this->normalizeSepaSettings($schoolTool);
         $schoolTool->fill([
             'restaurant_sepa_online_enabled' => (bool) ($settings['restaurant_sepa_online_enabled'] ?? false),
             'restaurant_sepa_payee' => $this->normalizeNullableHtml($settings['restaurant_sepa_payee'] ?? null),
             'restaurant_sepa_mandate_text' => $this->normalizeNullableHtml($settings['restaurant_sepa_mandate_text'] ?? null),
         ])->save();
 
-        return $this->normalizeSepaSettings($schoolTool->fresh());
+        $after = $this->normalizeSepaSettings($schoolTool);
+        if ($before !== $after) {
+            app(UserService::class)->recordSecurityEvent($user, 'restaurant_sepa_settings_changed', $schoolTool->id, $before, $after);
+        }
+
+        return $after;
     }
 
     public function updateUserSettings(User $user, int $restaurantFoodsPaginationNumber): array

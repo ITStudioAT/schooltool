@@ -130,6 +130,7 @@
                                     rounded="lg"
                                     class="crud-action-btn-offset"
                                     prepend-icon="mdi-delete"
+                                    :loading="loading_delete_preview"
                                     @click="deleteSchoolyear">
                                     Löschen
                                 </v-btn>
@@ -185,27 +186,33 @@
                 </template>
 
                 <template v-else-if="action == 'delete_schoolyear'">
-                    <v-form ref="form" v-model="is_valid" @submit.prevent="doDeleteSchoolyears(selected_schoolyears)" class="crud-form">
+                    <v-form @submit.prevent="openDeleteConfirmation" class="crud-form">
                         <div class="empty-state crud-delete-alert">
-                            <div class="admin-card-eyebrow crud-delete-eyebrow">Achtung</div>
-                            <div class="admin-card-title crud-delete-title">Schuljahr löschen</div>
-                            <div class="kpi-sub mt-2" v-if="selected_schoolyears.length == 1">
-                                Es soll ein Schuljahr gelöscht werden. Sind Sie sicher, dass Sie das markierte Schuljahr löschen möchten?
-                            </div>
-                            <div class="kpi-sub mt-2" v-if="selected_schoolyears.length > 1">
-                                Es sollen {{ selected_schoolyears.length }} Schuljahre gelöscht werden. Sind Sie sicher, dass Sie die markierten Schuljahre löschen möchten?
-                            </div>
+                            <p>Schule {{ config.selected_school.long_name }}</p>
+                            <ul class="mt-3 ml-4">
+                                <li v-for="year in deletion_preview?.years || []" :key="year.id" class="mb-2">
+                                    <strong>{{ year.name }} (Nr. {{ year.id }})</strong>
+                                    <span v-if="formatRange(year)"> · {{ formatRange(year) }}</span>
+                                    <div v-if="year.blocked" class="text-error">{{ year.blocked }}</div>
+                                </li>
+                            </ul>
                         </div>
 
                         <div class="crud-form-actions d-flex flex-row align-center justify-space-between mt-4">
                             <v-btn color="success" variant="text" rounded="lg" @click="abort">Abbruch</v-btn>
-                            <v-btn color="error" variant="flat" rounded="lg" type="submit" prepend-icon="mdi-delete">Löschen</v-btn>
+                            <v-btn color="error" variant="flat" rounded="lg" type="submit" prepend-icon="mdi-delete" :disabled="!canDeleteSelection">Löschen</v-btn>
                         </div>
                     </v-form>
                 </template>
             </v-card-text>
         </v-card>
     </v-dialog>
+    <ProfileSecurityConfirmation
+        v-model="delete_confirmation_open"
+        purpose="schoolyear-delete"
+        title="Schuljahre löschen"
+        :context="pending_deletion"
+        @confirmed="doDeleteSchoolyears" />
 </template>
 
 <script>
@@ -217,13 +224,14 @@ import { useSchoolyearStore } from '@/stores/admin/SchoolyearStore'
 import { useSchoolToolStore } from '@/stores/admin/SchoolToolStore'
 import Pagination20 from '@/pages/components/Pagination20.vue'
 import SearchField20 from '@/pages/components/SearchField20.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
 export default {
     setup() {
         return useValidationRulesSetup()
     },
 
-    components: { Pagination20, SearchField20 },
+    components: { Pagination20, SearchField20, ProfileSecurityConfirmation },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -243,6 +251,10 @@ export default {
             is_valid: false,
             selected_schoolyears: [],
             data: {},
+            deletion_preview: null,
+            pending_deletion: null,
+            loading_delete_preview: false,
+            delete_confirmation_open: false,
         }
     },
 
@@ -254,8 +266,11 @@ export default {
                 return ['create_schoolyear', 'edit_schoolyear', 'delete_schoolyear'].includes(this.action)
             },
             set(value) {
-                if (!value) this.action = ''
+                if (!value) this.abort()
             },
+        },
+        canDeleteSelection() {
+            return Boolean(this.deletion_preview?.years?.length) && this.deletion_preview.years.every((year) => !year.blocked)
         },
         schoolyearDialogMaxWidth() {
             return this.action == 'delete_schoolyear' ? 640 : 760
@@ -315,20 +330,33 @@ export default {
             this.action = 'create_schoolyear'
         },
 
-        deleteSchoolyear() {
-            this.action = 'delete_schoolyear'
+        async deleteSchoolyear() {
+            if (this.loading_delete_preview) return
+            const selection = { school_id: this.config.selected_school.id, ids: [...this.selected_schoolyears] }
+            this.loading_delete_preview = true
+            try {
+                const proposal = await this.schoolyearStore.previewDeletion(selection)
+                if (!proposal) return
+                this.deletion_preview = proposal
+                this.pending_deletion = { ...selection, preview: proposal.preview }
+                this.action = 'delete_schoolyear'
+            } finally {
+                this.loading_delete_preview = false
+            }
         },
 
-        async doDeleteSchoolyears(data) {
-            for (const schoolyear_id of data) {
-                const schoolyear = this.schoolyears.find((s) => s.id === schoolyear_id)
-                if (!schoolyear) continue
-                this.schoolyearStore.selected_schoolyear = schoolyear
-                if (!(await this.schoolyearStore.destroy(schoolyear))) return
-            }
+        openDeleteConfirmation() {
+            if (this.canDeleteSelection) this.delete_confirmation_open = true
+        },
+
+        async doDeleteSchoolyears() {
+            const selection = this.pending_deletion
+            if (!selection || !this.canDeleteSelection) return
+            const applied = await this.schoolyearStore.deleteSelection(selection)
+            this.abort()
+            if (!applied) return
             this.selected_schoolyears = []
-            await this.schoolyearStore.index()
-            this.action = ''
+            await this.schoolyearStore.indexPaginate()
         },
 
         editSchoolyear(schoolyear_id) {
@@ -339,6 +367,9 @@ export default {
 
         abort() {
             this.action = ''
+            this.deletion_preview = null
+            this.pending_deletion = null
+            this.delete_confirmation_open = false
         },
 
         selectAll() {

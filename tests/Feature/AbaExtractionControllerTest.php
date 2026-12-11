@@ -9,6 +9,7 @@ use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\AbaExtractionPersister;
 use App\Services\AbaExtractionResultBuilder;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpWord\IOFactory;
@@ -19,7 +20,18 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     config(['queue.default' => 'sync']);
-    Storage::fake('local');
+
+    // Keep the synthetic DOCX paths within Windows libzip limits.
+    $temporaryRoot = realpath(sys_get_temp_dir());
+    expect($temporaryRoot)->toBeString();
+    $documentDisk = $temporaryRoot.DIRECTORY_SEPARATOR.'st-aba-'.bin2hex(random_bytes(6));
+    expect(mkdir($documentDisk, 0700))->toBeTrue();
+    $this->beforeApplicationDestroyed(static function () use ($documentDisk): void {
+        if (realpath($documentDisk) === $documentDisk && ! is_link($documentDisk)) {
+            (new Filesystem)->deleteDirectory($documentDisk);
+        }
+    });
+    Storage::set('local', Storage::build(['driver' => 'local', 'root' => $documentDisk, 'throw' => true]));
 
     $this->school = School::factory()->create();
     $this->schoolyear = Schoolyear::factory()->create([

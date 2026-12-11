@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Fluent;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
+use Tests\Support\TeachingBackupProvenanceFixture;
 
 trait RefreshTeachingBackupMemoryDatabase
 {
@@ -193,7 +194,9 @@ test('full teaching restore remaps entry graph owners and ids and preserves defi
         unset($row);
     }
 
-    $result = $this->service->restoreFull(saveTeachingEntryBackupPayload($payload, $this->teacher), $this->teacher);
+    $backup = saveTeachingEntryBackupPayload($payload, $this->teacher);
+    $proof = TeachingBackupProvenanceFixture::authorize($backup);
+    $result = $this->service->restoreFull($backup, $this->teacher, $proof['legacy_archive_sha256'], $proof['legacy_trusted_reference']);
     $course = TeachingCourse::query()->where('title', 'Originalkurs')->sole();
     $area = TeachingEntryArea::query()->findOrFail($course->teaching_entry_area_id);
     $definition = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $area->id)->sole();
@@ -226,7 +229,8 @@ test('partial teaching restore clones entry settings without changing another co
     $payload['tables']['teaching_courses'][0]['title'] = 'Wiederhergestellter Kurs';
     $payload['tables']['teaching_entry_definitions'][0]['name'] = 'Frühere Mitarbeit';
 
-    $result = $this->service->restoreSelection(saveTeachingEntryBackupPayload($payload, $this->teacher), $this->teacher, ['courses' => [90001]]);
+    $backup = saveTeachingEntryBackupPayload($payload, $this->teacher);
+    $result = $this->service->restoreSelection($backup, $this->teacher, ['courses' => [90001]] + TeachingBackupProvenanceFixture::authorize($backup));
     $course = TeachingCourse::query()->where('title', 'Wiederhergestellter Kurs')->sole();
     $definition = TeachingEntryDefinition::query()->where('teaching_entry_area_id', $course->teaching_entry_area_id)->sole();
 
@@ -354,8 +358,10 @@ test('legacy teaching archives without entry area references remain restorable',
     unset($payload['tables']['teaching_courses'][0]['teaching_entry_area_id']);
     $backup = saveTeachingEntryBackupPayload($payload, $this->teacher, 1);
 
-    expect($this->service->preview($backup)['validation']['is_valid'])->toBeTrue();
-    $result = $this->service->restoreFull($backup, $this->teacher);
+    $preview = $this->service->preview($backup);
+    expect($preview['validation']['is_valid'])->toBeTrue();
+    $proof = TeachingBackupProvenanceFixture::authorize($backup);
+    $result = $this->service->restoreFull($backup, $this->teacher, $proof['legacy_archive_sha256'], $proof['legacy_trusted_reference']);
 
     expect($result['restored'])->toBeTrue()
         ->and(TeachingCourse::query()->where('title', 'Originalkurs')->sole()->teaching_entry_area_id)->toBeNull();

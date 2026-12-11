@@ -27,6 +27,7 @@ describe('Teaching data backup page', () => {
 
         methods.downloadBackup.call(ctx, { id: 12 })
         expect(ctx.export_confirmation_open).toBe(true)
+        expect((ctx as any).pending_download_id).toBe(12)
         expect(ctx.openDownloadUrl).not.toHaveBeenCalled()
 
         methods.downloadConfirmedBackup.call(ctx)
@@ -513,6 +514,45 @@ describe('Teaching data backup page', () => {
         expect((DataBackup as any).computed.canRestoreFull.call(ctx)).toBe(false)
     })
 
+    it('requires independent legacy provenance for destructive restore and keeps missing-file recovery available', () => {
+        const { methods, computed } = DataBackup as any
+        const digest = '3'.repeat(64)
+        const reference = '4'.repeat(64)
+        const ctx = {
+            selected_preview: { validation: { is_valid: true }, archive_provenance: { legacy_archive_sha256: digest, legacy_trusted_reference: null as string | null } },
+            selected_preview_backup: { id: 12 },
+            get legacyArchiveDigest() { return computed.legacyArchiveDigest.call(this) },
+            get legacyTrustedReference() { return computed.legacyTrustedReference.call(this) },
+            get canRestoreFull() { return computed.canRestoreFull.call(this) },
+            get canRecoverPortalFiles() { return computed.canRecoverPortalFiles.call(this) },
+            legacy_archive_accepted: false,
+            can_restore_backup: true,
+            full_restore_confirm_open: true,
+            full_restore_loading: false,
+            full_restore_mode: 'portal_recovery',
+            restore_security_open: false,
+            pending_restore: null,
+        }
+
+        methods.authorizeFullRestore.call(ctx)
+        expect(ctx.restore_security_open).toBe(false)
+
+        ctx.legacy_archive_accepted = true
+        methods.authorizeFullRestore.call(ctx)
+        expect(ctx.restore_security_open).toBe(true)
+        expect(ctx.pending_restore).toMatchObject({ backupId: 12, context: { confirm_missing_only: true, legacy_archive_sha256: digest } })
+
+        ctx.full_restore_mode = 'full'
+        ctx.restore_security_open = false
+        methods.authorizeFullRestore.call(ctx)
+        expect(ctx.restore_security_open).toBe(false)
+
+        ctx.selected_preview.archive_provenance.legacy_trusted_reference = reference
+        methods.authorizeFullRestore.call(ctx)
+        expect(ctx.restore_security_open).toBe(true)
+        expect(ctx.pending_restore).toMatchObject({ backupId: 12, context: { legacy_archive_sha256: digest, legacy_trusted_reference: reference } })
+    })
+
     it('uses fresh preview validation to block restoring previously valid backups', async () => {
         const { methods, computed } = DataBackup as any
         const issue = 'Der Sicherung fehlen Eintragsbereiche. Erstelle eine neue Sicherung auf dem Quellsystem.'
@@ -809,6 +849,7 @@ describe('Teaching data backup page', () => {
         const ctx = {
             selected_preview_backup: { id: 12 },
             canRestoreFull: true,
+            canRecoverPortalFiles: true,
             can_restore_backup: false,
             full_restore_mode: 'full',
             full_restore_confirm_open: false,

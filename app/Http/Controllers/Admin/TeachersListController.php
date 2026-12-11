@@ -10,11 +10,13 @@ use App\Http\Resources\Admin\TeachersListResource;
 use App\Jobs\ImportTeachersListJob;
 use App\Models\Teacher;
 use App\Services\FileUploadService;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeacherListService;
 use App\Traits\PaginationTrait;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 
 class TeachersListController extends Controller
 {
@@ -107,6 +109,7 @@ class TeachersListController extends Controller
         }
 
         $id = $fileUploadService->upload($request, 'teachers');
+        Cache::forget(ImportTeachersListJob::approvalCacheKey((int) $auth_user->school_id, (int) $auth_user->id));
         ImportTeachersListJob::markRunning((int) $auth_user->school_id, (int) $auth_user->id);
 
         return response($id, 200)->header('Content-Type', 'text/plain');
@@ -134,7 +137,7 @@ class TeachersListController extends Controller
         $result = $fileUploadService->uploadNext(
             $request,
             "app/private/{$auth_user->school_id}/excel",              // final target directory
-            'teachers_list',
+            'teachers_list_'.$auth_user->id,
             profile: 'teachers',
         );
 
@@ -146,6 +149,28 @@ class TeachersListController extends Controller
         ImportTeachersListJob::dispatch($auth_user, 'app/private/'.$auth_user->school_id.'/excel/'.$result);
 
         return response($result, 200)->header('Content-Type', 'text/plain');
+    }
+
+    public function confirmImport(Request $request, ProfileSecurityConfirmation $security): JsonResponse
+    {
+        $actor = $this->userHasRole(['admin']) ?: abort(403);
+        $preview = $request->validate(['preview' => ['required', 'regex:/\A[a-f0-9]{64}\z/']])['preview'];
+        $key = ImportTeachersListJob::approvalCacheKey((int) $actor->school_id, (int) $actor->id);
+        $queued = Cache::lock($key.':confirm', 30)->get(function () use ($request, $actor, $key, $preview, $security): bool {
+            $approval = Cache::get($key);
+            abort_unless(is_array($approval) && hash_equals($approval['preview'], $preview), 409, 'Laden Sie die Lehrerliste für eine aktuelle Vorschau erneut hoch.');
+            $security->assertConfirmed($request, $actor, ProfileSecurityConfirmation::TEACHER_ROSTER_IMPORT,
+                consume: true, context: ['preview' => $preview]);
+
+            Cache::forget($key);
+            ImportTeachersListJob::markRunning((int) $actor->school_id, (int) $actor->id);
+            ImportTeachersListJob::dispatch($actor, $approval['path'], $preview);
+
+            return true;
+        });
+        abort_unless($queued, 409, 'Die Bestätigung wird bereits verarbeitet.');
+
+        return response()->json(['state' => 'running'], 202);
     }
 
     public function previewDeleteTeachers(TeachersListDeleteTeachers $request, TeacherListService $service): JsonResponse

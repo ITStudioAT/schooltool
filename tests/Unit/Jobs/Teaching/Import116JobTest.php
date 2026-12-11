@@ -193,6 +193,43 @@ describe('address type detection', function () {
 // ============================================================================
 
 describe('execution context validation', function () {
+    test('rejects source bytes that differ from the upload proof before creating records', function () {
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
+        writeImport116AuthorizationFixture($relativePath);
+        $job = new Import116Job(
+            $this->admin,
+            $relativePath,
+            sourceSha256: hash_file('sha256', storage_path($relativePath)),
+        );
+        $archive = new ZipArchive;
+        expect($archive->open(storage_path($relativePath)))->toBeTrue();
+        $archive->setArchiveComment('Different synthetic bytes');
+        $archive->close();
+
+        $job->handle();
+
+        expect(Import116::query()->count())->toBe(0)
+            ->and(Import116Run::query()->count())->toBe(0);
+        Event::assertDispatched(Import116FinishedEvent::class, fn ($event): bool => $event->status === 403);
+    });
+
+    test('processes a verified source only once on repeated queue delivery', function () {
+        $relativePath = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
+        writeImport116AuthorizationFixture($relativePath);
+        $job = new Import116Job(
+            $this->admin,
+            $relativePath,
+            sourceSha256: hash_file('sha256', storage_path($relativePath)),
+        );
+
+        $job->handle();
+        $job->handle();
+
+        expect(Import116::query()->where('student_code', 'AUTH-SCOPE-001')->count())->toBe(1)
+            ->and(Import116Run::query()->where('source_path', $relativePath)->count())->toBe(1);
+        Event::assertDispatchedTimes(Import116FinishedEvent::class, 1);
+    });
+
     test('rejects a missing archived source before creating a run', function () {
         $path = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/missing.xlsx";
         $job = new Import116Job($this->admin, $path);
@@ -1185,34 +1222,27 @@ describe('upsert behavior', function () {
 // Mass Update Tests (exists_date clearing)
 // ============================================================================
 
-describe('exists_date clearing', function () {
-    test('records not in import have exists_date set to null', function () {
-        // Create existing records
-        $keepRecord = Import116::factory()->create([
+describe('partial imports and validation', function () {
+    test('a valid partial import retains omitted students and their linked accounts', function () {
+        $omitted = Import116::factory()->create([
             'school_id' => $this->school->id,
-            'student_code' => 'KEEP001',
+            'schoolyear_id' => $this->schoolyear->id,
+            'student_code' => 'ABSENT-001',
             'exists_date' => now(),
             'import_user_id' => $this->admin->id,
         ]);
+        $student = User::factory()->create(['school_id' => $this->school->id, 'import116_id' => $omitted->id]);
+        $omitted->update(['user_id' => $student->id]);
+        $path = "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/116.xlsx";
+        writeImport116AuthorizationFixture($path);
 
-        $removeRecord = Import116::factory()->create([
-            'school_id' => $this->school->id,
-            'student_code' => 'REMOVE001',
-            'exists_date' => now(),
-            'import_user_id' => $this->admin->id,
-        ]);
+        (new Import116Job($this->admin, $path, $this->schoolyear->id, '116.xlsx'))->handle();
 
-        // Simulate the job's behavior of clearing exists_date for records not in import
-        $seenCodes = ['KEEP001'];
-        Import116::where('school_id', $this->school->id)
-            ->whereNotIn('student_code', $seenCodes)
-            ->update(['exists_date' => null]);
-
-        $keepRecord->refresh();
-        $removeRecord->refresh();
-
-        expect($keepRecord->exists_date)->not->toBeNull()
-            ->and($removeRecord->exists_date)->toBeNull();
+        $this->assertDatabaseHas('import116', ['student_code' => 'AUTH-SCOPE-001']);
+        $this->assertDatabaseHas('import116', ['id' => $omitted->id, 'user_id' => $student->id]);
+        expect($omitted->fresh()->exists_date)->not->toBeNull()
+            ->and($student->fresh()->import116_id)->toBe($omitted->id)
+            ->and(Import116Run::query()->latest('id')->firstOrFail()->counts['deleted'])->toBe(0);
     });
 
     test('keeps existing records when the import contains no valid student codes', function () {

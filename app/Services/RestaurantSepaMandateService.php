@@ -36,6 +36,10 @@ class RestaurantSepaMandateService
             if (! $this->requiresMandate($lockedUser)) {
                 return null;
             }
+            if ($lockedUser->sepa_at !== null) {
+                $lockedUser->sepa_at = null;
+                $lockedUser->save();
+            }
 
             $mandate = $this->activeMandateForUser($lockedUser)
                 ?? $this->createDraftMandate($lockedUser, $entryPoint);
@@ -51,7 +55,7 @@ class RestaurantSepaMandateService
         if ($flow !== null) {
             session()->put(
                 'restaurant.sepa_flow_bindings.'.(string) $flow['flow_uuid'],
-                ['user_id' => $user->id, 'auth_session_version' => $user->auth_session_version],
+                ['user_id' => $user->id, 'school_id' => (int) $user->school_id, 'auth_session_version' => $user->auth_session_version],
             );
         }
 
@@ -65,9 +69,10 @@ class RestaurantSepaMandateService
         }
 
         $binding = session()->get('restaurant.sepa_flow_bindings.'.$flowUuid);
-        abort_unless(is_array($binding) && isset($binding['user_id']) && array_key_exists('auth_session_version', $binding), 401);
+        abort_unless(is_array($binding) && isset($binding['user_id'], $binding['school_id'])
+            && array_key_exists('auth_session_version', $binding), 401);
 
-        $user = User::query()->find($binding['user_id']);
+        $user = User::query()->where('school_id', $binding['school_id'])->find($binding['user_id']);
         abort_unless($user && ! $user->isExplicitlyInactive() && $user->auth_session_version === $binding['auth_session_version'], 401);
 
         return $user;
@@ -75,15 +80,12 @@ class RestaurantSepaMandateService
 
     public function requiresMandate(User $user): bool
     {
-        if ($user->sepa_at) {
-            return false;
-        }
-
         if (! $user->hasAnyRole(['lunch_user', 'lunch_candidate'])) {
             return false;
         }
 
-        return $this->sepaOnlineEnabled($user->school_id);
+        return $this->sepaOnlineEnabled((int) $user->school_id)
+            && ($user->sepa_at === null || $this->hasForeignOnlineApproval($user));
     }
 
     /**
@@ -118,8 +120,7 @@ class RestaurantSepaMandateService
         }
 
         [$mandate, $confirmationCode] = DB::transaction(function () use ($actor, $children, $data, $ipAddress): array {
-            $this->lockActor($actor);
-            $mandate = $this->mandateByFlowUuid($actor, (string) $data['flow_uuid'], lockForUpdate: true);
+            [, $mandate] = $this->lockedMandate($actor, (string) $data['flow_uuid']);
 
             $this->requireState($mandate, 'draft', 'Das SEPA-Lastschriftmandat wurde bereits übermittelt.');
 
@@ -166,8 +167,7 @@ class RestaurantSepaMandateService
     public function confirmCode(User $actor, array $data, string $ipAddress): array
     {
         $mandate = DB::transaction(function () use ($actor, $data, $ipAddress): RestaurantSepaMandate {
-            $lockedUser = $this->lockActor($actor);
-            $mandate = $this->mandateByFlowUuid($actor, (string) $data['flow_uuid'], lockForUpdate: true);
+            [$lockedUser, $mandate] = $this->lockedMandate($actor, (string) $data['flow_uuid']);
 
             $this->requireState($mandate, 'pending_code', 'Der Bestätigungsschritt ist nicht mehr aktiv.');
 
@@ -189,7 +189,9 @@ class RestaurantSepaMandateService
             $mandate->confirmation_code_expires_at = null;
             $mandate->save();
 
-            $lockedUser->sepa_at = $lockedUser->sepa_at ?? now();
+            if ($lockedUser->sepa_at === null || $this->hasForeignOnlineApproval($lockedUser)) {
+                $lockedUser->sepa_at = $mandate->confirmed_at;
+            }
             $lockedUser->save();
 
             return $mandate->fresh(['user.selectedSchool']);
@@ -211,8 +213,7 @@ class RestaurantSepaMandateService
     public function resendCode(User $actor, array $data, string $ipAddress): array
     {
         [$mandate, $confirmationCode] = DB::transaction(function () use ($actor, $data, $ipAddress): array {
-            $this->lockActor($actor);
-            $mandate = $this->mandateByFlowUuid($actor, (string) $data['flow_uuid'], lockForUpdate: true);
+            [, $mandate] = $this->lockedMandate($actor, (string) $data['flow_uuid']);
 
             $this->requireState(
                 $mandate,
@@ -248,8 +249,7 @@ class RestaurantSepaMandateService
     public function completeFlow(User $actor, array $data, string $ipAddress): array
     {
         $mandate = DB::transaction(function () use ($actor, $data, $ipAddress): RestaurantSepaMandate {
-            $this->lockActor($actor);
-            $mandate = $this->mandateByFlowUuid($actor, (string) $data['flow_uuid'], lockForUpdate: true);
+            [, $mandate] = $this->lockedMandate($actor, (string) $data['flow_uuid']);
 
             $this->requireState($mandate, 'confirmed', 'Das SEPA-Lastschriftmandat ist nicht abschließbar.');
 
@@ -324,10 +324,23 @@ class RestaurantSepaMandateService
     {
         return RestaurantSepaMandate::query()
             ->where('user_id', $user->id)
+            ->where('school_id', $user->school_id)
             ->whereNull('completed_at')
             ->latest('id')
             ->lockForUpdate()
             ->first();
+    }
+
+    private function hasForeignOnlineApproval(User $user): bool
+    {
+        // An identical timestamp associates a legacy account flag with a recorded online confirmation.
+        // Manual and imported approvals have no such record and continue to be honored in the current school.
+        $approvingSchools = RestaurantSepaMandate::query()
+            ->where('user_id', $user->id)->where('confirmed_at', $user->sepa_at)
+            ->whereIn('status', ['confirmed', 'completed'])->pluck('school_id');
+
+        return $approvingSchools->isNotEmpty()
+            && ! $approvingSchools->contains(fn (int $schoolId): bool => $schoolId === (int) $user->school_id);
     }
 
     private function createDraftMandate(User $user, string $entryPoint): RestaurantSepaMandate
@@ -448,21 +461,20 @@ class RestaurantSepaMandateService
         ];
     }
 
-    private function mandateByFlowUuid(
-        User $actor,
-        string $flowUuid,
-        bool $lockForUpdate = false,
-    ): RestaurantSepaMandate {
-        $query = RestaurantSepaMandate::query()
+    /** @return array{User, RestaurantSepaMandate} */
+    private function lockedMandate(User $actor, string $flowUuid): array
+    {
+        $user = $this->lockActor($actor);
+        abort_unless($user->hasAnyRole(['lunch_user', 'lunch_candidate']) && $this->sepaOnlineEnabled((int) $user->school_id), 403);
+        $mandate = RestaurantSepaMandate::query()
             ->with('user.selectedSchool')
-            ->where('user_id', $actor->id)
-            ->where('flow_uuid', $flowUuid);
+            ->where('user_id', $user->id)
+            ->where('school_id', $user->school_id)
+            ->where('flow_uuid', $flowUuid)
+            ->lockForUpdate()
+            ->firstOrFail();
 
-        if ($lockForUpdate) {
-            $query->lockForUpdate();
-        }
-
-        return $query->firstOrFail();
+        return [$user, $mandate];
     }
 
     private function lockActor(User $actor): User
@@ -471,7 +483,8 @@ class RestaurantSepaMandateService
             ->whereKey($actor->id)
             ->lockForUpdate()
             ->firstOrFail();
-        abort_if($user->isExplicitlyInactive() || $user->auth_session_version !== $actor->auth_session_version, 401);
+        abort_if($user->isExplicitlyInactive() || (int) $user->school_id !== (int) $actor->school_id
+            || $user->auth_session_version !== $actor->auth_session_version, 401);
 
         return $user;
     }

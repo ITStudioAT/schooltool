@@ -208,6 +208,17 @@
                             {{ restore_error }}
                         </v-alert>
 
+                        <v-alert v-if="legacyArchiveDigest" type="warning" variant="tonal" density="comfortable" class="mt-4">
+                            <span v-if="legacyTrustedReference">Unabhängig signierter Herkunftsnachweis {{ selected_preview.archive_provenance.legacy_evidence_id }}.</span>
+                            <span v-else>Für diese alte Datensicherung fehlt ein unabhängig signierter Herkunftsnachweis. Vorschau und Download bleiben verfügbar.</span>
+                            <v-checkbox
+                                v-if="can_restore_backup && (legacyTrustedReference || selected_preview?.portal_recovery_available)"
+                                v-model="legacy_archive_accepted"
+                                label="Ich bestätige die ausgewählte Datensicherung."
+                                density="compact"
+                                hide-details />
+                        </v-alert>
+
                         <v-alert v-if="restore_result" :type="restore_result?.queued ? 'info' : 'success'" variant="tonal" density="comfortable" class="mt-3">
                             <div>{{ restoreResultLabel(restore_result) }}</div>
                             <div v-if="fullRestoreUserReport(restore_result)" class="text-body-2 mt-1">
@@ -321,7 +332,7 @@
                         color="warning"
                         variant="tonal"
                         min-height="44"
-                        :disabled="!canRestoreFull || restore_loading"
+                        :disabled="!canRecoverPortalFiles || restore_loading"
                         @click="openFullRestoreDialog('portal_recovery')">
                         Fehlende OVH-Abgaben ergänzen
                     </v-btn>
@@ -514,7 +525,7 @@
                         variant="flat"
                         prepend-icon="mdi-database-refresh-outline"
                         :loading="full_restore_loading"
-                        :disabled="!canRestoreFull"
+                        :disabled="full_restore_mode === 'portal_recovery' ? !canRecoverPortalFiles : !canRestoreFull"
                         min-height="44"
                         @click="authorizeFullRestore">
                         {{ full_restore_mode === 'portal_recovery' ? 'OVH-Abgaben ergänzen' : 'Vollständig wiederherstellen' }}
@@ -525,6 +536,7 @@
         <ProfileSecurityConfirmation
             v-model="export_confirmation_open"
             purpose="teaching-backup-export"
+            :target-id="pending_download_id"
             title="Backup-Download bestätigen"
             @confirmed="downloadConfirmedBackup" />
         <ProfileSecurityConfirmation
@@ -570,6 +582,7 @@ export default {
             legacy_import_context: null,
             export_confirmation_open: false,
             pending_download_url: '',
+            pending_download_id: null,
             can_delete_backup: false,
             can_restore_backup: false,
             delete_security_open: false,
@@ -585,6 +598,7 @@ export default {
             preview_open: false,
             preview_loading_id: null,
             selected_preview: null,
+            legacy_archive_accepted: false,
             preview_error: '',
             selected_preview_backup: null,
             restore_loading: false,
@@ -605,16 +619,31 @@ export default {
     },
 
     computed: {
+        legacyArchiveDigest() {
+            return this.selected_preview?.archive_provenance?.legacy_archive_sha256 || null
+        },
+
+        legacyTrustedReference() {
+            return this.selected_preview?.archive_provenance?.legacy_trusted_reference || null
+        },
+
         restoreSelectionCount() {
             return this.restore_selection.courses.length + this.restore_selection.curricula.length + this.restore_selection.settings.length
         },
 
         canRestoreSelected() {
-            return this.selected_preview?.validation?.is_valid === true && this.restoreSelectionCount > 0 && !this.restore_loading
+            return this.selected_preview?.validation?.is_valid === true && this.restoreSelectionCount > 0 && !this.restore_loading &&
+                (!this.legacyArchiveDigest || (this.legacy_archive_accepted && Boolean(this.legacyTrustedReference)))
         },
 
         canRestoreFull() {
-            return this.selected_preview?.validation?.is_valid === true && !this.full_restore_loading
+            return this.selected_preview?.validation?.is_valid === true && !this.full_restore_loading &&
+                (!this.legacyArchiveDigest || (this.legacy_archive_accepted && Boolean(this.legacyTrustedReference)))
+        },
+
+        canRecoverPortalFiles() {
+            return this.selected_preview?.validation?.is_valid === true && !this.full_restore_loading &&
+                (!this.legacyArchiveDigest || this.legacy_archive_accepted)
         },
 
         allRestoreSelected: {
@@ -766,7 +795,7 @@ export default {
         },
 
         downloadBackup(backup) {
-            this.confirmBackupDownload(this.backupDownloadUrl(backup))
+            this.confirmBackupDownload(this.backupDownloadUrl(backup), backup?.id)
         },
 
         backupDownloadUrl(backup) {
@@ -789,16 +818,18 @@ export default {
             window.location.href = downloadUrl
         },
 
-        confirmBackupDownload(downloadUrl) {
-            if (!downloadUrl) return
+        confirmBackupDownload(downloadUrl, backupId) {
+            if (!downloadUrl || !backupId) return
 
             this.pending_download_url = downloadUrl
+            this.pending_download_id = backupId
             this.export_confirmation_open = true
         },
 
         downloadConfirmedBackup() {
             const downloadUrl = this.pending_download_url
             this.pending_download_url = ''
+            this.pending_download_id = null
             this.openDownloadUrl(downloadUrl)
         },
 
@@ -897,6 +928,7 @@ export default {
             this.preview_open = true
             this.preview_error = ''
             this.selected_preview = null
+            this.legacy_archive_accepted = false
             this.preview_loading_id = backup?.id || null
             this.selected_preview_backup = backup || null
             this.restore_error = ''
@@ -911,12 +943,15 @@ export default {
 
             try {
                 const response = await axios.get(`/api/admin/teaching/backups/${backup.id}/preview`)
+                if (this.selected_preview_backup?.id !== backup.id) return
                 this.selected_preview = response.data?.data || null
                 this.initializeRestoreSelection()
             } catch (error) {
-                this.preview_error = error?.response?.data?.message || 'Wiederherstellungsprüfung konnte nicht geladen werden.'
+                if (this.selected_preview_backup?.id === backup.id) {
+                    this.preview_error = error?.response?.data?.message || 'Wiederherstellungsprüfung konnte nicht geladen werden.'
+                }
             } finally {
-                this.preview_loading_id = null
+                if (this.preview_loading_id === backup.id) this.preview_loading_id = null
             }
         },
 
@@ -945,11 +980,12 @@ export default {
         },
 
         openFullRestoreDialog(mode = 'full') {
-            if (!this.selected_preview_backup?.id || !this.canRestoreFull || !this.can_restore_backup) {
+            const portalRecovery = mode === 'portal_recovery'
+            if (!this.selected_preview_backup?.id || !(portalRecovery ? this.canRecoverPortalFiles : this.canRestoreFull) || !this.can_restore_backup) {
                 return
             }
 
-            this.full_restore_mode = mode === 'portal_recovery' ? mode : 'full'
+            this.full_restore_mode = portalRecovery ? mode : 'full'
             this.full_restore_confirm_open = true
         },
 
@@ -962,13 +998,16 @@ export default {
         },
 
         authorizeFullRestore() {
-            if (!this.full_restore_confirm_open || !this.canRestoreFull || !this.can_restore_backup || !this.selected_preview_backup?.id) return
-
             const portalRecovery = this.full_restore_mode === 'portal_recovery'
+            if (!this.full_restore_confirm_open || !(portalRecovery ? this.canRecoverPortalFiles : this.canRestoreFull) || !this.can_restore_backup || !this.selected_preview_backup?.id) return
+            const legacy = this.legacy_archive_accepted && this.legacyArchiveDigest
+                ? { legacy_archive_sha256: this.legacyArchiveDigest }
+                : null
             this.pending_restore = {
                 backupId: this.selected_preview_backup.id,
                 purpose: portalRecovery ? 'teaching-backup-portal-recovery' : 'teaching-backup-restore',
-                context: portalRecovery ? { confirm_missing_only: true } : null,
+                context: portalRecovery ? { confirm_missing_only: true, ...legacy }
+                    : legacy && { ...legacy, legacy_trusted_reference: this.legacyTrustedReference },
                 title: portalRecovery ? 'Wiederherstellung fehlender OVH-Abgaben bestätigen' : 'Vollständige Wiederherstellung bestätigen',
             }
             this.restore_security_open = true
@@ -986,10 +1025,9 @@ export default {
             this.restore_result = null
 
             try {
-                const endpoint = '/api/admin/teaching/backups/' + pendingRestore.backupId
-                const response = pendingRestore.purpose === 'teaching-backup-portal-recovery'
-                    ? await axios.post(endpoint + '/recover-portal-files', pendingRestore.context)
-                    : await axios.post(endpoint + '/restore-full')
+                const action = pendingRestore.purpose === 'teaching-backup-portal-recovery' ? 'recover-portal-files' : 'restore-full'
+                const endpoint = `/api/admin/teaching/backups/${pendingRestore.backupId}/${action}`
+                const response = pendingRestore.context ? await axios.post(endpoint, pendingRestore.context) : await axios.post(endpoint)
                 this.restore_result = response.data?.data || null
                 this.closeRestorePreviewAfterSuccess()
 
@@ -1009,6 +1047,7 @@ export default {
         closeRestorePreviewAfterSuccess() {
             this.preview_open = false
             this.selected_preview = null
+            this.legacy_archive_accepted = false
             this.selected_preview_backup = null
             this.restore_selection = {
                 courses: [],
@@ -1026,6 +1065,9 @@ export default {
                 curricula: this.restore_selection.curricula.filter((id) => selectable.curricula.includes(id)),
                 settings: this.restore_selection.settings.filter((key) => selectable.settings.includes(key)),
                 overwrite_existing: this.overwrite_existing,
+                ...(this.legacy_archive_accepted && this.legacyTrustedReference
+                    ? { legacy_archive_sha256: this.legacyArchiveDigest, legacy_trusted_reference: this.legacyTrustedReference }
+                    : {}),
             }
         },
 
@@ -1188,7 +1230,10 @@ export default {
         },
 
         downloadRestoreRunBackup(run, type) {
-            this.confirmBackupDownload(this.restoreRunBackupDownloadUrl(run, type))
+            const backupId = type === 'pre_restore'
+                ? (run?.pre_restore_backup?.id ?? run?.pre_restore_backup_id)
+                : (run?.backup?.id ?? run?.backup_id)
+            this.confirmBackupDownload(this.restoreRunBackupDownloadUrl(run, type), backupId)
         },
 
         async openRollbackPreview(run) {

@@ -1,4 +1,6 @@
 import { defineStore } from 'pinia'
+import { preview as previewCloudwaysSync, store as storeCloudwaysSync } from '@/actions/App/Http/Controllers/Admin/CloudwaysSchoolSynchronizationController'
+import { schools as listHopperSchools } from '@/actions/App/Http/Controllers/Admin/UserHopperAccountController'
 import { redirectToHopperLogin } from '@/helpers/hopperLogin'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
@@ -17,8 +19,7 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
         switchable_schools: [],
         switch_user_matches: [],
         hopper_accounts: [],
-        hopper_switchable_schools: [],
-        hopper_user_matches: [],
+        hopper_enrollment_schools: [],
         school_licences: [],
         school_licence_users: [],
         school_licence_users_meta: [],
@@ -33,7 +34,6 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
         school_infos_load_promise: null,
         school_licence_users_load_key: null,
         school_licence_users_load_promise: null,
-        cloudways_sync_preview: null,
     }),
 
     actions: {
@@ -137,42 +137,16 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             }
         },
 
-        async loadHopperSwitchableSchools(email = null) {
+        async loadHopperEnrollmentSchools() {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                const payload = {}
-                if (typeof email === 'string' && email.trim() !== '') payload.email = email.trim()
-                const response = await axios.post('/api/admin/hopper_accounts/load_switchable_schools', payload)
-                this.hopper_switchable_schools = Array.isArray(response.data) ? response.data : []
-                return this.hopper_switchable_schools
+                const response = await axios.get(listHopperSchools.url())
+                this.hopper_enrollment_schools = Array.isArray(response.data?.data) ? response.data.data : []
+                return this.hopper_enrollment_schools
             } catch (error) {
-                this.hopper_switchable_schools = []
-                notification.notify({
-                    status: error.response?.status || 500,
-                    message: error.response?.data?.message || 'Fehler passiert.',
-                    type: 'error',
-                    timeout: 3000,
-                })
-                return false
-            } finally {
-                adminStore.is_loading--
-            }
-        },
-
-        async searchHopperUsers(last_name = null) {
-            const notification = useNotificationStore()
-            const adminStore = useAdminStore()
-            adminStore.is_loading++
-            try {
-                const payload = {}
-                if (typeof last_name === 'string' && last_name.trim() !== '') payload.last_name = last_name.trim()
-                const response = await axios.post('/api/admin/hopper_accounts/search_users', payload)
-                this.hopper_user_matches = Array.isArray(response.data) ? response.data : []
-                return this.hopper_user_matches
-            } catch (error) {
-                this.hopper_user_matches = []
+                this.hopper_enrollment_schools = []
                 notification.notify({
                     status: error.response?.status || 500,
                     message: error.response?.data?.message || 'Fehler passiert.',
@@ -284,6 +258,11 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
                 const payload = { school_id }
                 if (typeof email === 'string' && email.trim() !== '') payload.email = email.trim()
                 const response = await axios.post(`/api/admin/schools/switch_school`, payload)
+                if (response.status === 202) {
+                    redirectToHopperLogin(response.data)
+                    return false
+                }
+                if (response.status !== 204) return false
                 notification.notify({
                     message: 'Schule gewechselt.',
                     type: 'success',
@@ -404,13 +383,11 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
-            this.cloudways_sync_preview = null
 
             try {
-                const response = await axios.post(`/api/admin/schools/${schoolId}/cloudways-sync/preview`)
-                this.cloudways_sync_preview = response.data?.data || null
+                const response = await axios.post(previewCloudwaysSync.url(schoolId))
 
-                return this.cloudways_sync_preview
+                return response.data?.data || null
             } catch (error) {
                 notification.notify({
                     status: error.response?.status || 500,
@@ -425,15 +402,19 @@ export const useSchoolStore = defineStore('AdminSchoolStore', {
             }
         },
 
-        async synchronizeCloudwaysSchool(schoolId, confirmation) {
+        async synchronizeCloudwaysSchool(schoolId, confirmation, copyPlan, copyStructure) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
 
             try {
-                const response = await axios.post(`/api/admin/schools/${schoolId}/cloudways-sync`, { confirmation })
+                const response = await axios.post(storeCloudwaysSync.url(schoolId), {
+                    confirmation,
+                    copy_plan: copyPlan,
+                    copy_structure: copyStructure,
+                })
                 notification.notify({
-                    message: response.data?.message || 'Die Schule wurde aus Cloudways synchronisiert.',
+                    message: response.data?.message || 'Die fehlenden Schulstrukturen wurden lokal ergänzt.',
                     type: 'success',
                     timeout: 5000,
                 })

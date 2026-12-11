@@ -2,25 +2,21 @@
 
 namespace App\Http\Controllers\Homepage;
 
+use App\Services\RestaurantSepaArchive;
 use App\Services\RestaurantSepaMandatePdfService;
 use App\Services\RestaurantSepaReceiptAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Hash;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use SensitiveParameter;
 
 class RestaurantSepaReceiptController
 {
-    private const HEADERS = [
-        'Cache-Control' => 'private, no-store, max-age=0',
-        'Referrer-Policy' => 'no-referrer',
-        'X-Content-Type-Options' => 'nosniff',
-    ];
-
     public function __construct(
         private readonly RestaurantSepaReceiptAccess $access,
         private readonly RestaurantSepaMandatePdfService $pdfs,
+        private readonly RestaurantSepaArchive $archive,
     ) {}
 
     public function current(Request $request): Response|RedirectResponse
@@ -35,10 +31,10 @@ class RestaurantSepaReceiptController
             return $this->page($request, 'missing', status: 404);
         }
 
-        return redirect()->to(RestaurantSepaReceiptAccess::url($mandate), headers: self::HEADERS);
+        return redirect()->to(RestaurantSepaReceiptAccess::url($mandate), headers: RestaurantSepaMandatePdfService::PRIVATE_HEADERS);
     }
 
-    public function receipt(Request $request, string $flowUuid): Response|StreamedResponse
+    public function receipt(Request $request, string $flowUuid): Response
     {
         $user = $this->access->directOwner($request);
         if ($user === null) {
@@ -58,38 +54,52 @@ class RestaurantSepaReceiptController
             return $this->page($request, $factor);
         }
 
+        $operation = $request->post('operation', 'preview');
+        $action = $request->post('action', 'confirm');
+        if (! in_array($operation, ['preview', 'archive'], true) || ! in_array($action, ['confirm', 'send-code'], true)) {
+            return $this->page($request, $factor, 'Wählen Sie, wie Sie den Beleg öffnen möchten.', 422);
+        }
+
         $password = $request->post('password');
         if (! is_string($password) || strlen($password) > 1024 || ! Hash::check($password, $user->getAuthPassword())) {
-            return $this->page($request, $factor, 'Das Kennwort ist nicht korrekt.', 422);
+            return $this->page($request, $factor, 'Das Kennwort ist nicht korrekt.', 422, $operation);
         }
-        if ($factor === 'email' && $request->post('action') === 'send-code') {
-            $this->access->sendCode($request, $user, $mandate);
+        if ($action === 'send-code') {
+            if ($factor !== 'email') {
+                return $this->page($request, $factor, 'Bestätigen Sie den Beleg mit Ihrer Authenticator-App.', 422, $operation);
+            }
+            $this->access->sendCode($request, $user, $mandate, $operation);
 
-            return $this->page($request, $factor, 'Ein Bestätigungscode wurde versandt.');
+            return $this->page($request, $factor, 'Ein Bestätigungscode wurde versandt.', operation: $operation);
         }
 
         $code = $request->post('code');
-        if (! is_string($code) || ! preg_match('/\A[0-9]{6}\z/', $code) || ! $this->access->verify($request, $user, $mandate, $code)) {
-            return $this->page($request, $factor, 'Der Bestätigungscode ist falsch oder abgelaufen.', 422);
+        if (! is_string($code) || ! preg_match('/\A[0-9]{6}\z/', $code) || ! $this->access->verify($request, $user, $mandate, $operation, $code)) {
+            return $this->page($request, $factor, 'Der Bestätigungscode ist falsch oder abgelaufen.', 422, $operation);
         }
 
-        $bytes = $this->pdfs->createPdfContent($mandate);
-
-        return response()->streamDownload(static function () use ($bytes): void {
-            echo $bytes;
-        }, $this->pdfs->filename($mandate), [
-            ...self::HEADERS,
-            'Content-Type' => 'application/pdf',
-            'Content-Length' => (string) strlen($bytes),
-        ]);
+        return $operation === 'preview'
+            ? $this->page($request, 'preview', document: $this->pdfs->previewHtml($mandate))
+            : $this->page($request, 'archive', archive: $this->archive->create($mandate));
     }
 
-    private function page(Request $request, string $stage, ?string $message = null, int $status = 200): Response
-    {
+    private function page(
+        Request $request,
+        string $stage,
+        ?string $message = null,
+        int $status = 200,
+        string $operation = 'preview',
+        #[SensitiveParameter] ?string $document = null,
+        #[SensitiveParameter] ?array $archive = null,
+    ): Response {
         return response()->view('homepage.restaurantSepaReceipt', [
             'action' => '/'.$request->path().'?'.$request->server('QUERY_STRING'),
             'stage' => $stage,
             'message' => $message,
-        ], $status, self::HEADERS);
+            'operation' => $operation,
+            'document' => $document,
+            'archive' => $archive,
+            'expiresIn' => RestaurantSepaMandatePdfService::PREVIEW_SECONDS,
+        ], $status, RestaurantSepaMandatePdfService::PRIVATE_HEADERS);
     }
 }

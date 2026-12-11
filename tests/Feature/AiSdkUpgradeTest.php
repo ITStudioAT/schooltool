@@ -144,7 +144,7 @@ test('AI SDK writes new participants and messages while legacy columns remain av
         ->and(Schema::hasColumns('agent_conversation_messages', ['user_id', 'tool_calls', 'tool_results']))->toBeTrue();
 });
 
-test('school synchronization includes user conversations and excludes other participant types and schools', function (): void {
+test('school structure synchronization excludes AI conversations and their messages', function (): void {
     $school = School::factory()->create();
     $year = Schoolyear::factory()->create(['school_id' => $school->id]);
     $user = User::factory()->create(['school_id' => $school->id, 'schoolyear_id' => $year->id]);
@@ -153,15 +153,16 @@ test('school synchronization includes user conversations and excludes other part
     $otherUser = User::factory()->create(['school_id' => $otherSchool->id, 'schoolyear_id' => $otherYear->id]);
     $store = new DatabaseConversationStore;
     $owned = $store->storeConversation($user->getMorphClass(), $user->id, 'Owned');
-    $ownedMessage = $store->storeUserMessage($owned, $user->getMorphClass(), $user->id, MultipleChoiceDraftAgent::class, new UserMessage('Frage'));
+    $store->storeUserMessage($owned, $user->getMorphClass(), $user->id, MultipleChoiceDraftAgent::class, new UserMessage('Frage'));
     $foreignType = $store->storeConversation(School::class, $user->id, 'Other participant');
     DB::table('agent_conversations')->where('id', $foreignType)->update(['user_id' => $user->id]);
     $store->storeConversation($otherUser->getMorphClass(), $otherUser->id, 'Other school');
     DB::table('agent_conversations')->insert(['id' => 'legacy', 'user_id' => $user->id, 'title' => 'Legacy']);
 
-    $capture = new ReflectionMethod(CloudwaysSchoolSynchronizationService::class, 'captureGraph');
-    $graph = $capture->invoke(app(CloudwaysSchoolSynchronizationService::class), DB::connection(), $school->id);
+    $capture = new ReflectionMethod(CloudwaysSchoolSynchronizationService::class, 'captureStructure');
+    $structure = $capture->invoke(app(CloudwaysSchoolSynchronizationService::class), DB::connection(), $school->id);
 
-    expect(array_column($graph['rows']['agent_conversations'], 'id'))->toEqualCanonicalizing([$owned, 'legacy'])
-        ->and(array_column($graph['rows']['agent_conversation_messages'], 'id'))->toBe([$ownedMessage]);
+    expect(array_keys($structure))->toBe(['schoolyears', 'teaching_school_hours', 'teaching_holidays']);
+    $this->assertDatabaseHas('agent_conversations', ['id' => $owned]);
+    $this->assertDatabaseHas('agent_conversations', ['id' => 'legacy']);
 });

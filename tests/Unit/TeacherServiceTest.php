@@ -10,6 +10,7 @@ use App\Services\TeacherService;
 use App\Services\UserService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Spatie\Permission\Models\Role;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
@@ -42,7 +43,7 @@ describe('create', function () {
             'email' => 'max@example.com',
         ];
 
-        $teacher = $this->service->create($this->school->id, $data);
+        $teacher = $this->service->create($this->school->id, $data)->refresh();
 
         expect($teacher)->toBeInstanceOf(User::class)
             ->and($teacher->school_id)->toBe($this->school->id)
@@ -50,9 +51,10 @@ describe('create', function () {
             ->and($teacher->first_name)->toBe('Max')
             ->and($teacher->last_name)->toBe('Mustermann')
             ->and($teacher->email)->toBe('max@example.com')
-            ->and($teacher->email_verified_at)->not->toBeNull()
+            ->and($teacher->email_verified_at)->toBeNull()
+            ->and($teacher->hasVerifiedEmail())->toBeFalse()
             ->and($teacher->confirmed_at)->not->toBeNull()
-            ->and($teacher->refresh()->password)->toBeNull();
+            ->and($teacher->password)->toBeNull();
     });
 
     it('assigns teacher role to created user', function () {
@@ -68,7 +70,7 @@ describe('create', function () {
         expect($teacher->hasRole('teacher'))->toBeTrue();
     });
 
-    it('sets email_verified_at and confirmed_at timestamps', function () {
+    it('records administrative confirmation while the mailbox remains unverified', function () {
         $beforeCreation = now();
 
         $data = [
@@ -78,14 +80,15 @@ describe('create', function () {
             'email' => 'max@example.com',
         ];
 
-        $teacher = $this->service->create($this->school->id, $data);
+        $teacher = $this->service->create($this->school->id, $data)->refresh();
 
         $afterCreation = now();
 
-        expect($teacher->email_verified_at)->not->toBeNull()
-            ->and($teacher->email_verified_at->isAfter($beforeCreation->subSecond()))->toBeTrue()
-            ->and($teacher->email_verified_at->isBefore($afterCreation->addSecond()))->toBeTrue()
+        expect($teacher->email_verified_at)->toBeNull()
             ->and($teacher->confirmed_at)->not->toBeNull();
+        $confirmedAt = Carbon::parse($teacher->confirmed_at);
+        expect($confirmedAt->isAfter($beforeCreation->subSecond()))->toBeTrue()
+            ->and($confirmedAt->isBefore($afterCreation->addSecond()))->toBeTrue();
     });
 
     it('throws 409 exception when short is already taken', function () {

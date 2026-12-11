@@ -95,6 +95,12 @@
                 </v-form>
             </div>
         </ItsGridBox>
+        <ProfileSecurityConfirmation
+            v-model="confirmationOpen"
+            purpose="sepa-settings-change"
+            :context="pendingSettings"
+            title="Änderung der SEPA-Einstellungen bestätigen"
+            @confirmed="saveConfirmed" />
     </v-col>
 </template>
 
@@ -102,17 +108,20 @@
 import { defineAsyncComponent } from 'vue'
 import { mapState } from 'pinia'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import { useRestaurantStore } from '@/stores/admin/restaurant/RestaurantStore'
 
 const ItsRichTextEditor = defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue'))
 
 export default {
-    components: { ItsGridBox, ItsRichTextEditor },
+    components: { ItsGridBox, ItsRichTextEditor, ProfileSecurityConfirmation },
 
     data() {
         return {
             isEditing: false,
             isFormValid: false,
+            confirmationOpen: false,
+            pendingSettings: null,
             form: {
                 sepa_online_enabled: false,
                 sepa_payee: '',
@@ -145,13 +154,22 @@ export default {
             this.isEditing = false
         },
 
-        async save() {
-            const restaurantStore = useRestaurantStore()
-            const result = await restaurantStore.updateSepaSettings({
+        save() {
+            this.pendingSettings = {
                 restaurant_sepa_online_enabled: this.form.sepa_online_enabled,
                 restaurant_sepa_payee: this.form.sepa_payee,
                 restaurant_sepa_mandate_text: this.form.sepa_mandate_text,
-            })
+            }
+            this.confirmationOpen = true
+        },
+
+        async saveConfirmed() {
+            const settings = this.pendingSettings
+            this.pendingSettings = null
+            if (!settings) return
+
+            const restaurantStore = useRestaurantStore()
+            const result = await restaurantStore.updateSepaSettings(settings)
 
             if (result) {
                 await restaurantStore.loadSettings()

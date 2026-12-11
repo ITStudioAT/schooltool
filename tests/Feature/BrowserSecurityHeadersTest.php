@@ -2,6 +2,7 @@
 
 use App\Models\RestaurantIngredientIcon;
 use App\Models\User;
+use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
@@ -53,6 +54,63 @@ it('gives the authenticated administration shell a fresh nonce and also enforces
 
 it('issues no HSTS header on plain HTTP', function () {
     $this->get('http://localhost/')->assertOk()->assertHeaderMissing('Strict-Transport-Security');
+});
+
+it('overrides public caching for authenticated binary and streamed file responses', function () {
+    Storage::fake('local');
+    $disk = Storage::disk('local');
+    $disk->put('private-cache-fixture.csv', "name\nSynthetic fixture");
+    Route::get('/authenticated-binary-fixture', fn () => response()->download($disk->path('private-cache-fixture.csv'), 'sample.csv', [
+        'Cache-Control' => 'public, max-age=600',
+        'Expires' => 'Wed, 01 Jan 2030 00:00:00 GMT',
+        'CDN-Cache-Control' => 'public, max-age=600',
+        'Surrogate-Control' => 'max-age=600',
+    ]))->middleware('auth:sanctum');
+    Route::get('/authenticated-stream-fixture', fn () => response()->streamDownload(static fn () => print 'Synthetic fixture', 'stream.txt', [
+        'Cache-Control' => 'private, no-store, s-maxage=600',
+    ]))->middleware(Authenticate::class.':web');
+
+    $this->getJson('/authenticated-binary-fixture')->assertUnauthorized();
+    $user = User::factory()->create(['is_active' => true]);
+    $this->actingAs($user, 'web');
+
+    $file = $this->get('/authenticated-binary-fixture')->assertOk()->assertDownload('sample.csv')
+        ->assertHeaderMissing('Expires')->assertHeaderMissing('CDN-Cache-Control')->assertHeaderMissing('Surrogate-Control');
+    $stream = $this->get('/authenticated-stream-fixture')->assertOk()->assertDownload('stream.txt');
+    $head = $this->call('HEAD', '/authenticated-binary-fixture')->assertOk();
+    foreach ([$file, $stream, $head] as $response) {
+        $response->assertHeader('Cache-Control', 'max-age=0, no-store, private');
+    }
+});
+
+it('preserves established private no-store headers on authenticated downloads and removes shared cache overrides', function () {
+    Route::get('/private-stream-fixture', fn () => response()->streamDownload(static fn () => print 'Synthetic fixture', 'stream.txt', [
+        'Cache-Control' => 'no-store, private',
+        'Expires' => 'Wed, 01 Jan 2030 00:00:00 GMT',
+        'CDN-Cache-Control' => 'public, max-age=600',
+        'Surrogate-Control' => 'max-age=600',
+    ]))->middleware(Authenticate::class.':web');
+
+    $this->actingAs(User::factory()->create(['is_active' => true]), 'web');
+    $this->get('/private-stream-fixture')->assertOk()->assertDownload('stream.txt')
+        ->assertHeader('Cache-Control', 'no-store, private')
+        ->assertHeaderMissing('Expires')->assertHeaderMissing('CDN-Cache-Control')->assertHeaderMissing('Surrogate-Control');
+});
+
+it('leaves explicit public asset caching available to guests and signed-in browsers', function () {
+    Storage::fake('local');
+    $disk = Storage::disk('local');
+    $disk->put('public-cache-fixture.txt', 'Synthetic public asset');
+    Route::get('/public-binary-fixture', fn () => response()->file($disk->path('public-cache-fixture.txt'), [
+        'Cache-Control' => 'public, max-age=300',
+    ]));
+
+    $guest = $this->get('/public-binary-fixture')->assertOk();
+    $this->actingAs(User::factory()->create(['is_active' => true]), 'web');
+    $signedIn = $this->get('/public-binary-fixture')->assertOk();
+    foreach ([$guest, $signedIn] as $response) {
+        expect($response->headers->get('Cache-Control'))->toContain('public', 'max-age=300')->not->toContain('no-store', 'private');
+    }
 });
 
 it('advertises telemetry for HTML still in report-only mode and enforces a script policy for the health page', function () {
@@ -127,10 +185,11 @@ it('serves an ingredient SVG only through a sandboxed image response', function 
     Storage::disk('local')->put($path, '<svg xmlns="http://www.w3.org/2000/svg"><title>Sample</title></svg>');
     $icon = RestaurantIngredientIcon::factory()->create(['image_path' => $path]);
 
-    $this->get($icon->imageUrl())->assertOk()
+    $response = $this->get($icon->imageUrl())->assertOk()
         ->assertHeader('Content-Type', 'image/svg+xml')
         ->assertHeader('X-Content-Type-Options', 'nosniff')
         ->assertHeader('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+    expect($response->headers->get('Cache-Control'))->toContain('public', 'max-age=300')->not->toContain('no-store');
     Storage::disk('public')->assertMissing($path);
 });
 

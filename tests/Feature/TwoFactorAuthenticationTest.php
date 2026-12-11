@@ -398,6 +398,7 @@ test('a same-school admin can invite a passwordless specialist without granting 
     carryAdminSessionCookie($this, $finish);
     $this->assertGuest('web');
     expect($specialist->fresh()->email_verified_at)->not->toBeNull()
+        ->and($specialist->fresh()->hasCurrentMailboxProof())->toBeTrue()
         ->and($specialist->fresh()->hasEnabledTwoFactorAuthentication())->toBeFalse();
     $this->postJson('/api/admin/specialist-setup/start', $invitation)->assertUnprocessable();
     $this->postJson('/api/admin/login_step_2', ['data' => [

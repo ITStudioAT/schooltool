@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Lab404\Impersonate\Services\ImpersonateManager;
@@ -21,6 +22,8 @@ class HopperAuthentication
     private const ACTIVE_LINK = 'auth.hopper.active_link';
 
     private const PROOF_MINUTES = 10;
+
+    private const PROTECTED_SWITCH_SECONDS = 120;
 
     private ?bool $available = null;
 
@@ -38,14 +41,13 @@ class HopperAuthentication
         $session->forget(self::ACTIVE_LINK);
         $pending = $session->pull(self::PENDING);
         $matchesIntent = is_array($pending)
-            && $pending['target'] === $user->id
-            && $pending['target_credentials'] === $this->fingerprint($user)
-            && $pending['expires_at'] > now()->timestamp;
+            && ($pending['expires_at'] ?? 0) > now()->timestamp
+            && $this->matchesDirectLogin($pending, $user);
 
         if (! $matchesIntent) {
             $session->forget(self::PROOFS);
             $session->put(self::PRIMARY, $user->id);
-        } elseif ($pending['link']) {
+        } elseif ($pending['link'] ?? false) {
             $source = User::find($pending['source']);
             if ($source && $this->recentProof($session, $source)) {
                 $this->rememberVerifiedLink($source, $user);
@@ -56,6 +58,7 @@ class HopperAuthentication
             $proofs = $session->get(self::PROOFS, []);
             $proofs[$user->id] = [
                 'credentials' => $this->fingerprint($user),
+                'verified_at' => now()->timestamp,
                 'expires_at' => now()->addMinutes(self::PROOF_MINUTES)->timestamp,
                 'authenticator' => $this->security->hopperMfaProof($session, $user),
             ];
@@ -63,23 +66,33 @@ class HopperAuthentication
         }
     }
 
-    public function prepareLink(Request $request, User $source, User $target): ?array
+    public function prepareLink(Request $request, User $source, int $schoolId, string $email, ?string $schoolLabel): array
     {
         $this->authorizeBrowser($request, $source);
         abort_unless($this->available(), 503, 'Die sichere Hopp-Verknüpfung ist noch nicht verfügbar.');
-        abort_unless($source->isNot($target) && $this->eligible($target), 422, 'Dieses Konto kann nicht verknüpft werden.');
-        if ($this->verifiedLink($source, $target)) {
-            return null;
-        }
         $session = $request->session();
         abort_unless($this->recentProof($session, $source), 428, 'Melden Sie sich vor dem Verknüpfen im Ausgangskonto erneut an.');
-        if ($this->recentProof($session, $target)) {
-            $this->rememberVerifiedLink($source, $target);
 
-            return null;
+        return $this->startLogin($session, [
+            'source' => $source->id, 'link' => true,
+            'enrollment' => $this->enrollmentFingerprint($email, $schoolId),
+        ], $email, $schoolId, $schoolLabel);
+    }
+
+    private function matchesDirectLogin(array $pending, User $user): bool
+    {
+        if (isset($pending['enrollment'])) {
+            return $user->id !== $pending['source']
+                && hash_equals($pending['enrollment'], $this->enrollmentFingerprint((string) $user->email, (int) $user->school_id));
         }
 
-        return $this->startDirectLogin($session, $source, $target, link: true);
+        return ($pending['target'] ?? null) === $user->id
+            && ($pending['target_credentials'] ?? null) === $this->fingerprint($user);
+    }
+
+    private function enrollmentFingerprint(string $email, int $schoolId): string
+    {
+        return hash_hmac('sha256', 'schooltool/hopp/enrollment:'.$schoolId.':'.mb_strtolower(trim($email)), Crypt::getKey());
     }
 
     public function switch(Request $request, User $source, User $target): ?array
@@ -90,7 +103,7 @@ class HopperAuthentication
         $primary = (int) $session->get(self::PRIMARY);
         $primaryCanReachTarget = $primary === $source->id || $primary === $target->id;
         $targetProtected = $target->requiresAuthenticator() || $target->hasEnabledTwoFactorAuthentication() || $target->is_2fa;
-        $targetProof = $this->recentProof($session, $target);
+        $targetProof = $targetProtected ? $this->recentProtectedSwitchProof($session, $target) : null;
         if ($linked && $primaryCanReachTarget && (! $targetProtected || $targetProof)) {
             $this->resetBrowser($session);
             Auth::guard('web')->login($target, false);
@@ -186,19 +199,24 @@ class HopperAuthentication
 
     private function startDirectLogin(Session $session, User $source, User $target, bool $link): array
     {
-        $this->resetBrowser($session);
-        $session->put(self::PENDING, [
+        return $this->startLogin($session, [
             'source' => $source->id, 'target' => $target->id, 'link' => $link,
-            'target_credentials' => $this->fingerprint($target), 'expires_at' => now()->addMinutes(self::PROOF_MINUTES)->timestamp,
-        ]);
+            'target_credentials' => $this->fingerprint($target),
+        ], $target->email, (int) $target->school_id, $target->selectedSchool?->long_name);
+    }
+
+    private function startLogin(Session $session, array $pending, string $email, int $schoolId, ?string $schoolLabel): array
+    {
+        $this->resetBrowser($session);
+        $session->put(self::PENDING, $pending + ['expires_at' => now()->addMinutes(self::PROOF_MINUTES)->timestamp]);
 
         return [
             'reauthentication_required' => true,
             'redirect' => route('login', absolute: false),
             'login_hint' => [
-                'email' => $target->email,
-                'school_id' => $target->school_id,
-                'school_label' => $target->selectedSchool?->long_name,
+                'email' => $email,
+                'school_id' => $schoolId,
+                'school_label' => $schoolLabel,
             ],
         ];
     }
@@ -223,6 +241,16 @@ class HopperAuthentication
         }
 
         return $proof;
+    }
+
+    private function recentProtectedSwitchProof(Session $session, User $target): ?array
+    {
+        $proof = $this->recentProof($session, $target);
+        $verifiedAt = $proof['verified_at'] ?? null;
+        $now = now()->timestamp;
+
+        return is_int($verifiedAt) && $verifiedAt <= $now && $verifiedAt > $now - self::PROTECTED_SWITCH_SECONDS
+            ? $proof : null;
     }
 
     private function fingerprint(User $user): string

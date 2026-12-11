@@ -45,6 +45,7 @@ class TeachingBackupService
         private TeachingBackupArchiveWriter $archiveWriter,
         private TeachingBackupArchiveReader $archiveReader,
         private TeachingFileRollback $fileRollback,
+        private TeachingBackupLegacyProvenance $legacyProvenance,
     ) {}
 
     /**
@@ -269,8 +270,21 @@ class TeachingBackupService
     {
         $payload = $this->readPayload($backup);
         $tables = $payload['tables'] ?? [];
+        $validation = $this->validationForPayload($payload);
+        if ($validation['is_valid'] && ! $this->payloadMatchesBackupScope($payload, $backup)) {
+            $validation['status'] = 'invalid';
+            $validation['is_valid'] = false;
+            $validation['issues'][] = 'Die Datensicherung gehört zu einer anderen Schule oder einem anderen Schuljahr.';
+        }
+        $legacyReference = $validation['is_valid'] ? $this->legacyProvenance->referenceFor($backup, $payload) : null;
 
         return [
+            'archive_provenance' => [
+                'origin' => $payload['_archive_integrity']['origin'] ?? 'unsigned_legacy',
+                'legacy_archive_sha256' => $payload['_archive_legacy_sha256'] ?? null,
+                'legacy_trusted_reference' => $legacyReference['token'] ?? null,
+                'legacy_evidence_id' => $legacyReference['evidence_id'] ?? null,
+            ],
             'meta' => [
                 'format_version' => $payload['meta']['format_version'] ?? null,
                 'created_at' => $payload['meta']['created_at'] ?? null,
@@ -278,7 +292,7 @@ class TeachingBackupService
                 'schoolyear_id' => $payload['meta']['schoolyear_id'] ?? null,
                 'scope' => $payload['meta']['scope'] ?? null,
             ],
-            'validation' => $this->validationForPayload($payload),
+            'validation' => $validation,
             'portal_recovery_available' => ($payload['meta']['format_version'] ?? 0) >= 2
                 && collect($tables['teaching_course_works'] ?? [])->contains(fn (array $row): bool => collect($this->arrayValue($row['status'] ?? [])['portal_submissions'] ?? [])
                     ->contains('storage_disk', TeachingWorkSubmissions::OVH_DISK)),
@@ -331,6 +345,7 @@ class TeachingBackupService
     public function restoreSelection(TeachingBackup $backup, User $user, array $selection): array
     {
         $payload = $this->validatedRestorePayload($backup);
+        $this->assertArchiveOriginConfirmed($backup, $payload, $selection['legacy_archive_sha256'] ?? null, $selection['legacy_trusted_reference'] ?? null);
 
         $tables = $payload['tables'] ?? [];
         $files = $this->archiveFiles($payload)->map(fn ($entries) => $entries->first())->all();
@@ -433,13 +448,17 @@ class TeachingBackupService
      */
     public function assertRestorable(TeachingBackup $backup, bool $verifyScope = false): void
     {
-        $payload = $this->validatedRestorePayload($backup);
-        if ($verifyScope && ((int) ($payload['meta']['school_id'] ?? 0) !== (int) $backup->school_id
-            || (int) ($payload['meta']['schoolyear_id'] ?? 0) !== (int) $backup->schoolyear_id
-            || (int) ($payload['tables']['schools'][0]['id'] ?? 0) !== (int) $backup->school_id
-            || (int) ($payload['tables']['schoolyears'][0]['id'] ?? 0) !== (int) $backup->schoolyear_id)) {
-            throw new JsonException('The backup belongs to a different school or schoolyear.');
-        }
+        $this->validatedRestorePayload($backup, $verifyScope);
+    }
+
+    /** @return ?array{token: string, key_id: string, evidence_id: string, sha256: string} */
+    public function assertAuthorizedRestoreSource(
+        TeachingBackup $backup,
+        ?string $legacyArchiveDigest,
+        ?string $trustedReference = null,
+        bool $missingFilesOnly = false,
+    ): ?array {
+        return $this->assertArchiveOriginConfirmed($backup, $this->validatedRestorePayload($backup), $legacyArchiveDigest, $trustedReference, $missingFilesOnly);
     }
 
     public function deleteWhenIdle(TeachingBackup $backup): bool
@@ -468,9 +487,10 @@ class TeachingBackupService
     }
 
     /** @return array{recovered: int, present: int, skipped: int, failed: int} */
-    public function recoverMissingPortalSubmissions(TeachingBackup $backup, User $user): array
+    public function recoverMissingPortalSubmissions(TeachingBackup $backup, User $user, ?string $legacyArchiveDigest = null): array
     {
         $payload = $this->validatedRestorePayload($backup);
+        $this->assertArchiveOriginConfirmed($backup, $payload, $legacyArchiveDigest, null, missingFilesOnly: true);
         $schoolId = (int) $backup->school_id;
         $schoolyearId = (int) $backup->schoolyear_id;
         if ($schoolId !== (int) $user->school_id || $schoolyearId !== (int) $user->schoolyear_id
@@ -541,7 +561,7 @@ class TeachingBackupService
     /**
      * @return array<string, mixed>
      */
-    private function validatedRestorePayload(TeachingBackup $backup): array
+    private function validatedRestorePayload(TeachingBackup $backup, bool $verifyScope = true): array
     {
         $payload = $this->readPayload($backup);
         $validation = $this->validationForPayload($payload);
@@ -549,16 +569,64 @@ class TeachingBackupService
         if (! $validation['is_valid']) {
             throw ValidationException::withMessages(['backup' => $validation['issues']]);
         }
+        if ($verifyScope && ! $this->payloadMatchesBackupScope($payload, $backup)) {
+            throw new JsonException('The backup belongs to a different school or schoolyear.');
+        }
 
         return $payload;
+    }
+
+    private function payloadMatchesBackupScope(array $payload, TeachingBackup $backup): bool
+    {
+        $schoolId = (int) $backup->school_id;
+        $schoolyearId = (int) $backup->schoolyear_id;
+
+        return (int) ($payload['meta']['school_id'] ?? 0) === $schoolId
+            && (int) ($payload['meta']['schoolyear_id'] ?? 0) === $schoolyearId
+            && (int) ($payload['tables']['schools'][0]['id'] ?? 0) === $schoolId
+            && (int) ($payload['tables']['schoolyears'][0]['id'] ?? 0) === $schoolyearId
+            && (int) ($payload['tables']['schoolyears'][0]['school_id'] ?? $schoolId) === $schoolId;
+    }
+
+    /** @return ?array{token: string, key_id: string, evidence_id: string, sha256: string} */
+    private function assertArchiveOriginConfirmed(
+        TeachingBackup $backup,
+        array $payload,
+        ?string $confirmedDigest,
+        ?string $trustedReference,
+        bool $missingFilesOnly = false,
+    ): ?array {
+        $actualDigest = $payload['_archive_legacy_sha256'] ?? null;
+        if ($actualDigest === null && $confirmedDigest === null && $trustedReference === null) {
+            return null;
+        }
+        if ($actualDigest === null || $confirmedDigest === null || ! hash_equals($actualDigest, $confirmedDigest)) {
+            throw ValidationException::withMessages([
+                'legacy_archive_sha256' => 'Öffnen Sie die Vorschau und bestätigen Sie die ausgewählte Datensicherung.',
+            ]);
+        }
+        // Missing portal files are checked against the current submission receipt before any file is created.
+        if ($missingFilesOnly) {
+            return null;
+        }
+
+        $verifiedReference = $this->legacyProvenance->referenceFor($backup, $payload);
+        if ($trustedReference === null || $verifiedReference === null || ! hash_equals($verifiedReference['token'], $trustedReference)) {
+            throw ValidationException::withMessages([
+                'legacy_trusted_reference' => 'Für diese alte Datensicherung ist ein unabhängiger, gültig signierter Herkunftsnachweis erforderlich.',
+            ]);
+        }
+
+        return $verifiedReference;
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function restoreFull(TeachingBackup $backup, User $user): array
+    public function restoreFull(TeachingBackup $backup, User $user, ?string $legacyArchiveDigest = null, ?string $trustedReference = null): array
     {
         $payload = $this->validatedRestorePayload($backup);
+        $this->assertArchiveOriginConfirmed($backup, $payload, $legacyArchiveDigest, $trustedReference);
 
         $tables = $payload['tables'] ?? [];
         $files = $this->archiveFiles($payload)->map(fn ($entries) => $entries->first())->all();
@@ -1066,7 +1134,6 @@ class TeachingBackupService
                     ->where('id', $oldUserId)
                     ->update($this->normalizeRowForInsert('users', $updates));
                 $map[$oldUserId] = $oldUserId;
-                $this->restoreSafeTeachingRoles($oldUserId, $backupUser['teaching_role_names'] ?? []);
                 $updated++;
 
                 continue;
@@ -1080,7 +1147,6 @@ class TeachingBackupService
                     ->update($this->normalizeRowForInsert('users', $updates));
 
                 $map[$oldUserId] = (int) $emailMatchedUser->id;
-                $this->restoreSafeTeachingRoles((int) $emailMatchedUser->id, $backupUser['teaching_role_names'] ?? []);
                 $updated++;
                 $matchedByEmailCount++;
                 $reconciliation['matched_by_email'][] = [
@@ -1105,7 +1171,6 @@ class TeachingBackupService
 
             $newUserId = $this->insertRestoredRow('users', $row);
             $map[$oldUserId] = $newUserId;
-            $this->restoreSafeTeachingRoles($newUserId, $backupUser['teaching_role_names'] ?? []);
             $reconciliation['created_placeholders'][] = [
                 'old_id' => $oldUserId,
                 'user_id' => $newUserId,
@@ -1143,50 +1208,6 @@ class TeachingBackupService
     }
 
     /**
-     * @param  array<int, mixed>|mixed  $roleNames
-     */
-    private function restoreSafeTeachingRoles(int $userId, mixed $roleNames): void
-    {
-        if (! is_array($roleNames)) {
-            return;
-        }
-
-        $allowedRoleNames = array_flip($this->safeTeachingRoleNames());
-        $roleNames = collect($roleNames)
-            ->filter(fn (mixed $roleName): bool => is_string($roleName) && isset($allowedRoleNames[$roleName]))
-            ->unique()
-            ->values();
-
-        if ($roleNames->isEmpty()) {
-            return;
-        }
-
-        $roleIds = DB::table('roles')
-            ->where('guard_name', 'web')
-            ->whereIn('name', $roleNames->all())
-            ->pluck('id')
-            ->map(fn (mixed $id): int => (int) $id);
-
-        $existingRoleIds = DB::table('model_has_roles')
-            ->where('model_type', User::class)
-            ->where('model_id', $userId)
-            ->pluck('role_id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->all();
-        $existingRoleIds = array_flip($existingRoleIds);
-
-        $roleIds
-            ->reject(fn (int $roleId): bool => isset($existingRoleIds[$roleId]))
-            ->each(function (int $roleId) use ($userId): void {
-                DB::table('model_has_roles')->insert([
-                    'role_id' => $roleId,
-                    'model_type' => User::class,
-                    'model_id' => $userId,
-                ]);
-            });
-    }
-
-    /**
      * @return array<int, string>
      */
     private function safeTeachingRoleNames(): array
@@ -1221,14 +1242,12 @@ class TeachingBackupService
     private function teachingUserRestoreRow(array $backupUser, TeachingBackup $backup): array
     {
         return [
-            'schoolyear_id' => (int) $backup->schoolyear_id,
             'last_name' => $backupUser['last_name'] ?? null,
             'first_name' => $backupUser['first_name'] ?? null,
             'phone' => $backupUser['phone'] ?? null,
             'sex' => $backupUser['sex'] ?? null,
             'schoolclass' => $backupUser['schoolclass'] ?? null,
             'short' => $backupUser['short'] ?? null,
-            'import116_id' => null,
             'teaching_active_semester' => $backupUser['teaching_active_semester'] ?? null,
             'teaching_count_for_semester_2_date' => $backupUser['teaching_count_for_semester_2_date'] ?? null,
             'teaching_behaviour' => $backupUser['teaching_behaviour'] ?? null,
@@ -1371,6 +1390,7 @@ class TeachingBackupService
             DB::table('users')
                 ->where('id', $newUserId)
                 ->where('school_id', $backup->school_id)
+                ->where('schoolyear_id', $backup->schoolyear_id)
                 ->update([
                     'import116_id' => $import116IdMap[$oldImport116Id] ?? null,
                     'updated_at' => now(),
@@ -2944,7 +2964,7 @@ class TeachingBackupService
             return $archiveContentHash;
         }
 
-        unset($payload['_archive_integrity'], $payload['_archive_workspace']);
+        unset($payload['_archive_integrity'], $payload['_archive_workspace'], $payload['_archive_legacy_sha256']);
 
         return hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
     }

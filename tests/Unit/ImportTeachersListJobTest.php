@@ -94,6 +94,16 @@ function cleanupTestFiles(): void
     }
 }
 
+function runApprovedTeacherImport(ImportTeachersListJob $job): void
+{
+    $job->handle();
+    $status = ImportTeachersListJob::status($job->schoolId, $job->userId);
+    if ($status['state'] === 'preview') {
+        $job->approvedPreview = $status['data']['preview'];
+        $job->handle();
+    }
+}
+
 beforeEach(function () {
     Event::fake([TeachersListImportFinishedEvent::class]);
 
@@ -112,6 +122,7 @@ beforeEach(function () {
         'school_id' => $this->school->id,
         'email' => 'test@example.com',
     ]);
+    $this->user->assignRole('admin');
 
     // Clean up any existing test files
     cleanupTestFiles();
@@ -151,7 +162,23 @@ it('persists a scoped status for the polling fallback', function () {
 });
 
 describe('handle - successful imports', function () {
-    it('deactivates omitted teacher users and activates imported existing teacher users without staging duplicates', function () {
+    it('does not apply the preview and rejects a changed account plan after approval', function () {
+        $account = User::factory()->create(['school_id' => $this->school->id, 'email' => 'account@example.test', 'is_active' => false]);
+        $account->assignRole('teacher');
+        $path = createTestExcelFile(['Nachname', 'Vorname', 'Email'], [['Nachname', 'Vorname', $account->email]]);
+        $job = new ImportTeachersListJob($this->user, $path);
+        $job->handle();
+        $status = ImportTeachersListJob::status($this->school->id, $this->user->id);
+        expect($status['state'])->toBe('preview')->and($status['data']['activations'][0]['id'])->toBe($account->id);
+        expect((bool) $account->fresh()->is_active)->toBeFalse();
+
+        $account->assignRole('admin');
+        (new ImportTeachersListJob($this->user, $path, $status['data']['preview']))->handle();
+        expect((bool) $account->fresh()->is_active)->toBeFalse();
+        $this->assertDatabaseCount('admin_user_change_audits', 0);
+    });
+
+    it('keeps omitted teachers active and activates only previewed existing teachers without staging duplicates', function () {
         $firstSchoolyear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
         $secondSchoolyear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
         $omittedTeacher = User::factory()->create([
@@ -166,7 +193,9 @@ describe('handle - successful imports', function () {
             'schoolyear_id' => $secondSchoolyear->id,
             'email' => 'EXISTING@EXAMPLE.TEST',
             'is_active' => false,
+            'auth_session_version' => 'previous',
         ]);
+        $importedTeacher->createToken('test-token');
 
         $filePath = createTestExcelFile(
             ['Kurz', 'Nachname', 'Vorname', 'Email'],
@@ -176,13 +205,15 @@ describe('handle - successful imports', function () {
             ],
         );
 
-        (new ImportTeachersListJob($this->user, $filePath))->handle();
+        runApprovedTeacherImport(new ImportTeachersListJob($this->user, $filePath));
 
-        expect((bool) $omittedTeacher->fresh()->is_active)->toBeFalse()
+        expect((bool) $omittedTeacher->fresh()->is_active)->toBeTrue()
             ->and((bool) $importedTeacher->fresh()->is_active)->toBeTrue()
-            ->and($importedTeacher->fresh()->email)->toBe('existing@example.test')
+            ->and($importedTeacher->fresh()->email)->toBe('EXISTING@EXAMPLE.TEST')
             ->and($importedTeacher->fresh()->short)->toBe('EXI')
             ->and($importedTeacher->fresh()->last_name)->toBe('Existing')
+            ->and($importedTeacher->fresh()->auth_session_version)->not->toBe('previous')
+            ->and($importedTeacher->fresh()->tokens()->count())->toBe(0)
             ->and($importedTeacher->fresh()->first_name)->toBe('Teacher')
             ->and($importedTeacher->fresh()->hasRole('teacher'))->toBeTrue()
             ->and($importedTeacher->fresh()->students_timetables_teacher_listed)->toBeTrue()
@@ -190,6 +221,7 @@ describe('handle - successful imports', function () {
             ->and($importedTeacher->fresh()->schoolyear_id)->toBe($secondSchoolyear->id)
             ->and(Teacher::where('email', 'existing@example.test')->exists())->toBeFalse()
             ->and(Teacher::where('email', 'new@example.test')->exists())->toBeTrue();
+        $this->assertDatabaseHas('admin_user_change_audits', ['target_id' => $importedTeacher->id, 'actor_id' => $this->user->id]);
 
         expect(ImportTeachersListJob::status($this->school->id, $this->user->id))
             ->toMatchArray([
@@ -198,7 +230,7 @@ describe('handle - successful imports', function () {
                 'data' => [
                     'created' => 1,
                     'activated' => 1,
-                    'inactive' => 1,
+                    'inactive' => 0,
                     'updated' => 1,
                     'deleted' => 0,
                     'skipped_existing' => 0,
@@ -209,7 +241,7 @@ describe('handle - successful imports', function () {
             return $event->status === 200
                 && $event->data['created'] === 1
                 && $event->data['activated'] === 1
-                && $event->data['inactive'] === 1
+                && $event->data['inactive'] === 0
                 && $event->data['updated'] === 1
                 && $event->data['skipped_existing'] === 0
                 && str_contains($event->message, '1 aktualisiert');
@@ -236,7 +268,7 @@ describe('handle - successful imports', function () {
                 [[$short, 'Updated', 'Teacher', 'REGISTERED@EXAMPLE.TEST']],
             );
 
-            (new ImportTeachersListJob($this->user, $filePath))->handle();
+            runApprovedTeacherImport(new ImportTeachersListJob($this->user, $filePath));
 
             expect($registeredTeacher->fresh()->short)->toBe($short)
                 ->and($registeredTeacher->fresh()->last_name)->toBe('Updated')
@@ -270,7 +302,7 @@ describe('handle - successful imports', function () {
             ],
         );
 
-        (new ImportTeachersListJob($this->user, $filePath))->handle();
+        runApprovedTeacherImport(new ImportTeachersListJob($this->user, $filePath));
 
         expect((bool) $protectedTeacher->fresh()->is_active)->toBeTrue();
     });
@@ -285,7 +317,7 @@ describe('handle - successful imports', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         $teacher = Teacher::where('email', 'anna.mueller@example.test')->first();
 
@@ -328,7 +360,7 @@ describe('handle - successful imports', function () {
             ],
         );
 
-        (new ImportTeachersListJob($this->user, $filePath))->handle();
+        runApprovedTeacherImport(new ImportTeachersListJob($this->user, $filePath));
 
         $anna = Teacher::where('email', 'anna.mueller@example.test')->first();
 
@@ -385,7 +417,7 @@ describe('handle - successful imports', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(3)
             ->and(Teacher::where('school_id', $this->school->id)->count())->toBe(3);
@@ -408,7 +440,7 @@ describe('handle - successful imports', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(2);
 
@@ -419,7 +451,7 @@ describe('handle - successful imports', function () {
         foreach ($accounts as $account) {
             expect((bool) $account->is_active)->toBeTrue()
                 ->and($account->confirmed_at)->not->toBeNull()
-                ->and($account->email_verified_at)->not->toBeNull()
+                ->and($account->email_verified_at)->toBeNull()
                 ->and($account->students_timetables_teacher_listed)->toBeTrue()
                 ->and($account->schoolyear_id)->toBeNull()
                 ->and(Hash::needsRehash($account->password))->toBeFalse()
@@ -455,7 +487,7 @@ describe('handle - successful imports', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
 
@@ -484,7 +516,7 @@ describe('handle - successful imports', function () {
             ['Kurz', 'Nachname', 'Vorname', 'Email'],
             [['OLD', 'Original', 'Name', 'NEW@EXAMPLE.TEST']],
         );
-        (new ImportTeachersListJob($this->user, $filePath))->handle();
+        runApprovedTeacherImport(new ImportTeachersListJob($this->user, $filePath));
 
         $account = User::teachers($this->school->id)->where('email', 'new@example.test')->firstOrFail();
         $source = Teacher::where('email', 'new@example.test')->firstOrFail();
@@ -494,7 +526,7 @@ describe('handle - successful imports', function () {
             ['Kurz', 'Nachname', 'Vorname', 'Email'],
             [['NEW', 'Updated', 'Teacher', ' new@example.test ']],
         );
-        (new ImportTeachersListJob($this->user, $updatedFilePath))->handle();
+        runApprovedTeacherImport(new ImportTeachersListJob($this->user, $updatedFilePath));
 
         expect(User::teachers($this->school->id)->count())->toBe(1)
             ->and(Teacher::count())->toBe(1)
@@ -538,7 +570,7 @@ describe('handle - successful imports', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(3);
 
@@ -558,7 +590,7 @@ describe('handle - successful imports', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         $teacher = Teacher::where('email', 'test@test.de')->first();
         expect($teacher->short)->toBe('ABC');
@@ -575,7 +607,7 @@ describe('handle - header variations', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
         Event::assertDispatched(TeachersListImportFinishedEvent::class, function ($event) {
@@ -592,7 +624,7 @@ describe('handle - header variations', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
     });
@@ -606,7 +638,7 @@ describe('handle - header variations', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
     });
@@ -620,7 +652,7 @@ describe('handle - header variations', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
     });
@@ -634,7 +666,7 @@ describe('handle - header variations', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
     });
@@ -648,7 +680,7 @@ describe('handle - header variations', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
         Event::assertDispatched(TeachersListImportFinishedEvent::class, function ($event) {
@@ -665,7 +697,7 @@ describe('handle - header variations', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
     });
@@ -679,7 +711,7 @@ describe('handle - header variations', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
         Event::assertDispatched(TeachersListImportFinishedEvent::class, function ($event) {
@@ -698,7 +730,7 @@ describe('handle - error handling', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(0);
 
@@ -725,7 +757,7 @@ describe('handle - error handling', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(0);
 
@@ -743,7 +775,7 @@ describe('handle - error handling', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(0);
 
@@ -779,7 +811,7 @@ describe('handle - multi-school isolation', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(2)
             ->and(Teacher::where('school_id', $this->school->id)->count())->toBe(1)
@@ -812,7 +844,7 @@ describe('handle - multi-school isolation', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(2);
 
@@ -851,7 +883,7 @@ describe('handle - edge cases', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(0)
             ->and((bool) $registeredTeacher->fresh()->is_active)->toBeTrue();
@@ -878,7 +910,7 @@ describe('handle - edge cases', function () {
             ],
         );
 
-        (new ImportTeachersListJob($this->user, $filePath))->handle();
+        runApprovedTeacherImport(new ImportTeachersListJob($this->user, $filePath));
 
         expect((bool) $registeredTeacher->fresh()->is_active)->toBeTrue()
             ->and(User::whereIn('email', ['valid@example.test', 'invalid@example.test'])->exists())->toBeFalse()
@@ -899,7 +931,7 @@ describe('handle - edge cases', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(1);
 
@@ -925,7 +957,7 @@ describe('handle - edge cases', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(50);
 
@@ -944,7 +976,7 @@ describe('handle - edge cases', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         expect(Teacher::count())->toBe(2);
 
@@ -966,7 +998,7 @@ describe('handle - edge cases', function () {
         );
 
         $job = new ImportTeachersListJob($this->user, $filePath);
-        $job->handle();
+        runApprovedTeacherImport($job);
 
         $teacher = Teacher::where('email', 'mueller@test.de')->first();
         expect($teacher)->not->toBeNull()

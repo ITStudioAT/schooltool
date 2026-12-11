@@ -229,7 +229,7 @@ class AdminService
             return null;
         }
 
-        if (! $secondFactor && ! $candidate->hasVerifiedEmail()) {
+        if (! $secondFactor && ! $candidate->hasCurrentMailboxProof()) {
             $candidate->emailVerified();
         }
 

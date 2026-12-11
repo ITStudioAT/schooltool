@@ -42,6 +42,8 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Timebox;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class HomepageController extends Controller
@@ -128,21 +130,14 @@ class HomepageController extends Controller
     {
         $request->session()->forget(self::EMAIL_LOGIN_CHALLENGE);
 
-        $validated = $request->validate([
-            'email' => 'required|email',
-            'school_id' => 'required|integer|exists:schools,id',
+        $request->validate([
+            'email' => 'required|email|max:255',
+            'school_id' => 'required|integer|min:1',
         ]);
-
-        $user = User::where('email', $validated['email'])
-            ->where('school_id', $validated['school_id'])
-            ->first();
-
-        abort_unless($user, 401, 'Login funktioniert mit dieser E-Mail-Adresse nicht.');
-        $this->ensureHomepageLoginEligible($user);
 
         return response()->json([
             'step' => 'LOGIN_ENTER_PASSWORD',
-        ]);
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function homepageLoginStepPassword(Request $request, AdminService $adminService): JsonResponse
@@ -150,23 +145,35 @@ class HomepageController extends Controller
         $request->session()->forget(self::EMAIL_LOGIN_CHALLENGE);
 
         $validated = $request->validate([
-            'email' => 'required|email',
-            'school_id' => 'required|integer|exists:schools,id',
+            'email' => 'required|email|max:255',
+            'school_id' => 'required|integer|min:1',
             'password' => 'required|string|min:8|max:255',
             'remember' => 'boolean',
         ]);
 
-        $user = User::where('email', $validated['email'])
-            ->where('school_id', $validated['school_id'])
-            ->first();
+        $user = app(Timebox::class)->call(function (Timebox $timebox) use ($validated): ?User {
+            $candidate = User::where('email', $validated['email'])->where('school_id', $validated['school_id'])->first();
+            $storedHash = $candidate?->getAuthPassword();
 
-        if (! $user) {
-            abort(401, 'Login funktioniert mit dieser E-Mail-Adresse nicht.');
-        }
+            try {
+                if ($storedHash && Hash::info($storedHash)['algoName'] !== 'unknown') {
+                    if (! Hash::check($validated['password'], $storedHash)) {
+                        return null;
+                    }
 
-        if (! $user->password || ! Hash::check($validated['password'], $user->password)) {
-            abort(401, 'Login funktioniert mit diesem Kennwort nicht.');
-        }
+                    $timebox->returnEarly();
+
+                    return $candidate;
+                }
+            } catch (RuntimeException) {
+                // An unsupported stored hash uses the configured local hashing cost.
+            }
+
+            Hash::make('schooltool-homepage-login-padding');
+
+            return null;
+        }, 400_000);
+        abort_unless($user, 401, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
         $this->ensureHomepageLoginEligible($user);
         $this->ensureHomepageSupportsFactor($user);
@@ -194,8 +201,8 @@ class HomepageController extends Controller
     public function homepageLoginStep2fa(Request $request, AdminService $adminService): JsonResponse
     {
         $validated = $request->validate([
-            'email' => 'required|email',
-            'school_id' => 'required|integer|exists:schools,id',
+            'email' => 'required|email|max:255',
+            'school_id' => 'required|integer|min:1',
             'token_2fa' => 'required|string|size:6',
         ]);
 
