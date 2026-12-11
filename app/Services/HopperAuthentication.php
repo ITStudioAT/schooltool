@@ -107,7 +107,7 @@ class HopperAuthentication
         if ($linked && $primaryCanReachTarget && (! $targetProtected || $targetProof)) {
             $this->resetBrowser($session);
             Auth::guard('web')->login($target, false);
-            if ($target->requiresAuthenticator()) {
+            if ($target->needsAuthenticatorSession()) {
                 $this->security->restoreHopperMfa($session, $target, $targetProof['authenticator'] ?? null);
             }
             $session->put(self::ACTIVE_LINK, ['source' => $source->id, 'target' => $target->id]);
@@ -236,7 +236,7 @@ class HopperAuthentication
         $proof = $session->get(self::PROOFS.'.'.$user->id);
         if (! $this->eligible($user) || ! is_array($proof) || $proof['expires_at'] <= now()->timestamp
             || $proof['credentials'] !== $this->fingerprint($user)
-            || ($user->requiresAuthenticator() && ! $this->security->validHopperMfa($user, $proof['authenticator'] ?? null))) {
+            || ($user->needsAuthenticatorSession() && ! $this->security->validHopperMfa($user, $proof['authenticator'] ?? null))) {
             return null;
         }
 

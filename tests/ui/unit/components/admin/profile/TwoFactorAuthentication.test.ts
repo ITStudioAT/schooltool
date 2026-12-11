@@ -2,15 +2,74 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import PersonalAuthenticatorAccounts from '@/pages/admin/profile/components/PersonalAuthenticatorAccounts.vue'
 import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import TwoFactorAuthentication from '@/pages/admin/profile/components/TwoFactorAuthentication.vue'
 
-const confirmProfileSecurity = vi.hoisted(() => vi.fn())
-vi.mock('@/stores/admin/UserStore', () => ({ useUserStore: () => ({ confirmProfileSecurity }) }))
+const userStore = vi.hoisted(() => ({
+    confirmProfileSecurity: vi.fn(),
+    personalAuthenticatorOptions: vi.fn(),
+    connectPersonalAuthenticator: vi.fn(),
+}))
+const { confirmProfileSecurity } = userStore
+vi.mock('@/stores/admin/UserStore', () => ({ useUserStore: () => userStore }))
 
 const methods = (TwoFactorAuthentication as any).methods
 
 describe('Two-factor profile component', () => {
+    it('identifies the app entry to keep and sends separate proofs for the selected school account', async () => {
+        userStore.personalAuthenticatorOptions.mockResolvedValue({
+            available: true, shared: false, linked_count: 0,
+            candidates: [{ id: 2, email: 'second@example.test', school: 'Zweite Schule' }],
+        })
+        userStore.connectPersonalAuthenticator.mockRejectedValue({
+            response: { status: 422, data: { errors: { target_code: ['Der App-Code ist abgelaufen.'] } } },
+        })
+        const wrapper = mount(PersonalAuthenticatorAccounts, {
+            global: {
+                stubs: {
+                    'v-dialog': { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
+                    'v-card': { template: '<div><slot /></div>' },
+                    'v-card-title': { template: '<h3><slot /></h3>' },
+                    'v-card-text': { template: '<div><slot /></div>' },
+                    'v-card-actions': { template: '<div><slot /></div>' },
+                    'v-form': { template: '<form><slot /></form>' },
+                    'v-alert': { template: '<div><slot /></div>' },
+                    'v-checkbox': true,
+                    'v-text-field': {
+                        props: ['modelValue', 'label'],
+                        template: '<input :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+                    },
+                    'v-select': {
+                        props: ['items', 'label'],
+                        template: '<select :aria-label="label" @change="$emit(\'update:modelValue\', Number($event.target.value))"><option value="">Bitte wählen</option><option v-for="item in items" :key="item.value" :value="item.value">{{ item.title }}</option></select>',
+                    },
+                    'v-btn': { template: '<button><slot /></button>' },
+                },
+            },
+        })
+
+        await flushPromises()
+        await wrapper.get('button').trigger('click')
+        expect(wrapper.text()).toContain('Der App-Eintrag des aktuell angemeldeten Kontos bleibt erhalten.')
+        expect(wrapper.get('select').text()).toContain('Zweite Schule · second@example.test')
+        await wrapper.get('select').setValue('2')
+        await wrapper.get('[aria-label="Kennwort dieses Kontos"]').setValue('first-password')
+        await wrapper.get('[aria-label="App-Code dieses Kontos"]').setValue('123456')
+        await wrapper.get('[aria-label="Kennwort des ausgewählten Kontos"]').setValue('second-password')
+        await wrapper.get('[aria-label="App-Code des ausgewählten Kontos"]').setValue('654321')
+        await wrapper.get('form').trigger('submit')
+        await flushPromises()
+
+        expect(userStore.connectPersonalAuthenticator).toHaveBeenCalledWith({
+            target_id: 2, password: 'first-password', code: '123456',
+            target_password: 'second-password', target_code: '654321',
+        })
+        expect(wrapper.get('[role="alert"]').text()).toContain('Der App-Code ist abgelaufen.')
+        expect((wrapper.get<HTMLInputElement>('[aria-label="App-Code dieses Kontos"]').element).value).toBe('')
+        wrapper.unmount()
+    })
+
     it('sends the existing second factor before continuing a sensitive profile change', async () => {
         confirmProfileSecurity.mockReset()
         confirmProfileSecurity.mockResolvedValueOnce({ confirmed: false, factor: 'email' })

@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Lab404\Impersonate\Models\Impersonate as ImpersonateTrait;
+use Laravel\Fortify\Fortify;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 use Laravel\Sanctum\HasApiTokens;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -43,6 +44,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property string|null $two_factor_secret
  * @property string|null $two_factor_recovery_codes
  * @property Carbon|null $two_factor_confirmed_at
+ * @property int|null $shared_authenticator_id
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property bool $use_school_color_for_admin_ui
@@ -162,7 +164,10 @@ class User extends Authenticatable implements MustVerifyEmailContract
         'studentstimetables_admin',
     ];
 
-    use TwoFactorAuthenticatable;
+    use TwoFactorAuthenticatable {
+        hasEnabledTwoFactorAuthentication as private hasStandaloneAuthenticator;
+        recoveryCodes as private standaloneRecoveryCodes;
+    }
     use UserTrait;
 
     /**
@@ -219,6 +224,8 @@ class User extends Authenticatable implements MustVerifyEmailContract
         'token_2fa_2_expires_at',
         'two_factor_secret',
         'two_factor_recovery_codes',
+        'shared_authenticator_id',
+        'sharedAuthenticator',
         'uuid',
         'uuid_at',
     ];
@@ -519,6 +526,42 @@ class User extends Authenticatable implements MustVerifyEmailContract
     public function requiresAuthenticator(): bool
     {
         return $this->hasAnyRole(['admin', 'super_admin', ...self::SPECIALIST_ADMIN_ROLES]);
+    }
+
+    public function needsAuthenticatorSession(): bool
+    {
+        return $this->shared_authenticator_id !== null || $this->requiresAuthenticator();
+    }
+
+    public function sharedAuthenticator(): BelongsTo
+    {
+        return $this->belongsTo(SharedAuthenticator::class);
+    }
+
+    public function authenticator(): self|SharedAuthenticator
+    {
+        return $this->shared_authenticator_id === null ? $this : $this->sharedAuthenticator ?? abort(423);
+    }
+
+    public function hasEnabledTwoFactorAuthentication(): bool
+    {
+        return $this->shared_authenticator_id !== null || $this->hasStandaloneAuthenticator();
+    }
+
+    public function recoveryCodes(): array
+    {
+        $authenticator = $this->authenticator();
+        if ($authenticator->two_factor_recovery_codes === null) {
+            return [];
+        }
+
+        if ($authenticator instanceof SharedAuthenticator) {
+            abort_unless($authenticator->belongsToInstallation(), 423);
+
+            return json_decode(Fortify::currentEncrypter()->decrypt($authenticator->two_factor_recovery_codes), true, flags: JSON_THROW_ON_ERROR);
+        }
+
+        return $this->standaloneRecoveryCodes();
     }
 
     public function hasAdminShellAccess(): bool

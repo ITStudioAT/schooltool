@@ -56,5 +56,8 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        $exceptions->dontFlash(['new_password', 'confirm_password', 'data.current_password', 'data.new_password', 'data.confirm_password']);
+        $exceptions->dontFlash([
+            'new_password', 'confirm_password', 'data.current_password', 'data.new_password', 'data.confirm_password',
+            'target_password', 'code', 'target_code', 'recovery_code',
+        ]);
     })->create();

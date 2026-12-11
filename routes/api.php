@@ -39,6 +39,7 @@ use App\Http\Controllers\Admin\NumberSystemGameController;
 use App\Http\Controllers\Admin\NumberSystemLocalProbeController;
 use App\Http\Controllers\Admin\OvhStorageExplorerController;
 use App\Http\Controllers\Admin\OvhStorageTestController;
+use App\Http\Controllers\Admin\PersonalAuthenticatorController;
 use App\Http\Controllers\Admin\RegisterDateBookingController;
 use App\Http\Controllers\Admin\RegisterDateController;
 use App\Http\Controllers\Admin\RegisterPrintController;
@@ -626,6 +627,13 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
         Route::middleware(StartSession::class)->group(function () {
             Route::get('/admin/two-factor-authentication', [TwoFactorAuthenticationController::class, 'status']);
+            Route::get('/admin/personal-authenticator', [PersonalAuthenticatorController::class, 'index']);
+            Route::middleware('throttle:two-factor-management')->group(function () {
+                Route::post('/admin/personal-authenticator', [PersonalAuthenticatorController::class, 'store']);
+                Route::post('/admin/personal-authenticator/setup', [PersonalAuthenticatorController::class, 'beginSetup']);
+                Route::post('/admin/personal-authenticator/confirm', [PersonalAuthenticatorController::class, 'finishSetup']);
+                Route::delete('/admin/personal-authenticator/setup', [PersonalAuthenticatorController::class, 'cancelSetup']);
+            });
             Route::post('/admin/confirm-password', [TwoFactorAuthenticationController::class, 'confirmPassword'])
                 ->middleware('throttle:password-confirmation');
 

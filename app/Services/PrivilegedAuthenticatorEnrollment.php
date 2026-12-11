@@ -4,14 +4,12 @@ namespace App\Services;
 
 use App\Enums\AdminEmailCodePurpose;
 use App\Models\User;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Laravel\Fortify\Events\TwoFactorAuthenticationConfirmed;
 use Laravel\Fortify\Fortify;
-use Laravel\Fortify\RecoveryCode;
 
 class PrivilegedAuthenticatorEnrollment
 {
@@ -88,9 +86,7 @@ class PrivilegedAuthenticatorEnrollment
             $user->forceFill([
                 'two_factor_secret' => $pending['secret'],
                 'two_factor_confirmed_at' => now(),
-                'two_factor_recovery_codes' => Fortify::currentEncrypter()->encrypt(
-                    json_encode(Collection::times(8, fn (): string => RecoveryCode::generate())->all(), JSON_THROW_ON_ERROR),
-                ),
+                'two_factor_recovery_codes' => UserAuthenticator::newRecoveryCodes(),
             ])->save();
 
             return $user;

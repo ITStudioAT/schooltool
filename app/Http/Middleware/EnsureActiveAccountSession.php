@@ -31,7 +31,7 @@ class EnsureActiveAccountSession
             }
 
             $authenticatedWithSession = $session->has($guard->getName());
-            $reauthenticate = $name === 'web' && $authenticatedWithSession && $user->requiresAuthenticator()
+            $reauthenticate = $name === 'web' && $authenticatedWithSession && $user->needsAuthenticatorSession()
                 && ($guard->viaRemember() || ! $this->security->authorizePrivilegedSession($session, $user));
             $hopperSessionValid = $name !== 'web' || ! $authenticatedWithSession
                 || app(HopperAuthentication::class)->validActiveLink($session, $user);

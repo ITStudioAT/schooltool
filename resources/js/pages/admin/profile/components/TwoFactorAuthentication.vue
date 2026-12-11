@@ -88,6 +88,7 @@
                     <v-btn color="primary" variant="text" @click="requestPassword('regenerate')">Codes neu erzeugen</v-btn>
                     <v-btn v-if="!status.required" color="error" variant="text" @click="requestPassword('disable')">2FA deaktivieren</v-btn>
                 </div>
+                <PersonalAuthenticatorAccounts />
             </template>
 
             <template v-else>
@@ -117,11 +118,12 @@
 
 <script>
 import { useUserStore } from '@/stores/admin/UserStore'
+import PersonalAuthenticatorAccounts from './PersonalAuthenticatorAccounts.vue'
 import ProfileSecurityConfirmation from './ProfileSecurityConfirmation.vue'
 
 export default {
     emits: ['updated'],
-    components: { ProfileSecurityConfirmation },
+    components: { PersonalAuthenticatorAccounts, ProfileSecurityConfirmation },
 
     data() {
         return {

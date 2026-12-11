@@ -13,8 +13,6 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
-use Laravel\Fortify\Fortify;
 
 class ManagedAccountRecovery
 {
@@ -22,7 +20,7 @@ class ManagedAccountRecovery
 
     public function __construct(
         private readonly ProfileSecurityConfirmation $profileSecurity,
-        private readonly TwoFactorAuthenticationProvider $authenticator,
+        private readonly UserAuthenticator $authenticator,
         private readonly ResetUserPassword $reset,
         private readonly UserService $accounts,
     ) {}
@@ -62,6 +60,7 @@ class ManagedAccountRecovery
                 'state' => $context['account_state'],
                 'actor_id' => $actor->id,
                 'actor_session_version' => $actor->auth_session_version,
+                'actor_credentials' => app(ImpersonationSession::class)->credentialFingerprint($actor),
                 'expires_at' => $expiresAt->timestamp,
                 'attempts' => 0,
             ], $expiresAt), 503, 'Die Wiederherstellung konnte nicht gespeichert werden.');
@@ -96,12 +95,14 @@ class ManagedAccountRecovery
 
             $actor = User::find($grant['actor_id']);
             if (! $actor || $actor->isExplicitlyInactive() || $actor->auth_session_version !== $grant['actor_session_version']
+                || (isset($grant['actor_credentials'])
+                    && ! hash_equals($grant['actor_credentials'], app(ImpersonationSession::class)->credentialFingerprint($actor)))
                 || Gate::forUser($actor)->denies('updateManagedAccount', [$user, (int) $user->school_id])) {
                 return null;
             }
 
             if ($user->hasEnabledTwoFactorAuthentication() && ! $this->authenticator->verify(
-                Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $data['authenticator_code'] ?? '',
+                $user, $data['authenticator_code'] ?? '',
             )) {
                 $this->recordIncorrectFactor($user, $grant);
 
@@ -145,7 +146,7 @@ class ManagedAccountRecovery
             $user->id, $user->school_id, $user->email, $user->email_verified_at, (bool) $user->is_2fa,
             PrivilegedAuthenticatorEnrollment::verifiedMailbox($user), $user->email_2fa_verified_at,
             $user->confirmed_at, $user->getAuthPassword(), $user->auth_session_version,
-            $user->hasEnabledTwoFactorAuthentication() ? $user->two_factor_secret : null,
+            $user->hasEnabledTwoFactorAuthentication() ? $user->authenticator()->two_factor_secret : null,
             $user->roles->pluck('name')->sort()->values(),
         ], JSON_THROW_ON_ERROR), Crypt::getKey());
     }

@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.56.11
+
+### Sicherheit
+
+- Eigene Schulkonten können pro Schooltool-Installation einen gemeinsamen Authenticator verwenden. Verbinden Sie bestätigte Hopp-Konten im Profil mit beiden Kennwörtern und aktuellen App-Codes. Der App-Eintrag des angemeldeten Kontos bleibt dabei erhalten.
+- Die Konten behalten ihre eigenen Kennwörter und Schulrechte. Beim Trennen erhält das betroffene Konto einen neu bestätigten App-Eintrag. Konten ohne Authenticator durchlaufen zuerst die reguläre Einrichtung.
+
 ## 3.56.10
 
 ### Sicherheit

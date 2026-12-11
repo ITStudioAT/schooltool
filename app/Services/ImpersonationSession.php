@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\SharedAuthenticator;
 use App\Models\User;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Contracts\Session\Session;
@@ -28,7 +29,7 @@ class ImpersonationSession
 
     public function rememberMfa(Session $session, User $actor): void
     {
-        if ($actor->requiresAuthenticator() && $actor->hasEnabledTwoFactorAuthentication()) {
+        if ($actor->needsAuthenticatorSession() && $actor->hasEnabledTwoFactorAuthentication()) {
             $proof = $session->get(self::MFA);
             $now = now()->timestamp;
             $session->put(self::MFA, [
@@ -82,6 +83,7 @@ class ImpersonationSession
         return is_array($proof) && ! array_key_exists('credentials', $proof)
             && ($proof['actor_id'] ?? null) === $actor->id && $actor->hasEnabledTwoFactorAuthentication()
             && is_int($expiresAt) && $expiresAt <= now()->addMinutes(self::MFA_MINUTES)->timestamp
+            && $actor->shared_authenticator_id === null
             && $actor->two_factor_confirmed_at !== null
             && $actor->two_factor_confirmed_at->timestamp <= $expiresAt - self::MFA_MINUTES * 60
             && is_string($passwordHash) && hash_equals(Auth::guard('web')->hashPasswordForCookie($actor->getAuthPassword()), $passwordHash);
@@ -130,14 +132,18 @@ class ImpersonationSession
         }
 
         return is_string($proof['credentials'] ?? null)
+            && ($actor->shared_authenticator_id === null || $actor->authenticator()->belongsToInstallation())
             && hash_equals($this->credentialFingerprint($actor), $proof['credentials']);
     }
 
     public function credentialFingerprint(User $actor): string
     {
+        $factor = $actor->authenticator();
+
         return hash('sha256', json_encode([
             $actor->getAuthPassword(), $actor->auth_session_version,
-            $actor->two_factor_secret, $actor->two_factor_confirmed_at,
+            $factor->two_factor_secret, $factor->two_factor_confirmed_at,
+            ...($actor->shared_authenticator_id === null ? [] : [$actor->shared_authenticator_id, SharedAuthenticator::installation()]),
         ], JSON_THROW_ON_ERROR));
     }
 

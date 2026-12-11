@@ -23,8 +23,6 @@ use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Support\Timebox;
 use Illuminate\Validation\ValidationException;
-use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
-use Laravel\Fortify\Fortify;
 
 class RestaurantHomepageAuthService
 {
@@ -690,7 +688,7 @@ class RestaurantHomepageAuthService
         }
 
         $verified = $authenticator
-            ? app(TwoFactorAuthenticationProvider::class)->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code)
+            ? app(UserAuthenticator::class)->verify($user, $code)
             : $user->is_2fa && filled($user->email_2fa) && $this->codes->verify(
                 $user, AdminEmailCodePurpose::RestaurantPasswordLogin, $user->email_2fa, $code, $session->getId(),
             );

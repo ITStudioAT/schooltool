@@ -47,7 +47,7 @@ class UserResource extends JsonResource
             'is_2fa' => (bool) $this->is_2fa,
             'two_factor_enabled' => $this->hasEnabledTwoFactorAuthentication(),
             'two_factor_pending' => $this->two_factor_secret !== null && $this->two_factor_confirmed_at === null,
-            'two_factor_confirmed_at' => $this->two_factor_confirmed_at?->toIso8601String(),
+            'two_factor_confirmed_at' => $this->resource->authenticator()->two_factor_confirmed_at?->toIso8601String(),
             'is_active' => (bool) $this->is_active,
             'is_confirmed' => (bool) $this->confirmed_at,
             'confirmed_at' => $this->confirmed_at ? Carbon::parse($this->confirmed_at)->format('d.m.Y') : null,

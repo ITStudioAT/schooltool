@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\User;
 use App\Services\ImpersonationSession;
+use App\Services\UserAuthenticator;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -12,8 +13,6 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Lab404\Impersonate\Services\ImpersonateManager;
-use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
-use Laravel\Fortify\Fortify;
 use Symfony\Component\HttpFoundation\Response;
 
 class RequireImpersonationMfa
@@ -21,7 +20,7 @@ class RequireImpersonationMfa
     public function __construct(
         private readonly ImpersonationSession $security,
         private readonly ImpersonateManager $manager,
-        private readonly TwoFactorAuthenticationProvider $provider,
+        private readonly UserAuthenticator $authenticator,
     ) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -68,7 +67,7 @@ class RequireImpersonationMfa
         $credentials = Validator::make($confirmation, $rules)->validate();
         $valid = RateLimiter::attempt("impersonation-mfa:{$actor->id}", 5, fn (): bool => (
             ! $requiresPassword || Hash::check($credentials['password'], $actor->getAuthPassword())
-        ) && $this->provider->verify(Fortify::currentEncrypter()->decrypt($actor->two_factor_secret), $credentials['code']), 60);
+        ) && $this->authenticator->verify($actor, $credentials['code']), 60);
 
         if (! $valid) {
             throw ValidationException::withMessages([

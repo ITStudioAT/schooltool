@@ -7,6 +7,7 @@ use App\Http\Requests\Admin\ConfirmCurrentPasswordRequest;
 use App\Http\Requests\Admin\ConfirmTwoFactorAuthenticationRequest;
 use App\Models\User;
 use App\Services\ProfileSecurityConfirmation;
+use App\Services\UserAuthenticator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,11 +18,15 @@ use Laravel\Fortify\Actions\ConfirmTwoFactorAuthentication;
 use Laravel\Fortify\Actions\DisableTwoFactorAuthentication;
 use Laravel\Fortify\Actions\EnableTwoFactorAuthentication;
 use Laravel\Fortify\Actions\GenerateNewRecoveryCodes;
+use Laravel\Fortify\Events\RecoveryCodesGenerated;
 use Laravel\Fortify\Fortify;
 
 class TwoFactorAuthenticationController extends Controller
 {
-    public function __construct(private readonly ProfileSecurityConfirmation $profileSecurity) {}
+    public function __construct(
+        private readonly ProfileSecurityConfirmation $profileSecurity,
+        private readonly UserAuthenticator $authenticator,
+    ) {}
 
     public function status(Request $request): JsonResponse
     {
@@ -56,6 +61,7 @@ class TwoFactorAuthenticationController extends Controller
 
         DB::transaction(function () use ($enable, $user, $request): void {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            abort_if($lockedUser->hasEnabledTwoFactorAuthentication(), 409);
             $this->profileSecurity->requireExistingFactorConfirmation($request, $lockedUser);
             $enable($lockedUser);
         });
@@ -81,6 +87,7 @@ class TwoFactorAuthenticationController extends Controller
 
         DB::transaction(function () use ($confirm, $request, $user): void {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            abort_if($lockedUser->hasEnabledTwoFactorAuthentication() || blank($lockedUser->two_factor_secret), 409);
             $this->profileSecurity->requireExistingFactorConfirmation($request, $lockedUser);
             $confirm($lockedUser, $request->validated('code'));
         });
@@ -98,12 +105,16 @@ class TwoFactorAuthenticationController extends Controller
         $this->ensureNotImpersonating();
         $user = $this->user($request);
 
-        if ($user->two_factor_confirmed_at !== null) {
+        if ($user->hasEnabledTwoFactorAuthentication()) {
             abort(409, 'Eine aktive Zwei-Faktor-Authentifizierung muss deaktiviert werden.');
         }
 
         if ($user->two_factor_secret !== null || $user->two_factor_recovery_codes !== null) {
-            DB::transaction(fn () => $disable(User::query()->lockForUpdate()->findOrFail($user->id)));
+            DB::transaction(function () use ($disable, $user): void {
+                $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+                abort_if($lockedUser->hasEnabledTwoFactorAuthentication(), 409);
+                $disable($lockedUser);
+            });
         }
 
         $this->clearSetupState($request);
@@ -129,8 +140,17 @@ class TwoFactorAuthenticationController extends Controller
 
         DB::transaction(function () use ($generate, $user, $request): void {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+            $factor = $lockedUser->shared_authenticator_id !== null ? $this->authenticator->lockShared($lockedUser) : null;
+            if ($factor !== null) {
+                $lockedUser->setRelation('sharedAuthenticator', $factor);
+            }
             $this->profileSecurity->assertConfirmed($request, $lockedUser, ProfileSecurityConfirmation::TWO_FACTOR);
-            $generate($lockedUser);
+            if ($factor === null) {
+                $generate($lockedUser);
+            } else {
+                $factor->forceFill(['two_factor_recovery_codes' => UserAuthenticator::newRecoveryCodes()])->save();
+                RecoveryCodesGenerated::dispatch($lockedUser);
+            }
         });
 
         return $this->secureJson(['recovery_codes' => $user->fresh()->recoveryCodes()]);
@@ -140,6 +160,7 @@ class TwoFactorAuthenticationController extends Controller
     {
         $this->ensureNotImpersonating();
         $user = $this->user($request);
+        abort_if($user->shared_authenticator_id !== null, 409, 'Richten Sie vor dem Deaktivieren einen eigenen Authenticator für dieses Konto ein.');
         abort_if($user->requiresAuthenticator(), 403, 'Für Admin-Konten ist die Authenticator-App verpflichtend.');
 
         if ($user->two_factor_secret !== null && $user->two_factor_confirmed_at === null) {
@@ -149,6 +170,7 @@ class TwoFactorAuthenticationController extends Controller
         if ($user->two_factor_confirmed_at !== null) {
             DB::transaction(function () use ($request, $user, $disable): void {
                 $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
+                abort_if($lockedUser->needsAuthenticatorSession(), 409);
                 $this->profileSecurity->assertConfirmed($request, $lockedUser, ProfileSecurityConfirmation::TWO_FACTOR);
                 $disable($lockedUser);
             });
@@ -186,8 +208,8 @@ class TwoFactorAuthenticationController extends Controller
         return [
             'enabled' => $user->hasEnabledTwoFactorAuthentication(),
             'pending' => $user->two_factor_secret !== null && $user->two_factor_confirmed_at === null,
-            'required' => $user->requiresAuthenticator(),
-            'confirmed_at' => $user->two_factor_confirmed_at?->toIso8601String(),
+            'required' => $user->needsAuthenticatorSession(),
+            'confirmed_at' => $user->authenticator()->two_factor_confirmed_at?->toIso8601String(),
         ];
     }
 

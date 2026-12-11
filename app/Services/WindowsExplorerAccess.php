@@ -219,7 +219,8 @@ class WindowsExplorerAccess
     public function isEligible(User $user): bool
     {
         return $user->is_active && filled($user->confirmed_at) && $user->hasRole('super_admin')
-            && $user->hasEnabledTwoFactorAuthentication();
+            && $user->hasEnabledTwoFactorAuthentication()
+            && ($user->shared_authenticator_id === null || $user->authenticator()->belongsToInstallation());
     }
 
     private function matchesCredentials(?string $hash, User $user): bool
@@ -229,9 +230,11 @@ class WindowsExplorerAccess
 
     private function credentialHash(User $user): string
     {
+        $factor = $user->authenticator();
+
         return hash_hmac('sha256', json_encode([
             $user->id, $user->school_id, $user->getAuthPassword(), $user->auth_session_version,
-            $user->email_2fa, $user->two_factor_secret, $user->two_factor_confirmed_at, $user->two_factor_recovery_codes,
+            $user->email_2fa, $factor->two_factor_secret, $factor->two_factor_confirmed_at, $factor->two_factor_recovery_codes,
         ], JSON_THROW_ON_ERROR), config('app.key'));
     }
 

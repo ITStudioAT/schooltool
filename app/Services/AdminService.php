@@ -315,7 +315,7 @@ class AdminService
     public function completeLogin(User $user, bool $remember = false, bool $authenticatorVerified = false): User
     {
         $this->validateUserCanLogin($user);
-        $privileged = $user->requiresAuthenticator();
+        $privileged = $user->needsAuthenticatorSession();
         abort_if($privileged && (! $authenticatorVerified || ! $user->hasEnabledTwoFactorAuthentication()), 423,
             'Bitte melden Sie sich über die Admin-Anmeldung mit Ihrer Authenticator-App an.');
         if (! $user->schoolyear_id) {

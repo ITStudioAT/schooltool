@@ -13,8 +13,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\URL;
 use Lab404\Impersonate\Services\ImpersonateManager;
-use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
-use Laravel\Fortify\Fortify;
 
 class RestaurantSepaReceiptAccess
 {
@@ -22,7 +20,7 @@ class RestaurantSepaReceiptAccess
         private readonly AdminEmailCodes $codes,
         private readonly AdminService $admin,
         private readonly ImpersonateManager $impersonation,
-        private readonly TwoFactorAuthenticationProvider $authenticator,
+        private readonly UserAuthenticator $authenticator,
     ) {}
 
     public static function url(RestaurantSepaMandate $mandate): string
@@ -106,7 +104,7 @@ class RestaurantSepaReceiptAccess
     private function verifyAuthenticator(User $user, string $code): bool
     {
         try {
-            return Cache::lock('restaurant-sepa-factor:'.$user->getKey(), 10)->block(2, fn (): bool => $this->authenticator->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code));
+            return Cache::lock('restaurant-sepa-factor:'.$user->getKey(), 10)->block(2, fn (): bool => $this->authenticator->verify($user, $code));
         } catch (LockTimeoutException) {
             return false;
         }

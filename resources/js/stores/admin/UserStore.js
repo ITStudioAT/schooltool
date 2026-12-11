@@ -3,6 +3,7 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 import { createResourceStore } from './ResourceStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { confirmProfileSecurity } from '@/actions/App/Http/Controllers/Admin/UserController'
+import PersonalAuthenticatorController from '@/actions/App/Http/Controllers/Admin/PersonalAuthenticatorController'
 
 const resourceStore = createResourceStore('users')
 
@@ -139,6 +140,25 @@ export const useUserStore = defineStore('AdminUserStore', {
             return this.twoFactorRequest('get', '/api/admin/two-factor-authentication')
         },
 
+        personalAuthenticatorOptions() {
+            return this.twoFactorRequest('get', PersonalAuthenticatorController.index.url())
+        },
+
+        connectPersonalAuthenticator(proof) {
+            return this.twoFactorRequest('post', PersonalAuthenticatorController.store.url(), proof)
+        },
+
+        beginPersonalAuthenticatorSetup(proof) {
+            return this.twoFactorRequest('post', PersonalAuthenticatorController.beginSetup.url(), proof)
+        },
+
+        finishPersonalAuthenticatorSetup(code) {
+            return this.twoFactorRequest('post', PersonalAuthenticatorController.finishSetup.url(), { code })
+        },
+
+        cancelPersonalAuthenticatorSetup() {
+            return this.twoFactorRequest('delete', PersonalAuthenticatorController.cancelSetup.url())
+        },
         confirmProfileSecurity(purpose, password, code, targetId = null, context = null) {
             const data = { purpose, password, code }
             if (targetId !== null) data.target_id = targetId

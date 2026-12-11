@@ -7,14 +7,12 @@ use App\Http\Requests\Admin\TwoFactorChallengeRequest;
 use App\Models\User;
 use App\Services\AdminService;
 use App\Services\ImpersonationSession;
+use App\Services\UserAuthenticator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
-use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Laravel\Fortify\Events\TwoFactorAuthenticationFailed;
 use Laravel\Fortify\Events\ValidTwoFactorAuthenticationCodeProvided;
-use Laravel\Fortify\Fortify;
 
 class TwoFactorChallengeController extends Controller
 {
@@ -22,7 +20,7 @@ class TwoFactorChallengeController extends Controller
 
     public function __invoke(
         TwoFactorChallengeRequest $request,
-        TwoFactorAuthenticationProvider $provider,
+        UserAuthenticator $authenticator,
         AdminService $adminService,
     ): JsonResponse {
         abort_if(Auth::guard('web')->check(), 409, 'Sie sind bereits angemeldet.');
@@ -32,14 +30,15 @@ class TwoFactorChallengeController extends Controller
         $recoveryCode = $validated['recovery_code'] ?? null;
 
         if ($recoveryCode !== null) {
-            $user = $this->consumeRecoveryCode($user, $recoveryCode);
-        } else {
-            $secret = Fortify::currentEncrypter()->decrypt($user->two_factor_secret);
-
-            if (! $provider->verify($secret, $validated['code'])) {
+            $verifiedUser = $authenticator->consumeRecoveryCode($user, $recoveryCode);
+            if ($verifiedUser === null) {
                 event(new TwoFactorAuthenticationFailed($user));
-                $this->invalidFactor('code');
+                $this->invalidFactor('recovery_code');
             }
+            $user = $verifiedUser;
+        } elseif (! $authenticator->verify($user, $validated['code'])) {
+            event(new TwoFactorAuthenticationFailed($user));
+            $this->invalidFactor('code');
         }
 
         event(new ValidTwoFactorAuthenticationCodeProvided($user));
@@ -93,35 +92,6 @@ class TwoFactorChallengeController extends Controller
         }
 
         return $user;
-    }
-
-    private function consumeRecoveryCode(User $user, string $submittedCode): User
-    {
-        $consumedUser = DB::transaction(function () use ($submittedCode, $user): ?User {
-            $lockedUser = User::query()->lockForUpdate()->find($user->id);
-
-            if (! $lockedUser?->hasEnabledTwoFactorAuthentication()) {
-                return null;
-            }
-
-            $matchingCode = collect($lockedUser->recoveryCodes())
-                ->first(fn (mixed $code): bool => is_string($code) && hash_equals($code, $submittedCode));
-
-            if (! is_string($matchingCode)) {
-                return null;
-            }
-
-            $lockedUser->replaceRecoveryCode($matchingCode);
-
-            return $lockedUser;
-        });
-
-        if (! $consumedUser instanceof User) {
-            event(new TwoFactorAuthenticationFailed($user));
-            $this->invalidFactor('recovery_code');
-        }
-
-        return $consumedUser;
     }
 
     private function invalidFactor(string $field): never

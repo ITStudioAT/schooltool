@@ -12,8 +12,6 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Lab404\Impersonate\Services\ImpersonateManager;
-use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
-use Laravel\Fortify\Fortify;
 
 class ProfileSecurityConfirmation
 {
@@ -111,7 +109,7 @@ class ProfileSecurityConfirmation
     public function __construct(
         private readonly AdminEmailCodes $codes,
         private readonly AdminService $admin,
-        private readonly TwoFactorAuthenticationProvider $provider,
+        private readonly UserAuthenticator $authenticator,
         private readonly ImpersonateManager $impersonation,
     ) {}
 
@@ -160,7 +158,7 @@ class ProfileSecurityConfirmation
             if ($code === null) {
                 return ['confirmed' => false, 'factor' => $factor];
             }
-            if (! $this->provider->verify(Fortify::currentEncrypter()->decrypt($user->two_factor_secret), $code)) {
+            if (! $this->authenticator->verify($user, $code)) {
                 $this->invalidCode();
             }
         } elseif ($factor === 'email') {
@@ -259,7 +257,7 @@ class ProfileSecurityConfirmation
         return hash('sha256', json_encode([
             $user->id, $user->school_id, $user->email, $user->getAuthPassword(),
             (bool) $user->is_2fa, $user->email_2fa, $user->auth_session_version,
-            $user->hasEnabledTwoFactorAuthentication() ? $user->two_factor_secret : null,
+            $user->hasEnabledTwoFactorAuthentication() ? $user->authenticator()->two_factor_secret : null,
         ], JSON_THROW_ON_ERROR));
     }
 
