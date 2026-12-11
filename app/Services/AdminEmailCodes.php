@@ -17,20 +17,40 @@ class AdminEmailCodes
 
     private const MAX_ISSUES = 5;
 
-    public function issue(User|Teacher $user, AdminEmailCodePurpose $purpose, string $address, ?string $context = null): string
-    {
+    public function issue(
+        User|Teacher $user,
+        AdminEmailCodePurpose $purpose,
+        string $address,
+        ?string $context = null,
+        ?string $replacesContext = null,
+    ): string {
         $subject = $this->key($user, $purpose);
         $key = $this->challengeKey($subject, $context);
         $cache = Cache::store('database');
 
         try {
-            return $cache->lock($subject, 10)->block(3, function () use ($cache, $subject, $key, $user, $address, $context): string {
+            return $cache->lock($subject, 10)->block(3, function () use ($cache, $subject, $key, $user, $address, $context, $replacesContext): string {
                 $issueKey = $subject.':issued';
                 $cache->add($issueKey, 0, now()->addMinutes(self::LIFETIME_MINUTES));
                 abort_if((int) $cache->get($issueKey) >= self::MAX_ISSUES, 429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.');
                 $cache->increment($issueKey);
 
-                $code = (string) random_int(100000, 999999);
+                $previousKey = $replacesContext === null ? null : $this->challengeKey($subject, $replacesContext);
+                $previous = $previousKey === null ? null : $cache->get($previousKey);
+                if ($previousKey !== null && $previous === null && ($legacy = $cache->get($subject)) !== null
+                    && hash_equals($legacy['binding'] ?? '', $this->digest($subject, $user, $address, $replacesContext, ''))) {
+                    $previousKey = $subject;
+                    $previous = $legacy;
+                }
+                do {
+                    $code = (string) random_int(100000, 999999);
+                } while (isset($previous['digest'])
+                    && hash_equals($previous['digest'], $this->digest($previousKey, $user, $address, $replacesContext, $code)));
+
+                if ($previousKey !== null) {
+                    $cache->forget($previousKey);
+                }
+
                 $expiresAt = now()->addMinutes(self::LIFETIME_MINUTES);
                 abort_unless($cache->put($key, [
                     'binding' => $this->digest($key, $user, $address, $context, ''),

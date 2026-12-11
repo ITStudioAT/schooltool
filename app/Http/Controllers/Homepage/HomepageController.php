@@ -181,9 +181,11 @@ class HomepageController extends Controller
         $remember = (bool) ($validated['remember'] ?? false);
         if ($user->is_2fa) {
             abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
+            $previousSessionId = $request->session()->getId();
             $request->session()->regenerate(true);
             $adminService->sendEmailCode(
                 $user, AdminEmailCodePurpose::HomepageLogin, $user->email_2fa, 'Code für Login', $request->session()->getId(),
+                replacesContext: $previousSessionId,
             );
             $request->session()->put(self::EMAIL_LOGIN_CHALLENGE, [
                 'user_id' => $user->id,

@@ -10,6 +10,7 @@
  * - logout (handle user logout)
  */
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Models\Licence;
 use App\Models\RestaurantMenuPlan;
 use App\Models\School;
@@ -17,6 +18,7 @@ use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\AdminEmailCodes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -244,7 +246,15 @@ test('the homepage rejects a challenge whose account, session or code has change
     } elseif ($change === 'expired') {
         $this->travel(11)->minutes();
     } elseif ($change === 'code_replaced') {
-        $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])->assertOk();
+        $codes = app(AdminEmailCodes::class);
+        $independentContext = 'independent-test-browser';
+        $independentCode = $codes->issue($user, AdminEmailCodePurpose::HomepageLogin, $user->email_2fa, $independentContext);
+        $replacement = $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])
+            ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TOKEN');
+        $replacementCode = lastAdminEmailCode();
+        expect($replacementCode !== $code)->toBeTrue();
+        expect($codes->verify($user, AdminEmailCodePurpose::HomepageLogin, $user->email_2fa, $independentCode, $independentContext))
+            ->toBeTrue();
     } else {
         $user->forceFill(match ($change) {
             'inactive' => ['is_active' => false],
@@ -257,6 +267,15 @@ test('the homepage rejects a challenge whose account, session or code has change
         ->assertStatus(423);
 
     $this->assertGuest('web');
+
+    if ($change === 'code_replaced') {
+        carryAdminSessionCookie($this, $replacement);
+        $this->postJson('/api/homepage/login_step_2fa', $login + ['token_2fa' => $code])->assertStatus(423);
+        $this->assertGuest('web');
+        $this->postJson('/api/homepage/login_step_2fa', $login + ['token_2fa' => $replacementCode])
+            ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+        $this->assertAuthenticatedAs($user, 'web');
+    }
 })->with(['inactive', 'authenticator', 'expired', 'password_changed', 'session_lost', 'code_replaced']);
 
 describe('loadSchoolsForTool', function () {

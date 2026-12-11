@@ -361,9 +361,16 @@ class AdminService
         $this->sendTokenEmail($user->email, $data['school']['long_name'], $subject, $token);
     }
 
-    public function sendEmailCode(User $user, AdminEmailCodePurpose $purpose, string $address, string $subject, ?string $context = null, bool $portalMail = false): void
-    {
-        $code = app(AdminEmailCodes::class)->issue($user, $purpose, $address, $context);
+    public function sendEmailCode(
+        User $user,
+        AdminEmailCodePurpose $purpose,
+        string $address,
+        string $subject,
+        ?string $context = null,
+        bool $portalMail = false,
+        ?string $replacesContext = null,
+    ): void {
+        $code = app(AdminEmailCodes::class)->issue($user, $purpose, $address, $context, $replacesContext);
         $school = $user->selectedSchool;
         $this->sendTokenEmail($address, $school->long_name, $subject, $code, AdminEmailCodes::LIFETIME_MINUTES, $portalMail ? $school : null);
     }

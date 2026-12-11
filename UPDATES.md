@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.56.13
+
+### Sicherheit
+
+- Fordert ein Browser bei der Homepage-Anmeldung einen neuen E-Mail-Code an, widerruft Schooltool den vorherigen Code aus derselben Anmeldung. Andere Browseranmeldungen bleiben unabhängig.
+
 ## 3.56.12
 
 ### Sicherheit
