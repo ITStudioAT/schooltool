@@ -1116,7 +1116,9 @@ test('preparation blocks existing published personal links and all learner actio
     $url = '/api/multiple-choice/attempts/'.$attempt->id;
     $this->getJson($url)->assertStatus(423);
     Auth::guard('web')->logout();
-    $this->withHeader('X-MC-Access', $attempt->access_token)->getJson('/api/multiple-choice/access')->assertStatus(423);
+    $this->withHeader('X-MC-Access', $attempt->access_token)->getJson('/api/multiple-choice/access')
+        ->assertUnauthorized()->assertJsonMissingPath('attempt');
+    $this->actingAs($this->student, 'web')->getJson('/api/multiple-choice/access')->assertStatus(423);
     foreach (['ready', 'start', 'submit', 'activity'] as $action) {
         $this->postJson($url.'/'.$action)->assertStatus(423);
     }
@@ -1209,7 +1211,9 @@ test('teachers can remove their prepared or paused distribution and revoke acces
         ->assertJsonPath('entries.0.work.description', null);
     $this->get($download)->assertNotFound();
     Auth::guard('web')->logout();
-    $this->withHeader('X-MC-Access', $attempt->access_token)->getJson('/api/multiple-choice/access')->assertNotFound();
+    $this->withHeader('X-MC-Access', $attempt->access_token)->getJson('/api/multiple-choice/access')
+        ->assertUnauthorized()->assertJsonMissingPath('attempt');
+    $this->actingAs($this->student, 'web')->getJson('/api/multiple-choice/access')->assertNotFound();
     $this->postJson($testUrl.'/start')->assertNotFound();
     $this->flushHeaders();
     expect($attempt->fresh()->getRawOriginal())->toBe($attemptBefore);
@@ -2631,7 +2635,9 @@ test('recalling the complete distribution invalidates a finished common test lin
     $this->getJson('/api/multiple-choice/attempts')->assertOk()->assertJsonCount(0, 'attempts');
     Auth::forgetGuards();
     Auth::guard('web')->logout();
-    $this->withHeader('X-MC-Access', $attempt->access_token)->getJson('/api/multiple-choice/access')->assertNotFound()->assertJsonMissingPath('attempt');
+    $this->withHeader('X-MC-Access', $attempt->access_token)->getJson('/api/multiple-choice/access')
+        ->assertUnauthorized()->assertJsonMissingPath('attempt');
+    $this->actingAs($this->student, 'web')->getJson('/api/multiple-choice/access')->assertNotFound()->assertJsonMissingPath('attempt');
     expect($attempt->fresh()->getRawOriginal())->toBe($before);
 });
 

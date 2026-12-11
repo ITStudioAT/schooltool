@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.56.16
+
+### Tests
+
+- Die Tests für persönliche Multiple-Choice-Links prüfen die bestehende Anmeldepflicht und die Freigabe der zugehörigen Aufgabe getrennt.
+
 ## 3.56.15
 
 ### Sicherheit
