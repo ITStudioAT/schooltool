@@ -77,6 +77,8 @@ class ProfileSecurityConfirmation
 
     public const SPECIALIST_ADMIN_INVITATION = 'specialist-admin-invitation';
 
+    public const MANAGED_ACCOUNT_RECOVERY = 'managed-account-recovery';
+
     public const TWO_FACTOR = 'two-factor';
 
     private const PROOF = 'auth.profile_confirmation';
@@ -91,7 +93,7 @@ class ProfileSecurityConfirmation
         self::SCHOOL_ADMIN_CHANGE, self::SCHOOL_DELETION, self::SCHOOL_LICENCE_ROLE_CHANGE, self::TEACHER_ROSTER_IMPORT, self::IMPORT116_RESET,
         self::SCHOOLYEAR_DELETE,
         self::SEPA_EXPORT, self::SEPA_SETTINGS_CHANGE, self::SEPA_ACCOUNT_STATUS, self::RESTAURANT_CANDIDATE_DELETE,
-        self::IMPORT116_HISTORY_DELETE, self::PERSONAL_TEACHING_BACKUP_DELETE,
+        self::IMPORT116_HISTORY_DELETE, self::PERSONAL_TEACHING_BACKUP_DELETE, self::MANAGED_ACCOUNT_RECOVERY,
     ];
 
     private const CONTEXT_PURPOSES = [
@@ -103,7 +105,7 @@ class ProfileSecurityConfirmation
         self::SCHOOLYEAR_DELETE,
         self::TEACHER_ROSTER_IMPORT, self::IMPORT116_RESET,
         self::SEPA_EXPORT, self::SEPA_SETTINGS_CHANGE, self::SEPA_ACCOUNT_STATUS, self::IMPORT116_HISTORY_DELETE,
-        self::RESTAURANT_CANDIDATE_DELETE,
+        self::RESTAURANT_CANDIDATE_DELETE, self::MANAGED_ACCOUNT_RECOVERY,
     ];
 
     public function __construct(
@@ -134,6 +136,7 @@ class ProfileSecurityConfirmation
                 self::TEACHING_BACKUP_PORTAL_RECOVERY, self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PERSONAL_TEACHING_BACKUP_RESTORE,
                 self::PERSONAL_TEACHING_BACKUP_MAPPING, self::SCHOOL_LICENCE_ROLE_CHANGE, self::IMPORT116_HISTORY_DELETE,
                 self::PERSONAL_TEACHING_BACKUP_DELETE, self::SEPA_ACCOUNT_STATUS, self::RESTAURANT_CANDIDATE_DELETE,
+                self::MANAGED_ACCOUNT_RECOVERY,
             ]), 'nullable', 'integer', 'min:1'],
         ]);
         if (! $user->getAuthPassword() || ! Hash::check($data['password'], $user->getAuthPassword())) {

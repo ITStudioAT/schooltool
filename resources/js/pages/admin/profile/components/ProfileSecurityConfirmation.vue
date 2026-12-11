@@ -4,6 +4,7 @@
             <v-card-title class="pt-5 px-5">{{ title }}</v-card-title>
             <v-form @submit.prevent="submit">
                 <v-card-text class="px-5">
+                    <slot />
                     <v-text-field
                         v-if="!factor"
                         v-model="password"

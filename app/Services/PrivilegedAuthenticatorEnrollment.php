@@ -24,13 +24,17 @@ class PrivilegedAuthenticatorEnrollment
 
     public function verifiedAddress(User $user): string
     {
+        return self::verifiedMailbox($user)
+            ?? abort(423, 'Für die Einrichtung ist eine bestätigte E-Mail-Adresse erforderlich. Wenden Sie sich an die zuständige Administration.');
+    }
+
+    public static function verifiedMailbox(User $user): ?string
+    {
         $address = $user->is_2fa
             ? ($user->email_2fa_verified_at ? $user->email_2fa : null)
             : ($user->email_verified_at ? $user->email : null);
 
-        abort_if(blank($address), 423, 'Für die Einrichtung ist eine bestätigte E-Mail-Adresse erforderlich. Wenden Sie sich an die zuständige Administration.');
-
-        return $address;
+        return filled($address) ? $address : null;
     }
 
     public function begin(User $user, string $code, AdminEmailCodePurpose $purpose = AdminEmailCodePurpose::AuthenticatorEnrollment): array

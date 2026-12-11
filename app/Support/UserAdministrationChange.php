@@ -2,16 +2,18 @@
 
 namespace App\Support;
 
+use App\Models\User;
 use App\Services\UserService;
 use Illuminate\Http\Request;
 
 final class UserAdministrationChange
 {
-    public static function fromRequest(Request $request): array
+    public static function fromRequest(Request $request, User $actor): array
     {
         $input = $request->validate([
             'target_id' => ['prohibited'],
-            'context' => ['required', 'array:action,id,email,roles,ids,role_ids'],
+            'context' => ['required', 'array:action,id,email,roles,ids,role_ids,school_id'],
+            'context.school_id' => ['prohibited_unless:context.action,create,update', 'nullable', 'integer', 'min:1'],
             'context.action' => ['required', 'in:create,update,profile,roles,bulk-roles'],
             'context.id' => ['required_if:context.action,update,profile,roles', 'integer', 'min:1'],
             'context.email' => ['required_if:context.action,create,update,profile', 'string', 'max:255'],
@@ -34,12 +36,16 @@ final class UserAdministrationChange
             default => null,
         };
 
-        return match ($input['action']) {
+        $context = match ($input['action']) {
             'create', 'update' => self::account($input['action'], $input['email'], $input['roles'] ?? [], (int) ($input['id'] ?? 0)),
             'profile' => self::account('profile', $input['email'], id: (int) $input['id']),
             'roles' => self::roles((int) $input['id'], $input['roles'] ?? []),
             'bulk-roles' => self::bulkRoles($input['ids'], $input['role_ids']),
         };
+
+        return isset($input['school_id'])
+            ? $context + UserAdministrationSchool::context($actor, UserAdministrationSchool::resolve($request, $actor, 'context.school_id'))
+            : $context;
     }
 
     public static function account(string $action, string $email, array $roles = [], int $id = 0): array

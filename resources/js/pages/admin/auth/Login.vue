@@ -313,6 +313,7 @@ export default {
             is_password_visible: false,
             twoFactorMode: 'code',
             twoFactorCode: '',
+            emailConfirmationPassword: null,
             enrollment: null,
             recoveryCode: '',
             manualSchoolId: '',
@@ -394,8 +395,10 @@ export default {
         },
 
         restartLogin() {
+            this.data ??= {}
             this.data.password = null
             this.data.token_2fa = null
+            this.emailConfirmationPassword = null
             this.twoFactorCode = ''
             this.enrollment = null
             this.recoveryCode = ''
@@ -439,7 +442,8 @@ export default {
         async loginStep2() {
             this.is_valid = false
             await this.$refs.form.validate()
-            if (!this.is_valid) return
+            if (!this.is_valid || this.step !== 'LOGIN_ENTER_PASSWORD') return
+            const password = this.data.password
             this.data.step = 'LOGIN_ENTER_PASSWORD'
             this.data.remember = !!this.data.remember
             this.step = 'LOGIN_PROCESSING'
@@ -455,6 +459,7 @@ export default {
                 this.data.password = null
                 this.step = 'LOGIN_ENTER_TWO_FACTOR'
             } else {
+                this.emailConfirmationPassword = password
                 this.step = 'LOGIN_ENTER_TOKEN'
             }
         },
@@ -481,22 +486,31 @@ export default {
         },
 
         async loginStep3() {
-            if (this.data.token_2fa.length != 6) return
-            this.data.step = 'LOGIN_ENTER_TOKEN'
-            this.data.remember = !!this.data.remember
+            if (this.step !== 'LOGIN_ENTER_TOKEN' || !this.emailConfirmationPassword) return
+
+            const token = String(this.data.token_2fa ?? '')
+            if (!/^\d{6}$/.test(token)) return
+
             this.step = 'LOGIN_PROCESSING'
-            if (!(await this.adminStore.loginStep3(this.data))) {
+            if (!(await this.adminStore.loginStep3({
+                step: 'LOGIN_ENTER_TOKEN',
+                email: this.data.email,
+                school: this.data.school,
+                password: this.emailConfirmationPassword,
+                token_2fa: token,
+                remember: Boolean(this.data.remember),
+            }))) {
                 this.step = 'LOGIN_ENTER_TOKEN'
                 return
             }
 
+            this.emailConfirmationPassword = null
             if (this.data.step == 'LOGIN_SUCCESS') {
                 window.location.replace('/admin')
             } else if (this.data.step === 'LOGIN_ENROLL_AUTHENTICATOR') {
                 this.enrollment = { qrCode: this.data.qr_code_svg, manualKey: this.data.manual_key }
                 this.step = this.data.step
                 this.adminStore.data = null
-                this.adminStore.api_response = null
             } else {
                 this.step = 'LOGIN_ENTER_TOKEN'
             }

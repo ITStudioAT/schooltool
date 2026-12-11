@@ -57,6 +57,24 @@ class UserPolicy
             && $this->canManage($user, $targetUser);
     }
 
+    public function updateManagedAccount(User $actor, User $target, int $schoolId, ?string $email = null): bool
+    {
+        if ((int) $target->school_id !== $schoolId) {
+            return false;
+        }
+        if (! $actor->hasRole('super_admin')) {
+            return $this->update($actor, $target, $email);
+        }
+
+        return $email === null || $email === $target->email || ! $target->hasRole('super_admin');
+    }
+
+    public function deleteManagedAccount(User $actor, User $target, int $schoolId): bool
+    {
+        return $actor->isNot($target) && ! $target->hasRole('super_admin')
+            && $this->updateManagedAccount($actor, $target, $schoolId);
+    }
+
     private function canManage(User $user, User $targetUser): bool
     {
         if (! $user->hasAnyRole(['admin', 'super_admin'])) {

@@ -1,7 +1,10 @@
 import { defineStore } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
-import { editDetails, markAccountStatus as markAccountStatusRequest } from '@/actions/App/Http/Controllers/Admin/UserController'
+import {
+    deleteUsers, editDetails, loadUsers, markAccountStatus as markAccountStatusRequest,
+    storeUser, toggleIsActive, updateUser,
+} from '@/actions/App/Http/Controllers/Admin/UserController'
 
 export const useUserStore = defineStore('AdminUser20Store', {
     state: () => ({
@@ -14,7 +17,13 @@ export const useUserStore = defineStore('AdminUser20Store', {
         switchable_users: [],
         saved_user: null,
         role: '',
+        managementSchoolId: null,
+        listRequest: 0,
     }),
+
+    getters: {
+        schoolScope: (state) => state.managementSchoolId === null ? {} : { school_id: state.managementSchoolId },
+    },
 
     actions: {
         async index(page = null) {
@@ -23,15 +32,17 @@ export const useUserStore = defineStore('AdminUser20Store', {
             adminStore.is_loading++
             const search_string = this.search_string
             const role = this.role
+            const request = ++this.listRequest
             try {
-                const response = await axios.get(`/api/admin/users20/load_users`, { params: { role, search_string, page } })
+                const response = await axios.get(loadUsers.url({ query: { role, search_string, page, ...this.schoolScope } }))
+                if (request !== this.listRequest) return false
                 this.users = response.data.data
                 this.meta = response.data.meta
                 return true
             } catch (error) {
                 notification.notify({
-                    status: error.response.status,
-                    message: error.response.data.message || 'Fehler passiert.',
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Benutzer konnten nicht geladen werden.',
                     type: 'error',
                     timeout: 3000,
                 })
@@ -41,12 +52,22 @@ export const useUserStore = defineStore('AdminUser20Store', {
             }
         },
 
+        selectManagementSchool(schoolId) {
+            if (schoolId === this.managementSchoolId) return
+            this.listRequest++
+            this.managementSchoolId = schoolId
+            this.users = []
+            this.selected_users = []
+            this.meta = {}
+            this.data = {}
+        },
+
         async editDetails(id) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                const response = await axios.get(editDetails.url(id))
+                const response = await axios.get(editDetails.url(id, { query: this.schoolScope }))
                 return response.data
             } catch (error) {
                 notification.notify({
@@ -66,7 +87,7 @@ export const useUserStore = defineStore('AdminUser20Store', {
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                const response = await axios.post(`/api/admin/users20/update`, data)
+                const response = await axios.post(updateUser.url(), { ...data, ...this.schoolScope })
                 this.saved_user = response.data
                 return true
             } catch (error) {
@@ -87,7 +108,7 @@ export const useUserStore = defineStore('AdminUser20Store', {
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                const response = await axios.post(`/api/admin/users20/store`, data)
+                const response = await axios.post(storeUser.url(), { ...data, ...this.schoolScope })
                 this.saved_user = response.data
                 return true
             } catch (error) {
@@ -108,7 +129,7 @@ export const useUserStore = defineStore('AdminUser20Store', {
             const adminStore = useAdminStore()
             adminStore.is_loading++
             try {
-                this.answer = await axios.post(`/api/admin/users20/delete_users`, { data })
+                this.answer = await axios.post(deleteUsers.url(), { data, ...this.schoolScope })
 
                 notification.notify({
                     message: 'Die Benutzer wurden gelöscht.',
@@ -138,7 +159,7 @@ export const useUserStore = defineStore('AdminUser20Store', {
                 const userIds = Array.isArray(userIdOrIds) ? userIdOrIds.map((id) => Number(id)).filter((id) => id > 0) : null
                 const payload = userIds ? { user_ids: userIds } : { user_id: Number(userIdOrIds) }
                 if (typeof isActive === 'boolean') payload.is_active = isActive
-                this.answer = await axios.post(`/api/admin/users20/toggle_is_active`, payload)
+                this.answer = await axios.post(toggleIsActive.url(), { ...payload, ...this.schoolScope })
                 return true
             } catch (error) {
                 notification.notify({
@@ -163,6 +184,7 @@ export const useUserStore = defineStore('AdminUser20Store', {
                     user_ids: userIds,
                     field,
                     reason,
+                    ...this.schoolScope,
                 })
                 for (const updatedUser of response.data.data) {
                     const userIndex = this.users.findIndex((user) => user.id === updatedUser.id)

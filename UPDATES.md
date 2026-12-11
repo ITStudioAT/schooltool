@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.56.10
+
+### Sicherheit
+
+- Super-Admin-Rechte abklären
+- Hpp-Schule reaktiviert mit Sicherheits-Update
+
 ## 3.56.9
 
 ### Sicherheit

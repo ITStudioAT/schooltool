@@ -25,7 +25,7 @@ class UserDeleteUsersRequest extends FormRequest
     {
         return [
             'data' => 'required|array',
-            'data.*' => 'required|integer|exists:users,id',
+            'data.*' => 'required|integer|min:1',
         ];
     }
 }

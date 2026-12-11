@@ -24,7 +24,7 @@ class UserUpdateUserRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'id' => 'required|integer|exists:users,id',
+            'id' => 'required|integer|min:1',
             'last_name' => 'required|string|max:255',
             'first_name' => 'nullable|string|max:255',
             'phone' => 'nullable|string|max:255',

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\ManagedAccountRecoveryController;
 use App\Http\Controllers\Admin\MaturaController;
 use App\Http\Controllers\Admin\Teaching\CourseDateController;
 use App\Http\Controllers\Admin\Teaching\CurriculumUnitFileController;
@@ -78,6 +79,11 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
 
     /***** ADMIN ROUTES *****/
     /* auth-routes */
+    Route::get('/admin/kontowiederherstellung/{account}', [ManagedAccountRecoveryController::class, 'show'])
+        ->whereNumber('account')->name('admin.account-recovery.show');
+    Route::post('/admin/kontowiederherstellung/{account}', [ManagedAccountRecoveryController::class, 'finish'])
+        ->whereNumber('account')->middleware('throttle:authentication')->name('admin.account-recovery.finish');
+
     Route::get('/admin/login', function () {
         return view('spa::admin');
     })->name('login');

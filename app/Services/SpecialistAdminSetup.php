@@ -28,14 +28,14 @@ class SpecialistAdminSetup
             && $this->mailbox($user) !== null;
     }
 
-    public function issue(User $actor, User $target): string
+    public function issue(User $actor, User $target, int $schoolId): string
     {
-        return DB::transaction(function () use ($actor, $target): string {
-            $user = User::whereKey($target->id)->where('school_id', $actor->school_id)->lockForUpdate()->firstOrFail();
+        return DB::transaction(function () use ($actor, $target, $schoolId): string {
+            $user = User::whereKey($target->id)->where('school_id', $schoolId)->lockForUpdate()->firstOrFail();
             abort_unless($this->eligible($user), 409, 'Für dieses Konto ist keine Ersteinrichtung möglich.');
             $token = Str::random(48);
             abort_unless(Cache::store('database')->put($this->cacheKey($user), $this->digest($user, $token), now()->addMinutes(30)), 503);
-            Log::info('Specialist admin setup invitation issued.', ['actor_id' => $actor->id, 'user_id' => $user->id]);
+            Log::info('Specialist admin setup invitation issued.', ['actor_id' => $actor->id, 'user_id' => $user->id, 'school_id' => $schoolId]);
 
             return $token;
         });

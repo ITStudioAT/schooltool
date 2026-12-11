@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Testing\TestResponse;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Laravel\Fortify\Fortify;
@@ -157,6 +158,65 @@ test('links two accounts after genuine same-browser login and allows fast hops i
     $this->currentUser->forceFill(['hopper_account_ids' => []])->save();
     carryHopperBrowserSession($this, $this->getJson('/api/admin/hopper_accounts')->assertUnauthorized());
     $this->assertGuest('web');
+});
+
+test('links a protected Hopp account only after email and authenticator enrollment', function () {
+    Notification::fake();
+    $this->targetUser->syncRoles(['admin']);
+    $this->targetUser->forceFill(['email_verified_at' => now()])->save();
+    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    $this->getJson('/api/admin/config')->assertOk()->assertJsonMissing(['title' => 'Hopp']);
+
+    $pending = $this->postJson('/api/admin/hopper_accounts', [
+        'school_id' => $this->targetUser->school_id,
+        'email' => $this->targetUser->email,
+    ])->assertAccepted();
+    carryHopperBrowserSession($this, $pending);
+
+    $passwordStep = hopperPasswordLogin($this, $this->targetUser, 'target-password')
+        ->assertOk()
+        ->assertJsonPath('step', 'LOGIN_ENTER_TOKEN')
+        ->assertJsonPath('authenticator_enrollment', true)
+        ->assertJsonMissingPath('password');
+    carryHopperBrowserSession($this, $passwordStep);
+    $this->assertGuest('web');
+
+    $data = [
+        'step' => 'LOGIN_ENTER_TOKEN',
+        'email' => $passwordStep->json('email'),
+        'school' => $passwordStep->json('school'),
+        'token_2fa' => lastAdminEmailCode(),
+    ];
+    $this->postJson('/api/admin/login_step_3', ['data' => $data])
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('data.password');
+
+    $emailStep = $this->postJson('/api/admin/login_step_3', ['data' => $data + ['password' => 'target-password']])
+        ->assertOk()
+        ->assertJsonPath('step', 'LOGIN_ENROLL_AUTHENTICATOR');
+    carryHopperBrowserSession($this, $emailStep);
+    $this->assertGuest('web');
+    $this->assertDatabaseCount('hopper_verified_links', 0);
+
+    $enrollment = $this->postJson('/api/admin/authenticator-enrollment', [
+        'code' => (new Google2FA)->getCurrentOtp($emailStep->json('manual_key')),
+    ])->assertOk()->assertJsonCount(8, 'recovery_codes');
+    carryHopperBrowserSession($this, $enrollment);
+    $this->assertAuthenticatedAs($this->targetUser, 'web');
+    $this->assertDatabaseCount('hopper_verified_links', 1);
+    $this->getJson('/api/admin/config')
+        ->assertOk()
+        ->assertJsonFragment(['title' => 'Hopp'])
+        ->assertJsonFragment(['target_user_id' => $this->currentUser->id]);
+
+    carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
+        'target_user_id' => $this->currentUser->id,
+    ])->assertNoContent());
+    $this->assertAuthenticatedAs($this->currentUser, 'web');
+    $this->getJson('/api/admin/config')
+        ->assertOk()
+        ->assertJsonFragment(['title' => 'Hopp'])
+        ->assertJsonFragment(['target_user_id' => $this->targetUser->id]);
 });
 
 test('starting to link requires genuine direct login to the source browser account', function () {

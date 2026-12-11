@@ -8,21 +8,48 @@ const VBtnStub = {
     template: '<button type="button" :disabled="disabled" v-bind="$attrs"><slot /></button>',
 }
 
+const VFormStub = {
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    methods: {
+        validate() {
+            this.$emit('update:modelValue', true)
+        },
+    },
+    template: '<form><slot /></form>',
+}
+
+const VInputStub = {
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />`,
+}
+
+const VAutocompleteStub = {
+    props: ['items', 'modelValue'],
+    emits: ['update:modelValue'],
+    template: `
+        <select :value="modelValue" @change="$emit('update:modelValue', Number($event.target.value))">
+            <option v-for="item in items" :key="item.id" :value="item.id">{{ item.long_name }}</option>
+        </select>
+    `,
+}
+
 const vuetifyStubs = {
     'v-icon': { template: '<i><slot /></i>' },
     VIcon: { template: '<i><slot /></i>' },
-    'v-form': { template: '<form><slot /></form>' },
-    VForm: { template: '<form><slot /></form>' },
-    'v-text-field': { template: '<input />' },
-    VTextField: { template: '<input />' },
-    'v-autocomplete': { template: '<input />' },
-    VAutocomplete: { template: '<input />' },
+    'v-form': VFormStub,
+    VForm: VFormStub,
+    'v-text-field': VInputStub,
+    VTextField: VInputStub,
+    'v-autocomplete': VAutocompleteStub,
+    VAutocomplete: VAutocompleteStub,
     'v-checkbox': { template: '<input type="checkbox" />' },
     VCheckbox: { template: '<input type="checkbox" />' },
     'v-alert': { template: '<div><slot /></div>' },
     VAlert: { template: '<div><slot /></div>' },
-    'v-otp-input': { template: '<input />' },
-    VOtpInput: { template: '<input />' },
+    'v-otp-input': VInputStub,
+    VOtpInput: VInputStub,
     'v-progress-circular': { template: '<div />' },
     VProgressCircular: { template: '<div />' },
     'v-btn-toggle': { template: '<div><slot /></div>' },
@@ -33,12 +60,12 @@ const vuetifyStubs = {
 
 const warningText = '!Anmelden ohne Kennwort derzeit nicht möglich'
 
-function mountLogin(queueWorking: boolean, isAuthenticated = true) {
+function mountLogin(queueWorking: boolean, isAuthenticated = true, stubActions = true) {
     return mount(Login, {
         global: {
             plugins: [
                 createTestingPinia({
-                    stubActions: true,
+                    stubActions,
                     initialState: {
                         AdminAdminStore: {
                             config: {
@@ -143,6 +170,74 @@ describe('Admin two-factor challenge', () => {
 
     afterEach(() => vi.restoreAllMocks())
 
+    it.each(['direct login', 'Hopp linking'])('submits the email confirmation after %s', async entry => {
+        const email = 'target@example.test'
+        const school = { id: 17, long_name: 'Zielschule' }
+        window.sessionStorage.clear()
+        if (entry === 'Hopp linking') {
+            window.sessionStorage.setItem('schooltool.hopper-login', JSON.stringify({
+                email, school_id: school.id, school_label: school.long_name, expires_at: Date.now() + 60_000,
+            }))
+        }
+
+        const post = vi.fn()
+        if (entry === 'direct login') {
+            post.mockResolvedValueOnce({ data: { step: 'LOGIN_SELECT_SCHOOL', email, schools: [school] } })
+        }
+        post.mockResolvedValueOnce({
+            data: { step: 'LOGIN_ENTER_TOKEN', email, school, remember: true, authenticator_enrollment: true },
+        })
+        post.mockRejectedValueOnce({
+            response: { status: 422, data: { message: 'Der E-Mail-Code ist falsch oder abgelaufen.' } },
+        })
+        post.mockResolvedValueOnce({
+            data: { step: 'LOGIN_ENROLL_AUTHENTICATOR', qr_code_svg: '<svg />', manual_key: 'test-key' },
+        })
+        globalThis.axios = { get: vi.fn().mockResolvedValue({}), post } as never
+
+        const wrapper = mountLogin(true, false, false)
+        if (entry === 'direct login') {
+            await wrapper.get('[data-testid="admin-login-email"]').setValue(email)
+            await wrapper.get('[data-testid="admin-login-continue-password"]').trigger('click')
+            await flushPromises()
+            await wrapper.get('[data-testid="admin-login-school-select"]').setValue(String(school.id))
+            await wrapper.get('[data-testid="admin-login-continue-school"]').trigger('click')
+        }
+        await wrapper.get('[data-testid="admin-login-password"]').setValue('test-password')
+        await wrapper.get('[data-testid="admin-login-submit-password"]').trigger('click')
+        await flushPromises()
+        expect(wrapper.text()).toContain('E-Mail für die Einrichtung bestätigen')
+        expect(wrapper.text()).toContain(school.long_name)
+        const store = (wrapper.vm as any).adminStore
+        expect(store.data).not.toHaveProperty('password')
+        expect(store.api_response).toBeNull()
+
+        await wrapper.get('[data-testid="admin-login-submit-token"]').trigger('click')
+        expect(post.mock.lastCall?.[0]).toBe('/api/admin/login_step_2')
+
+        await wrapper.get('[data-testid="admin-login-token"]').setValue('123456')
+        await wrapper.get('[data-testid="admin-login-submit-token"]').trigger('click')
+        await flushPromises()
+        expect(wrapper.text()).toContain('E-Mail für die Einrichtung bestätigen')
+
+        await wrapper.get('[data-testid="admin-login-token"]').setValue('654321')
+        await wrapper.get('[data-testid="admin-login-submit-token"]').trigger('click')
+        await flushPromises()
+        expect(post).toHaveBeenLastCalledWith('/api/admin/login_step_3', {
+            data: expect.objectContaining({
+                step: 'LOGIN_ENTER_TOKEN', email, school: expect.objectContaining({ id: school.id }),
+                password: 'test-password', token_2fa: '654321', remember: true,
+            }),
+        })
+        expect(wrapper.text()).toContain('Authenticator-App einrichten')
+        expect(window.location.replace).not.toHaveBeenCalled()
+        const back = wrapper.findAll('button').find(button => button.text() === 'Zurück')
+        expect(back).toBeDefined()
+        await back!.trigger('click')
+        expect(wrapper.find('[data-testid="admin-login-email"]').exists()).toBe(true)
+        wrapper.unmount()
+    })
+
     it.each(['NEW_TEACHER_TOKEN_WRONG', 'NEW_TEACHER_OK'])(
         'opens a fresh admin document only after verified teacher enrollment: %s',
         async outcome => {
@@ -174,10 +269,10 @@ describe('Admin two-factor challenge', () => {
     it('does not navigate until new authenticator setup succeeds and recovery codes are shown', async () => {
         const context: any = {
             step: 'LOGIN_ENTER_TOKEN',
+            emailConfirmationPassword: 'test-password',
             data: { token_2fa: '123456' },
             adminStore: {
                 is_loading: 0,
-                api_response: {},
                 loginStep3: vi.fn(async () => {
                     context.data = { step: 'LOGIN_ENROLL_AUTHENTICATOR', qr_code_svg: '<svg />', manual_key: 'setup-key' }
                     return true
@@ -189,7 +284,7 @@ describe('Admin two-factor challenge', () => {
         await methods.loginStep3.call(context)
         expect(context.step).toBe('LOGIN_ENROLL_AUTHENTICATOR')
         expect(context.enrollment.manualKey).toBe('setup-key')
-        expect(context.adminStore.api_response).toBeNull()
+        expect(context.emailConfirmationPassword).toBeNull()
         expect(window.location.replace).not.toHaveBeenCalled()
 
         context.twoFactorCode = ' 123 456 '
@@ -209,6 +304,7 @@ describe('Admin two-factor challenge', () => {
         async outcome => {
             const context: any = {
                 is_valid: false,
+                step: 'LOGIN_ENTER_PASSWORD',
                 data: { password: 'test-password', remember: true },
                 $refs: { form: { validate: vi.fn(async () => { context.is_valid = true }) } },
                 adminStore: {
@@ -311,6 +407,7 @@ describe('Admin two-factor challenge', () => {
         const context: any = {
             data: { token_2fa: '123456', remember: true },
             step: 'LOGIN_ENTER_TOKEN',
+            emailConfirmationPassword: 'test-password',
             adminStore: {
                 loginStep3: vi.fn().mockImplementation(async () => {
                     context.data.step = success ? 'LOGIN_SUCCESS' : 'LOGIN_ENTER_TOKEN'

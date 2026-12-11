@@ -13,6 +13,7 @@ use App\Models\TeachingCourse;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Support\UserAdministrationChange;
+use App\Support\UserAdministrationSchool;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -28,12 +29,13 @@ class UserService
     /** @var array<string, list<array{string, string}>> */
     private array $userForeignKeys = [];
 
-    public function delete(User $actor, array $ids, ?Request $request = null): void
+    public function delete(User $actor, array $ids, ?Request $request = null, ?int $managementSchoolId = null): void
     {
         $ids = array_unique(array_map('intval', $ids));
 
-        DB::transaction(function () use ($actor, $ids, $request): void {
-            $users = User::where('school_id', $actor->school_id)
+        DB::transaction(function () use ($actor, $ids, $request, $managementSchoolId): void {
+            $schoolId = $managementSchoolId ?? (int) $actor->school_id;
+            $users = User::where('school_id', $schoolId)
                 ->whereIn('id', $ids)
                 ->orderBy('id')
                 ->lockForUpdate()
@@ -42,11 +44,11 @@ class UserService
 
             $gate = Gate::forUser($actor);
             foreach ($users as $user) {
-                $gate->authorize('delete', $user);
+                $gate->authorize('deleteManagedAccount', [$user, $schoolId]);
             }
             if ($request) {
                 app(ProfileSecurityConfirmation::class)->assertConfirmed($request, $actor, ProfileSecurityConfirmation::ADMIN_ACCOUNT_DELETE,
-                    consume: true, context: self::accountSelection($ids));
+                    consume: true, context: self::accountSelection($ids) + UserAdministrationSchool::context($actor, $schoolId));
             }
 
             foreach ($users as $user) {
@@ -136,7 +138,9 @@ class UserService
                 ->filter(fn (array $role): bool => $role['name'] !== 'super_admin' && ($role['checked'] ?? false))
                 ->pluck('name')->all();
             if ($actor && $request && $assignedRoles !== []) {
-                $this->confirmAdministration($actor, $request, UserAdministrationChange::account('create', $data['email'], $data['roles'] ?? []));
+                $context = UserAdministrationChange::account('create', $data['email'], $data['roles'] ?? [])
+                    + UserAdministrationSchool::context($actor, $schoolId);
+                $this->confirmAdministration($actor, $request, $context);
             }
             unset($data['roles']);
 
@@ -157,15 +161,20 @@ class UserService
         });
     }
 
-    public function update(array $data, ?User $actingUser = null, ?Request $request = null): User
+    public function update(array $data, ?User $actingUser = null, ?Request $request = null, ?int $managementSchoolId = null): User
     {
-        return DB::transaction(function () use ($data, $actingUser, $request): User {
+        return DB::transaction(function () use ($data, $actingUser, $request, $managementSchoolId): User {
+            $schoolId = $managementSchoolId ?? $actingUser?->school_id;
             $user = User::query()
-                ->when($actingUser !== null, fn ($query) => $query->where('school_id', $actingUser->school_id))
+                ->when($actingUser !== null, fn ($query) => $query->where('school_id', $schoolId))
                 ->lockForUpdate()
                 ->findOrFail($data['id']);
             if ($actingUser !== null) {
-                Gate::forUser($actingUser)->authorize('update', [$user, $data['email']]);
+                if ($managementSchoolId !== null) {
+                    Gate::forUser($actingUser)->authorize('updateManagedAccount', [$user, $managementSchoolId, $data['email']]);
+                } else {
+                    Gate::forUser($actingUser)->authorize('update', [$user, $data['email']]);
+                }
             }
 
             $emailTaken = User::whereNot('id', $user->id)
@@ -184,7 +193,9 @@ class UserService
             $nextRoles = $this->editableRoles($user, $before['roles'], $userRoles, $actingUser);
             $emailChanged = $data['email'] !== $user->email;
             if ($request && $actingUser && ($emailChanged || $nextRoles !== $before['roles'])) {
-                $this->confirmAdministration($actingUser, $request, UserAdministrationChange::account('update', $data['email'], $userRoles, $user->id));
+                $context = UserAdministrationChange::account('update', $data['email'], $userRoles, $user->id)
+                    + UserAdministrationSchool::context($actingUser, (int) $schoolId);
+                $this->confirmAdministration($actingUser, $request, $context);
             }
 
             $user->update($data);

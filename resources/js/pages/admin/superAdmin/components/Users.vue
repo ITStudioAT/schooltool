@@ -19,6 +19,15 @@
                 <section class="admin-card ai-glass-panel crud-main-card pa-3">
                     <div class="d-grid ga-3 mb-3">
                         <div class="empty-state crud-search-panel">
+                            <v-select
+                                v-if="isCurrentUserSuperAdmin() && managementSchools.length"
+                                :model-value="userStore.managementSchoolId ?? homeSchoolId"
+                                :items="managementSchools"
+                                :item-title="school => school.long_name || school.short_name || String(school.id)"
+                                item-value="id"
+                                label="Schule für die Benutzerverwaltung"
+                                :disabled="Boolean(action) || approvalDialog || accountConfirmation || recoveryBusy"
+                                @update:model-value="changeManagementSchool" />
                             <SearchField :store="userStore" selected_field="selected_users" />
                         </div>
 
@@ -167,13 +176,13 @@
                                         @click="editUser(selected_users[0])">
                                         Ändern
                                     </v-btn>
-                                    <ImpersonateAccountButton block :account="selectedUser(selected_users[0])"
+                                    <ImpersonateAccountButton v-if="!userStore.managementSchoolId" block :account="selectedUser(selected_users[0])"
                                         :return-query="returnAccountQuery(selected_users[0])" />
 
                                     <v-btn
                                         v-if="
                                             selectedUser(selected_users[0])?.is_active &&
-                                            !hasSuperAdminRole(selectedUser(selected_users[0]))
+                                            !hasProtectedAdminRole(selectedUser(selected_users[0]))
                                         "
                                         block
                                         color="error"
@@ -185,7 +194,8 @@
                                         Sperren
                                     </v-btn>
                                     <v-btn
-                                        v-else-if="!selectedUser(selected_users[0])?.is_active"
+                                        v-else-if="!selectedUser(selected_users[0])?.is_active &&
+                                            (isCurrentUserSuperAdmin() || !hasSuperAdminRole(selectedUser(selected_users[0])))"
                                         block
                                         color="success"
                                         variant="tonal"
@@ -248,7 +258,7 @@
                 </div>
 
                 <div class="d-flex flex-wrap align-center ga-2">
-                    <ImpersonateAccountButton v-if="action === 'edit_user'" :account="selectedUser(data.id)"
+                    <ImpersonateAccountButton v-if="action === 'edit_user' && !userStore.managementSchoolId" :account="selectedUser(data.id)"
                         :return-query="returnAccountQuery(data.id, true)" :disabled="is_uploading" />
                     <v-btn icon="mdi-close" variant="text" rounded="lg" @click="abort" />
                 </div>
@@ -256,6 +266,12 @@
 
             <v-card-text class="crud-dialog-body">
                 <template v-if="action == 'create_user' || action == 'edit_user'">
+                    <div v-if="action === 'edit_user' && data.can_recover_account" class="mb-4">
+                        <v-btn variant="tonal" color="primary" min-height="44" prepend-icon="mdi-lock-reset"
+                            :loading="recoveryBusy" @click="recoveryConfirmation = true">
+                            Konto wiederherstellen
+                        </v-btn>
+                    </div>
                     <div v-if="action === 'edit_user' && data.can_invite_specialist" class="mb-4">
                         <v-btn variant="tonal" color="primary" :loading="invitationBusy" @click="inviteConfirmation = true">
                             Einladung zur Ersteinrichtung erstellen
@@ -361,7 +377,13 @@
         </v-card>
     </v-dialog>
     <ProfileSecurityConfirmation v-model="inviteConfirmation" purpose="specialist-admin-invitation"
+        :context="userStore?.managementSchoolId ? { ...userStore.schoolScope, user_id: data.id } : null"
         title="Einladung bestätigen" @confirmed="createSpecialistInvitation" />
+    <ProfileSecurityConfirmation v-if="data.can_recover_account" v-model="recoveryConfirmation"
+        purpose="managed-account-recovery" :target-id="data.id" :context="userStore.schoolScope"
+        title="Kontowiederherstellung bestätigen" @confirmed="requestRecovery">
+        <p class="mb-4">Der Kontoinhaber erhält eine E-Mail an die bestätigte Adresse und setzt das neue Kennwort selbst.</p>
+    </ProfileSecurityConfirmation>
     <ProfileSecurityConfirmation v-model="administrationConfirmation" purpose="user-administration"
         :context="pendingAdministration?.context" title="Benutzeränderung bestätigen"
         @confirmed="saveUser(pendingAdministration?.data, true)" />
@@ -380,7 +402,8 @@ import { useUserStore } from '@/stores/admin/UserStore20'
 import { useRoleStore } from '@/stores/admin/RoleStore'
 import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccountButton.vue'
 import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
-import { inviteSpecialist } from '@/actions/App/Http/Controllers/Admin/UserController'
+import { inviteSpecialist, managementSchools } from '@/actions/App/Http/Controllers/Admin/UserController'
+import { issue as issueRecovery } from '@/actions/App/Http/Controllers/Admin/ManagedAccountRecoveryController'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { accountReturnQuery, accountReturnSelection } from '@/helpers/accountReturn'
 
@@ -395,6 +418,9 @@ export default {
         this.adminStore = useAdminStore()
         this.userStore = useUserStore()
         this.roleStore = useRoleStore()
+        this.userStore.selectManagementSchool(null)
+        if (this.isCurrentUserSuperAdmin()) await this.loadManagementSchools()
+        if (this.pageLeaving) return
         const selection = accountReturnSelection(this.$route?.query)
         if (selection) {
             this.userStore.search_string = selection.search
@@ -408,6 +434,11 @@ export default {
             this.selected_users = [selection.id]
             if (selection.editing) await this.editUser(selection.id)
         }
+    },
+
+    beforeUnmount() {
+        this.pageLeaving = true
+        this.userStore.selectManagementSchool(null)
     },
 
     data() {
@@ -427,6 +458,11 @@ export default {
             approvalReason: '',
             invitationBusy: false,
             invitationUrl: '',
+            managementSchools: [],
+            homeSchoolId: null,
+            recoveryConfirmation: false,
+            recoveryBusy: false,
+            pageLeaving: false,
         }
     },
 
@@ -466,8 +502,36 @@ export default {
     },
 
     methods: {
+        async loadManagementSchools() {
+            try {
+                const { data } = await axios.get(managementSchools.url())
+                if (this.pageLeaving) return
+                this.managementSchools = data.schools || []
+                this.homeSchoolId = data.current_school_id
+                if (!this.homeSchoolId && this.managementSchools.length) {
+                    this.userStore.selectManagementSchool(this.managementSchools[0].id)
+                }
+            } catch (error) {
+                useNotificationStore().notify({
+                    status: error.response?.status,
+                    message: 'Die Schulen konnten nicht geladen werden.',
+                    type: 'error',
+                })
+            }
+        },
+
+        async changeManagementSchool(schoolId) {
+            if (!schoolId) return
+            this.userStore.selectManagementSchool(schoolId === this.homeSchoolId ? null : schoolId)
+            await this.userStore.index()
+        },
+
         returnAccountQuery(id, editing = false) {
             return accountReturnQuery(id, this.userStore, editing)
+        },
+
+        hasProtectedAdminRole(user) {
+            return this.normalizeRoleNames(user?.roles).some(role => ['admin', 'super_admin'].includes(role))
         },
         changeSelectedRole(role_name) {
             this.selected_users = []
@@ -478,7 +542,7 @@ export default {
             const id = Number(userId)
             this.pendingAccountChange = {
                 purpose: 'admin-account-status',
-                context: { ids: [id], active },
+                context: { ids: [id], active, ...this.userStore.schoolScope },
                 title: active ? 'Entsperren bestätigen' : 'Sperren bestätigen',
             }
             this.accountConfirmation = true
@@ -487,7 +551,7 @@ export default {
         requestDeletion(userIds) {
             this.pendingAccountChange = {
                 purpose: 'admin-account-delete',
-                context: { ids: userIds.map(Number) },
+                context: { ids: userIds.map(Number), ...this.userStore.schoolScope },
                 title: 'Löschen bestätigen',
             }
             this.accountConfirmation = true
@@ -534,7 +598,7 @@ export default {
 
             this.pendingAccountChange = {
                 purpose: 'admin-account-approval',
-                context: { ids: approval.ids, field: approval.field, reason },
+                context: { ids: approval.ids, field: approval.field, reason, ...this.userStore.schoolScope },
                 title: approval.title,
             }
             this.approvalDialog = false
@@ -567,7 +631,7 @@ export default {
 
             this.invitationBusy = true
             try {
-                const { data } = await axios.post(inviteSpecialist.url(userId))
+                const { data } = await axios.post(inviteSpecialist.url(userId), this.userStore.schoolScope)
                 if (this.action === 'edit_user' && this.data.id === userId) {
                     const url = new URL('/admin/login', window.location.origin)
                     url.hash = `onboarding=${userId}.${data.token}`
@@ -582,6 +646,25 @@ export default {
                 })
             } finally {
                 this.invitationBusy = false
+            }
+        },
+
+        async requestRecovery() {
+            const userId = this.data.id
+            if (this.action !== 'edit_user' || !this.data.can_recover_account || this.recoveryBusy) return
+            const notifications = useNotificationStore()
+            this.recoveryBusy = true
+            try {
+                const { data } = await axios.post(issueRecovery.url(userId), this.userStore.schoolScope)
+                notifications.notify({ message: data.message, type: 'success' })
+            } catch (error) {
+                notifications.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Wiederherstellungs-E-Mail konnte nicht angefordert werden.',
+                    type: 'error',
+                })
+            } finally {
+                this.recoveryBusy = false
             }
         },
 
@@ -638,6 +721,7 @@ export default {
                         id: data.id || undefined,
                         email: data.email,
                         roles: (data.roles || []).map(role => ({ name: role.name, checked: Boolean(role.checked) })),
+                        ...this.userStore.schoolScope,
                     },
                 }
                 this.administrationConfirmation = true
@@ -677,8 +761,10 @@ export default {
         },
 
         async editUser(userId) {
+            const schoolId = this.userStore.managementSchoolId
             const user = await this.userStore.editDetails(userId)
-            if (!user || this.selected_users.length !== 1 || this.selected_users[0] !== userId) return
+            if (!user || this.userStore.managementSchoolId !== schoolId
+                || this.selected_users.length !== 1 || this.selected_users[0] !== userId) return
 
             this.data = user
             this.invitationUrl = ''
@@ -718,6 +804,7 @@ export default {
 
         abort() {
             this.inviteConfirmation = false
+            this.recoveryConfirmation = false
             this.administrationConfirmation = false
             this.accountConfirmation = false
             this.pendingAccountChange = null

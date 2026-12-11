@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestingPinia } from '@pinia/testing'
 import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
 import Users from '@/pages/admin/superAdmin/components/Users.vue'
@@ -13,6 +13,14 @@ const vTextareaStub = {
     props: ['modelValue', 'label'],
     emits: ['update:modelValue'],
     template: '<textarea :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
+
+const vSelectStub = {
+    props: ['modelValue', 'items', 'itemTitle', 'label'],
+    emits: ['update:modelValue'],
+    template: `<select :aria-label="label" :value="modelValue" @change="$emit('update:modelValue', Number($event.target.value))">
+        <option v-for="item in items" :key="item.id" :value="item.id">{{ itemTitle(item) }}</option>
+    </select>`,
 }
 
 const vuetifyStubs = {
@@ -46,9 +54,77 @@ const vuetifyStubs = {
     VTextField: { template: '<input />' },
     'v-textarea': vTextareaStub,
     VTextarea: vTextareaStub,
+    'v-select': vSelectStub,
+    VSelect: vSelectStub,
     'v-checkbox': { props: ['label', 'disabled'], template: '<label><input type="checkbox" :disabled="disabled" /><span>{{ label }}</span></label>' },
     VCheckbox: { props: ['label', 'disabled'], template: '<label><input type="checkbox" :disabled="disabled" /><span>{{ label }}</span></label>' },
 }
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('switches the management school and confirms recovery for the target in that school', async () => {
+    const get = vi.fn(async (url: string) => {
+        if (url === '/api/admin/users20/schools') {
+            return { data: { current_school_id: 1, schools: [{ id: 1, long_name: 'Eigene Schule' }, { id: 2, long_name: 'Andere Schule' }] } }
+        }
+        return { data: { id: 22, roles: ['super_admin'], can_recover_account: true } }
+    })
+    const post = vi.fn().mockResolvedValue({ data: { message: 'E-Mail angefordert' } })
+    vi.stubGlobal('axios', { get, post })
+    const pinia = createTestingPinia({
+        createSpy: vi.fn,
+        stubActions: true,
+        initialState: {
+            AdminAdminStore: { action: '', config: { roles: ['super_admin'] } },
+            AdminUser20Store: { selected_users: [11] },
+        },
+    })
+    const store = useUserStore(pinia)
+    vi.mocked(store.selectManagementSchool).mockImplementation((schoolId) => {
+        if (store.managementSchoolId === schoolId) return
+        store.managementSchoolId = schoolId
+        store.selected_users = []
+    })
+    vi.mocked(store.index).mockImplementation(async () => {
+        store.users = store.managementSchoolId
+            ? [{ id: 22, last_name: 'Anderes Testkonto', is_active: true, roles: ['super_admin'] }]
+            : [{ id: 11, last_name: 'Eigenes Testkonto', is_active: true, roles: [] }]
+        return true
+    })
+    vi.mocked(store.editDetails).mockImplementation(async (id) => (await get(`/test/${id}`)).data)
+
+    render(Users, {
+        global: {
+            plugins: [pinia],
+            stubs: {
+                ...vuetifyStubs,
+                SearchField: true,
+                Pagination: true,
+                ProfileSecurityConfirmation: {
+                    props: ['modelValue', 'purpose', 'targetId', 'context'],
+                    emits: ['confirmed'],
+                    template: `<div v-if="modelValue">
+                        <slot />
+                        <button @click="$emit('confirmed')">{{ purpose }} {{ targetId }} {{ context.school_id }}</button>
+                    </div>`,
+                },
+            },
+        },
+    })
+    await screen.findByText('Eigenes Testkonto')
+    await fireEvent.update(await screen.findByLabelText('Schule für die Benutzerverwaltung'), '2')
+    await screen.findByText('Anderes Testkonto')
+    expect(store.selected_users).toEqual([])
+    expect(store.managementSchoolId).toBe(2)
+    expect(screen.queryByText('Eigenes Testkonto')).not.toBeInTheDocument()
+    store.selected_users = [22]
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+    await fireEvent.click(await screen.findByRole('button', { name: 'Konto wiederherstellen' }))
+    expect(post).not.toHaveBeenCalled()
+    await fireEvent.click(screen.getByRole('button', { name: 'managed-account-recovery 22 2' }))
+    expect(post).toHaveBeenCalledWith('/api/admin/users20/22/recovery', { school_id: 2 })
+})
 
 describe('Users roles list item UI helpers', () => {
     it('renders role chips and fallback state in user list items', async () => {

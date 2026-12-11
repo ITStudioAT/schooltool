@@ -15,6 +15,7 @@ use App\Http\Controllers\Admin\HealthController;
 use App\Http\Controllers\Admin\ImpersonationController;
 use App\Http\Controllers\Admin\LicenceController;
 use App\Http\Controllers\Admin\LogController;
+use App\Http\Controllers\Admin\ManagedAccountRecoveryController;
 use App\Http\Controllers\Admin\Materials\MaterialChunkUploadController;
 use App\Http\Controllers\Admin\Materials\MaterialClassificationController;
 use App\Http\Controllers\Admin\Materials\MaterialController;
@@ -697,18 +698,24 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/register_users/delete_register_users', [RegisterUserController::class, 'deleteRegisterUsers'])->middleware('tool-licensed:Anmeldetool,auto,scope:admin_user_profile_access');
     });
 
-    /* SANCTUM - admin */
-    Route::middleware(['auth:sanctum', 'api-allowed:scope:admin_access'])->group(function () {
+    Route::middleware(['auth:sanctum', 'api-allowed:scope:admin_or_super_admin_access'])->group(function (): void {
+        Route::get('/admin/users20/schools', [UserController::class, 'managementSchools']);
         Route::get('/admin/users20/load_users', [UserController::class, 'loadUsers']);
-        Route::get('/admin/users20/{user}', [UserController::class, 'editDetails'])->whereNumber('user');
-        Route::post('/admin/users20/{user}/specialist-invitation', [UserController::class, 'inviteSpecialist'])
-            ->middleware([StartSession::class, 'throttle:password-confirmation'])->whereNumber('user');
+        Route::get('/admin/users20/{account}', [UserController::class, 'editDetails'])->whereNumber('account');
+        Route::post('/admin/users20/{account}/specialist-invitation', [UserController::class, 'inviteSpecialist'])
+            ->middleware([StartSession::class, 'throttle:password-confirmation'])->whereNumber('account');
+        Route::post('/admin/users20/{account}/recovery', [ManagedAccountRecoveryController::class, 'issue'])
+            ->middleware([StartSession::class, 'throttle:password-confirmation'])->whereNumber('account');
         Route::post('/admin/users20/update', [UserController::class, 'updateUser'])->middleware(StartSession::class);
         Route::post('/admin/users20/store', [UserController::class, 'storeUser'])->middleware(StartSession::class);
-        Route::post('/admin/users20/delete_users', [UserController::class, 'deleteUsers']);
+        Route::post('/admin/users20/delete_users', [UserController::class, 'deleteUsers'])->middleware(StartSession::class);
         Route::post('/admin/users20/mark_account_status', [UserController::class, 'markAccountStatus'])
             ->middleware(StartSession::class)->name('admin.accounts.mark-status');
+        Route::post('/admin/users20/toggle_is_active', [UserController::class, 'toggleIsActive'])->middleware(StartSession::class);
+    });
 
+    /* SANCTUM - admin */
+    Route::middleware(['auth:sanctum', 'api-allowed:scope:admin_access'])->group(function () {
         // teachers, teachers_list
         Route::get('/admin/teachers/export', [TeacherController::class, 'exportCsv'])->name('admin.teachers.export');
         Route::put('/admin/teachers/{user}/class-head', [TeacherController::class, 'updateClassHead'])->name('admin.teachers.classHead.update');
@@ -796,7 +803,6 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     });
 
     Route::middleware(['auth:sanctum', 'api-allowed:scope:admin_or_super_admin_access'])->group(function () {
-        Route::post('/admin/users20/toggle_is_active', [UserController::class, 'toggleIsActive']);
         Route::post('/admin/school_tools/save_module_statuses', [SchoolToolController::class, 'saveModuleStatuses']);
     });
 

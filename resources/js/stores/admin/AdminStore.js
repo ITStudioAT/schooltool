@@ -519,13 +519,13 @@ export const useAdminStore = defineStore('AdminAdminStore', {
 
             try {
                 await ensureCsrfCookie()
-                this.api_response = await axios.post('/api/admin/login_step_2', { data })
-                this.data = this.api_response.data
+                const response = await axios.post('/api/admin/login_step_2', { data })
+                this.data = response.data
                 return true
             } catch (error) {
                 notification.notify({
-                    status: error.response.status,
-                    message: error.response.data.message || 'Fehler passiert.',
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Fehler passiert.',
                     type: 'error',
                     timeout: this.config?.timeout,
                 })
@@ -541,13 +541,13 @@ export const useAdminStore = defineStore('AdminAdminStore', {
             this.api_response = null
             try {
                 await ensureCsrfCookie()
-                this.api_response = await axios.post('/api/admin/login_step_3', { data })
-                this.data = this.api_response.data
+                const response = await axios.post('/api/admin/login_step_3', { data })
+                this.data = response.data
                 return true
             } catch (error) {
                 notification.notify({
-                    status: error.response.status,
-                    message: error.response.data.message || 'Fehler passiert.',
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Fehler passiert.',
                     type: 'error',
                     timeout: this.config?.timeout,
                 })
