@@ -23,6 +23,13 @@ const vSelectStub = {
     </select>`,
 }
 
+const vCheckboxStub = {
+    props: ['modelValue', 'label', 'disabled'],
+    emits: ['update:modelValue'],
+    template: `<label><input type="checkbox" :checked="modelValue" :disabled="disabled"
+        @change="$emit('update:modelValue', $event.target.checked)" /><span>{{ label }}</span></label>`,
+}
+
 const vuetifyStubs = {
     'v-col': { template: '<div><slot /></div>' },
     VCol: { template: '<div><slot /></div>' },
@@ -56,18 +63,18 @@ const vuetifyStubs = {
     VTextarea: vTextareaStub,
     'v-select': vSelectStub,
     VSelect: vSelectStub,
-    'v-checkbox': { props: ['label', 'disabled'], template: '<label><input type="checkbox" :disabled="disabled" /><span>{{ label }}</span></label>' },
-    VCheckbox: { props: ['label', 'disabled'], template: '<label><input type="checkbox" :disabled="disabled" /><span>{{ label }}</span></label>' },
+    'v-checkbox': vCheckboxStub,
+    VCheckbox: vCheckboxStub,
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('switches the management school and confirms recovery for the target in that school', async () => {
+it('confirms password recovery and authenticator enrollment separately for the selected school account', async () => {
     const get = vi.fn(async (url: string) => {
         if (url === '/api/admin/users20/schools') {
             return { data: { current_school_id: 1, schools: [{ id: 1, long_name: 'Eigene Schule' }, { id: 2, long_name: 'Andere Schule' }] } }
         }
-        return { data: { id: 22, roles: ['super_admin'], can_recover_account: true } }
+        return { data: { id: 22, email: 'account@example.test', roles: ['super_admin'], can_recover_account: true, can_recover_authenticator: true } }
     })
     const post = vi.fn().mockResolvedValue({ data: { message: 'E-Mail angefordert' } })
     vi.stubGlobal('axios', { get, post })
@@ -102,10 +109,10 @@ it('switches the management school and confirms recovery for the target in that 
                 Pagination: true,
                 ProfileSecurityConfirmation: {
                     props: ['modelValue', 'purpose', 'targetId', 'context'],
-                    emits: ['confirmed'],
+                    emits: ['confirmed', 'update:modelValue'],
                     template: `<div v-if="modelValue">
                         <slot />
-                        <button @click="$emit('confirmed')">{{ purpose }} {{ targetId }} {{ context.school_id }}</button>
+                        <button @click="$emit('update:modelValue', false); $emit('confirmed')">{{ purpose }} {{ targetId }} {{ context.school_id }}</button>
                     </div>`,
                 },
             },
@@ -124,6 +131,22 @@ it('switches the management school and confirms recovery for the target in that 
     expect(post).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: 'managed-account-recovery 22 2' }))
     expect(post).toHaveBeenCalledWith('/api/admin/users20/22/recovery', { school_id: 2 })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Authenticator neu einrichten' }))
+    const reason = screen.getByLabelText('Begründung ohne personenbezogene Angaben')
+    const form = reason.closest('form')!
+    await fireEvent.update(reason, '  Verlust des App-Eintrags geprüft  ')
+    expect(screen.getByRole('button', { name: 'Weiter' })).toBeDisabled()
+    await fireEvent.submit(form)
+    expect(screen.queryByRole('button', { name: 'managed-authenticator-recovery 22 2' })).not.toBeInTheDocument()
+    await fireEvent.click(screen.getByRole('checkbox', { name: /Identität des Kontoinhabers/ }))
+    expect(screen.getByRole('button', { name: 'Weiter' })).toBeEnabled()
+    await fireEvent.submit(form)
+    expect(post).toHaveBeenCalledTimes(1)
+    await fireEvent.click(screen.getByRole('button', { name: 'managed-authenticator-recovery 22 2' }))
+    expect(post).toHaveBeenLastCalledWith('/api/admin/users20/22/authenticator-recovery', {
+        context: { school_id: 2, owner_confirmed: true, reason: 'Verlust des App-Eintrags geprüft' },
+    })
 })
 
 describe('Users roles list item UI helpers', () => {

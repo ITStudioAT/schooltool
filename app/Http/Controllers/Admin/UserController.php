@@ -39,6 +39,7 @@ use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use App\Services\ImpersonationSession;
 use App\Services\ManagedAccountRecovery;
+use App\Services\ManagedAuthenticatorRecovery;
 use App\Services\PersonalTeachingBackupRecoveryService;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\SpecialistAdminSetup;
@@ -84,6 +85,11 @@ class UserController extends Controller
             $target = User::where('school_id', $schoolId)->findOrFail($targetId);
             Gate::forUser($user)->authorize('updateManagedAccount', [$target, $schoolId]);
             $context = app(ManagedAccountRecovery::class)->confirmationContext($target);
+        }
+        if ($purpose === ProfileSecurityConfirmation::MANAGED_AUTHENTICATOR_RECOVERY) {
+            abort_unless($user->hasRole('super_admin'), 403);
+            $account = $request->validate(['target_id' => ['required', 'integer', 'min:1']])['target_id'];
+            $context = app(ManagedAuthenticatorRecovery::class)->confirmationContext($request, $user, (int) $account);
         }
         if ($purpose === ProfileSecurityConfirmation::SPECIALIST_ADMIN_INVITATION && $request->filled('context.school_id')) {
             $schoolId = UserAdministrationSchool::resolve($request, $user, 'context.school_id');
@@ -341,7 +347,7 @@ class UserController extends Controller
         ]);
     }
 
-    public function editDetails(Request $request, string $account, SpecialistAdminSetup $setup, ManagedAccountRecovery $recovery): JsonResponse
+    public function editDetails(Request $request, string $account, SpecialistAdminSetup $setup, ManagedAccountRecovery $recovery, ManagedAuthenticatorRecovery $authenticatorRecovery): JsonResponse
     {
         $schoolId = UserAdministrationSchool::resolve($request, $request->user());
         $user = User::where('school_id', $schoolId)->findOrFail($account);
@@ -353,6 +359,7 @@ class UserController extends Controller
             'login_ip' => $user->login_ip,
             'can_invite_specialist' => $setup->eligible($user),
             'can_recover_account' => $recovery->eligible($user),
+            'can_recover_authenticator' => $authenticatorRecovery->canIssueFor($request->user(), $user),
         ])->header('Cache-Control', 'no-store');
     }
 

@@ -8,6 +8,7 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Laravel\Fortify\Events\RecoveryCodeReplaced;
 use Laravel\Fortify\Fortify;
@@ -99,6 +100,20 @@ class UserAuthenticator
     public static function newRecoveryCodes(): string
     {
         return self::encryptCodes(Collection::times(8, fn (): string => RecoveryCode::generate())->all());
+    }
+
+    public function setAccountFactor(User $user, ?SharedAuthenticator $factor, #[\SensitiveParameter] array $standalone): void
+    {
+        $user->forceFill($standalone + [
+            'shared_authenticator_id' => $factor?->getKey(),
+            'two_factor_secret' => null,
+            'two_factor_recovery_codes' => null,
+            'two_factor_confirmed_at' => null,
+            'auth_session_version' => (string) Str::uuid(),
+            'remember_token' => null,
+        ])->save();
+        $user->unsetRelation('sharedAuthenticator');
+        $user->tokens()->delete();
     }
 
     private static function encryptCodes(#[\SensitiveParameter] array $codes): string

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\ManagedAccountRecoveryController;
+use App\Http\Controllers\Admin\ManagedAuthenticatorRecoveryController;
 use App\Http\Controllers\Admin\MaturaController;
 use App\Http\Controllers\Admin\Teaching\CourseDateController;
 use App\Http\Controllers\Admin\Teaching\CurriculumUnitFileController;
@@ -83,6 +84,13 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         ->whereNumber('account')->name('admin.account-recovery.show');
     Route::post('/admin/kontowiederherstellung/{account}', [ManagedAccountRecoveryController::class, 'finish'])
         ->whereNumber('account')->middleware('throttle:authentication')->name('admin.account-recovery.finish');
+    Route::prefix('/admin/authenticator-neueinrichtung')->name('admin.authenticator-recovery.')->group(function (): void {
+        Route::get('/{account}', [ManagedAuthenticatorRecoveryController::class, 'show'])->whereNumber('account')->name('show');
+        Route::post('/{account}', [ManagedAuthenticatorRecoveryController::class, 'start'])
+            ->whereNumber('account')->middleware('throttle:authentication')->name('start');
+        Route::post('/{account}/bestaetigen', [ManagedAuthenticatorRecoveryController::class, 'finish'])
+            ->whereNumber('account')->middleware('throttle:authentication')->name('finish');
+    });
 
     Route::get('/admin/login', function () {
         return view('spa::admin');

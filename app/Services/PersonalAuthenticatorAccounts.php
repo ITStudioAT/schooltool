@@ -8,7 +8,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Laravel\Fortify\Fortify;
 
@@ -83,9 +82,9 @@ class PersonalAuthenticatorAccounts
                 : $this->authenticator->lockShared($source);
             if (! $factor->exists) {
                 $factor->save();
-                $this->updateAccount($source, $factor, []);
+                $this->authenticator->setAccountFactor($source, $factor, []);
             }
-            $this->updateAccount($target, $factor, []);
+            $this->authenticator->setAccountFactor($target, $factor, []);
             $this->hopper->rememberVerifiedLink($source, $target);
             $this->accounts->recordSecurityEvent($source, 'personal_authenticator_connected', $target->id, [], [], $target->school_id);
 
@@ -161,7 +160,7 @@ class PersonalAuthenticatorAccounts
                 'two_factor_confirmed_at' => now(),
             ];
             if ($pending['operation'] === 'separate') {
-                $this->updateAccount($user, null, $newFactor);
+                $this->authenticator->setAccountFactor($user, null, $newFactor);
                 if (! User::where('shared_authenticator_id', $factor->id)->exists()) {
                     $factor->delete();
                 }
@@ -194,20 +193,6 @@ class PersonalAuthenticatorAccounts
         return $locked->is_active && $locked->confirmed_at && $locked->hasAdminShellAccess()
             && filled($locked->getAuthPassword())
             && hash_equals($this->security->credentialFingerprint($actor), $this->security->credentialFingerprint($locked));
-    }
-
-    private function updateAccount(User $user, ?SharedAuthenticator $factor, #[\SensitiveParameter] array $standalone): void
-    {
-        $user->forceFill($standalone + [
-            'shared_authenticator_id' => $factor?->getKey(),
-            'two_factor_secret' => null,
-            'two_factor_recovery_codes' => null,
-            'two_factor_confirmed_at' => null,
-            'auth_session_version' => (string) Str::uuid(),
-            'remember_token' => null,
-        ])->save();
-        $user->unsetRelation('sharedAuthenticator');
-        $user->tokens()->delete();
     }
 
     private function signOut(Request $request): void

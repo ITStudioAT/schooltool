@@ -16,6 +16,7 @@ use App\Http\Controllers\Admin\ImpersonationController;
 use App\Http\Controllers\Admin\LicenceController;
 use App\Http\Controllers\Admin\LogController;
 use App\Http\Controllers\Admin\ManagedAccountRecoveryController;
+use App\Http\Controllers\Admin\ManagedAuthenticatorRecoveryController;
 use App\Http\Controllers\Admin\Materials\MaterialChunkUploadController;
 use App\Http\Controllers\Admin\Materials\MaterialClassificationController;
 use App\Http\Controllers\Admin\Materials\MaterialController;
@@ -714,6 +715,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware([StartSession::class, 'throttle:password-confirmation'])->whereNumber('account');
         Route::post('/admin/users20/{account}/recovery', [ManagedAccountRecoveryController::class, 'issue'])
             ->middleware([StartSession::class, 'throttle:password-confirmation'])->whereNumber('account');
+        Route::post('/admin/users20/{account}/authenticator-recovery', [ManagedAuthenticatorRecoveryController::class, 'issue'])
+            ->middleware(['api-allowed:scope:super_admin_access', StartSession::class, 'throttle:password-confirmation'])->whereNumber('account');
         Route::post('/admin/users20/update', [UserController::class, 'updateUser'])->middleware(StartSession::class);
         Route::post('/admin/users20/store', [UserController::class, 'storeUser'])->middleware(StartSession::class);
         Route::post('/admin/users20/delete_users', [UserController::class, 'deleteUsers'])->middleware(StartSession::class);

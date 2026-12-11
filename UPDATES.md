@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.56.12
+
+### Sicherheit
+
+- Superadmins können unter „Einstellungen → Benutzer → Ändern“ eine Authenticator-Neueinrichtung für ein anderes Konto freigeben. Die Freigabe erfordert einen geprüften Antrag, eine Begründung und die Bestätigung mit dem eigenen Kennwort und App-Code.
+- Der Link an die bestätigte E-Mail-Adresse ist 15 Minuten gültig. Für den neuen QR-Code ist das bisherige Kennwort nötig. Erst der bestätigte neue App-Code löst den bisherigen Faktor für das Zielkonto ab. Bei einem geteilten Authenticator behalten die anderen Konten ihren App-Eintrag.
+
 ## 3.56.11
 
 ### Sicherheit

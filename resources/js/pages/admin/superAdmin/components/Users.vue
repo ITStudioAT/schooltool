@@ -266,10 +266,14 @@
 
             <v-card-text class="crud-dialog-body">
                 <template v-if="action == 'create_user' || action == 'edit_user'">
-                    <div v-if="action === 'edit_user' && data.can_recover_account" class="mb-4">
-                        <v-btn variant="tonal" color="primary" min-height="44" prepend-icon="mdi-lock-reset"
+                    <div v-if="action === 'edit_user' && (data.can_recover_account || canRecoverAuthenticator)" class="d-flex flex-wrap ga-2 mb-4">
+                        <v-btn v-if="data.can_recover_account" variant="tonal" color="primary" min-height="44" prepend-icon="mdi-lock-reset"
                             :loading="recoveryBusy" @click="recoveryConfirmation = true">
                             Konto wiederherstellen
+                        </v-btn>
+                        <v-btn v-if="canRecoverAuthenticator" variant="tonal" color="primary" min-height="44" prepend-icon="mdi-cellphone-key"
+                            :loading="authenticatorRecoveryBusy" @click="openAuthenticatorRecovery">
+                            Authenticator neu einrichten
                         </v-btn>
                     </div>
                     <div v-if="action === 'edit_user' && data.can_invite_specialist" class="mb-4">
@@ -357,6 +361,25 @@
             </v-card-text>
         </v-card>
     </v-dialog>
+    <v-dialog v-model="authenticatorRecoveryDialog" max-width="500">
+        <v-card>
+            <v-card-title>Authenticator-Neueinrichtung freigeben</v-card-title>
+            <v-form @submit.prevent="confirmAuthenticatorRecovery">
+                <v-card-text>
+                    <p class="mb-3">Das Konto {{ data.email }} erhält einen Link an seine bestätigte E-Mail-Adresse.</p>
+                    <v-checkbox v-model="authenticatorOwnerConfirmed"
+                        label="Ich habe die Identität des Kontoinhabers und seinen Antrag auf Neueinrichtung geprüft." />
+                    <v-textarea v-model="authenticatorRecoveryReason" label="Begründung ohne personenbezogene Angaben"
+                        counter="250" maxlength="250" rows="2" />
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer />
+                    <v-btn variant="text" min-height="44" @click="authenticatorRecoveryDialog = false">Abbrechen</v-btn>
+                    <v-btn type="submit" color="primary" min-height="44" :disabled="!canConfirmAuthenticatorRecovery">Weiter</v-btn>
+                </v-card-actions>
+            </v-form>
+        </v-card>
+    </v-dialog>
     <v-dialog v-model="approvalDialog" max-width="480">
         <v-card>
             <v-card-title>{{ pendingApproval?.title }}</v-card-title>
@@ -384,6 +407,12 @@
         title="Kontowiederherstellung bestätigen" @confirmed="requestRecovery">
         <p class="mb-4">Der Kontoinhaber erhält eine E-Mail an die bestätigte Adresse und setzt das neue Kennwort selbst.</p>
     </ProfileSecurityConfirmation>
+    <ProfileSecurityConfirmation v-if="pendingAuthenticatorRecovery" v-model="authenticatorRecoveryConfirmation"
+        purpose="managed-authenticator-recovery" :target-id="pendingAuthenticatorRecovery.id"
+        :context="pendingAuthenticatorRecovery.context" title="Authenticator-Neueinrichtung bestätigen"
+        @confirmed="requestAuthenticatorRecovery">
+        <p class="mb-4">Der Kontoinhaber benötigt sein bisheriges Kennwort und einen Code aus der neuen App.</p>
+    </ProfileSecurityConfirmation>
     <ProfileSecurityConfirmation v-model="administrationConfirmation" purpose="user-administration"
         :context="pendingAdministration?.context" title="Benutzeränderung bestätigen"
         @confirmed="saveUser(pendingAdministration?.data, true)" />
@@ -404,6 +433,7 @@ import ImpersonateAccountButton from '@/pages/admin/components/ImpersonateAccoun
 import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import { inviteSpecialist, managementSchools } from '@/actions/App/Http/Controllers/Admin/UserController'
 import { issue as issueRecovery } from '@/actions/App/Http/Controllers/Admin/ManagedAccountRecoveryController'
+import { issue as issueAuthenticatorRecovery } from '@/actions/App/Http/Controllers/Admin/ManagedAuthenticatorRecoveryController'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { accountReturnQuery, accountReturnSelection } from '@/helpers/accountReturn'
 
@@ -462,6 +492,12 @@ export default {
             homeSchoolId: null,
             recoveryConfirmation: false,
             recoveryBusy: false,
+            authenticatorRecoveryDialog: false,
+            authenticatorRecoveryConfirmation: false,
+            authenticatorRecoveryBusy: false,
+            authenticatorOwnerConfirmed: false,
+            authenticatorRecoveryReason: '',
+            pendingAuthenticatorRecovery: null,
             pageLeaving: false,
         }
     },
@@ -470,6 +506,13 @@ export default {
         ...mapWritableState(useAdminStore, ['action', 'config']),
         ...mapWritableState(useUserStore, ['users', 'meta', 'selected_users', 'search_string', 'data', 'answer', 'role']),
         ...mapWritableState(useRoleStore, ['roles', 'selected_role']),
+        canRecoverAuthenticator() {
+            return this.isCurrentUserSuperAdmin() && !this.config?.impersonation?.is_impersonating && this.data.can_recover_authenticator
+        },
+        canConfirmAuthenticatorRecovery() {
+            const length = this.authenticatorRecoveryReason.trim().length
+            return this.authenticatorOwnerConfirmed && length >= 8 && length <= 250
+        },
         userDialogOpen: {
             get() {
                 return ['create_user', 'edit_user', 'delete_user'].includes(this.action)
@@ -668,6 +711,47 @@ export default {
             }
         },
 
+        openAuthenticatorRecovery() {
+            this.authenticatorOwnerConfirmed = false
+            this.authenticatorRecoveryReason = ''
+            this.pendingAuthenticatorRecovery = null
+            this.authenticatorRecoveryDialog = true
+        },
+
+        confirmAuthenticatorRecovery() {
+            if (!this.canRecoverAuthenticator || !this.canConfirmAuthenticatorRecovery) return
+            this.pendingAuthenticatorRecovery = {
+                id: this.data.id,
+                context: {
+                    ...this.userStore.schoolScope,
+                    owner_confirmed: true,
+                    reason: this.authenticatorRecoveryReason.trim(),
+                },
+            }
+            this.authenticatorRecoveryDialog = false
+            this.authenticatorRecoveryConfirmation = true
+        },
+
+        async requestAuthenticatorRecovery() {
+            const pending = this.pendingAuthenticatorRecovery
+            if (!pending || this.action !== 'edit_user' || this.data.id !== pending.id || this.authenticatorRecoveryBusy) return
+            this.pendingAuthenticatorRecovery = null
+            const notifications = useNotificationStore()
+            this.authenticatorRecoveryBusy = true
+            try {
+                const { data } = await axios.post(issueAuthenticatorRecovery.url(pending.id), { context: pending.context })
+                notifications.notify({ message: data.message, type: 'success' })
+            } catch (error) {
+                notifications.notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Die Authenticator-Neueinrichtung konnte nicht angefordert werden.',
+                    type: 'error',
+                })
+            } finally {
+                this.authenticatorRecoveryBusy = false
+            }
+        },
+
         selectedUser(user_id) {
             return this.users.find((s) => s.id === user_id)
         },
@@ -805,6 +889,9 @@ export default {
         abort() {
             this.inviteConfirmation = false
             this.recoveryConfirmation = false
+            this.authenticatorRecoveryDialog = false
+            this.authenticatorRecoveryConfirmation = false
+            this.pendingAuthenticatorRecovery = null
             this.administrationConfirmation = false
             this.accountConfirmation = false
             this.pendingAccountChange = null
