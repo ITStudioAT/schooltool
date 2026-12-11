@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.56.15
+
+### Sicherheit
+
+- Ist ein Schadsoftware-Scanner konfiguriert, prüft Schooltool neue Uploads vor der Freigabe und blockiert sie bei einem Fund oder Scannerfehler. Installationen ohne Scanner nutzen weiterhin die bestehenden Datei-, Größen- und Archivprüfungen. Vor dem Deployment wird ein konfigurierter Scanner mit einer Testdatei geprüft.
+
 ## 3.56.14
 
 ### Sicherheit

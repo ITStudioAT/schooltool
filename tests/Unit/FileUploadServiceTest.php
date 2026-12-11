@@ -151,6 +151,21 @@ describe('upload', function () {
     });
 });
 
+it('completes a valid staged upload in production with no configured scanner', function (?string $scanner): void {
+    $this->app->instance('env', 'production');
+    config(['schooltool.upload_scanner' => $scanner]);
+    Process::fake();
+    $user = new GenericUser(['id' => 11, 'school_id' => 1]);
+    $content = 'Synthetic file contents';
+    $id = $this->service->upload(stagedUploadRequest($user, strlen($content)));
+
+    $name = $this->service->uploadNext(stagedUploadRequest($user, strlen($content), $id, $content), 'app/test-uploads');
+
+    expect($name)->toBe('fixture.txt')
+        ->and(file_get_contents(storage_path('app/test-uploads/fixture.txt')))->toBe($content);
+    Process::assertNothingRan();
+})->with([null, '', '  ']);
+
 it('keeps a completed file private until its malware scan succeeds', function (): void {
     config(['schooltool.upload_scanner' => 'synthetic-scanner']);
     Process::fake(['*' => Process::result(exitCode: 1)]);
@@ -825,6 +840,8 @@ describe('upload security boundaries', function () {
     })->throws(ValidationException::class);
 
     it('rejects a file whose signature does not match its constrained extension', function () {
+        $this->app->instance('env', 'production');
+        config(['schooltool.upload_scanner' => null]);
         $startRequest = Request::create('/uploadLogo', 'POST');
         $startRequest->headers->set('Upload-Name', 'logo.png');
         $id = $this->service->upload($startRequest, 'school-logo');

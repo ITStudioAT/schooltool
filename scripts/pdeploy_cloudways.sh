@@ -86,12 +86,18 @@ if ! php <<'PHP'
 
 require 'vendor/autoload.php';
 
-$settings = Dotenv\Dotenv::createArrayBacked(getcwd())->safeLoad();
-$binary = getenv('SCHOOLTOOL_UPLOAD_SCANNER');
-if ($binary === false) {
-    $binary = $settings['SCHOOLTOOL_UPLOAD_SCANNER'] ?? '';
+$environment = Illuminate\Support\Env::get('APP_ENV');
+$envFile = is_string($environment) && is_file('.env.'.$environment) ? '.env.'.$environment : '.env';
+Dotenv\Dotenv::create(Illuminate\Support\Env::getRepository(), getcwd(), $envFile)->safeLoad();
+$binary = Illuminate\Support\Env::get('SCHOOLTOOL_UPLOAD_SCANNER');
+if (blank($binary)) {
+    echo "Upload malware scanning is disabled because no scanner is configured.\n";
+    exit(0);
 }
-$binary = trim($binary) === '' ? 'clamdscan' : $binary;
+if (! is_string($binary)) {
+    exit(1);
+}
+
 $file = tempnam('storage/framework', 'upload-scanner-check-');
 if ($file === false) {
     exit(1);
@@ -107,7 +113,7 @@ try {
 exit($clean ? 0 : 1);
 PHP
 then
-    echo "The upload scanner could not scan a clean test file. No maintenance or database update was started." >&2
+    echo "The configured upload scanner could not scan a clean test file. No maintenance or database update was started." >&2
     exit 1
 fi
 

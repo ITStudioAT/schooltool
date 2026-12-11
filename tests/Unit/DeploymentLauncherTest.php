@@ -52,10 +52,29 @@ function createTerminalPullFixture(bool $useRealFlock = false): string
     $filesystem = new Filesystem;
     $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'schooltool-pdeploy-test-'.bin2hex(random_bytes(6));
 
-    foreach (['bin', 'scripts', 'storage/framework'] as $relativePath) {
+    foreach (['bin', 'scripts', 'storage/framework', 'vendor'] as $relativePath) {
         $filesystem->ensureDirectoryExists($directory.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relativePath));
     }
 
+    file_put_contents($directory.'/vendor/autoload.php', <<<'PHP'
+<?php
+
+namespace Symfony\Component\Process;
+
+class Process
+{
+    public function __construct(private array $command, int $timeout) {}
+
+    public function run(): int
+    {
+        file_put_contents('storage/framework/scanner-attempted', $this->command[0]);
+
+        return is_file('storage/framework/fail-upload-scanner') ? 2 : 0;
+    }
+}
+
+PHP
+        .PHP_EOL.'require '.var_export(deploymentProjectPath('vendor/autoload.php'), true).';');
     $filesystem->copy(
         deploymentProjectPath('scripts/pdeploy_cloudways.sh'),
         $directory.DIRECTORY_SEPARATOR.'scripts'.DIRECTORY_SEPARATOR.'pdeploy_cloudways.sh',
@@ -86,11 +105,7 @@ BASH);
 #!/usr/bin/bash
 set -e
 
-if [ "${1:-}" = -r ]; then exec "$SCHOOLTOOL_TEST_PHP_BINARY" "$@"; fi
-if [ "$#" -eq 0 ]; then
-    test ! -f storage/framework/fail-upload-scanner
-    exit 0
-fi
+if [ "$#" -eq 0 ] || [ "${1:-}" = -r ]; then exec "$SCHOOLTOOL_TEST_PHP_BINARY" "$@"; fi
 if [ "${1:-}" = scripts/frontend-release.php ]; then
     test ! -f app/Services/RetiredService.php
     touch storage/framework/artifact-verified
@@ -188,7 +203,7 @@ function runTerminalPullFixture(string $directory, array $environment = [], bool
     $handoff = terminalPullFixtureHandoff($directory);
     $environment = array_replace(
         $withHandoff ? $handoff : array_fill_keys(array_keys($handoff), false),
-        ['SCHOOLTOOL_TEST_PHP_BINARY' => deploymentBashPath(PHP_BINARY)],
+        ['SCHOOLTOOL_TEST_PHP_BINARY' => deploymentBashPath(PHP_BINARY), 'SCHOOLTOOL_UPLOAD_SCANNER' => false],
         $environment,
     );
     $process = new Process([
@@ -216,6 +231,7 @@ it('reenters the staged release launcher under the lock instead of the old serve
         ], $directory, terminalPullFixtureHandoff($directory) + [
             'SCHOOLTOOL_DEPLOY_PROJECT_DIRECTORY' => deploymentBashPath($directory),
             'SCHOOLTOOL_TEST_PHP_BINARY' => deploymentBashPath(PHP_BINARY),
+            'SCHOOLTOOL_UPLOAD_SCANNER' => false,
         ]);
         $process->run();
         expect($process->isSuccessful())->toBeFalse()
@@ -241,15 +257,39 @@ it('rejects a bare manual pull before locks preflight maintenance or deployment'
     }
 });
 
-it('stops before maintenance when the production upload scanner is unavailable', function (): void {
+it('uses the configured upload scanner before maintenance and proceeds without a scanner when unconfigured', function (?string $setting, string|false $override, ?string $expected): void {
+    $directory = createTerminalPullFixture();
+
+    try {
+        if ($setting !== null) {
+            file_put_contents($directory.'/.env', "SCHOOLTOOL_UPLOAD_SCANNER={$setting}\n");
+        }
+        $process = runTerminalPullFixture($directory, ['SCHOOLTOOL_UPLOAD_SCANNER' => $override]);
+
+        expect($process->isSuccessful())->toBeTrue($process->getErrorOutput())
+            ->and(is_file($directory.'/storage/framework/full-deployment-ran'))->toBeTrue();
+        $attempt = $directory.'/storage/framework/scanner-attempted';
+        expect(is_file($attempt) ? file_get_contents($attempt) : null)->toBe($expected);
+    } finally {
+        (new Filesystem)->deleteDirectory($directory);
+    }
+})->with([
+    'unset' => [null, false, null],
+    'blank' => ['"  "', false, null],
+    'configured in dotenv' => ['fixture-scanner', false, 'fixture-scanner'],
+    'process overrides dotenv' => ['fixture-scanner', 'override-scanner', 'override-scanner'],
+]);
+
+it('stops before maintenance when the configured production upload scanner is unavailable', function (): void {
     $directory = createTerminalPullFixture();
 
     try {
         touch($directory.'/storage/framework/fail-upload-scanner');
-        $process = runTerminalPullFixture($directory);
+        $process = runTerminalPullFixture($directory, ['SCHOOLTOOL_UPLOAD_SCANNER' => 'fixture-scanner']);
 
         expect($process->isSuccessful())->toBeFalse()
-            ->and($process->getErrorOutput())->toContain('The upload scanner could not scan a clean test file.')
+            ->and($process->getErrorOutput())->toContain('The configured upload scanner could not scan a clean test file.')
+            ->and(file_get_contents($directory.'/storage/framework/scanner-attempted'))->toBe('fixture-scanner')
             ->and(is_file($directory.'/storage/framework/down'))->toBeFalse()
             ->and(is_file($directory.'/storage/framework/cloudways-api-pulled'))->toBeFalse();
     } finally {
