@@ -1,5 +1,17 @@
 # UPDATES
 
+## 3.56.14
+
+### Sicherheit
+
+- Admins und Superadmins können einen Passkey einrichten. Sobald ein Passkey hinterlegt ist, verlangen Anmeldung und Sicherheitsbestätigungen den Passkey. Einmalige Wiederherstellungscodes bleiben für die Anmeldung verfügbar.
+- Die Anmeldung begrenzt Passwortversuche je Konto und sperrt bereits verwendete Authenticator-Codes. Öffentliche E-Mail-Codes werden zusätzlich je Browser begrenzt.
+- Neue Uploads werden vor der Freigabe auf Schadsoftware geprüft. Windows-Explorer-Zugänge werden verschlüsselt gespeichert und bei Änderungen am Konto ungültig.
+- Hintergrundimporte prüfen die Berechtigung und Schulzugehörigkeit der antragstellenden Person vor der Ausführung erneut. Der Abruf externer ABA-Quellen begrenzt Ziele und Dateigröße.
+- Anmeldebögen können Buchungen je Konto begrenzen. Neue Gäste beim Zahlensystem-Spiel sind je Runde begrenzt und sehen Teammitglieder ohne Klarnamen.
+- Nach fünf falschen SEPA-Bestätigungscodes wird der aktuelle Code ungültig. Unbestätigte SEPA-Entwürfe laufen nach 30 Tagen ohne Änderung ab. Restaurant-PDFs werden geschützt bereitgestellt.
+- Die Produktion verwendet sichere Cookies und verschlüsselte Sitzungen. Der Release-Workflow prüft die Git-Signatur vor Veröffentlichung und Deployment.
+
 ## 3.56.13
 
 ### Sicherheit

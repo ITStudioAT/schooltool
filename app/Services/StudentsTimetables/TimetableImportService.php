@@ -171,7 +171,7 @@ class TimetableImportService
         $schoolyear = $this->schoolyearWithSemesterTwoStart($user, $schoolyearId);
         $import = $this->createImportRecord($user, $storedFilename, $originalFilename, $filePath, $schoolyear);
 
-        ProcessTimetableImportJob::dispatch($import->id);
+        ProcessTimetableImportJob::dispatch($import->id, QueuedImportAuthorization::for($user));
 
         return $import;
     }
@@ -260,17 +260,17 @@ class TimetableImportService
         return app(TimetableImportComparisonService::class)->compare($import, $rows, $this->analyzeFile($path), $operation, $range);
     }
 
-    public function confirmPreview(TimetableImport $import, string $mode = 'strict', string $operation = 'merge', ?string $scope = null, ?string $fingerprint = null): TimetableImport
+    public function confirmPreview(TimetableImport $import, string $mode = 'strict', string $operation = 'merge', ?string $scope = null, ?string $fingerprint = null, ?User $actor = null): TimetableImport
     {
-        return DB::transaction(function () use ($import, $mode, $operation, $scope, $fingerprint): TimetableImport {
+        return DB::transaction(function () use ($import, $mode, $operation, $scope, $fingerprint, $actor): TimetableImport {
             $this->lockSchoolyear($import);
             $this->assertNoPendingImport($import);
 
-            return $this->confirmLockedPreview($import, $mode, $operation, $scope, $fingerprint);
+            return $this->confirmLockedPreview($import, $mode, $operation, $scope, $fingerprint, $actor);
         });
     }
 
-    private function confirmLockedPreview(TimetableImport $import, string $mode, string $operation, ?string $scope, ?string $fingerprint): TimetableImport
+    private function confirmLockedPreview(TimetableImport $import, string $mode, string $operation, ?string $scope, ?string $fingerprint, ?User $actor): TimetableImport
     {
         if (! in_array($mode, ['strict', 'partial'], true)) {
             throw ValidationException::withMessages(['mode' => 'Bitte wählen Sie Vollimport oder Teilimport.']);
@@ -345,7 +345,7 @@ class TimetableImportService
             ]);
         }
 
-        ProcessTimetableImportJob::dispatch((int) $import->id)->afterCommit();
+        ProcessTimetableImportJob::dispatch((int) $import->id, QueuedImportAuthorization::for($actor ?? $import->user))->afterCommit();
 
         return $import->refresh();
     }
@@ -611,17 +611,17 @@ class TimetableImportService
         return $import->refresh();
     }
 
-    public function queueUnimport(TimetableImport $import): TimetableImport
+    public function queueUnimport(TimetableImport $import, ?User $actor = null): TimetableImport
     {
-        return DB::transaction(function () use ($import): TimetableImport {
+        return DB::transaction(function () use ($import, $actor): TimetableImport {
             $this->lockSchoolyear($import);
             $this->assertNoPendingImport($import);
 
-            return $this->queueLockedUnimport($import);
+            return $this->queueLockedUnimport($import, $actor);
         });
     }
 
-    private function queueLockedUnimport(TimetableImport $import): TimetableImport
+    private function queueLockedUnimport(TimetableImport $import, ?User $actor): TimetableImport
     {
         $import->refresh();
         if (! in_array($import->import_status, ['completed', 'failed'], true)) {
@@ -630,6 +630,7 @@ class TimetableImportService
 
         $this->assertRemainingImportsCanBeReplayed($import);
 
+        $previousStatus = $import->import_status;
         $import->update([
             'import_status' => 'deleting',
             'progress_current' => 0,
@@ -640,7 +641,7 @@ class TimetableImportService
             'finished_at' => null,
         ]);
 
-        ProcessTimetableUnimportJob::dispatch((int) $import->id)->afterCommit();
+        ProcessTimetableUnimportJob::dispatch((int) $import->id, QueuedImportAuthorization::for($actor ?? $import->user), $previousStatus)->afterCommit();
 
         return $import->refresh();
     }

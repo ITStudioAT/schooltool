@@ -3,6 +3,7 @@
 namespace App\Jobs\StudentsTimetables;
 
 use App\Models\TimetableImport;
+use App\Services\StudentsTimetables\QueuedImportAuthorization;
 use App\Services\StudentsTimetables\TimetableImportService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -22,9 +23,17 @@ class ProcessTimetableUnimportJob implements ShouldQueue
 
     public int $timeout = 1200;
 
+    private ?array $authorization = null;
+
+    private string $previousStatus = 'completed';
+
     public function __construct(
         public int $timetableImportId,
+        ?array $authorization = null,
+        string $previousStatus = 'completed',
     ) {
+        $this->authorization = $authorization;
+        $this->previousStatus = $previousStatus;
         $this->onQueue('imports');
     }
 
@@ -33,6 +42,12 @@ class ProcessTimetableUnimportJob implements ShouldQueue
         $import = TimetableImport::find($this->timetableImportId);
 
         if (! $import || $import->import_status !== 'deleting') {
+            return;
+        }
+
+        if (! QueuedImportAuthorization::allows($this->authorization, (int) $import->school_id)) {
+            $import->update(['import_status' => $this->previousStatus, 'import_message' => 'Die Berechtigung für die Löschung ist abgelaufen.', 'finished_at' => now()]);
+
             return;
         }
 

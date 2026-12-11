@@ -7,6 +7,7 @@ use App\Models\Schoolyear;
 use App\Models\StudentTimetableEntry;
 use App\Models\TimetableImport;
 use App\Models\User;
+use App\Services\StudentsTimetables\QueuedImportAuthorization;
 use App\Services\StudentsTimetables\StudentTimetableOverviewService;
 use App\Services\StudentsTimetables\TimetableImportService;
 use Illuminate\Database\Events\QueryExecuted;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -84,7 +86,7 @@ it('rolls back a failed partial batch and retries in the persisted mode without 
         'file_path' => 'app/private/testing/student-timetables/partial-retry.txt',
         'import_mode' => 'partial', 'import_status' => 'pending',
     ]);
-    $job = new ProcessTimetableImportJob($partial->id);
+    $job = new ProcessTimetableImportJob($partial->id, QueuedImportAuthorization::for($this->user));
     $connection = DB::connection();
     $originalDispatcher = $connection->getEventDispatcher();
     $dispatcher = clone $originalDispatcher;
@@ -126,7 +128,7 @@ it('keeps existing entries when a queued partial import has no usable rows', fun
         'file_path' => 'app/private/testing/student-timetables/empty-partial.txt',
         'import_mode' => 'partial', 'import_status' => 'pending',
     ]);
-    (new ProcessTimetableImportJob($partial->id))->handle($this->service);
+    (new ProcessTimetableImportJob($partial->id, QueuedImportAuthorization::for($this->user)))->handle($this->service);
     expect($partial->refresh()->import_status)->toBe('failed')
         ->and($partial->tt_imported_rows)->toBe(0)
         ->and($existing->refresh()->getRawOriginal())->toBe($before);
@@ -144,6 +146,7 @@ beforeEach(function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
     ]);
+    $this->user->assignRole(Role::findOrCreate('studentstimetables_admin', 'web'));
     $this->service = new TimetableImportService;
     $this->storageDirectory = storage_path('app/private/testing/student-timetables');
 

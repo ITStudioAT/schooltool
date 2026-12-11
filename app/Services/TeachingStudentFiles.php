@@ -69,6 +69,7 @@ class TeachingStudentFiles
 
     public function store(int $schoolId, string $owner, int $courseId, UploadedFile $upload, string $folder): object
     {
+        app(UploadMalwareScanner::class)->assertClean($upload->getPathname());
         $name = self::originalName($upload, 'Dokument');
         $size = $upload->getSize();
         $digest = hash_file('sha256', $upload->getPathname());

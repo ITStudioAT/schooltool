@@ -420,7 +420,7 @@ it('lets the browser revoke only its own individual device and blocks further re
     $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$sibling['token']])->assertNoContent();
 });
 
-it('honours an already-issued legacy grant at most until its existing expiry', function (): void {
+it('requires an updated device pairing for already-issued legacy grants', function (): void {
     $this->freezeTime();
     $owner = windowsExplorerUser();
     windowsExplorerOvh($owner);
@@ -430,12 +430,9 @@ it('honours an already-issued legacy grant at most until its existing expiry', f
     ]);
 
     $this->postJson(route('windows-explorer.start'), ['device_hash' => str_repeat('0', 64)])->assertStatus(426);
-    $this->travel(11)->minutes();
     $headers = ['Authorization' => 'Bearer '.$legacy['token']];
-    $this->getJson(route('windows-explorer.status'), $headers)->assertNoContent();
-    $this->postJson(route('windows-explorer.renew'), windowsExplorerRenewal($legacy['device_id'], windowsExplorerDeviceKey()))->assertUnauthorized();
-    $this->travel(8)->days();
     $this->getJson(route('windows-explorer.status'), $headers)->assertUnauthorized();
+    $this->postJson(route('windows-explorer.renew'), windowsExplorerRenewal($legacy['device_id'], windowsExplorerDeviceKey()))->assertUnauthorized();
 });
 
 it('disconnects only the Windows device presenting its own access', function (): void {

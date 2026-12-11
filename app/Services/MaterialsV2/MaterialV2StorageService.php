@@ -5,6 +5,7 @@ namespace App\Services\MaterialsV2;
 use App\Models\MaterialV2Attachment;
 use App\Models\MaterialV2Item;
 use App\Services\OfficeDocumentArchiveValidator;
+use App\Services\UploadMalwareScanner;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
@@ -43,6 +44,7 @@ class MaterialV2StorageService
             foreach ($files as $file) {
                 $extension = Str::lower($file->getClientOriginalExtension());
                 $this->assertSafeOfficeDocument($file, $extension);
+                app(UploadMalwareScanner::class)->assertClean($file->getPathname());
                 $storedName = (string) Str::uuid();
                 if ($extension !== '') {
                     $storedName .= ".{$extension}";

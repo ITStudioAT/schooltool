@@ -184,14 +184,15 @@ describe('release changelog', () => {
     })
 
     it.each([
-        ['versioned release', '3.47.1', false],
-        ['unversioned release', '', false],
-        ['failed documentation build', '3.47.1', true],
-    ])('orders the real gitpush workflow correctly for %s', (_name, version, failBuild) => {
+        ['versioned release', '3.47.1', false, false, 'changelog,checks,commit,sign,verify,push'],
+        ['unversioned release', '', false, false, 'checks,commit,sign,verify,push'],
+        ['failed documentation build', '3.47.1', true, false, 'changelog,failed'],
+        ['untrusted signature', '', false, true, 'checks,commit,sign,verify,failed'],
+    ])('orders the real gitpush workflow correctly for %s', (_name, version, failBuild, badSignature, calls) => {
         if (process.platform !== 'win32') return
         const { root } = fixture()
         const scriptPath = join(root, 'workflow.ps1')
-        writeFileSync(scriptPath, `param([string]$HelperPath, [string]$Version, [int]$FailBuild)
+        writeFileSync(scriptPath, `param([string]$HelperPath, [string]$Version, [int]$FailBuild, [int]$BadSignature)
 . $HelperPath
 $script:calls = [System.Collections.Generic.List[string]]::new()
 $script:committed = $false
@@ -200,11 +201,15 @@ function git {
     switch ($args[0]) {
         'branch' { 'main' }
         'status' { if (-not $script:committed) { ' M public/documentation/releases/index.html' } }
-        'rev-parse' { if ($args[1] -eq '--show-toplevel') { (Get-Location).Path } else { 'fixture-head' } }
+        'rev-parse' { if ($args[1] -eq '--show-toplevel') { (Get-Location).Path } else { 'a'*40 } }
         'show-ref' { $global:LASTEXITCODE = 1 }
         'ls-files' { '100644 source-hash 0 fixture-source' }
         'rev-list' { }
-        'commit' { $script:calls.Add('commit'); $script:committed = $true }
+        'commit' {
+            if ($args -contains '-S') { $script:calls.Add('sign') } else { $script:calls.Add('commit') }
+            $script:committed = $true
+        }
+        '--no-replace-objects' { if ($args -contains 'verify-commit') { $script:calls.Add('verify'); $global:LASTEXITCODE = $BadSignature } }
         'push' { $script:calls.Add('push') }
     }
 }
@@ -216,12 +221,11 @@ try { gitpush 'Fixture release' $Version } catch { $script:calls.Add('failed') }
 Write-Output ('CALLS:' + ($script:calls -join ','))
 `)
         const result = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-File', scriptPath,
-            '-HelperPath', resolve('scripts/git_helpers.ps1'), '-Version', version, '-FailBuild', failBuild ? '1' : '0'],
+            '-HelperPath', resolve('scripts/git_helpers.ps1'), '-Version', version, '-FailBuild', failBuild ? '1' : '0',
+            '-BadSignature', badSignature ? '1' : '0'],
         { encoding: 'utf8', windowsHide: true, timeout: 15000 })
 
         expect(result.status).toBe(0)
-        expect(result.stdout).toContain(failBuild
-            ? 'CALLS:changelog,failed'
-            : version ? 'CALLS:changelog,checks,commit,commit,push' : 'CALLS:checks,commit,commit,push')
+        expect(result.stdout).toContain(`CALLS:${calls}`)
     })
 })

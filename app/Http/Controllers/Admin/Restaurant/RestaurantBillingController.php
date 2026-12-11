@@ -8,6 +8,7 @@ use App\Http\Requests\Admin\Restaurant\StoreRestaurantBillingRequest;
 use App\Http\Resources\Admin\Restaurant\RestaurantBillingResource;
 use App\Services\RestaurantBillingPdfService;
 use App\Services\RestaurantBillingService;
+use App\Support\RestaurantPdfFile;
 use Illuminate\Http\JsonResponse;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -51,7 +52,7 @@ class RestaurantBillingController extends Controller
         return response()
             ->file($path, [
                 'Content-Type' => 'application/pdf',
-                'Content-Disposition' => 'inline; filename="'.basename($path).'"',
+                'Content-Disposition' => 'inline; filename="'.RestaurantPdfFile::downloadName($path).'"',
                 'Cache-Control' => 'private, no-store, max-age=0',
                 'X-Content-Type-Options' => 'nosniff',
             ])
@@ -73,7 +74,7 @@ class RestaurantBillingController extends Controller
         $path = $pdfService->createPdf($billing);
 
         return response()
-            ->download($path, basename($path), [
+            ->download($path, RestaurantPdfFile::downloadName($path), [
                 'Content-Type' => 'application/pdf',
                 'Cache-Control' => 'private, no-store, max-age=0',
                 'X-Content-Type-Options' => 'nosniff',

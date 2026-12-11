@@ -21,7 +21,7 @@ class FileUploadService
 
     private const PART_FILE = 'file.part';
 
-    private const LOCK_SECONDS = 15;
+    private const LOCK_SECONDS = 60;
 
     private const LOCK_WAIT_SECONDS = 5;
 
@@ -460,6 +460,7 @@ class FileUploadService
         }
 
         $this->validateCompletedFile($partPath, $originalName, $allowedExtensions);
+        app(UploadMalwareScanner::class)->assertClean($partPath);
         $request->attributes->set('upload_original_name', $originalName);
 
         if ($afterImmutableUpload) {

@@ -257,7 +257,9 @@ class NumberSystemGameService
             'team_name' => $run->team_name, 'team_code' => $run->team_code,
             'invitation' => $run->team_code && ! $run->completed_at && $session->status !== 'ended'
                 ? app(NumberSystemInvitation::class)->make($session->join_code, $run->team_code) : null,
-            'members' => $members->map(fn (User|NumberSystemGameGuest $member): string => trim($member->first_name.' '.$member->last_name))->all(),
+            'members' => $members->values()->map(fn (User|NumberSystemGameGuest $member, int $index): string => $student instanceof NumberSystemGameGuest && $member instanceof User
+                ? 'Teammitglied '.($index + 1)
+                : trim($member->first_name.' '.$member->last_name))->all(),
             'clock' => $this->results->clock($session, $run), 'ranking' => $this->results->ranking($session, (int) $run->id),
             'session' => ['id' => $session->id, 'title' => $session->title, 'status' => $session->status,
                 'planned_minutes' => $session->planned_minutes, 'difficulty' => $session->difficulty, 'mode' => $session->mode]];

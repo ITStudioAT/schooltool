@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\ImpersonationSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
@@ -343,7 +344,7 @@ test('changing an existing profile password requires a fresh dedicated password 
     $this->postJson('/api/admin/users/save_password_with_code', $form + ['token_2fa' => '123456'])->assertStatus(428);
     expect($user->fresh()->password)->toBe($original);
 
-    $this->postJson('/api/admin/users/confirm-security', $confirmation + ['code' => '123456'])
+    $this->postJson('/api/admin/users/confirm-security', $confirmation + ['code' => '654321'])
         ->assertOk()->assertJsonPath('confirmed', true);
     $this->postJson('/api/admin/users/save_password', $form)->assertOk()->assertJsonPath('step', 'PASSWORD_CHANGED');
     $this->assertGuest('web');
@@ -449,6 +450,27 @@ test('confirmed users are staged and must provide a valid authenticator code', f
         ]);
 
     $this->assertAuthenticatedAs($this->user, 'web');
+});
+
+test('an enrolled administrator is offered a passkey challenge and cannot use only an app code', function () {
+    confirmedTwoFactorUser($this->user);
+    $credentialId = 'c3ludGhldGlj';
+    DB::table('passkeys')->insert([
+        'user_id' => $this->user->id, 'name' => 'Synthetic key',
+        'credential_id' => $credentialId, 'credential' => '{}',
+    ]);
+
+    $this->postJson('/api/admin/login_step_2', ['data' => [
+        'step' => 'LOGIN_ENTER_PASSWORD', 'email' => $this->user->email,
+        'password' => 'password', 'school' => ['id' => $this->school->id],
+    ]])->assertOk()->assertJsonPath('passkey_required', true);
+
+    $this->postJson('/api/admin/two-factor-passkey/options')->assertOk()
+        ->assertJsonPath('options.userVerification', 'required')
+        ->assertJsonPath('options.allowCredentials.0.id', $credentialId);
+
+    $this->postJson('/api/admin/two-factor-challenge', ['code' => '123456'])->assertStatus(428);
+    $this->assertGuest('web');
 });
 
 test('a recovery code completes login once and cannot be reused', function () {

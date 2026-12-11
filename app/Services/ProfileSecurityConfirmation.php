@@ -132,6 +132,7 @@ class ProfileSecurityConfirmation
             ])],
             'password' => ['required', 'string', 'max:255'],
             'code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/'],
+            'passkey' => ['nullable', 'string', 'max:16000'],
             'target_id' => ['required_if:purpose,'.implode(',', [
                 self::TEACHING_BACKUP_EXPORT, self::TEACHING_BACKUP_DELETE, self::TEACHING_BACKUP_RESTORE, self::TEACHING_BACKUP_PARTIAL_RESTORE,
                 self::TEACHING_BACKUP_PORTAL_RECOVERY, self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PERSONAL_TEACHING_BACKUP_RESTORE,
@@ -157,7 +158,14 @@ class ProfileSecurityConfirmation
             || (($personalBackupChange || in_array($purpose, [self::PERSONAL_TEACHING_BACKUP_EXPORT, self::PASSWORD], true))
                 && $user->requiresAuthenticator());
         abort_if($requiresAuthenticator && $factor !== 'authenticator', 428, 'Richten Sie zuerst Ihre Authenticator-App ein.');
-        if ($factor === 'authenticator') {
+        $passkeys = app(AdminPasskeys::class);
+        if ($passkeys->required($user)) {
+            $flow = 'profile.'.hash('sha256', json_encode([$purpose, $targetId, $contextHash], JSON_THROW_ON_ERROR));
+            if (! isset($data['passkey'])) {
+                return ['confirmed' => false, 'factor' => 'passkey', 'options' => $passkeys->options($request, $user, $flow)];
+            }
+            $passkeys->verify($request, $user, $flow, $data['passkey']);
+        } elseif ($factor === 'authenticator') {
             if ($code === null) {
                 return ['confirmed' => false, 'factor' => $factor];
             }

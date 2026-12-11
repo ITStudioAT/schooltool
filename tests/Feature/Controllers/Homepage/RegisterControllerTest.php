@@ -677,6 +677,7 @@ describe('book', function () {
     });
 
     it('creates booking with siblings for authenticated register user', function () {
+        $this->register->update(['allow_siblings' => true]);
         $data = [
             'data' => [
                 'register_id' => $this->register->id,
@@ -705,6 +706,28 @@ describe('book', function () {
             ->and($booking->siblings[0]['last_name'])->toBe('Muster')
             ->and($booking->siblings[0]['first_name'])->toBe('Maria')
             ->and($booking->siblings[1]['first_name'])->toBe('Anna');
+    });
+
+    it('limits bookings per account across separate dates on the same form', function () {
+        $this->register->update(['max_bookings_per_user' => 1]);
+        $secondDate = $this->registerDate->replicate();
+        $secondDate->date = now()->addWeeks(2)->toDateString();
+        $secondDate->save();
+        $data = [
+            'register_id' => $this->register->id,
+            'register_date_id' => $this->registerDate->id,
+            'student_last_name' => 'First',
+        ];
+
+        $this->actingAs($this->user)->postJson('/api/homepage/register/book', ['data' => $data])->assertOk();
+        $this->postJson('/api/homepage/register/book', ['data' => array_replace($data, [
+            'register_date_id' => $secondDate->id,
+            'student_last_name' => 'Second',
+        ])])->assertForbidden()
+            ->assertJsonPath('message', 'Für dieses Konto ist die maximale Anzahl an Buchungen erreicht.');
+        $this->assertDatabaseMissing('register_date_bookings', [
+            'user_id' => $this->user->id, 'register_date_id' => $secondDate->id,
+        ]);
     });
 
     it('validates sibling last_name is required', function () {

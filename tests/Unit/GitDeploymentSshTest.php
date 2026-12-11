@@ -311,6 +311,10 @@ function Invoke-SchooltoolGit {
     if ($arguments -like 'show *:deployment/source-commit') { 'b'*40; return }
     if ($arguments -like 'show *:deployment/frontend-build.sha256') { 'c'*64; return }
     if ($arguments -like 'rev-parse *:deployment/source-manifest.sha256') { 'd'*40; return }
+    if ($arguments -ceq ('--no-replace-objects -c gpg.minTrustLevel=fully verify-commit ' + ('a'*40))) {
+        if ($script:scenario -eq 'bad signature') { throw 'Signature rejected.' }
+        return
+    }
     throw "Unexpected Git fixture: $arguments"
 }
 function Assert-SchooltoolReleasePackage {
@@ -351,11 +355,12 @@ POWERSHELL;
     } else {
         expect($process->getOutput())->toContain('DEPLOYMENT_BLOCKED')->not->toContain('PINNED_LIVE_DEPLOYMENT');
     }
-    if (in_array($scenario, ['bad package', 'audit failed', 'smoke failed'], true)) {
+    if (in_array($scenario, ['bad signature', 'bad package', 'audit failed', 'smoke failed'], true)) {
         expect($process->getOutput())->not->toContain('READ_ONLY_PREFLIGHT');
     }
 })->with([
     'pending failed or missing CI cannot block' => ['ci irrelevant', true],
+    'signature validation failed' => ['bad signature', false],
     'package failed' => ['bad package', false],
     'dependency audit failed' => ['audit failed', false],
     'smoke failed' => ['smoke failed', false],

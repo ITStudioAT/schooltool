@@ -49,7 +49,7 @@ class WindowsExplorerAccess
     public function claim(string $id, string $deviceSecret): ?array
     {
         return DB::transaction(function () use ($id, $deviceSecret): ?array {
-            $grant = $this->unexpired()->where('id', $id)->whereNotNull('device_hash')->lockForUpdate()->first();
+            $grant = $this->unexpired()->where('id', $id)->whereNotNull('device_hash')->whereNotNull('device_key')->lockForUpdate()->first();
             abort_unless($grant && hash_equals($grant->device_hash, hash('sha256', $deviceSecret)), 401);
             $this->requireNotRevoked($grant->revoked_at);
             if ($grant->user_id === null) {
@@ -61,13 +61,13 @@ class WindowsExplorerAccess
             $token = bin2hex(random_bytes(32));
             $this->connections()->where('id', $id)->update([
                 'access_hash' => hash('sha256', $token),
-                'access_expires_at' => $grant->device_key === null ? null : now()->addMinutes(self::TokenMinutes),
+                'access_expires_at' => now()->addMinutes(self::TokenMinutes),
                 'approval_code' => null,
                 'device_hash' => null,
                 'expires_at' => now()->addDays(7),
             ]);
 
-            return $grant->device_key === null ? ['token' => $token] : [
+            return [
                 'token' => $token,
                 'device_id' => $id,
                 'expires_in' => self::TokenMinutes * 60,
@@ -172,6 +172,7 @@ class WindowsExplorerAccess
     public function devices(User $user): array
     {
         return $this->active()->where('user_id', $user->getKey())->whereNotNull('access_hash')
+            ->whereNotNull('device_key')->whereNotNull('access_expires_at')
             ->orderByDesc('expires_at')->get(['id', 'device_name', 'expires_at'])->all();
     }
 
@@ -179,9 +180,8 @@ class WindowsExplorerAccess
     {
         $hash = $this->accessHash($token);
 
-        return $this->unexpired()->where(fn (Builder $query) => $query
-            ->where(fn (Builder $current) => $current->where('access_hash', $hash)->where(fn (Builder $until) => $until
-                ->whereNull('access_expires_at')->orWhere('access_expires_at', '>', now())))
+        return $this->unexpired()->whereNotNull('device_key')->whereNotNull('access_expires_at')->where(fn (Builder $query) => $query
+            ->where(fn (Builder $current) => $current->where('access_hash', $hash)->where('access_expires_at', '>', now()))
             ->orWhere(fn (Builder $previous) => $previous->where('previous_access_hash', $hash)->where('previous_access_expires_at', '>', now())));
     }
 

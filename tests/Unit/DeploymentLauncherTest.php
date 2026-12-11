@@ -87,6 +87,10 @@ BASH);
 set -e
 
 if [ "${1:-}" = -r ]; then exec "$SCHOOLTOOL_TEST_PHP_BINARY" "$@"; fi
+if [ "$#" -eq 0 ]; then
+    test ! -f storage/framework/fail-upload-scanner
+    exit 0
+fi
 if [ "${1:-}" = scripts/frontend-release.php ]; then
     test ! -f app/Services/RetiredService.php
     touch storage/framework/artifact-verified
@@ -232,6 +236,22 @@ it('rejects a bare manual pull before locks preflight maintenance or deployment'
         expect($process->isSuccessful())->toBeFalse()
             ->and($process->getErrorOutput())->toContain('Use gitdeploy after its package checks.')
             ->and(glob($directory.'/storage/framework/*'))->toBe([]);
+    } finally {
+        (new Filesystem)->deleteDirectory($directory);
+    }
+});
+
+it('stops before maintenance when the production upload scanner is unavailable', function (): void {
+    $directory = createTerminalPullFixture();
+
+    try {
+        touch($directory.'/storage/framework/fail-upload-scanner');
+        $process = runTerminalPullFixture($directory);
+
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($process->getErrorOutput())->toContain('The upload scanner could not scan a clean test file.')
+            ->and(is_file($directory.'/storage/framework/down'))->toBeFalse()
+            ->and(is_file($directory.'/storage/framework/cloudways-api-pulled'))->toBeFalse();
     } finally {
         (new Filesystem)->deleteDirectory($directory);
     }

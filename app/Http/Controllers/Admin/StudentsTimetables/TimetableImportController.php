@@ -149,7 +149,7 @@ class TimetableImportController extends Controller
             abort(409, 'Import wird bereits verarbeitet.');
         }
 
-        $queuedImport = $service->queueUnimport($timetableImport);
+        $queuedImport = $service->queueUnimport($timetableImport, $authUser);
 
         return response()->json([
             'message' => 'Import-Löschung wurde in die Warteschlange gestellt.',
@@ -197,6 +197,7 @@ class TimetableImportController extends Controller
             $request->validated('operation', 'merge'),
             $request->validated('scope'),
             $request->validated('fingerprint'),
+            $authUser,
         );
 
         return response()->json([

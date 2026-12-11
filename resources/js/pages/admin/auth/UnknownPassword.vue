@@ -76,7 +76,8 @@
             <v-card-text v-if="step === 'LOGIN_ENTER_TWO_FACTOR'">
                 <div class="text-h6 mb-4">Zwei-Faktor-Authentifizierung</div>
                 <v-btn-toggle v-model="twoFactorMode" mandatory color="primary" variant="outlined" divided class="mb-4 w-100">
-                    <v-btn value="code" class="flex-1-1">Authenticator-Code</v-btn>
+                    <v-btn v-if="data.passkey_required" value="passkey" class="flex-1-1">Passkey</v-btn>
+                    <v-btn v-else value="code" class="flex-1-1">Authenticator-Code</v-btn>
                     <v-btn value="recovery" class="flex-1-1">Wiederherstellungscode</v-btn>
                 </v-btn-toggle>
                 <v-form @submit.prevent="submitTwoFactorChallenge" class="mb-4">
@@ -85,7 +86,7 @@
                         <v-otp-input autofocus v-model="twoFactorCode" length="6" type="number" />
                     </template>
                     <v-text-field
-                        v-else
+                        v-else-if="twoFactorMode === 'recovery'"
                         autofocus
                         v-model="recoveryCode"
                         label="Wiederherstellungscode"
@@ -106,6 +107,7 @@
 
 <script>
 import { useValidationRulesSetup } from '@/helpers/rules'
+import { adminLoginPasskey } from '@/helpers/adminPasskeys'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 
@@ -206,6 +208,7 @@ export default {
 
         async handleLoginStep() {
             this.step = this.data.step
+            if (this.step === 'LOGIN_ENTER_TWO_FACTOR') this.twoFactorMode = this.data.passkey_required ? 'passkey' : 'code'
             if (this.step !== 'LOGIN_SUCCESS') return
 
             this.step = 'LOGIN_PROCESSING'
@@ -213,6 +216,18 @@ export default {
         },
 
         async submitTwoFactorChallenge() {
+            if (this.twoFactorMode === 'passkey') {
+                this.step = 'LOGIN_PROCESSING'
+                try {
+                    const passkey = await adminLoginPasskey()
+                    if (await this.adminStore.loginTwoFactorChallenge({ passkey })) window.location.replace('/admin')
+                    else this.step = 'LOGIN_ENTER_TWO_FACTOR'
+                } catch (error) {
+                    this.error = error.response?.data?.message || error.message
+                    this.step = 'LOGIN_ENTER_TWO_FACTOR'
+                }
+                return
+            }
             const payload = this.twoFactorMode === 'recovery'
                 ? { recovery_code: String(this.recoveryCode || '').trim() }
                 : { code: String(this.twoFactorCode || '').replace(/\s+/g, '') }

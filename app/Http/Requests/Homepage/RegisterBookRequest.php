@@ -31,7 +31,7 @@ class RegisterBookRequest extends FormRequest
             'data.student_first_name' => ['nullable', 'string', 'max:255'],
             'data.student_birthdate' => ['nullable', 'date'],
             'data.note' => ['nullable', 'string', 'max:255'],
-            'data.siblings' => ['nullable', 'array'],
+            'data.siblings' => ['nullable', 'array', 'max:5'],
             'data.siblings.*.last_name' => ['required', 'string', 'max:255'],
             'data.siblings.*.first_name' => ['nullable', 'string', 'max:255'],
             'data.siblings.*.birthdate' => ['nullable', 'date'],

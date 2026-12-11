@@ -3,6 +3,7 @@
 use Illuminate\Support\Str;
 
 $previousCookieName = env('SESSION_COOKIE', Str::slug((string) env('APP_NAME', 'laravel')).'-session');
+$production = env('APP_ENV', 'production') === 'production';
 
 return [
 
@@ -49,7 +50,7 @@ return [
     |
     */
 
-    'encrypt' => env('SESSION_ENCRYPT', false),
+    'encrypt' => $production || (bool) env('SESSION_ENCRYPT', false),
 
     /*
     |--------------------------------------------------------------------------
@@ -170,7 +171,7 @@ return [
     |
     */
 
-    'secure' => env('SESSION_SECURE_COOKIE'),
+    'secure' => $production ? true : env('SESSION_SECURE_COOKIE'),
 
     /*
     |--------------------------------------------------------------------------

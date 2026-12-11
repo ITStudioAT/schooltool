@@ -19,6 +19,7 @@ use App\Services\RestaurantBookingService;
 use App\Services\RestaurantMenuPlanPdfService;
 use App\Services\RestaurantMenuPlanService;
 use App\Services\RestaurantService;
+use App\Support\RestaurantPdfFile;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
@@ -685,7 +686,7 @@ class RestaurantMenuPlanController extends Controller
         };
 
         return response()
-            ->download($path, basename($path), [
+            ->download($path, RestaurantPdfFile::downloadName($path), [
                 'Content-Type' => 'application/pdf',
                 'Cache-Control' => 'private, no-store, max-age=0',
                 'X-Content-Type-Options' => 'nosniff',

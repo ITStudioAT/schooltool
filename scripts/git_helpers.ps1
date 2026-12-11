@@ -439,13 +439,15 @@ function Invoke-SchooltoolPublish {
                 throw 'Could not stage the deployment release.'
             }
 
-            git commit -m "Build deployment release for $sourceCommit"
+            git commit -S -m "Build deployment release for $sourceCommit"
             if ($LASTEXITCODE -ne 0) {
                 throw 'Could not create the deployment release commit.'
             }
 
             $releaseCommit = git rev-parse HEAD
         }
+
+        Assert-SchooltoolReleaseSignature -Commit $releaseCommit
 
         if ($ExpectedMainCommit) {
             Save-SchooltoolCandidate $Candidate

@@ -5262,7 +5262,7 @@ class MaterialShareController extends Controller
             abort(404, 'Benutzer wurde nicht gefunden.');
         }
 
-        if (! $authUser->hasAnyRole(['admin', 'materials_admin', 'materials_moderator'])) {
+        if ($authUser->isExplicitlyInactive() || ! $authUser->hasAnyRole(['admin', 'materials_admin', 'materials_moderator'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 

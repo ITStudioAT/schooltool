@@ -24,6 +24,7 @@ use App\Models\User;
 use App\Models\UserGroup;
 use App\Services\LicenceService;
 use App\Services\SchoolUserLicenceAssignmentService;
+use App\Services\UploadMalwareScanner;
 use App\Services\UserHopperService;
 use App\Support\RemoteUrlGuard;
 use Carbon\Carbon;
@@ -1305,6 +1306,7 @@ class MaterialService
 
     public function addFileAttachment(MaterialCard $card, UploadedFile $file, ?string $name = null): MaterialCardAttachment
     {
+        app(UploadMalwareScanner::class)->assertClean($file->getPathname());
         $detectedMimeType = $this->normalizeMimeType((string) ($file->getMimeType() ?: $file->getClientMimeType() ?: ''));
         $originalFileName = (string) $file->getClientOriginalName();
 
@@ -1367,6 +1369,7 @@ class MaterialService
             ]);
         }
 
+        app(UploadMalwareScanner::class)->assertClean(Storage::disk('local')->path($tempPath));
         $tempFileName = basename($tempPath);
         $destinationPath = $this->materialAttachmentDirectory($card)
             .'/'.$this->materialAttachmentStoredFileNameFromOriginalName($tempFileName);

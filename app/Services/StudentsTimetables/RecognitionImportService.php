@@ -159,7 +159,7 @@ class RecognitionImportService
             'imported_at' => now(),
         ]);
 
-        ProcessRecognitionCsvImportJob::dispatch($import->id);
+        ProcessRecognitionCsvImportJob::dispatch($import->id, QueuedImportAuthorization::for($user));
 
         return $import;
     }
@@ -299,7 +299,7 @@ class RecognitionImportService
                     'imported_at' => now(),
                 ]);
 
-                ProcessRecognitionCsvImportJob::dispatch($import->id);
+                ProcessRecognitionCsvImportJob::dispatch($import->id, QueuedImportAuthorization::for($user));
             });
     }
 

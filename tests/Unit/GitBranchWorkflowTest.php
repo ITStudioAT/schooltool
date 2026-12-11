@@ -26,6 +26,14 @@ function configureBranchWorkflowClone(string $directory): void
     autocrlf = false
     hooksPath = .git/no-test-hooks
 GIT."\n", FILE_APPEND);
+
+    $key = $directory.'/.git/test-release-key';
+    (new Process(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', $key], $directory))->mustRun();
+    $allowedSigners = $directory.'/.git/test-release-signers';
+    file_put_contents($allowedSigners, 'workflow@example.test '.trim(file_get_contents($key.'.pub'))."\n");
+    runBranchWorkflowGit($directory, 'config', 'gpg.format', 'ssh');
+    runBranchWorkflowGit($directory, 'config', 'user.signingkey', $key);
+    runBranchWorkflowGit($directory, 'config', 'gpg.ssh.allowedSignersFile', $allowedSigners);
 }
 
 function runBranchWorkflowCommand(string &$directory, string $command, string $powershell = 'powershell'): Process

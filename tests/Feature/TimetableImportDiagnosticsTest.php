@@ -33,7 +33,7 @@ it('requires explicit partial mode and keeps completed partial diagnostics avail
     $this->actingAs($this->user)->postJson($url, ['mode' => 'partial'])->assertUnprocessable();
     Queue::assertPushed(ProcessTimetableImportJob::class, 1);
 
-    $job = unserialize(serialize(new ProcessTimetableImportJob($this->preview->id)));
+    $job = unserialize(serialize(Queue::pushed(ProcessTimetableImportJob::class)->first()));
     $job->handle($this->service);
     $job->handle($this->service);
     $job->failed(new RuntimeException('Late callback after completion'));

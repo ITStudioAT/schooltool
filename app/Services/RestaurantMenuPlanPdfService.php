@@ -6,10 +6,13 @@ use App\Models\RestaurantFreeDay;
 use App\Models\RestaurantMenuPlan;
 use App\Models\RestaurantMenuPlanBooking;
 use App\Models\RestaurantMenuPlanEntry;
+use App\Support\RestaurantPdfFile;
 use Barryvdh\DomPDF\Facade\Pdf as DomPdf;
+use Barryvdh\DomPDF\PDF;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 class RestaurantMenuPlanPdfService
@@ -20,18 +23,39 @@ class RestaurantMenuPlanPdfService
 
     public function createPdf(RestaurantMenuPlan $plan): string
     {
+        return RestaurantPdfFile::write($this->filename($plan), fn (string $path) => $this->renderPlan($plan)->save($path));
+    }
+
+    /** @return array{content: string, name: string} */
+    public function publicPdf(RestaurantMenuPlan $plan): array
+    {
+        $key = 'restaurant-public-pdf:v1:'.$plan->school_id.':'.$plan->getKey().':'.$plan->updated_at?->timestamp;
+        $cache = Cache::store('database');
+        $encoded = $cache->get($key);
+        if ($encoded === null) {
+            try {
+                $encoded = $cache->lock($key.':render', 60)->block(3, fn () => $cache->remember(
+                    $key, 120, fn (): string => base64_encode($this->renderPlan($plan)->output()),
+                ));
+            } catch (LockTimeoutException) {
+                abort(503, 'Der Menüplan wird gerade vorbereitet.', ['Retry-After' => '3']);
+            }
+        }
+
+        $content = is_string($encoded) ? base64_decode($encoded, true) : false;
+        abort_unless(is_string($content), 503, 'Der Menüplan ist vorübergehend nicht verfügbar.');
+
+        return ['content' => $content, 'name' => $this->filename($plan)];
+    }
+
+    private function renderPlan(RestaurantMenuPlan $plan): PDF
+    {
         $plan->loadMissing(['school', 'entries.menu.foods.category', 'entries.eatingTimes']);
 
-        $path = $this->pdfDirectory().DIRECTORY_SEPARATOR.$this->filename($plan);
-
-        DomPdf::loadView('pdfs.restaurantMenuPlan', [
+        return DomPdf::loadView('pdfs.restaurantMenuPlan', [
             'plan' => $this->planMeta($plan),
             'days' => $this->buildDays($plan),
-        ])
-            ->setPaper('a4', 'landscape')
-            ->save($path);
-
-        return $path;
+        ])->setPaper('a4', 'landscape');
     }
 
     public function createBookingsPdf(RestaurantMenuPlan $plan): string
@@ -44,16 +68,12 @@ class RestaurantMenuPlanPdfService
             'entries.bookings.eatingTime',
         ]);
 
-        $path = $this->pdfDirectory().DIRECTORY_SEPARATOR.$this->bookingFilename($plan);
-
-        DomPdf::loadView('pdfs.restaurantMenuPlanBookings', [
+        return RestaurantPdfFile::write($this->bookingFilename($plan), fn (string $path) => DomPdf::loadView('pdfs.restaurantMenuPlanBookings', [
             'plan' => $this->planMeta($plan),
             'pages' => $this->buildBookingPages($plan),
         ])
             ->setPaper('a4', 'portrait')
-            ->save($path);
-
-        return $path;
+            ->save($path));
     }
 
     public function createOrderSummaryPdf(RestaurantMenuPlan $plan): string
@@ -67,17 +87,13 @@ class RestaurantMenuPlanPdfService
                 ->withSum('bookings as booked_menu_count', 'quantity'),
         ]);
 
-        $path = $this->pdfDirectory().DIRECTORY_SEPARATOR.$this->orderSummaryFilename($plan);
-
-        DomPdf::loadView('pdfs.restaurantMenuPlanOrderSummary', [
+        return RestaurantPdfFile::write($this->orderSummaryFilename($plan), fn (string $path) => DomPdf::loadView('pdfs.restaurantMenuPlanOrderSummary', [
             'plan' => $this->planMeta($plan, 'Menüsummen'),
             'rows' => $this->buildOrderSummaryRows($plan),
             'totalOrders' => $this->totalOrdersForPlan($plan),
         ])
             ->setPaper('a4', 'portrait')
-            ->save($path);
-
-        return $path;
+            ->save($path));
     }
 
     /**
@@ -388,14 +404,6 @@ class RestaurantMenuPlanPdfService
             : 'menueplan_'.$plan->start_date?->format('Ymd').'_'.$plan->end_date?->format('Ymd');
 
         return $title.'_menusummen_'.now()->format('Ymd_His').'.pdf';
-    }
-
-    private function pdfDirectory(): string
-    {
-        $directory = storage_path('app/private/pdf');
-        File::ensureDirectoryExists($directory);
-
-        return $directory;
     }
 
     /**

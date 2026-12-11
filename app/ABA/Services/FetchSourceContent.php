@@ -2,6 +2,7 @@
 
 namespace App\ABA\Services;
 
+use App\Support\RemoteUrlGuard;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -27,6 +28,8 @@ class FetchSourceContent
 {
     private const TIMEOUT_SECONDS = 12;
 
+    private const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+
     private const USER_AGENT = 'AHS-ABA-FreshnessCheck/1.0 (Schulwerkzeug; Bildungsministerium AT)';
 
     public function fetch(array $source): array
@@ -42,12 +45,33 @@ class FetchSourceContent
         $startMs = (int) round(microtime(true) * 1000);
 
         try {
+            $target = app(RemoteUrlGuard::class)->resolve($url);
+            if (! defined('CURLOPT_RESOLVE') || ! function_exists('curl_exec')) {
+                return $this->skipped($source['source_id'], $url, 'Der abgesicherte Abruf ist nicht verfügbar.');
+            }
+            $ip = str_contains($target['ip'], ':') ? '['.$target['ip'].']' : $target['ip'];
             $response = Http::timeout(self::TIMEOUT_SECONDS)
+                ->connectTimeout(4)
+                ->withOptions([
+                    'allow_redirects' => false,
+                    'proxy' => '',
+                    'stream' => false,
+                    'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$ip}"]],
+                    'progress' => static function ($total, $downloaded): void {
+                        if ($total > self::MAX_RESPONSE_BYTES || $downloaded > self::MAX_RESPONSE_BYTES) {
+                            throw new \RuntimeException('Die Antwort der Quelle ist zu groß.');
+                        }
+                    },
+                ])
                 ->withHeaders(['User-Agent' => self::USER_AGENT])
-                ->get($url);
+                ->get($target['url']);
 
             $durationMs = (int) round(microtime(true) * 1000) - $startMs;
             $successful = $response->successful();
+            $body = $successful ? $response->body() : null;
+            if (is_string($body) && strlen($body) > self::MAX_RESPONSE_BYTES) {
+                return $this->skipped($source['source_id'], $url, 'Die Antwort der Quelle ist zu groß.');
+            }
 
             return [
                 'source_id' => $source['source_id'],
@@ -55,8 +79,8 @@ class FetchSourceContent
                 'fetched_at' => now()->toIso8601String(),
                 'http_status' => $response->status(),
                 'reachable' => $successful,
-                'content' => $successful ? $response->body() : null,
-                'content_length' => $successful ? strlen($response->body()) : null,
+                'content' => $body,
+                'content_length' => $body !== null ? strlen($body) : null,
                 'fetch_duration_ms' => $durationMs,
                 'skipped' => false,
                 'error' => $successful ? null : "HTTP {$response->status()}",

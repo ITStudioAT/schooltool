@@ -142,6 +142,7 @@ class RestaurantSepaMandateService
                 'accepted_at' => now(),
                 'accepted_ip' => $ipAddress,
                 'confirmation_code' => Hash::make($confirmationCode),
+                'confirmation_attempts' => 0,
                 'confirmation_code_expires_at' => now()->addMinutes($this->confirmationTtlMinutes()),
                 'code_sent_at' => now(),
                 'code_sent_ip' => $ipAddress,
@@ -166,7 +167,7 @@ class RestaurantSepaMandateService
      */
     public function confirmCode(User $actor, array $data, string $ipAddress): array
     {
-        $mandate = DB::transaction(function () use ($actor, $data, $ipAddress): RestaurantSepaMandate {
+        $mandate = DB::transaction(function () use ($actor, $data, $ipAddress): ?RestaurantSepaMandate {
             [$lockedUser, $mandate] = $this->lockedMandate($actor, (string) $data['flow_uuid']);
 
             $this->requireState($mandate, 'pending_code', 'Der Bestätigungsschritt ist nicht mehr aktiv.');
@@ -174,12 +175,19 @@ class RestaurantSepaMandateService
             $expectedCodeHash = trim((string) ($mandate->confirmation_code ?? ''));
             $providedCode = trim((string) $data['code']);
 
-            if ($expectedCodeHash === '' || ! Hash::check($providedCode, $expectedCodeHash)) {
+            if ($expectedCodeHash === '' || ! $mandate->confirmation_code_expires_at || now()->greaterThanOrEqualTo($mandate->confirmation_code_expires_at)) {
                 $this->throwInvalidConfirmationCode();
             }
 
-            if (! $mandate->confirmation_code_expires_at || now()->greaterThan($mandate->confirmation_code_expires_at)) {
-                $this->throwInvalidConfirmationCode();
+            if (! Hash::check($providedCode, $expectedCodeHash)) {
+                $mandate->confirmation_attempts++;
+                if ($mandate->confirmation_attempts >= 5) {
+                    $mandate->confirmation_code = null;
+                    $mandate->confirmation_code_expires_at = null;
+                }
+                $mandate->save();
+
+                return null;
             }
 
             $mandate->status = 'confirmed';
@@ -197,6 +205,9 @@ class RestaurantSepaMandateService
             return $mandate->fresh(['user.selectedSchool']);
         }, attempts: 3);
 
+        if ($mandate === null) {
+            $this->throwInvalidConfirmationCode();
+        }
         $this->sendMandateReceiptNotification($mandate);
 
         return [
@@ -224,6 +235,7 @@ class RestaurantSepaMandateService
             $confirmationCode = $this->generateConfirmationCode();
             $mandate->fill([
                 'confirmation_code' => Hash::make($confirmationCode),
+                'confirmation_attempts' => 0,
                 'confirmation_code_expires_at' => now()->addMinutes($this->confirmationTtlMinutes()),
                 'code_sent_at' => now(),
                 'code_sent_ip' => $ipAddress,

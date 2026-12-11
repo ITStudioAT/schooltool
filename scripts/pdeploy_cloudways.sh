@@ -81,6 +81,36 @@ for command_name in bash php flock; do
     fi
 done
 
+if ! php <<'PHP'
+<?php
+
+require 'vendor/autoload.php';
+
+$settings = Dotenv\Dotenv::createArrayBacked(getcwd())->safeLoad();
+$binary = getenv('SCHOOLTOOL_UPLOAD_SCANNER');
+if ($binary === false) {
+    $binary = $settings['SCHOOLTOOL_UPLOAD_SCANNER'] ?? '';
+}
+$binary = trim($binary) === '' ? 'clamdscan' : $binary;
+$file = tempnam('storage/framework', 'upload-scanner-check-');
+if ($file === false) {
+    exit(1);
+}
+try {
+    $clean = file_put_contents($file, "Schooltool upload scanner readiness check\n") !== false
+        && (new Symfony\Component\Process\Process([$binary, '--stream', '--no-summary', $file], timeout: 15))->run() === 0;
+} catch (Throwable) {
+    $clean = false;
+} finally {
+    unlink($file);
+}
+exit($clean ? 0 : 1);
+PHP
+then
+    echo "The upload scanner could not scan a clean test file. No maintenance or database update was started." >&2
+    exit 1
+fi
+
 pdeploy_lock="${project_directory}/storage/framework/cloudways-pdeploy.lock"
 pdeploy_lock_conflict_exit_code=75
 

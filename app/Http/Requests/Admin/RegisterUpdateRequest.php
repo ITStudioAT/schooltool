@@ -30,6 +30,7 @@ class RegisterUpdateRequest extends FormRequest
             'name' => 'required|string|max:255',
             'description_on_website' => 'nullable|string|max:1024',
             'max_registrations' => 'required|integer|min:0',
+            'max_bookings_per_user' => 'sometimes|integer|between:1,20',
             'is_active' => 'boolean',
             'show_phone' => 'boolean',
             'must_phone' => 'boolean',

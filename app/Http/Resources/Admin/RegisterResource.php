@@ -21,6 +21,7 @@ class RegisterResource extends JsonResource
             'name' => $this->name,
             'description_on_website' => $this->description_on_website,
             'max_registrations' => $this->max_registrations,
+            'max_bookings_per_user' => (int) $this->max_bookings_per_user,
             'bookings_count' => $this->bookings_count,
             'dates_count' => $this->dates_count,
             'different_dates_count' => $this->different_dates_count,

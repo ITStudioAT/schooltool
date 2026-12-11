@@ -44,7 +44,8 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Timebox;
 use RuntimeException;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpFoundation\Response;
 
 class HomepageController extends Controller
 {
@@ -388,7 +389,7 @@ class HomepageController extends Controller
         ]);
     }
 
-    public function restaurantMenuPlanPrint(int $id, RestaurantService $restaurantService, RestaurantMenuPlanPdfService $pdfService): BinaryFileResponse
+    public function restaurantMenuPlanPrint(int $id, RestaurantService $restaurantService, RestaurantMenuPlanPdfService $pdfService): Response
     {
         $plan = $restaurantService->findVisibleMenuPlan($id);
 
@@ -396,15 +397,14 @@ class HomepageController extends Controller
             abort(404, 'Menüplan nicht gefunden.');
         }
 
-        $path = $pdfService->createPdf($plan);
+        $pdf = $pdfService->publicPdf($plan);
 
-        return response()
-            ->download($path, basename($path), [
-                'Content-Type' => 'application/pdf',
-                'Cache-Control' => 'private, no-store, max-age=0',
-                'X-Content-Type-Options' => 'nosniff',
-            ])
-            ->deleteFileAfterSend(true);
+        return response($pdf['content'], 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => HeaderUtils::makeDisposition('attachment', $pdf['name']),
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function restaurantCheckEmail(

@@ -2,6 +2,7 @@
 
 use App\Jobs\HealthJob;
 use App\Models\QueueTest;
+use App\Models\RestaurantSepaMandate;
 use App\Models\StudentTimetableV3Timetable;
 use App\Services\AdminSecurityAuditArchive;
 use App\Services\NetworkTestService;
@@ -56,7 +57,7 @@ Schedule::command('private:prune-import116-sources', ['--apply' => true])
     ->withoutOverlapping();
 
 Schedule::command('model:prune', [
-    '--model' => [QueueTest::class, StudentTimetableV3Timetable::class],
+    '--model' => [QueueTest::class, StudentTimetableV3Timetable::class, RestaurantSepaMandate::class],
 ])
     ->dailyAt('03:10')
     ->onOneServer()

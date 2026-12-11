@@ -164,6 +164,7 @@ class ManagedAuthenticatorRecovery
                 'two_factor_recovery_codes' => UserAuthenticator::newRecoveryCodes(),
                 'two_factor_confirmed_at' => now(),
             ]);
+            $target->passkeys()->delete();
             if ($sharedId !== null && ! User::where('shared_authenticator_id', $sharedId)->exists()) {
                 SharedAuthenticator::whereKey($sharedId)->delete();
             }

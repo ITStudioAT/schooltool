@@ -83,6 +83,7 @@ class Register extends Model
         'name',
         'description_on_website',
         'max_registrations',
+        'max_bookings_per_user',
         'show_phone',
         'must_phone',
         'show_student_last_name',

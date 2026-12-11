@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\ABA\AbaExtractionController;
 use App\Http\Controllers\Admin\ABA\AbaKnowledgeQueryController;
 use App\Http\Controllers\Admin\ABA\AbaSettingsController;
 use App\Http\Controllers\Admin\AdminController;
+use App\Http\Controllers\Admin\AdminPasskeyController;
 use App\Http\Controllers\Admin\AdminShellColorPreferenceController;
 use App\Http\Controllers\Admin\CloudwaysSchoolSynchronizationController;
 use App\Http\Controllers\Admin\ConnectionStatusController;
@@ -172,7 +173,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::get('/homepage/config', [HomepageController::class, 'config']);
     Route::get('/homepage/load_schools_for_tool', [HomepageController::class, 'loadSchoolsForTool']);
     Route::get('/homepage/restaurant/menu-plans', [HomepageController::class, 'restaurantMenuPlans']);
-    Route::get('/homepage/restaurant/menu-plans/{id}/print', [HomepageController::class, 'restaurantMenuPlanPrint']);
+    Route::get('/homepage/restaurant/menu-plans/{id}/print', [HomepageController::class, 'restaurantMenuPlanPrint'])
+        ->middleware('throttle:restaurant-public-pdf');
     Route::post('/homepage/restaurant/check_email', [HomepageController::class, 'restaurantCheckEmail'])
         ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
     Route::post('/homepage/restaurant/send_login_code', [HomepageController::class, 'restaurantSendLoginCode'])->middleware(['tool-licensed:Restaurant', 'throttle:authentication']);
@@ -546,6 +548,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::post('/admin/login_step_3', [AdminController::class, 'loginStep3'])->middleware([StartSession::class, 'throttle:authentication', 'throttle:account-password']);
     Route::post('/admin/two-factor-challenge', TwoFactorChallengeController::class)
         ->middleware([StartSession::class, 'throttle:two-factor-challenge']);
+    Route::post('/admin/two-factor-passkey/options', [TwoFactorChallengeController::class, 'passkeyOptions'])
+        ->middleware([StartSession::class, 'throttle:two-factor-challenge']);
     Route::post('/admin/authenticator-enrollment', [AdminController::class, 'confirmAuthenticatorEnrollment'])
         ->middleware([StartSession::class, 'throttle:authentication', 'throttle:two-factor-management']);
     Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
@@ -627,6 +631,12 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/homepage/notes/{note}/toggle-pin', [NoteController::class, 'togglePin']);
 
         Route::middleware(StartSession::class)->group(function () {
+            Route::middleware('throttle:two-factor-management')->group(function () {
+                Route::get('/admin/passkeys', [AdminPasskeyController::class, 'index']);
+                Route::post('/admin/passkeys/options', [AdminPasskeyController::class, 'options']);
+                Route::post('/admin/passkeys', [AdminPasskeyController::class, 'store']);
+                Route::delete('/admin/passkeys/{passkey}', [AdminPasskeyController::class, 'destroy'])->whereNumber('passkey');
+            });
             Route::get('/admin/two-factor-authentication', [TwoFactorAuthenticationController::class, 'status']);
             Route::get('/admin/personal-authenticator', [PersonalAuthenticatorController::class, 'index']);
             Route::middleware('throttle:two-factor-management')->group(function () {

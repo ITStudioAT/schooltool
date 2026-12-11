@@ -27,12 +27,29 @@ class AdminEmailCodes
         $subject = $this->key($user, $purpose);
         $key = $this->challengeKey($subject, $context);
         $cache = Cache::store('database');
+        $publicRequest = $context !== null && in_array($purpose, [
+            AdminEmailCodePurpose::EmailLogin,
+            AdminEmailCodePurpose::TeachingStudentLogin,
+            AdminEmailCodePurpose::TimetableStudentLogin,
+            AdminEmailCodePurpose::RestaurantLogin,
+            AdminEmailCodePurpose::SchoolRegistration,
+            AdminEmailCodePurpose::SchoolRegistrationLogin,
+        ], true);
 
         try {
-            return $cache->lock($subject, 10)->block(3, function () use ($cache, $subject, $key, $user, $address, $context, $replacesContext): string {
-                $issueKey = $subject.':issued';
+            return $cache->lock($subject, 10)->block(3, function () use ($cache, $subject, $key, $user, $address, $context, $replacesContext, $publicRequest): string {
+                $issueKey = ($publicRequest ? $key : $subject).':issued';
                 $cache->add($issueKey, 0, now()->addMinutes(self::LIFETIME_MINUTES));
                 abort_if((int) $cache->get($issueKey) >= self::MAX_ISSUES, 429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.');
+
+                if ($publicRequest) {
+                    // Bound delivery without locking all browsers out for a full code lifetime.
+                    $deliveryKey = $subject.':public-deliveries';
+                    $cache->add($deliveryKey, 0, now()->addMinutes(self::LIFETIME_MINUTES));
+                    abort_if((int) $cache->get($deliveryKey) >= self::MAX_ISSUES
+                        && ! $cache->add($deliveryKey.':cooldown', true, 30), 429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.');
+                    $cache->increment($deliveryKey);
+                }
                 $cache->increment($issueKey);
 
                 $previousKey = $replacesContext === null ? null : $this->challengeKey($subject, $replacesContext);

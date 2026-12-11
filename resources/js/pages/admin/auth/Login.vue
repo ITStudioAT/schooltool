@@ -182,7 +182,8 @@
                         <h2 class="step-title">Zwei-Faktor-Authentifizierung</h2>
                         <p class="step-hint school-name">{{ data?.school?.long_name }}</p>
                         <v-btn-toggle v-model="twoFactorMode" mandatory color="primary" variant="outlined" divided class="mb-4 w-100">
-                            <v-btn value="code" class="flex-1-1">Authenticator-Code</v-btn>
+                            <v-btn v-if="data.passkey_required" value="passkey" class="flex-1-1">Passkey</v-btn>
+                            <v-btn v-else value="code" class="flex-1-1">Authenticator-Code</v-btn>
                             <v-btn value="recovery" class="flex-1-1">Wiederherstellungscode</v-btn>
                         </v-btn-toggle>
 
@@ -198,7 +199,7 @@
                                 @finish="submitTwoFactorChallenge" />
                         </v-form>
 
-                        <v-form v-else @submit.prevent="submitTwoFactorChallenge">
+                        <v-form v-else-if="twoFactorMode === 'recovery'" @submit.prevent="submitTwoFactorChallenge">
                             <v-text-field
                                 v-model="recoveryCode"
                                 autofocus
@@ -261,6 +262,7 @@
 
 <script>
 import { consumeHopperLoginHint } from '@/helpers/hopperLogin'
+import { adminLoginPasskey } from '@/helpers/adminPasskeys'
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -457,6 +459,7 @@ export default {
                 window.location.replace('/admin')
             } else if (this.data.step == 'LOGIN_ENTER_TWO_FACTOR') {
                 this.data.password = null
+                this.twoFactorMode = this.data.passkey_required ? 'passkey' : 'code'
                 this.step = 'LOGIN_ENTER_TWO_FACTOR'
             } else {
                 this.emailConfirmationPassword = password
@@ -465,6 +468,18 @@ export default {
         },
 
         async submitTwoFactorChallenge() {
+            if (this.twoFactorMode === 'passkey') {
+                this.step = 'LOGIN_PROCESSING'
+                try {
+                    const passkey = await adminLoginPasskey()
+                    if (await this.adminStore.loginTwoFactorChallenge({ passkey })) window.location.replace('/admin')
+                    else this.step = 'LOGIN_ENTER_TWO_FACTOR'
+                } catch (error) {
+                    this.error = error.response?.data?.message || error.message
+                    this.step = 'LOGIN_ENTER_TWO_FACTOR'
+                }
+                return
+            }
             const payload = this.twoFactorMode === 'recovery'
                 ? { recovery_code: String(this.recoveryCode || '').trim() }
                 : { code: String(this.twoFactorCode || '').replace(/\s+/g, '') }

@@ -25,6 +25,8 @@ use Illuminate\Support\Str;
 use Lab404\Impersonate\Models\Impersonate as ImpersonateTrait;
 use Laravel\Fortify\Fortify;
 use Laravel\Fortify\TwoFactorAuthenticatable;
+use Laravel\Passkeys\Contracts\PasskeyUser;
+use Laravel\Passkeys\PasskeyAuthenticatable;
 use Laravel\Sanctum\HasApiTokens;
 use Laravel\Sanctum\PersonalAccessToken;
 use Spatie\Permission\Models\Permission;
@@ -144,7 +146,7 @@ use Spatie\Permission\Traits\HasRoles;
  *
  * @mixin \Eloquent
  */
-class User extends Authenticatable implements MustVerifyEmailContract
+class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUser
 {
     use HasApiTokens;
 
@@ -155,6 +157,7 @@ class User extends Authenticatable implements MustVerifyEmailContract
     use ImpersonateTrait;
     use MustVerifyEmail;
     use Notifiable;
+    use PasskeyAuthenticatable;
 
     public const SPECIALIST_ADMIN_ROLES = [
         'register_admin',

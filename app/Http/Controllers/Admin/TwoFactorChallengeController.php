@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\TwoFactorChallengeRequest;
 use App\Models\User;
+use App\Services\AdminPasskeys;
 use App\Services\AdminService;
 use App\Services\ImpersonationSession;
 use App\Services\UserAuthenticator;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Laravel\Fortify\Events\TwoFactorAuthenticationFailed;
@@ -22,6 +24,7 @@ class TwoFactorChallengeController extends Controller
         TwoFactorChallengeRequest $request,
         UserAuthenticator $authenticator,
         AdminService $adminService,
+        AdminPasskeys $passkeys,
     ): JsonResponse {
         abort_if(Auth::guard('web')->check(), 409, 'Sie sind bereits angemeldet.');
 
@@ -36,7 +39,10 @@ class TwoFactorChallengeController extends Controller
                 $this->invalidFactor('recovery_code');
             }
             $user = $verifiedUser;
-        } elseif (! $authenticator->verify($user, $validated['code'])) {
+        } elseif ($passkeys->required($user)) {
+            abort_unless(isset($validated['passkey']), 428, 'Bestätigen Sie Ihre Anmeldung mit einem Passkey oder Wiederherstellungscode.');
+            $passkeys->verify($request, $user, 'login', $validated['passkey']);
+        } elseif (! isset($validated['code']) || ! $authenticator->verify($user, $validated['code'])) {
             event(new TwoFactorAuthenticationFailed($user));
             $this->invalidFactor('code');
         }
@@ -65,7 +71,16 @@ class TwoFactorChallengeController extends Controller
         ]);
     }
 
-    private function challengedUser(TwoFactorChallengeRequest $request): User
+    public function passkeyOptions(Request $request, AdminPasskeys $passkeys): JsonResponse
+    {
+        abort_if(Auth::guard('web')->check(), 409);
+        $user = $this->challengedUser($request);
+        abort_unless($passkeys->required($user), 403);
+
+        return response()->json(['options' => $passkeys->options($request, $user, 'login')])->header('Cache-Control', 'private, no-store');
+    }
+
+    private function challengedUser(Request $request): User
     {
         $startedAt = (int) $request->session()->get('login.two_factor_started_at', 0);
         $expired = $startedAt === 0 || $startedAt < now()->subMinutes(self::CHALLENGE_TTL_MINUTES)->timestamp;
@@ -101,7 +116,7 @@ class TwoFactorChallengeController extends Controller
         ]);
     }
 
-    private function clearChallenge(TwoFactorChallengeRequest $request): void
+    private function clearChallenge(Request $request): void
     {
         $request->session()->forget([
             'login.id',

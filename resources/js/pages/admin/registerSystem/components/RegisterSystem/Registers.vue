@@ -132,6 +132,18 @@
                             :rules="[required(), min(0)]"
                             class="mb-3" />
 
+                        <v-text-field
+                            v-model="data.max_bookings_per_user"
+                            variant="outlined"
+                            density="comfortable"
+                            rounded="lg"
+                            type="number"
+                            min="1"
+                            max="20"
+                            label="Max. Buchungen je Konto"
+                            :rules="[required(), min(1)]"
+                            class="mb-3" />
+
                         <div class="rs-info-block mb-4">
                             <v-icon size="15" class="mr-1">mdi-information-outline</v-icon>
                             Nachname, Vorname und E-Mail sind immer Pflichtfelder. Weitere Felder können hier aktiviert werden.
@@ -334,6 +346,7 @@ export default {
         create() {
             this.data = {
                 max_registrations: 0,
+                max_bookings_per_user: 1,
                 is_active: false,
                 show_phone: false,
                 must_phone: false,

@@ -3,9 +3,9 @@
 namespace App\Services;
 
 use App\Models\RestaurantBilling;
+use App\Support\RestaurantPdfFile;
 use Barryvdh\DomPDF\Facade\Pdf as DomPdf;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 
 class RestaurantBillingPdfService
@@ -14,10 +14,9 @@ class RestaurantBillingPdfService
     {
         $billing->loadMissing('school');
 
-        $path = $this->pdfDirectory().DIRECTORY_SEPARATOR.$this->filename($billing);
         $snapshot = is_array($billing->snapshot) ? $billing->snapshot : [];
 
-        DomPdf::loadView('pdfs.restaurantBilling', [
+        return RestaurantPdfFile::write($this->filename($billing), fn (string $path) => DomPdf::loadView('pdfs.restaurantBilling', [
             'billing' => [
                 'title' => $billing->exists ? 'Abrechnung' : 'Abrechnungsvorschau',
                 'is_preview' => ! $billing->exists,
@@ -32,9 +31,7 @@ class RestaurantBillingPdfService
             'overallQuantity' => (int) ($snapshot['overall_total_quantity'] ?? $billing->bookings_count),
         ])
             ->setPaper('a4', 'portrait')
-            ->save($path);
-
-        return $path;
+            ->save($path));
     }
 
     private function filename(RestaurantBilling $billing): string
@@ -42,14 +39,6 @@ class RestaurantBillingPdfService
         $period = Str::slug($this->periodLabel($billing->start_date, $billing->end_date), '_');
 
         return 'abrechnung_'.$period.'_'.now()->format('Ymd_His').'.pdf';
-    }
-
-    private function pdfDirectory(): string
-    {
-        $directory = storage_path('app/private/pdf');
-        File::ensureDirectoryExists($directory);
-
-        return $directory;
     }
 
     private function periodLabel(?Carbon $startDate, ?Carbon $endDate): string

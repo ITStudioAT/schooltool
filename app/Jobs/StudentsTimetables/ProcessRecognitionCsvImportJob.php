@@ -3,6 +3,7 @@
 namespace App\Jobs\StudentsTimetables;
 
 use App\Models\StudentTimetableRecognitionImport;
+use App\Services\StudentsTimetables\QueuedImportAuthorization;
 use App\Services\StudentsTimetables\RecognitionImportService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -22,9 +23,13 @@ class ProcessRecognitionCsvImportJob implements ShouldQueue
 
     public int $timeout = 600;
 
+    private ?array $authorization = null;
+
     public function __construct(
         public int $recognitionImportId,
+        ?array $authorization = null,
     ) {
+        $this->authorization = $authorization;
         $this->onQueue('imports');
     }
 
@@ -33,6 +38,12 @@ class ProcessRecognitionCsvImportJob implements ShouldQueue
         $import = StudentTimetableRecognitionImport::find($this->recognitionImportId);
 
         if (! $import || ! in_array($import->import_status, ['pending', 'running'], true)) {
+            return;
+        }
+
+        if (! QueuedImportAuthorization::allows($this->authorization, (int) $import->school_id)) {
+            $import->update(['import_status' => 'failed', 'import_message' => 'Die Berechtigung für diesen Import ist abgelaufen.']);
+
             return;
         }
 

@@ -63,7 +63,14 @@ class NumberSystemPlayerController extends Controller
                 $this->assertExternal($session);
                 $request->validate(['display_name' => ['required', 'string', 'max:60']]);
                 abort_unless(trim($data['display_name'] ?? '') !== '', 422, 'Bitte gib einen Anzeigenamen ein.');
-                $guest = NumberSystemGameGuest::query()->firstOrCreate(['session_id' => $session->id, 'token_hash' => hash('sha256', $token)], ['first_name' => trim($data['display_name'])]);
+                $guest = NumberSystemGameGuest::query()->firstOrNew(['session_id' => $session->id, 'token_hash' => hash('sha256', $token)]);
+                if (! $guest->exists) {
+                    abort_if($session->status === 'ended', 422, 'Diese Runde ist bereits beendet.');
+                    abort_if(NumberSystemGameGuest::query()->where('session_id', $session->id)->count() >= (int) config('schooltool.number_system_guest_limit', 80),
+                        429, 'Diese Runde hat bereits die maximale Zahl an Gästen erreicht.');
+                    $guest->first_name = trim($data['display_name']);
+                    $guest->save();
+                }
 
                 return [$this->games->join($guest, $data['code'], $data['team_name'] ?? null, $data['team_code'] ?? null), $guest];
             }, 3);

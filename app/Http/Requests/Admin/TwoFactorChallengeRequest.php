@@ -24,8 +24,9 @@ class TwoFactorChallengeRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'code' => ['nullable', 'required_without:recovery_code', 'digits:6', Rule::prohibitedIf(fn (): bool => $this->filled('recovery_code'))],
-            'recovery_code' => ['nullable', 'required_without:code', 'string', 'max:255', Rule::prohibitedIf(fn (): bool => $this->filled('code'))],
+            'code' => ['nullable', 'required_without_all:recovery_code,passkey', 'digits:6', Rule::prohibitedIf(fn (): bool => $this->anyFilled(['recovery_code', 'passkey']))],
+            'recovery_code' => ['nullable', 'required_without_all:code,passkey', 'string', 'max:255', Rule::prohibitedIf(fn (): bool => $this->anyFilled(['code', 'passkey']))],
+            'passkey' => ['nullable', 'required_without_all:code,recovery_code', 'string', 'max:16000', Rule::prohibitedIf(fn (): bool => $this->anyFilled(['code', 'recovery_code']))],
         ];
     }
 

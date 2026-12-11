@@ -10,6 +10,7 @@ use App\Models\RestaurantMenuPlanEntry;
 use App\Models\School;
 use App\Models\User;
 use App\Services\RestaurantMenuPlanPdfService;
+use App\Support\RestaurantPdfFile;
 use Barryvdh\DomPDF\Facade\Pdf as DomPdf;
 use Barryvdh\DomPDF\PDF;
 use Dompdf\Dompdf as BaseDompdf;
@@ -17,6 +18,54 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
+
+it('keeps internal exports distinct and reuses the separate public render', function () {
+    $this->freezeTime();
+    $plan = RestaurantMenuPlan::factory()->create(['title' => 'Testplan']);
+    $wrapper = Mockery::mock(PDF::class);
+    DomPdf::shouldReceive('loadView')->with('pdfs.restaurantMenuPlan', Mockery::type('array'))->times(3)->andReturn($wrapper);
+    $wrapper->shouldReceive('setPaper')->times(3)->with('a4', 'landscape')->andReturnSelf();
+    $wrapper->shouldReceive('save')->twice()->andReturnUsing(function (string $path) use ($wrapper): PDF {
+        file_put_contents($path, 'internal fixture');
+
+        return $wrapper;
+    });
+    $wrapper->shouldReceive('output')->once()->andReturn('public fixture');
+    $service = app(RestaurantMenuPlanPdfService::class);
+
+    $first = $service->createPdf($plan);
+    $second = $service->createPdf($plan);
+    try {
+        expect($second)->not->toBe($first)
+            ->and(dirname($first))->toBe(storage_path('app/private/pdf/restaurant-internal'))
+            ->and(RestaurantPdfFile::downloadName($second))->toBe(RestaurantPdfFile::downloadName($first))
+            ->and($service->publicPdf($plan)['content'])->toBe('public fixture')
+            ->and($service->publicPdf($plan)['content'])->toBe('public fixture')
+            ->and(file_get_contents($first))->toBe('internal fixture');
+    } finally {
+        unlink($first);
+        unlink($second);
+    }
+});
+
+it('checks current plan visibility even after the public PDF has been cached', function (): void {
+    $this->freezeTime();
+    $plan = RestaurantMenuPlan::factory()->create([
+        'title' => 'Sichtbarer Menüplan',
+        'start_date' => today()->toDateString(),
+        'end_date' => today()->addWeek()->toDateString(),
+        'is_available' => true,
+    ]);
+    $wrapper = Mockery::mock(PDF::class);
+    DomPdf::shouldReceive('loadView')->once()->with('pdfs.restaurantMenuPlan', Mockery::type('array'))->andReturn($wrapper);
+    $wrapper->shouldReceive('setPaper')->once()->with('a4', 'landscape')->andReturnSelf();
+    $wrapper->shouldReceive('output')->once()->andReturn('public menu fixture');
+    $url = '/api/homepage/restaurant/menu-plans/'.$plan->id.'/print';
+
+    $this->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertContent('public menu fixture');
+    $plan->update(['is_available' => false]);
+    $this->get($url)->assertNotFound();
+});
 
 it('builds a menu plan pdf with free days and entry details', function () {
     $school = School::factory()->create(['long_name' => 'Testschule']);

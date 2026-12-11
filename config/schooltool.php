@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '3.56.13',
+    'version' => '3.56.14',
     'windows_explorer_msix_sha256' => null,
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),
@@ -21,6 +21,9 @@ return [
     'email_aliases' => [],
     'licence_renewal_days' => env('LICENCE_RENEWAL_DAYS', 30),
     'licence_free_activation_date' => '2026-07-10',
+    'upload_scanner' => env('SCHOOLTOOL_UPLOAD_SCANNER'),
+    'number_system_guest_limit' => 80,
+    'unconfirmed_sepa_retention_days' => 30,
     'chunk_uploads' => [
         'default_max_size_kb' => 102400,
         'expiry_hours' => 24,

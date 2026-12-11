@@ -5,6 +5,7 @@ use Illuminate\Auth\GenericUser;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -148,6 +149,18 @@ describe('upload', function () {
             ->and(is_dir(storage_path("app/private/temp/{$id1}")))->toBeTrue()
             ->and(is_dir(storage_path("app/private/temp/{$id2}")))->toBeTrue();
     });
+});
+
+it('keeps a completed file private until its malware scan succeeds', function (): void {
+    config(['schooltool.upload_scanner' => 'synthetic-scanner']);
+    Process::fake(['*' => Process::result(exitCode: 1)]);
+    $user = new GenericUser(['id' => 11, 'school_id' => 1]);
+    $content = 'Synthetic file contents';
+    $id = $this->service->upload(stagedUploadRequest($user, strlen($content)));
+
+    expect(fn () => $this->service->uploadNext(stagedUploadRequest($user, strlen($content), $id, $content), 'app/test-uploads'))
+        ->toThrow(ValidationException::class, 'Die Datei wurde bei der Schadsoftwareprüfung abgelehnt.');
+    expect(file_exists(storage_path('app/test-uploads/fixture.txt')))->toBeFalse();
 });
 
 describe('authenticated staging budgets', function () {

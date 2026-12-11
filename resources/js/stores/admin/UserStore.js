@@ -159,10 +159,11 @@ export const useUserStore = defineStore('AdminUserStore', {
         cancelPersonalAuthenticatorSetup() {
             return this.twoFactorRequest('delete', PersonalAuthenticatorController.cancelSetup.url())
         },
-        confirmProfileSecurity(purpose, password, code, targetId = null, context = null) {
+        confirmProfileSecurity(purpose, password, code, targetId = null, context = null, passkey = null) {
             const data = { purpose, password, code }
             if (targetId !== null) data.target_id = targetId
             if (context !== null) data.context = context
+            if (passkey !== null) data.passkey = passkey
             return this.twoFactorRequest('post', confirmProfileSecurity.url(), data)
         },
 

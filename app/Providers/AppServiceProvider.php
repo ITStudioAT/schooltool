@@ -172,6 +172,11 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        RateLimiter::for('restaurant-public-pdf', fn (Request $request): array => [
+            Limit::perMinute(25)->by('restaurant-pdf-ip:'.$request->ip()),
+            Limit::perMinute(120)->by('restaurant-pdf-total'),
+        ]);
+
         RateLimiter::for('account-password', function (Request $request): array {
             [$email, $school] = match (true) {
                 $request->is('api/admin/login_step_2', 'api/admin/login_step_3') => [$request->input('data.email'), $request->input('data.school.id')],
@@ -182,7 +187,8 @@ class AppServiceProvider extends ServiceProvider
                 || filter_var($school, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
                 return [];
             }
-            $account = hash('sha256', (int) $school.'|'.Str::lower(trim($email)));
+            $userId = User::query()->where('school_id', (int) $school)->where('email', trim($email))->value('id');
+            $account = $userId !== null ? 'user:'.$userId : 'address:'.hash('sha256', (int) $school.'|'.Str::lower(trim($email)));
             $failedPassword = static function (Response $response): bool {
                 if ($response->getStatusCode() === 401) {
                     return true;
@@ -247,12 +253,14 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('sepa-flow', function (Request $request) {
             $userId = (string) ($request->user()?->getAuthIdentifier() ?? 'missing');
-            $flowUuid = (string) data_get($request->input('data'), 'flow_uuid', 'missing');
+            $value = data_get($request->input('data'), 'flow_uuid');
+            $flowUuid = is_string($value) && Str::isUuid($value) ? Str::lower($value) : null;
             $ip = (string) $request->ip();
 
             return [
                 Limit::perMinute(10)->by("sepa-flow:{$userId}|{$flowUuid}|{$ip}"),
                 Limit::perMinute(30)->by("sepa-flow-ip:{$ip}"),
+                ...($flowUuid === null ? [] : [Limit::perMinute(12)->by('sepa-flow-scope:'.$flowUuid)]),
             ];
         });
 

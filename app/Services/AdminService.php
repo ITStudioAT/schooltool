@@ -204,7 +204,8 @@ class AdminService
         if ($user->hasEnabledTwoFactorAuthentication()) {
             $this->startTwoFactorChallenge($user);
 
-            return ['step' => 'LOGIN_ENTER_TWO_FACTOR', 'auth' => false];
+            return ['step' => 'LOGIN_ENTER_TWO_FACTOR', 'auth' => false]
+                + (app(AdminPasskeys::class)->required($user) ? ['passkey_required' => true] : []);
         }
 
         $this->completeLogin($user);
@@ -294,6 +295,9 @@ class AdminService
         if ($user->hasEnabledTwoFactorAuthentication()) {
             $this->startTwoFactorChallenge($user, $this->resolveRemember($data));
             $data['step'] = 'LOGIN_ENTER_TWO_FACTOR';
+            if (app(AdminPasskeys::class)->required($user)) {
+                $data['passkey_required'] = true;
+            }
         } elseif ($user->requiresAuthenticator()) {
             abort_if(Auth::guard('web')->check(), 409, 'Bitte melden Sie sich zuerst ab.');
             $address = app(PrivilegedAuthenticatorEnrollment::class)->verifiedAddress($user);

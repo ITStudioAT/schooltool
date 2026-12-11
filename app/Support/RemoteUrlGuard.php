@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use GuzzleHttp\Psr7\Uri;
 use InvalidArgumentException;
 
 class RemoteUrlGuard
@@ -44,7 +45,7 @@ class RemoteUrlGuard
         }
 
         return [
-            'url' => $validatedUrl,
+            'url' => (string) (new Uri($validatedUrl))->withHost(str_contains($host, ':') ? "[{$host}]" : $host),
             'host' => $host,
             'port' => $port,
             'ip' => $publicAddress,
@@ -91,7 +92,7 @@ class RemoteUrlGuard
         return filter_var(
             $normalizedAddress,
             FILTER_VALIDATE_IP,
-            FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE,
+            FILTER_FLAG_GLOBAL_RANGE,
         ) !== false;
     }
 }

@@ -37,6 +37,8 @@ class RegisterService
                 abort(403, 'Die Registrierung ist geschlossen. Die Buchung konnte nicht durchgeführt werden.');
             }
 
+            abort_if(! $register->allow_siblings && ! empty($data['siblings']), 422, 'Dieses Formular erlaubt keine zusätzlichen Kinder.');
+
             $registerDate = RegisterDate::query()
                 ->whereKey((int) $data['register_date_id'])
                 ->where('register_id', $register->id)
@@ -73,6 +75,9 @@ class RegisterService
             if ($existingBooking) {
                 abort(403, 'Sie haben bereits eine Buchung. Bitte stornieren Sie diese zuerst.');
             }
+
+            $userBookings = RegisterDateBooking::query()->where('register_id', $register->id)->where('user_id', $user->id)->count();
+            abort_if($userBookings >= max(1, (int) $register->max_bookings_per_user), 403, 'Für dieses Konto ist die maximale Anzahl an Buchungen erreicht.');
 
             $booking = app(RegisterDateBookingService::class)->createBooking(
                 $registerDate->school_id,

@@ -20,10 +20,6 @@ class UserAuthenticator
 
     public function verify(User $user, #[\SensitiveParameter] string $code): bool
     {
-        if ($user->shared_authenticator_id === null) {
-            return $user->hasEnabledTwoFactorAuthentication() && $this->verifySecret($user->two_factor_secret, $code);
-        }
-
         return DB::transaction(function () use ($user, $code): bool {
             $current = $this->currentAccount($user);
             if ($current === null) {
@@ -31,18 +27,21 @@ class UserAuthenticator
             }
 
             $factor = $current->authenticator();
-            $limiter = $this->limitSharedAttempts($factor);
+            $limiter = $factor instanceof SharedAuthenticator ? $this->limitSharedAttempts($factor) : null;
             if (! $this->verifySecret($factor->two_factor_secret, $code)) {
                 return false;
             }
 
-            $replayKey = 'shared-authenticator-code:'.hash_hmac('sha256', $code, $factor->two_factor_secret);
+            $prefix = $factor instanceof SharedAuthenticator ? 'shared-authenticator-code:' : 'authenticator-code:';
+            $replayKey = $prefix.hash_hmac('sha256', $code, $factor->two_factor_secret);
             $window = (int) config('fortify-options.two-factor-authentication.window', 1);
             if (! Cache::store('database')->add($replayKey, true, max(2, 2 * $window + 2) * 30)) {
                 return false;
             }
 
-            $limiter->clear($this->limiterKey($factor));
+            if ($limiter !== null) {
+                $limiter->clear($this->limiterKey($factor));
+            }
 
             return true;
         });

@@ -89,6 +89,7 @@
                     <v-btn v-if="!status.required" color="error" variant="text" @click="requestPassword('disable')">2FA deaktivieren</v-btn>
                 </div>
                 <PersonalAuthenticatorAccounts />
+                <AdminPasskeys />
             </template>
 
             <template v-else>
@@ -118,12 +119,13 @@
 
 <script>
 import { useUserStore } from '@/stores/admin/UserStore'
+import AdminPasskeys from './AdminPasskeys.vue'
 import PersonalAuthenticatorAccounts from './PersonalAuthenticatorAccounts.vue'
 import ProfileSecurityConfirmation from './ProfileSecurityConfirmation.vue'
 
 export default {
     emits: ['updated'],
-    components: { PersonalAuthenticatorAccounts, ProfileSecurityConfirmation },
+    components: { AdminPasskeys, PersonalAuthenticatorAccounts, ProfileSecurityConfirmation },
 
     data() {
         return {

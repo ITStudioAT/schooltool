@@ -374,6 +374,13 @@ function Wait-SchooltoolCiRelease {
     finally { $clock.Stop() }
 }
 
+function Assert-SchooltoolReleaseSignature {
+    param([Parameter(Mandatory = $true)][string]$Commit)
+    if ($Commit -cnotmatch '^(?:[a-f0-9]{40}|[a-f0-9]{64})$') { throw 'The exact release commit is required for signature verification.' }
+    try { Invoke-SchooltoolGit --no-replace-objects -c gpg.minTrustLevel=fully verify-commit $Commit | Out-Null }
+    catch { throw 'The release commit needs a valid signature from a locally trusted signer. Configure Git signing and the corresponding trust store before publication or deployment.' }
+}
+
 function Assert-SchooltoolReleasePackage {
     param([string]$Commit, [string]$SourceCommit)
     $result = & php (Join-Path $PSScriptRoot 'release-policy.php') assets --base $Commit --head $Commit
@@ -471,6 +478,7 @@ function gitdeploy {
     if ($sourceCommit -cnotmatch '^[a-f0-9]{40,64}$' -or $archiveHash -cnotmatch '^[a-f0-9]{64}$' -or $manifestBlob -cnotmatch '^(?:[a-f0-9]{40}|[a-f0-9]{64})$') {
         throw 'main does not contain a valid release artifact. Publish it with gitsave or gitrelease first.'
     }
+    Assert-SchooltoolReleaseSignature -Commit $mainCommit
     Assert-SchooltoolReleasePackage -Commit $mainCommit -SourceCommit $sourceCommit
     Assert-SchooltoolReleaseDependencyAudit -Commit $mainCommit
     Invoke-SchooltoolReleaseSmoke -Commit $mainCommit

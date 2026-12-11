@@ -12,8 +12,10 @@ use App\Services\RestaurantSepaMandateService;
 use App\Services\RestaurantSepaReceiptAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -55,6 +57,27 @@ beforeEach(function () {
 
     Role::firstOrCreate(['name' => 'lunch_candidate', 'guard_name' => 'web']);
     Role::firstOrCreate(['name' => 'lunch_user', 'guard_name' => 'web']);
+});
+
+test('invalidates a SEPA code after five failed confirmations', function () {
+    $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $user->assignRole('lunch_user');
+    $mandate = RestaurantSepaMandate::query()->create([
+        'user_id' => $user->id, 'school_id' => $this->school->id, 'flow_uuid' => (string) Str::uuid(),
+        'status' => 'pending_code', 'confirmation_code' => Hash::make('123456'),
+        'confirmation_code_expires_at' => now()->addMinutes(15),
+    ]);
+    $service = app(RestaurantSepaMandateService::class);
+    for ($attempt = 1; $attempt <= 5; $attempt++) {
+        expect(fn () => $service->confirmCode($user, ['flow_uuid' => $mandate->flow_uuid, 'code' => '000000'], '127.0.0.1'))
+            ->toThrow(ValidationException::class);
+        expect($mandate->fresh()->confirmation_attempts)->toBe($attempt);
+    }
+
+    expect($mandate->fresh()->confirmation_code)->toBeNull();
+    expect(fn () => $service->confirmCode($user, ['flow_uuid' => $mandate->flow_uuid, 'code' => '123456'], '127.0.0.1'))
+        ->toThrow(ValidationException::class);
+    expect($mandate->fresh()->confirmed_at)->toBeNull();
 });
 
 test('requires a new restaurant mandate session after an account has been suspended', function () {

@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -36,6 +38,15 @@ use Illuminate\Support\Carbon;
  */
 class RestaurantSepaMandate extends Model
 {
+    use MassPrunable;
+
+    public function prunable(): Builder
+    {
+        return static::query()->whereIn('status', ['draft', 'pending_code'])
+            ->whereNull('confirmed_at')->whereNull('completed_at')
+            ->where('updated_at', '<', now()->subDays((int) config('schooltool.unconfirmed_sepa_retention_days', 30)));
+    }
+
     protected $hidden = [
         'account_holder_name',
         'address_line',
@@ -50,6 +61,7 @@ class RestaurantSepaMandate extends Model
         'accepted_ip',
         'confirmation_code',
         'confirmation_code_expires_at',
+        'confirmation_attempts',
         'code_sent_ip',
         'confirmed_ip',
         'completed_ip',
@@ -75,6 +87,7 @@ class RestaurantSepaMandate extends Model
         'accepted_ip',
         'confirmation_code',
         'confirmation_code_expires_at',
+        'confirmation_attempts',
         'code_sent_at',
         'code_sent_ip',
         'confirmed_at',
@@ -102,6 +115,7 @@ class RestaurantSepaMandate extends Model
             'completed_ip' => 'encrypted',
             'accepted_at' => 'datetime',
             'confirmation_code_expires_at' => 'datetime',
+            'confirmation_attempts' => 'integer',
             'code_sent_at' => 'datetime',
             'confirmed_at' => 'datetime',
             'completed_at' => 'datetime',

@@ -3,6 +3,7 @@
 namespace App\Jobs\StudentsTimetables;
 
 use App\Models\TimetableImport;
+use App\Services\StudentsTimetables\QueuedImportAuthorization;
 use App\Services\StudentsTimetables\TimetableImportService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -22,9 +23,13 @@ class ProcessTimetableImportJob implements ShouldQueue
 
     public int $timeout = 600;
 
+    private ?array $authorization = null;
+
     public function __construct(
         public int $timetableImportId,
+        ?array $authorization = null,
     ) {
+        $this->authorization = $authorization;
         $this->onQueue('imports');
     }
 
@@ -33,6 +38,12 @@ class ProcessTimetableImportJob implements ShouldQueue
         $import = TimetableImport::find($this->timetableImportId);
 
         if (! $import || ! in_array($import->import_status, ['pending', 'running', 'failed'], true)) {
+            return;
+        }
+
+        if (! QueuedImportAuthorization::allows($this->authorization, (int) $import->school_id)) {
+            $import->update(['import_status' => 'failed', 'import_message' => 'Die Berechtigung für diesen Import ist abgelaufen.', 'finished_at' => now()]);
+
             return;
         }
 

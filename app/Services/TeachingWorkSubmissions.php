@@ -392,6 +392,7 @@ class TeachingWorkSubmissions
         if (! $size) {
             throw ValidationException::withMessages(['file' => 'Die ausgewählte Datei ist leer.']);
         }
+        app(UploadMalwareScanner::class)->assertClean($upload->getPathname());
         $name = TeachingStudentFiles::originalName($upload, 'Abgabe');
         $digest = hash_file('sha256', $upload->getRealPath());
         if (! is_string($digest)) {

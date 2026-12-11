@@ -5,6 +5,7 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\StudentTimetableEntry;
 use App\Models\User;
+use App\Services\StudentsTimetables\QueuedImportAuthorization;
 use App\Services\StudentsTimetables\TimetableImportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
@@ -144,7 +145,7 @@ it('confirms only the reviewed replacement and exposes its saved operation and r
     Queue::assertPushed(ProcessTimetableImportJob::class, 1);
     $this->postJson($this->confirmUrl, $payload)->assertUnprocessable();
     $this->getJson($this->comparisonUrl)->assertConflict();
-    (new ProcessTimetableImportJob($this->preview->id))->handle($this->service);
+    (new ProcessTimetableImportJob($this->preview->id, QueuedImportAuthorization::for($this->user)))->handle($this->service);
 
     $this->getJson('/api/admin/students-timetables/imports?summary=1')
         ->assertSuccessful()
@@ -205,7 +206,7 @@ it('hides superseded entries in current metadata and course groups while preserv
     $this->postJson($this->confirmUrl, [
         'operation' => 'replace', 'scope' => 'semester1', 'fingerprint' => $comparison['fingerprint'],
     ])->assertAccepted();
-    (new ProcessTimetableImportJob($this->preview->id))->handle($this->service);
+    (new ProcessTimetableImportJob($this->preview->id, QueuedImportAuthorization::for($this->user)))->handle($this->service);
 
     $metadata = $this->getJson('/api/admin/students-timetables/imports')
         ->assertSuccessful()

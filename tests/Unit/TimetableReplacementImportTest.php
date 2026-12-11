@@ -6,6 +6,7 @@ use App\Models\Schoolyear;
 use App\Models\StudentTimetableEntry;
 use App\Models\TimetableImport;
 use App\Models\User;
+use App\Services\StudentsTimetables\QueuedImportAuthorization;
 use App\Services\StudentsTimetables\StudentTimetableOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableRememberedTtEntryService;
 use App\Services\StudentsTimetables\TimetableImportService;
@@ -14,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
@@ -31,6 +33,7 @@ beforeEach(function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
     ]);
+    $this->user->assignRole(Role::findOrCreate('studentstimetables_admin', 'web'));
     $this->service = new TimetableImportService;
     $this->storageRelativeDirectory = "app/private/{$this->school->id}/timetable-imports/{$this->schoolyear->id}/replacement-tests";
     $this->storageDirectory = storage_path($this->storageRelativeDirectory);
@@ -131,7 +134,7 @@ it('previews every omitted appointment and replaces the M6 M7 semester without c
         ->and($confirmed->replacement_scope)->toBe('semester1')
         ->and(StudentTimetableEntry::orderBy('id')->get()->toArray())->toBe($before);
     Queue::assertPushed(ProcessTimetableImportJob::class, 1);
-    (new ProcessTimetableImportJob($confirmed->id))->handle($this->service);
+    (new ProcessTimetableImportJob($confirmed->id, QueuedImportAuthorization::for($this->user)))->handle($this->service);
 
     expect($confirmed->refresh()->import_status)->toBe('completed')
         ->and($confirmed->import_mode)->toBe($mode)
@@ -239,7 +242,7 @@ it('rechecks the reviewed replacement after queueing without applying stale chan
         StudentTimetableEntry::where('source_identifier', '100')->update(['starts_at' => '18:50']);
     }
     $before = StudentTimetableEntry::orderBy('id')->get()->toArray();
-    (new ProcessTimetableImportJob($confirmed->id))->handle($this->service);
+    (new ProcessTimetableImportJob($confirmed->id, QueuedImportAuthorization::for($this->user)))->handle($this->service);
 
     expect($confirmed->refresh()->import_status)->toBe('failed')
         ->and(StudentTimetableEntry::orderBy('id')->get()->toArray())->toBe($before);
@@ -271,7 +274,7 @@ it('does not duplicate or supersede entries when the same replacement is confirm
         ->and($comparison['unchanged_entries'])->toBe(2)
         ->and($comparison['removed_entries'])->toBe(0);
     $confirmed = ($this->replace)($preview);
-    (new ProcessTimetableImportJob($confirmed->id))->handle($this->service);
+    (new ProcessTimetableImportJob($confirmed->id, QueuedImportAuthorization::for($this->user)))->handle($this->service);
     expect(StudentTimetableEntry::count())->toBe(2)
         ->and(StudentTimetableEntry::current()->count())->toBe(2);
 });
