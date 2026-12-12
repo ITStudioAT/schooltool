@@ -30,7 +30,7 @@ class TeachingCourseStudentEntryNotificationConfirmationController extends Contr
             return $this->confirmationResponse([
                 'title' => 'Anmeldung erforderlich',
                 'subtitle' => null,
-                'text' => 'Melden Sie sich mit dem Empfängerkonto an. Wählen Sie beim Elternzugang das betreffende Kind. Öffnen Sie danach den Bestätigungslink erneut.',
+                'text' => 'Melden Sie sich mit dem Empfängerkonto an. Verwenden Sie beim Schülerzugang bei Bedarf die Anmeldung per E-Mail-Code. Wählen Sie beim Elternzugang das betreffende Kind. Öffnen Sie danach den Bestätigungslink erneut.',
                 'status' => 'EMPFÄNGER PRÜFEN',
                 'form_url' => null,
                 'button_label' => null,

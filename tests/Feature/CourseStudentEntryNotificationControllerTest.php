@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\RestrictModuleSession;
 use App\Mail\TeachingCourseStudentEntryNotificationMail;
 use App\Models\Import116;
 use App\Models\Licence;
@@ -544,7 +545,7 @@ test('a signed link requires the intended student account and stores the confirm
     ]);
 
     $this->get($promptUrl)->assertForbidden()->assertSee('Anmeldung erforderlich');
-    $this->actingAs($this->student);
+    $this->actingAs($this->student)->withSession([RestrictModuleSession::SESSION_KEY => RestrictModuleSession::TEACHING]);
     $this->get($promptUrl)
         ->assertOk()
         ->assertSee('Empfang bestätigen')

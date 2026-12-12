@@ -57,7 +57,11 @@ class RestrictModuleSession
             ],
             default => [],
         };
-        if ($request->routeIs('student-material-explanations.show') && $module === self::TEACHING) {
+        if ($module === self::TEACHING && $request->routeIs(
+            'student-material-explanations.show',
+            'teaching-entry-notifications.confirm.show',
+            'teaching-entry-notifications.confirm.store',
+        )) {
             return $next($request);
         }
         if ($request->is(...$allowed) || $request->is(

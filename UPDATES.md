@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.21
+
+- Schüler können Unterrichtsmitteilungen in ihrer regulären Unterrichtssitzung bestätigen. Die Bestätigung prüft weiterhin das vorgesehene Empfängerkonto.
+
 ## 3.56.20
 
 - Die Tests für den Neuversand von Bestätigungs-E-Mails prüfen die erforderliche Schulzuordnung und das einheitliche Verhalten bei unbekannten Adressen.
