@@ -88,7 +88,7 @@ it('uses the shared reset action only for the school account with a confirmed pa
     ]);
 
     Notification::fake();
-    $target->assignRole(Role::findOrCreate('teacher', 'web'));
+    $target->assignRole(Role::findOrCreate('studentstimetables_moderator', 'web'));
     $this->actingAs($target, 'web')->postJson('/api/admin/users/confirm-security', [
         'purpose' => 'password',
         'password' => 'old-password',

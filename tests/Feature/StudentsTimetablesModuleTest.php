@@ -9225,6 +9225,7 @@ it('blocks timetable-only login email changes on privileged accounts even with e
 })->with([
     'school admin in the moderator list' => ['studentstimetables_moderator', 'moderator-users', 'admin'],
     'timetable peer in the admin list' => ['studentstimetables_admin', 'admin-users', 'studentstimetables_admin'],
+    'teacher with mandatory authenticator in the roster' => ['teacher', 'teacher-list/users', 'teacher'],
     'super admin in the roster' => ['teacher', 'teacher-list/users', 'super_admin'],
     'other module admin in the roster' => ['teacher', 'teacher-list/users', 'teaching_admin'],
     'custom admin role in the roster' => ['teacher', 'teacher-list/users', 'custom_module_admin'],
@@ -9248,7 +9249,6 @@ it('allows timetable-only login email changes on ordinary accounts with exact pr
     expect($target->fresh()->email_verified_at)->toBeNull();
     $this->assertDatabaseHas('admin_user_change_audits', ['actor_id' => $actor->id, 'target_id' => $target->id]);
 })->with([
-    'ordinary teacher' => ['teacher', 'teacher-list/users'],
     'ordinary timetable moderator' => ['studentstimetables_moderator', 'moderator-users'],
 ]);
 

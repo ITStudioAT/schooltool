@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.26
+
+- Die Tests für Sitzungswiderruf und Kontoverwaltung berücksichtigen die Authenticator-Pflicht für Lehrkräfte. Die Frontend-Tests prüfen die aktualisierte Unterrichtssuche und die Berechtigung zur Matura-Planung.
+
 ## 3.56.25
 
 - Die Versionsanzeige entspricht dem Release. Dieser Patch enthält das überarbeitete Admin-Design und die Änderungen zur Kontosicherheit aus 3.56.24.

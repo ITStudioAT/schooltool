@@ -25,7 +25,7 @@ beforeEach(function () {
         'is_active' => true,
         'is_2fa' => false,
     ]);
-    $this->user->assignRole(Role::findOrCreate('teacher', 'web'));
+    $this->user->assignRole(Role::findOrCreate('studentstimetables_moderator', 'web'));
 });
 
 it('requires a new login after an administrator suspends and reactivates an account', function () {
@@ -88,4 +88,11 @@ it('revokes API tokens on account suspension and does not restore them on reacti
     Auth::forgetGuards();
     Auth::shouldUse('web');
     $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
+});
+
+it('does not use a bare API token as an authenticator session for a teacher', function () {
+    $this->user->syncRoles([Role::findOrCreate('teacher', 'web')]);
+    $token = $this->user->createToken('test-client')->plainTextToken;
+
+    $this->withToken($token)->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
 });

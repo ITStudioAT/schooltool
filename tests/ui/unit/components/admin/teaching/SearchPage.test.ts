@@ -32,9 +32,7 @@ describe('Teaching search page', () => {
             teachingStore: { search116 },
             search_string: 'Meier',
             selected_import116: [11, 22],
-        }
-        ctx.search = function () {
-            return (Search as any).methods.search.call(ctx)
+            loadResults: (Search as any).methods.loadResults,
         }
 
         ;(Search as any).methods.search.call(ctx)

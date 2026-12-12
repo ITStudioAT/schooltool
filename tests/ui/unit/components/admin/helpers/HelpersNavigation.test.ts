@@ -240,7 +240,7 @@ describe('Helpers navigation', () => {
             name: `Prüfung ${String(index + 1).padStart(2, '0')}`,
             selected_classes: index === 0 ? ['8A', '8B-DG'] : [],
         }))
-        const getMatura = vi.spyOn(axios, 'get').mockResolvedValue({ data: { ready: true, sessions } })
+        const getMatura = vi.spyOn(axios, 'get').mockResolvedValue({ data: { ready: true, can_plan: true, sessions } })
 
         const { router } = await renderPage('/admin/helpers', maturaFeatures, true)
 
@@ -305,8 +305,8 @@ describe('Helpers navigation', () => {
     })
 
     it('creates only basic matura data and returns to the list after saving', async () => {
-        const list = vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: { ready: true, sessions: [] } })
-            .mockResolvedValue({ data: { ready: true, sessions: [matura] } })
+        const list = vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: { ready: true, can_plan: true, sessions: [] } })
+            .mockResolvedValue({ data: { ready: true, can_plan: true, sessions: [matura] } })
         const save = vi.spyOn(axios, 'post').mockResolvedValue({ data: { id: 1 } })
         const { router } = await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
         await screen.findByText('Für dieses Schuljahr sind noch keine Maturen angelegt.')
