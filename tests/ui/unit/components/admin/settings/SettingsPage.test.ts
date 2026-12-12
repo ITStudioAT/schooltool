@@ -174,14 +174,13 @@ describe('Admin settings page', () => {
         expect(screen.queryByText('Anmeldetool')).not.toBeInTheDocument()
     })
 
-    it('builds the general sub navigation with only module visibility', () => {
+    it('shows module visibility and the Version 4 design settings in the general sub navigation', () => {
         const items = (Settings as any).computed.generalNavigationItems.call({})
 
-        expect(items.map((item: { key: string }) => item.key)).toEqual(['module_visibility'])
-        expect(items[0]).toMatchObject({
-            key: 'module_visibility',
-            label: 'Sichtbarkeit Modul',
-        })
+        expect(items).toEqual([
+            { key: 'module_visibility', label: 'Sichtbarkeit Modul' },
+            { key: 'admin_design', label: 'Admin – neues Design, Version 4' },
+        ])
     })
 
     it.each([

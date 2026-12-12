@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.56.23
+
+- Laravel Pint für die Entwicklungs- und CI-Prüfungen auf die korrigierte Version aktualisiert.
+- Der Einstellungstest prüft jetzt auch den Menüpunkt für das neue Admin-Design.
+
 ## 3.56.22
 
 - Das neue Admin-Design bietet eine kompakte Startseite, fünf speicherbare Farbschemata und Schnellzugriffe auf Hopp, Profil und Abmelden. Die installierte Version steht in der Titelleiste.
