@@ -120,10 +120,12 @@ test('admin can approve a deleted student and restore grades attendance work gro
     $before = DB::table('users')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
     $this->postJson(recoveryResolveUrl($backup), $selection)->assertSuccessful();
     $this->postJson(recoveryResolveUrl($backup), $selection)->assertStatus(428);
+    expect(DB::table('users')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all())->toBe($before);
     $audit = AdminUserChangeAudit::query()->where('event', 'personal_backup_mappings_changed')->sole();
     expect($audit->actor_id)->toBe($this->admin->id)->and($audit->target_id)->toBe($this->owner->id)
         ->and($audit->before['student_mappings'])->toBe([])->and($audit->after['student_mappings'])->toBe([$id => $this->target->id]);
     confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
+    $before = DB::table('users')->orderBy('id')->get()->map(fn (object $row): array => (array) $row)->all();
     $this->postJson('/api/admin/teaching/personal-backups/'.$backup->id.'/restore', ['confirm_restore' => true])->assertSuccessful();
 
     expect($this->membership->fresh()->user_id)->toBe($this->target->id)

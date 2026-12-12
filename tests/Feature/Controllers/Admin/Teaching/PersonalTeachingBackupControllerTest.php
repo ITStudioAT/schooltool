@@ -48,6 +48,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -546,7 +547,7 @@ test('personal backup deletion leaves a pending recovery available even with a v
     expect(AdminUserChangeAudit::where('event', 'personal_backup_deleted')->exists())->toBeFalse();
 });
 
-test('personal backup download checks the password and configured second email factor of its owner', function () {
+test('a teacher confirms personal backup download and email delivery with an authenticator', function () {
     Notification::fake();
     $this->owner->forceFill(['is_2fa' => true, 'email_2fa' => 'factor@example.test'])->save();
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
@@ -558,12 +559,17 @@ test('personal backup download checks the password and configured second email f
         'target_id' => $backup->id,
     ];
     $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'wrong-password'])->assertUnprocessable();
+    $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'password'])->assertStatus(428);
+    Notification::assertNothingSent();
+    $secret = enrollTestAuthenticator($this->owner);
+    $authenticator = new Google2FA;
     $start = $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'password'])
-        ->assertOk()->assertJson(['confirmed' => false, 'factor' => 'email']);
+        ->assertOk()->assertJson(['confirmed' => false, 'factor' => 'authenticator']);
     carryAdminSessionCookie($this, $start);
     $this->getJson($download)->assertStatus(428);
+    $exportCodeTime = $authenticator->getTimestamp();
     $response = $this->postJson('/api/admin/users/confirm-security', [
-        ...$confirmation, 'password' => 'password', 'code' => lastAdminEmailCode(),
+        ...$confirmation, 'password' => 'password', 'code' => $authenticator->oathTotp($secret, $exportCodeTime),
     ])->assertOk()->assertJsonPath('confirmed', true);
     carryAdminSessionCookie($this, $response);
     $this->get($download)->assertDownload("unterricht-sicherung-{$backup->id}.schooltool");
@@ -571,11 +577,9 @@ test('personal backup download checks the password and configured second email f
     $this->postJson($send)->assertStatus(428);
 
     $confirmation['context'] = ['delivery' => 'email'];
-    $start = $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'password'])
-        ->assertOk()->assertJson(['confirmed' => false, 'factor' => 'email']);
-    carryAdminSessionCookie($this, $start);
+    $deliveryCodeTime = max($authenticator->getTimestamp(), $exportCodeTime + 1);
     $confirmed = $this->postJson('/api/admin/users/confirm-security', [
-        ...$confirmation, 'password' => 'password', 'code' => lastAdminEmailCode(),
+        ...$confirmation, 'password' => 'password', 'code' => $authenticator->oathTotp($secret, $deliveryCodeTime),
     ])->assertOk()->assertJsonPath('confirmed', true);
     carryAdminSessionCookie($this, $confirmed);
     $this->getJson($download)->assertStatus(428);
@@ -591,7 +595,7 @@ test('personal restore requires explicit confirmation before changing records', 
     expect($course->fresh()->title)->toBe('Aktueller Stand');
 });
 
-test('personal restore requires its own current password and configured second-factor proof for the matching backup', function () {
+test('a teacher restores only the backup confirmed with the current password and a fresh authenticator code', function () {
     Notification::fake();
     $this->owner->forceFill(['is_2fa' => true, 'email_2fa' => 'factor@example.test'])->save();
     $course = TeachingCourse::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->owner->id]);
@@ -607,19 +611,23 @@ test('personal restore requires its own current password and configured second-f
     $confirmUrl = '/api/admin/users/confirm-security';
 
     $export = [...$confirmation, 'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT];
-    $response = $this->postJson($confirmUrl, $export)->assertOk()->assertJsonPath('factor', 'email');
-    carryAdminSessionCookie($this, $response);
-    $response = $this->postJson($confirmUrl, [...$export, 'code' => lastAdminEmailCode()])->assertOk()->assertJsonPath('confirmed', true);
+    $review = $this->getJson("/api/admin/teaching/personal-backups/{$backup->id}/restore-review")->assertOk()->json('data');
+    $restore = [...$confirmation, 'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, 'context' => ['mapping_digest' => $review['mapping_digest']]];
+    $this->postJson($confirmUrl, $restore)->assertStatus(428);
+    Notification::assertNothingSent();
+    $secret = enrollTestAuthenticator($this->owner);
+    $authenticator = new Google2FA;
+    $exportCodeTime = $authenticator->getTimestamp();
+    $exportCode = $authenticator->oathTotp($secret, $exportCodeTime);
+    $response = $this->postJson($confirmUrl, [...$export, 'code' => $exportCode])->assertOk()->assertJsonPath('confirmed', true);
     carryAdminSessionCookie($this, $response);
     $this->postJson($url, $selection)->assertStatus(428);
 
-    $review = $this->getJson("/api/admin/teaching/personal-backups/{$backup->id}/restore-review")->assertOk()->json('data');
-    $restore = [...$confirmation, 'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, 'context' => ['mapping_digest' => $review['mapping_digest']]];
     $this->postJson($confirmUrl, [...$restore, 'password' => 'wrong-password'])->assertUnprocessable()->assertJsonValidationErrors('password');
-    $response = $this->postJson($confirmUrl, $restore)->assertOk()->assertJson(['confirmed' => false, 'factor' => 'email']);
-    carryAdminSessionCookie($this, $response);
     $this->postJson($url, $selection)->assertStatus(428);
-    $response = $this->postJson($confirmUrl, [...$restore, 'code' => lastAdminEmailCode()])->assertOk()->assertJsonPath('confirmed', true);
+    $this->postJson($confirmUrl, [...$restore, 'code' => $exportCode])->assertUnprocessable()->assertJsonValidationErrors('code');
+    $restoreCodeTime = max($authenticator->getTimestamp(), $exportCodeTime + 1);
+    $response = $this->postJson($confirmUrl, [...$restore, 'code' => $authenticator->oathTotp($secret, $restoreCodeTime)])->assertOk()->assertJsonPath('confirmed', true);
     carryAdminSessionCookie($this, $response);
     $this->postJson("/api/admin/teaching/personal-backups/{$otherBackup->id}/restore", $selection)->assertStatus(428);
     expect($course->fresh()->title)->toBe('Aktueller Stand');

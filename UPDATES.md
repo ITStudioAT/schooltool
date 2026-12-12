@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.28
+
+- Die Freigabetests für persönliche Unterrichtssicherungen prüfen Download, Versand und Wiederherstellung mit der verpflichtenden Authenticator-Bestätigung für Lehrkräfte.
+
 ## 3.56.27
 
 - Die Bistro-Verwaltung verwendet beim Hinzufügen von Buchungen das aktive Schuljahr der Schule für die Kinderauswahl. Die Freigabetests decken auch die eingeschränkten Kontodaten und Anmeldewege der betroffenen Rollen ab.

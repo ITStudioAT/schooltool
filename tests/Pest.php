@@ -48,20 +48,27 @@ function carryAdminSessionCookie(TestCase $test, TestResponse $response): void
     $test->withCredentials()->withUnencryptedCookie($cookie->getName(), $cookie->getValue());
 }
 
-/** @param array<string, mixed>|null $context */
-function confirmSensitiveAdminAction(TestCase $test, User $actor, string $purpose, ?int $targetId = null, ?array $context = null): void
+function enrollTestAuthenticator(User $actor): string
 {
     $secret = app(TwoFactorAuthenticationProvider::class)->generateSecretKey();
     $actor->forceFill([
         'two_factor_secret' => Fortify::currentEncrypter()->encrypt($secret),
         'two_factor_confirmed_at' => now(),
     ])->save();
+
+    return $secret;
+}
+
+/** @param array<string, mixed>|null $context */
+function confirmSensitiveAdminAction(TestCase $test, User $actor, string $purpose, ?int $targetId = null, ?array $context = null, string $password = 'password'): void
+{
+    $secret = enrollTestAuthenticator($actor);
     $test->withHeader('Origin', config('app.url'))->actingAs($actor, 'sanctum')->actingAs($actor, 'web');
     $response = $test->postJson('/api/admin/users/confirm-security', [
         'purpose' => $purpose,
         'target_id' => $targetId,
         'context' => $context,
-        'password' => 'password',
+        'password' => $password,
         'code' => (new Google2FA)->getCurrentOtp($secret),
     ])->assertOk()->assertJsonPath('confirmed', true);
     carryAdminSessionCookie($test, $response);
@@ -69,14 +76,10 @@ function confirmSensitiveAdminAction(TestCase $test, User $actor, string $purpos
 
 function confirmPersonalTeachingBackupRestore(TestCase $test, User $actor, int $backupId, string $password = 'password'): void
 {
-    $test->withHeader('Origin', config('app.url'))->actingAs($actor, 'sanctum')->actingAs($actor, 'web');
-    $response = $test->postJson('/api/admin/users/confirm-security', [
-        'purpose' => ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE,
-        'target_id' => $backupId,
-        'context' => app(PersonalTeachingBackupRecoveryService::class)->restoreContext(PersonalTeachingBackup::query()->findOrFail($backupId)),
-        'password' => $password,
-    ])->assertOk()->assertJsonPath('confirmed', true);
-    carryAdminSessionCookie($test, $response);
+    $backup = PersonalTeachingBackup::query()->findOrFail($backupId);
+    $context = app(PersonalTeachingBackupRecoveryService::class)->restoreContext($backup);
+
+    confirmSensitiveAdminAction($test, $actor, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, $backupId, $context, $password);
 }
 
 function startAdminEmailLogin(TestCase $test, User $user): string
