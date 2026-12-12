@@ -36,8 +36,13 @@ class AdminEmailCodes
             AdminEmailCodePurpose::SchoolRegistrationLogin,
         ], true);
 
+        $publicRegistration = $context !== null && in_array($purpose, [
+            AdminEmailCodePurpose::SchoolRegistration,
+            AdminEmailCodePurpose::RestaurantRegistration,
+        ], true);
+
         try {
-            return $cache->lock($subject, 10)->block(3, function () use ($cache, $subject, $key, $user, $address, $context, $replacesContext, $publicRequest): string {
+            return $cache->lock($subject, 10)->block(3, function () use ($cache, $subject, $key, $user, $address, $context, $replacesContext, $publicRequest, $publicRegistration): string {
                 $issueKey = ($publicRequest ? $key : $subject).':issued';
                 $cache->add($issueKey, 0, now()->addMinutes(self::LIFETIME_MINUTES));
                 abort_if((int) $cache->get($issueKey) >= self::MAX_ISSUES, 429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.');
@@ -49,6 +54,9 @@ class AdminEmailCodes
                     abort_if((int) $cache->get($deliveryKey) >= self::MAX_ISSUES
                         && ! $cache->add($deliveryKey.':cooldown', true, 30), 429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.');
                     $cache->increment($deliveryKey);
+                }
+                if ($publicRegistration) {
+                    $this->reservePublicRegistrationDelivery((int) $user->school_id);
                 }
                 $cache->increment($issueKey);
 
@@ -86,6 +94,18 @@ class AdminEmailCodes
         } catch (LockTimeoutException) {
             abort(429, 'Bitte versuchen Sie es erneut.');
         }
+    }
+
+    public function reservePublicRegistrationDelivery(int $schoolId): void
+    {
+        $cache = Cache::store('database');
+        $minute = intdiv(now()->timestamp, 60);
+        $key = "public-registration-deliveries:{$schoolId}:{$minute}";
+
+        $cache->add($key, 0, 120);
+        $reserved = $cache->increment($key);
+        abort_unless(is_int($reserved), 503, 'Der Bestätigungscode konnte nicht gesendet werden.');
+        abort_if($reserved > (int) config('schooltool.public_registration_code_limit'), 429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.');
     }
 
     public function verify(

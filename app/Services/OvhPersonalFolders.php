@@ -72,6 +72,8 @@ class OvhPersonalFolders
             abort_unless($parent === '' || $this->directoryExists($client, "$root/$parent"), 404, 'Der ausgewählte Ordner ist nicht mehr vorhanden.');
             $this->assertUnused($client, $target);
 
+            app(UploadMalwareScanner::class)->assertClean($file->getPathname());
+
             $body = fopen($file->getPathname(), 'rb');
             if ($body === false) {
                 throw new RuntimeException;

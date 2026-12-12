@@ -122,6 +122,12 @@ class RegisterService
             ->orderBy('from')
             ->get();
 
+        if (! $register->show_supervisor) {
+            $registerDates->each(function (RegisterDate $date): void {
+                $date->supervisor = null;
+            });
+        }
+
         $dates = $registerDates
             ->pluck('date')
             ->unique()

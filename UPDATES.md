@@ -1,5 +1,14 @@
 # UPDATES
 
+## 3.56.17
+
+### Sicherheit
+
+- Material-Bildimporte verbinden sich mit dem geprüften öffentlichen Ziel, begrenzen den Download und akzeptieren nur unterstützte Rasterbilder. Ein eingerichteter Virenscanner prüft weitere Datei- und PDF-Uploads.
+- Schul- und Bistro-Neuregistrierungen begrenzen den Versand von Bestätigungscodes gemeinsam pro Schule.
+- Öffentliche Anmeldeseiten bereinigen gespeicherte Beschreibungen. Geschützte Antworten erhalten strengere Cache-Vorgaben und der Abruf externer ABA-Quellen begrenzt die Antwortgröße.
+- Angemeldete Lernende behalten ihren regulären Spielzugang, wenn das Limit für externe Gäste erreicht ist.
+
 ## 3.56.16
 
 ### Tests

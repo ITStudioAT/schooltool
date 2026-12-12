@@ -17,6 +17,7 @@ use App\Models\User;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
 
@@ -50,8 +51,17 @@ test('stores a private original PDF only for the selected Sokrates entry', funct
     $this->post($url, [...$payload, 'sokrates_pdf' => UploadedFile::fake()->createWithContent('falsch.pdf', 'Keine PDF')], ['Accept' => 'application/json'])
         ->assertUnprocessable()->assertJsonValidationErrors('sokrates_pdf');
 
+    config(['schooltool.upload_scanner' => 'configured-scanner']);
+    Process::fake(['*' => Process::sequence()->push(Process::result(exitCode: 1))->push(Process::result(exitCode: 0))]);
+    $this->post($url, [...$payload, 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
+        ->assertUnprocessable()->assertJsonValidationErrors('file');
+    expect(TeachingCourseStudentEntry::whereNotNull('sokrates_pdf_path')->count())->toBe(0);
+    Storage::disk($diskName)->assertDirectoryEmpty('/');
+
     $created = $this->post($url, [...$payload, 'sokrates_pdf' => $pdf()], ['Accept' => 'application/json'])
         ->assertCreated()->assertJsonPath('data.has_sokrates_pdf', true)->assertJsonMissingPath('data.sokrates_pdf_path');
+    Process::assertRanTimes(fn ($process) => ($process->command[0] ?? null) === 'configured-scanner', 2);
+    config(['schooltool.upload_scanner' => null]);
     $entry = TeachingCourseStudentEntry::findOrFail($created->json('data.id'));
     $originalPath = $entry->sokrates_pdf_path;
     expect(Storage::disk($diskName)->get($originalPath))->toBe($bytes)

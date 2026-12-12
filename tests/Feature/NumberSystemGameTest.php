@@ -459,6 +459,11 @@ test('untouched zero switches and empty weight selections are valid saved answer
     $run = NumberSystemGameRun::findOrFail($joined['id']);
     $draft = nsGameDraft($run->puzzles[0]);
     $draft[$found[1]] = $joined['draft'][$found[1]];
+    if ($widget === 'weights') {
+        $invalid = array_replace($draft, [$found[1] => ['10000']]);
+        $this->postJson('/api/number-systems/runs/'.$run->id, nsGameUpdate($run, 'draft', ['draft' => $invalid]))->assertUnprocessable();
+        expect($run->fresh()->draft[$found[1]])->toBe([]);
+    }
     $this->postJson('/api/number-systems/runs/'.$run->id, nsGameUpdate($run, 'answer', ['draft' => $draft]))->assertOk()->assertJsonPath('run.solved', true);
 })->with(['bits', 'weights']);
 

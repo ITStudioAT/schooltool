@@ -8,6 +8,7 @@ use App\Models\Schoolyear;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Services\AdminEmailCodes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -1270,6 +1271,21 @@ it('creates a dedicated parent lunch user from import116 contact data without re
         ->and($user->restaurant_confirmed_at)->not->toBeNull();
 
     assertRestaurantConfirmationMailSent('parent-skip-confirm@test.local');
+});
+
+it('uses the shared school delivery limit for manual restaurant registrations', function () {
+    $this->freezeTime();
+    config(['schooltool.public_registration_code_limit' => 1]);
+    app(AdminEmailCodes::class)->reservePublicRegistrationDelivery($this->school->id);
+
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
+        'data' => [
+            'school_id' => $this->school->id,
+            'email' => 'registration@example.test',
+        ],
+    ])->assertTooManyRequests();
+
+    Notification::assertNothingSent();
 });
 
 it('sends a confirmation code for an unknown manual registration without saving the user', function () {

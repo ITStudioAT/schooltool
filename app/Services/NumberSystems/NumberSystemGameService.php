@@ -289,7 +289,12 @@ class NumberSystemGameService
             if ($value === null) {
                 continue;
             }
-            abort_unless(is_string($value) && mb_strlen($value) <= 500 || $field['widget'] === 'weights' && is_array($value) && count($value) <= 12 && count(array_filter($value, fn ($item): bool => is_int($item) || is_string($item) && ctype_digit($item))) === count($value), 422, 'Der Eingabewert hat kein gültiges Format.');
+            $valid = $field['widget'] === 'weights'
+                ? is_array($value) && array_is_list($value) && count($value) <= 12
+                    && count(array_filter($value, static fn (mixed $item): bool => is_int($item)
+                        || is_string($item) && strlen($item) <= 4 && ctype_digit($item))) === count($value)
+                : is_string($value) && mb_strlen($value) <= 500;
+            abort_unless($valid, 422, 'Der Eingabewert hat kein gültiges Format.');
             $clean[$field['name']] = $value;
         }
 

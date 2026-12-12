@@ -15,6 +15,7 @@ use GuzzleHttp\Psr7\Utils;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Psr\Http\Message\RequestInterface;
@@ -478,6 +479,13 @@ it('uploads to the exact personal root or active subfolder for either login with
     $this->actingAs(personalFolderAccount());
     $upload('', 'Fremd.txt', 'file')->assertNotFound();
     $this->actingAs($owner);
+    config(['schooltool.upload_scanner' => 'configured-scanner']);
+    Process::fake(['*' => Process::result(exitCode: 2)]);
+    $upload('', 'Pruefdatei.txt', 'ordinary text')->assertServiceUnavailable();
+    Process::assertRanTimes(fn ($process) => ($process->command[0] ?? null) === 'configured-scanner', 1);
+    expect($bucket->objects)->not->toHaveKey($root.'Pruefdatei.txt');
+    config(['schooltool.upload_scanner' => null]);
+
     $upload('', 'Notizen.txt', 'at root')->assertCreated()->assertJsonPath('path', 'Notizen.txt');
     $upload('Materialien /../', 'Falsches Ziel.txt', 'path')->assertUnprocessable();
     $this->actingAs($linked);

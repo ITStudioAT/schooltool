@@ -56,6 +56,7 @@ class FetchSourceContent
                     'allow_redirects' => false,
                     'proxy' => '',
                     'stream' => false,
+                    'decode_content' => false,
                     'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$ip}"]],
                     'progress' => static function ($total, $downloaded): void {
                         if ($total > self::MAX_RESPONSE_BYTES || $downloaded > self::MAX_RESPONSE_BYTES) {
@@ -63,8 +64,13 @@ class FetchSourceContent
                         }
                     },
                 ])
-                ->withHeaders(['User-Agent' => self::USER_AGENT])
+                ->withHeaders(['User-Agent' => self::USER_AGENT, 'Accept-Encoding' => 'identity'])
                 ->get($target['url']);
+
+            $encoding = strtolower(trim($response->header('Content-Encoding') ?? ''));
+            if ($encoding !== '' && $encoding !== 'identity') {
+                return $this->skipped($source['source_id'], $url, 'Die Quelle hat ein nicht unterstütztes Antwortformat gesendet.');
+            }
 
             $durationMs = (int) round(microtime(true) * 1000) - $startMs;
             $successful = $response->successful();
@@ -85,7 +91,7 @@ class FetchSourceContent
                 'skipped' => false,
                 'error' => $successful ? null : "HTTP {$response->status()}",
             ];
-        } catch (\Throwable $e) {
+        } catch (\Throwable) {
             $durationMs = (int) round(microtime(true) * 1000) - $startMs;
 
             return [
@@ -98,7 +104,7 @@ class FetchSourceContent
                 'content_length' => null,
                 'fetch_duration_ms' => $durationMs,
                 'skipped' => false,
-                'error' => 'Verbindungsfehler: '.class_basename($e).': '.$e->getMessage(),
+                'error' => 'Verbindungsfehler beim Abruf der Quelle.',
             ];
         }
     }

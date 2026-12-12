@@ -72,11 +72,15 @@ test('app service provider registers rate limiters', function () {
     ]);
     $authenticationRequest->server->set('REMOTE_ADDR', '127.0.0.1');
     $authenticationLimits = $authenticationLimiter($authenticationRequest);
+    $flowUuid = 'c59a0bcb-bf68-4f69-be03-de2eb074d03f';
     $sepaRequest = Request::create('/api/homepage/restaurant/sepa/store', 'POST', [
-        'data' => ['flow_uuid' => 'flow-uuid'],
+        'data' => ['flow_uuid' => $flowUuid],
     ]);
     $sepaRequest->server->set('REMOTE_ADDR', '127.0.0.1');
     $sepaLimits = $sepaFlowLimiter($sepaRequest);
+    $sepaRequest->server->set('REMOTE_ADDR', '192.0.2.21');
+    $sepaLimitsFromAnotherIp = $sepaFlowLimiter($sepaRequest);
+    $invalidSepaRequest = Request::create('/api/homepage/restaurant/sepa/store', 'POST', ['data' => ['flow_uuid' => 'not-a-uuid']]);
 
     expect($apiIpLimit->key)->toBe('127.0.0.1')
         ->and($globalLimit->maxAttempts)->toBe(1000)
@@ -86,6 +90,9 @@ test('app service provider registers rate limiters', function () {
         ->and($authenticationLimits[0]->key)->toContain('user@example.test')
         ->and($authenticationLimits[1]->maxAttempts)->toBe(60)
         ->and($sepaLimits[0]->maxAttempts)->toBe(10)
-        ->and($sepaLimits[0]->key)->toContain('flow-uuid')
-        ->and($sepaLimits[1]->maxAttempts)->toBe(30);
+        ->and($sepaLimits[0]->key)->toContain($flowUuid)
+        ->and($sepaLimits[1]->maxAttempts)->toBe(30)
+        ->and($sepaLimits[2]->maxAttempts)->toBe(12)
+        ->and($sepaLimitsFromAnotherIp[2]->key)->toBe($sepaLimits[2]->key)
+        ->and($sepaFlowLimiter($invalidSepaRequest))->toHaveCount(2);
 });

@@ -43,6 +43,8 @@ class TeachingSokratesPdf
 
     public function save(TeachingCourseStudentEntry $entry, array $attributes, UploadedFile $pdf): TeachingCourseStudentEntry
     {
+        app(UploadMalwareScanner::class)->assertClean($pdf->getPathname());
+
         return $this->rollback->transaction(function () use ($entry, $attributes, $pdf): TeachingCourseStudentEntry {
             if ($entry->exists) {
                 $entry = TeachingCourseStudentEntry::query()->lockForUpdate()->findOrFail($entry->id);

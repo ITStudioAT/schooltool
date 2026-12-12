@@ -4,6 +4,7 @@ namespace App\Services\Teaching;
 
 use App\Models\TeachingCurriculum;
 use App\Models\TeachingCurriculumDocument;
+use App\Services\UploadMalwareScanner;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -119,6 +120,11 @@ class CurriculumUnitFileService
         string $unitId,
         array $files
     ): Collection {
+        $scanner = app(UploadMalwareScanner::class);
+        foreach ($files as $file) {
+            $scanner->assertClean($file->getPathname());
+        }
+
         $diskName = trim((string) config('filesystems.default')) ?: 'local';
         $storedPaths = [];
 

@@ -564,9 +564,12 @@ class TeachingWorkMarkdownImport
             $directory = "teaching/work_evaluations/{$work->teachingCourse->school_id}/{$work->id}";
             $path = $directory.'/'.$pdf['sha256'].'.pdf';
             if (! Storage::disk('local')->exists($path)) {
-                $createdPaths[] = $path;
                 $index = array_search($pdf, $pdfs, true);
-                if ($uploads[$index]->storeAs($directory, $pdf['sha256'].'.pdf', 'local') !== $path) {
+                $upload = $uploads[$index];
+                app(UploadMalwareScanner::class)->assertClean($upload->getPathname());
+
+                $createdPaths[] = $path;
+                if ($upload->storeAs($directory, $pdf['sha256'].'.pdf', 'local') !== $path) {
                     $this->reject('Auswertungs-PDF konnte nicht gespeichert werden.');
                 }
             }

@@ -29,6 +29,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -3242,8 +3243,11 @@ test('powerpoint attachment preview is rendered as html', function () {
     expect(strtolower((string) $response->headers->get('content-type')))->toContain('text/html');
 });
 
-test('adding remote image attachment stores image file from url', function () {
+test('remote image attachment validates downloaded bytes and scans before storage', function (int $scanExitCode, string $content, int $status) {
     Storage::fake('local');
+    SchoolTool::query()->updateOrCreate(['school_id' => $this->school->id], ['material_max_file_upload_size' => 1]);
+    config(['schooltool.upload_scanner' => 'configured-scanner']);
+    Process::fake(['*' => Process::result(exitCode: $scanExitCode)]);
 
     $this->mock(RemoteUrlGuard::class)
         ->shouldReceive('resolve')
@@ -3256,11 +3260,24 @@ test('adding remote image attachment stores image file from url', function () {
             'ip' => '93.184.216.34',
         ]);
 
-    Http::fake([
-        'https://example.org/*' => Http::response('fake-image-bytes', 200, [
-            'Content-Type' => 'image/jpeg',
-        ]),
-    ]);
+    $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLuoAAAAASUVORK5CYII=', true);
+    Http::preventStrayRequests();
+    Http::fake(function ($request, array $options) use ($content, $png) {
+        expect($request->header('Accept-Encoding'))->toBe(['identity'])
+            ->and($options['proxy'])->toBe('')
+            ->and($options['allow_redirects'])->toBeFalse()
+            ->and($options['curl'][CURLOPT_RESOLVE])->toBe(['example.org:443:93.184.216.34'])
+            ->and($options['progress'](0, 0))->toBeFalse()
+            ->and($options['sink'])->toBeString();
+
+        $body = match ($content) {
+            'image' => $png,
+            'text' => 'A plain text document.',
+            'too-large' => str_repeat('A', 1025),
+        };
+
+        return Http::response($body, 200, ['Content-Type' => 'image/jpeg']);
+    });
 
     $card = MaterialCard::factory()->create([
         'school_id' => $this->school->id,
@@ -3278,22 +3295,46 @@ test('adding remote image attachment stores image file from url', function () {
         ],
     ]);
 
-    $response->assertStatus(200)
-        ->assertJsonFragment([
-            'attachment_type' => 'file',
-            'name' => 'Diagramm aus Web',
-            'mime_type' => 'image/jpeg',
-            'source_url' => 'https://example.org/media/diagramm.jpg',
-        ]);
+    $response->assertStatus($status);
+    if ($status !== 200) {
+        $response->assertJsonValidationErrors($content === 'image' ? 'file' : 'data.url');
+        if ($content === 'too-large') {
+            expect($response->json('errors')['data.url'][0])->toBe('Bild überschreitet die maximal erlaubte Uploadgröße.');
+        }
+        expect($card->attachments()->count())->toBe(0);
+        Storage::disk('local')->assertDirectoryEmpty('/');
+        if ($content === 'image') {
+            Process::assertRanTimes(fn ($process) => ($process->command[0] ?? null) === 'configured-scanner', 1);
+        } else {
+            Process::assertNothingRan();
+        }
+
+        return;
+    }
+
+    $response->assertJsonFragment([
+        'attachment_type' => 'file',
+        'name' => 'Diagramm aus Web',
+        'mime_type' => 'image/png',
+        'source_url' => 'https://example.org/media/diagramm.jpg',
+    ]);
 
     $attachmentId = $response->json('id');
     $attachment = MaterialCardAttachment::findOrFail($attachmentId);
 
     Storage::disk('local')->assertExists($attachment->file_path);
-    expect($attachment->url)->toBeNull()
+    Process::assertRanTimes(fn ($process) => ($process->command[0] ?? null) === 'configured-scanner', 1);
+    expect($attachment->file_path)->toEndWith('.png')
+        ->and(Storage::disk('local')->get($attachment->file_path))->toBe($png)
+        ->and($attachment->url)->toBeNull()
         ->and($attachment->source_url)->toBe('https://example.org/media/diagramm.jpg')
         ->and($attachment->downloaded_at)->not->toBeNull();
-});
+})->with([
+    'detected image' => [0, 'image', 200],
+    'mislabeled ordinary text' => [0, 'text', 422],
+    'oversized body' => [0, 'too-large', 422],
+    'scanner rejection' => [1, 'image', 422],
+]);
 
 test('remote image attachment rejects private network urls before sending a request', function () {
     Storage::fake('local');
@@ -3419,6 +3460,13 @@ test('file attachment replacement validation keeps the old file', function () {
     $this->postJson('/api/admin/materials/attachments/'.$attachment->id.'/file')
         ->assertInvalid(['file']);
 
+    config(['schooltool.upload_scanner' => 'configured-scanner']);
+    Process::fake(['*' => Process::result(exitCode: 2)]);
+    $this->post('/api/admin/materials/attachments/'.$attachment->id.'/file', [
+        'file' => UploadedFile::fake()->createWithContent('Ersatz.txt', 'Local test document.'),
+    ], ['Accept' => 'application/json'])->assertServiceUnavailable();
+
+    Process::assertRanTimes(fn ($process) => ($process->command[0] ?? null) === 'configured-scanner', 1);
     expect($attachment->fresh()->file_path)->toBe($oldPath);
     Storage::disk('local')->assertExists($oldPath);
 });

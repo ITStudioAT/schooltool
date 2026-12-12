@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '3.56.16',
+    'version' => '3.56.17',
     'windows_explorer_msix_sha256' => null,
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),
@@ -23,6 +23,7 @@ return [
     'licence_free_activation_date' => '2026-07-10',
     'upload_scanner' => env('SCHOOLTOOL_UPLOAD_SCANNER'),
     'number_system_guest_limit' => 80,
+    'public_registration_code_limit' => 60,
     'unconfirmed_sepa_retention_days' => 30,
     'chunk_uploads' => [
         'default_max_size_kb' => 102400,

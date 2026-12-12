@@ -85,6 +85,31 @@ beforeEach(function () {
     Notification::fake();
 });
 
+it('limits new registration mail per school and preserves the login of a verified account', function () {
+    $this->freezeTime();
+    config(['schooltool.public_registration_code_limit' => 2]);
+
+    $requestCode = fn (string $email) => $this->withHeader('Origin', config('app.url'))
+        ->postJson('/api/homepage/register/check_email', ['data' => [
+            'step' => 'EMAIL',
+            'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
+            'email' => $email,
+        ]]);
+
+    $requestCode('first@example.test')->assertOk()->assertJsonPath('step', 'EMAIL_TOKEN');
+    $requestCode('second@example.test')->assertOk()->assertJsonPath('step', 'EMAIL_TOKEN');
+    $requestCode('third@example.test')->assertTooManyRequests();
+    Notification::assertCount(2);
+
+    $requestCode($this->user->email)->assertOk()->assertJsonPath('step', 'EMAIL_TOKEN');
+    Notification::assertCount(3);
+
+    $this->travel(1)->minute();
+    $requestCode('third@example.test')->assertOk()->assertJsonPath('step', 'EMAIL_TOKEN');
+    Notification::assertCount(4);
+});
+
 it('does not open a registration session or send mail for a foreign or closed registration', function () {
     $foreign = Register::factory()->create([
         'school_id' => School::factory()->create()->id,
@@ -617,6 +642,14 @@ describe('loadRegisterAndUser', function () {
         $response->assertStatus(200);
     });
 });
+
+it('sends supervisor names only when the register permits them', function (bool $showSupervisor) {
+    $this->register->update(['show_supervisor' => $showSupervisor]);
+
+    $this->actingAs($this->user)->getJson('/api/homepage/register/load_register_and_user')->assertOk()
+        ->assertJsonPath('register_dates.0.supervisor', $showSupervisor ? $this->registerDate->supervisor : null)
+        ->assertJsonPath('register_dates.0.id', $this->registerDate->id);
+})->with([false, true]);
 
 describe('book', function () {
     it('returns 401 when user is not authenticated', function () {

@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpWord\IOFactory as WordIOFactory;
 use PhpOffice\PhpWord\PhpWord;
@@ -67,6 +68,25 @@ beforeEach(function () {
             ]],
         ]],
     ]);
+});
+
+test('a configured scanner rejects the whole curriculum upload before any file is stored', function () {
+    Storage::fake('local');
+    Config::set('filesystems.default', 'local');
+    Config::set('schooltool.upload_scanner', 'configured-scanner');
+    Process::fake(['*' => Process::sequence()->push(Process::result(exitCode: 0))->push(Process::result(exitCode: 1))]);
+
+    $endpoint = "/api/admin/teaching/curricula/{$this->curriculum->id}/topics/topic-1/units/unit-1/files";
+    $this->actingAs($this->teacher, 'sanctum')->post($endpoint, [
+        'files' => [
+            UploadedFile::fake()->createWithContent('Notizen.txt', 'First ordinary document.'),
+            UploadedFile::fake()->createWithContent('Aufgaben.txt', 'Second ordinary document.'),
+        ],
+    ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('file');
+
+    Process::assertRanTimes(fn ($process) => ($process->command[0] ?? null) === 'configured-scanner', 2);
+    expect($this->curriculum->documents()->count())->toBe(0);
+    Storage::disk('local')->assertDirectoryEmpty('/');
 });
 
 test('teacher uploads and lists multiple files for one curriculum unit on the configured disk', function (string $disk) {

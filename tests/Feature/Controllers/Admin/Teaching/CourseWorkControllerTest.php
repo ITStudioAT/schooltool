@@ -22,6 +22,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
@@ -1333,7 +1334,7 @@ test('JSON assessment checks PDF presence hash MIME and upload transport limits'
         ->and(Storage::disk('local')->allFiles())->toBe([]);
 })->with(['missing', 'hash', 'mime', 'transport']);
 
-test('JSON assessment PDF failure rolls back all evaluations receipts and newly stored files', function () {
+test('JSON assessment PDF failure rolls back all evaluations receipts and newly stored files', function (string $failure) {
     $work = prepareWorkEvaluationImport($this);
     $package = jsonAssessmentForWork($this, $work);
     $package['records'][0]['email_collected_at'] = '2026-10-06T21:50:00Z';
@@ -1347,14 +1348,23 @@ test('JSON assessment PDF failure rolls back all evaluations receipts and newly 
     $before = $work->fresh()->toArray();
     $entries = TeachingCourseStudentEntry::where('teaching_course_work_id', $work->id)->get()->toArray();
     $disk = Storage::disk('local');
-    Storage::shouldReceive('disk')->with('local')->andReturn($mock = Mockery::mock($disk)->makePartial());
-    $mock->shouldReceive('putFileAs')->once()->passthru()->ordered();
-    $mock->shouldReceive('putFileAs')->once()->andReturn(false)->ordered();
+    if ($failure === 'scanner') {
+        config(['schooltool.upload_scanner' => 'configured-scanner']);
+        Process::fake(['*' => Process::sequence()->push(Process::result())->push(Process::result(exitCode: 1))]);
+    } else {
+        Storage::shouldReceive('disk')->with('local')->andReturn($mock = Mockery::mock($disk)->makePartial());
+        $mock->shouldReceive('putFileAs')->once()->passthru()->ordered();
+        $mock->shouldReceive('putFileAs')->once()->andReturn(false)->ordered();
+    }
     $this->postJson($url, $payload + ['apply' => true, 'hash' => $preview['hash']])->assertUnprocessable();
+    if ($failure === 'scanner') {
+        Process::assertRanTimes(fn ($process) => ($process->command[0] ?? null) === 'configured-scanner', 2);
+    }
+
     expect($work->fresh()->toArray())->toBe($before)
         ->and(TeachingCourseStudentEntry::where('teaching_course_work_id', $work->id)->get()->toArray())->toBe($entries)
         ->and($disk->allFiles())->toBe([]);
-});
+})->with(['storage', 'scanner']);
 
 test('JSON assessment preserves immutable participant binding and protects receipts from manual updates', function () {
     $work = prepareWorkEvaluationImport($this);

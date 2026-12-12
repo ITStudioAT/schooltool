@@ -2,11 +2,14 @@
 
 use App\Models\RestaurantIngredientIcon;
 use App\Models\User;
+use App\Providers\AppServiceProvider;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Psr\Log\LoggerInterface;
 use Spatie\Permission\Models\Role;
 
@@ -19,7 +22,7 @@ it('sends an enforced nonce policy and HSTS on Schooltool application shells', f
         ->assertHeader('X-Content-Type-Options', 'nosniff')
         ->assertHeaderMissing('Content-Security-Policy-Report-Only');
     $policy = $response->headers->get('Content-Security-Policy');
-    expect($policy)->toContain("frame-ancestors 'self'", "script-src 'self'", 'report-uri /api/security/csp-report', 'report-to schooltool-csp');
+    expect($policy)->toContain("frame-ancestors 'self'", "form-action 'self'", "script-src 'self'", 'report-uri /api/security/csp-report', 'report-to schooltool-csp');
     preg_match("/'nonce-([^']+)'/", $policy, $match);
     expect($match[1] ?? '')->not->toBeEmpty();
     preg_match_all('/<script\b[^>]*>/', $response->getContent(), $tags);
@@ -56,7 +59,16 @@ it('issues no HSTS header on plain HTTP', function () {
     $this->get('http://localhost/')->assertOk()->assertHeaderMissing('Strict-Transport-Security');
 });
 
-it('overrides public caching for authenticated binary and streamed file responses', function () {
+it('generates production links from the configured application origin', function () {
+    config(['app.env' => 'production', 'app.url' => 'https://canonical.example']);
+    URL::setRequest(Request::create('https://incoming.example/'));
+
+    (new AppServiceProvider(app()))->boot();
+
+    expect(URL::route('security.csp-report'))->toBe('https://canonical.example/api/security/csp-report');
+});
+
+it('overrides public caching for authenticated pages and file responses', function () {
     Storage::fake('local');
     $disk = Storage::disk('local');
     $disk->put('private-cache-fixture.csv', "name\nSynthetic fixture");
@@ -78,7 +90,12 @@ it('overrides public caching for authenticated binary and streamed file response
         ->assertHeaderMissing('Expires')->assertHeaderMissing('CDN-Cache-Control')->assertHeaderMissing('Surrogate-Control');
     $stream = $this->get('/authenticated-stream-fixture')->assertOk()->assertDownload('stream.txt');
     $head = $this->call('HEAD', '/authenticated-binary-fixture')->assertOk();
-    foreach ([$file, $stream, $head] as $response) {
+    Route::get('/authenticated-html-fixture', fn () => response('<main>Synthetic fixture</main>', 200, [
+        'Cache-Control' => 'public, max-age=600',
+        'CDN-Cache-Control' => 'public, max-age=600',
+    ]))->middleware(Authenticate::class.':web');
+    $html = $this->get('/authenticated-html-fixture')->assertOk()->assertHeaderMissing('CDN-Cache-Control');
+    foreach ([$file, $stream, $head, $html] as $response) {
         $response->assertHeader('Cache-Control', 'max-age=0, no-store, private');
     }
 });

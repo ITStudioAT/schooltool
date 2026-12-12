@@ -17,7 +17,7 @@ class CspReportController
     private const int MAX_REPORTS = 10;
 
     private const array DIRECTIVES = [
-        'script-src', 'script-src-elem', 'script-src-attr', 'object-src', 'base-uri', 'frame-ancestors',
+        'script-src', 'script-src-elem', 'script-src-attr', 'object-src', 'base-uri', 'frame-ancestors', 'form-action',
     ];
 
     public function __invoke(Request $request): Response

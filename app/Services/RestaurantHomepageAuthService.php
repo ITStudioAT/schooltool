@@ -1142,6 +1142,7 @@ class RestaurantHomepageAuthService
     private function sendManualRegistrationCode(int $schoolId, string $normalizedEmail): void
     {
         $school = School::query()->findOrFail($schoolId);
+        $this->codes->reservePublicRegistrationDelivery($schoolId);
         $token = (string) random_int(100000, 999999);
 
         $this->storeManualRegistrationPayload(

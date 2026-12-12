@@ -28,10 +28,10 @@ use App\Services\UploadMalwareScanner;
 use App\Services\UserHopperService;
 use App\Support\RemoteUrlGuard;
 use Carbon\Carbon;
+use GuzzleHttp\Handler\CurlHandler;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
-use Illuminate\Http\Client\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -1466,12 +1466,13 @@ class MaterialService
 
         $normalizedUrl = $remoteUrl['url'];
 
-        if (! defined('CURLOPT_RESOLVE')) {
+        if (! defined('CURLOPT_RESOLVE') || ! function_exists('curl_exec')) {
             throw ValidationException::withMessages([
                 'data.url' => 'Sicherer Bildimport ist auf diesem Server nicht verfügbar.',
             ]);
         }
 
+        $maxBytes = $this->maxUploadSizeForSchool((int) $card->school_id) * 1024;
         $tempFilePath = tempnam(sys_get_temp_dir(), 'material-image-');
         if (! is_string($tempFilePath) || $tempFilePath === '') {
             throw ValidationException::withMessages([
@@ -1479,27 +1480,41 @@ class MaterialService
             ]);
         }
 
+        $exceedsSize = false;
+
         try {
             try {
-                $requestOptions = [
-                    'allow_redirects' => false,
-                    'stream' => true,
-                ];
+                $curlOptions = [];
+                if (filter_var($remoteUrl['host'], FILTER_VALIDATE_IP) === false) {
+                    $resolvedIp = str_contains($remoteUrl['ip'], ':')
+                        ? "[{$remoteUrl['ip']}]"
+                        : $remoteUrl['ip'];
+                    $curlOptions[CURLOPT_RESOLVE] = ["{$remoteUrl['host']}:{$remoteUrl['port']}:{$resolvedIp}"];
+                }
 
-                $resolvedIp = str_contains($remoteUrl['ip'], ':')
-                    ? "[{$remoteUrl['ip']}]"
-                    : $remoteUrl['ip'];
-                $requestOptions['curl'] = [
-                    constant('CURLOPT_RESOLVE') => ["{$remoteUrl['host']}:{$remoteUrl['port']}:{$resolvedIp}"],
-                ];
-
+                // Keep the connection on the validated address and write directly to disk.
                 $response = Http::connectTimeout(10)
                     ->timeout(30)
-                    ->withOptions($requestOptions)
+                    ->setHandler(new CurlHandler)
+                    ->withHeaders(['Accept-Encoding' => 'identity'])
+                    ->withOptions([
+                        'allow_redirects' => false,
+                        'proxy' => '',
+                        'decode_content' => false,
+                        'sink' => $tempFilePath,
+                        'curl' => $curlOptions,
+                        'progress' => function (int $total, int $downloaded) use ($maxBytes, &$exceedsSize): bool {
+                            $exceedsSize = $maxBytes > 0 && max($total, $downloaded) > $maxBytes;
+
+                            return $exceedsSize;
+                        },
+                    ])
                     ->get($normalizedUrl);
             } catch (\Throwable) {
                 throw ValidationException::withMessages([
-                    'data.url' => 'Bild konnte nicht geladen werden.',
+                    'data.url' => $exceedsSize
+                        ? 'Bild überschreitet die maximal erlaubte Uploadgröße.'
+                        : 'Bild konnte nicht geladen werden.',
                 ]);
             }
 
@@ -1515,42 +1530,32 @@ class MaterialService
                 ]);
             }
 
-            $maxBytes = $this->maxUploadSizeForSchool((int) $card->school_id) * 1024;
-            $contentLength = (int) $response->header('Content-Length');
-
-            if ($maxBytes > 0 && $contentLength > $maxBytes) {
+            clearstatcache(true, $tempFilePath);
+            $sizeBytes = filesize($tempFilePath);
+            if ($maxBytes > 0 && max((int) $response->header('Content-Length'), (int) $sizeBytes) > $maxBytes) {
                 throw ValidationException::withMessages([
                     'data.url' => 'Bild überschreitet die maximal erlaubte Uploadgröße.',
                 ]);
             }
 
-            $sizeBytes = $this->streamResponseToPath($response, $tempFilePath, $maxBytes);
-
-            if ($sizeBytes <= 0) {
+            $encoding = strtolower(trim($response->header('Content-Encoding')));
+            if ($sizeBytes === false || $sizeBytes === 0 || ! in_array($encoding, ['', 'identity'], true)) {
                 throw ValidationException::withMessages([
                     'data.url' => 'Bild konnte nicht verarbeitet werden.',
                 ]);
             }
 
-            $headerMimeType = $this->normalizeMimeType($response->header('Content-Type'));
-            $detectedMimeType = $this->detectedMimeTypeForPath($tempFilePath);
-
-            $mimeType = null;
-            if ($this->isImageMimeType($headerMimeType)) {
-                $mimeType = $headerMimeType;
-            } elseif ($this->isImageMimeType($detectedMimeType)) {
-                $mimeType = $detectedMimeType;
-            } else {
-                $mimeType = $this->imageMimeTypeFromExtension($this->extensionFromUrl($normalizedUrl));
-            }
-
-            if (! $this->isImageMimeType($mimeType)) {
+            $mimeType = $this->detectedMimeTypeForPath($tempFilePath);
+            $extension = $this->imageExtensionFromMimeType($mimeType);
+            if ($extension === null) {
                 throw ValidationException::withMessages([
-                    'data.url' => 'URL verweist nicht auf ein Bild.',
+                    'data.url' => 'URL verweist nicht auf ein unterstütztes Bild.',
                 ]);
             }
 
-            $originalName = $this->remoteImageOriginalName($normalizedUrl, $mimeType);
+            app(UploadMalwareScanner::class)->assertClean($tempFilePath);
+
+            $originalName = $this->remoteImageOriginalName($normalizedUrl, $extension);
             $destinationPath = $this->materialAttachmentDirectory($card)
                 .'/'.$this->materialAttachmentStoredFileNameFromOriginalName($originalName);
 
@@ -1595,6 +1600,9 @@ class MaterialService
 
             return $attachment;
         } finally {
+            if (isset($response)) {
+                $response->close();
+            }
             @unlink($tempFilePath);
         }
     }
@@ -1624,6 +1632,8 @@ class MaterialService
         }
 
         $card = $attachment->materialCard()->firstOrFail();
+        app(UploadMalwareScanner::class)->assertClean($file->getPathname());
+
         $originalFileName = (string) $file->getClientOriginalName();
         $newPath = $file->storeAs(
             $this->materialAttachmentDirectory($card),
@@ -6095,48 +6105,6 @@ class MaterialService
         return mb_substr($clean, 0, 255);
     }
 
-    private function streamResponseToPath(Response $response, string $path, int $maxBytes): int
-    {
-        $source = $response->toPsrResponse()->getBody();
-        $target = fopen($path, 'wb');
-
-        if ($target === false) {
-            throw ValidationException::withMessages([
-                'data.url' => 'Temporäre Datei konnte nicht erstellt werden.',
-            ]);
-        }
-
-        $downloadedBytes = 0;
-
-        try {
-            while (! $source->eof()) {
-                $chunk = $source->read(8192);
-
-                if ($chunk === '') {
-                    break;
-                }
-
-                $downloadedBytes += strlen($chunk);
-
-                if ($maxBytes > 0 && $downloadedBytes > $maxBytes) {
-                    throw ValidationException::withMessages([
-                        'data.url' => 'Bild überschreitet die maximal erlaubte Uploadgröße.',
-                    ]);
-                }
-
-                if (fwrite($target, $chunk) === false) {
-                    throw ValidationException::withMessages([
-                        'data.url' => 'Bild konnte nicht gespeichert werden.',
-                    ]);
-                }
-            }
-        } finally {
-            fclose($target);
-        }
-
-        return $downloadedBytes;
-    }
-
     private function normalizeMimeType(?string $mimeType): ?string
     {
         $raw = trim((string) $mimeType);
@@ -6170,40 +6138,6 @@ class MaterialService
         return $this->normalizeMimeType(is_string($mimeType) ? $mimeType : null);
     }
 
-    private function isImageMimeType(?string $mimeType): bool
-    {
-        return is_string($mimeType) && Str::startsWith($mimeType, 'image/');
-    }
-
-    private function extensionFromUrl(string $url): string
-    {
-        $path = (string) parse_url($url, PHP_URL_PATH);
-        $extension = strtolower((string) pathinfo($path, PATHINFO_EXTENSION));
-
-        return trim($extension);
-    }
-
-    private function imageMimeTypeFromExtension(string $extension): ?string
-    {
-        $map = [
-            'jpg' => 'image/jpeg',
-            'jpeg' => 'image/jpeg',
-            'png' => 'image/png',
-            'gif' => 'image/gif',
-            'webp' => 'image/webp',
-            'svg' => 'image/svg+xml',
-            'bmp' => 'image/bmp',
-            'tif' => 'image/tiff',
-            'tiff' => 'image/tiff',
-            'avif' => 'image/avif',
-            'heic' => 'image/heic',
-        ];
-
-        $key = strtolower(trim($extension));
-
-        return $map[$key] ?? null;
-    }
-
     private function imageExtensionFromMimeType(?string $mimeType): ?string
     {
         $map = [
@@ -6211,7 +6145,6 @@ class MaterialService
             'image/png' => 'png',
             'image/gif' => 'gif',
             'image/webp' => 'webp',
-            'image/svg+xml' => 'svg',
             'image/bmp' => 'bmp',
             'image/tiff' => 'tiff',
             'image/avif' => 'avif',
@@ -6223,7 +6156,7 @@ class MaterialService
         return $map[$key] ?? null;
     }
 
-    private function remoteImageOriginalName(string $url, ?string $mimeType): string
+    private function remoteImageOriginalName(string $url, string $extension): string
     {
         $path = (string) parse_url($url, PHP_URL_PATH);
         $fileName = basename($path);
@@ -6236,13 +6169,6 @@ class MaterialService
         if ($baseName === '') {
             $baseName = 'bild';
         }
-
-        $extension = strtolower((string) pathinfo($fileName, PATHINFO_EXTENSION));
-        if ($extension === '') {
-            $extension = (string) ($this->imageExtensionFromMimeType($mimeType) ?? 'jpg');
-        }
-
-        $extension = preg_replace('/[^a-z0-9]+/i', '', $extension) ?: 'jpg';
 
         return mb_substr($baseName, 0, 200).'.'.$extension;
     }

@@ -39,8 +39,9 @@ class BrowserSecurityHeaders
         $response = $next($request);
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $isJson = $response instanceof JsonResponse || $response instanceof StreamedJsonResponse;
-        if (($isJson || $response instanceof BinaryFileResponse || $response->headers->has('Content-Disposition'))
-            && ($this->requiresAuthentication($request) || ($isJson && $request->user() !== null))) {
+        $isHtml = str_starts_with((string) $response->headers->get('Content-Type'), 'text/html');
+        if (($isJson || $isHtml || $response instanceof BinaryFileResponse || $response->headers->has('Content-Disposition'))
+            && ($this->requiresAuthentication($request) || (($isJson || $isHtml) && $request->user() !== null))) {
             $headers = $response->headers;
             if ($headers->getCacheControlDirective('private') !== true
                 || $headers->getCacheControlDirective('no-store') !== true
@@ -64,12 +65,12 @@ class BrowserSecurityHeaders
             }
         }
 
-        if (str_starts_with((string) $response->headers->get('Content-Type'), 'text/html')) {
+        if ($isHtml) {
             if (! $response->headers->has('Referrer-Policy')) {
                 $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
             }
             $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
-            $policy = "frame-ancestors 'self'; object-src 'none'; base-uri 'self'";
+            $policy = "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
             $endpoint = route('security.csp-report', absolute: false);
             $reporting = "; report-uri {$endpoint}; report-to schooltool-csp";
             $response->headers->set('Reporting-Endpoints', 'schooltool-csp="'.route('security.csp-report').'"', false);
