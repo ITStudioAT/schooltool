@@ -219,7 +219,7 @@ test('bulk deletion validates every selected account before changing roles or de
 // show / update (admin / register_admin)
 // ============================================================================
 
-test('register admin can show a user', function () {
+test('register admin can read only the fields needed to identify a user', function () {
     $registerAdmin = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -230,8 +230,13 @@ test('register admin can show a user', function () {
     $this->actingAs($registerAdmin, 'sanctum');
 
     $this->getJson('/api/admin/users/'.$this->standardUser->id)
-        ->assertStatus(200)
-        ->assertJsonFragment(['email' => $this->standardUser->email]);
+        ->assertOk()
+        ->assertExactJson([
+            'id' => $this->standardUser->id,
+            'first_name' => $this->standardUser->first_name,
+            'last_name' => $this->standardUser->last_name,
+            'schoolclass' => $this->standardUser->schoolclass,
+        ]);
 });
 
 test('admin cannot read a user from another school', function () {

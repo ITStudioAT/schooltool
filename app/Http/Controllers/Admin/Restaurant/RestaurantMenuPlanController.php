@@ -321,8 +321,8 @@ class RestaurantMenuPlanController extends Controller
             ->get(['id', 'school_id', 'first_name', 'last_name', 'email', 'schoolclass']);
 
         return response()->json([
-            'data' => $users->map(function (User $user) use ($bookingService, $authUser): array {
-                $childOptions = $bookingService->getChildOptionsForUser($user, $authUser->schoolyear_id);
+            'data' => $users->map(function (User $user) use ($bookingService): array {
+                $childOptions = $bookingService->getChildOptionsForUser($user);
 
                 return [
                     'id' => $user->id,
@@ -558,7 +558,7 @@ class RestaurantMenuPlanController extends Controller
         }
 
         $quantity = (int) $validated['quantity'];
-        $recipients = $this->recipientsForManualBooking($targetUser, $bookingService, $validated, $authUser->schoolyear_id);
+        $recipients = $this->recipientsForManualBooking($targetUser, $bookingService, $validated);
 
         if ($recipients === null) {
             return response()->json([
@@ -758,7 +758,7 @@ class RestaurantMenuPlanController extends Controller
     /**
      * @return array<int, array{name:string,type:string,import116_id:int|null}>|null
      */
-    private function recipientsForManualBooking(User $user, RestaurantBookingService $bookingService, array $data, ?int $schoolyearId): ?array
+    private function recipientsForManualBooking(User $user, RestaurantBookingService $bookingService, array $data): ?array
     {
         $quantity = (int) $data['quantity'];
 
@@ -771,7 +771,7 @@ class RestaurantMenuPlanController extends Controller
         }
 
         $childIds = array_map('intval', $data['child_ids']);
-        $childOptions = collect($bookingService->getChildOptionsForUser($user, $schoolyearId))->keyBy('id');
+        $childOptions = collect($bookingService->getChildOptionsForUser($user))->keyBy('id');
 
         if (count($childIds) !== $quantity || count(array_unique($childIds)) !== $quantity || array_diff($childIds, $childOptions->keys()->all()) !== []) {
             return null;

@@ -20,7 +20,7 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     Notification::fake();
-    config(['sanctum.stateful' => ['localhost']]);
+    config(['app.url' => 'http://localhost', 'sanctum.stateful' => ['localhost']]);
     $this->withHeaders(['Origin' => 'http://localhost']);
 
     $this->school = School::factory()->create();

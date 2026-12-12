@@ -5,7 +5,6 @@ use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
-use App\Services\TeacherService;
 use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -111,27 +110,28 @@ it('requires a configured account password in each regular password login', func
     $login($established)->assertOk();
     $this->assertAuthenticatedAs($established, 'web');
 })->with([
-    'admin shell' => ['admin', 'teacher'],
+    'admin shell' => ['admin', 'studentstimetables_moderator'],
     'homepage' => ['homepage', 'user'],
     'teaching' => ['teaching', 'student'],
     'timetable' => ['timetable', 'studentstimetables_user'],
     'restaurant' => ['restaurant', 'lunch_user'],
 ]);
 
-it('requires a separate confirmed password change after a teacher signs in by email', function () {
+it('requires a separate confirmed password change after a timetable moderator signs in by email', function () {
     $school = School::factory()->create();
-    Role::findOrCreate('teacher', 'web');
-    $teacher = app(TeacherService::class)->create($school->id, [
-        'email' => 'teacher@example.test',
-        'last_name' => 'Testlehrkraft',
+    $role = Role::findOrCreate('studentstimetables_moderator', 'web');
+    $user = app(UserService::class)->store($school->id, [
+        'email' => 'moderator@example.test',
+        'last_name' => 'Testkonto',
+        'roles' => [['name' => $role->name, 'checked' => true]],
     ]);
 
-    $loginCode = startAdminEmailLogin($this, $teacher);
+    $loginCode = startAdminEmailLogin($this, $user);
     $this->assertGuest('web');
     $password = Str::password(24);
     $legacyRequest = [
         'step' => 'PASSWORD_UNKNOWN_ENTER_PASSWORD',
-        'email' => $teacher->email,
+        'email' => $user->email,
         'school_id' => $school->id,
         'password' => $password,
     ];
@@ -140,27 +140,27 @@ it('requires a separate confirmed password change after a teacher signs in by em
 
     $login = $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
-        'email' => $teacher->email,
+        'email' => $user->email,
         'school_id' => $school->id,
         'token_2fa' => $loginCode,
     ]])->assertOk()->assertJsonPath('auth', true);
     carryAdminSessionCookie($this, $login);
-    $this->assertAuthenticatedAs($teacher, 'web');
-    expect($teacher->refresh()->password)->toBeNull();
+    $this->assertAuthenticatedAs($user, 'web');
+    expect($user->refresh()->password)->toBeNull();
 
     $setup = ['password' => $password, 'password_repeat' => $password];
     $this->postJson('/api/admin/users/save_password', $setup)->assertOk();
     $changeCode = lastAdminEmailCode();
     $this->postJson('/api/admin/password_unknown_step_password', ['data' => $legacyRequest + ['token_2fa' => $changeCode]])
         ->assertOk()->assertExactJson(['step' => 'PASSWORD_UNKNOWN_FINISHED']);
-    expect(Hash::check($password, $teacher->refresh()->password))->toBeTrue();
+    expect(Hash::check($password, $user->refresh()->password))->toBeTrue();
     $this->postJson('/api/admin/password_unknown_step_password', ['data' => $legacyRequest + ['token_2fa' => $changeCode]])
         ->assertStatus(428);
 });
 
 it('changes only the authenticated school account password from the profile', function () {
     $school = School::factory()->create();
-    $role = Role::findOrCreate('teacher', 'web');
+    $role = Role::findOrCreate('studentstimetables_moderator', 'web');
     $user = app(UserService::class)->store($school->id, [
         'email' => 'profile-setup@example.test',
         'last_name' => 'Testverwaltung',

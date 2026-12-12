@@ -511,7 +511,7 @@ test('super admin can switch school in one step after confirming an ordinary Hop
         'email' => $this->superAdmin->email,
         'is_active' => true,
     ]);
-    $targetUser->assignRole(Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web'], ['is_admin' => true]));
+    $targetUser->assignRole(Role::firstOrCreate(['name' => 'studentstimetables_moderator', 'guard_name' => 'web'], ['is_admin' => true]));
     $source = $this->superAdmin->refresh();
     $this->actingAs($source, 'web')->postJson('/api/admin/schools/switch_school', ['school_id' => $targetSchool->id])
         ->assertForbidden();
@@ -523,19 +523,19 @@ test('super admin can switch school in one step after confirming an ordinary Hop
     $this->assertAuthenticatedAs($targetUser, 'web');
 });
 
-test('a protected target school without a fresh browser proof requests direct authentication', function () {
+test('a protected target school without a fresh browser proof requests direct authentication', function (string $role) {
     $source = $this->superAdmin->refresh();
     $target = User::factory()->create([
         'school_id' => School::factory()->create()->id, 'email' => $source->email, 'is_active' => true,
     ]);
-    $target->assignRole('super_admin');
+    $target->assignRole(Role::findOrCreate($role, 'web'));
     app(HopperAuthentication::class)->rememberVerifiedLink($source->refresh(), $target->refresh());
 
     $this->actingAs($source, 'web')->withSession(['auth.hopper.primary' => $source->id])
         ->postJson('/api/admin/schools/switch_school', ['school_id' => $target->school_id])
         ->assertAccepted()->assertJsonPath('reauthentication_required', true)->assertJsonPath('login_hint.school_id', $target->school_id);
     $this->assertGuest('web');
-});
+})->with(['super_admin', 'teacher']);
 
 test('school switching rejects selection of another account by a super admin', function () {
     $targetSchool = School::factory()->create();

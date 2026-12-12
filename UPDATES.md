@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.27
+
+- Die Bistro-Verwaltung verwendet beim Hinzufügen von Buchungen das aktive Schuljahr der Schule für die Kinderauswahl. Die Freigabetests decken auch die eingeschränkten Kontodaten und Anmeldewege der betroffenen Rollen ab.
+
 ## 3.56.26
 
 - Die Tests für Sitzungswiderruf und Kontoverwaltung berücksichtigen die Authenticator-Pflicht für Lehrkräfte. Die Frontend-Tests prüfen die aktualisierte Unterrichtssuche und die Berechtigung zur Matura-Planung.

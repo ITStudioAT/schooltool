@@ -1254,6 +1254,8 @@ test('entry bookings use legacy booked at when it exists', function () {
 });
 
 test('search entry booking users returns only lunch users with sepa for the current school', function () {
+    $year = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+    SchoolTool::query()->where('school_id', $this->school->id)->update(['active_schoolyear_id' => $year->id]);
     $plan = RestaurantMenuPlan::factory()->create([
         'school_id' => $this->school->id,
         'start_date' => '2026-04-20',
@@ -1289,7 +1291,7 @@ test('search entry booking users returns only lunch users with sepa for the curr
 
     Import116::factory()->create([
         'school_id' => $this->school->id,
-        'schoolyear_id' => null,
+        'schoolyear_id' => $year->id,
         'class' => '2B',
         'first_name' => 'Clara',
         'last_name' => 'Beispiel',
@@ -1297,7 +1299,7 @@ test('search entry booking users returns only lunch users with sepa for the curr
     ]);
     Import116::factory()->create([
         'school_id' => $this->school->id,
-        'schoolyear_id' => null,
+        'schoolyear_id' => $year->id,
         'class' => '2C',
         'first_name' => 'David',
         'last_name' => 'Beispiel',
@@ -1314,6 +1316,8 @@ test('search entry booking users returns only lunch users with sepa for the curr
 });
 
 test('store entry booking creates a restaurant booking for a sepa lunch user', function () {
+    $year = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+    SchoolTool::query()->where('school_id', $this->school->id)->update(['active_schoolyear_id' => $year->id]);
     $plan = RestaurantMenuPlan::factory()->create([
         'school_id' => $this->school->id,
         'start_date' => '2026-04-20',
@@ -1340,7 +1344,7 @@ test('store entry booking creates a restaurant booking for a sepa lunch user', f
 
     $firstChild = Import116::factory()->create([
         'school_id' => $this->school->id,
-        'schoolyear_id' => null,
+        'schoolyear_id' => $year->id,
         'class' => '1A',
         'first_name' => 'Clara',
         'last_name' => 'Muster',
@@ -1348,7 +1352,7 @@ test('store entry booking creates a restaurant booking for a sepa lunch user', f
     ]);
     $secondChild = Import116::factory()->create([
         'school_id' => $this->school->id,
-        'schoolyear_id' => null,
+        'schoolyear_id' => $year->id,
         'class' => '1B',
         'first_name' => 'David',
         'last_name' => 'Muster',
@@ -1431,7 +1435,7 @@ test('store entry booking rejects billed weeks', function () {
 test('manual booking explicitly selects self or the chosen current schoolyear child', function (string $recipientType) {
     $year = Schoolyear::factory()->create(['school_id' => $this->school->id]);
     $oldYear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
-    $this->admin->update(['schoolyear_id' => $year->id]);
+    $this->admin->update(['schoolyear_id' => $oldYear->id]);
     SchoolTool::query()->where('school_id', $this->school->id)->update(['active_schoolyear_id' => $year->id]);
     $parent = User::factory()->create([
         'school_id' => $this->school->id, 'schoolyear_id' => null,
@@ -1470,6 +1474,7 @@ test('manual booking explicitly selects self or the chosen current schoolyear ch
         ->and($booking->metadata['recipients'][0]['type'])->toBe($recipientType)
         ->and($parent->fresh()->restaurant_booking_defaults)->toBeNull();
 
+    $this->admin->update(['schoolyear_id' => $year->id]);
     $this->getJson('/api/admin/restaurant/bookings?week_start=2026-10-05')->assertOk()
         ->assertJsonPath('data.0.person', $recipientType === 'self' ? 'Planer Petra, Lehrerin' : 'Khalil Josef, 6L1');
 })->with(['self' => ['self'], 'child' => ['child']]);
@@ -1478,6 +1483,7 @@ test('manual booking rejects missing choices and children outside the selected p
     $year = Schoolyear::factory()->create(['school_id' => $this->school->id]);
     $oldYear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
     $this->admin->update(['schoolyear_id' => $year->id]);
+    SchoolTool::query()->where('school_id', $this->school->id)->update(['active_schoolyear_id' => $year->id]);
     $parent = User::factory()->create(['school_id' => $this->school->id, 'sepa_at' => now()]);
     $parent->assignRole('lunch_user');
     $child = Import116::factory()->create([

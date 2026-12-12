@@ -2,8 +2,11 @@
 
 use App\Http\Middleware\EnforceImpersonationSession;
 use App\Http\Middleware\RestrictRestaurantParentSession;
+use App\Models\Import116;
 use App\Models\RestaurantSepaMandate;
 use App\Models\School;
+use App\Models\SchoolTool;
+use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Services\RestaurantSepaReceiptAccess;
@@ -49,8 +52,21 @@ it('keeps a signed restaurant receipt restricted to the active direct owner and 
     $other->assignRole('lunch_user');
     $this->actingAs($other, 'web')->get($this->receiptUrl)->assertNotFound();
 
+    $year = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+    SchoolTool::factory()->create(['school_id' => $this->school->id, 'active_schoolyear_id' => $year->id]);
+    $parentEmail = 'receipt-parent@example.test';
+    Import116::factory()->forSchool($this->school)->create([
+        'schoolyear_id' => $year->id,
+        'user_id' => $this->owner->id,
+        'email' => $this->owner->email,
+        'mother_email' => $parentEmail,
+    ]);
+
     $this->actingAs($this->owner, 'web')
-        ->withSession([RestrictRestaurantParentSession::SESSION_KEY => $this->owner->id])
+        ->withSession([
+            RestrictRestaurantParentSession::SESSION_KEY => $this->owner->id,
+            'restaurant.parent_email' => $parentEmail,
+        ])
         ->get($this->receiptUrl)->assertForbidden();
     $this->app['session']->forget(RestrictRestaurantParentSession::SESSION_KEY);
     $this->withoutMiddleware(EnforceImpersonationSession::class);

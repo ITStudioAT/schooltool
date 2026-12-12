@@ -7,6 +7,8 @@ use App\Models\RestaurantMenuPlan;
 use App\Models\RestaurantMenuPlanBooking;
 use App\Models\RestaurantMenuPlanEntry;
 use App\Models\School;
+use App\Models\SchoolTool;
+use App\Models\Schoolyear;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -22,6 +24,11 @@ it('creates mostly single-recipient restaurant orders and occasional multi-child
     Carbon::setTestNow('2026-04-05 12:00:00');
 
     $school = School::factory()->create();
+    $schoolyear = Schoolyear::factory()->create(['school_id' => $school->id]);
+    SchoolTool::factory()->create([
+        'school_id' => $school->id,
+        'active_schoolyear_id' => $schoolyear->id,
+    ]);
     Role::firstOrCreate([
         'name' => 'lunch_user',
         'guard_name' => 'web',
@@ -90,18 +97,21 @@ it('creates mostly single-recipient restaurant orders and occasional multi-child
     $multiParent->assignRole('lunch_user');
 
     Import116::factory()->forSchool($school)->create([
+        'schoolyear_id' => $schoolyear->id,
         'class' => '1A',
         'first_name' => 'Solo',
         'last_name' => 'Kind',
         'mother_email' => $singleParent->email,
     ]);
     Import116::factory()->forSchool($school)->create([
+        'schoolyear_id' => $schoolyear->id,
         'class' => '1B',
         'first_name' => 'Clara',
         'last_name' => 'Musterkind',
         'mother_email' => $multiParent->email,
     ]);
     Import116::factory()->forSchool($school)->create([
+        'schoolyear_id' => $schoolyear->id,
         'class' => '1B',
         'first_name' => 'David',
         'last_name' => 'Musterkind',
