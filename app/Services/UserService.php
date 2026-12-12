@@ -319,16 +319,14 @@ class UserService
         }
     }
 
-    public function resendUnverifiedEmail(string $email): void
+    public function resendUnverifiedEmail(int $schoolId, string $email): void
     {
-        $email = mb_strtolower($email);
-        RateLimiter::attempt('resend-verification:'.hash('sha256', $email), 1, function () use ($email): void {
-            $users = User::where('email', $email)->get();
-            foreach ($users as $user) {
-                if (! $user->isExplicitlyInactive() && ! $user->hasCurrentMailboxProof()) {
-                    $user->sendVerificationEmail();
-                }
-            }
+        $email = mb_strtolower(trim($email));
+        $key = 'resend-verification:'.$schoolId.':'.hash('sha256', $email);
+        RateLimiter::attempt($key, 1, function () use ($schoolId, $email): void {
+            RateLimiter::attempt('resend-verification:school:'.$schoolId, 20, function () use ($schoolId, $email): void {
+                User::query()->where('school_id', $schoolId)->where('email', $email)->first()?->sendVerificationEmail(keepActiveLink: true);
+            }, 60);
         }, 60);
     }
 

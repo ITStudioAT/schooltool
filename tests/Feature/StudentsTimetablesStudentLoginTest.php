@@ -583,23 +583,23 @@ it('changes the password for an authenticated students timetables user', functio
     $user->createToken('compromised-timetable-client');
 
     $this->actingAs($user)->postJson('/api/homepage/students-timetables/change_password', [
-        'new_password' => 'newsecret123',
-        'confirm_password' => 'newsecret123',
+        'new_password' => 'Timetable-New-Password-081',
+        'confirm_password' => 'Timetable-New-Password-081',
     ])->assertUnprocessable()->assertJsonValidationErrors(['current_password']);
     expect(Hash::check('oldsecret', $user->fresh()->password))->toBeTrue();
 
     $this->actingAs($user)
         ->postJson('/api/homepage/students-timetables/change_password', [
             'current_password' => 'oldsecret',
-            'new_password' => 'newsecret123',
-            'confirm_password' => 'newsecret123',
+            'new_password' => 'Timetable-New-Password-081',
+            'confirm_password' => 'Timetable-New-Password-081',
         ])
         ->assertSuccessful()
         ->assertJsonPath('status', 'success');
 
     $user->refresh();
 
-    expect(Hash::check('newsecret123', $user->password))->toBeTrue();
+    expect(Hash::check('Timetable-New-Password-081', $user->password))->toBeTrue();
     expect($user->remember_token)->toBeNull()
         ->and($user->auth_session_version)->not->toBe($authSessionVersion)
         ->and($user->token_2fa)->toBeNull()

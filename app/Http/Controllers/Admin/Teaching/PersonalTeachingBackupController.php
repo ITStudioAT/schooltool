@@ -34,13 +34,22 @@ class PersonalTeachingBackupController extends Controller
         return response()->json(['data' => $backups, 'limits' => $storage->limits()]);
     }
 
-    public function store(PersonalTeachingBackupService $service, PersonalTeachingBackupDeliveryService $delivery): JsonResponse
+    public function store(PersonalTeachingBackupService $service): JsonResponse
     {
         $user = $this->authorizedUser();
         $backup = $service->create($user);
-        $delivery->deliver($user, $backup);
 
         return response()->json(['data' => $this->metadata($backup->refresh())], 201);
+    }
+
+    public function sendToMailbox(Request $request, PersonalTeachingBackup $backup, PersonalTeachingBackupDeliveryService $delivery, ProfileSecurityConfirmation $profileSecurity): JsonResponse
+    {
+        $user = $this->authorizeBackup($backup);
+        $profileSecurity->assertConfirmed($request, $user, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT, (int) $backup->id,
+            consume: true, context: ['delivery' => 'email']);
+        $delivery->deliver($user, $backup);
+
+        return response()->json(['data' => $this->metadata($backup->refresh())]);
     }
 
     public function import(Request $request, PersonalTeachingBackupFileService $files): JsonResponse

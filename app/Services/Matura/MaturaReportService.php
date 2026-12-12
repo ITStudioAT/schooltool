@@ -44,21 +44,39 @@ class MaturaReportService
         $currentId = $roomId === null ? $session->station_access_id : $session->rooms->firstWhere('id', $roomId)?->supervisor_access_id;
         $requested = $visits->where('status', 'requested');
         $nextRequest = $requested->first();
-        $visibleVisits = $actor['manager'] || $roomId === null ? $visits : $visits->where('matura_room_id', $roomId);
+        $isManager = $actor['manager'];
+        $ownsStation = $isManager || (int) $currentId === $actor['access_id'];
+        $visibleVisits = match (true) {
+            $isManager => $visits,
+            ! $ownsStation => collect(),
+            $roomId === null => $visits->whereIn('status', ['departed', 'arrived', 'toilet']),
+            default => $visits->where('matura_room_id', $roomId),
+        };
+        $visibleRooms = $isManager ? $session->rooms : $session->rooms->where('id', $roomId);
+        $studentFields = ['id', 'matura_room_id', 'name', 'class_name'];
+        if ($isManager) {
+            $studentFields[] = 'import116_id';
+        }
 
         return [
             'session' => $session->only(['id', 'name', 'schoolyear_id', 'waiting_places', 'status']) + ['exam_date' => $session->exam_date->format('Y-m-d')] + $configuration,
-            'actor' => $actor + ['owns_station' => $actor['manager'] || (int) $currentId === $actor['access_id'], 'current_supervisor' => $supervisor($currentId), 'current_access_id' => $currentId],
-            'rooms' => $session->rooms->map(fn ($room): array => [
+            'actor' => $actor + ['owns_station' => $ownsStation, 'current_supervisor' => $supervisor($currentId), 'current_access_id' => $currentId],
+            'rooms' => $visibleRooms->map(fn ($room): array => [
                 'id' => $room->id, 'name' => $room->name,
                 'student_count' => $session->assignedStudents->where('matura_room_id', $room->id)->count(),
                 'away_count' => $visits->where('matura_room_id', $room->id)->whereIn('status', ['departed', 'arrived', 'toilet', 'returning'])->count(),
                 'supervisor' => $supervisor($room->supervisor_access_id),
             ])->values(),
-            'station_supervisor' => $supervisor($session->station_access_id),
-            'students' => $session->assignedStudents->filter(fn ($student): bool => $actor['manager'] || $student->matura_room_id === $roomId)
-                ->map(fn ($student): array => $student->only(['id', 'matura_room_id', 'name', 'class_name', 'import116_id']))->values(),
-            'visits' => $visibleVisits->map(fn (MaturaVisit $visit): array => $this->visit($visit))->values(),
+            'station_supervisor' => $isManager ? $supervisor($session->station_access_id) : null,
+            'students' => $session->assignedStudents
+                ->filter(fn ($student): bool => $isManager || ($ownsStation && $roomId !== null && $student->matura_room_id === $roomId))
+                ->map(fn ($student): array => $student->only($studentFields))->values(),
+            'visits' => $visibleVisits->map(fn (MaturaVisit $visit): array => $isManager
+                ? $this->visit($visit)
+                : collect($this->visit($visit))->only([
+                    'id', 'student_id', 'room_id', 'student_name', 'class_name', 'room_name', 'status',
+                    'requested_at', 'departed_at', 'arrived_at', 'entered_at', 'exited_at',
+                ])->all())->values(),
             'toilet_count' => $visits->where('status', 'toilet')->count(),
             'requested_count' => $requested->count(),
             'next_request_room_id' => $nextRequest?->matura_room_id,

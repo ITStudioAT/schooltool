@@ -2464,7 +2464,7 @@
                                                                         size="x-small"
                                                                         color="success"
                                                                         variant="tonal">
-                                                                        E-Mail geöffnet: {{ formatNotificationDateTime(recipient.opened_at) }}
+                                                                        E-Mail-Bild abgerufen: {{ formatNotificationDateTime(recipient.opened_at) }}
                                                                     </v-chip>
                                                                     <v-chip
                                                                         v-if="recipient.confirmed_at"
@@ -6298,9 +6298,13 @@ export default {
             }
 
             if (recipient?.confirmation_method === 'email') {
+                return 'Über einen älteren E-Mail-Link bestätigt'
+            }
+
+            if (recipient?.confirmation_method === 'account') {
                 return recipient.confirmed_by
-                    ? `Per E-Mail bestätigt von ${recipient.confirmed_by}`
-                    : 'Per E-Mail bestätigt'
+                    ? `Nach Anmeldung bestätigt von ${recipient.confirmed_by}`
+                    : 'Nach Anmeldung bestätigt'
             }
 
             return 'Bestätigt (Art nicht erfasst)'

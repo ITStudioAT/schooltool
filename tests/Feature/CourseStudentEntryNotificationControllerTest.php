@@ -527,12 +527,13 @@ test('users without a teaching role cannot confirm notifications manually', func
     expect($notification->fresh()->confirmed_at)->toBeNull();
 });
 
-test('a signed link requires an explicit confirmation and stores the confirmation time', function () {
+test('a signed link requires the intended student account and stores the confirmation time', function () {
+    $this->student->verifyCurrentMailbox($this->student->email);
     $notification = TeachingCourseStudentEntryNotification::query()->create([
         'teaching_course_student_entry_id' => $this->entry->id,
-        'recipient_type' => 'parents',
-        'recipient_label' => 'Maria Muster',
-        'email' => 'mother@example.test',
+        'recipient_type' => 'student',
+        'recipient_label' => 'Lena Muster',
+        'email' => $this->student->email,
         'informed_at' => now()->subHour(),
     ]);
     $this->get(URL::signedRoute('teaching-entry-notifications.confirm.show', ['notification' => $notification]))
@@ -542,6 +543,8 @@ test('a signed link requires an explicit confirmation and stores the confirmatio
         'notification' => $notification,
     ]);
 
+    $this->get($promptUrl)->assertForbidden()->assertSee('Anmeldung erforderlich');
+    $this->actingAs($this->student);
     $this->get($promptUrl)
         ->assertOk()
         ->assertSee('Empfang bestätigen')
@@ -562,9 +565,9 @@ test('a signed link requires an explicit confirmation and stores the confirmatio
 
     $notification->refresh();
     expect($notification->confirmed_at?->toDateTimeString())->toBe('2026-10-20 15:05:00')
-        ->and($notification->confirmation_method)->toBe('email')
-        ->and($notification->confirmed_by_user_id)->toBeNull()
-        ->and($notification->confirmed_by_label)->toBeNull();
+        ->and($notification->confirmation_method)->toBe('account')
+        ->and($notification->confirmed_by_user_id)->toBe($this->student->id)
+        ->and($notification->confirmed_by_label)->toBe($this->student->full_name);
 });
 
 test('the signed tracking image stores when the email was opened', function () {

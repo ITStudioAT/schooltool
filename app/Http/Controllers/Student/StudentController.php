@@ -22,6 +22,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Timebox;
+use Illuminate\Validation\Rules\Password;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class StudentController extends Controller
@@ -233,8 +234,8 @@ class StudentController extends Controller
 
         $validated = $request->validate([
             'current_password' => ['nullable', 'string', 'max:255'],
-            'new_password' => 'required|string|min:8|max:255',
-            'confirm_password' => 'required|string|min:8|max:255|same:new_password',
+            'new_password' => ['required', 'string', 'max:255', Password::default()],
+            'confirm_password' => 'required|string|max:255|same:new_password',
         ]);
 
         app(ModulePasswordChange::class)->change($auth_user, $validated['new_password'], $validated['current_password'] ?? null);

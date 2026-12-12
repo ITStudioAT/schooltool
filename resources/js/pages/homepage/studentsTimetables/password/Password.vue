@@ -44,13 +44,13 @@
                     <div class="password-fields">
                         <v-text-field
                             v-model="newPassword"
-                            label="Neues Passwort (mindestens 8 Zeichen)"
+                            label="Neues Passwort (mindestens 15 Zeichen)"
                             variant="outlined"
                             density="comfortable"
                             :type="showNewPassword ? 'text' : 'password'"
                             prepend-inner-icon="mdi-lock-plus-outline"
                             :append-inner-icon="showNewPassword ? 'mdi-eye-off' : 'mdi-eye'"
-                            :rules="[required(), minLength(8), maxLength(255)]"
+                            :rules="[required(), minLength(15), maxLength(255)]"
                             hide-details="auto"
                             @click:append-inner="showNewPassword = !showNewPassword" />
 
@@ -62,7 +62,7 @@
                             :type="showConfirmPassword ? 'text' : 'password'"
                             prepend-inner-icon="mdi-lock-check-outline"
                             :append-inner-icon="showConfirmPassword ? 'mdi-eye-off' : 'mdi-eye'"
-                            :rules="[required(), minLength(8), maxLength(255), passwordMatch]"
+                            :rules="[required(), maxLength(255), passwordMatch]"
                             hide-details="auto"
                             @click:append-inner="showConfirmPassword = !showConfirmPassword" />
                     </div>
@@ -143,7 +143,7 @@ export default {
             return () => this.newPassword === this.confirmPassword || 'Die Passwörter stimmen nicht überein'
         },
         canSubmit() {
-            return this.isFormValid && this.newPassword === this.confirmPassword && this.newPassword.length >= 8
+            return this.isFormValid && this.newPassword === this.confirmPassword && this.newPassword.length >= 15
         },
     },
 

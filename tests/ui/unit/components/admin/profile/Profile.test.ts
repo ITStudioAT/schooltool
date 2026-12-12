@@ -155,16 +155,16 @@ describe('Admin profile page', () => {
         })
 
         await fireEvent.click(screen.getByText('Kennwort'))
-        await fireEvent.update(screen.getByLabelText('Neues Kennwort'), 'new-secret-123')
-        await fireEvent.update(screen.getByLabelText('Kennwort wiederholen'), 'new-secret-123')
+        await fireEvent.update(screen.getByLabelText('Neues Kennwort'), 'Local-profile-test-210')
+        await fireEvent.update(screen.getByLabelText('Kennwort wiederholen'), 'Local-profile-test-210')
         await fireEvent.click(screen.getByText('Weiter'))
         expect(userStore.savePassword).not.toHaveBeenCalled()
 
         await fireEvent.click(await screen.findByRole('button', { name: 'Bestätigen: password' }))
         await waitFor(() => {
             expect(userStore.savePassword).toHaveBeenCalledWith({
-                password: 'new-secret-123',
-                password_repeat: 'new-secret-123',
+                password: 'Local-profile-test-210',
+                password_repeat: 'Local-profile-test-210',
             })
         })
     })

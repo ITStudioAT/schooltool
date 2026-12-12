@@ -13,7 +13,6 @@
  * database constraints in the test environment.
  */
 
-use App\Enums\AdminEmailCodePurpose;
 use App\Models\Licence;
 use App\Models\School;
 use App\Models\SchoolTool;
@@ -1129,95 +1128,46 @@ test('disabling admin self registration closes every registration step', functio
     Notification::assertNothingSent();
 });
 
-test('register step 2 validates token correctly', function () {
+test('registration creates an inactive account only after school and mailbox proof', function () {
     config(['spa.register_admin_allowed' => true]);
-    $registerUser = User::factory()->create([
-        'email' => 'register@example.com',
-        'school_id' => $this->school->id,
-        'schoolyear_id' => $this->schoolyear->id,
-        'register_started_at' => now(),
-        'email_verified_at' => null,
-    ]);
+    $this->school->update(['is_selectable' => true]);
+    Notification::fake();
+    $account = ['email' => 'new-registered-account@example.test', 'school_id' => $this->school->id];
+    $this->withHeader('Origin', config('app.url'));
+    $start = $this->postJson('/api/admin/register_step_1', ['data' => $account + [
+        'step' => 'REGISTER_ENTER_EMAIL',
+    ]])->assertOk()->assertExactJson(['step' => 'REGISTER_ENTER_TOKEN']);
+    expect(User::query()->where('email', $account['email'])->exists())->toBeFalse();
+    $code = lastAdminEmailCode();
+    $verify = ['step' => 'REGISTER_ENTER_TOKEN', 'token_2fa' => $code];
+    carryAdminSessionCookie($this, $start);
 
-    $code = app(AdminEmailCodes::class)->issue($registerUser, AdminEmailCodePurpose::Registration, $registerUser->email);
-    $data = [
-        'data' => [
-            'email' => 'register@example.com',
-            'token_2fa' => $code,
-            'step' => 'REGISTER_ENTER_TOKEN',
-        ],
+    $this->postJson('/api/admin/register_step_2', ['data' => ['school_id' => $this->school->id + 1] + $account + $verify])
+        ->assertUnauthorized();
+    $this->postJson('/api/admin/register_step_2', ['data' => $account + [
+        'token_2fa' => '000000',
+    ] + $verify])->assertUnauthorized();
+    $this->postJson('/api/admin/register_step_2', ['data' => $account + $verify])
+        ->assertOk()->assertExactJson(['step' => 'REGISTER_ENTER_FIELDS']);
+    expect(User::query()->where('email', $account['email'])->exists())->toBeFalse();
+
+    $finish = $account + [
+        'token_2fa' => $code,
+        'step' => 'REGISTER_ENTER_FIELDS',
+        'first_name' => 'Jane',
+        'last_name' => 'Smith',
+        'password' => 'Red-Harbor_test-91',
+        'password_repeat' => 'Red-Harbor_test-91',
     ];
-
-    $response = $this->postJson('/api/admin/register_step_2', $data);
-
-    $response->assertStatus(200)
-        ->assertJson([
-            'step' => 'REGISTER_ENTER_FIELDS',
-        ]);
-
-    $registerUser->refresh();
-    expect($registerUser->email_verified_at)->not->toBeNull();
-});
-
-test('register step 2 rejects invalid token', function () {
-    config(['spa.register_admin_allowed' => true]);
-    $registerUser = User::factory()->create([
-        'email' => 'register@example.com',
-        'school_id' => $this->school->id,
-        'schoolyear_id' => $this->schoolyear->id,
-        'register_started_at' => now(),
-    ]);
-
-    $code = app(AdminEmailCodes::class)->issue($registerUser, AdminEmailCodePurpose::Registration, $registerUser->email);
-    $data = [
-        'data' => [
-            'email' => 'register@example.com',
-            'token_2fa' => '000000',
-            'step' => 'REGISTER_ENTER_TOKEN',
-        ],
-    ];
-
-    $response = $this->postJson('/api/admin/register_step_2', $data);
-
-    $response->assertStatus(401);
-});
-
-test('register step 3 updates user with valid data', function () {
-    config(['spa.register_admin_allowed' => true]);
-    $registerUser = User::factory()->create([
-        'email' => 'complete@example.com',
-        'school_id' => $this->school->id,
-        'schoolyear_id' => $this->schoolyear->id,
-        'register_started_at' => now(),
-        'email_verified_at' => now(),
-        'first_name' => null,
-        'last_name' => null,
-        'confirmed_at' => null,
-    ]);
-
-    $code = app(AdminEmailCodes::class)->issue($registerUser, AdminEmailCodePurpose::Registration, $registerUser->email);
-    $data = [
-        'data' => [
-            'email' => 'complete@example.com',
-            'token_2fa' => $code,
-            'step' => 'REGISTER_ENTER_FIELDS',
-            'first_name' => 'Jane',
-            'last_name' => 'Smith',
-            'password' => 'SecurePass123!',
-            'password_repeat' => 'SecurePass123!',
-        ],
-    ];
-
-    $response = $this->postJson('/api/admin/register_step_3', $data);
-
-    $response->assertStatus(200);
-
-    $registerUser->refresh();
-    expect($registerUser->last_name)->toBe('Smith')
-        ->and($registerUser->first_name)->toBe('Jane')
-        ->and($registerUser->hasCurrentMailboxProof())->toBeTrue()
-        ->and($registerUser->token_2fa)->toBeNull()
-        ->and($registerUser->token_2fa_expires_at)->toBeNull();
+    $this->postJson('/api/admin/register_step_3', ['data' => $finish])
+        ->assertOk()->assertExactJson(['step' => 'REGISTER_MUST_BE_CONFIRMED']);
+    $user = User::query()->where('email', $account['email'])->sole();
+    expect($user->first_name)->toBe('Jane')
+        ->and($user->school_id)->toBe($this->school->id)
+        ->and($user->hasCurrentMailboxProof())->toBeTrue()
+        ->and($user->isExplicitlyInactive())->toBeTrue()
+        ->and($user->roles()->exists())->toBeFalse();
+    $this->postJson('/api/admin/register_step_3', ['data' => $finish])->assertUnauthorized();
 });
 
 // Authentication State Tests

@@ -200,6 +200,12 @@ class ParentStudentAccessService
         return $this->parentStudent() !== null;
     }
 
+    public function matchesVerifiedRecipient(User $student, string $address, int $schoolId, int $schoolyearId): bool
+    {
+        return $this->challengeMatches($this->verifiedChallenge(), $address, $schoolId, $schoolyearId)
+            && $this->parentStudent()?->is($student) === true;
+    }
+
     public function selectedStudentImportId(): ?int
     {
         $challenge = $this->verifiedChallenge();

@@ -47,13 +47,13 @@
                         <!-- New Password -->
                         <v-text-field
                             v-model="newPassword"
-                            label="Neues Passwort (mindestens 8 Zeichen)"
+                            label="Neues Passwort (mindestens 15 Zeichen)"
                             variant="outlined"
                             density="comfortable"
                             :type="showNewPassword ? 'text' : 'password'"
                             prepend-inner-icon="mdi-lock-plus-outline"
                             :append-inner-icon="showNewPassword ? 'mdi-eye-off' : 'mdi-eye'"
-                            :rules="[required(), minLength(8), maxLength(255)]"
+                            :rules="[required(), minLength(15), maxLength(255)]"
                             hide-details="auto"
                             data-testid="student-password-new"
                             @click:append-inner="showNewPassword = !showNewPassword" />
@@ -67,7 +67,7 @@
                             :type="showConfirmPassword ? 'text' : 'password'"
                             prepend-inner-icon="mdi-lock-check-outline"
                             :append-inner-icon="showConfirmPassword ? 'mdi-eye-off' : 'mdi-eye'"
-                            :rules="[required(), minLength(8), maxLength(255), passwordMatch]"
+                            :rules="[required(), maxLength(255), passwordMatch]"
                             hide-details="auto"
                             data-testid="student-password-confirm"
                             @click:append-inner="showConfirmPassword = !showConfirmPassword"
@@ -86,9 +86,9 @@
                             height="6"
                             rounded />
                         <div class="password-requirements">
-                            <div class="requirement" :class="{ met: newPassword.length >= 8 }">
-                                <v-icon size="16">{{ newPassword.length >= 8 ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
-                                Mindestens 8 Zeichen
+                            <div class="requirement" :class="{ met: newPassword.length >= 15 }">
+                                <v-icon size="16">{{ newPassword.length >= 15 ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
+                                Mindestens 15 Zeichen
                             </div>
                             <div class="requirement" :class="{ met: /[A-Z]/.test(newPassword) }">
                                 <v-icon size="16">{{ /[A-Z]/.test(newPassword) ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
@@ -195,7 +195,7 @@ export default {
             const password = this.newPassword
             let strength = 0
             const checks = {
-                length: password.length >= 8,
+                length: password.length >= 15,
                 uppercase: /[A-Z]/.test(password),
                 lowercase: /[a-z]/.test(password),
                 number: /[0-9]/.test(password),
@@ -234,7 +234,7 @@ export default {
                 this.newPassword &&
                 this.confirmPassword &&
                 this.newPassword === this.confirmPassword &&
-                this.newPassword.length >= 8
+                this.newPassword.length >= 15
             )
         },
     },

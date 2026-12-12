@@ -1,5 +1,13 @@
 # UPDATES
 
+## 3.56.19
+
+- Matura-Gasteinladungen sind einmalig einlösbar. Personenbezogene Angaben erscheinen nur für die übernommene Aufsicht und ihren Aufgabenbereich.
+- Bestätigungslinks für E-Mail-Adressen, Unterrichtsmitteilungen und Bistro-Anmeldungen sind enger an Konto, Schule oder Berechtigung gebunden.
+- Neue Kennwörter müssen mindestens 15 Zeichen haben und werden lokal gegen bekannte kompromittierte Kennwörter geprüft.
+- Die optionale Admin-Registrierung legt Konten erst nach Prüfung der E-Mail-Adresse an. Persönliche Unterrichtssicherungen werden nur nach ausdrücklicher Bestätigung per E-Mail verschickt.
+- Das Deployment wartet auf die erfolgreiche CI des exakten Releases. Das Releasepaket schließt interne Build- und Cachedateien aus dem öffentlichen Verzeichnis aus.
+
 ## 3.56.18
 
 ### Sicherheit

@@ -438,7 +438,8 @@ class TeachingCourseStudentEntryNotificationService
             'confirmed_at' => $notification?->confirmed_at?->toIso8601String(),
             'confirmation_method' => $notification?->confirmation_method,
             'confirmed_by' => $notification?->confirmed_by_label ?: match ($notification?->confirmation_method) {
-                'email' => 'Über den E-Mail-Link',
+                'email' => 'Über einen älteren E-Mail-Link',
+                'account' => 'Nach Anmeldung',
                 'manual' => $notification?->confirmedBy?->full_name,
                 default => null,
             },

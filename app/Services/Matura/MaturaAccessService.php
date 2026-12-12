@@ -46,9 +46,10 @@ class MaturaAccessService
                 ->whereNull('revoked_at')->where('expires_at', '>', now())->first();
         } else {
             $access = $session->accesses()->find($request->session()->get('matura_access.id'));
-            abort_unless($access && $access->user_id === null && hash_equals(
+            $proof = $request->session()->get('matura_access.proof');
+            abort_unless($access && $access->user_id === null && is_string($proof) && hash_equals(
                 (string) $access->token_hash,
-                (string) $request->session()->get('matura_access.fingerprint')
+                hash('sha256', $proof)
             ), 401, 'Bitte erneut mit Ihrem Zugang anmelden.');
         }
         abort_unless($access?->isValid() && $session->status !== 'closed', 403, 'Dieser Zugang ist abgelaufen oder widerrufen.');

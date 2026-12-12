@@ -51,13 +51,13 @@ it('validates hashes and announces password resets through the shared action', f
     Event::fake([PasswordReset::class]);
 
     app(ResetUserPassword::class)->reset($user, [
-        'password' => 'new-password',
-        'password_confirmation' => 'new-password',
+        'password' => 'Test-phrase-new-54',
+        'password_confirmation' => 'Test-phrase-new-54',
     ]);
 
     $user->refresh();
 
-    expect(Hash::check('new-password', $user->password))->toBeTrue();
+    expect(Hash::check('Test-phrase-new-54', $user->password))->toBeTrue();
     expect($user->remember_token)->toBeNull()
         ->and($user->auth_session_version)->not->toBe($authSessionVersion)
         ->and($user->token_2fa)->toBeNull()
@@ -94,11 +94,11 @@ it('uses the shared reset action only for the school account with a confirmed pa
         'password' => 'old-password',
     ])->assertOk()->assertJsonPath('confirmed', true);
     $this->postJson('/api/admin/users/save_password', [
-        'password' => 'NewPassword123!',
-        'password_repeat' => 'NewPassword123!',
+        'password' => 'Station-profile-Winter-309',
+        'password_repeat' => 'Station-profile-Winter-309',
     ])->assertOk()->assertJsonPath('step', 'PASSWORD_CHANGED');
 
-    expect(Hash::check('NewPassword123!', $target->refresh()->password))->toBeTrue()
+    expect(Hash::check('Station-profile-Winter-309', $target->refresh()->password))->toBeTrue()
         ->and($target->token_2fa)->toBeNull()
         ->and(Hash::check('other-password', $other->refresh()->password))->toBeTrue();
 });

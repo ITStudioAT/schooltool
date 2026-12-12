@@ -282,6 +282,12 @@ class UserController extends Controller
             abort_unless($user->school_id && $user->hasAnyRole(['admin', 'super_admin', 'teaching_admin', 'teacher']), 403);
             $target = $request->validate(['target_id' => ['required', 'integer', 'min:1']])['target_id'];
             $backup = PersonalTeachingBackup::where('school_id', $user->school_id)->where('user_id', $user->id)->findOrFail($target);
+            if ($purpose === ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT && $request->filled('context')) {
+                $context = $request->validate([
+                    'context' => ['required', 'array:delivery'],
+                    'context.delivery' => ['required', 'in:email'],
+                ])['context'];
+            }
             if ($purpose === ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE) {
                 $expected = $request->validate([
                     'context.mapping_digest' => ['required', 'regex:/\A[a-f0-9]{64}\z/'],
@@ -832,7 +838,7 @@ class UserController extends Controller
     public function sendVerificationEmailInitializedFromUser(SendVerificationEmailInitializedFromUserRequest $request)
     {
         $validated = $request->validated();
-        app(UserService::class)->resendUnverifiedEmail($validated['email']);
+        app(UserService::class)->resendUnverifiedEmail((int) $validated['school_id'], $validated['email']);
 
         return response()->json(VerificationResult::EMAIL_SENT, 200);
     }

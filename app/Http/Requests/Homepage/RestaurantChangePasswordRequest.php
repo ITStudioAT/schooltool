@@ -5,6 +5,7 @@ namespace App\Http\Requests\Homepage;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rules\Password;
 
 class RestaurantChangePasswordRequest extends FormRequest
 {
@@ -27,8 +28,8 @@ class RestaurantChangePasswordRequest extends FormRequest
             'data' => ['required', 'array'],
             'data.school_id' => ['required', 'integer', 'exists:schools,id'],
             'data.current_password' => ['nullable', 'string', 'max:255'],
-            'data.new_password' => ['required', 'string', 'min:8', 'max:255'],
-            'data.confirm_password' => ['required', 'string', 'min:8', 'max:255', 'same:data.new_password'],
+            'data.new_password' => ['required', 'string', 'max:255', Password::default()],
+            'data.confirm_password' => ['required', 'string', 'max:255', 'same:data.new_password'],
         ];
     }
 }

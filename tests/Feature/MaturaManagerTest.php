@@ -680,12 +680,13 @@ test('guest access is limited to its station, must be claimed and is revoked imm
     expect($session->accesses()->first()->token_hash)->not->toBe($token);
     auth()->forgetGuards();
     $this->postJson(route('matura.login'), ['token' => $token])->assertOk()
-        ->assertJsonCount(2, 'students')->assertJsonPath('actor.manager', false)
+        ->assertJsonCount(0, 'students')->assertJsonPath('actor.manager', false)
         ->assertJsonPath('visits', [])->assertJsonPath('requested_count', 1)
         ->assertJsonPath('next_request_room_id', $foreignVisit->matura_room_id);
     $payload = ['action' => 'request', 'operation_key' => (string) Str::uuid(), 'student_id' => $session->students()->first()->id];
     $this->postJson(route('matura.action'), $payload)->assertConflict();
-    $this->postJson(route('matura.action'), ['action' => 'claim', 'operation_key' => (string) Str::uuid()])->assertOk();
+    $this->postJson(route('matura.action'), ['action' => 'claim', 'operation_key' => (string) Str::uuid()])->assertOk()
+        ->assertJsonCount(2, 'students')->assertJsonMissingPath('students.0.import116_id');
     $this->postJson(route('matura.action'), $payload)->assertOk();
     $payload['student_id'] = $session->students()->latest('id')->first()->id;
     $payload['operation_key'] = (string) Str::uuid();
@@ -713,11 +714,13 @@ test('supervisor handover invalidates the prior operator and rejects stale takeo
     $first = app(MaturaSetupService::class)->invite($session, $owner, ['name' => 'Erste Aufsicht', 'room_id' => $room->id, 'hours' => 4]);
     $second = app(MaturaSetupService::class)->invite($session, $owner, ['name' => 'Zweite Aufsicht', 'room_id' => $room->id, 'hours' => 4]);
     $this->postJson(route('matura.login'), ['token' => $first['token']])->assertOk();
-    $this->postJson(route('matura.action'), ['action' => 'claim', 'operation_key' => (string) Str::uuid()])->assertOk();
+    $claimed = $this->postJson(route('matura.action'), ['action' => 'claim', 'operation_key' => (string) Str::uuid()])->assertOk();
     $this->postJson(route('matura.login'), ['token' => $second['token']])->assertOk();
     $this->postJson(route('matura.action'), ['action' => 'claim', 'operation_key' => (string) Str::uuid()])->assertConflict();
     $this->postJson(route('matura.action'), ['action' => 'claim', 'operation_key' => (string) Str::uuid(), 'previous_access_id' => $first['access']->id])->assertOk();
-    $this->postJson(route('matura.login'), ['token' => $first['token']])->assertOk()->assertJsonPath('actor.owns_station', false);
+    $this->postJson(route('matura.login'), ['token' => $first['token']])->assertUnprocessable();
+    carryAdminSessionCookie($this, $claimed);
+    $this->getJson(route('matura.state'))->assertOk()->assertJsonPath('actor.owns_station', false);
     $this->postJson(route('matura.action'), ['action' => 'request', 'operation_key' => (string) Str::uuid(), 'student_id' => $session->students()->first()->id])->assertConflict();
 });
 

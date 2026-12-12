@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Homepage;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rules\Password;
 
 class RestaurantRegisterUserRequest extends FormRequest
 {
@@ -20,7 +21,7 @@ class RestaurantRegisterUserRequest extends FormRequest
             'data.first_name' => ['nullable', 'string', 'max:255'],
             'data.last_name' => ['nullable', 'string', 'max:255'],
             'data.confirmation_token' => ['nullable', 'string', 'max:255'],
-            'data.password' => ['nullable', 'string', 'min:8', 'max:255'],
+            'data.password' => ['nullable', 'string', 'max:255', Password::default()],
         ];
     }
 }

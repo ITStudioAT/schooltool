@@ -10,8 +10,8 @@
             Größere E-Mail-Anhänge bleiben zum Download verfügbar. Beim Überschreiten des Sicherungslimits wird keine unvollständige Sicherung erstellt.
         </p>
         <p class="text-body-2 mb-3">
-            Neue Sicherungen werden automatisch an Ihre bestätigte E-Mail-Adresse gesendet.
-            Sie können jede verschlüsselte Sicherung herunterladen und mit demselben Konto und dem passenden Sicherungsschlüssel wieder importieren.
+            Sie können die verschlüsselte Sicherung herunterladen oder an Ihre bestätigte E-Mail-Adresse senden.
+            Der Import erfordert dasselbe Konto und den passenden Sicherungsschlüssel.
         </p>
         <p v-if="limits" class="text-caption mb-3">
             Pro Konto können bis zu {{ limits.count }} Sicherungen und zusammen {{ quotaLimitMiB }} MiB gespeichert werden.
@@ -46,6 +46,9 @@
             <div class="d-flex flex-wrap ga-2">
                 <v-btn variant="text" :disabled="busy" prepend-icon="mdi-download" @click="confirmDownload(backup)">
                     Herunterladen
+                </v-btn>
+                <v-btn v-if="backup.mail_status !== 'sent'" variant="text" :disabled="busy" @click="confirmDownload(backup, true)">
+                    Per E-Mail senden
                 </v-btn>
                 <v-btn variant="tonal" color="warning" :disabled="busy" @click="openRestore(backup)">
                     Wiederherstellen
@@ -99,8 +102,9 @@
             v-model="exportConfirmationOpen"
             purpose="personal-teaching-backup-export"
             :target-id="exportBackupId"
-            title="Download der persönlichen Sicherung bestätigen"
-            @confirmed="downloadConfirmedBackup" />
+            :context="mailExport ? { delivery: 'email' } : null"
+            :title="mailExport ? 'E-Mail-Versand der persönlichen Sicherung bestätigen' : 'Download der persönlichen Sicherung bestätigen'"
+            @confirmed="exportConfirmedBackup" />
         <ProfileSecurityConfirmation
             v-model="restoreConfirmationOpen"
             purpose="personal-teaching-backup-restore"
@@ -119,7 +123,7 @@
 
 <script>
 import axios from 'axios'
-import { destroy, index, store, importMethod, restore, restoreReview, download } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupController'
+import { destroy, index, store, importMethod, restore, restoreReview, download, sendToMailbox } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupController'
 import { requestRecovery as requestStudentRecovery } from '@/actions/App/Http/Controllers/Admin/Teaching/PersonalTeachingBackupRecoveryController'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import PersonalBackupRecovery from './PersonalBackupRecovery.vue'
@@ -147,6 +151,7 @@ export default {
             restoreConfirmationOpen: false,
             exportBackupId: null,
             exportConfirmationOpen: false,
+            mailExport: false,
             deleteBackup: null,
             deleteConfirmationOpen: false,
             error: '',
@@ -190,7 +195,7 @@ export default {
             try {
                 const response = await axios.post(store.url())
                 this.backups.unshift(response.data.data)
-                this.message = 'Ihre Sicherung wurde erstellt. Den Versandstatus finden Sie beim Eintrag.'
+                this.message = 'Ihre Sicherung wurde erstellt.'
             } catch (error) {
                 this.error = this.errorMessage(error)
             } finally {
@@ -277,14 +282,30 @@ export default {
                 this.action = null
             }
         },
-        confirmDownload(backup) {
+        confirmDownload(backup, mail = false) {
             this.exportBackupId = backup.id
+            this.mailExport = mail
             this.exportConfirmationOpen = true
         },
-        downloadConfirmedBackup() {
-            if (this.exportBackupId) {
-                window.location.assign(download.url(this.exportBackupId))
-                this.exportBackupId = null
+        async exportConfirmedBackup() {
+            const backupId = this.exportBackupId
+            this.exportBackupId = null
+            if (!backupId) return
+            if (!this.mailExport) {
+                window.location.assign(download.url(backupId))
+                return
+            }
+
+            this.action = 'send'
+            this.error = ''
+            this.message = ''
+            try {
+                const { data } = await axios.post(sendToMailbox.url(backupId))
+                this.backups = this.backups.map((backup) => backup.id === backupId ? data.data : backup)
+            } catch (error) {
+                this.error = this.errorMessage(error)
+            } finally {
+                this.action = null
             }
         },
         confirmDelete(backup) {

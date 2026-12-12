@@ -184,7 +184,9 @@ test('personal backups contain the complete owned graph across schoolyears witho
     $otherSchool = School::factory()->create();
     $otherCourse = TeachingCourse::factory()->create(['school_id' => $otherSchool->id, 'user_id' => $this->owner->id]);
 
+    Mail::fake();
     $response = $this->postJson('/api/admin/teaching/personal-backups', ['user_id' => $this->peer->id])->assertCreated();
+    Mail::assertNothingOutgoing();
     $backup = PersonalTeachingBackup::query()->findOrFail($response->json('data.id'));
     $payload = $backup->payload;
     foreach ($graph as $key => $model) {
@@ -565,6 +567,20 @@ test('personal backup download checks the password and configured second email f
     ])->assertOk()->assertJsonPath('confirmed', true);
     carryAdminSessionCookie($this, $response);
     $this->get($download)->assertDownload("unterricht-sicherung-{$backup->id}.schooltool");
+    $send = "/api/admin/teaching/personal-backups/{$backup->id}/send-to-mailbox";
+    $this->postJson($send)->assertStatus(428);
+
+    $confirmation['context'] = ['delivery' => 'email'];
+    $start = $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'password' => 'password'])
+        ->assertOk()->assertJson(['confirmed' => false, 'factor' => 'email']);
+    carryAdminSessionCookie($this, $start);
+    $confirmed = $this->postJson('/api/admin/users/confirm-security', [
+        ...$confirmation, 'password' => 'password', 'code' => lastAdminEmailCode(),
+    ])->assertOk()->assertJsonPath('confirmed', true);
+    carryAdminSessionCookie($this, $confirmed);
+    $this->getJson($download)->assertStatus(428);
+    $this->postJson($send)->assertOk();
+    $this->postJson($send)->assertStatus(428);
 });
 
 test('personal restore requires explicit confirmation before changing records', function () {

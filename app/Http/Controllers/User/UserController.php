@@ -269,7 +269,7 @@ class UserController extends Controller
     public function sendVerificationEmailInitializedFromUser(SendVerificationEmailInitializedFromUserRequest $request)
     {
         $validated = $request->validated();
-        app(UserService::class)->resendUnverifiedEmail($validated['email']);
+        app(UserService::class)->resendUnverifiedEmail((int) $validated['school_id'], $validated['email']);
 
         return response()->json(VerificationResult::EMAIL_SENT, 200);
     }

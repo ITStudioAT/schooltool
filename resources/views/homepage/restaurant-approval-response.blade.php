@@ -85,7 +85,7 @@
         @endif
 
         @if (! empty($back_url))
-            <a class="action" href="{{ $back_url }}">Zur Restaurantseite</a>
+            <a class="action" href="{{ $back_url }}">{{ $back_label ?? 'Zur Restaurantseite' }}</a>
         @endif
     </main>
 </body>

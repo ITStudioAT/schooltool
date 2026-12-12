@@ -8363,7 +8363,7 @@ describe('CourseTable', () => {
         expect(source).toContain(':disabled="!recipient.available || Boolean(recipient.informed_at) || entryNotificationSending"')
         expect(source).toContain('Alle verfügbaren Personen sind standardmäßig ausgewählt.')
         expect(source).toContain('Informiert: {{ formatNotificationDateTime(recipient.informed_at) }}')
-        expect(source).toContain('E-Mail geöffnet: {{ formatNotificationDateTime(recipient.opened_at) }}')
+        expect(source).toContain('E-Mail-Bild abgerufen: {{ formatNotificationDateTime(recipient.opened_at) }}')
         expect(source).toContain('{{ notificationConfirmationLabel(recipient) }}:')
         expect(source).toContain('Per E-Mail informieren')
         expect(source).toContain('Manuell bestätigen')
@@ -8410,7 +8410,11 @@ describe('CourseTable', () => {
         expect(confirmationLabel({
             confirmation_method: 'email',
             confirmed_by: 'Maria Muster',
-        })).toBe('Per E-Mail bestätigt von Maria Muster')
+        })).toBe('Über einen älteren E-Mail-Link bestätigt')
+        expect(confirmationLabel({
+            confirmation_method: 'account',
+            confirmed_by: 'Maria Muster',
+        })).toBe('Nach Anmeldung bestätigt von Maria Muster')
         expect(confirmationLabel({ confirmation_method: null })).toBe('Bestätigt (Art nicht erfasst)')
     })
 })

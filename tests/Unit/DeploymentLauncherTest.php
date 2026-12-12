@@ -949,6 +949,26 @@ it('verifies a freshly written complete source manifest', function (): void {
     }
 });
 
+it('rejects development caches and stray scripts in the release webroot', function (string $path): void {
+    $probe = 'storage/framework/.source-manifest-probe-'.bin2hex(random_bytes(5)).'.sha256';
+    $absoluteProbe = deploymentProjectPath($probe);
+    try {
+        file_put_contents($absoluteProbe, str_repeat('a', 64)."  {$path}\n");
+        $result = runDeploymentScript(['scripts/source-manifest.php', 'verify', $probe]);
+        expect($result->isSuccessful())->toBeFalse()
+            ->and($result->getErrorOutput())->toContain('unsafe path');
+    } finally {
+        if (is_file($absoluteProbe)) {
+            unlink($absoluteProbe);
+        }
+    }
+})->with([
+    'detached build backup' => 'public/.schooltool-build-backup.stale/assets/app.js',
+    'node cache' => 'public/undefined/temp/node-compile-cache/entry',
+    'unreviewed PHP' => 'public/images/temporary.php',
+    'separate build output' => 'public/build/assets/app.js',
+]);
+
 it('verifies and prunes a manifest without Git metadata', function (): void {
     $filesystem = new Filesystem;
     $temporaryProject = sys_get_temp_dir().DIRECTORY_SEPARATOR.'schooltool-source-manifest-'.bin2hex(random_bytes(6));

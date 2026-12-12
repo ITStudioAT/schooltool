@@ -124,8 +124,8 @@ Do not force-push, rewrite published history or change dependencies without scop
   do not add optional `-Full` unless requested or justified by a concrete issue.
 - Feature releases require build and package preflight, not full local suites.
 - Running gitdeploy explicitly requests production deployment. The command requires the
-  bounded isolated runtime smoke and pinned source/frontend identity. Full CI is
-  asynchronous and must not block save, release or live deployment.
+  bounded isolated runtime smoke, pinned source/frontend identity and successful
+  CI for that exact release. CI remains asynchronous for save and publication.
 - Never bypass a gate with bare deployment scripts or reuse unrelated test logs.
 - Destructive release migrations require the authorized target and a validated backup.
 - Keep tests of local changes separate from publication; do not start publication

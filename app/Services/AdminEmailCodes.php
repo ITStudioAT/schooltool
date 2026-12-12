@@ -29,6 +29,7 @@ class AdminEmailCodes
         $cache = Cache::store('database');
         $publicRequest = $context !== null && in_array($purpose, [
             AdminEmailCodePurpose::EmailLogin,
+            AdminEmailCodePurpose::Registration,
             AdminEmailCodePurpose::TeachingStudentLogin,
             AdminEmailCodePurpose::TimetableStudentLogin,
             AdminEmailCodePurpose::RestaurantLogin,
@@ -37,6 +38,7 @@ class AdminEmailCodes
         ], true);
 
         $publicRegistration = $context !== null && in_array($purpose, [
+            AdminEmailCodePurpose::Registration,
             AdminEmailCodePurpose::SchoolRegistration,
             AdminEmailCodePurpose::RestaurantRegistration,
         ], true);

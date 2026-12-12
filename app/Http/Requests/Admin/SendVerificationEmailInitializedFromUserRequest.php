@@ -24,6 +24,7 @@ class SendVerificationEmailInitializedFromUserRequest extends FormRequest
     {
         return [
             'email' => 'required|email|max:255',
+            'school_id' => 'required|integer|min:1',
         ];
     }
 }

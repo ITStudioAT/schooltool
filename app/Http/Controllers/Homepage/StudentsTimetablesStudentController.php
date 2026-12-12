@@ -32,6 +32,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Timebox;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Spatie\LaravelPdf\Enums\Format;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -545,8 +546,8 @@ class StudentsTimetablesStudentController extends Controller
 
         $validated = $request->validate([
             'current_password' => ['nullable', 'string', 'max:255'],
-            'new_password' => ['required', 'string', 'min:8', 'max:255'],
-            'confirm_password' => ['required', 'string', 'min:8', 'max:255', 'same:new_password'],
+            'new_password' => ['required', 'string', 'max:255', Password::default()],
+            'confirm_password' => ['required', 'string', 'max:255', 'same:new_password'],
         ]);
 
         app(ModulePasswordChange::class)->change($authUser, $validated['new_password'], $validated['current_password'] ?? null);

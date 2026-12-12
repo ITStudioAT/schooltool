@@ -29,13 +29,15 @@
                     type="error" variant="tonal" />
                 <v-form @submit.prevent="sendVerificationEmailInitializedFromUser(email)">
                     <v-text-field v-model="email" label="E-Mail-Adresse" type="email" autocomplete="email" required />
-                    <v-btn block color="success" slim flat rounded="0" type="submit" :disabled="!email">
+                    <v-autocomplete v-model="schoolId" :items="schools" item-title="long_name" item-value="id" label="Schule" />
+                    <v-text-field v-if="!schoolId" v-model="manualSchoolId" inputmode="numeric" label="Schul-ID für nicht gelistete Schulen" />
+                    <v-btn block color="success" slim flat rounded="0" type="submit" :disabled="!email || !selectedSchoolId">
                         Neuen Bestätigungslink anfordern
                     </v-btn>
                 </v-form>
             </v-card-text>
             <v-card-text v-if="verification_step == 'EMAIL_SENT'">
-                <v-alert text="Es wurde eine E-Mail zur Verifikation zugesandt. Bitte überprüfen Sie Ihre E-Mails."
+                <v-alert text="Wenn für diese Schule und Adresse eine Verifizierung offen ist, erhalten Sie eine E-Mail."
                     title="E-Mail-Verifikation" type="info" variant="tonal" />
                 <div class="my-2">Sie können dieses Fenster nun schließen!</div>
             </v-card-text>
@@ -47,6 +49,7 @@
 </template>
 
 <script>
+import axios from 'axios';
 import { mapWritableState } from "pinia";
 import { useAdminStore } from "@/stores/admin/AdminStore";
 import { useUserStore } from "@/stores/admin/UserStore";
@@ -65,6 +68,14 @@ export default {
         }
         const answer = token ? await this.userStore.emailVerification(token) : null;
         if (answer) this.verification_step = answer; else this.verification_step = "VERIFICATION_ERROR";
+        if (this.verification_step === "VERIFICATION_ERROR") {
+            try {
+                const { data } = await axios.get('/api/admin/config', { params: { include_login_schools: true } });
+                this.schools = data.login_schools ?? [];
+            } catch {
+                // The manual school ID remains available if the directory cannot load.
+            }
+        }
 
 
     },
@@ -74,19 +85,25 @@ export default {
             adminStore: null,
             userStore: null,
             email: '',
+            schools: [],
+            schoolId: null,
+            manualSchoolId: '',
             verification_step: null,
         };
     },
 
     computed: {
         ...mapWritableState(useAdminStore, ['config', 'is_loading', 'error', 'api_response', 'load_config']),
-
+        selectedSchoolId() {
+            return this.schoolId ?? (/^[1-9]\d*$/.test(this.manualSchoolId) ? Number(this.manualSchoolId) : null);
+        },
     },
 
     methods: {
 
         async sendVerificationEmailInitializedFromUser(email) {
-            const answer = await this.userStore.sendVerificationEmailInitializedFromUser(email);
+            if (!this.selectedSchoolId) return;
+            const answer = await this.userStore.sendVerificationEmailInitializedFromUser(email, this.selectedSchoolId);
             if (answer) this.verification_step = answer;
 
         },

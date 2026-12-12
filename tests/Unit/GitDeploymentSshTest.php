@@ -288,7 +288,7 @@ POWERSHELL;
     'shell syntax in run ID' => '$script:proofResponse.run_id = "123;echo"',
 ]);
 
-it('deploys only a smoke-checked unchanged release without prompting or waiting for CI', function (string $scenario, bool $allowed, string $shell): void {
+it('deploys only an unchanged, smoke checked release with successful exact CI', function (string $scenario, bool $allowed, string $shell): void {
     $command = '$script:scenario = '.var_export($scenario, true)."\n".<<<'POWERSHELL'
 $script:remoteUpdates = 0
 $script:auditPassed = $false
@@ -334,14 +334,17 @@ function Invoke-SchooltoolReleaseSmoke {
     if ($script:scenario -eq 'smoke failed') { throw 'Smoke failed.' }
     $script:smokePassed = $true
 }
-function Assert-SchooltoolCiRelease { throw 'CI_MUST_NOT_BLOCK' }
-function Wait-SchooltoolCiRelease { throw 'CI_MUST_NOT_BLOCK' }
-function Get-SchooltoolCiStatus { throw 'CI_MUST_NOT_BLOCK' }
+function Wait-SchooltoolCiRelease {
+    param([string]$Commit)
+    if ($Commit -cne ('a'*40)) { throw 'Unpinned CI check.' }
+    if ($script:scenario -eq 'ci failed') { throw 'CI rejected the release.' }
+    $script:ciPassed = $true
+}
 function Read-Host { Write-Output 'UNEXPECTED_DEPLOY_PROMPT'; throw 'Deployment must be non-interactive.' }
 function Invoke-SchooltoolRemote { Write-Output 'READ_ONLY_PREFLIGHT' }
 function Send-SchooltoolLiveRelease {
     param($Target, $Commit, $SourceCommit, $ArchiveHash, $ManifestBlob)
-    if ($script:remoteUpdates -ne 2 -or -not $script:smokePassed -or $Commit -cne ('a'*40) -or $SourceCommit -cne ('b'*40) -or $ArchiveHash -cne ('c'*64) -or $ManifestBlob -cne ('d'*40)) { throw 'Deployment lost its pinned identity.' }
+    if ($script:remoteUpdates -ne 2 -or -not $script:smokePassed -or -not $script:ciPassed -or $Commit -cne ('a'*40) -or $SourceCommit -cne ('b'*40) -or $ArchiveHash -cne ('c'*64) -or $ManifestBlob -cne ('d'*40)) { throw 'Deployment lost its pinned identity.' }
     Write-Output 'PINNED_LIVE_DEPLOYMENT'
 }
 try { gitdeploy }
@@ -349,7 +352,7 @@ catch { Write-Output ('DEPLOYMENT_BLOCKED: ' + $_.Exception.Message) }
 POWERSHELL;
     $process = deploymentSshProcess($command, $shell);
     expect($process->isSuccessful())->toBeTrue($process->getOutput().$process->getErrorOutput())
-        ->and($process->getOutput())->not->toContain('CI_MUST_NOT_BLOCK', 'UNEXPECTED_DEPLOY_PROMPT');
+        ->and($process->getOutput())->not->toContain('UNEXPECTED_DEPLOY_PROMPT');
     if ($allowed) {
         expect($process->getOutput())->toContain('PINNED_LIVE_DEPLOYMENT')->not->toContain('DEPLOYMENT_BLOCKED');
     } else {
@@ -359,7 +362,8 @@ POWERSHELL;
         expect($process->getOutput())->not->toContain('READ_ONLY_PREFLIGHT');
     }
 })->with([
-    'pending failed or missing CI cannot block' => ['ci irrelevant', true],
+    'successful CI permits deployment' => ['ci passed', true],
+    'failed CI prevents deployment' => ['ci failed', false],
     'signature validation failed' => ['bad signature', false],
     'package failed' => ['bad package', false],
     'dependency audit failed' => ['audit failed', false],

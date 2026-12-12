@@ -9,6 +9,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Services\AdminEmailCodes;
+use App\Services\ImpersonationSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -26,6 +27,20 @@ function assertRestaurantConfirmationMailSent(string $email): void
             && ($notification->data['subject'] ?? null) === 'Restaurantanmeldung bestätigt'
             && str_contains((string) ($notification->data['restaurant_url'] ?? ''), '/homepage/restaurant?school=REST');
     });
+}
+
+function restaurantApprover(object $test, School $school): User
+{
+    $actor = User::factory()->create(['school_id' => $school->id, 'is_active' => true]);
+    $actor->assignRole(Role::findOrCreate('lunch_admin', 'web'));
+    $actor->forceFill([
+        'two_factor_secret' => encrypt('synthetic-restaurant-test-authenticator'),
+        'two_factor_confirmed_at' => now(),
+    ])->save();
+    $test->actingAs($actor)->withSession([]);
+    app(ImpersonationSession::class)->rememberMfa(app('session.store'), $actor);
+
+    return $actor;
 }
 
 uses(RefreshDatabase::class);
@@ -593,8 +608,8 @@ it('changes the password for an authenticated lunch user on the restaurant homep
             'data' => [
                 'school_id' => $this->school->id,
                 'current_password' => 'old-secret-123',
-                'new_password' => 'new-secret-123',
-                'confirm_password' => 'new-secret-123',
+                'new_password' => 'Restaurant-updated-691-station',
+                'confirm_password' => 'Restaurant-updated-691-station',
             ],
         ])
         ->assertSuccessful()
@@ -603,7 +618,7 @@ it('changes the password for an authenticated lunch user on the restaurant homep
 
     $user->refresh();
 
-    expect(Hash::check('new-secret-123', (string) $user->password))->toBeTrue();
+    expect(Hash::check('Restaurant-updated-691-station', (string) $user->password))->toBeTrue();
     expect($user->remember_token)->toBeNull()
         ->and($user->auth_session_version)->not->toBe($authSessionVersion)
         ->and($user->token_2fa)->toBeNull()
@@ -626,8 +641,8 @@ it('forbids changing the restaurant password for users without the lunch role', 
         ->postJson('/api/homepage/restaurant/change_password', [
             'data' => [
                 'school_id' => $this->school->id,
-                'new_password' => 'new-secret-123',
-                'confirm_password' => 'new-secret-123',
+                'new_password' => 'Restaurant-updated-691-station',
+                'confirm_password' => 'Restaurant-updated-691-station',
             ],
         ])
         ->assertForbidden();
@@ -1499,6 +1514,10 @@ it('confirms a pending restaurant user through the email link', function () {
         'token' => $token,
     ]);
 
+    $this->get($promptUrl)->assertRedirect('/admin/login')->assertDontSee('Mia');
+    restaurantApprover($this, School::factory()->create());
+    $this->get($promptUrl)->assertNotFound()->assertDontSee('Mia');
+    restaurantApprover($this, $this->school);
     $this->get($promptUrl)
         ->assertOk()
         ->assertSee('Bestätigen');
@@ -1521,6 +1540,7 @@ it('confirms a pending restaurant user through the email link', function () {
         ->and($user->confirmed_at)->not->toBeNull()
         ->and($user->restaurant_confirmed_at)->not->toBeNull()
         ->and($user->token_2fa_2)->toBeNull();
+    $this->get($promptUrl)->assertGone()->assertDontSee('Mia');
 
     Notification::assertSentOnDemand(StandardEmail::class, function (StandardEmail $notification, array $channels, object $notifiable): bool {
         return ($notifiable->routes['mail'] ?? null) === 'confirm-link@test.local'
@@ -1551,6 +1571,7 @@ it('rejects a pending restaurant user through the email link', function () {
         'token' => $token,
     ]);
 
+    restaurantApprover($this, $this->school);
     $this->get($promptUrl)
         ->assertOk()
         ->assertSee('Ablehnen');
@@ -1575,6 +1596,7 @@ it('rejects unsigned restaurant approval links', function () {
         'schoolyear_id' => $this->schoolyear->id,
     ]);
 
+    restaurantApprover($this, $this->school);
     $this->get('/homepage/restaurant/confirm-user?user_id='.$user->id.'&token='.Str::uuid())
         ->assertForbidden();
 });
@@ -1658,7 +1680,7 @@ it('stores a chosen password for an unknown email when restaurant confirmation i
         ],
     ]);
 
-    $plainPassword = 'secretpass123';
+    $plainPassword = 'Restaurant-registered-213-station';
 
     $response = verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [
@@ -1712,7 +1734,7 @@ it('stores a chosen password for an unknown email when restaurant confirmation i
         ],
     ]);
 
-    $plainPassword = 'secretpass123';
+    $plainPassword = 'Restaurant-registered-213-station';
 
     $response = verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [

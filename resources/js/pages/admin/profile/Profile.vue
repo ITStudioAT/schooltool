@@ -272,7 +272,7 @@
                                 :append-inner-icon="is_password_visible ? 'mdi-eye' : 'mdi-eye-off'"
                                 :type="is_password_visible ? 'text' : 'password'"
                                 @click:append-inner="() => (is_password_visible = !is_password_visible)"
-                                :rules="[required(), minLength(8), maxLength(255)]"
+                                :rules="[required(), minLength(15), maxLength(255)]"
                                 v-model="data.password"
                                 class="mb-1" />
 
@@ -284,7 +284,7 @@
                                 :append-inner-icon="is_password_visible_repeat ? 'mdi-eye' : 'mdi-eye-off'"
                                 :type="is_password_visible_repeat ? 'text' : 'password'"
                                 @click:append-inner="() => (is_password_visible_repeat = !is_password_visible_repeat)"
-                                :rules="[required(), minLength(8), maxLength(255), passwordMatch(data.password)]"
+                                :rules="[required(), maxLength(255), passwordMatch(data.password)]"
                                 v-model="data.password_repeat" />
                         </v-form>
                     </v-card-text>

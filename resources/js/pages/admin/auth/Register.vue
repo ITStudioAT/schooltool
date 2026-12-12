@@ -12,8 +12,8 @@
             <!-- Register STEP REGISTER_ENTER_EMAIL = E-Mail -->
             <v-card-text v-if="step == 'REGISTER_ENTER_EMAIL'">
                 <v-form ref="form" v-model="is_valid" @submit.prevent="registerStep1(data)" class="mb-4">
-                    <div class="text-caption text-text">Bitte die E-Mail-Adresse eingeben</div>
                     <v-text-field autofocus v-model="data.email" label="Email" :rules="[required(), mail()]" />
+                    <v-autocomplete v-model="data.school_id" :items="schools" item-title="long_name" item-value="id" label="Schule" :rules="[required()]" />
                 </v-form>
                 <v-btn block color="success" slim flat rounded="0" @click="registerStep1(data)">Weiter</v-btn>
                 <div class="text-caption text-center font-weight-light">oder</div>
@@ -45,12 +45,12 @@
                     <v-text-field label="Kennwort" :append-icon="is_password_visible ? 'mdi-eye' : 'mdi-eye-off'"
                         :type="is_password_visible ? 'text' : 'password'"
                         @click:append="() => (is_password_visible = !is_password_visible)"
-                        :rules="[required(), minLength(8), maxLength(255)]" v-model="data.password" />
+                        :rules="[required(), minLength(15), maxLength(255)]" v-model="data.password" />
                     <v-text-field label="Wiederholung Kennwort"
                         :append-icon="is_password_visible_repeat ? 'mdi-eye' : 'mdi-eye-off'"
                         :type="is_password_visible_repeat ? 'text' : 'password'"
                         @click:append="() => (is_password_visible_repeat = !is_password_visible_repeat)"
-                        :rules="[required(), minLength(8), maxLength(255), passwordMatch(data.password)]"
+                        :rules="[required(), maxLength(255), passwordMatch(data.password)]"
                         v-model="data.password_repeat" />
 
                 </v-form>
@@ -99,12 +99,15 @@ export default {
         }
         this.adminStore = useAdminStore();
         this.restartRegister();
+        const { data } = await axios.get('/api/admin/config', { params: { include_login_schools: true } });
+        this.schools = data.login_schools ?? [];
 
     },
 
     data() {
         return {
             adminStore: null,
+            schools: [],
             data: {},
             is_valid: false,
             step: null,

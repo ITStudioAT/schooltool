@@ -23,271 +23,35 @@ beforeEach(function () {
     Notification::fake();
 });
 
-describe('checkRegister', function () {
-    it('returns null when user does not exist', function () {
-        $data = ['email' => 'newuser@example.com', 'step' => 'REGISTER_ENTER_EMAIL'];
+describe('school-scoped self registration', function () {
+    it('sends equivalent mailbox challenges without creating an account', function () {
+        $school = School::factory()->create(['is_selectable' => true]);
+        $existing = User::factory()->create(['school_id' => $school->id]);
+        $newAddress = 'new-admin@example.test';
 
-        $result = $this->service->checkRegister($data);
+        $this->service->beginRegistration($school->id, $existing->email, 'browser-for-existing');
+        $this->service->beginRegistration($school->id, $newAddress, 'browser-for-new');
 
-        expect($result)->toBeNull();
+        Notification::assertSentTimes(StandardEmail::class, 2);
+        expect(User::query()->where('email', $newAddress)->exists())->toBeFalse();
     });
 
-    it('aborts when user exists but registration not started', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => null,
-        ]);
+    it('preserves existing accounts after mailbox verification', function () {
+        $school = School::factory()->create(['is_selectable' => true]);
+        $existing = User::factory()->create(['school_id' => $school->id]);
+        $session = 'validated-registration-session';
+        $this->service->beginRegistration($school->id, $existing->email, $session);
 
-        $data = ['email' => 'test@example.com', 'step' => 'REGISTER_ENTER_EMAIL'];
+        $this->service->completeRegistration([
+            'email' => $existing->email,
+            'school_id' => $school->id,
+            'token_2fa' => lastAdminEmailCode(),
+            'last_name' => 'New Last Name',
+            'password' => 'Example-phrase-for-a-local-test',
+        ], $session);
 
-        $this->service->checkRegister($data);
-    })->throws(HttpException::class, 'Registrieren funktioniert mit dieser E-Mail-Adresse nicht.');
-
-    it('validates token for REGISTER_ENTER_TOKEN step', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
-
-        $data = [
-            'email' => 'test@example.com',
-            'step' => 'REGISTER_ENTER_TOKEN',
-            'token_2fa' => $code,
-        ];
-
-        $result = $this->service->checkRegister($data);
-
-        expect($result)->toBeInstanceOf(User::class)
-            ->and($result->email)->toBe('test@example.com');
-    });
-
-    it('aborts when token is invalid for REGISTER_ENTER_TOKEN step', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
-
-        $data = [
-            'email' => 'test@example.com',
-            'step' => 'REGISTER_ENTER_TOKEN',
-            'token_2fa' => '000000',
-        ];
-
-        $this->service->checkRegister($data);
-    })->throws(HttpException::class, 'Registrieren funktioniert nicht. Code falsch oder Zeit abgelaufen.');
-
-    it('validates all fields for REGISTER_ENTER_FIELDS step', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
-
-        $data = [
-            'email' => 'test@example.com',
-            'step' => 'REGISTER_ENTER_FIELDS',
-            'token_2fa' => $code,
-            'last_name' => 'Doe',
-            'first_name' => 'John',
-            'password' => 'Password123!',
-            'password_repeat' => 'Password123!',
-        ];
-
-        $result = $this->service->checkRegister($data);
-
-        expect($result)->toBeInstanceOf(User::class);
-    });
-
-    it('aborts when last name is empty for REGISTER_ENTER_FIELDS step', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
-
-        $data = [
-            'email' => 'test@example.com',
-            'step' => 'REGISTER_ENTER_FIELDS',
-            'token_2fa' => $code,
-            'last_name' => '',
-            'password' => 'Password123!',
-            'password_repeat' => 'Password123!',
-        ];
-
-        $this->service->checkRegister($data);
-    })->throws(HttpException::class, 'Registrieren funktioniert nicht. Nachname darf nicht leer sein.');
-
-    it('aborts when passwords do not match for REGISTER_ENTER_FIELDS step', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $user->email);
-
-        $data = [
-            'email' => 'test@example.com',
-            'step' => 'REGISTER_ENTER_FIELDS',
-            'token_2fa' => $code,
-            'last_name' => 'Doe',
-            'password' => 'Password123!',
-            'password_repeat' => 'DifferentPassword123!',
-        ];
-
-        $this->service->checkRegister($data);
-    })->throws(HttpException::class, 'Kennwort zurücksetzen funktioniert nicht. Kennwort und Wiederholung Kennwort sind nicht identisch');
-});
-
-describe('createRegisterUser', function () {
-    it('creates a new user with registration data', function () {
-        $data = [
-            'school_id' => 1,
-            'email' => 'newuser@example.com',
-        ];
-
-        $user = $this->service->createRegisterUser($data);
-
-        expect($user)->toBeInstanceOf(User::class)
-            ->and($user->email)->toBe('newuser@example.com')
-            ->and($user->school_id)->toBe(1)
-            ->and($user->register_started_at)->not->toBeNull()
-            ->and($user->exists)->toBeTrue();
-    });
-
-    it('creates an admin registration without a password', function () {
-        $data = [
-            'school_id' => 1,
-            'email' => 'test@example.com',
-        ];
-
-        $user = $this->service->createRegisterUser($data);
-
-        expect($user->fresh()->password)->toBeNull();
-    });
-
-    it('sets register_as to admin', function () {
-        $data = [
-            'school_id' => 1,
-            'email' => 'admin@example.com',
-        ];
-
-        $user = $this->service->createRegisterUser($data);
-
-        expect($user->register_as)->toBe('admin');
-    });
-
-    it('sets user as inactive by default', function () {
-        $data = [
-            'school_id' => 1,
-            'email' => 'inactive@example.com',
-        ];
-
-        $user = $this->service->createRegisterUser($data);
-
-        expect($user->is_active)->toBeFalse()
-            ->and((bool) $user->fresh()->is_active)->toBeFalse();
-    });
-});
-
-describe('updateRegisterUser', function () {
-    it('updates user with registration data', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-
-        $data = [
-            'first_name' => 'John',
-            'last_name' => 'Doe',
-            'password' => 'NewPassword123!',
-        ];
-
-        config(['spa.registered_admin_must_be_confirmed' => false]);
-
-        $updatedUser = $this->service->updateRegisterUser($user, $data);
-
-        expect($updatedUser->first_name)->toBe('John')
-            ->and($updatedUser->last_name)->toBe('Doe')
-            ->and($updatedUser->register_started_at)->toBeNull();
-    });
-
-    it('sets confirmed_at when confirmation not required', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-
-        $data = [
-            'first_name' => 'John',
-            'last_name' => 'Doe',
-            'password' => 'NewPassword123!',
-        ];
-
-        config(['spa.registered_admin_must_be_confirmed' => false]);
-
-        $updatedUser = $this->service->updateRegisterUser($user, $data);
-
-        expect($updatedUser->confirmed_at)->not->toBeNull()
-            ->and($updatedUser->is_active)->toBe(1);
-    });
-
-    it('does not set confirmed_at when confirmation required', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-
-        $data = [
-            'first_name' => 'John',
-            'last_name' => 'Doe',
-            'password' => 'NewPassword123!',
-        ];
-
-        config(['spa.registered_admin_must_be_confirmed' => true]);
-
-        $updatedUser = $this->service->updateRegisterUser($user, $data);
-
-        expect($updatedUser->confirmed_at)->toBeNull()
-            ->and($updatedUser->is_active)->toBe(0);
-    });
-
-    it('hashes the password correctly', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-
-        $data = [
-            'first_name' => 'John',
-            'last_name' => 'Doe',
-            'password' => 'NewPassword123!',
-        ];
-
-        config(['spa.registered_admin_must_be_confirmed' => false]);
-
-        $updatedUser = $this->service->updateRegisterUser($user, $data);
-
-        expect(Hash::check('NewPassword123!', $updatedUser->password))->toBeTrue();
-    });
-
-    it('handles null first_name', function () {
-        $user = User::factory()->create([
-            'email' => 'test@example.com',
-            'register_started_at' => now(),
-        ]);
-
-        $data = [
-            'last_name' => 'Doe',
-            'password' => 'NewPassword123!',
-        ];
-
-        config(['spa.registered_admin_must_be_confirmed' => false]);
-
-        $updatedUser = $this->service->updateRegisterUser($user, $data);
-
-        expect($updatedUser->first_name)->toBeNull()
-            ->and($updatedUser->last_name)->toBe('Doe');
+        expect($existing->fresh()->password)->toBe($existing->password)
+            ->and($existing->fresh()->last_name)->toBe($existing->last_name);
     });
 });
 
@@ -1467,46 +1231,5 @@ describe('checkUserLogin', function () {
         $result = $this->service->checkUserLogin($data);
 
         expect($result)->toBeInstanceOf(User::class);
-    });
-});
-
-describe('sendRegisterToken', function () {
-    it('sends registration token via email', function () {
-        $user = User::factory()->create(['email' => 'test@example.com']);
-
-        config(['spa.token_expire_time' => 10]);
-        config(['mail.from.address' => 'from@test.com']);
-        config(['mail.from.name' => 'Test App']);
-
-        $this->service->sendRegisterToken($user, 'test@example.com');
-
-        Notification::assertSentOnDemand(
-            StandardEmail::class,
-            fn (StandardEmail $notification): bool => $notification->data['from_address'] === 'from@test.com'
-                && $notification->data['from_name'] === 'Test App'
-        );
-    });
-
-    it('issues a registration code without storing clear text on the user', function () {
-        $user = User::factory()->create(['email' => 'test@example.com']);
-
-        config(['spa.token_expire_time' => 10]);
-
-        $this->service->sendRegisterToken($user, 'test@example.com');
-
-        $user->refresh();
-
-        expect($user->token_2fa)->toBeNull()
-            ->and(app(AdminEmailCodes::class)->verify($user, AdminEmailCodePurpose::Registration, $user->email, lastAdminEmailCode(), consume: false))->toBeTrue();
-    });
-
-    it('uses correct email subject', function () {
-        $user = User::factory()->create(['email' => 'test@example.com']);
-
-        config(['spa.token_expire_time' => 10]);
-
-        $this->service->sendRegisterToken($user, 'test@example.com');
-
-        Notification::assertSentOnDemand(StandardEmail::class);
     });
 });

@@ -30,10 +30,16 @@ class MaturaStationController extends Controller
     {
         $data = $request->validate(['token' => ['required', 'string', 'size:48']]);
         abort_unless(Schema::hasTable('matura_accesses'), 503, 'Der 00-Manager ist noch nicht aktiviert.');
-        $access = MaturaAccess::query()->whereNull('user_id')->where('token_hash', hash('sha256', $data['token']))->first();
-        abort_unless($access?->isValid() && $access->session->status !== 'closed', 422, 'Der Zugang ist ungültig, abgelaufen oder widerrufen.');
+        $invitationHash = hash('sha256', $data['token']);
+        $access = MaturaAccess::query()->whereNull('user_id')->where('token_hash', $invitationHash)->first();
+        $sessionProof = bin2hex(random_bytes(32));
+        abort_unless($access?->isValid() && $access->session->status !== 'closed'
+            && MaturaAccess::query()->whereKey($access->id)->where('token_hash', $invitationHash)
+                ->whereNull('revoked_at')->where('expires_at', '>', now())
+                ->update(['token_hash' => hash('sha256', $sessionProof)]) === 1,
+            422, 'Der Zugang ist ungültig, bereits verwendet, abgelaufen oder widerrufen.');
         $request->session()->regenerate();
-        $request->session()->put('matura_access', ['id' => $access->id, 'fingerprint' => $access->token_hash]);
+        $request->session()->put('matura_access', ['id' => $access->id, 'proof' => $sessionProof]);
 
         return $this->state($request);
     }

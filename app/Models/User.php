@@ -415,9 +415,12 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
         return true;
     }
 
-    public function sendVerificationEmail()
+    public function sendVerificationEmail(bool $keepActiveLink = false): void
     {
-        $token = $this->issueEmailVerificationToken();
+        $token = $keepActiveLink ? $this->resendEmailVerificationToken() : $this->issueEmailVerificationToken();
+        if ($token === null) {
+            return;
+        }
 
         $data = [
             'from_address' => config('mail.from.address'),
@@ -474,9 +477,35 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
 
     public function matchesEmailVerificationToken(string $token): bool
     {
+        return $this->hasActiveVerificationToken()
+            && (hash_equals($this->uuid, $this->emailVerificationDigest($token))
+                || hash_equals($this->emailVerificationResendToken(), $token));
+    }
+
+    private function hasActiveVerificationToken(): bool
+    {
         return $this->uuid !== null && $this->uuid_at !== null
-            && Carbon::parse($this->uuid_at)->gt(now()->subMinutes(config('spa.token_expire_time')))
-            && hash_equals($this->uuid, $this->emailVerificationDigest($token));
+            && Carbon::parse($this->uuid_at)->gt(now()->subMinutes(config('spa.token_expire_time')));
+    }
+
+    private function resendEmailVerificationToken(): ?string
+    {
+        return DB::transaction(function (): ?string {
+            $user = self::query()->lockForUpdate()->find($this->id);
+            if (! $user || $user->isExplicitlyInactive() || $user->hasCurrentMailboxProof()
+                || $user->email !== $this->email || $user->school_id !== $this->school_id) {
+                return null;
+            }
+
+            return $user->hasActiveVerificationToken() ? $user->emailVerificationResendToken() : $user->issueEmailVerificationToken();
+        });
+    }
+
+    private function emailVerificationResendToken(): string
+    {
+        $digest = $this->emailVerificationDigest('email-verification-resend:'.$this->uuid);
+
+        return $this->id.'.'.hash_hmac('sha256', $digest, (string) config('app.key'));
     }
 
     private function emailVerificationDigest(string $token): string

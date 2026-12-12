@@ -485,8 +485,8 @@ function gitdeploy {
     Invoke-SchooltoolRemote -Target $target -Command 'test -f scripts/pdeploy_cloudways.sh; test -d storage/framework; command -v php >/dev/null; command -v bash >/dev/null; command -v sha256sum >/dev/null'
     Write-Host "Live target: $($target.Ssh) $($target.Path)" -ForegroundColor Yellow
     Write-Host "GitHub main: $mainCommit. The application update includes its planned live database migrations." -ForegroundColor Yellow
-    Write-Host 'Package integrity and dependency audit verified. GitHub tests continue in the background.' -ForegroundColor Cyan
-    Assert-SchooltoolCiMain -Commit $mainCommit
+    Write-Host 'Package integrity and dependency audit verified. Waiting for the exact release CI before deployment.' -ForegroundColor Cyan
+    Wait-SchooltoolCiRelease -Commit $mainCommit | Out-Null
     Update-SchooltoolRemote
     if ((Invoke-SchooltoolGit rev-parse refs/remotes/origin/main) -ne $mainCommit) { throw 'main changed during deployment checks. Review the new version and rerun gitdeploy.' }
     Assert-SchooltoolRepository

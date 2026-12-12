@@ -46,71 +46,51 @@ class AdminService
         'studentstimetables_moderator',
     ];
 
-    public function checkRegister(array $data): ?User
+    public function beginRegistration(int $schoolId, string $address, string $sessionId): void
     {
-        $user = User::where('email', $data['email'])->first();
-
-        if (! $user) {
-            return null;
-        }
-
-        if (! $user->register_started_at) {
-            abort(401, 'Registrieren funktioniert mit dieser E-Mail-Adresse nicht.');
-        }
-
-        if ($data['step'] === 'REGISTER_ENTER_FIELDS') {
-            if (! $data['last_name']) {
-                abort(401, 'Registrieren funktioniert nicht. Nachname darf nicht leer sein.');
-            }
-            if ($data['password'] !== $data['password_repeat']) {
-                abort(401, 'Kennwort zurücksetzen funktioniert nicht. Kennwort und Wiederholung Kennwort sind nicht identisch');
-            }
-        }
-
-        if (in_array($data['step'], ['REGISTER_ENTER_TOKEN', 'REGISTER_ENTER_FIELDS'], true)) {
-            abort_unless(app(AdminEmailCodes::class)->verify(
-                $user,
-                AdminEmailCodePurpose::Registration,
-                $user->email,
-                $data['token_2fa'],
-                consume: $data['step'] === 'REGISTER_ENTER_FIELDS',
-            ), 401, 'Registrieren funktioniert nicht. Code falsch oder Zeit abgelaufen.');
-        }
-
-        return $user;
+        abort_unless(School::selectables()->whereKey($schoolId)->exists(), 422, 'Bitte wählen Sie eine Schule.');
+        $recipient = $this->registrationRecipient($schoolId, $address);
+        $this->sendEmailCode($recipient, AdminEmailCodePurpose::Registration, $recipient->email, 'Code zum Registrieren', $sessionId);
     }
 
-    public function createRegisterUser(array $data): User
+    public function verifyRegistration(int $schoolId, string $address, string $code, string $sessionId, bool $consume = false): void
     {
-        $user = User::create([
-            'school_id' => $data['school_id'] ?? 1,
-            'email' => $data['email'],
-            'password' => null,
-            'register_as' => 'admin',
-        ]);
-
-        $user->register_started_at = now();
-        $user->is_active = false;
-        $user->save();
-
-        return $user;
+        $recipient = $this->registrationRecipient($schoolId, $address);
+        abort_unless(app(AdminEmailCodes::class)->verify(
+            $recipient, AdminEmailCodePurpose::Registration, $recipient->email, $code, $sessionId, consume: $consume,
+        ), 401, 'Registrieren funktioniert nicht. Code falsch oder Zeit abgelaufen.');
     }
 
-    public function updateRegisterUser($user, array $data): User
+    public function completeRegistration(array $data, string $sessionId): void
     {
-        $user->update([
-            'last_name' => $data['last_name'],
-            'first_name' => $data['first_name'] ?? null,
-        ]);
-        $user->setPassword($data['password']);
+        $recipient = $this->registrationRecipient((int) $data['school_id'], $data['email']);
+        $this->verifyRegistration($recipient->school_id, $recipient->email, $data['token_2fa'], $sessionId, consume: true);
 
-        $mustBeConfirmed = config('spa.registered_admin_must_be_confirmed');
-        $user->register_started_at = null;
-        $user->confirmed_at = $mustBeConfirmed ? null : now();
-        $user->is_active = $mustBeConfirmed ? 0 : 1;
-        $user->save();
+        DB::transaction(function () use ($recipient, $data): void {
+            School::selectables()->lockForUpdate()->findOrFail($recipient->school_id);
+            $account = User::query()->createOrFirst([
+                'school_id' => $recipient->school_id,
+                'email' => $recipient->email,
+            ], ['register_as' => 'admin']);
 
-        return $user;
+            if (! $account->wasRecentlyCreated && (! $account->register_started_at || $account->register_as !== 'admin'
+                || ! $account->isExplicitlyInactive() || $account->confirmed_at || $account->getAuthPassword() || $account->roles()->exists())) {
+                return;
+            }
+
+            $account->first_name = $data['first_name'] ?? null;
+            $account->last_name = $data['last_name'];
+            $account->is_active = false;
+            $account->register_started_at = null;
+            $account->save();
+            $account->setPassword($data['password']);
+            $account->verifyCurrentMailbox($recipient->email);
+        });
+    }
+
+    private function registrationRecipient(int $schoolId, string $address): User
+    {
+        return new User(['school_id' => $schoolId, 'email' => mb_strtolower(trim($address))]);
     }
 
     public function login(array $data): User
@@ -454,22 +434,6 @@ class AdminService
         }
 
         return $user;
-    }
-
-    public function sendRegisterToken(User $user, string $email): void
-    {
-        $token2fa = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::Registration, $email);
-
-        $mail = [
-            'from_address' => config('mail.from.address'),
-            'from_name' => config('mail.from.name'),
-            'subject' => 'Code zum Registrieren',
-            'markdown' => 'spa::mails.admin.sendCode',
-            'token_2fa' => $token2fa,
-            'token-expire-time' => AdminEmailCodes::LIFETIME_MINUTES,
-        ];
-
-        Notification::route('mail', EmailAliasResolver::resolveConfigured($email))->notify(new StandardEmail($mail));
     }
 
     private function startTwoFactorChallenge(User $user, bool $remember = false): void

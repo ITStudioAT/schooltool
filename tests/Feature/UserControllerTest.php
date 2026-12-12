@@ -20,9 +20,11 @@ use App\Services\ProfileSecurityConfirmation;
 use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -1134,18 +1136,25 @@ test('user can request verification email without authentication', function () {
     ]);
 
     $endpoint = '/api/admin/users/send_verification_email_initialized_from_user';
-    $sent = $this->postJson($endpoint, [
-        'email' => $user->email,
-    ])->assertOk()
-        ->assertSee(VerificationResult::EMAIL_SENT->value);
+    $original = $user->issueEmailVerificationToken();
     $uuid = $user->fresh()->uuid;
+    $payload = ['email' => $user->email, 'school_id' => $this->school->id];
+    $sent = $this->postJson($endpoint, $payload)->assertOk()
+        ->assertSee(VerificationResult::EMAIL_SENT->value);
 
-    $this->postJson($endpoint, ['email' => $user->email])->assertOk()->assertContent($sent->getContent());
-    $this->postJson($endpoint, ['email' => 'unknown-verification@example.test'])
+    $this->postJson($endpoint, $payload)->assertOk()->assertContent($sent->getContent());
+    $this->postJson($endpoint, ['school_id' => $this->school->id + 1] + $payload)
+        ->assertOk()->assertContent($sent->getContent());
+    $this->postJson($endpoint, ['email' => 'unknown-verification@example.test'] + $payload)
         ->assertOk()->assertContent($sent->getContent());
 
     expect($uuid)->not->toBeNull()->and($user->fresh()->uuid)->toBe($uuid);
     Notification::assertSentTimes(StandardEmail::class, 1);
+    $notification = Notification::sent(new AnonymousNotifiable, StandardEmail::class)->first();
+    $resent = Str::after($notification->data['url'], '#token=');
+    expect($user->fresh()->matchesEmailVerificationToken($resent))->toBeTrue();
+    $this->postJson('/api/admin/users/email_verification', ['token' => $original])->assertOk();
+    $this->postJson('/api/admin/users/email_verification', ['token' => $resent])->assertForbidden();
 });
 
 // ============================================================================

@@ -26,6 +26,7 @@ class RegisterStep1Request extends FormRequest
         return [
             'data.step' => 'required|in:REGISTER_ENTER_EMAIL',
             'data.email' => 'required|email|max:255',
+            'data.school_id' => 'required|integer|min:1',
         ];
     }
 }

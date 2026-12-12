@@ -83,6 +83,27 @@ function isExcludedSourcePath(string $relativePath): bool
     return str_starts_with($relativePath, 'database/database.sqlite');
 }
 
+function isAllowedPublicSourcePath(string $relativePath): bool
+{
+    if (! str_starts_with($relativePath, 'public/')) {
+        return true;
+    }
+
+    return in_array($relativePath, [
+        'public/.htaccess',
+        'public/deployment-status.php',
+        'public/favicon.ico',
+        'public/index.php',
+        'public/maintenance.html',
+        'public/reset-opcache.php',
+        'public/robots.txt',
+        'public/vendor/devrabiul/laravel-cookie-consent/version.php',
+    ], true) || preg_match(
+        '#^public/(?:images|documentation|vendor/devrabiul/laravel-cookie-consent)/.+\.(?:css|html|ico|jpe?g|js|nojekyll|png|svg|txt|xml)$#iD',
+        $relativePath,
+    ) === 1 || preg_match('#^public/documentation/(?:[^/]+/)*\.nojekyll$#D', $relativePath) === 1;
+}
+
 /** @return array<int, string> */
 function trackedSourceFiles(): array
 {
@@ -116,6 +137,12 @@ function trackedSourceFiles(): array
         explode("\0", rtrim($output, "\0")),
         fn (string $relativePath): bool => $relativePath !== '' && isIncludedSourcePath($relativePath),
     ));
+
+    foreach ($files as $file) {
+        if (! isAllowedPublicSourcePath($file)) {
+            throw new RuntimeException("Unexpected file in the release webroot: {$file}");
+        }
+    }
 
     sort($files, SORT_STRING);
 
@@ -257,7 +284,7 @@ function parseSourceManifest(string $manifest): array
             throw new RuntimeException('The source manifest contains an invalid line.');
         }
 
-        if (! isIncludedSourcePath($matches[2])) {
+        if (! isIncludedSourcePath($matches[2]) || ! isAllowedPublicSourcePath($matches[2])) {
             throw new RuntimeException("The source manifest contains an unsafe path: {$matches[2]}");
         }
 

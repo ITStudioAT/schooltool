@@ -251,16 +251,16 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
             ->middleware(['signed:relative', 'throttle:password-confirmation'])
             ->name('homepage.restaurant.sepa.receipt');
         Route::get('confirm-user', [HomepageController::class, 'restaurantConfirmUserPrompt'])
-            ->middleware('signed')
+            ->middleware(['signed', 'auth'])
             ->name('homepage.restaurant.confirm-user');
         Route::post('confirm-user', [HomepageController::class, 'restaurantConfirmUser'])
-            ->middleware('signed')
+            ->middleware(['signed', 'auth'])
             ->name('homepage.restaurant.confirm-user.store');
         Route::get('reject-user', [HomepageController::class, 'restaurantRejectUserPrompt'])
-            ->middleware('signed')
+            ->middleware(['signed', 'auth'])
             ->name('homepage.restaurant.reject-user');
         Route::post('reject-user', [HomepageController::class, 'restaurantRejectUser'])
-            ->middleware('signed')
+            ->middleware(['signed', 'auth'])
             ->name('homepage.restaurant.reject-user.store');
     });
 

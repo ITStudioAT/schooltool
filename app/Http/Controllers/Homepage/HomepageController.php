@@ -28,6 +28,7 @@ use App\Models\User;
 use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
 use App\Services\HomepageRoutingService;
+use App\Services\ImpersonationSession;
 use App\Services\LicenceService;
 use App\Services\RestaurantHomepageAuthService;
 use App\Services\RestaurantMenuPlanPdfService;
@@ -43,6 +44,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Timebox;
+use Lab404\Impersonate\Services\ImpersonateManager;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\Response;
@@ -546,7 +548,7 @@ class HomepageController extends Controller
         LicenceService $licenceService
     ) {
         $validated = $request->validated();
-        $user = User::query()->findOrFail((int) $validated['user_id']);
+        $user = $this->restaurantApprovalApplicant($request, $validated);
 
         $this->ensureRestaurantLicenceForSchool($user->selectedSchool, $licenceService);
         $wasConfirmed = $authService->confirmPendingRestaurantUser((int) $validated['user_id'], (string) $validated['token']);
@@ -561,7 +563,7 @@ class HomepageController extends Controller
                 : 'Die Anfrage wurde eventuell bereits bearbeitet oder die E-Mail-Adresse ist noch nicht bestaetigt.',
             'status' => $wasConfirmed ? 'BESTAETIGT' : 'NICHT BESTAETIGT',
             'back_url' => url('/homepage/restaurant?school='.$user->selectedSchool?->short_name),
-        ]);
+        ])->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
     public function restaurantConfirmUserPrompt(RestaurantConfirmUserRequest $request)
@@ -580,7 +582,7 @@ class HomepageController extends Controller
         LicenceService $licenceService
     ) {
         $validated = $request->validated();
-        $user = User::query()->findOrFail((int) $validated['user_id']);
+        $user = $this->restaurantApprovalApplicant($request, $validated);
 
         $this->ensureRestaurantLicenceForSchool($user->selectedSchool, $licenceService);
 
@@ -596,7 +598,7 @@ class HomepageController extends Controller
                 : 'Die Anfrage wurde eventuell bereits bearbeitet oder kann nicht mehr abgelehnt werden.',
             'status' => $wasRejected ? 'ABGELEHNT' : 'NICHT ABGELEHNT',
             'back_url' => url('/homepage/restaurant?school='.$user->selectedSchool?->short_name),
-        ]);
+        ])->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
     public function restaurantRejectUserPrompt(RestaurantConfirmUserRequest $request)
@@ -640,17 +642,36 @@ class HomepageController extends Controller
         string $routeName,
     ) {
         $validated = $request->validated();
-        $user = User::query()->findOrFail((int) $validated['user_id']);
+        $user = $this->restaurantApprovalApplicant($request, $validated);
+        $this->ensureRestaurantLicenceForSchool($user->selectedSchool, app(LicenceService::class));
 
         return response()->view('homepage.restaurant-approval-response', [
             'title' => $title,
             'subtitle' => $this->restaurantApprovalSubtitle($user),
             'text' => 'Bitte bestätigen Sie diese Aktion ausdrücklich.',
             'status' => 'BESTÄTIGUNG ERFORDERLICH',
-            'form_url' => URL::temporarySignedRoute($routeName, now()->addMinutes(15), $validated),
+            'form_url' => URL::temporarySignedRoute($routeName, min(now()->addMinutes(15)->timestamp, (int) $request->query('expires')), $validated),
             'button_label' => $buttonLabel,
             'back_url' => null,
-        ]);
+        ])->header('Cache-Control', 'private, no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    /** @param array{user_id: int|string, token: string} $data */
+    private function restaurantApprovalApplicant(RestaurantConfirmUserRequest $request, array $data): User
+    {
+        $actor = $request->user();
+        abort_unless($actor instanceof User && $actor->school_id && ! $actor->isExplicitlyInactive()
+            && $actor->hasAnyRole(['admin', 'lunch_admin'])
+            && ! app(ImpersonateManager::class)->isImpersonating()
+            && app(ImpersonationSession::class)->authorizePrivilegedSession($request->session(), $actor), 403);
+
+        $applicant = User::query()->where('school_id', $actor->school_id)->findOrFail((int) $data['user_id']);
+        abort_unless($applicant->hasRole('lunch_candidate') && $applicant->email_verified_at
+            && ! $applicant->restaurant_confirmed_at && ! $applicant->isExplicitlyInactive()
+            && $applicant->token_2fa_2_expires_at && Carbon::parse($applicant->token_2fa_2_expires_at)->isFuture()
+            && hash_equals((string) $applicant->token_2fa_2, $data['token']), 410, 'Die Freigabe ist abgelaufen oder bereits erledigt.');
+
+        return $applicant;
     }
 
     private function restaurantApprovalSubtitle(User $user): string

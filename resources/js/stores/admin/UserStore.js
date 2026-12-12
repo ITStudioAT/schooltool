@@ -265,13 +265,13 @@ export const useUserStore = defineStore('AdminUserStore', {
             }
         },
 
-        async sendVerificationEmailInitializedFromUser(email) {
+        async sendVerificationEmailInitializedFromUser(email, schoolId) {
             const notification = useNotificationStore()
             const adminStore = useAdminStore()
             adminStore.is_loading++
             this.api_response = null
             try {
-                this.api_answer = (await axios.post('/api/admin/users/send_verification_email_initialized_from_user', { email })).data
+                this.api_answer = (await axios.post('/api/admin/users/send_verification_email_initialized_from_user', { email, school_id: schoolId })).data
                 return this.api_answer
             } catch (error) {
                 notification.notify({

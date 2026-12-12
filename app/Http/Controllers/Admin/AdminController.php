@@ -76,6 +76,9 @@ class AdminController extends Controller
             $request->boolean('include_environment_versions'),
             $request->hasSession() && $request->session()->has(RestrictModuleSession::SESSION_KEY),
         );
+        if ($request->boolean('include_login_schools')) {
+            $data['login_schools'] = app(AdminService::class)->loginSchools();
+        }
 
         return response()->json($data, 200);
     }
@@ -129,6 +132,7 @@ class AdminController extends Controller
                 ? HomeVersionLabel::forProject(base_path(), config('schooltool.version', 'x.x.x'))
                 : null,
             'timeout' => config('spa.timeout', 3000),
+            'register_admin_allowed' => (bool) config('spa.register_admin_allowed', false),
             'payment_active' => config('schooltool.payment_active', false),
             'licence_renewal_days' => (int) config('schooltool.licence_renewal_days', 30),
             'is_auth' => $user !== null,
@@ -377,61 +381,27 @@ class AdminController extends Controller
         return $user->hasAnyRole(['admin', 'super_admin']);
     }
 
-    public function registerStep1(RegisterStep1Request $request)
+    public function registerStep1(RegisterStep1Request $request, AdminService $adminService): JsonResponse
     {
-        $adminService = new AdminService;
-        $validated = $request->validated();
+        $data = $request->validated('data');
+        $adminService->beginRegistration((int) $data['school_id'], $data['email'], $request->session()->getId());
 
-        $user = $adminService->checkRegister($validated['data']);
-        if (! $user) {
-            $user = $adminService->createRegisterUser($validated['data']);
-        }
-
-        // Token zusenden
-        $adminService->sendRegisterToken($user, $validated['data']['email']);
-        $data = ['step' => 'REGISTER_ENTER_TOKEN'];
-
-        return response()->json($data, 200);
+        return response()->json(['step' => 'REGISTER_ENTER_TOKEN'])->header('Cache-Control', 'no-store');
     }
 
-    public function registerStep2(RegisterStep2Request $request)
+    public function registerStep2(RegisterStep2Request $request, AdminService $adminService): JsonResponse
     {
-        $adminService = new AdminService;
-        $validated = $request->validated();
+        $data = $request->validated('data');
+        $adminService->verifyRegistration((int) $data['school_id'], $data['email'], $data['token_2fa'], $request->session()->getId());
 
-        $user = $adminService->checkRegister($validated['data']);
-
-        if (! $user) {
-            abort(401, 'Registrieren funktioniert mit dieser E-Mail-Adresse nicht.');
-        }
-
-        // E-Mail ist somit verifiziert!
-        $user->email_verified_at = now();
-        $user->save();
-
-        $data = ['step' => 'REGISTER_ENTER_FIELDS'];
-
-        return response()->json($data, 200);
+        return response()->json(['step' => 'REGISTER_ENTER_FIELDS'])->header('Cache-Control', 'no-store');
     }
 
-    public function registerStep3(RegisterStep3Request $request)
+    public function registerStep3(RegisterStep3Request $request, AdminService $adminService): JsonResponse
     {
-        $adminService = new AdminService;
+        $adminService->completeRegistration($request->validated('data'), $request->session()->getId());
 
-        $validated = $request->validated();
-
-        $user = $adminService->checkRegister($validated['data']);
-
-        if (! $user) {
-            abort(401, 'Registrieren funktioniert nicht. Code falsch oder Zeit abgelaufen.');
-        }
-
-        $user = $adminService->updateRegisterUser($user, $validated['data']);
-        $user->verifyCurrentMailbox($validated['data']['email']);
-
-        $data = ['step' => $user->confirmed_at ? 'REGISTER_FINISHED' : 'REGISTER_MUST_BE_CONFIRMED'];
-
-        return response()->json($data, 200);
+        return response()->json(['step' => 'REGISTER_MUST_BE_CONFIRMED'])->header('Cache-Control', 'no-store');
     }
 
     public function passwordUnknownStepEmail(PasswordUnknownStepEmailRequest $request, AdminService $service): JsonResponse

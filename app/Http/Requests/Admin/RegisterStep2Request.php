@@ -26,6 +26,7 @@ class RegisterStep2Request extends FormRequest
         return [
             'data.step' => 'required|in:REGISTER_ENTER_TOKEN',
             'data.email' => 'required|email|max:255',
+            'data.school_id' => 'required|integer|min:1',
             'data.token_2fa' => 'required|string|size:6',
         ];
     }

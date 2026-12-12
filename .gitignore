@@ -19,6 +19,8 @@
 /node_modules
 /public/build
 /public/hot
+/public/undefined/
+/public/.schooltool-build-backup.*/
 /public/storage
 /resources/js/actions
 /resources/js/routes

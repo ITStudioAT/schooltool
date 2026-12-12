@@ -573,9 +573,11 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/password_unknown_step_password', [AdminController::class, 'passwordUnknownStepPassword'])->middleware('auth:sanctum');
     });
 
-    Route::post('/admin/register_step_1', [AdminController::class, 'registerStep1'])->middleware('throttle:authentication');
-    Route::post('/admin/register_step_2', [AdminController::class, 'registerStep2'])->middleware('throttle:authentication');
-    Route::post('/admin/register_step_3', [AdminController::class, 'registerStep3'])->middleware('throttle:authentication');
+    Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
+        Route::post('/admin/register_step_1', [AdminController::class, 'registerStep1']);
+        Route::post('/admin/register_step_2', [AdminController::class, 'registerStep2']);
+        Route::post('/admin/register_step_3', [AdminController::class, 'registerStep3']);
+    });
 
     /* vom User ausgelöste APis zur E-Mail-Verifikation */
     Route::post('/admin/users/send_verification_email_initialized_from_user', [UserController::class, 'sendVerificationEmailInitializedFromUser'])->middleware('throttle:authentication');
@@ -863,6 +865,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/save_semester_2_date', [TeachingController::class, 'saveSemester2Date']);
         Route::get('/admin/teaching/personal-backups', [PersonalTeachingBackupController::class, 'index'])->name('admin.teaching.personalBackups.index');
         Route::post('/admin/teaching/personal-backups', [PersonalTeachingBackupController::class, 'store'])->name('admin.teaching.personalBackups.store');
+        Route::post('/admin/teaching/personal-backups/{backup}/send-to-mailbox', [PersonalTeachingBackupController::class, 'sendToMailbox'])
+            ->whereNumber('backup')->middleware([StartSession::class, 'throttle:6,1,personal-backup-mail'])->name('admin.teaching.personalBackups.sendToMailbox');
         Route::post('/admin/teaching/personal-backups/import', [PersonalTeachingBackupController::class, 'import'])->name('admin.teaching.personalBackups.import');
         Route::delete('/admin/teaching/personal-backups/{backup}', [PersonalTeachingBackupController::class, 'destroy'])
             ->whereNumber('backup')->name('admin.teaching.personalBackups.destroy');
