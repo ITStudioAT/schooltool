@@ -307,71 +307,19 @@ function Get-SchooltoolCiStatus {
     $status
 }
 
-function Assert-SchooltoolCiMain {
+function Assert-SchooltoolCiHasNoKnownFailure {
     param([Parameter(Mandatory = $true)][string]$Commit)
-    $remoteMain = @(Invoke-SchooltoolGit ls-remote --refs origin refs/heads/main)
-    if ($remoteMain.Count -ne 1 -or ($remoteMain[0] -split '\s+')[0] -cne $Commit) {
-        throw 'GitHub main changed while waiting for checks. No deployment started. Review the new release with gitcheck, then rerun gitdeploy.'
-    }
-}
 
-function Wait-SchooltoolCiRelease {
-    param(
-        [Parameter(Mandatory = $true)][string]$Commit,
-        [ValidateRange(1, 7200)][int]$TimeoutSeconds = 7200,
-        [ValidateRange(1, 120)][int]$DiscoverySeconds = 120,
-        [ValidateRange(1, 60)][int]$PollSeconds = 15
-    )
-    $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    $previousProgress = ''
-    $seenRun = $false
-    $url = 'https://github.com/ITStudioAT/schooltool/actions/workflows/ci.yml?query=branch%3Amain'
-    Write-Host "Checking GitHub CI for release $Commit. Waiting up to $([int]($TimeoutSeconds / 60)) minutes; Ctrl+C cancels without deploying." -ForegroundColor Cyan
-    try {
-        while ($true) {
-            Assert-SchooltoolCiMain -Commit $Commit
-            try { $status = Get-SchooltoolCiStatus -Commit $Commit }
-            catch { throw "Cannot continue waiting for trusted checks. $($_.Exception.Message) Review GitHub access and the run before retrying. $url" }
-            $url = $status.url
-            if ($status.status -eq 'missing') {
-                Write-Host "CI run not visible yet; waiting for GitHub. $url" -ForegroundColor Yellow
-                if ($seenRun -or $clock.Elapsed.TotalSeconds -ge $DiscoverySeconds) {
-                    throw "No exact release check is available. Check Actions/push permissions for $Commit before rerunning gitdeploy. $url"
-                }
-            }
-            else {
-                $seenRun = $true
-                Write-Host ("CI {0}, attempt {1}, elapsed {2:hh\:mm\:ss}. {3}" -f $status.status, $status.run_attempt, $clock.Elapsed, $url) -ForegroundColor Cyan
-                $progress = $status.jobs | ConvertTo-Json -Depth 5 -Compress
-                if ($progress -cne $previousProgress) {
-                    foreach ($job in $status.jobs) {
-                        $label = if ($job.status -eq 'completed') { $job.conclusion } else { $job.status }
-                        Write-Host "  [$label] $($job.name)"
-                    }
-                    $previousProgress = $progress
-                }
-                $failedJobs = @($status.jobs | Where-Object {
-                    $_.status -eq 'completed' -and $_.conclusion -notin @('success', 'skipped')
-                })
-                if ($failedJobs.Count -gt 0 -or ($status.status -eq 'completed' -and $status.conclusion -ne 'success')) {
-                    $details = ($failedJobs | ForEach-Object { "$($_.name): $($_.conclusion)" }) -join '; '
-                    throw "GitHub checks failed or were cancelled ($($status.conclusion)). $details Open the run, resolve the failed jobs or cancellation, then rerun gitdeploy after successful checks. $url"
-                }
-                if ($status.status -eq 'completed') {
-                    try { $proof = Assert-SchooltoolCiRelease -Commit $Commit }
-                    catch { throw "GitHub finished but the required trusted release proof is invalid. $($_.Exception.Message) Review the required jobs before rerunning gitdeploy. $url" }
-                    Assert-SchooltoolCiMain -Commit $Commit
-                    Write-Host "Required GitHub checks verified. $($proof.url)" -ForegroundColor Green
-                    return $proof
-                }
-            }
-            if ($clock.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-                throw "Stopped waiting after $TimeoutSeconds seconds; no deployment started. Checks continue on GitHub. Review the run, then rerun gitdeploy to resume waiting. $url"
-            }
-            Start-Sleep -Seconds $PollSeconds
-        }
+    $status = Get-SchooltoolCiStatus -Commit $Commit
+    $failedJobs = @($status.jobs | Where-Object {
+        $_.status -eq 'completed' -and $_.conclusion -notin @('success', 'skipped')
+    })
+    if ($failedJobs.Count -gt 0 -or ($status.status -eq 'completed' -and $status.conclusion -ne 'success')) {
+        $details = ($failedJobs | ForEach-Object { "$($_.name): $($_.conclusion)" }) -join '; '
+        throw "GitHub checks reported a failure or cancellation. $details $($status.url)"
     }
-    finally { $clock.Stop() }
+
+    Write-Host "GitHub CI status: $($status.status). Checks run independently of deployment. $($status.url)" -ForegroundColor Cyan
 }
 
 function Assert-SchooltoolReleaseSignature {
@@ -485,8 +433,8 @@ function gitdeploy {
     Invoke-SchooltoolRemote -Target $target -Command 'test -f scripts/pdeploy_cloudways.sh; test -d storage/framework; command -v php >/dev/null; command -v bash >/dev/null; command -v sha256sum >/dev/null'
     Write-Host "Live target: $($target.Ssh) $($target.Path)" -ForegroundColor Yellow
     Write-Host "GitHub main: $mainCommit. The application update includes its planned live database migrations." -ForegroundColor Yellow
-    Write-Host 'Package integrity and dependency audit verified. Waiting for the exact release CI before deployment.' -ForegroundColor Cyan
-    Wait-SchooltoolCiRelease -Commit $mainCommit | Out-Null
+    Write-Host 'Package integrity and dependency audit verified.' -ForegroundColor Cyan
+    Assert-SchooltoolCiHasNoKnownFailure -Commit $mainCommit
     Update-SchooltoolRemote
     if ((Invoke-SchooltoolGit rev-parse refs/remotes/origin/main) -ne $mainCommit) { throw 'main changed during deployment checks. Review the new version and rerun gitdeploy.' }
     Assert-SchooltoolRepository

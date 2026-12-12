@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.56.32
+
+- `gitdeploy` startet nach der Release-Vorprüfung. Noch laufende GitHub-Tests laufen im Hintergrund weiter. Bereits gemeldete Fehler stoppen das Deployment.
+- Die Tests zur Kontosperre prüfen den Authenticator bei privilegierten Sitzungen und den Widerruf von API-Token bei regulären Konten.
+- Die Frontend-Tests prüfen die aktuellen Ladepfade für Curriculum-Details und PDF-Vorschauen.
+
 ## 3.56.31
 
 - Die Curricula-Übersicht lädt zuerst die persönlichen Curricula. Beim Öffnen lädt Schooltool die zugehörigen Inhalte. Die Word-Vorschau verarbeitet auch lange Dateipfade unter Windows.

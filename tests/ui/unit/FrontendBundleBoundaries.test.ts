@@ -165,9 +165,8 @@ describe('frontend bundle boundaries', () => {
         const source = readSource('resources/js/pages/admin/teaching/curricula/Curricula.vue')
 
         expect(source).toContain("import CurriculaOverview from './CurriculaOverview.vue'")
-        expect(source).toContain(
-            "const CurriculumDetail = defineAsyncComponent(() => import('./CurriculumDetail.vue'))",
-        )
+        expect(source).toContain("const loadCurriculumDetail = () => import('./CurriculumDetail.vue')")
+        expect(source).toContain('const CurriculumDetail = defineAsyncComponent(loadCurriculumDetail)')
         expect(source).toContain(
             "const CurriculaPrint = defineAsyncComponent(() => import('./CurriculaPrint.vue'))",
         )
@@ -218,11 +217,14 @@ describe('frontend bundle boundaries', () => {
         const detailSource = readSource(
             'resources/js/pages/admin/teaching/curricula/CurriculumDetail.vue',
         )
+        const courseTableSource = readSource(
+            'resources/js/pages/admin/teaching/overview/components/CourseTable.vue',
+        )
         const previewSource = readSource(
             'resources/js/pages/admin/teaching/curricula/CurriculumPdfPreview.vue',
         )
 
-        expect(detailSource).toContain(
+        expect(courseTableSource).toContain(
             "const CurriculumPdfPreview = defineAsyncComponent(() => import('@/pages/admin/teaching/curricula/CurriculumPdfPreview.vue'))",
         )
         expect(detailSource).toContain(
@@ -231,6 +233,7 @@ describe('frontend bundle boundaries', () => {
         expect(detailSource).not.toContain(
             "import CurriculumPdfPreview from '@/pages/admin/teaching/curricula/CurriculumPdfPreview.vue'",
         )
+        expect(previewSource).toContain("await import('pdfjs-dist')")
         expect(previewSource).toContain(
             "import('pdfjs-dist/build/pdf.worker.min.mjs?url')",
         )

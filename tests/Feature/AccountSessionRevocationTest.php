@@ -8,6 +8,9 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Laravel\Fortify\Fortify;
+use Laravel\Fortify\RecoveryCode;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -25,10 +28,15 @@ beforeEach(function () {
         'is_active' => true,
         'is_2fa' => false,
     ]);
-    $this->user->assignRole(Role::findOrCreate('studentstimetables_moderator', 'web'));
 });
 
 it('requires a new login after an administrator suspends and reactivates an account', function () {
+    $this->user->assignRole(Role::findOrCreate('studentstimetables_moderator', 'web'));
+    $secret = enrollTestAuthenticator($this->user);
+    $recoveryCode = RecoveryCode::generate();
+    $this->user->forceFill([
+        'two_factor_recovery_codes' => Fortify::currentEncrypter()->encrypt(json_encode([$recoveryCode], JSON_THROW_ON_ERROR)),
+    ])->save();
     $this->withHeader('Origin', config('app.url'));
     $credentials = ['data' => [
         'step' => 'LOGIN_ENTER_PASSWORD',
@@ -37,9 +45,13 @@ it('requires a new login after an administrator suspends and reactivates an acco
         'remember' => true,
         'school' => ['id' => $this->school->id],
     ]];
-    $login = $this->postJson('/api/admin/login_step_2', $credentials)
+    $challenge = $this->postJson('/api/admin/login_step_2', $credentials)
+        ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    carryAdminSessionCookie($this, $challenge);
+    $login = $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
         ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
-    expect($this->user->refresh()->remember_token)->not->toBeNull();
+    expect($this->user->refresh()->remember_token)->toBeNull();
+    $this->user->forceFill(['remember_token' => Str::random(60)])->save();
     carryAdminSessionCookie($this, $login);
     Auth::forgetGuards();
     Auth::shouldUse('web');
@@ -68,7 +80,10 @@ it('requires a new login after an administrator suspends and reactivates an acco
     Auth::forgetGuards();
     Auth::shouldUse('web');
     $this->withUnencryptedCookie(config('session.cookie'), '');
-    $freshLogin = $this->postJson('/api/admin/login_step_2', $credentials)
+    $challenge = $this->postJson('/api/admin/login_step_2', $credentials)
+        ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    carryAdminSessionCookie($this, $challenge);
+    $freshLogin = $this->postJson('/api/admin/two-factor-challenge', ['recovery_code' => $recoveryCode])
         ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
     carryAdminSessionCookie($this, $freshLogin);
     Auth::forgetGuards();
@@ -77,17 +92,18 @@ it('requires a new login after an administrator suspends and reactivates an acco
 });
 
 it('revokes API tokens on account suspension and does not restore them on reactivation', function () {
+    $this->user->assignRole(Role::findOrCreate('user', 'web'));
     $token = $this->user->createToken('test-client')->plainTextToken;
-    $this->withToken($token)->getJson('/api/admin/navigation/profile_menu')->assertOk();
+    $this->withToken($token)->getJson('/api/homepage/notes')->assertOk();
     $this->user->forceFill(['is_active' => false])->save();
     expect($this->user->tokens()->exists())->toBeFalse();
     Auth::forgetGuards();
     Auth::shouldUse('web');
-    $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
+    $this->getJson('/api/homepage/notes')->assertUnauthorized();
     $this->user->forceFill(['is_active' => true])->save();
     Auth::forgetGuards();
     Auth::shouldUse('web');
-    $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
+    $this->getJson('/api/homepage/notes')->assertUnauthorized();
 });
 
 it('does not use a bare API token as an authenticator session for a teacher', function () {
