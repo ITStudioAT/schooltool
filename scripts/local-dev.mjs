@@ -160,6 +160,33 @@ function runRequired(project, executable, argumentsList, environment) {
     }
 }
 
+function addLocalOpcacheConfiguration(project, cachePrefix, environment) {
+    const probe = spawnSync('php', ['-r', 'echo json_encode([extension_loaded("Zend OPcache"), ini_get("extension_dir")]);'],
+        { cwd: project, env: environment, encoding: 'utf8', windowsHide: true });
+    if (probe.status !== 0 || process.platform !== 'win32') {
+        return null;
+    }
+
+    const [alreadyLoaded, extensionDirectory] = JSON.parse(probe.stdout);
+    if (!alreadyLoaded && !fs.existsSync(path.resolve(project, extensionDirectory, 'php_opcache.dll'))) {
+        return null;
+    }
+
+    const directory = path.resolve(project, `${cachePrefix}.ini`);
+    fs.mkdirSync(directory, { recursive: true });
+    const filename = path.join(directory, '99-schooltool-opcache.ini');
+    fs.writeFileSync(filename, [
+        alreadyLoaded ? '' : 'zend_extension=php_opcache.dll',
+        'opcache.enable=1',
+        'opcache.enable_cli=1',
+        'opcache.validate_timestamps=1',
+        'opcache.revalidate_freq=0',
+        '',
+    ].join('\n'));
+    environment.PHP_INI_SCAN_DIR = [environment.PHP_INI_SCAN_DIR ?? '', directory].join(path.delimiter);
+    return filename;
+}
+
 async function waitForWeb(project, ports, children = []) {
     const deadline = Date.now() + 45000;
     let lastProblem = 'The services have not answered yet.';
@@ -242,6 +269,7 @@ export async function startLocalDev(project, { webOnly = false, open = false, ch
     if (!webOnly) {
         runRequired(project, 'php', ['artisan', 'app:update', '--versions-only'], environment);
     }
+    const opcacheConfiguration = addLocalOpcacheConfiguration(project, cachePrefix, environment);
     const children = [];
     const jobs = new Set();
     const timers = new Set();
@@ -275,6 +303,10 @@ export async function startLocalDev(project, { webOnly = false, open = false, ch
         }
         for (const suffix of ['config', 'routes', 'packages', 'services', 'events']) {
             fs.rmSync(path.join(project, `${cachePrefix}.${suffix}.php`), { force: true });
+        }
+        if (opcacheConfiguration) {
+            fs.rmSync(opcacheConfiguration, { force: true });
+            fs.rmdirSync(path.dirname(opcacheConfiguration));
         }
         const hot = path.join(project, 'public/hot');
         if (fs.existsSync(hot) && fs.readFileSync(hot, 'utf8').trim() === `http://localhost:${ports.vite}`) {

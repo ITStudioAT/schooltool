@@ -112,3 +112,26 @@
     --v4-system-ink: #8a4c55;
     --v4-system-tint: #f5e4e6;
 }
+
+.admin-tile-panel {
+    min-width: 0;
+    color: var(--v4-ink);
+    border: 1px solid var(--v4-line);
+    border-radius: 14px !important;
+    background: var(--v4-card);
+    box-shadow: 0 4px 12px #20362809;
+}
+
+.admin-tile-panel--blue { --tile-ink: var(--v4-teaching-ink); --tile-tint: var(--v4-teaching-tint); }
+.admin-tile-panel--green { --tile-ink: var(--v4-school-ink); --tile-tint: var(--v4-school-tint); }
+.admin-tile-panel--orange { --tile-ink: var(--v4-system-ink); --tile-tint: var(--v4-system-tint); }
+
+.admin-tile-panel .admin-tile-panel__heading {
+    padding: 16px 18px;
+    border-radius: 13px 13px 0 0;
+    color: var(--tile-ink);
+    background: var(--tile-tint);
+    font-size: 1.15rem;
+    line-height: 1.35;
+    font-weight: 700;
+}

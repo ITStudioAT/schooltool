@@ -502,7 +502,7 @@ class StudentsTimetablesStudentController extends Controller
         $validated = $request->validate([
             ...$this->automaticTimetableRules($evaluationSettingsService),
             'availability_only' => ['sometimes', 'boolean'],
-            'candidate_courses' => ['required', 'array', 'min:1', 'max:500'],
+            'candidate_courses' => ['required', 'array', 'min:1', $request->boolean('availability_only') ? 'max:100' : 'max:25'],
             'candidate_courses.*.availability_key' => ['required', 'string', 'max:255', 'distinct:strict'],
             'candidate_courses.*.course_key' => ['required', 'string', 'max:255'],
             'candidate_courses.*.course_group' => ['required', 'string', 'in:missing,planned,additional'],

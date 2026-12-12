@@ -134,18 +134,44 @@ class AbaExtractionController extends Controller
 
         $disk = trim((string) ($asset['asset_disk'] ?? '')) ?: 'local';
         $path = trim((string) ($asset['asset_path'] ?? ''));
-        if ($path === '' || ! Storage::disk($disk)->exists($path)) {
+        if ($path === '') {
             abort(404);
         }
 
-        $fileName = trim((string) ($asset['asset_filename'] ?? '')) ?: basename($path);
-        $headers = [];
-        $mimeType = trim((string) ($asset['asset_mime_type'] ?? ''));
-        if ($mimeType !== '') {
-            $headers['Content-Type'] = $mimeType;
+        $storage = Storage::disk($disk);
+        abort_unless($storage->exists($path), 404);
+        $stream = $storage->readStream($path);
+        abort_unless(is_resource($stream), 404);
+
+        $prefix = stream_get_contents($stream, 8192);
+        $mimeType = $prefix === false || $prefix === '' ? null : (new \finfo(FILEINFO_MIME_TYPE))->buffer($prefix);
+        $extension = match ($mimeType) {
+            'image/png' => 'png',
+            'image/jpeg' => 'jpg',
+            'image/gif' => 'gif',
+            'image/webp' => 'webp',
+            'image/bmp', 'image/x-ms-bmp' => 'bmp',
+            default => null,
+        };
+        if ($extension === null) {
+            fclose($stream);
+            abort(404);
         }
 
-        return Storage::disk($disk)->response($path, $fileName, $headers);
+        return response()->stream(static function () use ($stream, $prefix): void {
+            try {
+                echo $prefix;
+                fpassthru($stream);
+            } finally {
+                fclose($stream);
+            }
+        }, 200, [
+            'Content-Type' => $mimeType,
+            'Content-Disposition' => 'inline; filename="titelbild-'.$assetIndex.'.'.$extension.'"',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "sandbox; default-src 'none'; frame-ancestors 'self'",
+        ]);
     }
 
     private function canAccessAba(Aba $aba, int $userId, int $schoolId): bool

@@ -29,6 +29,7 @@ use App\Http\Requests\Admin\UserUpdateUserRequest;
 use App\Http\Resources\Admin\PaginateResource;
 use App\Http\Resources\Admin\UserListResource;
 use App\Http\Resources\Admin\UserResource;
+use App\Models\Import116Run;
 use App\Models\PersonalTeachingBackup;
 use App\Models\RestaurantSepaMandate;
 use App\Models\Role;
@@ -154,6 +155,22 @@ class UserController extends Controller
                 'context.action' => ['required', 'in:delete-account,remove-role'],
             ]);
             User::query()->bySchoolAndRole($user->school_id, 'lunch_candidate')->findOrFail($input['target_id']);
+            $context = $input['context'];
+        }
+        if ($purpose === ProfileSecurityConfirmation::IMPORT116_SOURCE_DOWNLOAD) {
+            abort_unless($user->hasAnyRole(['admin', 'super_admin']), 403);
+            $input = $request->validate(['target_id' => ['required', 'integer', 'min:1'], 'context' => ['prohibited']]);
+            Import116Run::query()->where('school_id', $user->school_id)
+                ->where('schoolyear_id', $user->schoolyear_id)->findOrFail($input['target_id']);
+        }
+        if ($purpose === ProfileSecurityConfirmation::STUDENT_EMAIL_IMPORT) {
+            abort_unless($user->hasAnyRole(['admin', 'super_admin']), 403);
+            $input = $request->validate([
+                'target_id' => ['required', 'integer', 'min:1'],
+                'context' => ['required', 'array:preview'],
+                'context.preview' => ['required', 'regex:/\A[a-f0-9]{64}\z/'],
+            ]);
+            abort_unless((int) $input['target_id'] === (int) $user->schoolyear_id, 403);
             $context = $input['context'];
         }
         if (in_array($purpose, [

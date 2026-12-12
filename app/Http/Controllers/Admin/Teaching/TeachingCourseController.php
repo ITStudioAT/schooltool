@@ -203,6 +203,7 @@ class TeachingCourseController extends Controller
         $importIds = $courseStudents->pluck('import116_id')->filter()->unique()->values();
         $studentsById = User::query()
             ->select(['id', 'first_name', 'last_name', 'schoolclass', 'email'])
+            ->where('school_id', $course->school_id)
             ->whereIn('id', $userIds)
             ->get()
             ->keyBy('id');
@@ -506,31 +507,7 @@ class TeachingCourseController extends Controller
             'class_head_emails.*.teacher_2_id' => ['nullable', 'integer', 'different:class_head_emails.*.teacher_1_id', $this->classHeadTeacherRuleForSchool((int) $auth_user->school_id)],
             'class_head_emails.*.email_1' => ['prohibited'],
             'class_head_emails.*.email_2' => ['prohibited'],
-            'students' => 'nullable|array',
-            'students.*.comment' => ['nullable', 'string', 'max:65535'],
-            'students.*.special_information' => ['prohibited'],
-            'students.*.import116_id' => ['nullable', 'integer', $this->import116RuleForSchoolyear((int) $auth_user->school_id, $auth_user->schoolyear_id)],
-            'students.*.stars' => 'nullable|array',
-            'students.*.stars.*.id' => 'nullable|string|max:64',
-            'students.*.stars.*.value' => 'nullable|integer|in:1',
-            'students.*.stars.*.comment' => 'nullable|string|max:1024',
-            'students.*.stars.*.date' => 'nullable|date',
-            'students.*.canceled_at' => 'nullable|date',
-            'students_info' => 'nullable|array',
-            'students_info.*.comment' => ['nullable', 'string', 'max:65535'],
-            'students_info.*.special_information' => ['prohibited'],
-            'students_info.*.stars' => ['nullable', 'array'],
-            'students_info.*.stars.*.id' => ['nullable', 'string', 'max:64'],
-            'students_info.*.stars.*.value' => ['nullable', 'integer', 'in:1'],
-            'students_info.*.stars.*.comment' => ['nullable', 'string', 'max:1024'],
-            'students_info.*.stars.*.date' => ['nullable', 'date'],
-            'students_info.*.import116_id' => ['nullable', 'integer', $this->import116RuleForSchoolyear((int) $auth_user->school_id, $auth_user->schoolyear_id)],
-            'students_info.*.canceled_at' => 'nullable|date',
-            'students_deleted' => 'nullable|array',
-            'students_deleted.*.import116_id' => ['nullable', 'integer', $this->import116RuleForSchoolyear((int) $auth_user->school_id, $auth_user->schoolyear_id)],
-            'students_deleted_info' => 'nullable|array',
-            'students_deleted_info.*.import116_id' => ['nullable', 'integer', $this->import116RuleForSchoolyear((int) $auth_user->school_id, $auth_user->schoolyear_id)],
-            'students_deleted_info.*.canceled_at' => 'nullable|date',
+            ...$this->courseRosterRules((int) $auth_user->school_id, $auth_user->schoolyear_id),
             'teaching_schema_id' => [Rule::excludeIf($usesEntryAreasForGradingSchema), 'required', 'string', 'max:36', Rule::in($schemaIds)],
             'teaching_entry_area_id' => [Rule::excludeIf(! $usesEntryAreasForGradingSchema), 'required', 'integer', $entryAreaRule],
             'teaching_curriculum_id' => ['nullable', 'integer', $curriculumRule],
@@ -545,20 +522,8 @@ class TeachingCourseController extends Controller
         $sortedClasses = $validated['classes'];
         sort($sortedClasses);
 
-        // Prefer students_info (has user_id/import116_id) over students (just IDs)
-        $studentsInfoPayload = $request->input('students_info', []);
-        if (is_array($studentsInfoPayload) && ! empty($studentsInfoPayload)) {
-            $studentsPayload = $studentsInfoPayload;
-        } else {
-            $studentsPayload = $validated['students'] ?? [];
-        }
-
-        $studentsDeletedInfoPayload = $request->input('students_deleted_info', []);
-        if (is_array($studentsDeletedInfoPayload) && ! empty($studentsDeletedInfoPayload)) {
-            $studentsDeletedPayload = $studentsDeletedInfoPayload;
-        } else {
-            $studentsDeletedPayload = $validated['students_deleted'] ?? [];
-        }
+        $studentsPayload = $this->courseRosterPayload($request, $validated, 'students');
+        $studentsDeletedPayload = $this->courseRosterPayload($request, $validated, 'students_deleted');
 
         $course = DB::transaction(function () use (
             $auth_user,
@@ -588,7 +553,7 @@ class TeachingCourseController extends Controller
                 $classHeadEmailService->syncForUser($auth_user, $validated['class_head_emails']);
             }
 
-            $service->syncCourseStudents($course, $studentsPayload, $studentsDeletedPayload);
+            $service->syncCourseStudents($course, $studentsPayload, $studentsDeletedPayload, $auth_user);
             $entrySyncService->syncNonGroupWorksForCourse($course);
 
             return $course;
@@ -597,20 +562,28 @@ class TeachingCourseController extends Controller
         return response()->json(new CourseResource($course), 201);
     }
 
-    public function studentLoginDates(TeachingCourse $course, TeachingCourseStudentActivity $activity): JsonResponse
+    public function studentLoginDates(TeachingCourse $course, TeachingCourseStudentActivity $activity, TeachingCourseService $service): JsonResponse
     {
-        abort_unless($this->userHasRole(['admin', 'teaching_admin', 'teacher']), 403, 'Sie haben keine Berechtigung');
+        $actor = $this->userHasRole(['admin', 'teaching_admin', 'teacher']);
+        abort_unless($actor, 403, 'Sie haben keine Berechtigung');
         Gate::authorize('view', $course);
+        $identityClasses = $actor->hasAnyRole(['admin', 'teaching_admin']) ? null : $service->officialClassHeadClasses($course, $actor);
 
         $logins = $course->teaching_show_student_last_login
             ? $course->teachingCourseStudentsWithTrashed()
-                ->with(['user:id,school_id,import116_id,login_at', 'import116:id,school_id,schoolyear_id,user_id',
+                ->with(['user:id,school_id,import116_id,login_at', 'user.import116:id,school_id,schoolyear_id,user_id,class,exists_date',
+                    'import116:id,school_id,schoolyear_id,user_id,class,exists_date',
                     'import116.user:id,school_id,import116_id,login_at'])
                 ->get(['id', 'user_id', 'import116_id'])
-                ->map(fn (TeachingCourseStudent $student): array => [
-                    'course_student_id' => $student->id,
-                    'login_at' => StudentResource::formatLoginAt($activity->resolve($student, $course)?->login_at),
-                ])->all()
+                ->map(function (TeachingCourseStudent $student) use ($service, $course, $identityClasses, $activity): array {
+                    $account = $activity->resolve($student, $course);
+                    $import = $student->import116 ?? $student->user?->import116;
+                    $loginAt = $account && (! $import?->user_id || (int) $import->user_id === (int) $account->id)
+                        && $service->mayReadRosterIdentityDetails($course, $import, $identityClasses)
+                        ? StudentResource::formatLoginAt($account->login_at) : null;
+
+                    return ['course_student_id' => $student->id, 'login_at' => $loginAt];
+                })->all()
             : [];
 
         return response()->json(['data' => ['course_id' => $course->id, 'logins' => $logins]])
@@ -666,7 +639,7 @@ class TeachingCourseController extends Controller
 
         $studentsById = $userIds->isEmpty()
             ? collect()
-            : User::whereIn('id', $userIds)->get()->keyBy('id');
+            : User::where('school_id', $course->school_id)->whereIn('id', $userIds)->get()->keyBy('id');
         $importsById = $importIds->isEmpty() && $userIds->isEmpty()
             ? collect()
             : Import116::query()
@@ -685,6 +658,7 @@ class TeachingCourseController extends Controller
 
         $removalReasons = $service->removalReasonsForCourses(collect([$course]))[(int) $course->id] ?? [];
         $courseActor = $this->teachingCourseActor($auth_user, $course);
+        $identityClasses = $auth_user->hasAnyRole(['admin', 'teaching_admin']) ? null : $service->officialClassHeadClasses($course, $auth_user);
         $teachingService = new TeachingService;
         $schemaCache = [];
         $entryAreaCache = [];
@@ -699,6 +673,7 @@ class TeachingCourseController extends Controller
                 $classImportsByUserId,
                 $request,
                 $removalReasons,
+                $identityClasses,
                 (bool) $course->teaching_show_student_age,
                 (bool) $course->teaching_show_student_last_login,
             );
@@ -722,6 +697,7 @@ class TeachingCourseController extends Controller
                 $classImportsByUserId,
                 $request,
                 $removalReasons,
+                $identityClasses,
                 (bool) $course->teaching_show_student_age,
                 (bool) $course->teaching_show_student_last_login,
             );
@@ -814,31 +790,7 @@ class TeachingCourseController extends Controller
             'class_head_emails.*.teacher_2_id' => ['nullable', 'integer', 'different:class_head_emails.*.teacher_1_id', $this->classHeadTeacherRuleForSchool((int) $course->school_id)],
             'class_head_emails.*.email_1' => ['prohibited'],
             'class_head_emails.*.email_2' => ['prohibited'],
-            'students' => 'nullable|array',
-            'students.*.comment' => ['nullable', 'string', 'max:65535'],
-            'students.*.special_information' => ['prohibited'],
-            'students.*.import116_id' => ['nullable', 'integer', $this->import116RuleForSchoolyear((int) $course->school_id, $course->schoolyear_id)],
-            'students.*.stars' => 'nullable|array',
-            'students.*.stars.*.id' => 'nullable|string|max:64',
-            'students.*.stars.*.value' => 'nullable|integer|in:1',
-            'students.*.stars.*.comment' => 'nullable|string|max:1024',
-            'students.*.stars.*.date' => 'nullable|date',
-            'students.*.canceled_at' => 'nullable|date',
-            'students_info' => 'nullable|array',
-            'students_info.*.comment' => ['nullable', 'string', 'max:65535'],
-            'students_info.*.special_information' => ['prohibited'],
-            'students_info.*.stars' => ['nullable', 'array'],
-            'students_info.*.stars.*.id' => ['nullable', 'string', 'max:64'],
-            'students_info.*.stars.*.value' => ['nullable', 'integer', 'in:1'],
-            'students_info.*.stars.*.comment' => ['nullable', 'string', 'max:1024'],
-            'students_info.*.stars.*.date' => ['nullable', 'date'],
-            'students_info.*.import116_id' => ['nullable', 'integer', $this->import116RuleForSchoolyear((int) $course->school_id, $course->schoolyear_id)],
-            'students_info.*.canceled_at' => 'nullable|date',
-            'students_deleted' => 'nullable|array',
-            'students_deleted.*.import116_id' => ['nullable', 'integer', $this->import116RuleForSchoolyear((int) $course->school_id, $course->schoolyear_id)],
-            'students_deleted_info' => 'nullable|array',
-            'students_deleted_info.*.import116_id' => ['nullable', 'integer', $this->import116RuleForSchoolyear((int) $course->school_id, $course->schoolyear_id)],
-            'students_deleted_info.*.canceled_at' => 'nullable|date',
+            ...$this->courseRosterRules((int) $course->school_id, $course->schoolyear_id),
             'teaching_schema_id' => [Rule::excludeIf($usesEntryAreasForGradingSchema), 'required', 'string', 'max:36', Rule::in($schemaIds)],
             'teaching_entry_area_id' => [Rule::excludeIf(! $usesEntryAreasForGradingSchema), 'required', 'integer', $entryAreaRule],
             'teaching_curriculum_id' => ['nullable', 'integer', $curriculumRule],
@@ -849,20 +801,8 @@ class TeachingCourseController extends Controller
         $sortedClasses = $validated['classes'];
         sort($sortedClasses);
 
-        // Prefer students_info (has user_id/import116_id) over students (just IDs)
-        $studentsInfoPayload = $request->input('students_info', []);
-        if (is_array($studentsInfoPayload) && ! empty($studentsInfoPayload)) {
-            $studentsPayload = $studentsInfoPayload;
-        } else {
-            $studentsPayload = $validated['students'] ?? [];
-        }
-
-        $studentsDeletedInfoPayload = $request->input('students_deleted_info', []);
-        if (is_array($studentsDeletedInfoPayload) && ! empty($studentsDeletedInfoPayload)) {
-            $studentsDeletedPayload = $studentsDeletedInfoPayload;
-        } else {
-            $studentsDeletedPayload = $validated['students_deleted'] ?? [];
-        }
+        $studentsPayload = $this->courseRosterPayload($request, $validated, 'students');
+        $studentsDeletedPayload = $this->courseRosterPayload($request, $validated, 'students_deleted');
 
         $curriculumId = array_key_exists('teaching_curriculum_id', $validated)
             ? $validated['teaching_curriculum_id']
@@ -907,7 +847,7 @@ class TeachingCourseController extends Controller
                 $classHeadEmailService->syncForUser($auth_user, $validated['class_head_emails']);
             }
 
-            $service->syncCourseStudents($course, $studentsPayload, $studentsDeletedPayload);
+            $service->syncCourseStudents($course, $studentsPayload, $studentsDeletedPayload, $auth_user);
             $entrySyncService->syncNonGroupWorksForCourse($course);
         });
 
@@ -1028,6 +968,49 @@ class TeachingCourseController extends Controller
                 ->where('schoolyear_id', $schoolyearId));
     }
 
+    private function courseRosterRules(int $schoolId, ?int $schoolyearId): array
+    {
+        $rules = [];
+
+        foreach (['students', 'students_info', 'students_deleted', 'students_deleted_info'] as $key) {
+            $rules[$key] = ['nullable', 'array'];
+            $rules["{$key}.*.id"] = ['nullable', 'integer', 'min:1'];
+            $rules["{$key}.*.user_id"] = ['nullable', 'integer', 'min:1'];
+            $rules["{$key}.*.import116_id"] = ['nullable', 'integer', $this->import116RuleForSchoolyear($schoolId, $schoolyearId)];
+            $rules["{$key}.*.comment"] = ['nullable', 'string', 'max:65535'];
+            $rules["{$key}.*.special_information"] = ['prohibited'];
+            $rules["{$key}.*.canceled_at"] = ['nullable', 'date'];
+            $rules["{$key}.*.stars"] = ['nullable', 'array'];
+            $rules["{$key}.*.stars.*.id"] = ['nullable', 'string', 'max:64'];
+            $rules["{$key}.*.stars.*.value"] = ['nullable', 'integer', 'in:1'];
+            $rules["{$key}.*.stars.*.comment"] = ['nullable', 'string', 'max:1024'];
+            $rules["{$key}.*.stars.*.date"] = ['nullable', 'date'];
+
+            foreach (['sem_1_grade', 'sem_2_grade', 'sem_grade', 'behaviour_1_grade', 'behaviour_2_grade', 'behaviour_grade'] as $grade) {
+                $rules["{$key}.*.{$grade}"] = ['nullable', 'string', 'max:50'];
+            }
+        }
+
+        return $rules;
+    }
+
+    private function courseRosterPayload(Request $request, array $validated, string $key): array
+    {
+        $detailKey = $key.'_info';
+        $key = empty($request->input($detailKey)) ? $key : $detailKey;
+        $payload = [];
+
+        foreach ($request->input($key) ?? [] as $index => $row) {
+            if (is_int($row) || (is_string($row) && ctype_digit($row))) {
+                $payload[] = (int) $row;
+            } else {
+                $payload[] = $validated[$key][$index] ?? [];
+            }
+        }
+
+        return $payload;
+    }
+
     private function classHeadTeacherRuleForSchool(int $schoolId): Exists
     {
         return Rule::exists((new User)->getTable(), 'id')
@@ -1117,6 +1100,7 @@ class TeachingCourseController extends Controller
         Collection $classImportsByUserId,
         Request $request,
         array $removalReasons = [],
+        ?array $identityClasses = null,
         bool $showStudentAge = false,
         bool $showStudentLastLogin = false,
     ): ?array {
@@ -1131,7 +1115,7 @@ class TeachingCourseController extends Controller
 
         if ($source === 'user') {
             $student = $studentsById->get((int) $courseStudent->user_id);
-            if (! $student) {
+            if (! $student || (int) $student->school_id !== (int) $course->school_id) {
                 return null;
             }
 
@@ -1165,12 +1149,17 @@ class TeachingCourseController extends Controller
             $payload['class'] = $classImport->class;
         }
 
-        if ($showStudentAge) {
+        $mayReadDetails = app(TeachingCourseService::class)->mayReadRosterIdentityDetails($course, $classImport, $identityClasses);
+        if (! $mayReadDetails) {
+            unset($payload['email'], $payload['phone']);
+        }
+
+        if ($showStudentAge && $mayReadDetails) {
             $payload['birth_date'] = $import?->birth_date?->format('Y-m-d');
             $payload['age'] = $import?->birth_date?->age;
         }
 
-        if ($showStudentLastLogin) {
+        if ($showStudentLastLogin && $mayReadDetails) {
             $payload['login_at'] = StudentResource::formatLoginAt($activityUser?->login_at);
         } else {
             unset($payload['login_at']);

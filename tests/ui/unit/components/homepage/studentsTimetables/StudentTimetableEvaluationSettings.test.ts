@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import axios from 'axios'
+import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 import StudentTimetableEvaluationSettings from '@/pages/homepage/studentsTimetables/components/StudentTimetableEvaluationSettings.vue'
 import Overview from '@/pages/homepage/studentsTimetables/overview/Overview.vue'
@@ -4053,6 +4054,53 @@ describe('Student timetable evaluation settings', () => {
                 },
             ],
         })
+    })
+
+    it('checks more than one batch of course availability without dropping results', async () => {
+        const methods = (StudentTimetableEvaluationSettings as any).methods
+        const candidates = Array.from({ length: 101 }, (_, index) => ({ availability_key: `course-${index}` }))
+        const post = vi.mocked(axios.post)
+        post.mockClear()
+        post.mockResolvedValueOnce({ data: { data: { availability: { 'course-0': { available: true } } } } })
+        post.mockResolvedValueOnce({ data: { data: { availability: { 'course-100': { available: false } } } } })
+        const context = {
+            resultMoreCourseAvailabilityRequestId: 1,
+            automaticTimetableAvailabilityPayload: () => ({ availability_only: true, candidate_courses: candidates }),
+        }
+
+        vi.stubGlobal('axios', axios)
+        try {
+            const availability = await methods.requestResultMoreCourseAvailability.call(context, [], 1)
+
+            expect(post.mock.calls.map(([, payload]) => (payload as { candidate_courses: unknown[] }).candidate_courses.length)).toEqual([100, 1])
+            expect(availability).toEqual({ 'course-0': { available: true }, 'course-100': { available: false } })
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('keeps availability unknown and permits a retry when the server is busy', async () => {
+        const methods = (StudentTimetableEvaluationSettings as any).methods
+        const context = {
+            resultMoreCourseAvailabilityRequestId: 0,
+            resultMoreCourseAvailabilitySignature: '',
+            resultMoreCourseAvailabilityByKey: {},
+            resultMoreCourseAvailabilityCandidateItems: ['course-1'],
+            resultMoreCourseAvailabilityKey: (key: string) => key,
+            resultMoreCourseAvailabilityCurrentSignature: () => 'current-selection',
+            resultCalculationProgressSource: 'availability',
+            completeResultCalculationProgress: vi.fn(),
+            requestResultMoreCourseAvailability: vi.fn().mockRejectedValue({ response: { status: 429 } }),
+        }
+        const previousPinia = getActivePinia()
+        setActivePinia(createPinia())
+        try {
+            await methods.ensureResultMoreCourseAvailability.call(context)
+            expect(context.resultMoreCourseAvailabilityByKey).toEqual({})
+            expect(context.resultMoreCourseAvailabilitySignature).toBe('')
+        } finally {
+            setActivePinia(previousPinia)
+        }
     })
 
     it('resets result calculation changes to the initial admin-style state', async () => {

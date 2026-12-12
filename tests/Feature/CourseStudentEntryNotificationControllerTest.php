@@ -187,6 +187,35 @@ test('configured recipients are listed individually and available by default', f
         ]);
 });
 
+test('a course teacher needs an official class assignment to see parent recipients', function () {
+    $teacher = User::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+    ])->assignRole('teacher');
+    $this->course->update(['user_id' => $teacher->id]);
+    $this->entryArea->update(['user_id' => $teacher->id]);
+    $this->definition->update(['user_id' => $teacher->id]);
+    $this->actingAs($teacher, 'sanctum');
+    $url = "/api/admin/teaching/course_student_entries/{$this->entry->id}/notifications";
+
+    $this->getJson($url)->assertOk()
+        ->assertJsonMissing(['email' => 'mother@example.test'])
+        ->assertJsonMissing(['email' => 'father@example.test'])
+        ->assertJsonFragment(['recipient_type' => 'parents', 'email' => null, 'available' => false]);
+
+    TeachingClassHead::query()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $teacher->id,
+        'class_name' => '2A',
+    ]);
+    $this->getJson($url)->assertOk()->assertJsonFragment([
+        'recipient_type' => 'parents',
+        'email' => 'mother@example.test',
+        'available' => true,
+    ]);
+});
+
 test('schoolwide class head assignments replace legacy course recipients', function () {
     $head = User::factory()->create([
         'school_id' => $this->school->id,

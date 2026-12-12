@@ -28,6 +28,7 @@ uses(RefreshDatabase::class);
 beforeEach(function (): void {
     config(['app.key' => 'base64:'.base64_encode(str_repeat('s', 32))]);
     Role::findOrCreate('teacher', 'web');
+    Role::findOrCreate('teaching_admin', 'web');
     Role::findOrCreate('materials_admin', 'web');
 });
 
@@ -284,7 +285,7 @@ test('uses the linked catalogs school and schoolyear for multiple-choice rosters
 
 test('filters network questions and keeps personal and school-owned pools isolated on writes', function (): void {
     $active = teachingToolsSchoolAccount('Schule Nord');
-    $linked = teachingToolsSchoolAccount('Schule Süd');
+    $linked = teachingToolsSchoolAccount('Schule Süd', role: 'teaching_admin');
     $foreign = teachingToolsSchoolAccount('Fremde Schule');
     $unrelated = User::factory()->create(['school_id' => $linked->school_id])->assignRole('teacher');
     linkTeachingToolsSchools($active, $linked);
@@ -303,7 +304,9 @@ test('filters network questions and keeps personal and school-owned pools isolat
 
     $devices = '/api/admin/teaching-tools/tests/networks/device-questions';
     $this->getJson($devices.'?school_scope=all')->assertOk()->assertJsonPath('questions', [])
+        ->assertJsonPath('manageable_school_ids', [$linked->school_id])
         ->assertJsonPath('uninitialized_school_ids', [$active->school_id, $linked->school_id]);
+    $this->postJson($devices, $data + ['school_id' => $active->school_id])->assertForbidden();
     $this->postJson($devices, $data + ['school_id' => $active->school_id, 'target_school_id' => $linked->school_id])->assertConflict();
     $this->postJson($devices, $data + ['school_id' => $linked->school_id, 'target_school_id' => $linked->school_id])
         ->assertCreated()->assertJsonPath('school_id', $linked->school_id);

@@ -32,7 +32,7 @@ class CourseStudentEntryNotificationController extends Controller
         $this->authorizeTeachingCourseStudent($course, $student);
 
         return response()->json([
-            'data' => $notificationService->preview($course, $student, $validated['type']),
+            'data' => $notificationService->preview($course, $student, $validated['type'], $authUser),
         ]);
     }
 
@@ -44,7 +44,7 @@ class CourseStudentEntryNotificationController extends Controller
         $this->authorizeEntryAccess($courseStudentEntry, $authUser);
 
         return response()->json([
-            'data' => $notificationService->recipients($courseStudentEntry),
+            'data' => $notificationService->recipients($courseStudentEntry, $authUser),
         ]);
     }
 
@@ -57,7 +57,7 @@ class CourseStudentEntryNotificationController extends Controller
         $this->authorizeEntryAccess($courseStudentEntry, $authUser);
 
         return response()->json([
-            'data' => $notificationService->send($courseStudentEntry, $request->validated('recipients')),
+            'data' => $notificationService->send($courseStudentEntry, $request->validated('recipients'), $authUser),
             'message' => 'Die ausgewählten Personen wurden per E-Mail informiert.',
         ]);
     }

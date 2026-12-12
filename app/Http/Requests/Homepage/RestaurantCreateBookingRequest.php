@@ -12,7 +12,7 @@ class RestaurantCreateBookingRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user() !== null;
+        return $this->user()?->hasRole('lunch_user') === true;
     }
 
     /**

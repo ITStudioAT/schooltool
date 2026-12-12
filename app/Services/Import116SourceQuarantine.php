@@ -6,6 +6,7 @@ use App\Models\Import116Run;
 use App\Models\School;
 use App\Support\PrivateImportSourceFile;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -14,6 +15,8 @@ use RuntimeException;
 
 final class Import116SourceQuarantine
 {
+    public function __construct(private readonly Import116SourceArchive $archives) {}
+
     /** Call under the school lock used for Import 116 history mutations. */
     public function retainAfterHistoryDeletion(Import116Run $run): array
     {
@@ -49,6 +52,9 @@ final class Import116SourceQuarantine
         }
 
         $extension = $this->fileExtension($original);
+        if ($extension !== null && ! $this->archives->isEncrypted($source)) {
+            $this->archives->seal($source, $source);
+        }
         $sha256 = hash_file('sha256', $source);
         abort_unless($extension !== null && is_string($sha256), 409, 'Die Quelldatei konnte nicht geprüft werden.');
 
@@ -99,11 +105,11 @@ final class Import116SourceQuarantine
             }
 
             $original = $data['original'];
-            $checksum = $data['sha256'];
             $extension = $this->fileExtension($original);
             $file = $this->safePath("$vault/source.$extension");
             $destination = $this->safePath($original, createDirectories: true);
-            if ($file === null || $destination === null || ! $this->vacant($destination) || ! $this->matchesChecksum($file, $checksum)
+            $checksum = $this->manifestChecksum($file, $data);
+            if ($file === null || $destination === null || ! $this->vacant($destination) || $checksum === null
                 || ! @rename($file, $destination)) {
                 return false;
             }
@@ -123,7 +129,7 @@ final class Import116SourceQuarantine
     }
 
     /** @return iterable<array{school_id: int, schoolyear_id: int, run_id: int, status: string, purge_after: ?int}> */
-    public function maintain(bool $apply = false, ?int $onlySchool = null): iterable
+    public function maintain(bool $apply = false, ?int $onlySchool = null, bool $encryptOnly = false): iterable
     {
         if ($onlySchool !== null && $onlySchool < 1) {
             return;
@@ -133,7 +139,7 @@ final class Import116SourceQuarantine
             $root = "app/private/$schoolId/.import116-source-quarantine";
             foreach ($this->scopedDirectories($root) as $schoolyearId) {
                 foreach ($this->scopedDirectories("$root/$schoolyearId") as $runId) {
-                    $entry = DB::transaction(fn (): array => $this->maintainEntry($schoolId, $schoolyearId, $runId, $apply));
+                    $entry = DB::transaction(fn (): array => $this->maintainEntry($schoolId, $schoolyearId, $runId, $apply, $encryptOnly));
                     if ($entry['status'] !== 'empty') {
                         yield ['school_id' => $schoolId, 'schoolyear_id' => $schoolyearId, 'run_id' => $runId, ...$entry];
                     }
@@ -142,8 +148,81 @@ final class Import116SourceQuarantine
         }
     }
 
+    /** @return iterable<array{school_id: int, schoolyear_id: int, run_id: int, status: string, purge_after: ?int}> */
+    public function maintainActiveSources(bool $apply = false, ?int $onlySchool = null, bool $encryptOnly = false): iterable
+    {
+        $days = max(1, (int) config('schooltool.import116_source_retention_days', 90));
+        $schools = $onlySchool === null ? $this->scopedDirectories('app/private') : [$onlySchool];
+        foreach ($schools as $schoolId) {
+            foreach ($this->scopedDirectories("app/private/$schoolId/import116-sources") as $schoolyearId) {
+                $directory = $this->sourceDirectory($schoolId, $schoolyearId);
+                $placeholder = $this->safePath("$directory/.scope");
+                if ($placeholder === null) {
+                    continue;
+                }
+
+                foreach (new \FilesystemIterator(dirname($placeholder)) as $file) {
+                    $name = $file->getFilename();
+                    if ($this->fileExtension($name) === null || ! $this->isRegularFile($file->getPathname())) {
+                        continue;
+                    }
+                    $result = DB::transaction(fn (): ?array => $this->maintainActiveSource($schoolId, $schoolyearId, "$directory/$name", $days, $apply, $encryptOnly));
+                    if ($result !== null) {
+                        yield ['school_id' => $schoolId, 'schoolyear_id' => $schoolyearId, ...$result];
+                    }
+                }
+            }
+        }
+    }
+
+    private function maintainActiveSource(int $schoolId, int $schoolyearId, string $relative, int $days, bool $apply, bool $encryptOnly): ?array
+    {
+        if (! School::withTrashed()->lockForUpdate()->find($schoolId)) {
+            return null;
+        }
+        $path = $this->safePath($relative);
+        if ($path === null || ! $this->isRegularFile($path)) {
+            return null;
+        }
+
+        $directory = $this->sourceDirectory($schoolId, $schoolyearId);
+        $runs = Import116Run::query()->where('school_id', $schoolId)
+            ->whereNotNull('source_path')->get(['id', 'source_path', 'status', 'started_at', 'finished_at', 'created_at'])
+            ->filter(function (Import116Run $run) use ($directory, $path): bool {
+                $reference = PrivateImportSourceFile::resolve($run->source_path, $directory);
+
+                return $reference !== null && $this->samePath($reference, $path);
+            });
+        if ($runs->isEmpty() && ! preg_match('/\A(?:[0-9A-Z]{26}|[a-f0-9-]{36})--/i', basename($path))) {
+            return null;
+        }
+        $active = $runs->contains(fn (Import116Run $run): bool => ! in_array($run->status, ['completed', 'failed'], true));
+        $latest = $runs->max(fn (Import116Run $run): ?int => ($run->finished_at ?? $run->started_at ?? $run->created_at)?->timestamp);
+        $modified = @filemtime($path);
+        $encrypted = $this->archives->isEncrypted($path);
+        $newest = max($latest ?? 0, (int) $modified, $encrypted ? 0 : now()->timestamp);
+        $expiry = $active || $newest === 0 ? null : Carbon::createFromTimestamp($newest)->addDays($days)->timestamp;
+        $entry = ['run_id' => (int) ($runs->first()?->id ?? 0), 'purge_after' => $expiry];
+        if (! $encrypted) {
+            if ($apply) {
+                try {
+                    $this->archives->seal($path, $path);
+                } catch (RuntimeException) {
+                    return $entry + ['status' => 'review'];
+                }
+            }
+
+            return $entry + ['status' => $apply ? 'active_encrypted' : 'active_encryption_due'];
+        }
+        if (! $encryptOnly && $expiry !== null && $expiry <= now()->timestamp) {
+            return $entry + ['status' => ! $apply ? 'active_purge_due' : (@unlink($path) ? 'active_purged' : 'review')];
+        }
+
+        return null;
+    }
+
     /** @return array{status: string, purge_after: ?int} */
-    private function maintainEntry(int $schoolId, int $schoolyearId, int $runId, bool $apply): array
+    private function maintainEntry(int $schoolId, int $schoolyearId, int $runId, bool $apply, bool $encryptOnly): array
     {
         $school = School::withTrashed()->lockForUpdate()->find($schoolId);
         $vault = $this->quarantineDirectory($schoolId, $schoolyearId, $runId);
@@ -166,17 +245,32 @@ final class Import116SourceQuarantine
             return ['status' => 'review', 'purge_after' => null];
         }
         $deadline = $data['purge_after'] ?? null;
-        if ($deadline !== null && $deadline > now()->getTimestamp()) {
-            return ['status' => 'retained', 'purge_after' => $deadline];
-        }
-
         $extension = $this->fileExtension($data['original']);
         $sourceRelative = "$vault/source.$extension";
         $source = $this->safePath($sourceRelative);
+        $retained = $deadline !== null && $deadline > now()->timestamp;
+        if (($encryptOnly || $retained) && ! ($data['purging'] ?? false)) {
+            if ($source === null || ! $this->isRegularFile($source)) {
+                return ['status' => 'review', 'purge_after' => $deadline];
+            }
+            if ($this->archives->isEncrypted($source)) {
+                return ['status' => $encryptOnly ? 'empty' : 'retained', 'purge_after' => $deadline];
+            }
+            if ($this->manifestChecksum($source, $data) === null) {
+                return ['status' => 'review', 'purge_after' => $deadline];
+            }
+            $status = ! $apply ? 'quarantine_encryption_due'
+                : ($this->encryptQuarantinedSource($manifest, $source, $data) ? 'quarantine_encrypted' : 'review');
+
+            return ['status' => $status, 'purge_after' => $deadline];
+        }
+        if ($encryptOnly) {
+            return ['status' => 'empty', 'purge_after' => $deadline];
+        }
         if ($this->hasLiveReference($schoolId, $runId, $data['original'], $sourceRelative)) {
             return ['status' => 'referenced', 'purge_after' => $deadline];
         }
-        if ($source === null || (! $this->matchesChecksum($source, $data['sha256'])
+        if ($source === null || ($this->manifestChecksum($source, $data) === null
                 && ! (($data['purging'] ?? false) && $this->vacant($source)))) {
             return ['status' => 'review', 'purge_after' => $deadline];
         }
@@ -251,12 +345,43 @@ final class Import116SourceQuarantine
             || ! is_string($data['original'] ?? null) || dirname($data['original']) !== $this->sourceDirectory($schoolId, $schoolyearId)
             || $this->fileExtension($data['original']) === null
             || ! is_string($data['sha256'] ?? null) || preg_match('/\A[a-f0-9]{64}\z/D', $data['sha256']) !== 1
+            || (isset($data['sealed_sha256']) && (! is_string($data['sealed_sha256']) || preg_match('/\A[a-f0-9]{64}\z/D', $data['sealed_sha256']) !== 1))
             || (array_key_exists('purge_after', $data) && (! is_int($data['purge_after']) || $data['purge_after'] < 1))
             || (array_key_exists('purging', $data) && ($data['purging'] !== true || ! isset($data['purge_after'])))) {
             return null;
         }
 
         return $data;
+    }
+
+    private function manifestChecksum(?string $path, array $data): ?string
+    {
+        $checksum = $path !== null && $this->isRegularFile($path) ? @hash_file('sha256', $path) : false;
+        if (! is_string($checksum)) {
+            return null;
+        }
+
+        return hash_equals($data['sha256'], $checksum) || hash_equals($data['sealed_sha256'] ?? '', $checksum) ? $checksum : null;
+    }
+
+    private function encryptQuarantinedSource(string $manifest, string $source, array $data): bool
+    {
+        $pending = dirname($source).DIRECTORY_SEPARATOR.'.source-'.Str::uuid().'.tmp';
+        try {
+            $this->archives->seal($source, $pending, $data['original']);
+            $checksum = hash_file('sha256', $pending);
+            if (! is_string($checksum)) {
+                return false;
+            }
+            // Both checksums remain valid if interrupted between committing the manifest and replacing the source.
+            $data['sealed_sha256'] = $checksum;
+
+            return $this->replaceManifest($manifest, $data) && @rename($pending, $source);
+        } catch (RuntimeException) {
+            return false;
+        } finally {
+            @unlink($pending);
+        }
     }
 
     private function replaceManifest(string $path, array $data): bool

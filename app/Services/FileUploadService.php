@@ -508,18 +508,28 @@ class FileUploadService
         abort_if(is_link($destination) || (file_exists($destination) && ! is_file($destination)), 409, 'Der Archivpfad ist nicht verfügbar.');
         $published = is_file($destination);
         $stored = $published ? $destination : $this->partPath($directory);
-        $checksum = is_file($stored) && ! is_link($stored) ? hash_file('sha256', $stored) : false;
-        abort_unless(is_string($checksum) && hash_equals($verified['sha256'], $checksum), 409, 'Die geprüfte Importdatei ist nicht mehr verfügbar.');
-        if ($bytes !== '') {
-            $offset = $this->uploadOffset($request) ?? 0;
-            abort_unless($this->matchesUploadBytes($stored, $offset, $bytes), 409, 'Der wiederholte Upload enthält abweichende Daten.');
-        }
+        abort_unless(is_file($stored) && ! is_link($stored), 409, 'Die geprüfte Importdatei ist nicht mehr verfügbar.');
+        $archives = app(Import116SourceArchive::class);
+        $plaintext = $archives->materialize($stored);
+        try {
+            $checksum = hash_file('sha256', $plaintext);
+            abort_unless(is_string($checksum) && hash_equals($verified['sha256'], $checksum), 409, 'Die geprüfte Importdatei ist nicht mehr verfügbar.');
+            if ($bytes !== '') {
+                $offset = $this->uploadOffset($request) ?? 0;
+                abort_unless($this->matchesUploadBytes($plaintext, $offset, $bytes), 409, 'Der wiederholte Upload enthält abweichende Daten.');
+            }
 
-        if (! $published) {
-            abort_unless(@rename($stored, $destination), 500, 'Die geprüfte Importdatei konnte nicht archiviert werden.');
-            $archivedChecksum = hash_file('sha256', $destination);
-            abort_unless(is_string($archivedChecksum) && hash_equals($checksum, $archivedChecksum), 409, 'Die archivierte Importdatei stimmt nicht mit dem Upload überein.');
+            if (! $published || $plaintext === $stored) {
+                $archives->seal($plaintext, $destination);
+            }
+        } finally {
+            if ($plaintext !== $stored) {
+                @unlink($plaintext);
+            }
         }
+        $stagedSource = $this->partPath($directory);
+        abort_if(is_file($stagedSource) && ! @unlink($stagedSource), 500,
+            'Die temporäre Importdatei konnte nicht entfernt werden.');
 
         if (! $verified['notified']) {
             $afterUpload($name, $metadata['original_name'], $checksum);

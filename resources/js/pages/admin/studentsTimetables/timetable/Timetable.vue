@@ -220,14 +220,14 @@
                                             Import löschen
                                         </v-btn>
                                         <v-btn
-                                            :href="import116SourceDownloadUrl(run)"
+                                            v-if="run.source_download_allowed"
                                             prepend-icon="mdi-download-outline"
                                             size="small"
                                             color="primary"
                                             variant="text"
                                             :disabled="!run.source_available"
                                             :title="run.source_available ? 'Importierte Quelldatei herunterladen' : 'Quelldatei nicht mehr verfügbar'"
-                                            @click.stop>
+                                            @click.stop="import116OpenSourceDownload(run)">
                                             Herunterladen
                                         </v-btn>
                                     </div>
@@ -1521,6 +1521,8 @@
     <ProfileSecurityConfirmation v-if="import116DeleteTargetRun" v-model="import116ConfirmDelete" purpose="import116-history-delete"
         :target-id="import116DeleteTargetRun.id" :context="{ preview: import116DeleteTargetRun.delete_preview }"
         :title="`Importprotokoll #${import116DeleteTargetRun.id} löschen`" @confirmed="import116DeleteImport" />
+    <ProfileSecurityConfirmation v-if="import116SourceTargetRun" v-model="import116ConfirmDownload" purpose="import116-source-download"
+        :target-id="import116SourceTargetRun.id" title="Originaldatei herunterladen" @confirmed="import116DownloadSource" />
 </template>
 
 <script>
@@ -1639,6 +1641,8 @@ export default {
             import116DeleteTargetRun: null,
             import116DeleteDialog: false,
             import116ConfirmDelete: false,
+            import116SourceTargetRun: null,
+            import116ConfirmDownload: false,
             import116SelectedRestoreTargetId: null,
             import116RunTrackingError: '',
             import116RunActionMessage: '',
@@ -2067,10 +2071,30 @@ export default {
             const url = downloadRecognitionImportSource.url(importItem.id)
             return original ? `${url}?original=1` : url
         },
-        import116SourceDownloadUrl(run) {
-            return run?.source_available
-                ? downloadImport116Source.url(run.id)
-                : undefined
+        import116OpenSourceDownload(run) {
+            if (!run?.source_available || !run.source_download_allowed) return
+            this.import116SourceTargetRun = run
+            this.import116ConfirmDownload = true
+        },
+        async import116DownloadSource() {
+            const run = this.import116SourceTargetRun
+            if (!run) return
+            this.import116RunActionError = ''
+            try {
+                const { data } = await axios.get(downloadImport116Source.url(run.id), { responseType: 'blob' })
+                const url = URL.createObjectURL(data)
+                const link = document.createElement('a')
+                link.href = url
+                link.download = run.source_name || 'Import-116.xlsx'
+                document.body.append(link)
+                link.click()
+                link.remove()
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+            } catch {
+                this.import116RunActionError = 'Die Originaldatei konnte nicht heruntergeladen werden.'
+            } finally {
+                this.import116SourceTargetRun = null
+            }
         },
         async handleImport116Finished(event) {
             this.import116Importing = false

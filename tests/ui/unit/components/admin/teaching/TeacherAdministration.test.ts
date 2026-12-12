@@ -116,21 +116,19 @@ describe('Teaching administration panels', () => {
         expect(wrapper.get('[data-panel]').attributes('data-panel')).toBe('teachers')
     })
 
-    it('shows the active schoolyear beneath each menu title like teaching settings', async () => {
+    it('keeps submenu labels independent of the selected schoolyear', async () => {
         await mountAdministration()
         const store = useAdminStore()
+        const labels = () => wrapper.findAll('.teaching-section-nav__button').map((button) => button.text())
         store.config = { selected_schoolyear: { name: '2026/2027' } }
         await flushPromises()
 
-        expect(wrapper.findAll('.teaching-administration-button-meta').map((label) => label.text())).toEqual([
-            '2026/2027', '2026/2027', '2026/2027', '2026/2027', '2026/2027', 'Alle Schuljahre',
-        ])
+        const expectedLabels = ['Lehrer', 'Import 116', 'E-Mail-Import', 'Ferien', 'Schulstunden', 'Synchronisation']
+        expect(labels()).toEqual(expectedLabels)
 
         store.config.selected_schoolyear = { concerns: '2027/2028' }
         await flushPromises()
-        expect(wrapper.findAll('.teaching-administration-button-meta').map((label) => label.text())).toEqual([
-            '2027/2028', '2027/2028', '2027/2028', '2027/2028', '2027/2028', 'Alle Schuljahre',
-        ])
+        expect(labels()).toEqual(expectedLabels)
     })
 
     it.each(['teachers', 'import', 'email_import', 'holidays', 'school_hours', 'synchronisation'])('restores %s directly from the URL', async (panel) => {

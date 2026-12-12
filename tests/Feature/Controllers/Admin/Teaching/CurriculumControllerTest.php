@@ -115,6 +115,42 @@ test('teacher curricula are paginated in alphabetical order', function () {
         ->assertJsonPath('data.0.title', 'Zoologie');
 });
 
+test('a summary lists the curriculum while detail and a title edit preserve its content', function () {
+    $curriculum = TeachingCurriculum::query()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id,
+        'title' => 'Deutsch',
+        'description' => 'Satzbau und Grammatik',
+        'is_finished' => true,
+        'topics' => [
+            ['id' => 'grammar', 'title' => 'Grammatik', 'units' => []],
+        ],
+    ]);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->getJson('/api/admin/teaching/curricula?summary=1')
+        ->assertOk()
+        ->assertJsonPath('data.0', [
+            'id' => $curriculum->id,
+            'title' => 'Deutsch',
+            'description' => 'Satzbau und Grammatik',
+            'is_finished' => true,
+        ])
+        ->assertJsonPath('meta.total', 1);
+
+    $this->putJson("/api/admin/teaching/curricula/{$curriculum->id}", [
+        'title' => 'Deutsch 2',
+        'description' => 'Grammatik',
+    ])->assertOk();
+
+    $this->getJson("/api/admin/teaching/curricula/{$curriculum->id}")
+        ->assertOk()
+        ->assertJsonPath('data.title', 'Deutsch 2')
+        ->assertJsonPath('data.topics.0.id', 'grammar')
+        ->assertJsonPath('data.is_finished', true);
+});
+
 test('teacher can copy content from an own curriculum into an empty curriculum', function () {
     $sourceCurriculum = TeachingCurriculum::query()->create([
         'school_id' => $this->school->id,

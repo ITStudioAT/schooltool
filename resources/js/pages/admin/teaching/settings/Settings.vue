@@ -1,29 +1,27 @@
 <template>
     <v-col cols="12" class="pb-1">
-        <section class="teaching-settings-toolbar-secondary">
+        <section class="teaching-section-nav teaching-section-nav--settings" aria-label="Unterrichtseinstellungen">
             <v-btn-toggle
                 v-model="mirroredPanelSelection"
                 mandatory
-                class="teaching-settings-panel-switcher-secondary"
+                divided
+                class="teaching-section-nav__group"
                 color="primary"
                 :disabled="isLocked">
                 <v-btn
                     v-for="panel in availablePanels"
                     :key="`mirror-${panel.id}`"
-                    class="teaching-settings-toolbar-btn-secondary"
+                    class="teaching-section-nav__button"
                     :value="panel.id"
                     :prepend-icon="panel.icon">
-                    <span class="teaching-settings-toolbar-btn-copy">
-                        <span>{{ panel.label }}</span>
-                        <span class="teaching-settings-toolbar-btn-meta">{{ panel.id === 'backup' ? 'Alle Schuljahre' : activeSchoolyearLabel }}</span>
-                    </span>
+                    <span class="teaching-section-nav__label">{{ panel.label }}</span>
                 </v-btn>
             </v-btn-toggle>
         </section>
     </v-col>
 
-    <v-col cols="12" :md="active_panel === 'entries' ? 12 : 6" :lg="active_panel === 'entries' ? 12 : 7" :xl="active_panel === 'entries' ? 12 : 4">
-        <section class="teaching-settings-content-shell">
+    <v-col cols="12" :md="fullWidthPanel ? 12 : 6" :lg="fullWidthPanel ? 12 : 7" :xl="fullWidthPanel ? 12 : 4">
+        <section :class="{ 'teaching-settings-content-shell': !['backup', 'display'].includes(active_panel) }">
             <v-window v-model="active_panel" class="w-100" :touch="false">
                 <v-window-item value="basic">
                     <v-row class="w-100 ma-0" dense>
@@ -276,51 +274,55 @@
                     </v-row>
                 </v-window-item>
                 <v-window-item value="backup">
-                    <PersonalDataBackup :locked="isLocked" :can-review-recovery="config?.roles?.some((role) => ['admin', 'super_admin'].includes(role))" />
+                    <section class="teaching-backup" aria-label="Datensicherung">
+                        <div v-if="canManageSchoolBackups" class="teaching-section-nav mb-3">
+                            <v-btn-toggle
+                                v-model="backupScope"
+                                class="teaching-section-nav__group"
+                                aria-label="Umfang der Datensicherung"
+                                :disabled="isLocked"
+                                mandatory divided color="primary">
+                                <v-btn value="personal" prepend-icon="mdi-account-outline" class="teaching-section-nav__button">Persönlich</v-btn>
+                                <v-btn value="school" prepend-icon="mdi-school-outline" class="teaching-section-nav__button">Schule</v-btn>
+                            </v-btn-toggle>
+                        </div>
+                        <v-window :model-value="backupScope" :touch="false">
+                            <v-window-item value="personal">
+                                <PersonalDataBackup :locked="isLocked" :can-review-recovery="config?.roles?.some((role) => ['admin', 'super_admin'].includes(role))" />
+                            </v-window-item>
+                            <v-window-item v-if="canManageSchoolBackups" value="school">
+                                <v-row class="w-100 ma-0">
+                                    <DataBackup />
+                                </v-row>
+                            </v-window-item>
+                        </v-window>
+                    </section>
                 </v-window-item>
                 <v-window-item value="display">
-                    <v-row class="w-100 ma-0" dense>
-                        <v-col cols="12" class="teaching-settings-panel-col">
-                            <ItsGridBox variant="overview" color="primary" title="Anzeige" icon="mdi-monitor" class="w-100">
-                                <div class="teaching-display-controls">
-                                    <button
-                                        type="button"
-                                        class="teaching-display-button"
-                                        :class="{ 'teaching-display-button--enabled': curriculaEnabled }"
-                                        :aria-pressed="curriculaEnabled"
-                                        :disabled="isLocked || !settings || curriculaSaving"
-                                        @click="toggleCurricula">
-                                        <span class="teaching-display-button__label">Curricula</span>
-                                        <strong class="teaching-display-button__state">{{ curriculaSaving ? 'Speichert …' : curriculaEnabled ? 'Ein' : 'Aus' }}</strong>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="teaching-display-button"
-                                        :class="{ 'teaching-display-button--enabled': calculationsEnabled }"
-                                        :aria-pressed="calculationsEnabled"
-                                        :disabled="isLocked || !settings"
-                                        @click="toggleCalculations">
-                                        <span class="teaching-display-button__label">Berechnungen</span>
-                                        <strong class="teaching-display-button__state">{{ calculationsSaving ? 'Speichert …' : calculationsEnabled ? 'Ein' : 'Aus' }}</strong>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="teaching-display-button"
-                                        :class="{ 'teaching-display-button--enabled': attendanceVisible }"
-                                        :aria-pressed="attendanceVisible"
-                                        :disabled="isLocked || settings?.teaching_show_attendance_available !== true"
-                                        :title="settings?.teaching_show_attendance_available !== true ? 'Einstellung noch nicht verfügbar' : undefined"
-                                        @click="toggleAttendanceDisplay">
-                                        <span class="teaching-display-button__label">Anwesenheiten</span>
-                                        <strong class="teaching-display-button__state">{{ attendanceSaving ? 'Speichert …' : attendanceVisible ? 'Ein' : 'Aus' }}</strong>
-                                    </button>
+                    <section class="teaching-display-panel admin-tile-panel admin-tile-panel--blue" aria-labelledby="teaching-display-heading">
+                        <h2 id="teaching-display-heading" class="admin-tile-panel__heading">Anzeige</h2>
+                        <ul class="teaching-display-list">
+                            <li v-for="option in displayOptions" :key="option.id" class="teaching-display-row">
+                                <v-icon class="teaching-display-row__icon" :icon="option.icon" aria-hidden="true" />
+                                <div class="teaching-display-row__copy">
+                                    <h3 :id="`teaching-display-${option.id}-label`">{{ option.label }}</h3>
+                                    <p :id="`teaching-display-${option.id}-description`">{{ option.description }}</p>
+                                    <p v-if="option.unavailableHint">{{ option.unavailableHint }}</p>
                                 </div>
-                                <p class="text-body-2 mt-3">Curricula für deine Kurse und deren Schüleransichten verwenden. Beim Ausschalten bleiben alle Daten erhalten.</p>
-                                <p class="text-body-2">Anwesenheiten im Kursdetail anzeigen. Die erfassten Anwesenheiten bleiben erhalten.</p>
-                                <p class="text-body-2">Notenberechnungen und ihre Optionen verwenden. Beim Ausschalten bleiben alle Einstellungen und Einträge erhalten.</p>
-                            </ItsGridBox>
-                        </v-col>
-                    </v-row>
+                                <v-switch
+                                    role="switch"
+                                    :model-value="option.enabled"
+                                    :disabled="isLocked || !option.available"
+                                    :loading="option.saving"
+                                    :aria-labelledby="`teaching-display-${option.id}-label`"
+                                    :aria-describedby="`teaching-display-${option.id}-description`"
+                                    hide-details
+                                    density="compact"
+                                    color="primary"
+                                    @update:model-value="option.toggle" />
+                            </li>
+                        </ul>
+                    </section>
                 </v-window-item>
             </v-window>
         </section>
@@ -328,6 +330,7 @@
 </template>
 
 <script>
+import { defineAsyncComponent } from 'vue'
 import { mapWritableState } from 'pinia'
 import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
@@ -344,8 +347,10 @@ import MyHolidays from './components/MyHolidays.vue'
 import PersonalDataBackup from './components/PersonalDataBackup.vue'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 
+const DataBackup = defineAsyncComponent(() => import('../backup/DataBackup.vue'))
+
 export default {
-    components: { WorksAndGrades, Grading, CategoryEvaluation, BasicSettings, Behaviour, Entries, Notifications, MyHolidays, PersonalDataBackup, ItsGridBox },
+    components: { WorksAndGrades, Grading, CategoryEvaluation, BasicSettings, Behaviour, Entries, Notifications, MyHolidays, PersonalDataBackup, DataBackup, ItsGridBox },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -391,6 +396,26 @@ export default {
 
     computed: {
         ...mapWritableState(useAdminStore, ['config', 'action']),
+        fullWidthPanel() {
+            return ['entries', 'backup', 'display'].includes(this.active_panel)
+        },
+        canManageSchoolBackups() {
+            return this.config?.roles?.some((role) => ['admin', 'teaching_admin', 'super_admin'].includes(role)) === true
+        },
+        backupScope: {
+            get() {
+                return this.canManageSchoolBackups && this.$route?.query?.scope === 'school' ? 'school' : 'personal'
+            },
+            set(scope) {
+                if (!this.canManageSchoolBackups || !['personal', 'school'].includes(scope) || scope === this.backupScope) return
+
+                const query = { ...this.$route.query, panel: 'backup' }
+                if (scope === 'school') query.scope = 'school'
+                else delete query.scope
+
+                this.$router.replace({ query }).catch(() => {})
+            },
+        },
         isLocked() {
             return this.action === 'teaching_work_new_or_edit' || this.schema_settings_saving_action !== null || this.curriculaSaving === true || this.attendanceSaving === true || this.calculationsSaving === true
         },
@@ -402,6 +427,43 @@ export default {
         },
         calculationsEnabled() {
             return this.settings?.teaching_calculations_enabled !== false
+        },
+        displayOptions() {
+            return [
+                {
+                    id: 'curricula',
+                    label: 'Curricula',
+                    icon: 'mdi-book-education-outline',
+                    description: 'Curricula für deine Kurse und deren Schüleransichten verwenden. Beim Ausschalten bleiben alle Daten erhalten.',
+                    enabled: this.curriculaEnabled,
+                    available: Boolean(this.settings),
+                    saving: this.curriculaSaving,
+                    toggle: this.toggleCurricula,
+                },
+                {
+                    id: 'calculations',
+                    label: 'Berechnungen',
+                    icon: 'mdi-calculator-variant-outline',
+                    description: 'Notenberechnungen und ihre Optionen verwenden. Beim Ausschalten bleiben alle Einstellungen und Einträge erhalten.',
+                    enabled: this.calculationsEnabled,
+                    available: Boolean(this.settings),
+                    saving: this.calculationsSaving,
+                    toggle: this.toggleCalculations,
+                },
+                {
+                    id: 'attendance',
+                    label: 'Anwesenheiten',
+                    icon: 'mdi-account-check-outline',
+                    description: 'Anwesenheiten im Kursdetail anzeigen. Die erfassten Anwesenheiten bleiben erhalten.',
+                    enabled: this.attendanceVisible,
+                    available: this.settings?.teaching_show_attendance_available === true,
+                    unavailableHint: this.settings && this.settings.teaching_show_attendance_available !== true
+                        ? 'Diese Einstellung ist derzeit nicht verfügbar.'
+                        : '',
+                    saving: this.attendanceSaving,
+                    toggle: this.toggleAttendanceDisplay,
+                },
+            ]
         },
         ...mapWritableState(useTeachingStore, ['settings']),
         ...mapWritableState(useCourseStore, ['courses']),
@@ -470,9 +532,6 @@ export default {
             const roles = this.config?.roles || []
             return roles.includes('teacher') || roles.includes('admin') || roles.includes('super_admin')
         },
-        activeSchoolyearLabel() {
-            return this.config?.selected_schoolyear?.name || this.config?.selected_schoolyear?.concerns || 'Kein Schuljahr gewählt'
-        },
         showBehaviourEnabled() {
             return this.settings?.teaching_show_behaviour !== false
         },
@@ -483,6 +542,7 @@ export default {
         },
         availablePanels() {
             const panels = [
+                { id: 'display', label: 'Anzeige', icon: 'mdi-monitor' },
                 { id: 'basic', label: 'Grundeinstellungen', icon: 'mdi-cog-outline' },
                 { id: 'entries', label: 'Einträge', icon: 'mdi-format-list-bulleted-type' },
             ]
@@ -503,7 +563,6 @@ export default {
             }
 
             panels.push({ id: 'backup', label: 'Datensicherung', icon: 'mdi-database-check-outline' })
-            panels.push({ id: 'display', label: 'Anzeige', icon: 'mdi-monitor' })
 
             return panels
         },
@@ -734,55 +793,10 @@ export default {
 </script>
 
 <style scoped>
-.teaching-settings-toolbar-secondary {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-start;
-    gap: 8px;
-    border-radius: 16px;
-    border: 1px solid rgba(148, 163, 184, 0.16);
-    background: rgba(30, 41, 59, 0.8);
-    padding: 10px;
-}
-
 .teaching-settings-toolbar-btn {
     text-transform: none;
     letter-spacing: 0;
     font-weight: 650;
-}
-
-.teaching-settings-panel-switcher-secondary {
-    width: 100%;
-    flex-wrap: wrap;
-    row-gap: 6px;
-    height: auto !important;
-}
-
-.teaching-settings-toolbar-btn-secondary {
-    text-transform: none;
-    letter-spacing: 0;
-    font-weight: 650;
-    height: auto !important;
-    min-height: 56px !important;
-}
-
-.teaching-settings-toolbar-btn-copy {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    line-height: 1.15;
-    gap: 4px;
-}
-
-.teaching-settings-toolbar-btn-meta {
-    color: rgba(255, 255, 255, 0.98);
-    font-size: 0.76rem;
-    font-weight: 700;
-    background: rgba(15, 23, 42, 0.35);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 999px;
-    padding: 2px 8px;
 }
 
 .teaching-settings-content-shell {
@@ -802,108 +816,61 @@ export default {
     padding: 10px;
 }
 
-.teaching-display-controls {
+.teaching-display-panel {
+    --tile-ink: var(--v4-teaching-ink, #205576);
+    --tile-tint: var(--v4-teaching-tint, #eaf3fa);
+
+    max-width: 660px;
+    margin-inline: calc(-1 * var(--teaching-content-gutter, 0px));
+    color: var(--v4-ink, #162822);
+    border: 1px solid var(--v4-line, #d7e1da);
+    background: var(--v4-card, #fff);
+}
+
+.teaching-display-list {
+    margin: 0;
+    padding: 2px 18px;
+    list-style: none;
+}
+
+.teaching-display-row {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-    max-width: 560px;
-    gap: 10px;
-    padding: 9px 9px 13px;
-    border: 1px solid #4b5563;
-    border-radius: 14px;
-    background: linear-gradient(160deg, #303946, #17202b);
-    box-shadow: inset 0 2px 5px #0b111b, 0 1px 0 #ffffff;
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    min-height: 76px;
+    padding-block: 12px;
 }
 
-.teaching-display-button {
-    position: relative;
-    isolation: isolate;
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-    min-height: 88px;
-    padding: 10px 16px;
-    border: 3px solid #0b111b;
-    border-radius: 12px;
-    color: #f1f5f9;
-    background:
-        radial-gradient(ellipse at 50% 0%, rgba(148, 163, 184, 0.06), transparent 85%),
-        linear-gradient(160deg, #303b49, #19222e);
-    text-align: left;
-    cursor: default;
-    opacity: 1;
-    box-shadow:
-        inset 0 2px 2px rgba(255, 255, 255, 0.18),
-        inset 0 -4px 5px rgba(0, 0, 0, 0.45),
-        0 5px 0 #080d14,
-        0 7px 7px rgba(0, 0, 0, 0.4);
+.teaching-display-row + .teaching-display-row {
+    border-top: 1px solid var(--v4-line, #d7e1da);
 }
 
-.teaching-display-button::after {
-    content: '';
-    position: absolute;
-    inset: 6px;
-    z-index: -1;
-    pointer-events: none;
-    border: 1px solid #748091;
-    border-radius: 5px;
+.teaching-display-row__icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 9px;
+    background: var(--tile-tint);
+    color: var(--tile-ink);
+    font-size: 20px;
 }
 
-.teaching-display-button::before {
-    content: '';
-    position: absolute;
-    top: 14px;
-    right: 14px;
-    width: 8px;
-    height: 8px;
-    border-radius: 2px;
-    background: #748091;
-    box-shadow: inset 0 1px 2px #3b4655;
+.teaching-display-row__copy h3 {
+    font-size: 1rem;
+    font-weight: 650;
+    line-height: 1.25;
 }
 
-.teaching-display-button__label {
-    padding-right: 12px;
-    font-size: 0.8rem;
-    font-weight: 600;
+.teaching-display-row__copy p {
+    margin-top: 4px;
+    color: var(--v4-muted, #4a6057);
+    font-size: .875rem;
+    line-height: 1.4;
 }
 
-.teaching-display-button__state {
-    color: #e2e8f0;
-    font-size: 1.05rem;
-    line-height: 1.2;
-    overflow-wrap: anywhere;
-}
-
-.teaching-display-button:not(:disabled) {
-    cursor: pointer;
-}
-
-.teaching-display-button:not(:disabled):hover {
-    filter: brightness(1.1);
-}
-
-.teaching-display-button:focus-visible {
-    outline: 3px solid #ffffff;
-    outline-offset: 2px;
-}
-
-.teaching-display-button--enabled::after {
-    border-color: #79e7ab;
-    box-shadow: 0 0 5px rgba(76, 222, 143, 0.45), inset 0 0 5px rgba(76, 222, 143, 0.45);
-}
-
-.teaching-display-button--enabled::before {
-    background: #b5fbd2;
-    box-shadow: 0 0 10px rgba(76, 222, 143, 0.75);
-}
-
-.teaching-display-button--enabled .teaching-display-button__state {
-    color: #b5fbd2;
-}
-
-@media (max-width: 380px) {
-    .teaching-display-controls {
-        grid-template-columns: minmax(0, 1fr);
-    }
+@media (max-width: 480px) {
+    .teaching-display-list { padding-inline: 12px; }
+    .teaching-display-row { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px; }
+    .teaching-display-row__icon { width: 32px; height: 32px; }
 }
 </style>

@@ -44,6 +44,15 @@ class CurriculumController extends Controller
             });
         }
 
+        if ($request->boolean('summary')) {
+            $paginated = $query->paginate($perPage, ['id', 'title', 'description', 'is_finished']);
+
+            return response()->json([
+                'data' => $paginated->items(),
+                'meta' => new PaginateResource($paginated),
+            ]);
+        }
+
         $paginated = $query->paginate($perPage)->withQueryString();
 
         $curricula = collect($paginated->items());
@@ -218,9 +227,15 @@ class CurriculumController extends Controller
         $this->authorizeCurriculum($curriculum);
 
         $validated = $this->validatedPayload($request, $curriculum);
+        $updatesTopics = $request->has('topics');
+        if (! $updatesTopics) {
+            unset($validated['topics']);
+        }
 
         $curriculum->update($validated);
-        $unitFileService->deleteFilesForMissingUnits($curriculum);
+        if ($updatesTopics) {
+            $unitFileService->deleteFilesForMissingUnits($curriculum);
+        }
 
         return response()->json(['data' => $unitFileService->curriculumPayload($curriculum)]);
     }

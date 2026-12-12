@@ -13,15 +13,15 @@
             <p v-if="uninitializedSchools.length" class="text-body-2 text-medium-emphasis mb-3">
                 Die Grundfragen für {{ uninitializedSchools.join(', ') }} werden beim Öffnen der jeweiligen Einzelschulansicht bereitgestellt.
             </p>
-            <v-btn v-if="!draft" ref="addQuestionButton" color="primary" prepend-icon="mdi-plus" height="44" class="text-none mb-4"
-                :disabled="busy || pendingDelete !== null || (scoped && !schoolScope.targetSchools.length)" @click="edit()">
+            <v-btn v-if="!draft && canAdd" ref="addQuestionButton" color="primary" prepend-icon="mdi-plus" height="44" class="text-none mb-4"
+                :disabled="busy || pendingDelete !== null" @click="edit()">
                 Frage hinzufügen
             </v-btn>
 
-            <v-card v-else class="mb-4 pa-4" variant="outlined">
+            <v-card v-else-if="draft" class="mb-4 pa-4" variant="outlined">
                 <form @submit.prevent="save">
-                    <v-select v-if="draft.id === null && schoolScope.targetSchools.length > 1"
-                        v-model="draft.school_id" :items="schoolScope.targetSchools" item-title="name" item-value="id"
+                    <v-select v-if="draft.id === null && targetSchools.length > 1"
+                        v-model="draft.school_id" :items="targetSchools" item-title="name" item-value="id"
                         label="Zielschule" density="compact" variant="outlined" :disabled="busy" />
                     <p v-else-if="schoolScope.showNames && schoolName(draft.school_id)" class="text-body-2 mb-3">
                         {{ schoolName(draft.school_id) }}
@@ -45,14 +45,14 @@
             <v-card v-for="entry in questions" :key="entry.id" tag="article" class="mb-2 pa-3" variant="outlined">
                 <header class="network-questions__card-header">
                     <h2 class="text-subtitle-1 font-weight-bold pt-1">{{ entry.question }}</h2>
-                    <div class="d-flex ga-1">
+                    <div v-if="canEdit(entry)" class="d-flex ga-1">
                         <v-btn type="button" icon="mdi-pencil-outline" size="36" variant="text" title="Frage bearbeiten"
                             :aria-label="`Frage „${entry.question}“ bearbeiten`"
-                            :disabled="busy || draft !== null || pendingDelete !== null || !canEdit(entry)"
+                            :disabled="busy || draft !== null || pendingDelete !== null"
                             @click="edit(entry)" />
                         <v-btn type="button" icon="mdi-delete-outline" size="36" variant="text" color="error"
                             title="Frage löschen" :aria-label="`Frage „${entry.question}“ löschen`" aria-haspopup="dialog"
-                            :disabled="busy || draft !== null || pendingDelete !== null || !canEdit(entry)"
+                            :disabled="busy || draft !== null || pendingDelete !== null"
                             @click="openDelete(entry, $event)" />
                     </div>
                 </header>
@@ -101,6 +101,10 @@ const questionInput = ref(null)
 const addQuestionButton = ref(null)
 const deleteCancelButton = ref(null)
 const schoolId = ref(null)
+const manageableSchoolIds = ref([])
+const targetSchools = computed(() => schoolScope.value.targetSchools.filter(school => !props.device || manageableSchoolIds.value.includes(school.id)))
+const canAdd = computed(() => scoped.value ? targetSchools.value.length > 0
+    : !props.device || manageableSchoolIds.value.includes(schoolId.value))
 const uninitializedSchoolIds = ref([])
 const uninitializedSchools = computed(() => uninitializedSchoolIds.value.map(schoolName).filter(Boolean))
 const pendingDelete = ref(null)
@@ -132,6 +136,7 @@ async function load() {
         if (generation !== loadGeneration) return
         questions.value = props.device ? data.questions : data
         schoolId.value = props.device ? data.school_id : null
+        manageableSchoolIds.value = props.device ? data.manageable_school_ids ?? [] : []
         uninitializedSchoolIds.value = props.device ? data.uninitialized_school_ids ?? [] : []
         cancel()
         status.value = ''
@@ -146,16 +151,16 @@ async function load() {
 }
 
 function canEdit(entry) {
-    return !scoped.value || schoolScope.value.targetSchools.some(school => school.id === entry.school_id)
+    return scoped.value ? targetSchools.value.some(school => school.id === entry.school_id) : canAdd.value
 }
 
 async function edit(entry = null) {
     error.value = ''
     status.value = ''
-    const targetSchools = schoolScope.value.targetSchools
+    const destinations = targetSchools.value
     draft.value = entry ? { ...entry } : {
         id: null, question: '', answer: '',
-        school_id: targetSchools.length === 1 ? targetSchools[0].id : null,
+        school_id: destinations.length === 1 ? destinations[0].id : null,
     }
     await nextTick()
     questionInput.value?.focus()

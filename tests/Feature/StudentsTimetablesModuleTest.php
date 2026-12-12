@@ -257,6 +257,29 @@ it('starts the session for students timetables API requests', function (string $
     'student overview' => '/api/homepage/students-timetables/overview',
 ]);
 
+it('uses the timetable student school for private requests', function (): void {
+    $student = createStudentsTimetablesUserWithLicence(roleName: 'studentstimetables_user');
+    $otherSchool = School::factory()->create();
+    SchoolTool::factory()->create(['school_id' => $otherSchool->id, 'students_timetables_visible_user' => true]);
+    $licenceId = Licence::query()->where('name', 'StudentsTimetables')->value('id');
+    $otherSchool->licences()->attach($licenceId, [
+        'valid_until' => now()->addYear()->toDateString(),
+    ]);
+    $selectOtherSchool = '?school_id='.$otherSchool->id;
+
+    $this->getJson('/api/homepage/students-timetables/user'.$selectOtherSchool)->assertOk()->assertJsonPath('user', null);
+    $this->actingAs($student)->getJson('/api/homepage/students-timetables/user'.$selectOtherSchool)
+        ->assertOk()->assertJsonPath('user.id', $student->id);
+    $student->selectedSchool->licences()->updateExistingPivot($licenceId, ['valid_until' => now()->subDay()->toDateString()]);
+
+    $this->getJson('/api/homepage/students-timetables/user'.$selectOtherSchool)->assertForbidden();
+    $this->getJson('/api/homepage/students-timetables/overview'.$selectOtherSchool)
+        ->assertForbidden()->assertJsonPath('message', 'Lizenz abgelaufen.');
+    $this->postJson('/api/homepage/students-timetables/login_step_email', [
+        'school_id' => $otherSchool->id, 'type' => 'login_with_password', 'email' => 'new-login@example.test',
+    ])->assertOk()->assertJsonPath('status', 'enter_password');
+});
+
 it('uses only the timetable role when licensing an impersonated student', function () {
     $admin = createStudentsTimetablesUserWithLicence(roleName: 'super_admin');
     confirmImpersonationMfaForTests($admin);

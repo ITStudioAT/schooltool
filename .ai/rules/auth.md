@@ -7,7 +7,7 @@ paths:
 
 ## Privileged accounts require a confirmed authenticator
 
-The admin, super_admin, register_admin, teaching_admin, materials_admin, lunch_admin and studentstimetables_admin roles require an authenticator or single-use recovery code in the current browser session. First-time enrollment requires the current password and the existing verified mailbox, followed by confirmation of the authenticator. Legacy email-only login, remember cookies and account switching cannot establish privileged access.
+The admin, super_admin, register_admin, teaching_admin, materials_admin, lunch_admin, studentstimetables_admin and studentstimetables_moderator roles require an authenticator or single-use recovery code in the current browser session. First-time enrollment requires the current password and the existing verified mailbox, followed by confirmation of the authenticator. Legacy email-only login, remember cookies and account switching cannot establish privileged access.
 
 An existing profile password can change only after a recent browser-bound confirmation of the current password and the configured second factor. A session-bound email code can set the initial password for an eligible account without an existing password. Confirm SEPA mandate export with the current password and an authenticator code.
 

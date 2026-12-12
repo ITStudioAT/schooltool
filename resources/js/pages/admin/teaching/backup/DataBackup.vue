@@ -3,7 +3,7 @@
         <section class="teaching-data-backup-shell">
             <div class="teaching-data-backup-header">
                 <div>
-                    <div class="text-subtitle-1 font-weight-bold">Datensicherung</div>
+                    <div class="text-subtitle-1 font-weight-bold">Schulsicherungen</div>
                     <div class="text-body-2 text-medium-emphasis">
                         Sichert die Unterrichtsdaten der aktiven Schule und des aktiven Schuljahres.
                     </div>

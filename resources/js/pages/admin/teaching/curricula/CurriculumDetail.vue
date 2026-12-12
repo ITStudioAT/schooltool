@@ -1,85 +1,5 @@
 <template>
-    <div class="curriculum-detail">
-        <div class="curriculum-detail__header mb-4">
-            <div class="curriculum-detail__header-actions">
-                <v-btn
-                    variant="flat"
-                    color="primary"
-                    size="default"
-                    rounded="lg"
-                    prepend-icon="mdi-arrow-left"
-                    class="text-none curriculum-detail__back-btn"
-                    :disabled="isPageActionLocked"
-                    @click="leaveCurriculum">
-                    Zurück zur Übersicht
-                </v-btn>
-                <v-btn
-                    v-if="isCurriculumEmpty"
-                    size="small"
-                    variant="flat"
-                    color="primary"
-                    rounded="xl"
-                    prepend-icon="mdi-content-copy"
-                    class="text-none curriculum-detail__copy-content-btn"
-                    :loading="isLoadingCurriculumContentSources"
-                    :disabled="isPageActionLocked || isLoadingCurriculumContentSources"
-                    @click="openCurriculumContentCopyDialog">
-                    Inhalte aus Curriculum übernehmen
-                </v-btn>
-                <v-btn
-                    v-else
-                    size="small"
-                    variant="flat"
-                    color="error"
-                    rounded="xl"
-                    prepend-icon="mdi-printer-outline"
-                    class="text-none curriculum-detail__print-btn"
-                    :loading="isPrintingCurriculum"
-                    :disabled="isPrintingCurriculum || isExportingCurriculum"
-                    @click="printCurriculumPdf">
-                    PDF drucken
-                </v-btn>
-                <v-btn
-                    size="small"
-                    variant="tonal"
-                    color="primary"
-                    rounded="xl"
-                    prepend-icon="mdi-download-outline"
-                    class="text-none"
-                    :loading="isExportingCurriculum"
-                    :disabled="isExportingCurriculum || isPrintingCurriculum || isCopyingCurriculumContent"
-                    @click="exportDialogOpen = true">
-                    Curriculum exportieren
-                </v-btn>
-            </div>
-            <div class="curriculum-detail__title-row">
-                <div>
-                    <div class="curriculum-detail__eyebrow">Curriculum</div>
-                    <div class="curriculum-detail__title-heading">
-                        <h2 class="curriculum-detail__title">{{ curriculum.title }}</h2>
-                        <v-btn
-                            size="x-small"
-                            rounded="xl"
-                            variant="tonal"
-                            :color="curriculumIsFinished ? 'success' : 'warning'"
-                            :prepend-icon="curriculumIsFinished ? 'mdi-check-circle-outline' : 'mdi-progress-clock'"
-                            class="text-none curriculum-detail__status-marker"
-                            :loading="curriculumStatusSaving"
-                            :disabled="isPageActionLocked"
-                            :title="curriculumIsFinished ? 'Als in Arbeit markieren' : 'Als fertig markieren'"
-                            @click="toggleCurriculumStatus">
-                            {{ curriculumStatusLabel }}
-                        </v-btn>
-                    </div>
-                    <p v-if="curriculum.description" class="curriculum-detail__desc">{{ curriculum.description }}</p>
-                </div>
-                <div class="curriculum-detail__summary" aria-label="Curriculum-Umfang">
-                    <v-icon size="18" icon="mdi-format-list-numbered" />
-                    {{ curriculumTopics.length }} Themen · {{ curriculumUnitCount }} Einheiten
-                </div>
-            </div>
-        </div>
-
+    <div class="curriculum-detail" :class="{ 'curriculum-detail--v4': v4Layout }">
         <v-dialog v-model="curriculumContentCopyDialogOpen" max-width="640" persistent>
             <v-card
                 rounded="xl"
@@ -194,15 +114,109 @@
             class="curriculum-detail__body"
             :class="{ 'curriculum-detail__body--resizing': isCurriculumCardResizing }"
             :style="curriculumBodyStyle">
+            <div class="curriculum-detail__header">
+                <div class="curriculum-detail__header-actions">
+                    <v-btn
+                        :variant="v4Layout ? 'text' : 'flat'"
+                        color="primary"
+                        size="default"
+                        rounded="lg"
+                        prepend-icon="mdi-arrow-left"
+                        class="text-none curriculum-detail__back-btn"
+                        :disabled="isPageActionLocked"
+                        @click="leaveCurriculum">
+                        Zurück zur Übersicht
+                    </v-btn>
+                    <div class="curriculum-detail__file-actions">
+                        <v-btn
+                            v-if="isCurriculumEmpty"
+                            size="small"
+                            variant="flat"
+                            color="primary"
+                            rounded="xl"
+                            prepend-icon="mdi-content-copy"
+                            class="text-none curriculum-detail__copy-content-btn"
+                            :loading="isLoadingCurriculumContentSources"
+                            :disabled="isPageActionLocked || isLoadingCurriculumContentSources"
+                            @click="openCurriculumContentCopyDialog">
+                            Inhalte aus Curriculum übernehmen
+                        </v-btn>
+                        <v-btn
+                            v-else
+                            size="small"
+                            :variant="v4Layout ? 'tonal' : 'flat'"
+                            :color="v4Layout ? 'primary' : 'error'"
+                            rounded="xl"
+                            prepend-icon="mdi-printer-outline"
+                            class="text-none curriculum-detail__print-btn"
+                            :loading="isPrintingCurriculum"
+                            :disabled="isPrintingCurriculum || isExportingCurriculum"
+                            @click="printCurriculumPdf">
+                            PDF drucken
+                        </v-btn>
+                        <v-btn
+                            size="small"
+                            variant="tonal"
+                            color="primary"
+                            rounded="xl"
+                            prepend-icon="mdi-download-outline"
+                            class="text-none"
+                            :loading="isExportingCurriculum"
+                            :disabled="isExportingCurriculum || isPrintingCurriculum || isCopyingCurriculumContent"
+                            @click="exportDialogOpen = true">
+                            Curriculum exportieren
+                        </v-btn>
+                        <v-btn
+                            v-if="v4Layout"
+                            size="small"
+                            variant="text"
+                            color="primary"
+                            rounded="lg"
+                            prepend-icon="mdi-file-document-outline"
+                            class="text-none"
+                            :disabled="isPageActionLocked"
+                            @click="$emit('print-options')">
+                            Druckvorlagen
+                        </v-btn>
+                    </div>
+                </div>
+                <div class="curriculum-detail__title-row">
+                    <div>
+                        <div v-if="!v4Layout" class="curriculum-detail__eyebrow">Curriculum</div>
+                        <div class="curriculum-detail__title-heading">
+                            <h2 class="curriculum-detail__title">{{ curriculum.title }}</h2>
+                            <v-btn
+                                size="x-small"
+                                rounded="xl"
+                                variant="tonal"
+                                :color="curriculumIsFinished ? 'success' : 'warning'"
+                                :prepend-icon="curriculumIsFinished ? 'mdi-check-circle-outline' : 'mdi-progress-clock'"
+                                class="text-none curriculum-detail__status-marker"
+                                :loading="curriculumStatusSaving"
+                                :disabled="isPageActionLocked"
+                                :title="curriculumIsFinished ? 'Als in Arbeit markieren' : 'Als fertig markieren'"
+                                @click="toggleCurriculumStatus">
+                                {{ curriculumStatusLabel }}
+                            </v-btn>
+                        </div>
+                        <p v-if="curriculum.description" class="curriculum-detail__desc">{{ curriculum.description }}</p>
+                    </div>
+                    <div class="curriculum-detail__summary" aria-label="Curriculum-Umfang">
+                        <v-icon size="18" icon="mdi-format-list-numbered" />
+                        {{ curriculumTopics.length }} Themen · {{ curriculumUnitCount }} Einheiten
+                    </div>
+                </div>
+            </div>
+
             <v-sheet rounded="xl" class="curriculum-detail__side-card curriculum-detail__side-card--content">
-                <div class="curriculum-detail__side-card-inner">
-                    <div class="curriculum-detail__side-card-header">
-                        <v-icon size="20" color="#a5b4fc" class="mr-2">mdi-text-box-outline</v-icon>
-                        Inhalte
+                <div class="curriculum-detail__side-card-inner" :class="{ 'admin-tile-panel admin-tile-panel--blue': v4Layout }">
+                    <div class="curriculum-detail__side-card-header admin-tile-panel__heading">
+                        <v-icon size="20" aria-hidden="true">mdi-text-box-outline</v-icon>
+                        <h3 class="curriculum-detail__panel-title">Inhalte</h3>
                     </div>
                     <div class="curriculum-detail__side-card-body">
                         <div class="curriculum-detail__content-toolbar">
-                            <div>
+                            <div v-if="!v4Layout">
                                 <div class="curriculum-detail__content-count">Curriculuminhalte</div>
                                 <div class="curriculum-detail__content-hint">
                                     Themen und Einheiten bearbeiten, ergänzen oder neu anordnen.
@@ -246,7 +260,7 @@
                         </div>
 
                         <div class="curriculum-detail__preview">
-                            <div class="curriculum-detail__preview-summary">
+                            <div v-if="!v4Layout" class="curriculum-detail__preview-summary">
                                 {{ curriculumTopics.length }} Themen · {{ curriculumUnitCount }} Einheiten
                             </div>
 
@@ -1275,10 +1289,10 @@
                 v-if="selectedUnit"
                 rounded="xl"
                 class="curriculum-detail__side-card curriculum-detail__side-card--documents curriculum-detail__side-card--unit-actions">
-                <div class="curriculum-detail__side-card-inner">
-                    <div class="curriculum-detail__side-card-header">
-                        <v-icon size="20" color="#a5b4fc" class="mr-2">mdi-format-list-bulleted</v-icon>
-                        Einheit
+                <div class="curriculum-detail__side-card-inner" :class="{ 'admin-tile-panel admin-tile-panel--green': v4Layout }">
+                    <div class="curriculum-detail__side-card-header admin-tile-panel__heading">
+                        <v-icon size="20" aria-hidden="true">mdi-format-list-bulleted</v-icon>
+                        <h3 class="curriculum-detail__panel-title">Einheit</h3>
                     </div>
                     <div class="curriculum-detail__side-card-body">
                         <div class="curriculum-detail__selected-unit-title mb-3">
@@ -1431,24 +1445,29 @@
             <v-sheet
                 v-else
                 rounded="xl"
+                tag="section"
+                aria-labelledby="curriculum-documents-heading"
                 class="curriculum-detail__side-card curriculum-detail__side-card--documents curriculum-detail__side-card--scrollable">
-                <div class="curriculum-detail__side-card-inner">
-                    <div class="curriculum-detail__side-card-header">
-                        <v-icon size="20" color="#a5b4fc" class="mr-2">mdi-book-open-page-variant-outline</v-icon>
-                        Lehrpläne
+                <div class="curriculum-detail__side-card-inner" :class="{ 'admin-tile-panel admin-tile-panel--green': v4Layout }">
+                    <div class="curriculum-detail__side-card-header admin-tile-panel__heading">
+                        <v-icon size="20" aria-hidden="true">mdi-book-open-page-variant-outline</v-icon>
+                        <h3 id="curriculum-documents-heading" class="curriculum-detail__panel-title">Lehrpläne</h3>
+                        <v-chip v-if="documents.length" size="x-small" variant="tonal" class="ml-2">
+                            {{ documents.length }}
+                        </v-chip>
                     </div>
                     <div class="curriculum-detail__side-card-body">
                         <div v-if="docsLoading && !documents.length" class="text-center py-4">
-                            <v-progress-circular indeterminate color="primary" size="24" />
+                            <v-progress-circular indeterminate color="primary" size="24" aria-label="Lehrpläne werden geladen" />
                         </div>
-
-                        <div v-if="documents.length" class="lehrplaene__list mb-3">
-                            <div
-                                v-for="doc in documents"
-                                :key="doc.id"
-                                class="lehrplaene__item"
-                                :class="{ 'lehrplaene__item--active': previewDoc?.id === doc.id, 'lehrplaene__item--clickable': ['upload', 'material'].includes(doc.source_type) }"
-                                @click="selectPreview(doc)">
+                        <v-alert v-else-if="documentsLoadError" type="error" variant="tonal" density="compact" class="mb-3">
+                            {{ documentsLoadError }}
+                            <template #append>
+                                <v-btn icon="mdi-refresh" variant="text" size="x-small" aria-label="Lehrpläne erneut laden" @click="loadDocuments" />
+                            </template>
+                        </v-alert>
+                        <ul v-else-if="documents.length" class="lehrplaene__list mb-3">
+                            <li v-for="doc in documents" :key="doc.id" class="lehrplaene__item">
                                 <v-icon
                                     size="16"
                                     :color="doc.source_type === 'material' ? '#818cf8' : '#94a3b8'"
@@ -1456,19 +1475,27 @@
                                     {{ doc.source_type === 'material' ? 'mdi-package-variant-closed' : 'mdi-file-document-outline' }}
                                 </v-icon>
                                 <div class="lehrplaene__item-copy">
-                                    <span class="lehrplaene__item-name text-truncate">{{ doc.name }}</span>
-                                    <span v-if="doc.source_type === 'material'" class="lehrplaene__item-subtitle text-truncate">
-                                        {{ doc.selected_attachment_name || 'Anhang auswählen' }}
+                                    <span class="lehrplaene__item-name">{{ doc.name }}</span>
+                                    <span class="lehrplaene__item-subtitle">
+                                        <template v-if="doc.source_type === 'material'">
+                                            Material · {{ doc.selected_attachment_name || 'Kein Anhang ausgewählt' }}
+                                        </template>
+                                        <template v-else-if="doc.source_type === 'upload'">
+                                            Hochgeladen<span v-if="doc.size_bytes"> · {{ formatBytes(doc.size_bytes) }}</span>
+                                        </template>
                                     </span>
                                 </div>
-                                <v-chip
-                                    v-if="doc.source_type === 'material'"
+                                <v-btn
+                                    v-if="doc.download_url"
+                                    icon="mdi-download-outline"
+                                    variant="text"
                                     size="x-small"
                                     color="primary"
-                                    variant="tonal"
-                                    class="ml-1 flex-shrink-0">
-                                    Material
-                                </v-chip>
+                                    class="ml-1 flex-shrink-0"
+                                    :disabled="isPageActionLocked"
+                                    :href="doc.download_url"
+                                    :aria-label="`${doc.name} herunterladen`"
+                                    title="Herunterladen" />
                                 <v-btn
                                     v-if="doc.source_type === 'material'"
                                     icon="mdi-paperclip"
@@ -1478,7 +1505,8 @@
                                     class="ml-1 flex-shrink-0"
                                     :disabled="isPageActionLocked"
                                     title="Anhang auswählen"
-                                    @click.stop="openMaterialAttachmentDialog(doc)" />
+                                    :aria-label="`Anhang für ${doc.name} auswählen`"
+                                    @click="openMaterialAttachmentDialog(doc)" />
                                 <v-btn
                                     icon="mdi-close"
                                     variant="text"
@@ -1487,64 +1515,13 @@
                                     class="ml-auto flex-shrink-0"
                                     :disabled="isPageActionLocked"
                                     title="Entfernen"
-                                    @click.stop="removeDocument(doc)" />
-                            </div>
-                        </div>
-
-                        <div v-if="previewDoc" class="lehrplaene__preview mb-3">
-                            <div class="lehrplaene__preview-header">
-                                <span class="text-truncate">{{ previewDoc.selected_attachment_name || previewDoc.name }}</span>
-                                <v-btn
-                                    icon="mdi-close"
-                                    variant="text"
-                                    size="x-small"
-                                    color="secondary"
-                                    :disabled="isPageActionLocked"
-                                    @click="setCurriculumDocumentPreview(null)" />
-                            </div>
-                            <div class="lehrplaene__preview-body">
-                                <CurriculumPdfPreview
-                                    v-if="previewIsPdf && previewUrl"
-                                    ref="curriculumPdfPreview"
-                                    :key="`curriculum-pdf-${previewDoc.id}`"
-                                    :document-id="previewDoc.id"
-                                    :src="previewUrl"
-                                    :initial-position="curriculumDocumentPreviewPosition"
-                                    @position-change="persistCurriculumDocumentPreviewPosition" />
-                                <iframe
-                                    v-else-if="previewUsesIframe && previewUrl"
-                                    ref="curriculumDocumentIframe"
-                                    :src="previewUrl"
-                                    :title="`Vorschau: ${previewDoc.selected_attachment_name || previewDoc.name}`"
-                                    class="lehrplaene__preview-iframe"
-                                    @load="restoreCurriculumDocumentIframePosition" />
-                                <img
-                                    v-else-if="previewIsImage && previewUrl"
-                                    :src="previewUrl"
-                                    :alt="`Vorschau: ${previewDoc.selected_attachment_name || previewDoc.name}`"
-                                    class="lehrplaene__preview-image" />
-                                <div v-else class="text-center py-6">
-                                    <v-icon size="40" color="#475569" class="mb-2">mdi-file-document-outline</v-icon>
-                                    <div class="text-caption" style="color: #64748b">Vorschau nicht verfügbar.</div>
-                                    <v-btn
-                                        v-if="previewDownloadUrl"
-                                        variant="tonal"
-                                        color="primary"
-                                        size="small"
-                                        rounded="lg"
-                                        class="text-none mt-2"
-                                        :disabled="isPageActionLocked"
-                                        :href="previewDownloadUrl"
-                                        target="_blank">
-                                        Herunterladen
-                                    </v-btn>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div v-if="!documents.length && !docsLoading" class="text-center py-3">
+                                    :aria-label="`${doc.name} entfernen`"
+                                    @click="removeDocument(doc)" />
+                            </li>
+                        </ul>
+                        <div v-else-if="!docsLoading" class="text-center py-3">
                             <v-icon size="32" color="#475569" class="mb-1">mdi-file-plus-outline</v-icon>
-                            <div class="text-caption" style="color: #64748b">Noch keine Lehrpläne hinzugefügt.</div>
+                            <div class="lehrplaene__empty text-caption">Noch keine Lehrpläne hinzugefügt.</div>
                         </div>
 
                         <v-divider class="my-2" style="border-color: rgba(148,163,184,0.12)" />
@@ -1764,24 +1741,22 @@ import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import FileUpload from '@/pages/components/FileUpload.vue'
 import { json as curriculumExport } from '@/actions/App/Http/Controllers/Admin/Teaching/CurriculumExportController'
 
-const CurriculumPdfPreview = defineAsyncComponent(() => import('@/pages/admin/teaching/curricula/CurriculumPdfPreview.vue'))
 const CurriculumUnitFilesDialog = defineAsyncComponent(() => import('@/pages/admin/teaching/curricula/CurriculumUnitFilesDialog.vue'))
 
 const DAY_NAMES_SHORT = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
 const CURRICULUM_CARD_WIDTH_STORAGE_PREFIX = 'schooltool.admin.teaching.curriculum-card-width.user'
-const CURRICULUM_DOCUMENT_PREVIEW_STORAGE_PREFIX = 'schooltool.admin.teaching.curriculum-document-preview.user'
-const CURRICULUM_DOCUMENT_PREVIEW_POSITION_STORAGE_PREFIX = 'schooltool.admin.teaching.curriculum-document-position.user'
 const MONTH_NAMES = [
     'Jänner', 'Februar', 'März', 'April', 'Mai', 'Juni',
     'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember',
 ]
 export default {
     name: 'CurriculumDetail',
-    components: { CurriculumPdfPreview, CurriculumUnitFilesDialog, FileUpload },
+    components: { CurriculumUnitFilesDialog, FileUpload },
     props: {
         curriculum: { type: Object, required: true },
+        v4Layout: Boolean,
     },
-    emits: ['back', 'updated'],
+    emits: ['back', 'updated', 'print-options'],
 
     mounted() {
         this.restoreCurriculumCardWidth()
@@ -1789,9 +1764,6 @@ export default {
     },
 
     beforeUnmount() {
-        this.persistCurriculumDocumentIframePosition()
-        this.detachCurriculumDocumentIframeScrollListener()
-
         if (this._materialSearchTimer) {
             clearTimeout(this._materialSearchTimer)
         }
@@ -1850,6 +1822,8 @@ export default {
             selectedUnitFileDeleteError: '',
             documents: [],
             docsLoading: false,
+            documentsLoadError: '',
+            documentsRequestId: 0,
             contentMaterialDialogOpen: false,
             contentMaterialDialogMode: 'search',
             contentMaterialTarget: null,
@@ -1887,8 +1861,6 @@ export default {
             materialsLoading: false,
             _materialSearchTimer: null,
             showUploadOptions: false,
-            previewDoc: null,
-            curriculumDocumentPreviewPosition: null,
             topicSaving: false,
             topicFormError: null,
             showTopicForm: false,
@@ -1931,8 +1903,7 @@ export default {
         'curriculum.id'() {
             this.topicCollapseStates = {}
             this.manualMonthCollapseStates = {}
-            this.previewDoc = null
-            this.curriculumDocumentPreviewPosition = null
+            this.documents = []
             this.curriculumContentCopyDialogOpen = false
             this.curriculumContentSources = []
             this.selectedCurriculumContentSourceId = null
@@ -1953,7 +1924,6 @@ export default {
         },
         'config.user.id'() {
             this.restoreCurriculumCardWidth()
-            this.restoreCurriculumDocumentPreview()
         },
         selectedCurriculumContentSourceId() {
             this.selectedCurriculumContentTopicIds = []
@@ -1968,7 +1938,9 @@ export default {
             const contentWidth = Math.min(80, Math.max(20, Number(this.curriculumContentWidthPercent) || 64))
 
             return {
-                gridTemplateColumns: `${contentWidth}fr 36px ${100 - contentWidth}fr`,
+                gridTemplateColumns: this.v4Layout
+                    ? `minmax(0, ${contentWidth}fr) 36px minmax(0, ${100 - contentWidth}fr)`
+                    : `${contentWidth}fr 36px ${100 - contentWidth}fr`,
             }
         },
 
@@ -1980,47 +1952,12 @@ export default {
                 : null
         },
 
-        curriculumDocumentPreviewStorageKey() {
-            const userId = Number(this.config?.user?.id)
-            const curriculumId = String(this.curriculum?.id ?? '').trim()
-
-            return Number.isInteger(userId) && userId > 0 && curriculumId
-                ? `${CURRICULUM_DOCUMENT_PREVIEW_STORAGE_PREFIX}.${userId}.curriculum.${curriculumId}`
-                : null
-        },
-
-        curriculumDocumentPreviewPositionStorageKey() {
-            return this.curriculumDocumentPreviewPositionStorageKeyForDocument(this.previewDoc?.id)
-        },
 
         hasMaterialsAccess() {
             const roles = Array.isArray(this.config?.roles) ? this.config.roles : []
             return ['super_admin', 'admin', 'materials_admin', 'materials_moderator'].some((r) => roles.includes(r))
         },
 
-        previewUrl() {
-            return this.previewDoc?.preview_url || null
-        },
-
-        previewDownloadUrl() {
-            return this.previewDoc?.download_url || null
-        },
-
-        previewIsPdf() {
-            if (!this.previewDoc) return false
-            const mime = (this.previewDoc.preview_mime_type || this.previewDoc.mime_type || '').toLowerCase()
-            return mime === 'application/pdf'
-        },
-
-        previewIsImage() {
-            if (!this.previewDoc) return false
-            const mime = (this.previewDoc.preview_mime_type || this.previewDoc.mime_type || '').toLowerCase()
-            return mime.startsWith('image/')
-        },
-
-        previewUsesIframe() {
-            return Boolean(this.previewUrl) && !this.previewIsImage
-        },
 
         curriculumTopics() {
             return (Array.isArray(this.curriculum.topics) ? this.curriculum.topics : [])
@@ -2425,12 +2362,6 @@ export default {
 
     methods: {
         leaveCurriculum() {
-            this.persistCurriculumDocumentIframePosition()
-            try {
-                this.$refs.curriculumPdfPreview?.emitCurrentPosition?.()
-            } catch {
-                // Preview position is optional and must not prevent leaving the curriculum.
-            }
             this.$emit('back')
         },
         async openCurriculumContentCopyDialog() {
@@ -2550,188 +2481,6 @@ export default {
                     || 'Curriculuminhalte konnten nicht übernommen werden.'
             } finally {
                 this.isCopyingCurriculumContent = false
-            }
-        },
-        restoreCurriculumDocumentPreview() {
-            this.previewDoc = null
-            this.curriculumDocumentPreviewPosition = null
-
-            if (!this.curriculumDocumentPreviewStorageKey) return
-
-            try {
-                const savedDocumentId = window.localStorage.getItem(this.curriculumDocumentPreviewStorageKey)
-                if (!savedDocumentId) return
-
-                const savedDocument = this.documents.find((document) => String(document?.id) === savedDocumentId)
-                const isPreviewableUpload = savedDocument?.source_type === 'upload'
-                const isPreviewableMaterial = savedDocument?.source_type === 'material'
-                    && savedDocument.material_card_attachment_id
-                    && savedDocument.preview_url
-
-                if (isPreviewableUpload || isPreviewableMaterial) {
-                    this.previewDoc = savedDocument
-                    this.restoreCurriculumDocumentPreviewPosition()
-                    return
-                }
-
-                window.localStorage.removeItem(this.curriculumDocumentPreviewStorageKey)
-            } catch {
-                // Keep the preview closed when browser storage is unavailable.
-            }
-        },
-        setCurriculumDocumentPreview(document) {
-            this.persistCurriculumDocumentIframePosition()
-            this.detachCurriculumDocumentIframeScrollListener()
-            this.previewDoc = document || null
-            this.restoreCurriculumDocumentPreviewPosition()
-
-            if (!this.curriculumDocumentPreviewStorageKey) return
-
-            try {
-                if (this.previewDoc?.id !== undefined && this.previewDoc?.id !== null) {
-                    window.localStorage.setItem(this.curriculumDocumentPreviewStorageKey, String(this.previewDoc.id))
-                } else {
-                    window.localStorage.removeItem(this.curriculumDocumentPreviewStorageKey)
-                }
-            } catch {
-                // The preview remains usable when browser storage is unavailable.
-            }
-        },
-        curriculumDocumentPreviewPositionStorageKeyForDocument(documentId) {
-            const userId = Number(this.config?.user?.id)
-            const curriculumId = String(this.curriculum?.id ?? '').trim()
-            const normalizedDocumentId = String(documentId ?? '').trim()
-
-            return Number.isInteger(userId) && userId > 0 && curriculumId && normalizedDocumentId
-                ? `${CURRICULUM_DOCUMENT_PREVIEW_POSITION_STORAGE_PREFIX}.${userId}.curriculum.${curriculumId}.document.${normalizedDocumentId}`
-                : null
-        },
-        normalizeCurriculumDocumentPreviewPosition(position) {
-            const scrollRatio = Number(position?.scrollRatio)
-            if (Number.isFinite(scrollRatio)) {
-                return {
-                    scrollRatio: Math.min(1, Math.max(0, scrollRatio)),
-                }
-            }
-
-            const page = Number.parseInt(position?.page, 10)
-            const offset = Number(position?.offset)
-
-            if (!Number.isInteger(page) || page < 1) return null
-
-            return {
-                offset: Number.isFinite(offset) ? Math.min(1, Math.max(0, offset)) : 0,
-                page,
-            }
-        },
-        curriculumDocumentIframeScrollMetrics() {
-            const iframeWindow = this.$refs.curriculumDocumentIframe?.contentWindow
-            if (!iframeWindow) return null
-
-            try {
-                const iframeDocument = iframeWindow.document
-                const documentElement = iframeDocument.documentElement
-                const body = iframeDocument.body
-                const scrollTop = Number(iframeWindow.scrollY ?? documentElement?.scrollTop ?? body?.scrollTop ?? 0)
-                const scrollHeight = Math.max(
-                    Number(documentElement?.scrollHeight || 0),
-                    Number(body?.scrollHeight || 0),
-                )
-                const viewportHeight = Number(iframeWindow.innerHeight || documentElement?.clientHeight || 0)
-
-                return {
-                    iframeWindow,
-                    maximumScrollTop: Math.max(scrollHeight - viewportHeight, 0),
-                    scrollTop: Number.isFinite(scrollTop) ? Math.max(scrollTop, 0) : 0,
-                }
-            } catch {
-                return null
-            }
-        },
-        currentCurriculumDocumentIframePosition() {
-            const metrics = this.curriculumDocumentIframeScrollMetrics()
-            if (!metrics || metrics.maximumScrollTop <= 0) return null
-
-            return {
-                scrollRatio: Math.min(1, Math.max(0, metrics.scrollTop / metrics.maximumScrollTop)),
-            }
-        },
-        persistCurriculumDocumentIframePosition() {
-            try {
-                const position = this.currentCurriculumDocumentIframePosition()
-                if (!position || !this.previewDoc?.id) return
-
-                this.persistCurriculumDocumentPreviewPosition(position, this.previewDoc.id)
-            } catch {
-                // A browser-managed or cross-origin preview may no longer be accessible.
-            }
-        },
-        restoreCurriculumDocumentIframePosition() {
-            this.detachCurriculumDocumentIframeScrollListener()
-
-            const metrics = this.curriculumDocumentIframeScrollMetrics()
-            if (!metrics) return
-
-            const position = this.normalizeCurriculumDocumentPreviewPosition(this.curriculumDocumentPreviewPosition)
-            if (Number.isFinite(position?.scrollRatio) && metrics.maximumScrollTop > 0) {
-                metrics.iframeWindow.scrollTo(0, metrics.maximumScrollTop * position.scrollRatio)
-            }
-
-            metrics.iframeWindow.addEventListener('scroll', this.handleCurriculumDocumentIframeScroll, { passive: true })
-        },
-        handleCurriculumDocumentIframeScroll() {
-            this.persistCurriculumDocumentIframePosition()
-        },
-        detachCurriculumDocumentIframeScrollListener() {
-            try {
-                const iframeWindow = this.$refs.curriculumDocumentIframe?.contentWindow
-                if (!iframeWindow) return
-
-                iframeWindow.removeEventListener('scroll', this.handleCurriculumDocumentIframeScroll)
-            } catch {
-                // Cross-origin frames cannot be inspected while their preview is closing.
-            }
-        },
-        restoreCurriculumDocumentPreviewPosition() {
-            this.curriculumDocumentPreviewPosition = null
-
-            if (!this.curriculumDocumentPreviewPositionStorageKey) return
-
-            try {
-                const savedPosition = JSON.parse(
-                    window.localStorage.getItem(this.curriculumDocumentPreviewPositionStorageKey) || 'null',
-                )
-                this.curriculumDocumentPreviewPosition = this.normalizeCurriculumDocumentPreviewPosition(savedPosition)
-            } catch {
-                this.curriculumDocumentPreviewPosition = null
-            }
-        },
-        persistCurriculumDocumentPreviewPosition(position, documentId = this.previewDoc?.id) {
-            const normalizedPosition = this.normalizeCurriculumDocumentPreviewPosition(position)
-            const storageKey = this.curriculumDocumentPreviewPositionStorageKeyForDocument(documentId)
-            if (!normalizedPosition || !storageKey) return
-
-            try {
-                window.localStorage.setItem(
-                    storageKey,
-                    JSON.stringify(normalizedPosition),
-                )
-            } catch {
-                // The current PDF position remains usable when browser storage is unavailable.
-            }
-        },
-        clearCurriculumDocumentPreviewPosition(documentId) {
-            const storageKey = this.curriculumDocumentPreviewPositionStorageKeyForDocument(documentId)
-            if (!storageKey) return
-
-            try {
-                window.localStorage.removeItem(storageKey)
-            } catch {
-                // Removing a document still works when browser storage is unavailable.
-            }
-
-            if (String(this.previewDoc?.id ?? '') === String(documentId ?? '')) {
-                this.curriculumDocumentPreviewPosition = null
             }
         },
         restoreCurriculumCardWidth() {
@@ -5931,16 +5680,16 @@ export default {
         },
 
         async loadDocuments() {
+            const requestId = ++this.documentsRequestId
             this.docsLoading = true
+            this.documentsLoadError = ''
             try {
                 const res = await axios.get(`/api/admin/teaching/curricula/${this.curriculum.id}/documents`)
-                this.documents = res.data?.data || []
-                this.restoreCurriculumDocumentPreview()
+                if (requestId === this.documentsRequestId) this.documents = res.data?.data || []
             } catch {
-                this.documents = []
-                this.previewDoc = null
+                if (requestId === this.documentsRequestId) this.documentsLoadError = 'Lehrpläne konnten nicht geladen werden.'
             } finally {
-                this.docsLoading = false
+                if (requestId === this.documentsRequestId) this.docsLoading = false
             }
         },
 
@@ -5949,21 +5698,6 @@ export default {
             await this.loadDocuments()
         },
 
-        selectPreview(doc) {
-            if (this.isPageActionLocked) return
-            if (doc.source_type === 'material') {
-                if (doc.material_card_attachment_id && doc.preview_url) {
-                    this.setCurriculumDocumentPreview(this.previewDoc?.id === doc.id ? null : doc)
-                    return
-                }
-
-                this.openMaterialAttachmentDialog(doc)
-                return
-            }
-
-            if (doc.source_type !== 'upload') return
-            this.setCurriculumDocumentPreview(this.previewDoc?.id === doc.id ? null : doc)
-        },
 
         removeDocument(doc) {
             if (this.isPageActionLocked || !doc) return
@@ -5989,8 +5723,6 @@ export default {
 
             try {
                 await axios.delete(`/api/admin/teaching/curricula/${this.curriculum.id}/documents/${this.documentToDelete.id}`)
-                this.clearCurriculumDocumentPreviewPosition(this.documentToDelete.id)
-                if (this.previewDoc?.id === this.documentToDelete.id) this.setCurriculumDocumentPreview(null)
                 this.documents = this.documents.filter((d) => d.id !== this.documentToDelete.id)
                 wasDeleted = true
             } catch {
@@ -6112,8 +5844,6 @@ export default {
                 this.documents = this.documents.map((document) => (
                     document.id === updatedDocument.id ? updatedDocument : document
                 ))
-                this.clearCurriculumDocumentPreviewPosition(updatedDocument.id)
-                this.setCurriculumDocumentPreview(updatedDocument)
                 this.savingMaterialAttachment = false
                 this.closeMaterialAttachmentDialog()
             } catch {
@@ -6346,6 +6076,8 @@ export default {
 }
 
 .curriculum-detail__header {
+    grid-column: 1 / -1;
+    margin-bottom: 8px;
     padding: 16px 18px;
     border: 1px solid rgba(37, 99, 235, 0.22);
     border-radius: 18px;
@@ -6362,6 +6094,13 @@ export default {
     flex-wrap: wrap;
     gap: 10px;
     margin-bottom: 18px;
+}
+
+.curriculum-detail__file-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
 }
 
 .curriculum-detail__back-btn {
@@ -8227,6 +7966,8 @@ export default {
 /* ---------- Responsive ---------- */
 /* ---------- Lehrpläne list ---------- */
 .lehrplaene__list {
+    padding: 0;
+    list-style: none;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -8255,65 +7996,19 @@ export default {
     font-size: 0.82rem;
     color: #0f172a;
     font-weight: 500;
+    overflow-wrap: anywhere;
 }
 
 .lehrplaene__item-subtitle {
     font-size: 0.72rem;
     color: #475569;
+    overflow-wrap: anywhere;
 }
 
-.lehrplaene__item--clickable {
-    cursor: pointer;
-}
+.curriculum-detail__panel-title { font: inherit; }
+.curriculum-detail__side-card-header { gap: 8px; }
+.lehrplaene__empty { color: #64748b; }
 
-.lehrplaene__item--clickable:hover {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.2);
-}
-
-.lehrplaene__item--active {
-    background: rgba(99, 102, 241, 0.15) !important;
-    border-color: rgba(99, 102, 241, 0.35) !important;
-}
-
-/* ---------- Preview ---------- */
-.lehrplaene__preview {
-    border-radius: 12px;
-    border: 1px solid rgba(15, 23, 42, 0.12);
-    background: rgba(255, 255, 255, 0.84);
-    overflow: hidden;
-    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
-}
-
-.lehrplaene__preview-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 6px 10px;
-    border-bottom: 1px solid rgba(15, 23, 42, 0.1);
-    font-size: 0.78rem;
-    font-weight: 600;
-    color: #4338ca;
-}
-
-.lehrplaene__preview-body {
-    min-height: 200px;
-}
-
-.lehrplaene__preview-iframe {
-    width: 100%;
-    aspect-ratio: 1 / 1.4142;
-    border: none;
-    background: #fff;
-}
-
-.lehrplaene__preview-image {
-    width: 100%;
-    aspect-ratio: 1 / 1.4142;
-    object-fit: contain;
-    display: block;
-    background: rgba(15, 23, 42, 0.8);
-}
 
 .lehrplaene__material-item {
     background: rgba(15, 23, 42, 0.5);
@@ -8490,5 +8185,155 @@ export default {
         margin-left: 0;
         align-self: flex-start;
     }
+}
+.curriculum-detail--v4 {
+    color: var(--v4-ink);
+}
+
+.curriculum-detail--v4 .curriculum-detail__header {
+    grid-column: 1;
+    margin: 0;
+    padding: 0 0 16px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.curriculum-detail--v4 .curriculum-detail__header-actions {
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.curriculum-detail--v4 .curriculum-detail__back-btn {
+    padding-inline: 0 8px;
+    color: var(--v4-teaching-ink) !important;
+    font-weight: 600;
+}
+
+.curriculum-detail--v4 .curriculum-detail__back-btn,
+.curriculum-detail--v4 .curriculum-detail__back-btn:hover:not(.v-btn--disabled) {
+    box-shadow: none;
+    transform: none;
+}
+
+.curriculum-detail--v4 .curriculum-detail__file-actions :deep(.v-btn) {
+    min-height: 34px;
+    border-radius: 8px !important;
+    letter-spacing: normal;
+}
+
+.curriculum-detail--v4 .curriculum-detail__title {
+    color: var(--v4-ink);
+    font-weight: 700;
+    letter-spacing: -.025em;
+    overflow-wrap: anywhere;
+}
+
+.curriculum-detail--v4 .curriculum-detail__title-row { align-items: baseline; }
+.curriculum-detail--v4 .curriculum-detail__summary {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--v4-muted);
+    font-weight: 500;
+}
+
+.curriculum-detail--v4 .curriculum-detail__side-card {
+    background: transparent;
+}
+
+.curriculum-detail--v4 .curriculum-detail__side-card .curriculum-detail__side-card-inner {
+    min-height: 0;
+    border-color: var(--v4-line);
+    background: var(--v4-card);
+    color: var(--v4-ink);
+    box-shadow: 0 4px 12px #20362809;
+    backdrop-filter: none;
+}
+
+.curriculum-detail--v4 .curriculum-detail__side-card .curriculum-detail__side-card-header {
+    padding: 14px 16px;
+    border-bottom: 0;
+    background: var(--tile-tint);
+    color: var(--tile-ink);
+    font-size: 1.15rem;
+}
+
+.curriculum-detail--v4 .curriculum-detail__side-card .curriculum-detail__side-card-body {
+    padding: 12px 16px;
+    color: var(--v4-ink);
+}
+
+.curriculum-detail--v4 .curriculum-detail__side-card--content .curriculum-detail__side-card-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+.curriculum-detail--v4 .curriculum-detail__side-card--content .curriculum-detail__side-card-body { display: contents; }
+.curriculum-detail--v4 .curriculum-detail__side-card--content .curriculum-detail__side-card-header {
+    padding: 10px 16px;
+    border-radius: 13px 0 0;
+}
+.curriculum-detail--v4 .curriculum-detail__content-toolbar {
+    align-items: center;
+    justify-content: flex-end;
+    padding: 7px 12px;
+    border-radius: 0 13px 0 0;
+    background: var(--v4-teaching-tint);
+}
+.curriculum-detail--v4 .curriculum-detail__topic-visibility-btn { min-height: 36px; min-width: 36px; }
+.curriculum-detail--v4 .curriculum-detail__preview,
+.curriculum-detail--v4 .curriculum-detail__content-footer { grid-column: 1 / -1; }
+.curriculum-detail--v4 .curriculum-detail__preview { margin: 0; padding: 12px 16px 0; border: 0; background: transparent; }
+.curriculum-detail--v4 .curriculum-detail__content-footer { padding: 0 16px 12px; }
+.curriculum-detail--v4 .curriculum-detail__topic-item {
+    border-color: var(--v4-line);
+    border-radius: 10px;
+    background: var(--v4-card);
+}
+.curriculum-detail--v4 .curriculum-detail__topic-item > .curriculum-detail__topic-row {
+    align-items: center;
+    padding: 8px 10px;
+    border-color: var(--v4-line);
+    background: var(--v4-canvas);
+}
+.curriculum-detail--v4 .curriculum-detail__topic-item--selected > .curriculum-detail__topic-row,
+.curriculum-detail--v4 .curriculum-detail__unit-item--selected:not(.curriculum-detail__unit-item--exam) {
+    background: var(--v4-teaching-tint);
+}
+.curriculum-detail--v4 .curriculum-detail__topic-item > .curriculum-detail__topic-row .curriculum-detail__topic-title,
+.curriculum-detail--v4 .curriculum-detail__unit-item:not(.curriculum-detail__unit-item--exam) .curriculum-detail__unit-title,
+.curriculum-detail--v4 :is(.curriculum-detail__selected-unit-title, .curriculum-detail__unit-file-name, .lehrplaene__item-name) {
+    color: var(--v4-ink);
+}
+.curriculum-detail--v4 .curriculum-detail__topic-unit-count { background: var(--v4-card); color: var(--v4-muted); }
+.curriculum-detail--v4 .curriculum-detail__unit-item > .curriculum-detail__topic-row { padding: 5px 8px; }
+.curriculum-detail--v4 .curriculum-detail__unit-item:not(.curriculum-detail__unit-item--exam):hover { background: var(--v4-hover); }
+.curriculum-detail--v4 .curriculum-detail__card-splitter-line { background: var(--v4-line); }
+.curriculum-detail--v4 .curriculum-detail__card-splitter-handle {
+    border-color: var(--v4-line);
+    background: var(--v4-card);
+    color: var(--v4-teaching-ink);
+    box-shadow: none;
+}
+
+.curriculum-detail--v4 :is(.curriculum-detail__desc, .lehrplaene__item-subtitle, .lehrplaene__empty) { color: var(--v4-muted); }
+.curriculum-detail--v4 .lehrplaene__list { gap: 0; }
+.curriculum-detail--v4 .lehrplaene__item { padding: 8px 0; border: 0; border-radius: 0; background: transparent; }
+.curriculum-detail--v4 .lehrplaene__item + .lehrplaene__item { border-top: 1px solid var(--v4-line); }
+
+@media (min-width: 901px) {
+    .curriculum-detail--v4 .curriculum-detail__body { grid-template-rows: auto 1fr; }
+    .curriculum-detail--v4 .curriculum-detail__side-card--content { grid-column: 1; grid-row: 2; }
+    .curriculum-detail--v4 .curriculum-detail__card-splitter { grid-column: 2; grid-row: 1 / span 2; }
+    .curriculum-detail--v4 .curriculum-detail__side-card--documents { grid-column: 3; grid-row: 1 / span 2; }
+}
+
+@media (max-width: 520px) {
+    .curriculum-detail--v4 .curriculum-detail__title-row { gap: 6px; }
+    .curriculum-detail--v4 .curriculum-detail__side-card .curriculum-detail__side-card-body { padding-inline: 12px; }
+    .curriculum-detail--v4 .curriculum-detail__topic-row { gap: 4px; }
+    .curriculum-detail--v4 .curriculum-detail__content-toolbar { padding-inline: 6px; }
+    .curriculum-detail--v4 .curriculum-detail__content-actions { gap: 3px; }
 }
 </style>

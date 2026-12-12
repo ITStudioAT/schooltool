@@ -16,6 +16,7 @@ use App\Services\RestaurantBookingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Validator;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class RestaurantBookingTest extends TestCase
@@ -207,6 +208,7 @@ class RestaurantBookingTest extends TestCase
             'order_start_at' => '2026-04-02 08:00:00',
             'order_end_at' => '2026-04-02 17:00:00',
         ]);
+        $user->assignRole(Role::findOrCreate('lunch_user', 'web'));
         $entry = RestaurantMenuPlanEntry::factory()->create([
             'restaurant_menu_plan_id' => $plan->id,
             'restaurant_menu_id' => $menu->id,

@@ -827,7 +827,7 @@ describe('Teaching tools navigation', () => {
         const original = device ? [existing] : []
         const initial = { id: 15, question: 'Was ist ein LAN?', answer: 'Ein lokales Netzwerk.', revision: 0 }
         const revised = { ...initial, question: 'Was ist ein WLAN?', answer: 'Ein drahtloses lokales Netzwerk.', revision: 1 }
-        const response = (questions: typeof original) => ({ data: device ? { school_id: 21, questions } : questions })
+        const response = (questions: typeof original) => ({ data: device ? { school_id: 21, questions, manageable_school_ids: [21] } : questions })
         const deletion = Promise.withResolvers()
         const questionGet = vi.fn().mockResolvedValueOnce(response(original)).mockResolvedValueOnce(response([...original, initial]))
         const request = {
@@ -901,8 +901,8 @@ describe('Teaching tools navigation', () => {
         const original = { id: 15, question: 'Was macht ein Switch?', answer: 'Verbindet Geräte.', revision: 0 }
         const newer = { ...original, answer: 'Verbindet Geräte im lokalen Netzwerk.', revision: 1 }
         const get = vi.fn()
-            .mockResolvedValueOnce({ data: { school_id: 21, questions: [original] } })
-            .mockResolvedValueOnce({ data: { school_id: 21, questions: [newer] } })
+            .mockResolvedValueOnce({ data: { school_id: 21, questions: [original], manageable_school_ids: [21] } })
+            .mockResolvedValueOnce({ data: { school_id: 21, questions: [newer], manageable_school_ids: [21] } })
         const put = vi.fn().mockRejectedValue({ response: { status: 409 } })
         vi.stubGlobal('axios', { get, put })
         const { wrapper } = await renderTools(page)
@@ -919,6 +919,22 @@ describe('Teaching tools navigation', () => {
         await flushPromises()
         expect(wrapper.find('form').exists()).toBe(false)
         expect(wrapper.get('.network-questions__answer').text()).toBe(newer.answer)
+    })
+
+    it('shows shared device questions without management controls when the account can only read them', async () => {
+        const page = '/admin/teaching-tools/tests/networks/device-questions'
+        const get = vi.fn().mockResolvedValue({ data: {
+            school_id: 21,
+            manageable_school_ids: [],
+            questions: [{ id: 15, question: 'Was macht ein Switch?', answer: 'Verbindet Geräte.', revision: 0 }],
+        } })
+        vi.stubGlobal('axios', { get })
+        const { wrapper } = await renderTools(page)
+
+        expect(wrapper.text()).toContain('Was macht ein Switch?')
+        expect(wrapper.text()).not.toContain('Frage hinzufügen')
+        expect(wrapper.find('[title="Frage bearbeiten"]').exists()).toBe(false)
+        expect(wrapper.find('[title="Frage löschen"]').exists()).toBe(false)
     })
 
     it('keeps deletion errors in the dialog and reloads the current question after a conflict', async () => {

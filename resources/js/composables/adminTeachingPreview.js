@@ -4,7 +4,6 @@ export const teachingPreviewTarget = `/admin?view=${teachingPreviewView}`
 const teachingSectionTitles = {
     'teaching-search': 'Suche',
     'teaching-curricula': 'Curricula',
-    'teaching-datensicherung': 'Datensicherung',
     'teaching-settings': 'Einstellungen',
     'teaching-administration': 'Admin',
 }

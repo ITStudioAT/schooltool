@@ -128,11 +128,25 @@ describe('authorization', function () {
     });
 
     test('teacher can access load_class_students', function () {
+        $student = User::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'schoolclass' => '5A',
+            'email' => 'student-private@student.test',
+            'phone' => '0123456789',
+            'login_at' => now(),
+        ])->assignRole('student');
         $this->actingAs($this->teacher, 'sanctum');
 
-        $response = $this->getJson('/api/admin/teaching/load_class_students');
-
-        $response->assertStatus(200);
+        $this->getJson('/api/admin/teaching/load_class_students')->assertOk()
+            ->assertJsonPath('classes', ['5A'])->assertJsonCount(0, 'data');
+        $this->getJson('/api/admin/teaching/load_class_students?schoolclass=5A')->assertOk()
+            ->assertExactJson(['classes' => ['5A'], 'data' => [[
+                'id' => $student->id,
+                'first_name' => $student->first_name,
+                'last_name' => $student->last_name,
+                'schoolclass' => '5A',
+            ]]]);
     });
 });
 

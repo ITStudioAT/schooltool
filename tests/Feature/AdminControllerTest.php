@@ -651,6 +651,7 @@ test('login does not disclose an inactive admin during the public email step', f
 test('code login starts uniformly for known, inactive and unknown accounts', function () {
     Notification::fake();
     $this->user->syncRoles(['studentstimetables_moderator']);
+    enrollTestAuthenticator($this->user);
     $known = ['step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL', 'school_id' => $this->school->id, 'email' => $this->user->email];
     $unknown = [...$known, 'email' => 'missing@example.test'];
     $start = '/api/admin/password_unknown_step_school';
@@ -746,9 +747,7 @@ test('login step 2 rejects a same-school super admin password for a different ac
 
 test('login step 2 handles 2fa enabled users', function () {
     $this->user->syncRoles(['studentstimetables_moderator']);
-    $this->user->is_2fa = true;
-    $this->user->email_2fa = 'second@example.com';
-    $this->user->save();
+    enrollTestAuthenticator($this->user);
 
     $data = [
         'data' => [
@@ -767,12 +766,13 @@ test('login step 2 handles 2fa enabled users', function () {
 
     $response->assertStatus(200)
         ->assertJson([
-            'step' => 'LOGIN_ENTER_TOKEN',
+            'step' => 'LOGIN_ENTER_TWO_FACTOR',
         ]);
 });
 
 test('login step 2 keeps remember token empty when remember is false', function () {
     $this->user->syncRoles(['studentstimetables_moderator']);
+    enrollTestAuthenticator($this->user);
     $this->user->remember_token = null;
     $this->user->save();
     $this->user->refresh();
@@ -795,7 +795,7 @@ test('login step 2 keeps remember token empty when remember is false', function 
 
     $response->assertStatus(200)
         ->assertJson([
-            'step' => 'LOGIN_SUCCESS',
+            'step' => 'LOGIN_ENTER_TWO_FACTOR',
         ]);
 
     $this->user->refresh();
@@ -874,20 +874,19 @@ test('login allows students timetables admin and moderator roles', function (str
     ])
         ->assertSuccessful()
         ->assertJson([
-            'step' => $roleName === 'studentstimetables_admin' ? 'LOGIN_ENTER_TOKEN' : 'LOGIN_SUCCESS',
+            'step' => 'LOGIN_ENTER_TOKEN',
+            'authenticator_enrollment' => true,
         ]);
 })->with([
     'studentstimetables_admin',
     'studentstimetables_moderator',
 ]);
 
-test('login step 3 sets remember token when remember is true', function () {
+test('a timetable moderator cannot use a remember cookie after authenticator sign-in', function () {
     $this->user->syncRoles(['studentstimetables_moderator']);
-    Notification::fake();
+    $secret = enrollTestAuthenticator($this->user);
     $this->withHeader('Origin', config('app.url'));
-    $this->user->is_2fa = true;
-    $this->user->email_2fa = 'second@example.com';
-    $this->user->save();
+    $this->user->forceFill(['remember_token' => 'previous-remember-token'])->save();
 
     $step2Data = [
         'data' => [
@@ -905,35 +904,20 @@ test('login step 3 sets remember token when remember is true', function () {
     $step2Response = $this->postJson('/api/admin/login_step_2', $step2Data);
     $step2Response->assertStatus(200)
         ->assertJson([
-            'step' => 'LOGIN_ENTER_TOKEN',
+            'step' => 'LOGIN_ENTER_TWO_FACTOR',
         ]);
 
     carryAdminSessionCookie($this, $step2Response);
-    $code = lastAdminEmailCode();
-
-    $step3Data = [
-        'data' => [
-            'step' => 'LOGIN_ENTER_TOKEN',
-            'email' => $this->user->email,
-            'password' => 'password123',
-            'token_2fa' => $code,
-            'remember' => true,
-            'school' => [
-                'id' => $this->school->id,
-            ],
-        ],
-    ];
-
-    $step3Response = $this->postJson('/api/admin/login_step_3', $step3Data);
-
-    $step3Response->assertStatus(200)
+    $this->assertGuest('web');
+    $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
+        ->assertOk()
         ->assertJson([
             'step' => 'LOGIN_SUCCESS',
             'auth' => true,
         ]);
 
-    $this->user->refresh();
-    expect($this->user->remember_token)->not->toBeNull();
+    $this->assertAuthenticatedAs($this->user, 'web');
+    expect($this->user->refresh()->remember_token)->toBeNull();
 });
 
 // Logout Tests
@@ -1011,6 +995,7 @@ test('load roles requires authentication', function () {
 
 test('unknown password code logs in without changing the password and cannot be reused', function () {
     $this->user->syncRoles(['studentstimetables_moderator']);
+    $secret = enrollTestAuthenticator($this->user);
     $this->user->forceFill(['email_verified_at' => null])->save();
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
@@ -1025,7 +1010,12 @@ test('unknown password code logs in without changing the password and cannot be 
         'token_2fa' => $code,
     ]];
 
-    $this->postJson('/api/admin/password_unknown_step_token', $data)
+    $challenge = $this->postJson('/api/admin/password_unknown_step_token', $data)
+        ->assertOk()
+        ->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    carryAdminSessionCookie($this, $challenge);
+    $this->assertGuest('web');
+    $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
         ->assertOk()
         ->assertExactJson(['step' => 'LOGIN_SUCCESS', 'auth' => true, 'redirect_url' => '/admin'])
         ->assertSessionMissing('auth.password_confirmed_at');
@@ -1043,6 +1033,7 @@ test('unknown password code logs in without changing the password and cannot be 
 
 test('unknown password code rejects invalid expired missing and out-of-session codes', function (string $case) {
     $this->user->syncRoles(['studentstimetables_moderator']);
+    enrollTestAuthenticator($this->user);
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $code = $case === 'missing' ? '123456' : startAdminEmailLogin($this, $this->user);
@@ -1062,6 +1053,7 @@ test('unknown password code rejects invalid expired missing and out-of-session c
 
 test('unknown password code enforces account access at verification', function (string $case) {
     $this->user->syncRoles(['studentstimetables_moderator']);
+    enrollTestAuthenticator($this->user);
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $code = startAdminEmailLogin($this, $this->user);
@@ -1084,6 +1076,7 @@ test('unknown password code enforces account access at verification', function (
 
 test('unknown password code belongs to the selected school account', function () {
     $this->user->syncRoles(['studentstimetables_moderator']);
+    $secret = enrollTestAuthenticator($this->user);
     Notification::fake();
     $this->withHeader('Origin', config('app.url'));
     $otherSchool = School::factory()->create();
@@ -1094,6 +1087,7 @@ test('unknown password code belongs to the selected school account', function ()
         'is_active' => true,
     ]);
     $otherUser->assignRole('studentstimetables_moderator');
+    enrollTestAuthenticator($otherUser);
     $data = [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
         'email' => $this->user->email,
@@ -1103,13 +1097,17 @@ test('unknown password code belongs to the selected school account', function ()
     $this->postJson('/api/admin/password_unknown_step_token', ['data' => $data + ['school_id' => $otherSchool->id]])
         ->assertUnauthorized();
     $this->assertGuest('web');
-    $this->postJson('/api/admin/password_unknown_step_token', ['data' => $data + ['school_id' => $this->school->id]])
+    $challenge = $this->postJson('/api/admin/password_unknown_step_token', ['data' => $data + ['school_id' => $this->school->id]])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    carryAdminSessionCookie($this, $challenge);
+    $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
         ->assertOk()->assertJsonPath('auth', true);
     $this->assertAuthenticatedAs($this->user, 'web');
 });
 
-test('unknown password code requires the second email factor before logging in', function () {
+test('unknown password code requires the legacy second email factor and the moderator authenticator', function () {
     $this->user->syncRoles(['studentstimetables_moderator']);
+    $secret = enrollTestAuthenticator($this->user);
     $this->withHeader('Origin', config('app.url'));
     Notification::fake();
     $password = $this->user->password;
@@ -1128,7 +1126,11 @@ test('unknown password code requires the second email factor before logging in',
         ->assertUnauthorized();
     $this->assertGuest('web');
 
-    $this->postJson('/api/admin/password_unknown_step_token_2', ['data' => $data + ['token_2fa_2' => $secondCode]])
+    $challenge = $this->postJson('/api/admin/password_unknown_step_token_2', ['data' => $data + ['token_2fa_2' => $secondCode]])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    carryAdminSessionCookie($this, $challenge);
+    $this->assertGuest('web');
+    $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
         ->assertOk()->assertExactJson(['step' => 'LOGIN_SUCCESS', 'auth' => true, 'redirect_url' => '/admin']);
     $this->assertAuthenticatedAs($this->user, 'web');
     expect($this->user->fresh()->password)->toBe($password)
@@ -1290,9 +1292,9 @@ test('authenticated admin config includes backend route capabilities', function 
         ->assertJsonPath('capabilities.aba', false);
 });
 
-test('teachers must complete an independent authenticator even on the passwordless sign-in path', function () {
+test('privileged staff must complete an independent authenticator even on the passwordless sign-in path', function (string $role) {
     Notification::fake();
-    $this->user->syncRoles(['teacher']);
+    $this->user->syncRoles([$role]);
     $payload = ['data' => ['step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL',
         'email' => $this->user->email, 'school_id' => $this->school->id]];
     $this->postJson('/api/admin/password_unknown_step_school', $payload)
@@ -1300,7 +1302,7 @@ test('teachers must complete an independent authenticator even on the passwordle
     Notification::assertNothingSent();
     $this->assertGuest('web');
     expect($this->user->requiresAuthenticator())->toBeTrue();
-});
+})->with(['teacher', 'studentstimetables_moderator']);
 
 test('revoking the school administrator role invalidates an outstanding teacher activation', function () {
     Notification::fake();

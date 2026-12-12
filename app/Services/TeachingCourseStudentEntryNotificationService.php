@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Mail;
 
 class TeachingCourseStudentEntryNotificationService
 {
-    public function __construct(private TeachingSokratesPdf $pdfs) {}
+    public function __construct(private TeachingSokratesPdf $pdfs, private TeachingCourseService $courses) {}
 
     /**
      * @return array<int, array{
@@ -34,7 +34,7 @@ class TeachingCourseStudentEntryNotificationService
      *     confirmed_by: ?string,
      * }>
      */
-    public function recipients(TeachingCourseStudentEntry $entry): array
+    public function recipients(TeachingCourseStudentEntry $entry, User $actor): array
     {
         $course = $entry->teachingCourse;
         abort_unless($course, 422, 'Der Kurs für diesen Eintrag ist nicht verfügbar.');
@@ -48,17 +48,22 @@ class TeachingCourseStudentEntryNotificationService
         if ($definition->sokratesEarlyWarning()) {
             return [];
         }
+        $import = $this->recipientImport($course, $student);
+        $mayAccessParents = $this->mayAccessParents($course, $actor, $import);
         $availableRecipients = collect($this->resolveRecipients(
             $course,
             $student,
             $this->configuredRecipientTypes($definition),
+            $import,
+            $mayAccessParents,
         ));
-        $notifications = $entry->notifications()->with('confirmedBy:id,first_name,last_name,email')->get()->keyBy(
-            fn (TeachingCourseStudentEntryNotification $notification): string => $this->recipientKey(
-                $notification->recipient_type,
-                $notification->email,
-            )
-        );
+        $notifications = $entry->notifications()->with('confirmedBy:id,first_name,last_name,email')
+            ->when(! $mayAccessParents, fn ($query) => $query->where('recipient_type', '!=', 'parents'))->get()->keyBy(
+                fn (TeachingCourseStudentEntryNotification $notification): string => $this->recipientKey(
+                    $notification->recipient_type,
+                    $notification->email,
+                )
+            );
 
         $recipients = $availableRecipients
             ->map(function (array $recipient) use ($notifications): array {
@@ -103,7 +108,7 @@ class TeachingCourseStudentEntryNotificationService
      *     confirmed_by: ?string,
      * }>
      */
-    public function preview(TeachingCourse $course, User $student, string $type): array
+    public function preview(TeachingCourse $course, User $student, string $type, User $actor): array
     {
         $this->authorizeRecipientAccess($course, $student);
 
@@ -112,10 +117,14 @@ class TeachingCourseStudentEntryNotificationService
             return [];
         }
 
+        $import = $this->recipientImport($course, $student);
+
         return collect($this->resolveRecipients(
             $course,
             $student,
             $this->configuredRecipientTypes($definition),
+            $import,
+            $this->mayAccessParents($course, $actor, $import),
         ))
             ->map(fn (array $recipient): array => $this->recipientPayload($recipient, null))
             ->values()
@@ -123,15 +132,17 @@ class TeachingCourseStudentEntryNotificationService
     }
 
     /** @return array<int, array{key: string, recipient_type: string, group_label: string, recipient_label: string, email: ?string, available: bool}> */
-    public function eduflowRecipients(TeachingCourse $course, User $student): array
+    public function eduflowRecipients(TeachingCourse $course, User $student, User $actor): array
     {
         $this->authorizeRecipientAccess($course, $student);
+        $import = $this->recipientImport($course, $student);
 
-        return $this->resolveRecipients($course, $student, ['parents', 'class_teacher', 'student'], includeClassHeadNames: true);
+        return $this->resolveRecipients($course, $student, ['parents', 'class_teacher', 'student'], $import,
+            $this->mayAccessParents($course, $actor, $import), includeClassHeadNames: true);
     }
 
     /** @param array<int, string> $recipientKeys */
-    public function send(TeachingCourseStudentEntry $entry, array $recipientKeys): array
+    public function send(TeachingCourseStudentEntry $entry, array $recipientKeys, User $actor): array
     {
         $course = $entry->teachingCourse;
         abort_unless($course, 422, 'Der Kurs für diesen Eintrag ist nicht verfügbar.');
@@ -146,10 +157,13 @@ class TeachingCourseStudentEntryNotificationService
             abort_unless($this->pdfs->hasStoredOriginal($entry), 409, 'Warten auf PDF-Datei.');
             abort(422, 'Für Frühwarnungen ist edu.FLOW vorgesehen.');
         }
+        $import = $this->recipientImport($course, $student);
         $recipients = collect($this->resolveRecipients(
             $course,
             $student,
             $this->configuredRecipientTypes($definition),
+            $import,
+            $this->mayAccessParents($course, $actor, $import),
         ))
             ->where('available', true)
             ->whereIn('key', $recipientKeys)
@@ -175,7 +189,7 @@ class TeachingCourseStudentEntryNotificationService
             $notification->forceFill(['informed_at' => now()])->save();
         }
 
-        return $this->recipients($entry->fresh());
+        return $this->recipients($entry->fresh(), $actor);
     }
 
     /** @return array<int, array<string, mixed>> */
@@ -195,6 +209,9 @@ class TeachingCourseStudentEntryNotificationService
         abort_unless($student, 422, 'Die Schülerdaten für diesen Eintrag sind nicht verfügbar.');
 
         $this->authorizeRecipientAccess($course, $student);
+        if ($notification->recipient_type === 'parents') {
+            abort_unless($this->mayAccessParents($course, $confirmedBy, $this->recipientImport($course, $student)), 403);
+        }
         abort_unless($notification->informed_at, 422, 'Eine nicht versendete Verständigung kann nicht bestätigt werden.');
 
         if (! $notification->confirmed_at) {
@@ -206,7 +223,7 @@ class TeachingCourseStudentEntryNotificationService
             ])->save();
         }
 
-        return $this->recipients($entry);
+        return $this->recipients($entry, $confirmedBy);
     }
 
     /** @return array<int, string> */
@@ -247,16 +264,14 @@ class TeachingCourseStudentEntryNotificationService
      *     available: bool,
      * }>
      */
-    private function resolveRecipients(TeachingCourse $course, User $student, array $configuredTypes, bool $includeClassHeadNames = false): array
+    private function resolveRecipients(TeachingCourse $course, User $student, array $configuredTypes, ?Import116 $import, bool $mayAccessParents, bool $includeClassHeadNames = false): array
     {
-        $student->loadMissing('import116');
-        $import = $student->import116;
         $recipients = [];
 
         foreach ($configuredTypes as $recipientType) {
             $resolvedForType = match ($recipientType) {
                 'class_teacher' => $this->classTeacherRecipients($course, $student, $import, $includeClassHeadNames),
-                'parents' => $this->parentRecipients($import),
+                'parents' => $mayAccessParents ? $this->parentRecipients($import) : [],
                 'student' => $this->studentRecipients($student, $import),
                 default => [],
             };
@@ -274,6 +289,27 @@ class TeachingCourseStudentEntryNotificationService
             ->unique(fn (array $recipient): string => $recipient['key'])
             ->values()
             ->all();
+    }
+
+    private function recipientImport(TeachingCourse $course, User $student): ?Import116
+    {
+        $imports = Import116::query()->where('school_id', $course->school_id)->where('schoolyear_id', $course->schoolyear_id)
+            ->whereNotNull('exists_date')
+            ->where(fn ($query) => $query->where('user_id', $student->id)
+                ->when($student->import116_id, fn ($query) => $query->orWhere(fn ($reverse) => $reverse
+                    ->whereKey($student->import116_id)->whereNull('user_id'))))
+            ->limit(2)->get();
+
+        return $imports->count() === 1 ? $imports->first() : null;
+    }
+
+    private function mayAccessParents(TeachingCourse $course, User $actor, ?Import116 $import): bool
+    {
+        if ($actor->hasAnyRole(['admin', 'teaching_admin'])) {
+            return true;
+        }
+
+        return $this->courses->mayReadRosterIdentityDetails($course, $import, $this->courses->officialClassHeadClasses($course, $actor));
     }
 
     private function authorizeRecipientAccess(TeachingCourse $course, User $student): void

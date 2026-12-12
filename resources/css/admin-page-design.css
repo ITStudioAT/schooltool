@@ -199,8 +199,7 @@
     .aba-nav, .aba-details-nav, .register-system-nav, .profile-nav,
     .group-administration-nav, .settings-subnav, .settings-general-subnav,
     .settings-licence-subnav, .settings-tabs-sheet, .settings-roles-bar,
-    .teaching-admin-toolbar, .teaching-administration-toolbar,
-    .teaching-settings-toolbar-secondary, .curricula-submenu
+    .teaching-admin-toolbar, .teaching-section-nav, .curricula-submenu
 ) {
     background: var(--admin-page-surface) !important;
     border-color: var(--admin-page-border);
@@ -209,9 +208,7 @@
 }
 
 .v-main.admin-workspace :is(
-    .teaching-nav__button-meta, .restaurant-nav__button-meta,
-    .group-administration-button-meta, .settings-section-subnav__meta,
-    .teaching-administration-button-meta, .teaching-settings-toolbar-btn-meta
+    .restaurant-nav__button-meta, .group-administration-button-meta, .settings-section-subnav__meta
 ) {
     color: var(--admin-page-muted);
     background: #f2f4f7;
@@ -221,10 +218,56 @@
 .v-main.admin-workspace :is(
     .aba-nav, .aba-details-nav, .register-system-nav,
     .register-details-page > .d-flex, .restaurant-nav, .settings-subnav,
-    .teaching-admin-toolbar, .teaching-administration-toolbar,
-    .teaching-settings-toolbar-secondary, .curricula-submenu, .mpe-header
+    .teaching-admin-toolbar, .teaching-section-nav, .curricula-submenu, .mpe-header
 ) .v-btn.text-white {
     color: rgb(var(--v-theme-primary)) !important;
+}
+
+.v-main.admin-workspace .teaching-section-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--v4-line, var(--admin-page-border));
+    border-radius: 12px;
+    padding: var(--teaching-navigation-padding, 10px);
+    background: var(--v4-card, var(--admin-page-surface)) !important;
+}
+
+.teaching-section-nav--settings {
+    margin-inline: calc(-1 * var(--teaching-content-gutter, 0px));
+}
+
+.teaching-section-nav__group {
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    height: auto !important;
+}
+
+.v-main.admin-workspace .teaching-section-nav__button {
+    height: auto;
+    min-height: var(--teaching-navigation-item-height, 56px);
+    color: var(--v4-ink, var(--admin-page-text));
+    font-weight: 650;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.v-main.admin-workspace .teaching-section-nav__button.v-btn--active {
+    background: var(--v4-teaching-tint, #eaf3fa) !important;
+    color: var(--v4-teaching-ink, #205576) !important;
+}
+
+@media (max-width: 700px) {
+    .v-main.admin-workspace .teaching-section-nav { align-items: stretch; flex-direction: column; }
+    .teaching-section-nav__group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .v-main.admin-workspace .teaching-section-nav__button { min-width: 0; padding-inline: 8px; }
+    .teaching-section-nav__label { white-space: normal; overflow-wrap: anywhere; }
+}
+
+@media (max-width: 480px) {
+    .teaching-section-nav__group { grid-template-columns: minmax(0, 1fr); }
 }
 
 .v-main.admin-workspace :is(.settings-general-subnav__item--idle, .settings-empty-text, .settings-roles-label) {

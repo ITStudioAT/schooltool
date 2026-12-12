@@ -56,6 +56,12 @@ Schedule::command('private:prune-import116-sources', ['--apply' => true])
     ->onOneServer()
     ->withoutOverlapping();
 
+Schedule::command('matura:prune-visit-history', ['--apply' => true])
+    ->dailyAt('03:30')
+    ->environments('production')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 Schedule::command('model:prune', [
     '--model' => [QueueTest::class, StudentTimetableV3Timetable::class, RestaurantSepaMandate::class],
 ])

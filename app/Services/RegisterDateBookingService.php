@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Register;
 use App\Models\RegisterDate;
 use App\Models\RegisterDateBooking;
 use App\Models\School;
@@ -9,8 +10,10 @@ use App\Models\User;
 use App\Notifications\StandardEmail;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Validation\ValidationException;
 
 class RegisterDateBookingService
 {
@@ -80,25 +83,60 @@ class RegisterDateBookingService
         }
     }
 
-    public function updateOrCreateUser($school_id, $validated): User
+    public function bookingContact(User $actor, string $email): ?User
     {
-        $user = User::where('school_id', $school_id)->where('email', $validated['email'])->first();
-        if (! $user) {
-            $validated['school_id'] = $school_id;
-            $validated['password'] = null;
-            $user = User::create($validated);
+        return $this->bookingContacts($actor)->where('email', $email)->first();
+    }
 
-            $user->confirmed_at = now();
-            $user->is_active = 1;
-            $user->save();
-        } else {
-            if ($user->roles()->where('name', '!=', 'register_user')->doesntExist()) {
-                $user->update($validated);
+    public function updateOrCreateUser(User $actor, array $validated): User
+    {
+        return DB::transaction(function () use ($actor, $validated): User {
+            $contacts = $this->bookingContacts($actor);
+            $details = Arr::only($validated, ['first_name', 'last_name', 'phone']);
+            $identity = ['school_id' => $actor->school_id, 'email' => $validated['email']];
+            $user = User::query()->where($identity)->lockForUpdate()->first()
+                ?? User::query()->createOrFirst($identity, $details + [
+                    'register_id' => $actor->register_id,
+                    'password' => null,
+                ]);
+
+            if ($user->wasRecentlyCreated) {
+                $user->forceFill(['confirmed_at' => now(), 'is_active' => true])->save();
+            } else {
+                if (! $contacts->whereKey($user->id)->exists()) {
+                    throw ValidationException::withMessages([
+                        'email' => 'Dieser Kontakt ist dem Anmeldeverfahren nicht zugeordnet.',
+                    ]);
+                }
+
+                if ((int) $user->register_id === (int) $actor->register_id
+                    && $user->roles()->where('name', '!=', 'register_user')->doesntExist()) {
+                    $user->update($details);
+                }
             }
-        }
-        $user->assignRole('register_user');
 
-        return $user;
+            $user->assignRole('register_user');
+
+            return $user;
+        }, attempts: 3);
+    }
+
+    /** @return Builder<User> */
+    private function bookingContacts(User $actor): Builder
+    {
+        Register::query()
+            ->where('school_id', $actor->school_id)
+            ->where('schoolyear_id', $actor->schoolyear_id)
+            ->findOrFail($actor->register_id);
+
+        return User::query()
+            ->where('school_id', $actor->school_id)
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $linked) => $linked
+                    ->where('register_id', $actor->register_id)
+                    ->role('register_user')
+                    ->whereDoesntHave('roles', fn (Builder $roles) => $roles->whereIn('name', ['super_admin', 'admin', 'register_admin'])))
+                ->orWhereHas('registerDateBookings', fn (Builder $bookings) => $this->scopeBookings($bookings, $actor)));
     }
 
     public function createBooking($school_id, $schoolyear_id, $register_id, $user_id, $validated): RegisterDateBooking

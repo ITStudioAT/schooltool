@@ -235,6 +235,11 @@ class ParentStudentAccessService
         return School::query()->find((int) $challenge['school_id']);
     }
 
+    public function verifiedSchool(): ?School
+    {
+        return ($this->challenge()['verified_at'] ?? null) ? $this->school() : null;
+    }
+
     public function clear(): void
     {
         $challengeId = $this->challenge()['challenge_id'] ?? null;

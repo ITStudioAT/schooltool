@@ -365,11 +365,9 @@ export default {
     async beforeMount() {
         this.curriculumStore = useCurriculumStore()
         this.currentPage = this.curriculumStore.meta.current_page || 1
-        await Promise.all([
-            this.curriculumStore.index({ page: this.currentPage }),
-            this.curriculumStore.loadImportedCurricula(),
-        ])
+        await this.curriculumStore.index({ page: this.currentPage })
         this.currentPage = this.curriculumStore.meta.current_page || 1
+        void this.curriculumStore.loadImportedCurricula()
     },
 
     methods: {
@@ -668,7 +666,6 @@ export default {
                 const payload = {
                     title: this.form.title.trim(),
                     description: this.form.description?.trim() || null,
-                    topics: this.editing?.topics ?? [],
                 }
                 const result = this.editing
                     ? await this.curriculumStore.update(this.editing.id, payload)

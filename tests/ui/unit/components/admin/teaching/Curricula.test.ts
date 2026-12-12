@@ -34,11 +34,13 @@ describe('Teaching curricula route sync', () => {
         ;(Curricula as any).methods.openCurriculum.call(ctx, {
             id: 15,
             title: 'Deutsch',
+            topics: [],
         })
 
         expect(ctx.selectedCurriculum).toEqual({
             id: 15,
             title: 'Deutsch',
+            topics: [],
         })
         expect(routerReplace).toHaveBeenCalledWith({
             query: {
@@ -104,6 +106,26 @@ describe('Teaching curricula route sync', () => {
         })
         expect(ctx.isResolvingCurriculum).toBe(false)
         expect(ctx.setCurriculumQuery).not.toHaveBeenCalled()
+    })
+
+    it('loads the full curriculum when selecting a summary row', async () => {
+        const summary = { id: 15, title: 'Deutsch', is_finished: false }
+        const detail = { ...summary, topics: [{ id: 'grammar', title: 'Grammatik' }] }
+        const ctx = {
+            curriculumStore: { show: vi.fn().mockResolvedValue(detail) },
+            selectedCurriculum: null,
+            isResolvingCurriculum: false,
+            routeSyncToken: 0,
+            setCurriculumQuery: vi.fn(),
+        }
+
+        ;(Curricula as any).methods.openCurriculum.call(ctx, summary)
+        expect(ctx.setCurriculumQuery).toHaveBeenCalledWith(summary.id)
+        expect(ctx.selectedCurriculum).toBeNull()
+
+        await (Curricula as any).methods.syncSelectedCurriculumFromRoute.call(ctx, String(summary.id))
+        expect(ctx.curriculumStore.show).toHaveBeenCalledWith(summary.id)
+        expect(ctx.selectedCurriculum).toEqual(detail)
     })
 
     it('clears an invalid curriculum query when the curriculum cannot be loaded', async () => {

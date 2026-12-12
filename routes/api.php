@@ -146,6 +146,7 @@ use App\Http\Controllers\Student\NetworkTestAttemptController;
 use App\Http\Controllers\Student\StudentController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
+use App\Http\Middleware\LimitStudentTimetableCalculation;
 use App\Http\Middleware\RequireImpersonationMfa;
 use App\Http\Middleware\ThrottleAccountPassword;
 use App\Services\TeachingStudentFiles;
@@ -186,7 +187,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         ->middleware(['tool-licensed:Restaurant', 'throttle:authentication', ThrottleAccountPassword::class.':account-password'])->block();
     Route::post('/homepage/restaurant/verify_password_code', [HomepageController::class, 'restaurantVerifyPasswordCode'])
         ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
-    Route::post('/homepage/restaurant/change_password', [HomepageController::class, 'restaurantChangePassword'])->middleware(['auth:sanctum', 'tool-licensed:Restaurant', 'throttle:password-confirmation']);
+    Route::post('/homepage/restaurant/change_password', [HomepageController::class, 'restaurantChangePassword'])->middleware(['auth:sanctum', 'tool-licensed:Restaurant,auth', 'throttle:password-confirmation']);
     Route::post('/homepage/restaurant/register', [HomepageController::class, 'restaurantRegisterUser'])
         ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
     Route::post('/homepage/restaurant/confirm_email', [HomepageController::class, 'restaurantConfirmEmail'])
@@ -197,11 +198,13 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::post('/homepage/restaurant/sepa/complete', [HomepageController::class, 'restaurantCompleteSepaMandate'])->middleware(['tool-licensed:Restaurant', 'throttle:sepa-flow']);
 
     // Restaurant booking routes
-    Route::post('/homepage/restaurant/bookings', [RestaurantBookingController::class, 'store'])->middleware(['auth:sanctum', 'tool-licensed:Restaurant']);
-    Route::get('/homepage/restaurant/bookings', [RestaurantBookingController::class, 'index'])->middleware(['auth:sanctum', 'tool-licensed:Restaurant']);
-    Route::get('/homepage/restaurant/print', [RestaurantBookingController::class, 'print'])->middleware(['auth:sanctum', 'tool-licensed:Restaurant']);
-    Route::delete('/homepage/restaurant/bookings/{id}', [RestaurantBookingController::class, 'destroy'])->middleware(['auth:sanctum', 'tool-licensed:Restaurant']);
-    Route::get('/homepage/restaurant/child-options', [RestaurantBookingController::class, 'childOptions'])->middleware(['auth:sanctum', 'tool-licensed:Restaurant']);
+    Route::middleware(['auth:sanctum', 'tool-licensed:Restaurant,auth'])->group(function (): void {
+        Route::post('/homepage/restaurant/bookings', [RestaurantBookingController::class, 'store']);
+        Route::get('/homepage/restaurant/bookings', [RestaurantBookingController::class, 'index']);
+        Route::get('/homepage/restaurant/print', [RestaurantBookingController::class, 'print']);
+        Route::delete('/homepage/restaurant/bookings/{id}', [RestaurantBookingController::class, 'destroy']);
+        Route::get('/homepage/restaurant/child-options', [RestaurantBookingController::class, 'childOptions']);
+    });
 
     Route::post('/homepage/logout', [HomepageController::class, 'logout']);
 
@@ -211,19 +214,19 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/homepage/student/login_step_email', [StudentController::class, 'loginStepEmail'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication']);
         Route::post('/homepage/student/login_step_code', [StudentController::class, 'loginStepCode'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication']);
         Route::post('/homepage/student/login_step_password', [StudentController::class, 'loginStepPassword'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication', ThrottleAccountPassword::class.':account-password']);
-        Route::post('/homepage/student/login_step_parent_student', [StudentController::class, 'loginStepParentStudent'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication']);
-        Route::get('/homepage/student/parent_students', [StudentController::class, 'parentStudents'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication']);
-        Route::get('/homepage/student/user', [StudentController::class, 'user'])->middleware('tool-licensed:Lehrertool');
-        Route::post('/homepage/student/change_password', [StudentController::class, 'changePassword'])->middleware(['auth:sanctum', 'tool-licensed:Lehrertool', 'throttle:password-confirmation']);
-        Route::get('/homepage/student/courses', [CourseController::class, 'index'])->middleware('tool-licensed:Lehrertool');
-        Route::get('/homepage/student/courses/{courseId}', [CourseController::class, 'show'])->middleware('tool-licensed:Lehrertool');
+        Route::post('/homepage/student/login_step_parent_student', [StudentController::class, 'loginStepParentStudent'])->middleware(['tool-licensed:Lehrertool,parent', 'throttle:authentication']);
+        Route::get('/homepage/student/parent_students', [StudentController::class, 'parentStudents'])->middleware(['tool-licensed:Lehrertool,parent', 'throttle:authentication']);
+        Route::get('/homepage/student/user', [StudentController::class, 'user'])->middleware('tool-licensed:Lehrertool,student-session');
+        Route::post('/homepage/student/change_password', [StudentController::class, 'changePassword'])->middleware(['auth:sanctum', 'tool-licensed:Lehrertool,auth', 'throttle:password-confirmation']);
+        Route::get('/homepage/student/courses', [CourseController::class, 'index'])->middleware('tool-licensed:Lehrertool,student');
+        Route::get('/homepage/student/courses/{courseId}', [CourseController::class, 'show'])->middleware('tool-licensed:Lehrertool,student');
         Route::patch('/homepage/student/courses/{courseId}/notifications/{notificationKey}/read', [CourseController::class, 'markNotificationRead'])
             ->whereNumber('courseId')->where('notificationKey', '[a-f0-9]{64}')
-            ->middleware(['auth:sanctum', 'tool-licensed:Lehrertool'])->name('student.course.notifications.read');
-        Route::get('/homepage/student/courses/{courseId}/entries', [CourseStudentEntryController::class, 'index'])->middleware('tool-licensed:Lehrertool');
-        Route::get('/homepage/student/courses/{courseId}/tasks', [CourseWorkTaskController::class, 'index'])->middleware('tool-licensed:Lehrertool')->name('student.course-work.tasks');
+            ->middleware(['auth:sanctum', 'tool-licensed:Lehrertool,auth'])->name('student.course.notifications.read');
+        Route::get('/homepage/student/courses/{courseId}/entries', [CourseStudentEntryController::class, 'index'])->middleware('tool-licensed:Lehrertool,student');
+        Route::get('/homepage/student/courses/{courseId}/tasks', [CourseWorkTaskController::class, 'index'])->middleware('tool-licensed:Lehrertool,student')->name('student.course-work.tasks');
         Route::prefix('/homepage/student/courses/{courseId}/network-tests')
-            ->middleware(['auth:sanctum', 'tool-licensed:Lehrertool'])
+            ->middleware(['auth:sanctum', 'tool-licensed:Lehrertool,auth'])
             ->where(['courseId' => '[0-9]+', 'networkTest' => '[0-9]+'])
             ->name('student.network-tests.')->group(function (): void {
                 Route::get('/', [NetworkTestAttemptController::class, 'index'])->name('index');
@@ -232,14 +235,14 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
                 Route::put('/{networkTest}/draft', [NetworkTestAttemptController::class, 'update'])->name('update');
                 Route::post('/{networkTest}/submit', [NetworkTestAttemptController::class, 'submit'])->name('submit');
             });
-        Route::post('/homepage/student/courses/{courseId}/works/{course_work}/start', [CourseWorkTaskController::class, 'start'])->middleware(['auth:sanctum', 'tool-licensed:Lehrertool', 'throttle:30,1'])->name('student.course-work.start');
-        Route::post('/homepage/student/courses/{courseId}/works/{course_work}/submissions', [CourseWorkTaskController::class, 'submit'])->middleware(['auth:sanctum', 'tool-licensed:Lehrertool', 'throttle:30,1'])->name('student.course-work.submissions.store');
-        Route::delete('/homepage/student/courses/{courseId}/works/{course_work}/submissions/{fileId}', [CourseWorkTaskController::class, 'submit'])->whereUuid('fileId')->middleware(['auth:sanctum', 'tool-licensed:Lehrertool', 'throttle:30,1'])->name('student.course-work.submissions.withdraw');
-        Route::get('/homepage/student/courses/{courseId}/works/{course_work}/tasks/{fileId}', [CourseWorkTaskController::class, 'download'])->middleware('tool-licensed:Lehrertool')->name('student.course-work.task-file');
-        Route::get('/homepage/student/courses/{courseId}/works/{course_work}/groups-pdf', [CourseWorkTaskController::class, 'groupsPdf'])->whereNumber('courseId')->middleware('tool-licensed:Lehrertool')->name('student.course-work.groups-pdf');
-        Route::get('/homepage/student/courses/{courseId}/works/{course_work}/evaluations/{sha256}', [CourseStudentEntryController::class, 'evaluationPdf'])->middleware('tool-licensed:Lehrertool')->name('student.course-work.evaluation-pdf');
-        Route::get('/homepage/student/course-date-materials/attachments/{attachment}/preview', [CourseController::class, 'previewAdoptedAttachment'])->middleware('tool-licensed:Lehrertool');
-        Route::get('/homepage/student/course-date-materials/attachments/{attachment}/download', [CourseController::class, 'downloadAdoptedAttachment'])->middleware('tool-licensed:Lehrertool');
+        Route::post('/homepage/student/courses/{courseId}/works/{course_work}/start', [CourseWorkTaskController::class, 'start'])->middleware(['auth:sanctum', 'tool-licensed:Lehrertool,auth', 'throttle:30,1'])->name('student.course-work.start');
+        Route::post('/homepage/student/courses/{courseId}/works/{course_work}/submissions', [CourseWorkTaskController::class, 'submit'])->middleware(['auth:sanctum', 'tool-licensed:Lehrertool,auth', 'throttle:30,1'])->name('student.course-work.submissions.store');
+        Route::delete('/homepage/student/courses/{courseId}/works/{course_work}/submissions/{fileId}', [CourseWorkTaskController::class, 'submit'])->whereUuid('fileId')->middleware(['auth:sanctum', 'tool-licensed:Lehrertool,auth', 'throttle:30,1'])->name('student.course-work.submissions.withdraw');
+        Route::get('/homepage/student/courses/{courseId}/works/{course_work}/tasks/{fileId}', [CourseWorkTaskController::class, 'download'])->middleware('tool-licensed:Lehrertool,student')->name('student.course-work.task-file');
+        Route::get('/homepage/student/courses/{courseId}/works/{course_work}/groups-pdf', [CourseWorkTaskController::class, 'groupsPdf'])->whereNumber('courseId')->middleware('tool-licensed:Lehrertool,student')->name('student.course-work.groups-pdf');
+        Route::get('/homepage/student/courses/{courseId}/works/{course_work}/evaluations/{sha256}', [CourseStudentEntryController::class, 'evaluationPdf'])->middleware('tool-licensed:Lehrertool,student')->name('student.course-work.evaluation-pdf');
+        Route::get('/homepage/student/course-date-materials/attachments/{attachment}/preview', [CourseController::class, 'previewAdoptedAttachment'])->middleware('tool-licensed:Lehrertool,student');
+        Route::get('/homepage/student/course-date-materials/attachments/{attachment}/download', [CourseController::class, 'downloadAdoptedAttachment'])->middleware('tool-licensed:Lehrertool,student');
     });
 
     /***** STUDENTS TIMETABLES STUDENT ROUTES *****/
@@ -248,24 +251,26 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/homepage/students-timetables/login_step_email', [StudentsTimetablesStudentController::class, 'loginStepEmail'])->middleware(['tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:authentication']);
         Route::post('/homepage/students-timetables/login_step_code', [StudentsTimetablesStudentController::class, 'loginStepCode'])->middleware(['tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:authentication']);
         Route::post('/homepage/students-timetables/login_step_password', [StudentsTimetablesStudentController::class, 'loginStepPassword'])->middleware(['tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:authentication', ThrottleAccountPassword::class.':account-password']);
-        Route::get('/homepage/students-timetables/user', [StudentsTimetablesStudentController::class, 'user'])->middleware('tool-licensed:StudentsTimetables,auto,studentstimetables_user');
-        Route::get('/homepage/students-timetables/overview', [StudentsTimetablesStudentController::class, 'overview'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::put('/homepage/students-timetables/profile-selection', [StudentsTimetablesStudentController::class, 'updateProfileSelection'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::delete('/homepage/students-timetables/profile-selection', [StudentsTimetablesStudentController::class, 'restoreProfileSelection'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::post('/homepage/students-timetables/my-timetable', [StudentsTimetablesStudentController::class, 'adoptPublishedTimetable'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::delete('/homepage/students-timetables/my-timetable', [StudentsTimetablesStudentController::class, 'deletePersonalTimetable'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::post('/homepage/students-timetables/overview/pdf', [StudentsTimetablesStudentController::class, 'overviewPdf'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::get('/homepage/students-timetables/evaluation-settings', [StudentsTimetablesStudentController::class, 'evaluationSettings'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::put('/homepage/students-timetables/evaluation-settings', [StudentsTimetablesStudentController::class, 'updateEvaluationSettings'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::post('/homepage/students-timetables/automatic-timetable', [StudentsTimetablesStudentController::class, 'automaticTimetable'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::post('/homepage/students-timetables/automatic-timetable-availability', [StudentsTimetablesStudentController::class, 'automaticTimetableAvailability'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
-        Route::get('/homepage/students-timetables/timetable-v3/state', [HomepageStudentTimetableV3StateController::class, 'show'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
+        Route::get('/homepage/students-timetables/user', [StudentsTimetablesStudentController::class, 'user'])->middleware('tool-licensed:StudentsTimetables,session,studentstimetables_user');
+        Route::get('/homepage/students-timetables/overview', [StudentsTimetablesStudentController::class, 'overview'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
+        Route::put('/homepage/students-timetables/profile-selection', [StudentsTimetablesStudentController::class, 'updateProfileSelection'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
+        Route::delete('/homepage/students-timetables/profile-selection', [StudentsTimetablesStudentController::class, 'restoreProfileSelection'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
+        Route::post('/homepage/students-timetables/my-timetable', [StudentsTimetablesStudentController::class, 'adoptPublishedTimetable'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
+        Route::delete('/homepage/students-timetables/my-timetable', [StudentsTimetablesStudentController::class, 'deletePersonalTimetable'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
+        Route::post('/homepage/students-timetables/overview/pdf', [StudentsTimetablesStudentController::class, 'overviewPdf'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
+        Route::get('/homepage/students-timetables/evaluation-settings', [StudentsTimetablesStudentController::class, 'evaluationSettings'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
+        Route::put('/homepage/students-timetables/evaluation-settings', [StudentsTimetablesStudentController::class, 'updateEvaluationSettings'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
+        Route::middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user', 'throttle:student-timetable-calculations', LimitStudentTimetableCalculation::class])->group(function (): void {
+            Route::post('/homepage/students-timetables/automatic-timetable', [StudentsTimetablesStudentController::class, 'automaticTimetable']);
+            Route::post('/homepage/students-timetables/automatic-timetable-availability', [StudentsTimetablesStudentController::class, 'automaticTimetableAvailability']);
+        });
+        Route::get('/homepage/students-timetables/timetable-v3/state', [HomepageStudentTimetableV3StateController::class, 'show'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
         Route::put('/homepage/students-timetables/timetable-v3/state', [HomepageStudentTimetableV3StateController::class, 'update'])
-            ->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:60,1']);
-        Route::get('/homepage/students-timetables/timetable-v3/timetable', [HomepageStudentTimetableV3TimetableController::class, 'show'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
+            ->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user', 'throttle:60,1']);
+        Route::get('/homepage/students-timetables/timetable-v3/timetable', [HomepageStudentTimetableV3TimetableController::class, 'show'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
         Route::put('/homepage/students-timetables/timetable-v3/timetable', [HomepageStudentTimetableV3TimetableController::class, 'update'])
-            ->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:10,1']);
-        Route::post('/homepage/students-timetables/change_password', [StudentsTimetablesStudentController::class, 'changePassword'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:password-confirmation']);
+            ->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user', 'throttle:10,1']);
+        Route::post('/homepage/students-timetables/change_password', [StudentsTimetablesStudentController::class, 'changePassword'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user', 'throttle:password-confirmation']);
     });
 
     /***** ADMIN ROUTES *****/
@@ -538,6 +543,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware('throttle:uploads');
         Route::get('/admin/students-timetables/import116/runs', [Import116Controller::class, 'runs']);
         Route::get('/admin/students-timetables/import116/runs/{import116_run}/download', [Import116Controller::class, 'downloadSource'])
+            ->middleware(StartSession::class)
             ->whereNumber('import116_run');
         Route::get('/admin/students-timetables/import116/runs/{import116_run}', [Import116Controller::class, 'runDetails']);
         Route::post('/admin/students-timetables/import116/runs/reset-preview', [Import116Controller::class, 'previewResetRuns'])->name('admin.students-timetables.import116.preview-reset');
@@ -772,7 +778,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::middleware(['auth:sanctum', 'api-allowed:scope:teaching_upload_access', 'tool-licensed:Lehrertool,auto,scope:teaching_upload_access'])->group(function () {
         Route::post('/admin/teaching/student-emails/import', StudentEmailZipImportController::class)
             ->name('admin.teaching.studentEmails.import')
-            ->middleware('throttle:uploads');
+            ->middleware([StartSession::class, 'throttle:uploads']);
         Route::post('/admin/teaching_upload/{slug}', [FileUploadController::class, 'upload'])
             ->middleware('throttle:uploads');
         Route::patch('/admin/teaching_upload/{slug}', [FileUploadController::class, 'uploadNext'])

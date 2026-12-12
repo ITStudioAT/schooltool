@@ -69,9 +69,7 @@ class TeachingStudentPerformancePdfService
 
         $grading = is_array($schema?->grading) ? $schema->grading : [];
         $semesterCount = $course->semesterCount(['grading' => $grading]);
-        $semesterTwoStart = $course->schoolyear?->sem_2_start
-            ? (string) $course->schoolyear->sem_2_start
-            : null;
+        $semesterTwoStart = $course->schoolyear?->sem_2_start ?: $course->user?->teaching_count_for_semester_2_date;
 
         $courseStudents = $courseStudent
             ? collect([$courseStudent->loadMissing([

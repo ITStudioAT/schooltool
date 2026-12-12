@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import MyCourse from '@/pages/homepage/student/overview/myCourse/MyCourse.vue'
 
+describe('Student MyCourse semester dates', () => {
+    it('uses the official date and falls back to the teacher date when the schoolyear has none', () => {
+        const semesterBoundary = (MyCourse as any).computed.semesterBoundary
+        const course = { sem_2_start: '2027-02-15', teacher_count_for_semester_2_date: '2027-03-01' }
+
+        expect(semesterBoundary.call({ course })).toBe('2027-02-15')
+        expect(semesterBoundary.call({ course: { ...course, sem_2_start: null } })).toBe('2027-03-01')
+    })
+})
+
 describe('Student MyCourse date materials', () => {
     const groups = (MyCourse as any).methods.dateMaterialAttachmentGroups
 

@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.56.31
+
+- Die Curricula-Übersicht lädt zuerst die persönlichen Curricula. Beim Öffnen lädt Schooltool die zugehörigen Inhalte. Die Word-Vorschau verarbeitet auch lange Dateipfade unter Windows.
+- Kurszuordnungen und der Zugriff auf Schüler- und Elternkontakte prüfen die schulisch hinterlegten Berechtigungen.
+- Import 116 verschlüsselt den Änderungsverlauf und die Originaldateien. Der Abruf von Originalen erfordert eine Authenticator-Bestätigung und wird protokolliert. Der ZIP-Import von Schüleradressen nutzt signierte Zuordnungen anhand der Schülerkennung.
+- Die Unterrichtsverwaltung und ihre Navigation wurden für unterschiedliche Bildschirmgrößen überarbeitet. Anmelde-, Datei- und Buchungsfunktionen wurden abgesichert.
+
 ## 3.56.30
 
 - Ein Freigabetest prüft die Anmeldebegrenzung pro Endpunkt und IP-Adresse, pro Konto sowie pro Browsersitzung.

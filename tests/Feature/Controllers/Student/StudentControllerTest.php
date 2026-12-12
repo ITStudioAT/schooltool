@@ -696,6 +696,28 @@ test('user endpoint returns user only for authenticated students', function () {
         ->assertJsonPath('user.id', $this->student->id);
 });
 
+test('student courses use the authenticated school even when a different licensed school is supplied', function (): void {
+    $otherSchool = School::factory()->create();
+    $otherSchoolyear = Schoolyear::factory()->create(['school_id' => $otherSchool->id]);
+    SchoolTool::factory()->create([
+        'school_id' => $otherSchool->id, 'active_schoolyear_id' => $otherSchoolyear->id, 'teaching_visible_user' => true,
+    ]);
+    $licenceId = Licence::query()->where('name', 'Lehrertool')->value('id');
+    $otherSchool->licences()->attach($licenceId, [
+        'valid_until' => now()->addYear()->toDateString(),
+    ]);
+    $url = '/api/homepage/student/courses?school_id='.$otherSchool->id;
+
+    $this->actingAs($this->student)->getJson($url)->assertOk();
+    $this->school->licences()->updateExistingPivot($licenceId, ['valid_until' => now()->subDay()->toDateString()]);
+
+    $this->getJson($url)->assertForbidden()->assertJsonPath('message', 'Lizenz abgelaufen.');
+    $this->getJson('/api/homepage/student/user?school_id='.$otherSchool->id)->assertForbidden();
+    $this->postJson('/api/homepage/student/login_step_email', [
+        'school_id' => $otherSchool->id, 'type' => 'login_with_password', 'email' => 'new-login@example.test',
+    ])->assertOk()->assertJsonPath('status', 'enter_password');
+});
+
 test('change password revokes authentication material for student and blocks other roles', function () {
     $authSessionVersion = (string) Str::uuid();
     $this->student->forceFill([
@@ -922,6 +944,18 @@ test('parent verifies its email and selects one of multiple eligible children wi
     ])->assertUnauthorized();
 
     expect($selectedChildUser->fresh()->password)->toBe($originalPassword);
+
+    $otherSchool = School::factory()->create();
+    SchoolTool::factory()->create(['school_id' => $otherSchool->id, 'teaching_visible_user' => true]);
+    $licenceId = Licence::query()->where('name', 'Lehrertool')->value('id');
+    $otherSchool->licences()->attach($licenceId, [
+        'valid_until' => now()->addYear()->toDateString(),
+    ]);
+    $this->school->licences()->updateExistingPivot($licenceId, ['valid_until' => now()->subDay()->toDateString()]);
+    $this->getJson('/api/homepage/student/courses?school_id='.$otherSchool->id)
+        ->assertForbidden()->assertJsonPath('message', 'Lizenz abgelaufen.');
+    $this->getJson('/api/homepage/student/parent_students?school_id='.$otherSchool->id)->assertForbidden();
+    $this->school->licences()->updateExistingPivot($licenceId, ['valid_until' => now()->addYear()->toDateString()]);
 
     $this->postJson('/api/homepage/logout')
         ->assertOk()

@@ -25,6 +25,7 @@ export const useCurriculumStore = defineStore('AdminCurriculumStore', {
                 const params = {
                     page,
                     per_page: perPage ?? this.meta.per_page,
+                    summary: 1,
                 }
                 const response = await axios.get('/api/admin/teaching/curricula', { params })
                 this.curricula = response.data?.data || []

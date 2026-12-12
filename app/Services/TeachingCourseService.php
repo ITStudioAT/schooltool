@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Import116;
+use App\Models\TeachingClassHead;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseBehaviourEntry;
 use App\Models\TeachingCourseDate;
@@ -131,7 +132,7 @@ class TeachingCourseService
     /**
      * @return array<int, array<string, mixed>>
      */
-    public function resolveCourseStudentEntries($value, int $schoolId, ?int $schoolyearId = null, bool $allowCreation = true): array
+    public function resolveCourseStudentEntries($value, int $schoolId, ?int $schoolyearId = null, bool $allowCreation = true, ?\Closure $resolve = null): array
     {
         $items = $this->normalizeStudentItems($value);
         $entries = [];
@@ -139,9 +140,11 @@ class TeachingCourseService
         foreach ($items as $item) {
             $data = (is_array($item) || is_object($item)) ? (array) $item : ['id' => $item];
             $cancelled = array_key_exists('canceled_at', $data) && $this->normalizeCanceledAt($data['canceled_at']) !== null;
-            $reference = $allowCreation && ! $cancelled
-                ? $this->resolveStudentReferenceFromItem($item, $schoolId, $schoolyearId)
-                : $this->resolveExistingStudentReference($item, $schoolId, $schoolyearId);
+            $reference = $resolve
+                ? $resolve($item)
+                : ($allowCreation && ! $cancelled
+                    ? $this->resolveStudentReferenceFromItem($item, $schoolId, $schoolyearId)
+                    : $this->resolveExistingStudentReference($item, $schoolId, $schoolyearId));
 
             if (! $reference) {
                 continue;
@@ -175,7 +178,7 @@ class TeachingCourseService
         return array_values($entries);
     }
 
-    public function syncCourseStudents(TeachingCourse $course, mixed $studentsPayload, mixed $studentsDeletedPayload = []): void
+    public function syncCourseStudents(TeachingCourse $course, mixed $studentsPayload, mixed $studentsDeletedPayload = [], ?User $actor = null): void
     {
         $schoolId = (int) $course->school_id;
         if (! $schoolId) {
@@ -183,8 +186,14 @@ class TeachingCourseService
         }
 
         $schoolyearId = $course->schoolyear_id ? (int) $course->schoolyear_id : null;
-        $activeEntries = $this->resolveCourseStudentEntries($studentsPayload, $schoolId, $schoolyearId);
-        $deletedEntries = $this->resolveCourseStudentEntries($studentsDeletedPayload, $schoolId, $schoolyearId, false);
+        $existing = $course->teachingCourseStudents()->withTrashed()
+            ->when($actor !== null, fn ($query) => $query->lockForUpdate())->get();
+        $activeEntries = $this->resolveCourseStudentEntries($studentsPayload, $schoolId, $schoolyearId, resolve: $actor
+            ? $this->courseEnrollmentResolver($course, $actor, $existing)
+            : null);
+        $deletedEntries = $this->resolveCourseStudentEntries($studentsDeletedPayload, $schoolId, $schoolyearId, false, $actor
+            ? $this->courseEnrollmentResolver($course, $actor, $existing, onlyExisting: true)
+            : null);
 
         $activeByKey = [];
         foreach ($activeEntries as $entry) {
@@ -204,7 +213,6 @@ class TeachingCourseService
             $deletedByKey[$key] = $entry;
         }
 
-        $existing = $course->teachingCourseStudents()->withTrashed()->get();
         $existingByKey = [];
         foreach ($existing as $courseStudent) {
             foreach ($this->courseStudentModelKeys($courseStudent) as $key) {
@@ -291,10 +299,98 @@ class TeachingCourseService
             $createdDeleted++;
         }
 
-        $studentRole = app(TeachingCourseStudentRole::class);
-        foreach ($course->teachingCourseStudents()->whereNull('canceled_at')->get() as $membership) {
-            $studentRole->assign($membership);
+        if ($actor === null) {
+            $studentRole = app(TeachingCourseStudentRole::class);
+            foreach ($course->teachingCourseStudents()->whereNull('canceled_at')->get() as $membership) {
+                $studentRole->assign($membership);
+            }
         }
+    }
+
+    private function courseEnrollmentResolver(TeachingCourse $course, User $actor, Collection $memberships, bool $onlyExisting = false): \Closure
+    {
+        $privileged = $actor->hasAnyRole(['admin', 'teaching_admin']);
+        $assignedClasses = $privileged || $onlyExisting ? [] : $this->officialClassHeadClasses($course, $actor);
+
+        return function (mixed $item) use ($course, $memberships, $onlyExisting, $privileged, $assignedClasses): array {
+            $data = is_array($item) ? $item : ['id' => $item];
+            $userId = (int) ($data['user_id'] ?? 0);
+            $importId = (int) ($data['import116_id'] ?? 0);
+            $id = (int) ($data['id'] ?? 0);
+            $message = 'Diese Person ist für die Aufnahme in den Kurs nicht freigegeben.';
+            abort_unless(max($userId, $importId, $id) > 0, 403, $message);
+
+            if ($importId) {
+                $membership = $memberships->firstWhere('import116_id', $importId);
+            } elseif ($userId) {
+                $membership = $memberships->firstWhere('user_id', $userId);
+            } else {
+                $membership = $memberships->firstWhere('user_id', $id) ?? $memberships->firstWhere('import116_id', $id);
+            }
+
+            $restoring = $membership && ($membership->trashed() || $membership->canceled_at !== null)
+                && ! $onlyExisting && empty($data['canceled_at']);
+            if ($membership && (! $restoring || $privileged)) {
+                return ['user_id' => $membership->user_id, 'import116_id' => $membership->import116_id];
+            }
+
+            abort_if($onlyExisting, 403, $message);
+            if ($membership) {
+                $importId = (int) $membership->import116_id;
+                $userId = (int) $membership->user_id;
+            }
+
+            $imports = Import116::query()
+                ->where('school_id', $course->school_id)
+                ->where('schoolyear_id', $course->schoolyear_id)
+                ->whereNotNull('exists_date');
+
+            if ($importId) {
+                $imports->whereKey($importId);
+            } elseif ($userId) {
+                $reverse = User::query()->where('school_id', $course->school_id)->whereKey($userId)->value('import116_id');
+                $imports->where(fn ($query) => $query->where('user_id', $userId)
+                    ->when($reverse, fn ($query) => $query->orWhere(fn ($linked) => $linked->whereKey($reverse)->whereNull('user_id'))));
+            } else {
+                $imports->where(fn ($query) => $query->whereKey($id)->orWhere('user_id', $id));
+            }
+
+            $matches = $imports->limit(2)->get();
+            abort_unless($matches->count() === 1, 403, $message);
+            $import = $matches->first();
+            abort_unless($privileged || (in_array($import->class, $assignedClasses, true)
+                && in_array($import->class, $course->classes ?? [], true)), 403, $message);
+
+            if ($membership) {
+                return ['user_id' => $membership->user_id, 'import116_id' => $membership->import116_id];
+            }
+
+            $accounts = User::query()->where('school_id', $course->school_id)
+                ->whereHas('roles', fn ($query) => $query->where('name', 'student')->where('guard_name', 'web'))
+                ->where(fn ($query) => $import->user_id ? $query->whereKey($import->user_id) : $query->where('import116_id', $import->id))
+                ->where(fn ($query) => $query->whereNull('import116_id')->orWhere('import116_id', $import->id))
+                ->limit(2)->get();
+            $account = $accounts->count() === 1 ? $accounts->first() : null;
+
+            return ['user_id' => $account?->id, 'import116_id' => $import->id];
+        };
+    }
+
+    public function officialClassHeadClasses(TeachingCourse $course, User $actor): array
+    {
+        return TeachingClassHead::query()
+            ->where('school_id', $course->school_id)
+            ->where('schoolyear_id', $course->schoolyear_id)
+            ->where('user_id', $actor->id)
+            ->pluck('class_name')->all();
+    }
+
+    public function mayReadRosterIdentityDetails(TeachingCourse $course, ?Import116 $import, ?array $classHeadClasses): bool
+    {
+        return $classHeadClasses === null || ($import?->exists_date !== null
+            && (int) $import->school_id === (int) $course->school_id
+            && (int) $import->schoolyear_id === (int) $course->schoolyear_id
+            && in_array($import->class, $classHeadClasses, true));
     }
 
     /**

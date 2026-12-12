@@ -20,6 +20,9 @@ use App\Services\UserService;
 use App\Support\SchoolyearDeletion;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class SchoolyearController extends Controller
 {
@@ -128,6 +131,7 @@ class SchoolyearController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
         $validated = $request->validated();
+        $this->validateSemesterBoundary($validated);
         $validated['school_id'] = $auth_user->school_id;
 
         $schoolyear = Schoolyear::create($validated);
@@ -152,9 +156,33 @@ class SchoolyearController extends Controller
         $this->assertSchoolyearBelongsToSchool($schoolyear, $auth_user->school_id);
 
         $validated = $request->validated();
-        $schoolyear->update($validated);
+        $schoolyear = DB::transaction(function () use ($auth_user, $schoolyear, $validated): Schoolyear {
+            $current = Schoolyear::query()->where('school_id', $auth_user->school_id)->lockForUpdate()->findOrFail($schoolyear->id);
+            $this->validateSemesterBoundary($validated, $current);
+            $current->update($validated);
+
+            return $current;
+        }, 3);
 
         return response()->json(new SchoolyearResource($schoolyear), 200);
+    }
+
+    private function validateSemesterBoundary(array $attributes, ?Schoolyear $schoolyear = null): void
+    {
+        if (array_intersect_key($attributes, array_flip(['from', 'until', 'sem_2_start'])) === []) {
+            return;
+        }
+
+        $dates = $attributes + ($schoolyear?->only(['from', 'until', 'sem_2_start']) ?? []);
+        if (! isset($dates['sem_2_start'])) {
+            return;
+        }
+
+        $semesterStart = Date::parse($dates['sem_2_start'])->toDateString();
+        if ((isset($dates['from']) && $semesterStart <= Date::parse($dates['from'])->toDateString())
+            || (isset($dates['until']) && $semesterStart > Date::parse($dates['until'])->toDateString())) {
+            throw ValidationException::withMessages(['sem_2_start' => 'Der Beginn des 2. Semesters muss innerhalb des Schuljahres liegen.']);
+        }
     }
 
     /**

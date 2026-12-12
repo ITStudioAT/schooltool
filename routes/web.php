@@ -84,7 +84,7 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
             ->whereNumber('attachment')->middleware(EnsureTeachingCurriculaEnabled::class)->name('teaching-material-explanations.show');
     });
     Route::get('/learning-materials/course/{attachment}', [CourseController::class, 'explanation'])
-        ->whereNumber('attachment')->middleware(['auth', 'students-timetables-impersonation', 'tool-licensed:Lehrertool'])->name('student-material-explanations.show');
+        ->whereNumber('attachment')->middleware(['auth', 'students-timetables-impersonation', 'tool-licensed:Lehrertool,auth'])->name('student-material-explanations.show');
 
     /***** ADMIN ROUTES *****/
     /* auth-routes */

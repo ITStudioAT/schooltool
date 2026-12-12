@@ -3,27 +3,38 @@
         <ItsGridBox
             variant="overview"
             color="primary"
-            title="E-Mail-Adressen aus Login-Listen ergänzen"
-            subtitle="Nur fehlende Schüler-E-Mail-Adressen aus einem ZIP-Archiv eintragen"
+            title="Fehlende Schüler-E-Mail-Adressen ergänzen"
             icon="mdi-email-plus-outline"
             class="w-100">
             <div class="pa-4">
                 <v-alert type="info" variant="tonal" class="mb-4">
-                    ZIP-Datei mit den HTML-Login-Listen auswählen. Vorhandene E-Mail-Adressen bleiben erhalten.
-                    Die Passwortspalte wird nicht importiert.
+                    Signierte ZIP-Datei der Schulverwaltung mit Schülerkennzahlen und E-Mail-Adressen auswählen.
                 </v-alert>
 
                 <v-file-input
                     v-model="file"
-                    label="Login-Listen als ZIP auswählen"
+                    label="Signierte E-Mail-Liste auswählen"
                     accept=".zip,application/zip"
                     show-size
                     :disabled="importing"
                     @update:model-value="clearFeedback" />
 
-                <v-btn color="primary" class="mt-3" :loading="importing" :disabled="!selectedFile || importing" @click="importEmails">
-                    Fehlende E-Mail-Adressen ergänzen
+                <v-btn color="primary" class="mt-3" :loading="importing" :disabled="!selectedFile || importing" @click="importEmails()">
+                    Zuordnungen prüfen
                 </v-btn>
+                <div v-if="preview" class="mt-4">
+                    <p>{{ preview.students.length }} neue Zuordnungen. {{ preview.unmatched }} ohne eindeutige Schülerkennzahl,
+                        {{ preview.skipped_existing }} mit vorhandener Adresse und {{ preview.skipped_conflict }} mit Kontokonflikt.</p>
+                    <v-list v-if="preview.students.length" class="overflow-y-auto" max-height="360">
+                        <v-list-item v-for="student in preview.students" :key="student.student_code"
+                            :title="student.class + ' · ' + student.name" :subtitle="student.email" />
+                    </v-list>
+                    <v-btn v-if="preview.students.length" color="primary" class="mt-3" :disabled="importing" @click="confirming = true">
+                        Geprüfte Zuordnungen übernehmen
+                    </v-btn>
+                    <ProfileSecurityConfirmation v-model="confirming" purpose="student-email-import" :target-id="preview.schoolyear_id"
+                        :context="{ preview: preview.preview }" title="Schüler-E-Mail-Adressen bestätigen" @confirmed="importEmails(preview.preview)" />
+                </div>
 
                 <v-alert v-if="error" type="error" variant="tonal" class="mt-4">{{ error }}</v-alert>
 
@@ -48,20 +59,24 @@
 <script setup>
 import { computed, ref } from 'vue'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
+import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 import importStudentEmails from '@/actions/App/Http/Controllers/Admin/Teaching/StudentEmailZipImportController'
 
 const file = ref(null)
 const importing = ref(false)
 const result = ref(null)
+const preview = ref(null)
+const confirming = ref(false)
 const error = ref('')
 const selectedFile = computed(() => Array.isArray(file.value) ? file.value[0] : file.value)
 
 function clearFeedback() {
     result.value = null
+    preview.value = null
     error.value = ''
 }
 
-async function importEmails() {
+async function importEmails(previewDigest) {
     if (!selectedFile.value || importing.value) {
         return
     }
@@ -70,10 +85,12 @@ async function importEmails() {
     importing.value = true
     const formData = new FormData()
     formData.append('file', selectedFile.value)
+    if (previewDigest) formData.append('preview', previewDigest)
 
     try {
         const response = await axios.post(importStudentEmails.url(), formData)
-        result.value = response.data
+        if (previewDigest) result.value = response.data
+        else preview.value = response.data
     } catch (exception) {
         error.value = exception?.response?.data?.errors?.file?.[0]
             || exception?.response?.data?.message

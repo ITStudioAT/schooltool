@@ -115,6 +115,7 @@ beforeEach(function () {
         'password' => Hash::make('password123'),
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
         'confirmed_at' => now(),
         'email_verified_at' => now(),
         'is_active' => true,
@@ -294,7 +295,7 @@ test('store creates new booking for admin', function () {
     ]);
 });
 
-test('store creates booking and assigns register_user role', function () {
+test('store creates booking for a contact with a previous booking in the selected register', function () {
     $newUser = User::factory()->create([
         'email' => 'newuser@example.com',
         'school_id' => $this->school->id,
@@ -307,6 +308,17 @@ test('store creates booking and assigns register_user role', function () {
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'register_id' => $this->register->id,
+    ]);
+    RegisterDateBooking::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
+        'user_id' => $newUser->id,
+        'register_date_id' => RegisterDate::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'register_id' => $this->register->id,
+        ])->id,
     ]);
 
     $response = $this->actingAs($this->adminUser)->postJson('/api/admin/register_date_bookings', [
@@ -504,6 +516,7 @@ test('updateOrCreateUser creates new user for admin', function () {
         'first_name' => 'Test',
         'phone' => '1234567890',
         'school_id' => $this->school->id,
+        'register_id' => $this->register->id,
     ]);
 
     $user = User::where('email', 'newuser@example.com')->first();
@@ -519,7 +532,9 @@ test('updateOrCreateUser updates existing user', function () {
         'first_name' => 'OldFirst',
         'phone' => '0000000000',
         'school_id' => $this->school->id,
+        'register_id' => $this->register->id,
     ]);
+    $existingUser->assignRole('register_user');
 
     $response = $this->actingAs($this->adminUser)->postJson('/api/admin/register_date_bookings/update_or_create_user', [
         'email' => 'existing@example.com',
@@ -549,9 +564,11 @@ test('updateOrCreateUser preserves the verification status of existing accounts'
     $unverifiedUser = User::factory()->create([
         'email' => 'unverified@example.com',
         'school_id' => $this->school->id,
+        'register_id' => $this->register->id,
         'email_verified_at' => null,
         'confirmed_at' => null,
     ]);
+    $unverifiedUser->assignRole('register_user');
 
     $response = $this->actingAs($this->adminUser)->postJson('/api/admin/register_date_bookings/update_or_create_user', [
         'email' => 'unverified@example.com',
@@ -568,6 +585,17 @@ test('updateOrCreateUser preserves the verification status of existing accounts'
 
 test('booking contact updates preserve staff accounts and limit the response fields', function () {
     $user = $this->adminUser;
+    RegisterDateBooking::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
+        'user_id' => $user->id,
+        'register_date_id' => RegisterDate::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'register_id' => $this->register->id,
+        ])->id,
+    ]);
     $this->actingAs($this->registerAdmin)->postJson('/api/admin/register_date_bookings/update_or_create_user', [
         'email' => $user->email,
         'last_name' => 'Changed',
@@ -584,6 +612,48 @@ test('booking contact updates preserve staff accounts and limit the response fie
     expect($user->fresh()->last_name)->toBe($user->last_name)
         ->and($user->fresh()->first_name)->toBe($user->first_name)
         ->and($user->fresh()->phone)->toBe($user->phone);
+});
+
+test('booking contact endpoints omit and reject users associated with a different register', function () {
+    $otherRegister = Register::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+    ]);
+    $contact = User::factory()->create([
+        'school_id' => $this->school->id,
+        'register_id' => $otherRegister->id,
+        'phone' => '0612345678',
+    ]);
+    $contact->assignRole('register_user');
+    $date = RegisterDate::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'register_id' => $this->register->id,
+    ]);
+    $this->actingAs($this->registerAdmin);
+
+    $this->postJson('/api/admin/register_date_bookings/get_user_with_email', ['email' => $contact->email])
+        ->assertOk()->assertExactJson([]);
+    $this->postJson('/api/admin/register_date_bookings/update_or_create_user', [
+        'email' => $contact->email,
+        'last_name' => 'Other name',
+        'phone' => '0698765432',
+    ])->assertUnprocessable()->assertJsonValidationErrors(['email']);
+    $this->postJson('/api/admin/register_date_bookings', [
+        'register_date_id' => $date->id,
+        'email' => $contact->email,
+        'student_last_name' => 'New booking',
+    ])->assertUnprocessable()->assertJsonValidationErrors(['email']);
+
+    expect($contact->fresh()->phone)->toBe('0612345678');
+    $this->assertDatabaseMissing('register_date_bookings', ['register_date_id' => $date->id]);
+});
+
+test('a staff account selecting the same register does not make it an enrolment contact', function () {
+    $this->adminUser->assignRole('register_user');
+    $this->actingAs($this->registerAdmin)->postJson('/api/admin/register_date_bookings/get_user_with_email', [
+        'email' => $this->adminUser->email,
+    ])->assertOk()->assertExactJson([]);
 });
 
 test('updateOrCreateUser works for register_admin', function () {

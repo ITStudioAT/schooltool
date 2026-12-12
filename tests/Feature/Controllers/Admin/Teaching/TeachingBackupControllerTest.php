@@ -530,6 +530,7 @@ test('store creates a backup for the active school and schoolyear only', functio
         'schoolyear_id' => $this->schoolyear->id,
         'student_code' => 'S1',
         'change_type' => 'created',
+        'after_snapshot' => ['student_code' => 'S1', 'mother_email' => 'parent@example.test'],
         'summary' => ['name' => 'Helena'],
     ]);
     $userGroup = UserGroup::query()->create([
@@ -580,6 +581,8 @@ test('store creates a backup for the active school and schoolyear only', functio
         ->and($payload['tables']['teaching_curricula'][0]['title'])->toBe('Aktives Curriculum')
         ->and(array_keys($payload['tables']['users'][0]['teaching_behaviour_by_schoolyear']))->toBe([$this->schoolyear->id])
         ->and($payload['tables']['import116_runs'][0]['id'])->toBe($importRun->id)
+        ->and(json_decode($payload['tables']['import116_run_changes'][0]['after_snapshot'], true, flags: JSON_THROW_ON_ERROR))
+        ->toEqual(['student_code' => 'S1', 'mother_email' => 'parent@example.test'])
         ->and($payload['tables']['user_group_members'][0]['user_group_id'])->toBe($userGroup->id)
         ->and($backupTeacher['teaching_role_names'])->toContain('teacher')
         ->and($backupTeacher['teaching_role_names'])->not->toContain('teaching_admin')
@@ -2444,6 +2447,7 @@ test('full restore replaces active teaching data and restores imported records w
         'schoolyear_id' => $this->schoolyear->id,
         'student_code' => 'S-1',
         'change_type' => 'created',
+        'after_snapshot' => ['student_code' => 'S-1', 'mother_email' => 'legacy-parent@example.test'],
         'summary' => ['name' => 'Restore Student'],
         'created_at' => $now,
         'updated_at' => $now,
@@ -2716,6 +2720,9 @@ test('full restore replaces active teaching data and restores imported records w
     $restoredCourse = TeachingCourse::query()->where('title', 'Voll Kurs')->firstOrFail();
     $restoredCurriculum = TeachingCurriculum::query()->where('title', 'Voll Curriculum')->firstOrFail();
     $restoredWork = $restoredCourse->teachingCourseWorks()->firstOrFail();
+    $restoredChange = Import116RunChange::query()->where('student_code', 'S-1')->sole();
+    expect($restoredChange->after_snapshot)->toEqual(['student_code' => 'S-1', 'mother_email' => 'legacy-parent@example.test'])
+        ->and($restoredChange->getRawOriginal('after_snapshot'))->not->toContain('legacy-parent@example.test');
     expect($restoredWork->status['provision_events'][0]['student_id'])->toBe($restoredUser->id)
         ->and($restoredWork->status['student_distribution']['student_ids'])->toBe([$restoredUser->id])
         ->and($restoredWork->status['portal_submissions'][0]['student_id'])->toBe($restoredUser->id)

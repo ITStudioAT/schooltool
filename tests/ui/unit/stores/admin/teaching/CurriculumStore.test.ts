@@ -48,7 +48,7 @@ describe('Admin Teaching CurriculumStore', () => {
         expect(store).not.toHaveProperty('saveFreeWeeksTemplate')
     })
 
-    it('loads curricula without a search parameter', async () => {
+    it('loads curriculum summaries without a search parameter', async () => {
         axiosMock.get.mockResolvedValue({
             data: {
                 data: [],
@@ -70,6 +70,7 @@ describe('Admin Teaching CurriculumStore', () => {
             params: {
                 page: 1,
                 per_page: 20,
+                summary: 1,
             },
         })
     })

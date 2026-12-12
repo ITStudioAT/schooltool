@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Casts\Import116HistorySnapshot;
 use App\Models\School;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
@@ -177,6 +178,9 @@ class TeachingSynchronisationService
                     }
                     foreach ($plan['tables'] as $table => $rows) {
                         foreach (array_chunk($rows, 100) as $chunk) {
+                            if ($table === 'import116_run_changes') {
+                                $chunk = array_map(Import116HistorySnapshot::encryptRow(...), $chunk);
+                            }
                             DB::table($table)->insert($chunk);
                         }
                     }

@@ -125,23 +125,15 @@ class TeachingController extends Controller
         }
 
         $validated = $request->validate([
-            'teaching_count_for_semester_2_date' => 'nullable|date',
+            'teaching_count_for_semester_2_date' => 'present|nullable|date_format:Y-m-d',
         ]);
 
-        $semester2Date = $validated['teaching_count_for_semester_2_date'];
-        $schoolyear = $auth_user->selectedSchoolyear;
-
-        if ($schoolyear) {
-            $schoolyear->sem_2_start = $semester2Date;
-            $schoolyear->save();
-        }
-
-        $auth_user->teaching_count_for_semester_2_date = $semester2Date;
+        $auth_user->teaching_count_for_semester_2_date = $validated['teaching_count_for_semester_2_date'];
         $auth_user->save();
 
         return response()->json([
             'teaching_count_for_semester_2_date' => $auth_user->teaching_count_for_semester_2_date,
-            'schoolyear_sem_2_start' => $schoolyear?->sem_2_start,
+            'schoolyear_sem_2_start' => $auth_user->selectedSchoolyear?->sem_2_start,
         ]);
     }
 
@@ -240,13 +232,13 @@ class TeachingController extends Controller
             }
 
             $teachingService->saveSchemas($auth_user, $validated['teaching_schemas'], $auth_user->schoolyear_id);
-            $this->syncSchemaWorkItemsForSchool(
+            $this->syncSchemaWorkItemsForOwner(
                 $auth_user,
                 $auth_user->schoolyear_id,
                 $previousTeachingSchemas,
                 collect($validated['teaching_schemas'])
             );
-            $this->syncSchemaCategoryEvaluationNamesForSchool(
+            $this->syncSchemaCategoryEvaluationNamesForOwner(
                 $auth_user,
                 $auth_user->schoolyear_id,
                 $previousTeachingSchemas,
@@ -254,7 +246,7 @@ class TeachingController extends Controller
             );
         }
         if (isset($validated['teaching_behaviour'])) {
-            $this->syncCourseBehaviourEntryTypesForSchool(
+            $this->syncCourseBehaviourEntryTypesForOwner(
                 $auth_user,
                 'behaviour',
                 $auth_user->schoolyear_id,
@@ -264,7 +256,7 @@ class TeachingController extends Controller
             $this->storeTeachingBehaviourForSchoolyear($auth_user, $auth_user->schoolyear_id, $validated['teaching_behaviour']);
         }
         if (isset($validated['teaching_notifications'])) {
-            $this->syncCourseBehaviourEntryTypesForSchool(
+            $this->syncCourseBehaviourEntryTypesForOwner(
                 $auth_user,
                 'notification',
                 $auth_user->schoolyear_id,
@@ -546,7 +538,7 @@ class TeachingController extends Controller
         ]);
     }
 
-    private function syncCourseBehaviourEntryTypesForSchool(
+    private function syncCourseBehaviourEntryTypesForOwner(
         User $authUser,
         string $kind,
         ?int $schoolyearId,
@@ -564,12 +556,10 @@ class TeachingController extends Controller
             TeachingCourseBehaviourEntry::query()
                 ->where('kind', $kind)
                 ->where('type', $oldType)
-                ->whereHas('teachingCourse', function ($query) use ($authUser, $schoolyearId) {
-                    $query->where('school_id', $authUser->school_id);
-                    if ($schoolyearId !== null) {
-                        $query->where('schoolyear_id', $schoolyearId);
-                    }
-                })
+                ->whereHas('teachingCourse', fn (Builder $query) => $query
+                    ->where('school_id', $authUser->school_id)
+                    ->where('user_id', $authUser->id)
+                    ->where('schoolyear_id', $schoolyearId))
                 ->update(['type' => $newType]);
         }
     }
@@ -903,7 +893,7 @@ class TeachingController extends Controller
         return sprintf('%s/%s', $matches[1], substr($matches[2], -2));
     }
 
-    private function syncSchemaWorkItemsForSchool(
+    private function syncSchemaWorkItemsForOwner(
         User $authUser,
         ?int $schoolyearId,
         Collection $previousSchemas,
@@ -924,7 +914,7 @@ class TeachingController extends Controller
                 }
 
                 if (! empty($gradeRenames)) {
-                    $this->syncSchemaGradeRenamesForSchool(
+                    $this->syncSchemaGradeRenamesForOwner(
                         $authUser,
                         $schoolyearId,
                         (string) $schemaId,
@@ -934,7 +924,7 @@ class TeachingController extends Controller
                 }
 
                 if ($newType !== '' && $newType !== $oldType) {
-                    $this->syncSchemaWorkTypeRenameForSchool(
+                    $this->syncSchemaWorkTypeRenameForOwner(
                         $authUser,
                         $schoolyearId,
                         (string) $schemaId,
@@ -946,7 +936,7 @@ class TeachingController extends Controller
         }
     }
 
-    private function syncSchemaGradeRenamesForSchool(
+    private function syncSchemaGradeRenamesForOwner(
         User $authUser,
         ?int $schoolyearId,
         string $schemaId,
@@ -999,7 +989,7 @@ class TeachingController extends Controller
             });
     }
 
-    private function syncSchemaWorkTypeRenameForSchool(
+    private function syncSchemaWorkTypeRenameForOwner(
         User $authUser,
         ?int $schoolyearId,
         string $schemaId,
@@ -1017,7 +1007,7 @@ class TeachingController extends Controller
             ->update(['type' => $newType]);
     }
 
-    private function syncSchemaCategoryEvaluationNamesForSchool(
+    private function syncSchemaCategoryEvaluationNamesForOwner(
         User $authUser,
         ?int $schoolyearId,
         Collection $previousSchemas,
@@ -1163,14 +1153,11 @@ class TeachingController extends Controller
         string $schemaId
     ): \Closure {
         return function (Builder $query) use ($authUser, $schoolyearId, $schemaId): void {
-            $query->whereHas('teachingCourse', function (Builder $courseQuery) use ($authUser, $schoolyearId, $schemaId) {
-                $courseQuery->where('school_id', $authUser->school_id)
-                    ->where('teaching_schema_id', $schemaId);
-
-                if ($schoolyearId !== null) {
-                    $courseQuery->where('schoolyear_id', $schoolyearId);
-                }
-            });
+            $query->whereHas('teachingCourse', fn (Builder $courseQuery) => $courseQuery
+                ->where('school_id', $authUser->school_id)
+                ->where('user_id', $authUser->id)
+                ->where('schoolyear_id', $schoolyearId)
+                ->where('teaching_schema_id', $schemaId));
         };
     }
 

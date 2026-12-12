@@ -1,5 +1,5 @@
 <template>
-    <div class="admin-tile-navigation" :class="{ 'admin-tile-navigation--teaching-preview': showTeachingPreview }">
+    <div class="admin-tile-navigation">
         <div class="admin-tile-navigation__toolbar">
             <div class="admin-tile-navigation__preferences">
                 <div class="admin-tile-navigation__schemes" role="group" aria-label="Farbschema" :aria-busy="colorSchemePending">
@@ -34,7 +34,6 @@
             <nav
                 v-if="sections[0].items.length"
                 class="admin-tile-navigation__actions"
-                :class="{ 'admin-tile-navigation__actions--profile-address': profileEmail }"
                 aria-label="Kontofunktionen">
                 <AdminMenuTile
                     v-for="item in sections[0].items"
@@ -53,8 +52,8 @@
         </div>
 
         <nav class="admin-tile-navigation__modules" aria-label="Module und Verwaltung">
-            <section v-for="section in moduleSections" :key="section.title" :class="section.color" :aria-label="section.title">
-                <h2>{{ section.title }}</h2>
+            <section v-for="section in moduleSections" :key="section.title" class="admin-tile-panel" :class="section.color" :aria-label="section.title">
+                <h2 class="admin-tile-panel__heading">{{ section.title }}</h2>
                 <div class="admin-tile-navigation__grid">
                     <AdminMenuTile
                         v-for="item in section.items"
@@ -106,16 +105,17 @@ const layout = [
     { destinations: ['/admin/profile', 'logout'] },
     {
         title: 'Unterricht und Lernen',
-        color: 'tiles-teaching',
+        color: 'admin-tile-panel--blue',
         destinations: ['/admin/teaching', '/admin/teaching-tools/multiple-choice', '/admin/nachhilfe', '/admin/aba', '/admin/spiele', teachingPreviewTarget],
     },
     {
         title: 'Schulbetrieb',
+        color: 'admin-tile-panel--green',
         destinations: ['/admin/register_system', '/admin/students-timetables', '/admin/materials', '/admin/materials-v2', '/admin/restaurant'],
     },
     {
         title: 'Verwaltung und Hilfe',
-        color: 'tiles-system',
+        color: 'admin-tile-panel--orange',
         destinations: ['/admin', '/admin/settings', '/admin/groups', '/admin/speicher', '/admin/helpers', '/documentation/index.html'],
     },
 ]
@@ -159,7 +159,7 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
 .admin-tile-navigation {
     max-width: 1440px;
     margin-inline: auto;
-    padding: 16px clamp(15px, 4vw, 56px) 25px;
+    padding: 22px clamp(15px, 4vw, 56px) 32px;
     color: var(--v4-ink);
 }
 
@@ -167,19 +167,21 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 11px 20px;
+    justify-content: space-between;
+    gap: 12px 24px;
 }
 
 .admin-tile-navigation__preferences {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 12px;
+    gap: 8px;
     min-width: 0;
 }
 
 .admin-tile-navigation__animation {
-    min-height: 36px;
+    min-height: 40px;
+    border-radius: 10px;
     border-color: var(--v4-line);
     color: var(--v4-ink);
     background: var(--v4-card);
@@ -194,19 +196,30 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
 .admin-tile-navigation__schemes {
     display: flex;
     flex-wrap: wrap;
-    gap: 7px;
+    padding: 1px 3px;
+    border: 1px solid var(--v4-line);
+    border-radius: 10px;
+    background: var(--v4-card);
 }
 
 .admin-tile-navigation__scheme {
+    position: relative;
     display: grid;
-    width: 44px;
-    min-height: 32px;
+    width: 36px;
+    height: 36px;
     place-items: center;
-    border: 1px solid var(--swatch-border);
-    border-radius: 5px;
-    background: var(--swatch-surface);
+    border-radius: 7px;
     color: var(--swatch-ink);
     cursor: pointer;
+}
+
+.admin-tile-navigation__scheme::before {
+    position: absolute;
+    inset: 7px;
+    border: 1px solid var(--swatch-border);
+    border-radius: 50%;
+    background: var(--swatch-surface);
+    content: '';
 }
 
 .admin-tile-navigation__scheme[data-swatch="light"] {
@@ -239,54 +252,42 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
     --swatch-border: #643759;
 }
 
-.admin-tile-navigation__scheme[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--swatch-ink); }
+.admin-tile-navigation__scheme:hover { background: var(--v4-hover); }
+.admin-tile-navigation__scheme[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--v4-card), 0 0 0 3px var(--v4-emphasis); }
 .admin-tile-navigation__scheme[aria-disabled="true"] { cursor: progress; }
-.admin-tile-navigation__scheme:focus-visible { outline: 2px solid var(--v4-emphasis); outline-offset: 3px; }
+.admin-tile-navigation__scheme:focus-visible { outline: 2px solid var(--v4-emphasis); outline-offset: -2px; }
 .admin-tile-navigation__scheme[aria-pressed="false"] .admin-tile-navigation__choice-check { visibility: hidden; }
 
-.admin-tile-navigation__actions, .admin-tile-navigation__grid { display: grid; gap: 12px; }
 .admin-tile-navigation__actions {
-    flex: 1 1 460px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 8px;
     min-width: 0;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 }
 
 .admin-tile-navigation__profile-email {
     color: var(--v4-muted);
-    font-size: .85rem;
+    font-size: .8rem;
     line-height: 1.3;
     overflow-wrap: anywhere;
 }
 
-.admin-tile-navigation__modules { display: grid; gap: 22px; margin-top: 25px; }
-.admin-tile-navigation__modules h2 {
-    display: flex;
-    align-items: center;
+.admin-tile-navigation__modules {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    align-items: start;
     gap: 16px;
-    margin-bottom: 10px;
-    font-size: 1.25rem;
-    line-height: 1.35;
-    font-weight: 700;
+    margin-top: 24px;
 }
 
-.admin-tile-navigation__modules h2::after { content: ''; height: 1px; flex: 1; background: var(--v4-line); }
-.admin-tile-navigation__grid { grid-template-columns: repeat(var(--section-columns, 5), minmax(0, 1fr)); }
-.tiles-teaching { --tile-ink: var(--v4-teaching-ink); --tile-tint: var(--v4-teaching-tint); }
-.admin-tile-navigation--teaching-preview .tiles-teaching { --section-columns: 6; }
-.tiles-system { --tile-ink: var(--v4-system-ink); --tile-tint: var(--v4-system-tint); --section-columns: 6; }
-
-@media (max-width: 1099px) {
-    .tiles-system, .admin-tile-navigation--teaching-preview .tiles-teaching { --section-columns: 3; }
-}
-
-@media (max-width: 900px) {
-    .admin-tile-navigation__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.admin-tile-navigation__grid {
+    display: grid;
+    padding: 5px 8px;
 }
 
 @media (max-width: 520px) {
-    .admin-tile-navigation { padding-top: 12px; }
-    .admin-tile-navigation__actions, .admin-tile-navigation__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .admin-tile-navigation__actions > :last-child:nth-child(3) { grid-column: 1 / -1; }
-    .admin-tile-navigation__actions--profile-address { grid-template-columns: minmax(0, 1fr); }
+    .admin-tile-navigation { padding-top: 14px; }
+    .admin-tile-navigation__modules { gap: 12px; margin-top: 16px; }
 }
 </style>

@@ -7,6 +7,7 @@ use App\Models\NetworkDeviceAnswerKey;
 use App\Models\NetworkTestQuestion;
 use App\Models\User;
 use App\Services\Teaching\TeachingToolsSchoolScope;
+use App\Services\UserService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,7 +16,7 @@ use Illuminate\Support\Facades\DB;
 
 class NetworkTestQuestionController extends Controller
 {
-    public function __construct(private TeachingToolsSchoolScope $schoolScope) {}
+    public function __construct(private TeachingToolsSchoolScope $schoolScope, private UserService $accounts) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -38,7 +39,12 @@ class NetworkTestQuestionController extends Controller
         if ($request->has('school_scope')) {
             $questions->makeVisible('school_id');
         }
-        $data = $device ? ['school_id' => $schoolId, 'questions' => $questions] : $questions;
+        $data = $device ? [
+            'school_id' => $schoolId,
+            'questions' => $questions,
+            'manageable_school_ids' => $accounts->filter($this->canManageDeviceQuestions(...))
+                ->pluck('school_id')->map(fn ($id): int => (int) $id)->unique()->values(),
+        ] : $questions;
         if ($device && $schoolId === null) {
             $initialized = NetworkDeviceAnswerKey::query()->whereIn('school_id', $schoolIds)
                 ->where('questions_initialized', true)->pluck('school_id');
@@ -52,6 +58,7 @@ class NetworkTestQuestionController extends Controller
     {
         $teacher = $this->schoolScope->target($request, $this->teacher(), 'target_school_id');
         $device = $this->isDeviceSection($request);
+        abort_if($device && ! $this->canManageDeviceQuestions($teacher), 403);
         $schoolId = (int) $teacher->school_id;
         $data = $this->validated($request);
         if ($device) {
@@ -60,10 +67,17 @@ class NetworkTestQuestionController extends Controller
             NetworkDeviceAnswerKey::initializeQuestionsForSchool($schoolId);
         }
 
-        $question = NetworkTestQuestion::query()->create($data + [
-            'user_id' => $device ? null : $teacher->id,
-            'school_id' => $schoolId,
-        ]);
+        $question = DB::transaction(function () use ($data, $teacher, $device, $schoolId): NetworkTestQuestion {
+            $question = NetworkTestQuestion::query()->create($data + [
+                'user_id' => $device ? null : $teacher->id,
+                'school_id' => $schoolId,
+            ]);
+            if ($device) {
+                $this->accounts->recordSecurityEvent($teacher, 'network_device_question_created', $question->id, [], $this->questionVersion($question));
+            }
+
+            return $question;
+        }, 3);
         if ($request->has('target_school_id')) {
             $question->makeVisible('school_id');
         }
@@ -75,11 +89,16 @@ class NetworkTestQuestionController extends Controller
     {
         $teacher = $this->schoolScope->target($request, $this->teacher(), 'target_school_id');
         $device = $this->isDeviceSection($request);
+        abort_if($device && ! $this->canManageDeviceQuestions($teacher), 403);
         $entry = DB::transaction(function () use ($request, $teacher, $device, $question): NetworkTestQuestion {
             $entry = $this->editableQuestion($request, $teacher, $device, $question);
+            $before = $this->questionVersion($entry);
             $entry->fill($this->validated($request));
             $entry->revision++;
             $entry->save();
+            if ($device) {
+                $this->accounts->recordSecurityEvent($teacher, 'network_device_question_updated', $entry->id, $before, $this->questionVersion($entry));
+            }
 
             return $entry;
         }, 3);
@@ -91,8 +110,13 @@ class NetworkTestQuestionController extends Controller
     {
         $teacher = $this->schoolScope->target($request, $this->teacher(), 'target_school_id');
         $device = $this->isDeviceSection($request);
+        abort_if($device && ! $this->canManageDeviceQuestions($teacher), 403);
         DB::transaction(function () use ($request, $teacher, $device, $question): void {
-            $this->editableQuestion($request, $teacher, $device, $question)->delete();
+            $entry = $this->editableQuestion($request, $teacher, $device, $question);
+            $entry->delete();
+            if ($device) {
+                $this->accounts->recordSecurityEvent($teacher, 'network_device_question_deleted', $entry->id, $this->questionVersion($entry), []);
+            }
         }, 3);
 
         return response()->noContent();
@@ -101,6 +125,16 @@ class NetworkTestQuestionController extends Controller
     private function isDeviceSection(Request $request): bool
     {
         return $request->routeIs('admin.teaching-tools.network-device-questions.*');
+    }
+
+    private function canManageDeviceQuestions(User $user): bool
+    {
+        return $user->hasAnyRole(['admin', 'super_admin', 'teaching_admin']);
+    }
+
+    private function questionVersion(NetworkTestQuestion $question): array
+    {
+        return $question->only(['question', 'answer', 'revision']);
     }
 
     private function teacher(): User

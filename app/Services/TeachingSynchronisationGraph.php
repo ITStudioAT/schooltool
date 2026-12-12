@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Casts\Import116HistorySnapshot;
 use App\Models\User;
 use App\Support\TeachingCourseNotificationKey;
 use Egulias\EmailValidator\EmailValidator;
@@ -133,7 +134,7 @@ class TeachingSynchronisationGraph
             : $query->whereIn($scope[1], array_column($tables[$scope[0]], 'id'));
     }
 
-    public function capture(Connection $connection, int $schoolId, bool $lock = false, bool $target = false): array
+    public function capture(Connection $connection, int $schoolId, bool $lock = false, bool $target = false, ?Encrypter $sourceEncrypter = null): array
     {
         $schema = $connection->getSchemaBuilder();
         $state = ['tables' => [], 'columns' => [], 'foreign_keys' => [], 'max_ids' => []];
@@ -152,6 +153,9 @@ class TeachingSynchronisationGraph
                 $query->lockForUpdate();
             }
             $state['tables'][$table] = $query->get()->map(fn (object $row): array => (array) $row)->all();
+            if ($table === 'import116_run_changes' && ! $target) {
+                $state['tables'][$table] = array_map(fn (array $row): array => Import116HistorySnapshot::portableRow($row, $sourceEncrypter), $state['tables'][$table]);
+            }
             $state['columns'][$table] = $schema->getColumns($table);
             $state['foreign_keys'][$table] = $schema->getForeignKeys($table);
             if ($table === self::NOTIFICATION_READS || isset(self::TOOL_REFERENCES[$table])) {

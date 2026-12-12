@@ -609,6 +609,46 @@ test('reports title page images when the docx contains an image on the title pag
         ->assertHeader('content-type', 'image/png');
 });
 
+test('only serves raster title page assets with a sandboxed response and detected content type', function (): void {
+    $user = createAbaTeacher($this->school, $this->schoolyear);
+    $aba = Aba::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $user->id,
+    ]);
+    $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2kAAAAASUVORK5CYII=', true);
+    $path = 'aba-tests/title-page-image';
+    $disk = Storage::disk('local');
+    $disk->put($path, $png);
+    $run = AbaAnalysisRun::query()->create([
+        'aba_id' => $aba->id,
+        'created_by_user_id' => $user->id,
+        'status' => AbaAnalysisRun::STATUS_COMPLETED,
+        'status_message' => AbaAnalysisRun::EXTRACTION_STATUS_MESSAGE_PREFIX,
+        'summary' => ['sections' => [[
+            'key' => 'title_page',
+            'title_page' => ['images' => [[
+                'asset_path' => $path,
+                'asset_disk' => 'local',
+                'asset_filename' => 'title.svg',
+                'asset_mime_type' => 'image/svg+xml',
+            ]]],
+        ]]],
+    ]);
+
+    $url = "/api/admin/abas/{$aba->id}/extraction-runs/{$run->id}/title-page-assets/0";
+    $preview = $this->actingAs($user, 'sanctum')->get($url)
+        ->assertOk()
+        ->assertHeader('Content-Type', 'image/png')
+        ->assertHeader('Content-Disposition', 'inline; filename="titelbild-0.png"')
+        ->assertHeader('X-Content-Type-Options', 'nosniff')
+        ->assertHeader('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'self'");
+    expect($preview->streamedContent())->toBe($png);
+
+    $disk->put($path, '<svg xmlns="http://www.w3.org/2000/svg"><title>Logo</title></svg>');
+    $this->get($url)->assertNotFound();
+});
+
 test('extracts a multi-line school block from the title page', function () {
     $user = createAbaTeacher($this->school, $this->schoolyear);
     $aba = Aba::factory()->create([

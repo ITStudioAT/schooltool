@@ -24,6 +24,19 @@ vi.mock('@/stores/admin/teaching/SchoolHourStore', () => ({
 }))
 
 describe('Teaching page navigation', () => {
+    it('treats a selected curriculum as a detail page until the route returns to the list', () => {
+        const isCurriculumDetail = (Teaching as any).computed.isCurriculumDetail
+        const context = {
+            curriculaEnabled: true,
+            main_action: 'curricula',
+            $route: { query: { curriculum: '5' } },
+        }
+
+        expect(isCurriculumDetail.call(context)).toBe(true)
+        expect(isCurriculumDetail.call({ ...context, main_action: 'search' })).toBe(false)
+        expect(isCurriculumDetail.call({ ...context, $route: { query: {} } })).toBe(false)
+    })
+
     it('removes the curricula menu and redirects direct navigation when disabled', () => {
         const methods = (Teaching as any).methods
         const computed = (Teaching as any).computed
@@ -197,7 +210,6 @@ describe('Teaching page navigation', () => {
             'overview',
             'search',
             'curricula',
-            'datensicherung',
             'settings',
             'administration',
         ])
@@ -604,37 +616,6 @@ describe('Teaching page navigation', () => {
         expect(courseStore.show_works).toBe(false)
         expect(ctx.selected_courseDate).toBeNull()
         expect(ctx.action_2).toBe('')
-    })
-
-    it('opens the datensicherung page from navigation', () => {
-        const routerReplace = vi.fn()
-        const ctx = {
-            isNavigationLocked: false,
-            main_action: 'overview',
-            settings_view_key: 0,
-            $router: { replace: routerReplace },
-            $route: { query: {} },
-            navigateTo(section: string) {
-                return (Teaching as any).methods.navigateTo.call(this, section)
-            },
-            openSettings: (Teaching as any).methods.openSettings,
-        }
-
-        ;(Teaching as any).methods.handleNavigation.call(ctx, 'datensicherung')
-
-        expect(ctx.main_action).toBe('datensicherung')
-        expect(routerReplace).toHaveBeenCalledWith({ path: '/admin/teaching/datensicherung', query: {} })
-    })
-
-    it('renders the datensicherung navigation item and component hook', async () => {
-        const source = await import('node:fs/promises').then((fs) =>
-            fs.readFile('resources/js/pages/admin/teaching/Teaching.vue', 'utf8')
-        )
-
-        expect(source).toContain("key: 'datensicherung'")
-        expect(source).toContain("label: 'Datensicherung'")
-        expect(source).toContain('<DataBackup v-if="main_action === \'datensicherung\'" />')
-        expect(source).toContain("const DataBackup = defineAsyncComponent(() => import('./backup/DataBackup.vue'))")
     })
 
     it('uses the branded header and keeps lesson information in the section below', async () => {

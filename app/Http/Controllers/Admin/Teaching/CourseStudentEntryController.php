@@ -293,7 +293,7 @@ class CourseStudentEntryController extends Controller
             'ready' => $ready,
             'created_at' => $course_student_entry->created_at?->toISOString(),
             'eduflow_recipients' => $definition?->eduflow_info && $definition->sokratesEarlyWarning()
-                ? $notifications->eduflowRecipients($course, $student) : null,
+                ? $notifications->eduflowRecipients($course, $student, $actor) : null,
         ])->header('Cache-Control', 'private, no-store');
     }
 

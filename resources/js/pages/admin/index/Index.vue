@@ -1,8 +1,8 @@
 <template>
     <div v-if="config && config.is_auth" class="admin-dashboard-page" :class="{ 'admin-dashboard-page--v4': v4Overview }">
         <v-container fluid class="admin-dashboard-page__content">
-            <header class="admin-dashboard-page__onebar">
-                <div class="admin-dashboard-page__brand">
+            <header class="admin-dashboard-page__onebar" :class="{ 'admin-tile-panel admin-tile-panel--green': v4Overview }">
+                <div class="admin-dashboard-page__brand admin-tile-panel__heading">
                     <div class="admin-dashboard-page__brand-mark">
                         <v-icon icon="mdi-school-outline" size="21" />
                     </div>
@@ -38,12 +38,12 @@
                 </div>
 
                 <div
-                    v-if="config?.selected_school?.long_name || config?.selected_school?.name || config?.user?.last_name || config?.user?.first_name || config?.user?.email"
+                    v-if="config?.selected_school?.long_name || config?.selected_school?.name || (!v4Overview && dashboardAccountLabel)"
                     class="admin-dashboard-page__metadata">
                     <span v-if="config?.selected_school?.long_name || config?.selected_school?.name" class="admin-dashboard-page__meta-chip">
                         {{ config?.selected_school?.long_name || config?.selected_school?.name }}
                     </span>
-                    <span v-if="dashboardAccountLabel" class="admin-dashboard-page__meta-user"
+                    <span v-if="!v4Overview && dashboardAccountLabel" class="admin-dashboard-page__meta-user"
                         :title="dashboardAccountLabel">{{ dashboardAccountLabel }}</span>
                 </div>
 
@@ -140,17 +140,13 @@
                 </section>
 
                 <div class="admin-dashboard-page__overview-grid">
-                    <v-card flat border rounded="xl" class="admin-dashboard-page__panel admin-dashboard-page__version-panel">
+                    <v-card flat border rounded="xl" class="admin-dashboard-page__panel admin-dashboard-page__version-panel"
+                        :class="{ 'admin-tile-panel admin-tile-panel--blue': v4Overview }">
                         <v-card-text class="pa-0">
-                            <div class="admin-dashboard-page__version-heading">
-                                <div>
-                                    <component
-                                        :is="config.admin_tile_navigation_enabled ? 'h2' : 'h1'"
-                                        class="admin-dashboard-page__section-title">Aktuelle Version</component>
-                                    <div class="admin-dashboard-page__app-version" data-testid="app-version">
-                                        {{ appVersion }}
-                                    </div>
-                                </div>
+                            <div class="admin-dashboard-page__version-heading admin-tile-panel__heading">
+                                <component
+                                    :is="config.admin_tile_navigation_enabled ? 'h2' : 'h1'"
+                                    class="admin-dashboard-page__section-title">Aktuelle Version</component>
                                 <v-btn
                                     size="small"
                                     variant="text"
@@ -161,6 +157,11 @@
                                     @click="version_details_visible = !version_details_visible">
                                     {{ version_details_visible ? 'Weniger anzeigen' : 'Mehr anzeigen' }}
                                 </v-btn>
+                            </div>
+
+                            <div class="admin-dashboard-page__version-summary">
+                                <v-icon v-if="v4Overview" class="admin-dashboard-page__summary-icon" icon="mdi-package-variant-closed" aria-hidden="true" />
+                                <span class="admin-dashboard-page__app-version" data-testid="app-version">{{ appVersion }}</span>
                             </div>
 
                             <div
@@ -196,8 +197,9 @@
                         </v-card-text>
                     </v-card>
 
-                    <v-card flat border rounded="xl" class="admin-dashboard-page__panel admin-dashboard-page__account-panel">
-                        <div class="admin-dashboard-page__account-heading">
+                    <v-card flat border rounded="xl" class="admin-dashboard-page__panel admin-dashboard-page__account-panel"
+                        :class="{ 'admin-tile-panel admin-tile-panel--orange': v4Overview }">
+                        <div class="admin-dashboard-page__account-heading admin-tile-panel__heading">
                             <h2 class="admin-dashboard-page__section-title">Angemeldeter Benutzer</h2>
                             <v-btn
                                 size="small"
@@ -212,6 +214,7 @@
                         </div>
 
                         <div class="admin-dashboard-page__account">
+                            <v-icon v-if="v4Overview" class="admin-dashboard-page__summary-icon" icon="mdi-account-outline" aria-hidden="true" />
                             <div class="admin-dashboard-page__account-copy">
                                 <strong class="admin-dashboard-page__account-name">
                                     {{ config?.user?.last_name }} {{ config?.user?.first_name }}
@@ -234,13 +237,17 @@
                     </v-card>
                 </div>
 
-                <ConnectionStatusCard v-if="config?.is_auth && isAllowed(['super_admin'])" :key="config?.user?.id" @status-change="connections_status = $event" />
+                <ConnectionStatusCard
+                    v-if="config?.is_auth && isAllowed(['super_admin'])"
+                    :key="config?.user?.id"
+                    :class="{ 'admin-tile-panel admin-tile-panel--blue': v4Overview }"
+                    @status-change="connections_status = $event" />
 
                 <section class="admin-dashboard-page__licences" aria-labelledby="licences-heading">
                 <div class="admin-dashboard-page__licence-heading">
                     <div>
                         <h2 id="licences-heading" class="admin-dashboard-page__licence-title">Lizenzen</h2>
-                        <p>Verfügbare Tools für die Schule und deinen Account.</p>
+                        <p v-if="!v4Overview">Verfügbare Tools für die Schule und deinen Account.</p>
                     </div>
                     <div class="admin-dashboard-page__licence-summary">
                         <span>{{ activeLicenceCount }} aktiv</span>
@@ -251,10 +258,11 @@
                 </div>
 
                 <div class="admin-dashboard-page__licence-grid">
-                    <v-card flat border rounded="xl" class="admin-dashboard-page__panel admin-dashboard-page__licence-panel">
-                        <div class="admin-dashboard-page__licence-panel-heading">
+                    <v-card flat border rounded="xl" class="admin-dashboard-page__panel admin-dashboard-page__licence-panel"
+                        :class="{ 'admin-tile-panel admin-tile-panel--green': v4Overview }">
+                        <div class="admin-dashboard-page__licence-panel-heading admin-tile-panel__heading">
                             <div>
-                                <div class="admin-dashboard-page__eyebrow">Schule</div>
+                                <div v-if="!v4Overview" class="admin-dashboard-page__eyebrow">Schule</div>
                                 <h3>Schullizenzen</h3>
                             </div>
                             <span>{{ schoolLicencesWithSchoolLicence.length }}</span>
@@ -290,10 +298,11 @@
                         </div>
                     </v-card>
 
-                    <v-card flat border rounded="xl" class="admin-dashboard-page__panel admin-dashboard-page__licence-panel">
-                        <div class="admin-dashboard-page__licence-panel-heading">
+                    <v-card flat border rounded="xl" class="admin-dashboard-page__panel admin-dashboard-page__licence-panel"
+                        :class="{ 'admin-tile-panel admin-tile-panel--green': v4Overview }">
+                        <div class="admin-dashboard-page__licence-panel-heading admin-tile-panel__heading">
                             <div>
-                                <div class="admin-dashboard-page__eyebrow">Persönlich</div>
+                                <div v-if="!v4Overview" class="admin-dashboard-page__eyebrow">Persönlich</div>
                                 <h3>Meine Lizenzen</h3>
                             </div>
                             <span>{{ myLicenceEntries.length }}</span>
@@ -1410,61 +1419,6 @@ export default {
     padding: 28px 34px 40px;
 }
 
-.admin-dashboard-page--v4 {
-    background: transparent;
-    color: var(--v4-ink);
-}
-.admin-dashboard-page--v4 .admin-dashboard-page__main {
-    max-width: none;
-    padding: 14px 0 0;
-}
-.admin-dashboard-page--v4 .admin-dashboard-page__onebar,
-.admin-dashboard-page--v4 .admin-dashboard-page__panel,
-.admin-dashboard-page--v4 :deep(.connections-card) {
-    color: var(--v4-ink);
-    border: 1px solid var(--v4-line);
-    border-radius: 12px !important;
-    background: var(--v4-card);
-    box-shadow: none;
-}
-.admin-dashboard-page--v4 .admin-dashboard-page__onebar { padding: 12px 16px; }
-.admin-dashboard-page--v4 .admin-dashboard-page__health {
-    display: flex;
-    border-color: var(--v4-line);
-}
-.admin-dashboard-page--v4 .admin-dashboard-page__brand-mark,
-.admin-dashboard-page--v4 .admin-dashboard-page__licence-symbol {
-    color: var(--v4-system-ink);
-    background: var(--v4-system-tint);
-    box-shadow: none;
-}
-.admin-dashboard-page--v4 .admin-dashboard-page__section-title,
-.admin-dashboard-page--v4 .admin-dashboard-page__licence-title,
-.admin-dashboard-page--v4 .admin-dashboard-page__account-copy .admin-dashboard-page__account-name { color: var(--v4-ink); }
-.admin-dashboard-page--v4 .admin-dashboard-page__app-version { color: var(--v4-system-ink); }
-.admin-dashboard-page--v4 .admin-dashboard-page__eyebrow,
-.admin-dashboard-page--v4 .admin-dashboard-page__health-detail,
-.admin-dashboard-page--v4 .admin-dashboard-page__meta-user,
-.admin-dashboard-page--v4 .admin-dashboard-page__about-section h2,
-.admin-dashboard-page--v4 .admin-dashboard-page__about-section dt,
-.admin-dashboard-page--v4 .admin-dashboard-page__account-copy span,
-.admin-dashboard-page--v4 .admin-dashboard-page__licence-heading p,
-.admin-dashboard-page--v4 .admin-dashboard-page__licence-copy span,
-.admin-dashboard-page--v4 .admin-dashboard-page__empty span { color: var(--v4-muted); }
-.admin-dashboard-page--v4 .admin-dashboard-page__meta-chip,
-.admin-dashboard-page--v4 .admin-dashboard-page__role,
-.admin-dashboard-page--v4 .admin-dashboard-page__tech-item,
-.admin-dashboard-page--v4 .admin-dashboard-page__licence-list { background: var(--v4-hover); }
-.admin-dashboard-page--v4 .admin-dashboard-page__meta-chip,
-.admin-dashboard-page--v4 .admin-dashboard-page__role,
-.admin-dashboard-page--v4 .admin-dashboard-page__tech-item span { color: var(--v4-muted); }
-.admin-dashboard-page--v4 .admin-dashboard-page__tech-item strong,
-.admin-dashboard-page--v4 .admin-dashboard-page__licence-panel-heading h3,
-.admin-dashboard-page--v4 .admin-dashboard-page__licence-copy strong { color: var(--v4-ink); }
-.admin-dashboard-page--v4 .admin-dashboard-page__about-section,
-.admin-dashboard-page--v4 .admin-dashboard-page__about-section dl > div,
-.admin-dashboard-page--v4 .admin-dashboard-page__licence-row { border-color: var(--v4-line); }
-
 .admin-dashboard-page__diagnostics {
     margin-bottom: 12px;
     padding: 18px 20px;
@@ -1980,5 +1934,182 @@ export default {
         grid-column: 2;
         justify-self: start;
     }
+}
+
+.admin-dashboard-page--v4 { min-height: 0; background: transparent; color: var(--v4-ink); }
+.admin-dashboard-page--v4 .admin-dashboard-page__content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding-top: 6px;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__main { display: contents; }
+.admin-dashboard-page--v4 .admin-dashboard-page__overview-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+    gap: 16px;
+    align-items: start;
+    min-width: 0;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__onebar,
+.admin-dashboard-page--v4 .admin-dashboard-page__panel { padding: 0; min-height: 0; border-color: var(--v4-line); }
+.admin-dashboard-page--v4 .admin-dashboard-page__onebar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 16px;
+    padding: 22px;
+    background: linear-gradient(115deg, var(--v4-school-tint), var(--v4-card) 86%);
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__brand-mark { display: none; }
+.admin-dashboard-page--v4 .admin-dashboard-page__brand {
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: .95rem;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__panel { background: var(--v4-card); color: var(--v4-ink); }
+.admin-dashboard-page--v4 .admin-dashboard-page__overview-title,
+.admin-dashboard-page--v4 .admin-dashboard-page__section-title,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-panel-heading h3 { margin: 0; color: inherit; font: inherit; }
+.admin-dashboard-page--v4 .admin-dashboard-page__version-heading,
+.admin-dashboard-page--v4 .admin-dashboard-page__account-heading,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-panel-heading {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    margin: 0;
+    padding: 14px 16px 10px;
+    background: transparent;
+    color: var(--v4-ink);
+    font-size: 1rem;
+}
+.admin-dashboard-page--v4 .admin-tile-panel__heading :deep(.v-btn) {
+    flex-shrink: 0;
+    height: 24px;
+    margin: 0;
+    padding-inline: 5px;
+    color: var(--v4-muted) !important;
+}
+
+.admin-dashboard-page--v4 .admin-dashboard-page__health,
+.admin-dashboard-page--v4 .admin-dashboard-page__version-summary,
+.admin-dashboard-page--v4 .admin-dashboard-page__account {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 58px;
+    margin: 0;
+    padding: 11px 16px;
+    border: 0;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__health {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    gap: 16px;
+    padding: 0;
+    min-height: 56px;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__summary-icon,
+.admin-dashboard-page--v4 .admin-dashboard-page__health-icon,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-symbol {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    border-radius: 9px;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__summary-icon,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-symbol {
+    background: var(--tile-tint);
+    color: var(--tile-ink);
+    font-size: 20px;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__health-icon {
+    width: 52px;
+    height: 52px;
+    flex-basis: 52px;
+    border-radius: 14px;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__health-icon .v-icon { font-size: 23px !important; }
+.admin-dashboard-page--v4 .admin-dashboard-page__health-title,
+.admin-dashboard-page--v4 .admin-dashboard-page__app-version,
+.admin-dashboard-page--v4 .admin-dashboard-page__account-copy .admin-dashboard-page__account-name,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-copy strong {
+    margin: 0;
+    color: var(--v4-ink);
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.25;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__health-detail,
+.admin-dashboard-page--v4 .admin-dashboard-page__account-copy span,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-copy span { margin-top: 2px; color: var(--v4-muted); font-size: .85rem; }
+.admin-dashboard-page--v4 .admin-dashboard-page__health-title {
+    font-size: clamp(1.35rem, 3vw, 2rem);
+    font-weight: 700;
+    letter-spacing: -.025em;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__health-detail { margin-top: 5px; line-height: 1.4; }
+.admin-dashboard-page--v4 .admin-dashboard-page__version-summary,
+.admin-dashboard-page--v4 .admin-dashboard-page__account { padding-top: 4px; padding-bottom: 15px; }
+.admin-dashboard-page--v4 .admin-dashboard-page__account-copy :is(strong, span),
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-copy :is(strong, span) { white-space: normal; overflow-wrap: anywhere; }
+.admin-dashboard-page--v4 .admin-dashboard-page__metadata {
+    grid-column: 2;
+    grid-row: 1;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__diagnosis-trigger {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin: 0;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__version-details,
+.admin-dashboard-page--v4 .admin-dashboard-page__account-details {
+    margin: 0 16px;
+    padding: 12px 0 16px;
+    border-top: 1px solid var(--v4-line);
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__tech-grid,
+.admin-dashboard-page--v4 .admin-dashboard-page__about-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.admin-dashboard-page--v4 :is(.admin-dashboard-page__eyebrow, .admin-dashboard-page__about-section h2, .admin-dashboard-page__about-section dt, .admin-dashboard-page__tech-item span, .admin-dashboard-page__empty) { color: var(--v4-muted); }
+.admin-dashboard-page--v4 :is(.admin-dashboard-page__tech-item, .admin-dashboard-page__meta-chip, .admin-dashboard-page__role) { background: var(--v4-hover); color: var(--v4-ink); }
+.admin-dashboard-page--v4 :is(.admin-dashboard-page__about-section, .admin-dashboard-page__about-section dl > div) { border-color: var(--v4-line); }
+.admin-dashboard-page--v4 .admin-dashboard-page__tech-item strong { color: var(--v4-ink); }
+
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-heading {
+    min-height: 0;
+    align-items: baseline;
+    flex-flow: row wrap;
+    gap: 8px;
+    padding: 4px 0 12px;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-title { margin: 0; font-size: 1.15rem; }
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; align-items: start; }
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-list { padding: 5px 16px; gap: 0; }
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-row { min-height: 58px; padding: 8px 0; border: 0; border-radius: 0; }
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-row + .admin-dashboard-page__licence-row { border-top: 1px solid var(--v4-line); }
+.admin-dashboard-page--v4 .admin-dashboard-page__empty { min-height: 58px; background: transparent; }
+
+@media (min-width: 920px) {
+    .admin-dashboard-page--v4 .admin-dashboard-page__content {
+        grid-template-columns: minmax(0, 1fr) minmax(276px, .39fr);
+        align-items: start;
+    }
+    .admin-dashboard-page--v4 :is(.admin-dashboard-page__onebar, .admin-dashboard-page__diagnostics, .admin-dashboard-page__licences),
+    .admin-dashboard-page--v4 :deep(.connections-card) { grid-column: 1; }
+    .admin-dashboard-page--v4 .admin-dashboard-page__overview-grid {
+        grid-column: 2;
+        grid-row: 1 / span 3;
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 480px) {
+    .admin-dashboard-page--v4 .admin-dashboard-page__onebar { padding: 16px; }
+    .admin-dashboard-page--v4 .admin-dashboard-page__health { gap: 12px; }
+    .admin-dashboard-page--v4 .admin-dashboard-page__metadata { max-width: 120px; }
+    .admin-dashboard-page--v4 .admin-dashboard-page__meta-chip { line-height: 1.25; }
 }
 </style>

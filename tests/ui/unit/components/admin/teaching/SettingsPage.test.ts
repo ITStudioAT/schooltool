@@ -4,6 +4,21 @@ import { resolve } from 'node:path'
 import Settings from '@/pages/admin/teaching/settings/Settings.vue'
 
 describe('Teaching settings page', () => {
+    it('opens school backups only for roles allowed to manage them', () => {
+        const computed = (Settings as any).computed
+        const context = {
+            config: { roles: ['teacher'] },
+            $route: { query: { panel: 'backup', scope: 'school' } },
+            get canManageSchoolBackups() { return computed.canManageSchoolBackups.call(this) },
+        }
+
+        expect(computed.backupScope.get.call(context)).toBe('personal')
+        for (const role of ['admin', 'teaching_admin', 'super_admin']) {
+            context.config.roles = [role]
+            expect(computed.backupScope.get.call(context)).toBe('school')
+        }
+    })
+
     it('saves the attendance display choice without modifying course attendance and avoids duplicate saves', async () => {
         const saveSettings = vi.fn().mockResolvedValue(true)
         const context = {
@@ -75,6 +90,7 @@ describe('Teaching settings page', () => {
         const panelsWithPermission = (Settings as any).computed.availablePanels.call(ctx)
 
         expect(panelsWithPermission.map((panel: { id: string }) => panel.id)).toEqual([
+            'display',
             'basic',
             'entries',
             'behaviour',
@@ -82,7 +98,6 @@ describe('Teaching settings page', () => {
             'schemas',
             'my_holidays',
             'backup',
-            'display',
         ])
     })
 
@@ -95,27 +110,14 @@ describe('Teaching settings page', () => {
         const panels = (Settings as any).computed.availablePanels.call(ctx)
 
         expect(panels.map((panel: { id: string }) => panel.id)).toEqual([
+            'display',
             'basic',
             'entries',
             'notifications',
             'schemas',
             'my_holidays',
             'backup',
-            'display',
         ])
-    })
-
-    it('shows the active schoolyear label for the toolbar buttons', () => {
-        const ctx = {
-            config: {
-                selected_schoolyear: {
-                    name: 'Schuljahr 2025/26',
-                    concerns: '2025/26',
-                },
-            },
-        }
-
-        expect((Settings as any).computed.activeSchoolyearLabel.call(ctx)).toBe('Schuljahr 2025/26')
     })
 
     it('removes legacy settings panels from schoolyear 2026/27 onward', () => {
@@ -134,11 +136,11 @@ describe('Teaching settings page', () => {
 
         expect(usesLegacyTeachingSettings).toBe(false)
         expect(panels.map((panel: { id: string }) => panel.id)).toEqual([
+            'display',
             'basic',
             'entries',
             'my_holidays',
             'backup',
-            'display',
         ])
     })
 
@@ -432,11 +434,6 @@ describe('Teaching settings page', () => {
         expect(source).toContain('<v-window-item value="entries">')
         expect(source).toContain('<Entries :key="config?.selected_schoolyear?.id || \'no-schoolyear\'" />')
         expect(source).toContain("{ id: 'entries', label: 'Einträge', icon: 'mdi-format-list-bulleted-type' }")
-        expect(source).toContain('activeSchoolyearLabel() {')
-        expect(source).toContain('<span class="teaching-settings-toolbar-btn-copy">')
-        expect(source).toContain("panel.id === 'backup' ? 'Alle Schuljahre' : activeSchoolyearLabel")
-        expect(source).toContain('background: rgba(15, 23, 42, 0.35);')
-        expect(source).toContain('border: 1px solid rgba(255, 255, 255, 0.18);')
         expect(source).toContain('prepend-icon="mdi-restore"')
         expect(source).toContain('@click="openSchemaResetDialog"')
         expect(source).toContain('prepend-icon="mdi-import"')

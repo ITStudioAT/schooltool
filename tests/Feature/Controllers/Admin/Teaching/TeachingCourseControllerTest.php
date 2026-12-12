@@ -17,6 +17,7 @@ use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\Teacher;
+use App\Models\TeachingClassHead;
 use App\Models\TeachingClassHeadEmail;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseDate;
@@ -1057,26 +1058,36 @@ describe('index', function () {
             ->and($studentPayload['login_at'])->toBe('24.03.2026  08:15');
     });
 
-    test('refreshes only last login dates for the authorized course using actual account links', function (): void {
+    test('refreshes last login dates only for eligible identities using actual account links', function (): void {
         $course = TeachingCourse::factory()->create([
             'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
-            'user_id' => $this->teacher->id, 'classes' => ['1A'], 'teaching_show_student_last_login' => true,
+            'user_id' => $this->teacher->id, 'classes' => ['1A'],
+            'teaching_show_student_age' => true, 'teaching_show_student_last_login' => true,
         ]);
         $attributes = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id];
         $account = User::factory()->create([...$attributes, 'login_at' => '2026-07-06 10:15:00']);
+        $directImport = Import116::factory()->importedBy($this->teacher)->create([...$attributes, 'user_id' => $account->id, 'class' => '1A']);
+        $account->forceFill(['import116_id' => $directImport->id])->save();
         $direct = $course->teachingCourseStudents()->create(['user_id' => $account->id]);
         $linked = User::factory()->create([...$attributes, 'login_at' => '2026-07-06 10:25:00']);
-        $import = Import116::factory()->importedBy($this->teacher)->create([...$attributes, 'user_id' => $linked->id]);
+        $import = Import116::factory()->importedBy($this->teacher)->create([...$attributes, 'user_id' => $linked->id, 'class' => '1A']);
         $importOnly = $course->teachingCourseStudents()->create(['import116_id' => $import->id]);
         $foreign = User::factory()->create(['school_id' => School::factory()->create()->id, 'login_at' => '2026-07-06 10:35:00']);
         $invalid = $course->teachingCourseStudents()->create(['user_id' => $foreign->id]);
         $url = "/api/admin/teaching/courses/{$course->id}";
 
         $this->actingAs($this->teacher, 'sanctum');
+        $unapproved = $this->getJson($url)->assertOk()->json('data.students');
+        $unapprovedStudent = collect($unapproved)->firstWhere('course_student_id', $importOnly->id);
+        expect($unapprovedStudent)->not->toBeNull();
+        expect(array_intersect(['email', 'phone', 'birth_date', 'age', 'login_at'], array_keys($unapprovedStudent)))->toBeEmpty();
+        $this->getJson($url.'/student-login-dates')->assertOk()->assertJsonPath('data.logins.0.login_at', null);
+
+        TeachingClassHead::query()->create([...$attributes, 'user_id' => $this->teacher->id, 'class_name' => '1A']);
         $initial = $this->getJson($url)->assertOk()->json('data.students');
         expect(collect($initial)->firstWhere('course_student_id', $direct->id)['login_at'])->toBe('06.07.2026  10:15')
             ->and(collect($initial)->firstWhere('course_student_id', $importOnly->id)['login_at'])->toBe('06.07.2026  10:25')
-            ->and(collect($initial)->firstWhere('course_student_id', $invalid->id)['login_at'])->toBeNull();
+            ->and(collect($initial)->firstWhere('course_student_id', $invalid->id))->toBeNull();
 
         $account->forceFill(['login_at' => '2026-07-07 00:05:00'])->save();
         $response = $this->getJson($url.'/student-login-dates')->assertOk()
@@ -2454,6 +2465,69 @@ describe('store', function () {
         ]);
 
         $response->assertStatus(201);
+    });
+
+    test('teacher course enrollment requires an official assignment to the pupils selected class', function () {
+        $this->actingAs($this->teacher, 'sanctum');
+        $pupil = Import116::factory()->importedBy($this->admin)->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'class' => '1A',
+        ]);
+        $payload = [
+            'title' => 'Course roster approval',
+            'classes' => ['1A'],
+            'teaching_schema_id' => $this->schemaId,
+            'students_info' => [['import116_id' => $pupil->id]],
+        ];
+
+        $this->postJson('/api/admin/teaching/courses', $payload)->assertForbidden();
+        $this->assertDatabaseMissing('teaching_courses', ['title' => $payload['title']]);
+
+        TeachingClassHead::query()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->teacher->id,
+            'class_name' => '1A',
+        ]);
+        $this->postJson('/api/admin/teaching/courses', [...$payload, 'classes' => ['2B']])->assertForbidden();
+
+        $response = $this->postJson('/api/admin/teaching/courses', $payload)->assertCreated();
+        $this->assertDatabaseHas('teaching_course_students', [
+            'teaching_course_id' => $response->json('id'),
+            'import116_id' => $pupil->id,
+            'user_id' => null,
+        ]);
+        $this->assertDatabaseMissing('users', ['school_id' => $this->school->id, 'email' => $pupil->email]);
+    });
+
+    test('school teaching administration can enroll an official pupil in another teachers course without creating an account', function () {
+        $this->actingAs($this->teachingAdmin, 'sanctum');
+        $course = TeachingCourse::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->teacher->id,
+            'classes' => ['1A'],
+        ]);
+        $pupil = Import116::factory()->importedBy($this->admin)->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'class' => '2B',
+        ]);
+
+        $this->putJson("/api/admin/teaching/courses/{$course->id}", [
+            'title' => $course->title,
+            'classes' => $course->classes,
+            'teaching_schema_id' => $this->schemaId,
+            'students_info' => [['id' => $pupil->id, 'import116_id' => $pupil->id]],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('teaching_course_students', [
+            'teaching_course_id' => $course->id,
+            'import116_id' => $pupil->id,
+            'user_id' => null,
+        ]);
+        $this->assertDatabaseMissing('users', ['school_id' => $this->school->id, 'email' => $pupil->email]);
     });
 
     test('validates title is required', function () {

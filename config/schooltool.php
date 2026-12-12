@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '3.56.30',
+    'version' => '3.56.31',
     'windows_explorer_msix_sha256' => null,
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),
@@ -87,7 +87,10 @@ return [
         ],
     ],
 
-    'import116_quarantine_retention_days' => 90,
+    'import116_source_retention_days' => (int) env('IMPORT116_SOURCE_RETENTION_DAYS', 90),
+    'import116_quarantine_retention_days' => (int) env('IMPORT116_QUARANTINE_RETENTION_DAYS', 90),
+    'student_email_import_public_keys' => json_decode((string) env('STUDENT_EMAIL_IMPORT_PUBLIC_KEYS', '{}'), true) ?? [],
+    'matura_visit_history_retention_days' => env('SCHOOLTOOL_MATURA_VISIT_HISTORY_RETENTION_DAYS', 90),
 
     'legacy_restaurant' => [
         'driver' => 'mysql',

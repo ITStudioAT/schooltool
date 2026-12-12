@@ -145,60 +145,58 @@
         </v-card>
     </ItsGridBox>
 
-    <!-- NEUER/EDIT KURS Dialog -->
-    <v-dialog :model-value="action === 'teaching_course_new_or_edit'" persistent max-width="700">
-        <v-card>
-            <v-card-title class="text-subtitle-1 d-flex align-center ga-2">
-                <v-icon size="18">mdi-invoice-list</v-icon>
-                {{ data.id ? 'Fach ändern' : 'Neues Fach' }}
-                <v-spacer />
-                <v-btn icon="mdi-close" size="x-small" variant="text" :disabled="isSavingCourse" @click="abortNewCourse" />
-            </v-card-title>
-            <v-divider />
-            <v-card-text style="max-height: 75vh; overflow-y: auto" :style="isSavingCourse ? 'pointer-events:none; opacity:0.6' : ''">
-                <v-form ref="form" v-model="is_valid" class="mb-4">
-                    <div class="text-caption text-medium-emphasis mb-2">Bitte geben Sie die Felder ein (* = Pflichtfeld)</div>
-                    <v-text-field autofocus v-model="data.title" label="Bezeichnung *" :rules="[required(), maxLength(255)]" />
-                    <div class="text-caption text-medium-emphasis mt-3 mb-1">Benotungsschema *</div>
-                    <div v-if="uses_entry_areas_for_grading_schema" class="d-flex flex-wrap ga-1">
-                        <v-btn
-                            v-for="item in entryAreaItems"
-                            :key="item.value"
-                            :variant="data.teaching_entry_area_id === item.value ? 'flat' : 'tonal'"
-                            :color="data.teaching_entry_area_id === item.value ? 'primary' : 'default'"
-                            size="small"
-                            @click="data.teaching_entry_area_id = data.teaching_entry_area_id === item.value ? null : item.value">
-                            {{ item.title }}
-                        </v-btn>
-                        <span v-if="!entryAreaItems.length" class="text-caption text-medium-emphasis">Keine Benotungsschemas unter Einstellungen &gt; Einträge vorhanden.</span>
-                    </div>
-                    <div v-else class="d-flex flex-wrap ga-1">
-                        <v-btn
-                            v-for="item in schemaItems"
-                            :key="item.value"
-                            :variant="data.teaching_schema_id === item.value ? 'flat' : 'tonal'"
-                            :color="data.teaching_schema_id === item.value ? 'primary' : 'default'"
-                            size="small"
-                            @click="data.teaching_schema_id = data.teaching_schema_id === item.value ? null : item.value">
-                            {{ item.title }}
-                        </v-btn>
-                    </div>
-
-                    <div class="text-caption text-medium-emphasis mt-4 mb-1">Klassen auswählen</div>
-                    <v-chip-group v-model="data.classes" multiple column>
-                        <v-chip v-for="cls in classes" :key="cls" :value="cls" filter variant="outlined">
-                            {{ cls }}
-                        </v-chip>
-                    </v-chip-group>
-                    <div class="text-caption text-medium-emphasis mt-1" v-if="data?.classes?.length">Ausgewählt: {{ data.classes.join(', ') }}</div>
-
-                    <v-card v-if="data?.class_head_emails?.length" variant="outlined" class="mt-4">
-                        <v-card-title class="text-subtitle-2 d-flex align-center ga-2">
-                            <v-icon size="18">mdi-account-tie</v-icon>
-                            Klassenvorstand
-                        </v-card-title>
-                        <v-divider />
-                        <v-card-text>
+    <v-dialog
+        :model-value="action === 'teaching_course_new_or_edit'"
+        :theme="courseDialogColorScheme === 'navy' ? 'dark' : undefined"
+        persistent scrollable max-width="760"
+        aria-labelledby="course-dialog-heading">
+        <v-card class="course-dialog" :data-admin-color-scheme="courseDialogColorScheme">
+            <header class="course-dialog__header">
+                <v-icon icon="mdi-school-outline" class="course-dialog__icon" aria-hidden="true" />
+                <h2 id="course-dialog-heading">{{ data.id ? 'Kurs bearbeiten' : 'Kurs anlegen' }}</h2>
+                <v-btn icon="mdi-close" variant="text" size="small" aria-label="Kursdialog schließen" :disabled="isSavingCourse" @click="abortNewCourse" />
+            </header>
+            <v-card-text class="course-dialog__body" :class="{ 'course-dialog__body--saving': isSavingCourse }">
+                <v-form ref="form" v-model="is_valid" :disabled="isSavingCourse">
+                    <section class="course-dialog__section" aria-labelledby="course-details-heading">
+                        <h3 id="course-details-heading">Kursdaten</h3>
+                        <div class="course-dialog__fields">
+                            <v-text-field autofocus v-model="data.title" label="Kursname *" variant="outlined"
+                                density="comfortable" hide-details="auto" :rules="[required(), maxLength(255)]" />
+                            <v-select
+                                v-if="uses_entry_areas_for_grading_schema"
+                                v-model="data.teaching_entry_area_id"
+                                :items="entryAreaItems"
+                                label="Benotungsschema *"
+                                variant="outlined"
+                                density="comfortable"
+                                hide-details="auto"
+                                no-data-text="Keine Benotungsschemas unter Einstellungen &gt; Einträge vorhanden."
+                                :rules="[required()]" />
+                            <v-select
+                                v-else
+                                v-model="data.teaching_schema_id"
+                                :items="schemaItems"
+                                label="Benotungsschema *"
+                                variant="outlined"
+                                density="comfortable"
+                                hide-details="auto"
+                                no-data-text="Keine Benotungsschemas vorhanden."
+                                :rules="[required()]" />
+                        </div>
+                        <v-autocomplete
+                            v-model="data.classes"
+                            :items="classes"
+                            class="mt-3"
+                            label="Klassen *"
+                            placeholder="Klasse suchen"
+                            variant="outlined"
+                            density="comfortable"
+                            hide-details="auto"
+                            no-data-text="Keine passenden Klassen"
+                            multiple chips closable-chips />
+                        <details v-if="data?.class_head_emails?.length" class="course-dialog__details mt-3">
+                            <summary>Klassenvorstand</summary>
                             <v-row v-for="classHeadEmail in data.class_head_emails" :key="classHeadEmail.class_name" align="center">
                                 <v-col cols="12" sm="2">
                                     <v-chip color="primary" variant="tonal">{{ classHeadEmail.class_name }}</v-chip>
@@ -210,123 +208,100 @@
                                     </div>
                                 </v-col>
                             </v-row>
-                        </v-card-text>
-                    </v-card>
+                        </details>
+                    </section>
                 </v-form>
 
-                <!-- Schülerinnen -->
-                <v-card variant="outlined" class="mt-2">
-                    <v-card-title class="text-subtitle-1 d-flex align-center ga-2 flex-wrap">
-                        <v-icon size="18">mdi-account-check</v-icon>
-                        Ausgewählte Schülerinnen
-                        <v-chip v-if="activeSelectedStudentsCount" size="x-small" color="primary" variant="tonal">
-                            {{ activeSelectedStudentsCount }}
-                        </v-chip>
-                        <div class="w-100 d-flex flex-wrap align-center justify-end ga-2 mt-1 course-edit-students-actions-row">
-                            <span class="text-caption">Nachname, Vorname</span>
-                            <v-btn size="x-small" color="error" variant="tonal" prepend-icon="mdi-minus" @click="removeAllStudents">Alle entfernen</v-btn>
-                            <v-btn size="x-small" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="addAllStudents">Alle hinzufügen</v-btn>
+                <section class="course-dialog__section" aria-labelledby="course-students-heading">
+                    <div class="course-dialog__students-heading">
+                        <div class="d-flex align-center ga-2">
+                            <h3 id="course-students-heading">Teilnehmende</h3>
+                            <v-chip size="x-small" color="primary" variant="tonal">{{ activeSelectedStudentsCount }}</v-chip>
                         </div>
-                    </v-card-title>
-                    <v-divider />
-                    <v-card-text class="pa-0">
-                        <v-list density="compact">
-                            <v-list-item v-for="(student, studentIndex) in sortedSelectedStudents" :key="student.id">
-                                <div class="d-flex align-center ga-2 w-100 flex-wrap">
-                                    <v-chip v-if="student.schoolclass || student.class" size="x-small" variant="tonal" color="primary">
-                                        {{ student.schoolclass || student.class }}
-                                    </v-chip>
-                                    <div class="text-body-2" :class="studentNameClass(student)">{{ studentIndex + 1 }}. {{ student.last_name }}, {{ student.first_name }}</div>
-                                    <v-chip v-if="isStudentCanceled(student)" size="x-small" variant="tonal" color="warning">
-                                        Storniert: {{ formatDateTime(student.canceled_at) }}
-                                    </v-chip>
-                                    <div v-if="!isStudentRemovable(student)" class="text-caption text-warning">
-                                        {{ student.remove_block_reason || 'Entfernen nicht möglich, bitte stornieren.' }}
+                        <div class="d-flex flex-wrap align-center ga-2">
+                            <v-btn v-if="sortedSelectedStudents.length" size="small" color="error" variant="text" class="text-none"
+                                :disabled="isSavingCourse" @click="removeAllStudents">Alle entfernen</v-btn>
+                            <v-btn v-if="filteredImport116Students.length" size="small" color="primary" variant="tonal" class="text-none"
+                                prepend-icon="mdi-plus" :disabled="isSavingCourse" @click="addAllStudents">Klassenliste übernehmen</v-btn>
+                        </div>
+                    </div>
+                    <v-list v-if="sortedSelectedStudents.length" bg-color="transparent" density="compact" class="pa-0">
+                        <v-list-item v-for="(student, studentIndex) in sortedSelectedStudents" :key="student.id">
+                            <div class="d-flex align-center ga-2 w-100 flex-wrap">
+                                <v-chip v-if="student.schoolclass || student.class" size="x-small" variant="tonal" color="primary">
+                                    {{ student.schoolclass || student.class }}
+                                </v-chip>
+                                <div class="text-body-2" :class="studentNameClass(student)">{{ studentIndex + 1 }}. {{ student.last_name }}, {{ student.first_name }}</div>
+                                <v-chip v-if="isStudentCanceled(student)" size="x-small" variant="tonal" color="warning">
+                                    Storniert: {{ formatDateTime(student.canceled_at) }}
+                                </v-chip>
+                                <div v-if="!isStudentRemovable(student)" class="text-caption text-warning">
+                                    {{ student.remove_block_reason || 'Entfernen nicht möglich, bitte stornieren.' }}
+                                </div>
+                                <v-spacer />
+                                <v-btn v-if="isStudentRemovable(student)" size="x-small" color="error" variant="tonal" prepend-icon="mdi-minus" @click="removeStudent(student)">
+                                    Entfernen
+                                </v-btn>
+                                <v-btn
+                                    v-else-if="isStudentCanceled(student)"
+                                    size="x-small"
+                                    color="success"
+                                    variant="tonal"
+                                    prepend-icon="mdi-undo"
+                                    @click="uncancelStudent(student)">
+                                    Storno aufheben
+                                </v-btn>
+                                <v-btn v-else size="x-small" color="warning" variant="tonal" prepend-icon="mdi-cancel" @click="cancelStudent(student)">Stornieren</v-btn>
+                            </div>
+                        </v-list-item>
+                    </v-list>
+                    <p v-else class="course-dialog__hint">
+                        {{ data.classes?.length ? 'Noch keine Teilnehmenden ausgewählt.' : 'Wähle eine Klasse oder suche nach einzelnen Personen.' }}
+                    </p>
+
+                    <details class="course-dialog__details">
+                        <summary>Schüler:innen suchen</summary>
+                        <div class="course-dialog__details-body">
+                            <div class="d-flex ga-2">
+                                <v-text-field
+                                    v-model="student_search_string"
+                                    label="Name, Klasse oder E-Mail"
+                                    density="compact"
+                                    hide-details
+                                    variant="outlined"
+                                    clearable
+                                    @keyup.enter="searchStudents"
+                                    @click:clear="clearStudentSearch" />
+                                <v-btn color="primary" variant="tonal" icon="mdi-magnify" aria-label="Schüler:innen suchen"
+                                    :loading="student_search_loading" :disabled="isSavingCourse" @click="searchStudents" />
+                            </div>
+                            <v-list density="compact" class="mt-1 pa-0" v-if="student_search_results.length">
+                                <v-list-item v-for="(student, studentIndex) in student_search_results" :key="student.id">
+                                    <div class="course-student-candidate d-flex align-center ga-2 w-100">
+                                        <v-chip v-if="student.class" size="x-small" variant="tonal" color="secondary">
+                                            {{ student.class }}
+                                        </v-chip>
+                                        <div class="course-student-candidate__name text-body-2">{{ studentIndex + 1 }}. {{ student.last_name }}, {{ student.first_name }}</div>
+                                        <v-btn
+                                            size="x-small"
+                                            class="course-student-candidate__action"
+                                            color="primary"
+                                            variant="tonal"
+                                            prepend-icon="mdi-plus"
+                                            :disabled="isStudentSelected(student)"
+                                            @click="addStudentFromSearch(student)">
+                                            Hinzufügen
+                                        </v-btn>
                                     </div>
-                                    <v-spacer />
-                                    <v-btn v-if="isStudentRemovable(student)" size="x-small" color="error" variant="tonal" prepend-icon="mdi-minus" @click="removeStudent(student)">
-                                        Entfernen
-                                    </v-btn>
-                                    <v-btn
-                                        v-else-if="isStudentCanceled(student)"
-                                        size="x-small"
-                                        color="success"
-                                        variant="tonal"
-                                        prepend-icon="mdi-undo"
-                                        @click="uncancelStudent(student)">
-                                        Storno aufheben
-                                    </v-btn>
-                                    <v-btn v-else size="x-small" color="warning" variant="tonal" prepend-icon="mdi-cancel" @click="cancelStudent(student)">Stornieren</v-btn>
-                                </div>
-                            </v-list-item>
-                            <v-list-item v-if="!sortedSelectedStudents.length">
-                                <v-list-item-title class="text-caption text-medium-emphasis">Keine Schülerinnen ausgewählt.</v-list-item-title>
-                            </v-list-item>
-                        </v-list>
-                    </v-card-text>
-                </v-card>
-
-                <!-- Schülerinnen suchen (alle Klassen) -->
-                <v-card variant="outlined" class="mt-4">
-                    <v-card-title class="text-subtitle-1 d-flex align-center ga-2">
-                        <v-icon size="18">mdi-account-search</v-icon>
-                        Schülerinnen suchen
-                        <v-chip v-if="student_search_results.length" size="x-small" color="secondary" variant="tonal">
-                            {{ student_search_results.length }}
-                        </v-chip>
-                    </v-card-title>
-                    <v-divider />
-                    <v-card-text>
-                        <div class="d-flex ga-2">
-                            <v-text-field
-                                v-model="student_search_string"
-                                label="Name, Klasse oder E-Mail"
-                                density="compact"
-                                hide-details
-                                variant="outlined"
-                                clearable
-                                @keyup.enter="searchStudents"
-                                @click:clear="clearStudentSearch" />
-                            <v-btn color="primary" variant="tonal" icon="mdi-magnify" :loading="student_search_loading" @click="searchStudents" />
+                                </v-list-item>
+                            </v-list>
+                            <div v-else-if="student_search_done" class="course-dialog__hint mt-2">Keine Schüler:innen gefunden.</div>
                         </div>
-                        <v-list density="compact" class="mt-1 pa-0" v-if="student_search_results.length">
-                            <v-list-item v-for="(student, studentIndex) in student_search_results" :key="student.id">
-                                <div class="course-student-candidate d-flex align-center ga-2 w-100">
-                                    <v-chip v-if="student.class" size="x-small" variant="tonal" color="secondary">
-                                        {{ student.class }}
-                                    </v-chip>
-                                    <div class="course-student-candidate__name text-body-2">{{ studentIndex + 1 }}. {{ student.last_name }}, {{ student.first_name }}</div>
-                                    <v-btn
-                                        size="x-small"
-                                        class="course-student-candidate__action"
-                                        color="primary"
-                                        variant="tonal"
-                                        prepend-icon="mdi-plus"
-                                        :disabled="isStudentSelected(student)"
-                                        @click="addStudentFromSearch(student)">
-                                        Hinzufügen
-                                    </v-btn>
-                                </div>
-                            </v-list-item>
-                        </v-list>
-                        <div v-else-if="student_search_done" class="text-caption text-medium-emphasis mt-2">Keine Schülerinnen gefunden.</div>
-                    </v-card-text>
-                </v-card>
+                    </details>
 
-                <!-- Neue Schülerinnen -->
-                <v-card variant="outlined" class="mt-4">
-                    <v-card-title class="text-subtitle-1 d-flex align-center ga-2">
-                        <v-icon size="18">mdi-account-school</v-icon>
-                        Schülerinnen (Import116)
-                        <v-chip v-if="filteredImport116Students.length" size="x-small" color="primary" variant="tonal">
-                            {{ filteredImport116Students.length }}
-                        </v-chip>
-                        <v-spacer />
-                        <span class="text-caption">Nachname, Vorname</span>
-                    </v-card-title>
-                    <v-divider />
-                    <v-card-text class="pa-0">
-                        <v-list density="compact">
+                    <details v-if="data.classes?.length" class="course-dialog__details">
+                        <summary>Klassenliste aus Import 116 <span class="course-dialog__hint">({{ filteredImport116Students.length }})</span></summary>
+                        <v-list bg-color="transparent" density="compact" class="pa-0">
                             <v-list-item v-for="(student, studentIndex) in filteredImport116Students" :key="student.id">
                                 <div class="course-student-candidate d-flex align-center ga-2 w-100">
                                     <v-chip v-if="student.class" size="x-small" variant="tonal" color="primary">
@@ -346,28 +321,26 @@
                                 </div>
                             </v-list-item>
                             <v-list-item v-if="!filteredImport116Students.length">
-                                <v-list-item-title class="text-caption text-medium-emphasis">Keine Schülerinnen geladen.</v-list-item-title>
+                                <v-list-item-title class="text-caption text-medium-emphasis">Keine weiteren Schüler:innen verfügbar.</v-list-item-title>
                             </v-list-item>
                         </v-list>
-                    </v-card-text>
-                </v-card>
+                    </details>
+                </section>
             </v-card-text>
-            <v-divider />
-            <v-card-actions>
-                <v-btn color="warning" variant="tonal" :disabled="isSavingCourse" @click="abortNewCourse">Abbruch</v-btn>
-                <v-spacer />
+            <v-card-actions class="course-dialog__footer">
+                <v-btn variant="text" class="text-none" :disabled="isSavingCourse" @click="abortNewCourse">Abbrechen</v-btn>
                 <v-btn
-                    color="success"
-                    variant="tonal"
+                    color="primary"
+                    variant="flat"
+                    class="text-none"
                     :loading="isSavingCourseDetails"
-                    :disabled="isSavingCourse"
-                    v-if="data.title && data?.classes?.length > 0 && hasSelectedGradingSchema"
+                    :disabled="isSavingCourse || !data.title?.trim() || !data.classes?.length || !hasSelectedGradingSchema"
                     @click="
                         $refs.form.validate().then((v) => {
                             if (v.valid) save(data)
                         })
                     ">
-                    {{ data.id ? 'Aktualisieren' : 'Speichern' }}
+                    {{ data.id ? 'Änderungen speichern' : 'Kurs anlegen' }}
                 </v-btn>
             </v-card-actions>
         </v-card>
@@ -377,6 +350,7 @@
 import { comparePersonNames } from '@/helpers/personNames'
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { parseLocalDate } from '@/helpers/date'
+import { normalizeAdminTileColorScheme } from '@/helpers/adminTileColorScheme'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
@@ -505,6 +479,9 @@ export default {
         },
         isStudentDetailActive() {
             return !!this.selected_course_student
+        },
+        courseDialogColorScheme() {
+            return normalizeAdminTileColorScheme(this.config?.user?.admin_tile_color_scheme)
         },
         isSavingCourse() {
             return this.saving_course_action !== null
@@ -1231,6 +1208,50 @@ export default {
     font-weight: 650;
     font-size: 0.74rem;
     line-height: 1.2;
+}
+
+.v-card.course-dialog {
+    border: 1px solid var(--v4-line, #d7e1da);
+    border-radius: 14px;
+    background: var(--v4-card, #fff);
+    color: var(--v4-ink, #162822);
+}
+
+.course-dialog__header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    background: var(--v4-teaching-tint, #eaf3fa);
+    color: var(--v4-teaching-ink, #205576);
+}
+
+.course-dialog__header h2 { font-size: 1.25rem; font-weight: 700; }
+.course-dialog__icon { font-size: 22px; }
+.course-dialog__body { display: grid; gap: 16px; padding: 16px 18px !important; }
+.course-dialog__body--saving { pointer-events: none; opacity: .65; }
+.course-dialog__section {
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid var(--v4-line, #d7e1da);
+    border-radius: 10px;
+}
+.course-dialog__section > h3 { margin-bottom: 12px; }
+.course-dialog__section h3 { font-size: 1rem; line-height: 1.4; font-weight: 650; }
+.course-dialog__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.course-dialog__students-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.course-dialog__hint { margin-block: 6px; color: var(--v4-muted, #4a6057); font-size: .875rem; }
+.course-dialog__details { min-width: 0; border-top: 1px solid var(--v4-line, #d7e1da); margin-top: 8px; }
+.course-dialog__details summary { padding: 8px 0; color: var(--v4-teaching-ink, #205576); font-size: .9rem; font-weight: 600; cursor: pointer; }
+.course-dialog__details-body { padding: 4px 0; }
+.course-dialog__footer { justify-content: flex-end; gap: 8px; padding: 12px 18px !important; border-top: 1px solid var(--v4-line, #d7e1da); }
+.course-dialog__footer :deep(.v-btn) { min-height: 40px; letter-spacing: 0; }
+
+@media (max-width: 550px) {
+    .course-dialog__fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .course-dialog__body { padding-inline: 12px !important; }
+    .course-dialog__section { padding: 10px; }
 }
 
 .course-edit-students-sort-toggle-btn {

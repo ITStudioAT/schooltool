@@ -887,13 +887,13 @@ export default {
             }, {})
         },
 
-        // Get semester boundary: teacher's personal date > schoolyear sem_2_start > Feb 1st fallback
+        // Use the official schoolyear date before the teacher's fallback.
         semesterBoundary() {
-            if (this.course?.teacher_count_for_semester_2_date) {
-                return this.course.teacher_count_for_semester_2_date
-            }
             if (this.course?.sem_2_start) {
                 return this.course.sem_2_start
+            }
+            if (this.course?.teacher_count_for_semester_2_date) {
+                return this.course.teacher_count_for_semester_2_date
             }
             const now = new Date()
             const year = now.getMonth() >= 8 ? now.getFullYear() + 1 : now.getFullYear()

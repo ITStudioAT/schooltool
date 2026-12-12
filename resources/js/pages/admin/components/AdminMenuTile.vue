@@ -92,11 +92,9 @@ function activate(item) {
 .admin-menu-tile:hover:not(:disabled) { border-color: var(--v4-emphasis, #7f9e89); background: var(--v4-hover, #f9fcfa); }
 .admin-menu-tile:focus-visible { outline: 2px solid var(--v4-emphasis, #1d5c44); outline-offset: 3px; }
 .admin-menu-tile:disabled { background: var(--v4-disabled, #edf2ee); color: var(--v4-muted, #40574c); cursor: default; }
-.admin-menu-tile--module { min-height: 88px; }
 .admin-menu-tile__copy { display: flex; min-width: 0; flex-direction: column; gap: 5px; }
 .admin-menu-tile--compact .admin-menu-tile__copy { gap: 2px; }
 .admin-menu-tile strong { font-size: 1.05rem; line-height: 1.25; overflow-wrap: anywhere; }
-.admin-menu-tile--module strong { font-weight: 400; }
 .admin-menu-tile__detail { color: var(--v4-muted, #4a6057); font-size: .85rem; line-height: 1.3; overflow-wrap: anywhere; }
 
 .admin-menu-tile__icon {
@@ -117,6 +115,32 @@ function activate(item) {
     color: var(--v4-arrow, #547064);
     font-size: 17px;
 }
+
+.admin-menu-tile--module {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr) 16px;
+    align-items: center;
+    gap: 12px;
+    min-height: 58px;
+    padding: 8px;
+    border-color: transparent;
+    border-radius: 8px;
+    box-shadow: none;
+}
+
+.admin-menu-tile--module + .admin-menu-tile--module::before {
+    position: absolute;
+    inset: -1px 8px auto;
+    height: 1px;
+    background: var(--v4-line);
+    content: '';
+}
+
+.admin-menu-tile--module:disabled { background: transparent; }
+.admin-menu-tile--module strong { font-size: 1rem; font-weight: 500; }
+.admin-menu-tile--module .admin-menu-tile__copy { gap: 2px; }
+.admin-menu-tile--module .admin-menu-tile__icon { width: 36px; height: 36px; margin: 0; border-radius: 9px; }
+.admin-menu-tile--module .admin-menu-tile__trailing { position: static; font-size: 16px; }
 
 .admin-menu-tile--compact,
 .admin-menu-tile--header {
@@ -143,7 +167,7 @@ function activate(item) {
 .admin-menu-tile--header { min-height: 38px; width: auto; gap: 6px; background: #f5f8f6; }
 
 @media (max-width: 520px) {
-    .admin-menu-tile { padding-inline: 10px; }
+    .admin-menu-tile--header { padding-inline: 10px; }
     .admin-menu-tile--compact { min-height: 44px; gap: 5px; padding-inline: 8px; }
     .admin-menu-tile--compact .admin-menu-tile__trailing { flex: 0 0 14px; font-size: 14px; }
 }

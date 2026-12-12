@@ -252,7 +252,7 @@ describe('updateOrCreateUser', function () {
 
         expect(User::where('email', 'newuser@example.com')->exists())->toBeFalse();
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user)->toBeInstanceOf(User::class)
             ->and($user->email)->toBe('newuser@example.com')
@@ -268,7 +268,7 @@ describe('updateOrCreateUser', function () {
             'last_name' => 'Doe',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user->email_verified_at)->toBeNull()
             ->and($user->confirmed_at)->not->toBeNull();
@@ -281,7 +281,7 @@ describe('updateOrCreateUser', function () {
             'last_name' => 'Doe',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user->fresh()->password)->toBeNull();
     });
@@ -293,7 +293,7 @@ describe('updateOrCreateUser', function () {
             'last_name' => 'Doe',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user->hasRole('register_user'))->toBeTrue();
     });
@@ -301,11 +301,13 @@ describe('updateOrCreateUser', function () {
     it('updates existing user when email exists', function () {
         $existingUser = User::factory()->create([
             'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
             'email' => 'existing@example.com',
             'first_name' => 'Old',
             'last_name' => 'Name',
             'phone' => '0000000000',
         ]);
+        $existingUser->assignRole('register_user');
 
         $validated = [
             'email' => 'existing@example.com',
@@ -314,7 +316,7 @@ describe('updateOrCreateUser', function () {
             'phone' => '1111111111',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user->id)->toBe($existingUser->id)
             ->and($user->first_name)->toBe('New')
@@ -324,9 +326,11 @@ describe('updateOrCreateUser', function () {
     it('leaves email_verified_at unset on existing users', function () {
         $existingUser = User::factory()->create([
             'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
             'email' => 'existing@example.com',
             'email_verified_at' => null,
         ]);
+        $existingUser->assignRole('register_user');
 
         $validated = [
             'email' => 'existing@example.com',
@@ -334,7 +338,7 @@ describe('updateOrCreateUser', function () {
             'last_name' => 'Doe',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user->email_verified_at)->toBeNull();
     });
@@ -342,9 +346,11 @@ describe('updateOrCreateUser', function () {
     it('leaves account confirmation unchanged on existing users', function () {
         $existingUser = User::factory()->create([
             'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
             'email' => 'existing@example.com',
             'confirmed_at' => null,
         ]);
+        $existingUser->assignRole('register_user');
 
         $validated = [
             'email' => 'existing@example.com',
@@ -352,7 +358,7 @@ describe('updateOrCreateUser', function () {
             'last_name' => 'Doe',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user->confirmed_at)->toBeNull();
     });
@@ -362,9 +368,11 @@ describe('updateOrCreateUser', function () {
 
         $existingUser = User::factory()->create([
             'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
             'email' => 'existing@example.com',
             'email_verified_at' => $originalDate,
         ]);
+        $existingUser->assignRole('register_user');
 
         $validated = [
             'email' => 'existing@example.com',
@@ -372,15 +380,22 @@ describe('updateOrCreateUser', function () {
             'last_name' => 'Doe',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user->email_verified_at->timestamp)->toBe($originalDate->timestamp);
     });
 
-    it('assigns register_user role to existing user', function () {
+    it('assigns register_user role to a legacy contact with a previous booking', function () {
         $existingUser = User::factory()->create([
             'school_id' => $this->school->id,
             'email' => 'existing@example.com',
+        ]);
+        RegisterDateBooking::factory()->create([
+            'register_date_id' => $this->registerDate->id,
+            'register_id' => $this->register->id,
+            'user_id' => $existingUser->id,
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
         ]);
 
         expect($existingUser->hasRole('register_user'))->toBeFalse();
@@ -391,7 +406,7 @@ describe('updateOrCreateUser', function () {
             'last_name' => 'Doe',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user->hasRole('register_user'))->toBeTrue();
     });
@@ -399,6 +414,7 @@ describe('updateOrCreateUser', function () {
     it('only affects users in specified school', function () {
         // Clean up any users not created in this test's context
         User::where('id', '!=', $this->user->id)->delete();
+        $this->user->assignRole('register_user');
 
         $otherSchool = School::factory()->create();
 
@@ -414,7 +430,7 @@ describe('updateOrCreateUser', function () {
             'last_name' => 'User',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         // Should update existing user in this school, not touch the other school's user
         expect($user->id)->toBe($this->user->id) // Updates the existing user
@@ -653,7 +669,7 @@ describe('integration scenarios', function () {
             'phone' => '1234567890',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $userValidated);
+        $user = $this->service->updateOrCreateUser($this->user, $userValidated);
 
         $bookingValidated = [
             'register_date_id' => $this->registerDate->id,
@@ -714,9 +730,11 @@ describe('integration scenarios', function () {
     it('handles updating existing user and creating booking', function () {
         $existingUser = User::factory()->create([
             'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
             'email' => 'update@example.com',
             'phone' => '0000000000',
         ]);
+        $existingUser->assignRole('register_user');
 
         $userValidated = [
             'email' => 'update@example.com',
@@ -725,7 +743,7 @@ describe('integration scenarios', function () {
             'phone' => '9999999999',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $userValidated);
+        $user = $this->service->updateOrCreateUser($this->user, $userValidated);
 
         expect($user->id)->toBe($existingUser->id)
             ->and($user->phone)->toBe('9999999999');
@@ -773,7 +791,7 @@ describe('edge cases', function () {
             'last_name' => 'Last',
         ];
 
-        $user = $this->service->updateOrCreateUser($this->school->id, $validated);
+        $user = $this->service->updateOrCreateUser($this->user, $validated);
 
         expect($user)->toBeInstanceOf(User::class)
             ->and($user->email)->toBe('minimal@example.com');

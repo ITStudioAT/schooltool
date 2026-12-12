@@ -24,6 +24,8 @@ class MaterialAttachmentPreviewService
 {
     private const TEXT_PREVIEW_MAX_BYTES = 1_048_576;
 
+    private const WINDOWS_WORD_PATH_LIMIT = 230;
+
     /**
      * @var array<int, string>
      */
@@ -337,17 +339,32 @@ class MaterialAttachmentPreviewService
     {
         $candidates = $this->wordReaderCandidates($extension);
         $lastError = null;
+        $temporaryPath = null;
 
-        foreach ($candidates as $readerName) {
-            try {
-                $phpWord = WordIOFactory::load($absolutePath, $readerName);
-                $listItemMarkers = $this->markWordListItemRuns($phpWord->getSections());
-                $writer = WordIOFactory::createWriter($phpWord, 'HTML');
-                $html = $this->captureOutput(fn () => $writer->save('php://output'));
+        try {
+            // The ZIP reader adds the document's internal entry name to the local path.
+            if (PHP_OS_FAMILY === 'Windows' && strlen($absolutePath) >= self::WINDOWS_WORD_PATH_LIMIT) {
+                $temporaryPath = tempnam(sys_get_temp_dir(), 'st_word_') ?: null;
+                if ($temporaryPath === null || ! copy($absolutePath, $temporaryPath)) {
+                    throw new \RuntimeException('Word-Vorschau konnte nicht vorbereitet werden.');
+                }
+            }
 
-                return $this->mergeWordListItemParagraphFragments($html, $listItemMarkers);
-            } catch (\Throwable $error) {
-                $lastError = $error;
+            foreach ($candidates as $readerName) {
+                try {
+                    $phpWord = WordIOFactory::load($temporaryPath ?? $absolutePath, $readerName);
+                    $listItemMarkers = $this->markWordListItemRuns($phpWord->getSections());
+                    $writer = WordIOFactory::createWriter($phpWord, 'HTML');
+                    $html = $this->captureOutput(fn () => $writer->save('php://output'));
+
+                    return $this->mergeWordListItemParagraphFragments($html, $listItemMarkers);
+                } catch (\Throwable $error) {
+                    $lastError = $error;
+                }
+            }
+        } finally {
+            if ($temporaryPath !== null) {
+                @unlink($temporaryPath);
             }
         }
 

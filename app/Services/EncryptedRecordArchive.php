@@ -15,6 +15,20 @@ class EncryptedRecordArchive
 
     private const FAILURE = 'The encrypted archive could not be processed safely.';
 
+    public function hasEnvelope(string $path): bool
+    {
+        $stream = @fopen($path, 'rb');
+        if ($stream === false) {
+            return false;
+        }
+
+        try {
+            return fread($stream, strlen(self::MAGIC)) === self::MAGIC;
+        } finally {
+            fclose($stream);
+        }
+    }
+
     public static function generateKeyPair(): string
     {
         self::assertSodium();

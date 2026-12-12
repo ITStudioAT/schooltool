@@ -27,7 +27,7 @@ class ToolLicensed
         $user = $request->is('api/homepage/register/*')
             ? (Auth::guard('register')->user() ?? Auth::user())
             : Auth::user();
-        $school = $this->resolveSchool($request, $schoolSource, $user);
+        [$school, $user] = $this->resolveLicenceSubject($request, $schoolSource, $user);
         $moduleKey = $moduleStatusService->moduleKeyForLicence($licenceName);
         if ($moduleKey) {
             $usesAdminModuleVisibility = $request->is('admin/*')
@@ -55,10 +55,30 @@ class ToolLicensed
         return $next($request);
     }
 
-    private function resolveSchool(Request $request, string $schoolSource, ?User $user): ?School
+    /** @return array{?School, ?User} */
+    private function resolveLicenceSubject(Request $request, string $schoolSource, ?User $user): array
     {
         if ($schoolSource === 'auth') {
-            return $user?->selectedSchool;
+            return [$user?->selectedSchool, $user];
+        }
+
+        if ($schoolSource === 'session') {
+            return [$user ? $user->selectedSchool : $this->resolveSchoolFromRequest($request), $user];
+        }
+
+        if (in_array($schoolSource, ['parent', 'student', 'student-session'], true)) {
+            $parentAccess = app(ParentStudentAccessService::class);
+            $student = $schoolSource === 'parent' ? null : $parentAccess->authenticatedStudent();
+            if ($student) {
+                return [$student->selectedSchool, $student];
+            }
+
+            $verifiedSchool = $parentAccess->verifiedSchool();
+            if ($verifiedSchool || $schoolSource !== 'student-session') {
+                return [$verifiedSchool, null];
+            }
+
+            return [$user ? $user->selectedSchool : ($this->resolveSchoolFromRequest($request) ?? $parentAccess->school()), $user];
         }
 
         $schoolFromRequest = $this->resolveSchoolFromRequest($request);
@@ -68,10 +88,10 @@ class ToolLicensed
                 ? app(ParentStudentAccessService::class)->school()
                 : null;
 
-            return $schoolFromRequest ?? $parentAccessSchool ?? $user?->selectedSchool;
+            return [$schoolFromRequest ?? $parentAccessSchool ?? $user?->selectedSchool, $user];
         }
 
-        return $user?->selectedSchool ?? $schoolFromRequest;
+        return [$user?->selectedSchool ?? $schoolFromRequest, $user];
     }
 
     private function resolveSchoolFromRequest(Request $request): ?School

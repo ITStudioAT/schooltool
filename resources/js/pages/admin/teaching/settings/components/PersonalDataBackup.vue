@@ -1,5 +1,5 @@
 <template>
-    <ItsGridBox variant="overview" color="primary" title="Datensicherung" icon="mdi-database-check-outline" class="w-100">
+    <ItsGridBox variant="overview" color="primary" title="Persönliche Sicherungen" icon="mdi-database-check-outline" class="w-100">
         <p class="text-body-2 mb-3">
             Sichern Sie Ihren persönlichen Unterrichtsstand für alle Schuljahre dieser Schule: Kurse,
             Schülerzuordnungen, Beurteilungen, Einträge, Anwesenheit, Lehrpläne mit eigenen Dateien,

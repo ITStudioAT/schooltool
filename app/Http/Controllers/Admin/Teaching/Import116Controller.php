@@ -9,6 +9,7 @@ use App\Models\Import116Run;
 use App\Models\Import116RunChange;
 use App\Models\School;
 use App\Models\User;
+use App\Services\Import116SourceArchive;
 use App\Services\Import116SourceQuarantine;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\UserService;
@@ -109,6 +110,7 @@ class Import116Controller extends Controller
             ->withCount('changes')->withMax('changes', 'updated_at')
             ->get();
         $canDelete = $auth_user->hasAnyRole(['admin', 'super_admin', 'teaching_admin', 'studentstimetables_admin']);
+        $canDownload = $auth_user->hasAnyRole(['admin', 'super_admin']);
 
         $availableResetRuns = Import116Run::query()
             ->where('school_id', $auth_user->school_id)
@@ -120,6 +122,7 @@ class Import116Controller extends Controller
         return response()->json([
             'data' => $runs->map(fn (Import116Run $run): array => $this->serializeRun($run) + [
                 'delete_preview' => $canDelete && $this->canDeleteHistory($run) ? $this->historyDeletePreview($auth_user, $run) : null,
+                'source_download_allowed' => $canDownload,
             ])->values(),
             'meta' => [
                 'history_limit' => $historyLimit,
@@ -142,7 +145,7 @@ class Import116Controller extends Controller
             ->where('import116_run_id', $import116_run->id)
             ->orderBy('change_type')
             ->orderBy('student_code')
-            ->get();
+            ->get(['id', 'change_type', 'student_code', 'summary']);
 
         $grouped = [
             'inserted' => [],
@@ -164,9 +167,14 @@ class Import116Controller extends Controller
         ]);
     }
 
-    public function downloadSource(Request $request, Import116Run $import116_run): BinaryFileResponse
-    {
-        if (! $authUser = $this->userHasRole(['admin', 'teaching_admin', 'studentstimetables_admin'])) {
+    public function downloadSource(
+        Request $request,
+        Import116Run $import116_run,
+        ProfileSecurityConfirmation $security,
+        UserService $accounts,
+        Import116SourceArchive $archives,
+    ): BinaryFileResponse {
+        if (! $authUser = $this->userHasRole(['admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -178,16 +186,30 @@ class Import116Controller extends Controller
             abort(404, 'Die importierte Quelldatei ist nicht mehr verfügbar.');
         }
 
+        $security->assertConfirmed($request, $authUser, ProfileSecurityConfirmation::IMPORT116_SOURCE_DOWNLOAD, $import116_run->id, consume: true);
         $extension = strtolower((string) pathinfo($sourcePath, PATHINFO_EXTENSION));
         $contentType = $extension === 'xls'
             ? 'application/vnd.ms-excel'
             : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-        return response()->download(
-            $sourcePath,
-            PrivateImportSourceFile::downloadName($this->displayImportSourceName($import116_run->source_path), '116', $extension),
-            ['Content-Type' => $contentType],
-        );
+        $plaintext = $archives->materialize($sourcePath);
+        try {
+            $response = response()->download(
+                $plaintext,
+                PrivateImportSourceFile::downloadName($this->displayImportSourceName($import116_run->source_path), '116', $extension),
+                ['Content-Type' => $contentType],
+            );
+            $accounts->recordSecurityEvent($authUser, 'import116_source_download', $import116_run->id, [], [
+                'schoolyear_id' => (int) $import116_run->schoolyear_id,
+            ]);
+
+            return $response->deleteFileAfterSend($plaintext !== $sourcePath);
+        } catch (Throwable $exception) {
+            if ($plaintext !== $sourcePath) {
+                @unlink($plaintext);
+            }
+            throw $exception;
+        }
     }
 
     public function previewResetRuns(Request $request): JsonResponse
@@ -520,19 +542,14 @@ class Import116Controller extends Controller
     private function serializeRunChange(Import116RunChange $change): array
     {
         $summary = is_array($change->summary) ? $change->summary : [];
-        $before = is_array($change->before_snapshot) ? $change->before_snapshot : [];
-        $after = is_array($change->after_snapshot) ? $change->after_snapshot : [];
-        $source = ! empty($after) ? $after : $before;
 
         return [
             'id' => (int) $change->id,
             'change_type' => (string) $change->change_type,
-            'student_code' => (string) ($change->student_code ?? ($source['student_code'] ?? '')),
-            'class' => $summary['class'] ?? ($source['class'] ?? null),
-            'name' => $summary['name'] ?? trim(((string) ($source['last_name'] ?? '')).' '.((string) ($source['first_name'] ?? ''))),
+            'student_code' => (string) $change->student_code,
+            'class' => $summary['class'] ?? null,
+            'name' => $summary['name'] ?? '',
             'changed_fields' => array_values(array_filter((array) ($summary['changed_fields'] ?? []))),
-            'before_snapshot' => $before,
-            'after_snapshot' => $after,
         ];
     }
 

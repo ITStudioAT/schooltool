@@ -11,8 +11,8 @@ try {
     $stage = 'program'
     $program = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'teaching-live-export.php') -Encoding UTF8 -Raw
     $program = $program.Replace('__TEACHING_REQUEST__', $Request)
-    foreach ($entry in @(@('GRAPH', 'TeachingSynchronisationGraph.php'), @('FILES', 'TeachingSynchronisationFiles.php'))) {
-        $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot ('../app/Services/' + $entry[1])) -Encoding UTF8 -Raw
+    foreach ($entry in @(@('GRAPH', 'Services/TeachingSynchronisationGraph.php'), @('FILES', 'Services/TeachingSynchronisationFiles.php'), @('IMPORT116_HISTORY', 'Casts/Import116HistorySnapshot.php'))) {
+        $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot ('../app/' + $entry[1])) -Encoding UTF8 -Raw
         $program = $program.Replace(('__TEACHING_' + $entry[0] + '__'), [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($source)))
     }
     # Compression keeps the reviewed reader below Windows' SSH command-line limit.

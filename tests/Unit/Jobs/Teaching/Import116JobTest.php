@@ -17,6 +17,7 @@ use App\Events\Import116FinishedEvent;
 use App\Jobs\Teaching\Import116Job;
 use App\Models\Import116;
 use App\Models\Import116Run;
+use App\Models\Import116RunChange;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
@@ -227,7 +228,43 @@ describe('execution context validation', function () {
 
         expect(Import116::query()->where('student_code', 'AUTH-SCOPE-001')->count())->toBe(1)
             ->and(Import116Run::query()->where('source_path', $relativePath)->count())->toBe(1);
+        $change = Import116RunChange::query()->where('student_code', 'AUTH-SCOPE-001')->sole();
+        expect($change->before_snapshot)->toBeNull()
+            ->and($change->after_snapshot['first_name'])->toBe('Authorized')
+            ->and($change->getRawOriginal('after_snapshot'))->not->toContain('Authorized');
         Event::assertDispatchedTimes(Import116FinishedEvent::class, 1);
+    });
+
+    test('encrypts legacy history without losing rollback snapshots or rewriting encrypted rows', function () {
+        $run = Import116Run::query()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->admin->id,
+            'started_at' => now(),
+        ]);
+        $before = ['student_code' => 'LEGACY', 'mother_email' => 'old-contact@example.test'];
+        $after = ['student_code' => 'LEGACY', 'mother_email' => 'new-contact@example.test'];
+        $id = DB::table('import116_run_changes')->insertGetId([
+            'import116_run_id' => $run->id,
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'student_code' => 'LEGACY',
+            'change_type' => 'updated',
+            'before_snapshot' => json_encode($before, JSON_THROW_ON_ERROR),
+            'after_snapshot' => json_encode($after, JSON_THROW_ON_ERROR),
+        ]);
+        expect(Import116RunChange::findOrFail($id)->before_snapshot)->toEqual($before);
+
+        $migration = require database_path('migrations/2026_12_12_210000_encrypt_import116_history_snapshots.php');
+        $migration->up();
+        $encrypted = Import116RunChange::findOrFail($id);
+        expect($encrypted->before_snapshot)->toEqual($before)
+            ->and($encrypted->after_snapshot)->toEqual($after)
+            ->and($encrypted->getRawOriginal('before_snapshot'))->not->toContain($before['mother_email'])
+            ->and($encrypted->getRawOriginal('after_snapshot'))->not->toContain($after['mother_email']);
+
+        $migration->up();
+        expect($encrypted->fresh()->getRawOriginal('after_snapshot'))->toBe($encrypted->getRawOriginal('after_snapshot'));
     });
 
     test('rejects a missing archived source before creating a run', function () {

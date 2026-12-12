@@ -3,7 +3,7 @@
         <div class="d-flex flex-row align-center ga-2">
             <v-date-input
                 v-model="semester2DateInput"
-                label="Datum, ab wann Noten für Semester 2 gelten"
+                label="Persönliches Ersatzdatum für Semester 2"
                 :readonly="!is_editing"
                 class="flex-grow-1" />
             <v-btn v-if="!is_editing" icon="mdi-pencil" size="x-small" color="primary" variant="tonal" @click="is_editing = true" />
@@ -14,6 +14,7 @@
         </div>
         <div class="text-body-2">
             Beginn des 2. Semesters laut Schuljahr: {{ semester2DateFallback ? formatDate(semester2DateFallback) : 'Nicht hinterlegt' }}
+            <div>Ist im Schuljahr ein Beginn hinterlegt, gilt dieses Datum.</div>
         </div>
         <div v-if="is_editing" class="d-flex flex-wrap ga-1">
             <v-chip size="x-small" variant="outlined" class="cursor-pointer" @click="semester2DateInput = new Date()">

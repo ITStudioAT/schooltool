@@ -24,6 +24,7 @@ use App\Models\TeachingSchema;
 use App\Models\User;
 use App\Services\TeachingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -1557,8 +1558,9 @@ describe('settings and semester endpoints', function () {
             ->assertJsonValidationErrors(['teaching_count_for_semester_2_date']);
     });
 
-    test('save_semester_2_date persists date for the user and active schoolyear and allows clearing it with null', function () {
-        $this->actingAs($this->admin, 'sanctum');
+    test('save_semester_2_date saves and clears the teacher fallback without changing the schoolyear', function () {
+        $this->schoolyear->update(['sem_2_start' => '2026-02-16']);
+        $this->actingAs($this->teacher, 'sanctum');
 
         $saveResponse = $this->postJson('/api/admin/teaching/save_semester_2_date', [
             'teaching_count_for_semester_2_date' => '2026-02-15',
@@ -1566,15 +1568,15 @@ describe('settings and semester endpoints', function () {
 
         $saveResponse->assertStatus(200)
             ->assertJsonPath('teaching_count_for_semester_2_date', '2026-02-15')
-            ->assertJsonPath('schoolyear_sem_2_start', '2026-02-15');
+            ->assertJsonPath('schoolyear_sem_2_start', '2026-02-16');
 
         $this->assertDatabaseHas('users', [
-            'id' => $this->admin->id,
+            'id' => $this->teacher->id,
             'teaching_count_for_semester_2_date' => '2026-02-15',
         ]);
         $this->assertDatabaseHas('schoolyears', [
-            'id' => $this->admin->schoolyear_id,
-            'sem_2_start' => '2026-02-15',
+            'id' => $this->schoolyear->id,
+            'sem_2_start' => '2026-02-16',
         ]);
 
         $clearResponse = $this->postJson('/api/admin/teaching/save_semester_2_date', [
@@ -1583,15 +1585,15 @@ describe('settings and semester endpoints', function () {
 
         $clearResponse->assertStatus(200)
             ->assertJsonPath('teaching_count_for_semester_2_date', null)
-            ->assertJsonPath('schoolyear_sem_2_start', null);
+            ->assertJsonPath('schoolyear_sem_2_start', '2026-02-16');
 
         $this->assertDatabaseHas('users', [
-            'id' => $this->admin->id,
+            'id' => $this->teacher->id,
             'teaching_count_for_semester_2_date' => null,
         ]);
         $this->assertDatabaseHas('schoolyears', [
-            'id' => $this->admin->schoolyear_id,
-            'sem_2_start' => null,
+            'id' => $this->schoolyear->id,
+            'sem_2_start' => '2026-02-16',
         ]);
     });
 
@@ -1975,7 +1977,7 @@ describe('settings and semester endpoints', function () {
             ->toBe('5');
     });
 
-    test('save_settings renames behaviour type in course entries for all students of the school', function () {
+    test('save_settings renames behaviour types only in the owner courses', function () {
         $this->actingAs($this->admin, 'sanctum');
 
         $this->admin->forceFill([
@@ -2001,7 +2003,7 @@ describe('settings and semester endpoints', function () {
         $sameSchoolCourse = TeachingCourse::factory()->create([
             'school_id' => $this->school->id,
             'schoolyear_id' => $this->schoolyear->id,
-            'user_id' => $sameSchoolTeacher->id,
+            'user_id' => $this->admin->id,
             'classes' => ['2A'],
         ]);
 
@@ -2018,6 +2020,12 @@ describe('settings and semester endpoints', function () {
             'kind' => 'notification',
             'type' => 'M',
             'date' => '2026-03-01',
+        ]);
+        $colleagueCourse = $sameSchoolCourse->replicate()->fill(['user_id' => $sameSchoolTeacher->id]);
+        $colleagueCourse->save();
+        $colleagueEntry = TeachingCourseBehaviourEntry::query()->create([
+            'teaching_course_id' => $colleagueCourse->id,
+            ...$sameSchoolEntry->only(['user_id', 'kind', 'type', 'date']),
         ]);
 
         $otherSchoolTeacher = User::factory()->create([
@@ -2066,13 +2074,14 @@ describe('settings and semester endpoints', function () {
             'kind' => 'behaviour',
             'type' => 'M',
         ]);
+        expect($colleagueEntry->fresh()->type)->toBe('M');
 
         $this->admin->refresh();
         expect($this->admin->teaching_behaviour_by_schoolyear[(string) $this->schoolyear->id][0]['short_name'] ?? null)
             ->toBe('MI');
     });
 
-    test('save_settings renames notification type in course entries for all students of the school', function () {
+    test('save_settings renames notification types only in the owner courses', function () {
         $this->actingAs($this->admin, 'sanctum');
 
         $this->admin->forceFill([
@@ -2097,7 +2106,7 @@ describe('settings and semester endpoints', function () {
         $sameSchoolCourse = TeachingCourse::factory()->create([
             'school_id' => $this->school->id,
             'schoolyear_id' => $this->schoolyear->id,
-            'user_id' => $sameSchoolTeacher->id,
+            'user_id' => $this->admin->id,
             'classes' => ['3A'],
         ]);
 
@@ -2114,6 +2123,12 @@ describe('settings and semester endpoints', function () {
             'kind' => 'behaviour',
             'type' => 'I',
             'date' => '2026-03-01',
+        ]);
+        $colleagueCourse = $sameSchoolCourse->replicate()->fill(['user_id' => $sameSchoolTeacher->id]);
+        $colleagueCourse->save();
+        $colleagueEntry = TeachingCourseBehaviourEntry::query()->create([
+            'teaching_course_id' => $colleagueCourse->id,
+            ...$sameSchoolNotification->only(['user_id', 'kind', 'type', 'date']),
         ]);
 
         $otherSchoolTeacher = User::factory()->create([
@@ -2162,14 +2177,16 @@ describe('settings and semester endpoints', function () {
             'kind' => 'notification',
             'type' => 'I',
         ]);
+        expect($colleagueEntry->fresh()->type)->toBe('I');
 
         $this->admin->refresh();
         expect($this->admin->teaching_notifications_by_schoolyear[(string) $this->schoolyear->id][0]['short_name'] ?? null)
             ->toBe('IN');
     });
 
-    test('save_settings renames schema work type and grades in works and student entries', function () {
+    test('save_settings renames schema work types and grades only in the owner courses', function () {
         $this->actingAs($this->admin, 'sanctum');
+        $workId = (string) Str::uuid();
 
         TeachingSchema::query()->create([
             'school_id' => $this->school->id,
@@ -2179,6 +2196,7 @@ describe('settings and semester endpoints', function () {
             'name' => 'Schema Sync',
             'works' => [
                 [
+                    'work_id' => $workId,
                     'short_name' => 'MA',
                     'name' => 'Mitarbeit',
                     'grades' => [
@@ -2201,7 +2219,7 @@ describe('settings and semester endpoints', function () {
         $sameSchoolCourse = TeachingCourse::factory()->create([
             'school_id' => $this->school->id,
             'schoolyear_id' => $this->schoolyear->id,
-            'user_id' => $sameSchoolTeacher->id,
+            'user_id' => $this->admin->id,
             'teaching_schema_id' => 'schema-sync-work',
             'classes' => ['4A'],
         ]);
@@ -2234,6 +2252,13 @@ describe('settings and semester endpoints', function () {
             'type' => 'MA',
             'grade' => 'A',
             'source' => 'course_work',
+        ]);
+        $colleagueCourse = $sameSchoolCourse->replicate()->fill(['user_id' => $sameSchoolTeacher->id]);
+        $colleagueCourse->save();
+        $colleagueWork = $colleagueCourse->teachingCourseWorks()->create($sameSchoolWork->only(['type', 'title', 'groups']));
+        $colleagueEntry = TeachingCourseStudentEntry::query()->create([
+            'teaching_course_id' => $colleagueCourse->id,
+            ...$sameSchoolManualEntry->only(['user_id', 'type', 'grade', 'source']),
         ]);
 
         $otherSchoolTeacher = User::factory()->create([
@@ -2274,6 +2299,7 @@ describe('settings and semester endpoints', function () {
                     'name' => 'Schema Sync',
                     'works' => [
                         [
+                            'work_id' => $workId,
                             'short_name' => 'MI',
                             'name' => 'Mitarbeit',
                             'grades' => [
@@ -2319,6 +2345,10 @@ describe('settings and semester endpoints', function () {
             'type' => 'MA',
             'grade' => 'A',
         ]);
+        expect($colleagueWork->fresh()->type)->toBe('MA')
+            ->and($colleagueWork->fresh()->groups[0]['grade'])->toBe('A')
+            ->and($colleagueEntry->fresh()->type)->toBe('MA')
+            ->and($colleagueEntry->fresh()->grade)->toBe('A');
     });
 
     test('save_settings rejects renaming standard schema', function () {

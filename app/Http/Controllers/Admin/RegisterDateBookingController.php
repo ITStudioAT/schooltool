@@ -10,9 +10,9 @@ use App\Http\Resources\Admin\RegisterBookingContactResource;
 use App\Http\Resources\Admin\RegisterDateBookingResource;
 use App\Http\Resources\Admin\RegisterDateResource;
 use App\Models\RegisterDateBooking;
-use App\Models\User;
 use App\Services\RegisterDateBookingService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class RegisterDateBookingController extends Controller
 {
@@ -49,11 +49,13 @@ class RegisterDateBookingController extends Controller
         }
 
         $validated = $request->validated();
-        $user = User::where('email', $validated['email'])->where('school_id', $auth_user->school_id)->first();
-        unset($validated['email']);
+        $user = $service->bookingContact($auth_user, $validated['email']);
         if (! $user) {
-            abort(404, 'Benutzer wurde nicht gefunden');
+            throw ValidationException::withMessages([
+                'email' => 'Für dieses Anmeldeverfahren wurde kein Kontakt gefunden.',
+            ]);
         }
+        unset($validated['email']);
 
         $booking = $service->createBooking($auth_user->school_id, $auth_user->schoolyear_id, $auth_user->register_id, $user->id, $validated);
         $user->assignRole('register_user');
@@ -85,7 +87,7 @@ class RegisterDateBookingController extends Controller
         //
     }
 
-    public function getUserWithEmail(Request $request)
+    public function getUserWithEmail(Request $request, RegisterDateBookingService $service)
     {
         if (! $auth_user = $this->userHasRole(['admin', 'register_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -95,7 +97,7 @@ class RegisterDateBookingController extends Controller
             'email' => 'required|email|max:255',
         ]);
 
-        $user = User::where('email', $validated['email'])->where('school_id', $auth_user->school_id)->first();
+        $user = $service->bookingContact($auth_user, $validated['email']);
         if (! $user) {
             return response()->json(null, 200);
         }
@@ -109,11 +111,7 @@ class RegisterDateBookingController extends Controller
             abort(403, 'Sie haben keine Berechtigung');
         }
 
-        $validated = $request->validated();
-        $school_id = $auth_user->school_id;
-
-        // UPDATE OR CREATE USER
-        $user = $service->updateOrCreateUser($school_id, $validated);
+        $user = $service->updateOrCreateUser($auth_user, $request->validated());
 
         return response()->json(new RegisterBookingContactResource($user), 200);
     }

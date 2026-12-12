@@ -220,10 +220,10 @@ describe('MyCourses counts', () => {
         const source = readFileSync(componentPath, 'utf8')
 
         expect(source).toContain('v-if="uses_entry_areas_for_grading_schema"')
-        expect(source).toContain('v-for="item in entryAreaItems"')
-        expect(source).toContain('data.teaching_entry_area_id === item.value')
-        expect(source).toContain('v-for="item in schemaItems"')
-        expect(source).toContain('data.teaching_schema_id === item.value')
+        expect(source).toContain(':items="entryAreaItems"')
+        expect(source).toContain('v-model="data.teaching_entry_area_id"')
+        expect(source).toContain(':items="schemaItems"')
+        expect(source).toContain('v-model="data.teaching_schema_id"')
         expect(source).toContain('Keine Benotungsschemas unter Einstellungen &gt; Einträge vorhanden.')
     })
 
@@ -245,8 +245,8 @@ describe('MyCourses counts', () => {
             { title: 'DGB', value: 11 },
             { title: 'M-INF Unterstufe', value: 5 },
         ])
-        expect(source).toContain('v-for="item in entryAreaItems"')
-        expect(source).toContain('data.teaching_entry_area_id = data.teaching_entry_area_id === item.value ? null : item.value')
+        expect(source).toContain(':items="entryAreaItems"')
+        expect(source).toContain('v-model="data.teaching_entry_area_id"')
     })
 
     it('uses a two-column course button layout on small screens', () => {

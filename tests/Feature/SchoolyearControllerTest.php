@@ -281,6 +281,24 @@ test('update requires valid payload', function () {
     ])->assertStatus(422);
 });
 
+test('admin cannot set the official second semester outside the schoolyear', function () {
+    $target = Schoolyear::factory()->create([
+        'school_id' => $this->school->id,
+        'from' => '2027-09-01',
+        'until' => '2028-07-10',
+        'sem_2_start' => '2028-02-10',
+    ]);
+
+    $this->actingAs($this->adminUser, 'sanctum');
+    $this->putJson("/api/admin/schoolyears/{$target->id}", [
+        'id' => $target->id,
+        'name' => $target->name,
+        'sem_2_start' => '2028-08-01',
+    ])->assertUnprocessable()->assertJsonValidationErrors(['sem_2_start']);
+
+    expect($target->fresh()->sem_2_start)->toBe('2028-02-10');
+});
+
 test('register admin cannot update schoolyear', function () {
     $target = Schoolyear::factory()->create([
         'school_id' => $this->school->id,

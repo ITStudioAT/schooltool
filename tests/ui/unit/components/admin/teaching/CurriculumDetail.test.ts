@@ -61,10 +61,6 @@ function mountCurriculumDetail(
         global: {
             plugins: [pinia],
             stubs: {
-                CurriculumPdfPreview: {
-                    props: ['documentId', 'src', 'initialPosition'],
-                    template: '<div class="curriculum-pdf-preview-stub" :data-src="src" />',
-                },
                 CurriculumUnitFilesDialog: {
                     name: 'CurriculumUnitFilesDialog',
                     props: ['modelValue', 'curriculumId', 'topicId', 'unitId', 'unitTitle'],
@@ -168,49 +164,11 @@ describe('CurriculumDetail preview layout', () => {
         }
     })
 
-    it('returns to the overview even when the PDF preview cannot save its position', () => {
-        const emit = vi.fn()
-        ;(CurriculumDetail as any).methods.leaveCurriculum.call({
-            persistCurriculumDocumentIframePosition: vi.fn(),
-            $refs: { curriculumPdfPreview: { emitCurrentPosition: () => { throw new Error('Preview closed') } } },
-            $emit: emit,
-        })
-        expect(emit).toHaveBeenCalledWith('back')
-    })
+    it('returns to the curriculum overview', async () => {
+        const wrapper = mountCurriculumDetail()
+        await wrapper.find('.curriculum-detail__back-btn').trigger('click')
 
-    it('unmounts even when a browser-managed iframe rejects access', () => {
-        const methods = (CurriculumDetail as any).methods
-        const context = {
-            $refs: { curriculumDocumentIframe: {
-                get contentWindow() { throw new DOMException('Blocked frame', 'SecurityError') },
-            } },
-            currentCurriculumDocumentIframePosition() {
-                return methods.currentCurriculumDocumentIframePosition.call({
-                    curriculumDocumentIframeScrollMetrics: () => methods.curriculumDocumentIframeScrollMetrics.call(this),
-                })
-            },
-            persistCurriculumDocumentIframePosition() { methods.persistCurriculumDocumentIframePosition.call(this) },
-            detachCurriculumDocumentIframeScrollListener() { methods.detachCurriculumDocumentIframeScrollListener.call(this) },
-        }
-        expect(() => (CurriculumDetail as any).beforeUnmount.call(context)).not.toThrow()
-    })
-
-    it('persists the current PDF position before returning to the overview', () => {
-        const methods = (CurriculumDetail as any).methods
-        const calls: Array<string> = []
-        const context = {
-            $emit: (event: string) => calls.push(event),
-            $refs: {
-                curriculumPdfPreview: {
-                    emitCurrentPosition: () => calls.push('position'),
-                },
-            },
-            persistCurriculumDocumentIframePosition: () => calls.push('iframe-position'),
-        }
-
-        methods.leaveCurriculum.call(context)
-
-        expect(calls).toEqual(['iframe-position', 'position', 'back'])
+        expect(wrapper.emitted('back')).toHaveLength(1)
     })
 
     afterEach(() => {
@@ -440,116 +398,101 @@ describe('CurriculumDetail preview layout', () => {
         expect((otherUserWrapper.vm as any).curriculumContentWidthPercent).toBe(64)
     })
 
-    it('remembers the opened curriculum document per user and curriculum', async () => {
+    it('lists every upload and ignores a previously opened document', async () => {
+        window.localStorage.setItem('schooltool.admin.teaching.curriculum-document-preview.user.42.curriculum.15', '902')
+        const wrapper = mountCurriculumDetail({}, { user: { id: 42 } })
+        await wrapper.setData({
+            documents: [
+                { id: 902, source_type: 'upload', name: 'Deutsch Lehrplan.pdf', size_bytes: 4096,
+                    preview_url: '/documents/902/preview', download_url: '/documents/902/download' },
+                { id: 903, source_type: 'upload', name: 'Anhang.docx' },
+            ],
+        })
+
+        const list = wrapper.get('.lehrplaene__list')
+        expect(list.findAll('li')).toHaveLength(2)
+        expect(list.text()).toContain('Deutsch Lehrplan.pdf')
+        expect(list.text()).toContain('Hochgeladen')
+        expect(list.text()).toContain('Anhang.docx')
+        expect(list.get('[aria-label="Deutsch Lehrplan.pdf herunterladen"]').attributes('href')).toBe('/documents/902/download')
+
+        await list.get('li').trigger('click')
+
+        const infoBox = wrapper.get('[aria-labelledby="curriculum-documents-heading"]')
+        expect(infoBox.find('iframe, canvas, img, [href$="/preview"]').exists()).toBe(false)
+    })
+
+    it('distinguishes an empty document list from a loading error', async () => {
+        const wrapper = mountCurriculumDetail()
+        expect(wrapper.text()).toContain('Noch keine Lehrpläne hinzugefügt.')
+
+        await wrapper.setData({ documentsLoadError: 'Lehrpläne konnten nicht geladen werden.' })
+
+        expect(wrapper.text()).toContain('Lehrpläne konnten nicht geladen werden.')
+        expect(wrapper.text()).not.toContain('Noch keine Lehrpläne hinzugefügt.')
+        await wrapper.get('[aria-label="Lehrpläne erneut laden"]').trigger('click')
+        expect(loadDocumentsSpy).toHaveBeenCalledTimes(2)
+    })
+
+    it('lists material attachments and offers a separate attachment selector', async () => {
+        const wrapper = mountCurriculumDetail()
+        const selectedDocument = {
+            id: 901,
+            source_type: 'material',
+            name: 'Lehrplan aus Materialien',
+            material_card_attachment_id: 55,
+            selected_attachment_name: 'Lehrplan.docx',
+            download_url: '/documents/901/download',
+        }
+        const unselectedDocument = { id: 902, source_type: 'material', name: 'Noch ohne Anhang' }
+
+        await wrapper.setData({ documents: [selectedDocument, unselectedDocument] })
+
+        const list = wrapper.get('.lehrplaene__list')
+        expect(list.text()).toContain('Material · Lehrplan.docx')
+        expect(list.text()).toContain('Kein Anhang ausgewählt')
+        expect(list.findAll('[title="Herunterladen"]')).toHaveLength(1)
+        await list.get('[aria-label="Anhang für Noch ohne Anhang auswählen"]').trigger('click')
+
+        expect(openMaterialAttachmentDialogSpy).toHaveBeenCalledWith(unselectedDocument)
+    })
+
+    it('requires confirmation before removing a curriculum document', async () => {
+        const wrapper = mountCurriculumDetail()
+        const originalAxios = (globalThis as any).axios
+        const deleteMock = vi.fn().mockResolvedValue({ data: null })
+        ;(globalThis as any).axios = {
+            delete: deleteMock,
+        }
+
         const document = {
-            id: 902,
+            id: 903,
             source_type: 'upload',
             name: 'Deutsch Lehrplan.pdf',
-            preview_url: '/api/admin/teaching/curricula/15/documents/902/preview',
-        }
-        const storageKey = 'schooltool.admin.teaching.curriculum-document-preview.user.42.curriculum.15'
-        window.localStorage.setItem(storageKey, '902')
-
-        const wrapper = mountCurriculumDetail({}, { user: { id: 42 } })
-        await wrapper.setData({ documents: [document] })
-
-        ;(wrapper.vm as any).restoreCurriculumDocumentPreview()
-
-        expect((wrapper.vm as any).previewDoc).toEqual(document)
-
-        ;(wrapper.vm as any).setCurriculumDocumentPreview(null)
-
-        expect((wrapper.vm as any).previewDoc).toBeNull()
-        expect(window.localStorage.getItem(storageKey)).toBeNull()
-
-        ;(wrapper.vm as any).selectPreview(document)
-
-        expect(window.localStorage.getItem(storageKey)).toBe('902')
-
-        const otherCurriculumWrapper = mountCurriculumDetail({ id: 16 }, { user: { id: 42 } })
-        await otherCurriculumWrapper.setData({ documents: [document] })
-
-        ;(otherCurriculumWrapper.vm as any).restoreCurriculumDocumentPreview()
-
-        expect((otherCurriculumWrapper.vm as any).previewDoc).toBeNull()
-    })
-
-    it('remembers the PDF page position per user, curriculum, and document', async () => {
-        const document = {
-            id: 902,
-            source_type: 'upload',
-            name: 'Deutsch Lehrplan.pdf',
-            preview_mime_type: 'application/pdf',
-            preview_url: '/api/admin/teaching/curricula/15/documents/902/preview',
-        }
-        const storageKey = 'schooltool.admin.teaching.curriculum-document-position.user.42.curriculum.15.document.902'
-        window.localStorage.setItem(storageKey, JSON.stringify({ page: 4, offset: 0.35 }))
-
-        const wrapper = mountCurriculumDetail({}, { user: { id: 42 } })
-        await wrapper.setData({ documents: [document] })
-
-        ;(wrapper.vm as any).setCurriculumDocumentPreview(document)
-        await wrapper.vm.$nextTick()
-
-        expect((wrapper.vm as any).curriculumDocumentPreviewPosition).toEqual({ page: 4, offset: 0.35 })
-        expect(wrapper.find('.curriculum-pdf-preview-stub').attributes('data-src')).toBe(document.preview_url)
-
-        ;(wrapper.vm as any).persistCurriculumDocumentPreviewPosition({ page: 7, offset: 0.62 })
-
-        expect(JSON.parse(window.localStorage.getItem(storageKey) || 'null')).toEqual({ page: 7, offset: 0.62 })
-        expect((wrapper.vm as any).curriculumDocumentPreviewPosition).toEqual({ page: 4, offset: 0.35 })
-
-        ;(wrapper.vm as any).setCurriculumDocumentPreview(null)
-        ;(wrapper.vm as any).persistCurriculumDocumentPreviewPosition({ page: 8, offset: 0.2 }, document.id)
-        ;(wrapper.vm as any).setCurriculumDocumentPreview(document)
-
-        expect((wrapper.vm as any).curriculumDocumentPreviewPosition).toEqual({ page: 8, offset: 0.2 })
-    })
-
-    it('remembers the relative scroll position of same-origin document previews', () => {
-        const methods = (CurriculumDetail as any).methods
-        const context = {
-            $refs: {
-                curriculumDocumentIframe: {
-                    contentWindow: {
-                        document: {
-                            body: { scrollHeight: 1980 },
-                            documentElement: { clientHeight: 500, scrollHeight: 2000 },
-                        },
-                        innerHeight: 500,
-                        scrollY: 750,
-                    },
-                },
-            },
-            curriculumDocumentIframeScrollMetrics: methods.curriculumDocumentIframeScrollMetrics,
+            preview_url: '/api/admin/teaching/curricula/15/documents/903/preview',
+            download_url: '/api/admin/teaching/curricula/15/documents/903/download',
         }
 
-        expect(methods.currentCurriculumDocumentIframePosition.call(context)).toEqual({ scrollRatio: 0.5 })
-        expect(methods.normalizeCurriculumDocumentPreviewPosition({ scrollRatio: 4 })).toEqual({ scrollRatio: 1 })
-    })
+        try {
+            await wrapper.setData({
+                documents: [document],
+            })
 
-    it('restores a same-origin document preview before listening for new scrolling', () => {
-        const methods = (CurriculumDetail as any).methods
-        const scrollTo = vi.fn()
-        const addEventListener = vi.fn()
-        const context = {
-            $refs: {},
-            curriculumDocumentIframeScrollMetrics: () => ({
-                iframeWindow: { addEventListener, scrollTo },
-                maximumScrollTop: 1500,
-                scrollTop: 0,
-            }),
-            curriculumDocumentPreviewPosition: { scrollRatio: 0.5 },
-            detachCurriculumDocumentIframeScrollListener: vi.fn(),
-            handleCurriculumDocumentIframeScroll: vi.fn(),
-            normalizeCurriculumDocumentPreviewPosition: methods.normalizeCurriculumDocumentPreviewPosition,
-            persistCurriculumDocumentIframePosition: vi.fn(),
+            ;(wrapper.vm as any).removeDocument(document)
+
+            expect(deleteMock).not.toHaveBeenCalled()
+            expect((wrapper.vm as any).documentDeleteDialogOpen).toBe(true)
+            expect((wrapper.vm as any).documentToDelete).toEqual(document)
+
+            await (wrapper.vm as any).confirmDocumentDelete()
+
+            expect(deleteMock).toHaveBeenCalledWith('/api/admin/teaching/curricula/15/documents/903')
+            expect((wrapper.vm as any).documentDeleteDialogOpen).toBe(false)
+            expect((wrapper.vm as any).documentToDelete).toBeNull()
+            expect((wrapper.vm as any).documents).toEqual([])
+        } finally {
+            ;(globalThis as any).axios = originalAxios
         }
-
-        methods.restoreCurriculumDocumentIframePosition.call(context)
-
-        expect(scrollTo).toHaveBeenCalledWith(0, 750)
-        expect(addEventListener).toHaveBeenCalledWith('scroll', expect.any(Function), { passive: true })
     })
 
     it('keeps topic actions compact', () => {
@@ -2917,88 +2860,6 @@ describe.skip('CurriculumDetail removed calendar behavior', () => {
             expect(septemberMonthAfterClick.find('.curriculum-detail__weeks').exists()).toBe(false)
         } finally {
             persistUnitAssignmentMock.mockRestore()
-        }
-    })
-
-    it('opens selected material attachments directly in the preview frame', async () => {
-        const wrapper = mountCurriculumDetail()
-
-        const selectedMaterialDocument = {
-            id: 901,
-            source_type: 'material',
-            name: 'Lehrplan aus Materialien',
-            material_card_attachment_id: 55,
-            selected_attachment_name: 'Lehrplan.docx',
-            preview_mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            preview_url: '/api/admin/teaching/curricula/15/documents/901/preview',
-            download_url: '/api/admin/teaching/curricula/15/documents/901/download',
-        }
-
-        const unselectedMaterialDocument = {
-            id: 902,
-            source_type: 'material',
-            name: 'Noch ohne Anhang',
-            material_card_attachment_id: null,
-            selected_attachment_name: null,
-            preview_mime_type: null,
-            preview_url: null,
-            download_url: null,
-        }
-
-        await wrapper.setData({
-            documents: [selectedMaterialDocument, unselectedMaterialDocument],
-        })
-
-        ;(wrapper.vm as any).selectPreview(selectedMaterialDocument)
-        await wrapper.vm.$nextTick()
-
-        expect(openMaterialAttachmentDialogSpy).not.toHaveBeenCalled()
-        expect((wrapper.vm as any).previewDoc).toEqual(selectedMaterialDocument)
-        expect((wrapper.vm as any).previewUsesIframe).toBe(true)
-        expect(wrapper.find('.curriculum-pdf-preview-stub').attributes('data-src')).toBe(selectedMaterialDocument.preview_url)
-
-        ;(wrapper.vm as any).selectPreview(unselectedMaterialDocument)
-
-        expect(openMaterialAttachmentDialogSpy).toHaveBeenCalledWith(unselectedMaterialDocument)
-    })
-
-    it('requires confirmation before removing a curriculum document', async () => {
-        const wrapper = mountCurriculumDetail()
-        const originalAxios = (globalThis as any).axios
-        const deleteMock = vi.fn().mockResolvedValue({ data: null })
-        ;(globalThis as any).axios = {
-            delete: deleteMock,
-        }
-
-        const document = {
-            id: 903,
-            source_type: 'upload',
-            name: 'Deutsch Lehrplan.pdf',
-            preview_url: '/api/admin/teaching/curricula/15/documents/903/preview',
-            download_url: '/api/admin/teaching/curricula/15/documents/903/download',
-        }
-
-        try {
-            await wrapper.setData({
-                documents: [document],
-                previewDoc: document,
-            })
-
-            ;(wrapper.vm as any).removeDocument(document)
-
-            expect(deleteMock).not.toHaveBeenCalled()
-            expect((wrapper.vm as any).documentDeleteDialogOpen).toBe(true)
-            expect((wrapper.vm as any).documentToDelete).toEqual(document)
-
-            await (wrapper.vm as any).confirmDocumentDelete()
-
-            expect(deleteMock).toHaveBeenCalledWith('/api/admin/teaching/curricula/15/documents/903')
-            expect((wrapper.vm as any).documentDeleteDialogOpen).toBe(false)
-            expect((wrapper.vm as any).documentToDelete).toBeNull()
-            expect((wrapper.vm as any).previewDoc).toBeNull()
-            expect((wrapper.vm as any).documents).toEqual([])
-        } finally {
-            ;(globalThis as any).axios = originalAxios
         }
     })
 

@@ -4,258 +4,157 @@ namespace App\Services;
 
 use App\Jobs\Teaching\Import116Job;
 use App\Models\Import116;
+use App\Models\School;
+use App\Models\Schoolyear;
 use App\Models\User;
-use DOMDocument;
-use DOMElement;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use ZipArchive;
 
 class StudentEmailZipImportService
 {
-    /** @return array<string, int|array<int, array{class: string, name: string}>> */
-    public function import(string $path, int $schoolId, int $schoolyearId): array
+    public function __construct(private readonly UserService $accounts) {}
+
+    public function prepare(string $path, User $actor, ?string $expectedPreview = null): array
     {
-        $rows = $this->readRows($path);
-        $students = Import116::query()
-            ->where('school_id', $schoolId)
-            ->where('schoolyear_id', $schoolyearId)
-            ->whereNotNull('exists_date')
-            ->get(['id', 'school_id', 'schoolyear_id', 'class', 'first_name', 'last_name', 'email', 'user_id', 'exists_date']);
+        $schoolId = (int) $actor->school_id;
+        $yearId = (int) $actor->schoolyear_id;
+        abort_unless(Schoolyear::query()->where('school_id', $schoolId)->whereKey($yearId)->exists(), 422,
+            'Kein persönliches Schuljahr ausgewählt.');
+        $manifest = $this->verifiedManifest($path, $schoolId, $yearId);
 
-        $matches = [];
-        $unmatched = [];
-        $ambiguous = 0;
-        foreach ($rows as $row) {
-            $candidates = $students->filter(fn (Import116 $student): bool => $this->normalize($student->class) === $this->normalize($row['class'])
-                && $this->nameMatches($student, $row['name'])
-            );
+        return DB::transaction(function () use ($manifest, $actor, $schoolId, $yearId, $expectedPreview): array {
+            School::query()->lockForUpdate()->findOrFail($schoolId);
+            $students = Import116::query()->where('school_id', $schoolId)->where('schoolyear_id', $yearId)
+                ->whereNotNull('exists_date')->whereIn('student_code', array_column($manifest, 'student_code'))
+                ->lockForUpdate()->get()->groupBy('student_code');
+            $assignedEmails = Import116::query()->where('school_id', $schoolId)->where('schoolyear_id', $yearId)
+                ->whereIn('email', array_column($manifest, 'email'))->lockForUpdate()->pluck('email')->map(fn ($email) => mb_strtolower($email))->flip();
+            $accountsUsingEmails = User::query()->where('school_id', $schoolId)
+                ->whereIn('email', array_column($manifest, 'email'))->lockForUpdate()->pluck('email')->map(fn ($email) => mb_strtolower($email))->flip();
+            $users = User::query()->where('school_id', $schoolId)
+                ->whereIn('id', $students->flatten()->pluck('user_id')->filter()->unique())->with('roles')->lockForUpdate()->get()->keyBy('id');
 
-            if ($candidates->count() !== 1) {
-                $ambiguous += $candidates->count() > 1 ? 1 : 0;
-                if (count($unmatched) < 10) {
-                    $unmatched[] = ['class' => $row['class'], 'name' => $row['name']];
-                }
+            $updates = [];
+            $previewRows = [];
+            $fingerprintRows = [];
+            $counts = ['total' => count($manifest), 'matched' => 0, 'updated' => 0,
+                'skipped_existing' => 0, 'skipped_conflict' => 0, 'unmatched' => 0, 'ambiguous' => 0];
 
-                continue;
-            }
-
-            $student = $candidates->first();
-            if (isset($matches[$student->id]) && $matches[$student->id] !== $row['email']) {
-                $this->invalid('Mehrere unterschiedliche E-Mail-Adressen passen zu derselben Person.');
-            }
-            $matches[$student->id] = $row['email'];
-        }
-
-        $counts = [
-            'total' => count($rows),
-            'matched' => count($matches),
-            'updated' => 0,
-            'skipped_existing' => 0,
-            'skipped_conflict' => 0,
-            'unmatched' => count($rows) - count($matches),
-            'ambiguous' => $ambiguous,
-            'unmatched_examples' => $unmatched,
-        ];
-
-        DB::transaction(function () use ($matches, $schoolId, $schoolyearId, &$counts): void {
-            foreach ($matches as $id => $email) {
-                $student = Import116::query()
-                    ->whereKey($id)
-                    ->where('school_id', $schoolId)
-                    ->where('schoolyear_id', $schoolyearId)
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $student || $student->exists_date === null) {
+            foreach ($manifest as ['student_code' => $code, 'email' => $email]) {
+                $matches = $students->get($code, collect());
+                if ($matches->count() !== 1) {
                     $counts['unmatched']++;
-                    $counts['matched']--;
+                    $counts['ambiguous'] += (int) ($matches->count() > 1);
 
                     continue;
                 }
 
-                if (trim((string) $student->email) !== '') {
+                $student = $matches->first();
+                $counts['matched']++;
+                if (filled($student->email)) {
                     $counts['skipped_existing']++;
 
                     continue;
                 }
 
-                $emailAssignedToAnotherStudent = Import116::query()
-                    ->where('school_id', $schoolId)
-                    ->where('schoolyear_id', $schoolyearId)
-                    ->where('email', $email)
-                    ->whereKeyNot($student->id)
-                    ->exists();
-                if ($emailAssignedToAnotherStudent) {
+                $user = $users->get($student->user_id);
+                if ($assignedEmails->has($email) || $accountsUsingEmails->has($email)
+                    || ($student->user_id && (! $user || $user->isExplicitlyInactive()
+                        || (! Import116Job::isPlaceholderEmail($user->email))
+                        || ($user->import116_id && (int) $user->import116_id !== $student->id)
+                        || $user->roles->contains(fn ($role) => $role->name !== 'student')))) {
                     $counts['skipped_conflict']++;
 
                     continue;
                 }
 
-                $linkedUser = $student->user_id
-                    ? User::query()->whereKey($student->user_id)->lockForUpdate()->first()
-                    : null;
-                if ($linkedUser && (int) $linkedUser->school_id !== $schoolId) {
-                    $counts['skipped_conflict']++;
+                $updates[] = [$student, $user, $email];
+                $previewRow = [
+                    'student_code' => $code,
+                    'class' => $student->class,
+                    'name' => trim($student->last_name.' '.$student->first_name),
+                    'email' => $email,
+                ];
+                $previewRows[] = $previewRow;
+                $fingerprintRows[] = [$student->id, $user?->id, $user?->email, $previewRow];
+            }
 
-                    continue;
-                }
+            $preview = hash('sha256', json_encode([$schoolId, $yearId, $manifest, $counts, $fingerprintRows], JSON_THROW_ON_ERROR));
+            if ($expectedPreview === null) {
+                return $counts + ['preview' => $preview, 'students' => $previewRows, 'schoolyear_id' => $yearId];
+            }
 
-                if ($linkedUser && Import116Job::isPlaceholderEmail($linkedUser->email)) {
-                    $emailTaken = User::query()
-                        ->where('school_id', $schoolId)
-                        ->where('email', $email)
-                        ->whereKeyNot($linkedUser->id)
-                        ->exists();
-                    if ($emailTaken) {
-                        $counts['skipped_conflict']++;
-
-                        continue;
-                    }
-
-                    $linkedUser->email = $email;
-                    $linkedUser->save();
+            abort_unless(hash_equals($preview, $expectedPreview), 409, 'Die Zuordnungen haben sich geändert. Erstellen Sie eine neue Vorschau.');
+            foreach ($updates as [$student, $user, $email]) {
+                if ($user !== null) {
+                    $user->email = $email;
+                    $this->accounts->revokeAfterEmailChange($user);
                 }
 
                 $student->email = $email;
                 $student->save();
+                $this->accounts->recordSecurityEvent($actor, 'student_email_import', $student->id, [], [
+                    'schoolyear_id' => $yearId,
+                    'user_id' => $user?->id,
+                    'preview' => $preview,
+                ]);
                 $counts['updated']++;
             }
-        });
 
-        return $counts;
+            return $counts;
+        }, attempts: 3);
     }
 
-    /** @return list<array{class: string, name: string, email: string}> */
-    private function readRows(string $path): array
+    private function verifiedManifest(string $path, int $schoolId, int $yearId): array
     {
+        $publicKey = config('schooltool.student_email_import_public_keys.'.$schoolId);
+        abort_unless(function_exists('sodium_crypto_sign_verify_detached') && is_string($publicKey)
+            && preg_match('/\A[0-9a-f]{64}\z/i', $publicKey), 422,
+            'Für diese Schule ist kein Schlüssel für signierte E-Mail-Listen eingerichtet.');
+
         $zip = new ZipArchive;
         if ($zip->open($path) !== true) {
-            $this->invalid('Die Datei ist kein lesbares ZIP-Archiv.');
+            $this->invalid('Die ZIP-Datei kann nicht gelesen werden.');
         }
 
         try {
-            if ($zip->numFiles > 100) {
-                $this->invalid('Das ZIP-Archiv enthält zu viele Dateien.');
+            if ($zip->numFiles !== 2
+                || ($zip->statName('student-emails.json')['size'] ?? PHP_INT_MAX) > 1024 * 1024
+                || ($zip->statName('student-emails.sig')['size'] ?? PHP_INT_MAX) > 130) {
+                $this->invalid('Das ZIP muss student-emails.json und student-emails.sig enthalten.');
             }
-
-            $rows = [];
-            $totalBytes = 0;
-            $htmlFiles = 0;
-            for ($index = 0; $index < $zip->numFiles; $index++) {
-                $entry = $zip->statIndex($index);
-                $name = (string) ($entry['name'] ?? '');
-                if (str_ends_with($name, '/')) {
-                    continue;
-                }
-
-                if (! preg_match('/\.html?$/i', $name)) {
-                    $this->invalid('Das ZIP-Archiv darf nur HTML-Listen enthalten.');
-                }
-
-                $size = (int) ($entry['size'] ?? 0);
-                $totalBytes += $size;
-                if ($size > 1_000_000 || $totalBytes > 5_000_000) {
-                    $this->invalid('Die HTML-Listen im ZIP-Archiv sind zu groß.');
-                }
-
-                $contents = $zip->getFromIndex($index);
-                if (! is_string($contents) || strlen($contents) !== $size) {
-                    $this->invalid('Eine HTML-Liste im ZIP-Archiv ist beschädigt.');
-                }
-
-                $htmlFiles++;
-                foreach ($this->parseHtml($contents) as $row) {
-                    $key = $row['email'];
-                    if (isset($rows[$key]) && $rows[$key] !== $row) {
-                        $this->invalid('Widersprüchliche Einträge für dieselbe E-Mail-Adresse im ZIP-Archiv.');
-                    }
-                    $rows[$key] = $row;
-                    if (count($rows) > 2000) {
-                        $this->invalid('Das ZIP-Archiv enthält zu viele Personen.');
-                    }
-                }
-            }
-
-            if ($htmlFiles === 0 || $rows === []) {
-                $this->invalid('Das ZIP-Archiv enthält keine gültigen Login-Listen.');
-            }
-
-            return array_values($rows);
+            $json = $zip->getFromName('student-emails.json');
+            $signature = trim((string) $zip->getFromName('student-emails.sig'));
         } finally {
             $zip->close();
         }
-    }
 
-    /** @return list<array{class: string, name: string, email: string}> */
-    private function parseHtml(string $contents): array
-    {
-        if (! mb_check_encoding($contents, 'UTF-8')) {
-            $contents = mb_convert_encoding($contents, 'UTF-8', 'Windows-1252');
+        if (! is_string($json) || ! preg_match('/\A[0-9a-f]{128}\z/i', $signature)
+            || ! sodium_crypto_sign_verify_detached(hex2bin($signature), $json, hex2bin($publicKey))) {
+            $this->invalid('Die Signatur der E-Mail-Liste ist ungültig.');
         }
 
-        $document = new DOMDocument;
-        $previous = libxml_use_internal_errors(true);
-        try {
-            $loaded = $document->loadHTML('<?xml encoding="UTF-8">'.$contents, LIBXML_NONET);
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
+        $data = json_decode($json, true, 16);
+        $validator = Validator::make(is_array($data) ? $data : [], [
+            'purpose' => ['required', 'in:schooltool-student-email-import-v1'],
+            'school_id' => ['required', 'integer', 'in:'.$schoolId],
+            'schoolyear_id' => ['required', 'integer', 'in:'.$yearId],
+            'issued_at' => ['required', 'integer', 'between:'.now()->subDays(7)->timestamp.','.now()->addMinutes(5)->timestamp],
+            'students' => ['required', 'array', 'list', 'min:1', 'max:5000'],
+            'students.*' => ['required', 'array:student_code,email'],
+            'students.*.student_code' => ['required', 'string', 'max:128', 'regex:/\A[A-Za-z0-9_-]+\z/', 'distinct:ignore_case'],
+            'students.*.email' => ['required', 'string', 'email:rfc', 'max:255', 'regex:/\A[^@]+@cdgym\.at\z/i', 'distinct:ignore_case'],
+        ]);
+        if ($validator->fails()) {
+            $this->invalid('Die signierte Liste ist abgelaufen, gehört zu einer anderen Schule oder enthält ungültige Zuordnungen.');
         }
 
-        $table = $loaded ? $document->getElementsByTagName('table')->item(0) : null;
-        if (! $table) {
-            $this->invalid('Eine HTML-Liste enthält keine Tabelle.');
-        }
-
-        $rows = [];
-        foreach ($table->getElementsByTagName('tr') as $tr) {
-            $cells = [];
-            foreach ($tr->childNodes as $node) {
-                if ($node instanceof DOMElement && in_array(strtolower($node->tagName), ['td', 'th'], true)) {
-                    $cells[] = trim(preg_replace('/\s+/u', ' ', $node->textContent) ?? '');
-                }
-            }
-            if ($cells !== []) {
-                $rows[] = $cells;
-            }
-        }
-
-        if (array_shift($rows) !== ['Klasse', 'Benutzer', 'NT-Login', 'Passwort', 'E-Mail']) {
-            $this->invalid('Eine HTML-Liste hat nicht die erwarteten Spalten.');
-        }
-
-        $parsed = [];
-        foreach ($rows as $cells) {
-            if (count($cells) !== 5) {
-                $this->invalid('Eine HTML-Liste enthält eine unvollständige Tabellenzeile.');
-            }
-            [$class, $name, $login, , $email] = $cells;
-            $email = mb_strtolower($email);
-            if ($class === '' || $name === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)
-                || $email !== mb_strtolower($login).'@cdgym.at') {
-                $this->invalid('Eine HTML-Liste enthält eine ungültige Klasse, Person oder E-Mail-Adresse.');
-            }
-            $parsed[] = compact('class', 'name', 'email');
-        }
-
-        return $parsed;
-    }
-
-    private function nameMatches(Import116 $student, string $name): bool
-    {
-        $last = $this->normalize($student->last_name);
-        $first = $this->normalize($student->first_name);
-        $source = $this->normalize($name);
-        $firstShort = explode(' ', $first)[0];
-        $lastShort = explode(' ', $last)[0];
-
-        return in_array($source, ["{$last} {$first}", "{$last} {$firstShort}", "{$lastShort} {$firstShort}"], true);
-    }
-
-    private function normalize(?string $value): string
-    {
-        return mb_strtolower(trim(preg_replace('/\s+/u', ' ', (string) $value) ?? ''));
+        return collect($validator->validated()['students'])->map(fn (array $row): array => [
+            'student_code' => $row['student_code'],
+            'email' => mb_strtolower($row['email']),
+        ])->all();
     }
 
     private function invalid(string $message): never

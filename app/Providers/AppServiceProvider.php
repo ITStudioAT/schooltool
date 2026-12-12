@@ -108,6 +108,15 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(config('spa.api_throttle', 60))->by($request->user()?->id ?: $request->ip());
         });
 
+        RateLimiter::for('student-timetable-calculations', function (Request $request): array {
+            $user = $request->user();
+
+            return [
+                Limit::perMinute(12)->by('student-timetable-account:'.($user?->id ?? $request->ip())),
+                Limit::perMinute(60)->by('student-timetable-school:'.($user?->school_id ?? $request->ip())),
+            ];
+        });
+
         RateLimiter::for('web', function (Request $request) use ($multipleChoiceActor) {
             if ($request->is('api/multiple-choice/*')) {
                 $actor = $multipleChoiceActor($request);

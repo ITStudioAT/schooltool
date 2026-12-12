@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\ToolLicensed;
 use App\Models\Import116;
+use App\Models\Licence;
 use App\Models\RestaurantEatingTime;
 use App\Models\RestaurantMenu;
 use App\Models\RestaurantMenuPlan;
@@ -14,6 +15,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Spatie\LaravelPdf\Facades\Pdf;
+use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
@@ -360,6 +362,7 @@ it('stores booking recipients in metadata and remembers them as defaults for the
         'first_name' => 'Erika',
         'last_name' => 'Muster',
     ]);
+    $user->assignRole(Role::findOrCreate('lunch_user', 'web'));
     $menu = RestaurantMenu::factory()->forSchool($school)->create();
     $eatingTime = RestaurantEatingTime::factory()->create(['school_id' => $school->id]);
 
@@ -419,6 +422,7 @@ it('does not allow users to book a menu entry from another school', function () 
     $userSchool = School::factory()->create();
     $otherSchool = School::factory()->create();
     $user = User::factory()->create(['school_id' => $userSchool->id]);
+    $user->assignRole(Role::findOrCreate('lunch_user', 'web'));
     $otherMenu = RestaurantMenu::factory()->forSchool($otherSchool)->create();
     $otherPlan = RestaurantMenuPlan::factory()->create([
         'school_id' => $otherSchool->id,
@@ -446,11 +450,75 @@ it('does not allow users to book a menu entry from another school', function () 
     expect(RestaurantMenuPlanBooking::query()->count())->toBe(0);
 });
 
+it('denies meal orders by a signed-in account without restaurant booking rights', function () {
+    $school = School::factory()->create();
+    $user = User::factory()->create(['school_id' => $school->id, 'is_active' => true]);
+    $user->assignRole(Role::findOrCreate('user', 'web'));
+    $entry = RestaurantMenuPlanEntry::factory()->create([
+        'restaurant_menu_plan_id' => RestaurantMenuPlan::factory()->create([
+            'school_id' => $school->id,
+            'is_available' => true,
+            'use_individual_schedule_values' => true,
+            'order_start_at' => now()->subHour(),
+            'order_end_at' => now()->addHour(),
+        ])->id,
+        'restaurant_menu_id' => RestaurantMenu::factory()->forSchool($school)->create()->id,
+    ]);
+    SchoolTool::factory()->create(['school_id' => $school->id, 'restaurant_visible_user' => true]);
+    $licence = Licence::firstOrCreate(['name' => 'Restaurant']);
+    $school->licences()->attach($licence->id, ['valid_until' => now()->addYear()]);
+
+    $booking = [
+        'data' => ['restaurant_menu_plan_entry_id' => $entry->id, 'quantity' => 1],
+    ];
+    $this->actingAs($user, 'sanctum')->postJson('/api/homepage/restaurant/bookings', $booking)->assertForbidden();
+
+    $this->assertDatabaseMissing('restaurant_menu_plan_bookings', [
+        'user_id' => $user->id,
+        'restaurant_menu_plan_entry_id' => $entry->id,
+    ]);
+
+    $user->assignRole(Role::findOrCreate('lunch_user', 'web'));
+    $this->actingAs($user->fresh(), 'sanctum')->postJson('/api/homepage/restaurant/bookings', $booking)->assertCreated();
+});
+
+it('checks the restaurant licence of the booking account school', function () {
+    $school = School::factory()->create();
+    $otherSchool = School::factory()->create();
+    $user = User::factory()->create(['school_id' => $school->id, 'is_active' => true]);
+    $user->assignRole(Role::findOrCreate('lunch_user', 'web'));
+    $entry = RestaurantMenuPlanEntry::factory()->create([
+        'restaurant_menu_plan_id' => RestaurantMenuPlan::factory()->create([
+            'school_id' => $school->id,
+            'is_available' => true,
+            'use_individual_schedule_values' => true,
+            'order_start_at' => now()->subHour(),
+            'order_end_at' => now()->addHour(),
+        ])->id,
+        'restaurant_menu_id' => RestaurantMenu::factory()->forSchool($school)->create()->id,
+    ]);
+    SchoolTool::factory()->create(['school_id' => $school->id, 'restaurant_visible_user' => true]);
+    SchoolTool::factory()->create(['school_id' => $otherSchool->id, 'restaurant_visible_user' => true]);
+    $licence = Licence::firstOrCreate(['name' => 'Restaurant']);
+    $otherSchool->licences()->attach($licence->id, ['valid_until' => now()->addYear()]);
+
+    $this->actingAs($user, 'sanctum')->postJson('/api/homepage/restaurant/bookings', [
+        'school_id' => $otherSchool->id,
+        'data' => ['restaurant_menu_plan_entry_id' => $entry->id, 'quantity' => 1],
+    ])->assertForbidden();
+
+    $this->assertDatabaseMissing('restaurant_menu_plan_bookings', [
+        'user_id' => $user->id,
+        'restaurant_menu_plan_entry_id' => $entry->id,
+    ]);
+});
+
 it('uses the server-side menu price instead of a client supplied price', function () {
     Carbon::setTestNow('2026-04-03 12:00:00');
 
     $school = School::factory()->create();
     $user = User::factory()->create(['school_id' => $school->id]);
+    $user->assignRole(Role::findOrCreate('lunch_user', 'web'));
     $menu = RestaurantMenu::factory()->forSchool($school)->create();
     $plan = RestaurantMenuPlan::factory()->create([
         'school_id' => $school->id,
@@ -490,6 +558,7 @@ it('rejects an eating time that is not attached to the selected menu entry', fun
 
     $school = School::factory()->create();
     $user = User::factory()->create(['school_id' => $school->id]);
+    $user->assignRole(Role::findOrCreate('lunch_user', 'web'));
     $menu = RestaurantMenu::factory()->forSchool($school)->create();
     $plan = RestaurantMenuPlan::factory()->create([
         'school_id' => $school->id,

@@ -1162,6 +1162,31 @@ test('user can request verification email without authentication', function () {
     $this->postJson('/api/admin/users/email_verification', ['token' => $resent])->assertForbidden();
 });
 
+test('only eligible verification resends use the school delivery budget', function (): void {
+    Notification::fake();
+    $endpoint = '/api/admin/users/send_verification_email_initialized_from_user';
+    $school = ['school_id' => $this->school->id];
+    $accountSchool = $school + ['schoolyear_id' => $this->schoolyear->id];
+    $verified = User::factory()->create($accountSchool + ['email' => 'verified-resend@example.test']);
+    $verified->verifyCurrentMailbox($verified->email);
+    $response = $this->postJson($endpoint, $school + ['email' => $verified->email])->assertOk()->getContent();
+
+    foreach (range(1, 21) as $index) {
+        $this->postJson($endpoint, $school + ['email' => "absent-resend-{$index}@example.test"])
+            ->assertOk()->assertContent($response);
+    }
+    Notification::assertNothingSent();
+
+    $recipients = User::factory()->unverified()->count(21)->create($accountSchool);
+    foreach ($recipients as $recipient) {
+        $this->postJson($endpoint, $school + ['email' => $recipient->email])->assertOk()->assertContent($response);
+    }
+
+    Notification::assertSentTimes(StandardEmail::class, 20);
+    expect($recipients->first()->fresh()->uuid)->not->toBeNull()
+        ->and($recipients->last()->fresh()->uuid)->toBeNull();
+});
+
 // ============================================================================
 // emailVerification (public)
 // ============================================================================

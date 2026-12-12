@@ -74,6 +74,13 @@ class CurriculumUnitFileService
      */
     public function curriculumDetailPayload(TeachingCurriculum $curriculum): array
     {
+        $unitsByTopic = [];
+        foreach ($curriculum->topics as $topic) {
+            foreach ($topic['units'] as $unit) {
+                $unitsByTopic[$topic['id']][$unit['id']] = true;
+            }
+        }
+
         $files = $curriculum->documents()
             ->whereIn('source_type', ['unit_file', 'explanation'])
             ->orderByRaw('CASE WHEN source_type = ? THEN id END', ['explanation'])
@@ -86,7 +93,7 @@ class CurriculumUnitFileService
             $topicId = (string) $file->topic_id;
             $unitId = (string) $file->unit_id;
 
-            if (! $this->unitExists($curriculum, $topicId, $unitId)) {
+            if (! isset($unitsByTopic[$topicId][$unitId])) {
                 continue;
             }
 

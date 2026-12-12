@@ -204,7 +204,7 @@ test('recovery codes require confirmation can be regenerated and old codes stop 
 });
 
 test('a non-privileged user can cancel pending setup and disable confirmed two factor authentication', function () {
-    $this->user->syncRoles([Role::findOrCreate('studentstimetables_moderator', 'web')]);
+    $this->user->syncRoles([Role::findOrCreate('user', 'web')]);
     $this->user->forceFill([
         'two_factor_secret' => encrypt(TWO_FACTOR_SECRET),
         'two_factor_recovery_codes' => encrypt(json_encode(['pending-code'])),

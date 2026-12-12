@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Casts\Import116HistorySnapshot;
 use App\Models\TeachingBackup;
 use App\Models\TeachingBackupRestoreRun;
 use App\Models\TeachingCourseWork;
@@ -1446,7 +1447,7 @@ class TeachingBackupService
                 continue;
             }
 
-            $this->insertRestoredRow('import116_run_changes', $row, [
+            $this->insertRestoredRow('import116_run_changes', Import116HistorySnapshot::encryptRow($row), [
                 'school_id' => (int) $backup->school_id,
                 'schoolyear_id' => (int) $backup->schoolyear_id,
                 'import116_run_id' => $importRunIdMap[$oldRunId],
@@ -2567,7 +2568,8 @@ class TeachingBackupService
         $tables['import116_run_changes'] = $this->rowsLazy('import116_run_changes', fn (Builder $query): Builder => $query
             ->where('school_id', $schoolId)
             ->where('schoolyear_id', $schoolyearId)
-            ->when($importRunIds !== [], fn (Builder $query): Builder => $query->whereIn('import116_run_id', $importRunIds)));
+            ->when($importRunIds !== [], fn (Builder $query): Builder => $query->whereIn('import116_run_id', $importRunIds)))
+            ->map(fn (array $row): array => Import116HistorySnapshot::portableRow($row));
 
         $tables['user_groups'] = $this->rows('user_groups', fn (Builder $query): Builder => $query
             ->where('school_id', $schoolId)

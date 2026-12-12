@@ -24,6 +24,8 @@ use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseStudent;
 use App\Models\User;
+use App\Services\Import116SourceArchive;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -134,10 +136,22 @@ test('marks an authorized Import 116 source download private and non-storable', 
     ]);
 
     try {
-        $response = $this->actingAs($this->admin, 'sanctum')
+        app(Import116SourceArchive::class)->seal($file, $file);
+        $this->actingAs($this->admin, 'sanctum')->actingAs($this->admin, 'web')->withHeader('Origin', config('app.url'))
+            ->getJson("/api/admin/students-timetables/import116/runs/{$run->id}/download")->assertStatus(428);
+        confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::IMPORT116_SOURCE_DOWNLOAD, $run->id);
+        $response = $this
             ->get("/api/admin/students-timetables/import116/runs/{$run->id}/download")
             ->assertOk()->assertDownload('cache-fixture.xlsx');
         expect($response->headers->get('Cache-Control'))->toContain('private', 'no-store')->not->toContain('public');
+        $plaintext = $response->baseResponse->getFile()->getPathname();
+        try {
+            expect(File::get($plaintext))->toBe('Synthetic Import 116 workbook fixture');
+        } finally {
+            File::delete($plaintext);
+        }
+        $this->assertDatabaseHas('admin_user_change_audits', ['event' => 'import116_source_download', 'target_id' => $run->id]);
+        $this->getJson("/api/admin/students-timetables/import116/runs/{$run->id}/download")->assertStatus(428);
     } finally {
         File::delete($file);
     }
@@ -666,7 +680,9 @@ describe('import run history integration', function () {
             ->assertJsonCount(12, 'run.report_summary.warnings')
             ->assertJsonPath('changes.inserted.0.student_code', 'STU-001')
             ->assertJsonPath('changes.inserted.0.class', '5A')
-            ->assertJsonPath('changes.inserted.0.name', 'Abel Anna');
+            ->assertJsonPath('changes.inserted.0.name', 'Abel Anna')
+            ->assertJsonMissingPath('changes.inserted.0.before_snapshot')
+            ->assertJsonMissingPath('changes.inserted.0.after_snapshot');
     });
 
     test('runs endpoint applies history limit cap even when request limit is higher', function () {
@@ -858,16 +874,22 @@ describe('import run history integration', function () {
         $this->assertDatabaseHas('admin_user_change_audits', ['event' => 'import116_history_deleted', 'target_id' => $run->id, 'actor_id' => $this->admin->id]);
 
         $vault = storage_path("app/private/{$this->school->id}/.import116-source-quarantine/{$this->schoolyear->id}/{$run->id}");
+        $ciphertext = File::get("$vault/source.xlsx");
         expect($source)->not->toBeFile()
-            ->and(hash_file('sha256', "$vault/source.xlsx"))->toBe($checksum)
+            ->and($ciphertext)->not->toContain('workbook fixture')
             ->and(File::get("$vault/manifest.encrypted"))->not->toContain('test-source.xlsx');
         $this->artisan('private:restore-import116-source', ['school' => $this->school->id, 'schoolyear' => $this->schoolyear->id + 1, 'run' => $run->id])->assertFailed();
         File::put("$vault/source.xlsx", 'modified workbook fixture');
         $this->artisan('private:restore-import116-source', ['school' => $this->school->id, 'schoolyear' => $this->schoolyear->id, 'run' => $run->id])->assertFailed();
         expect($source)->not->toBeFile();
-        File::put("$vault/source.xlsx", 'workbook fixture');
+        File::put("$vault/source.xlsx", $ciphertext);
         $this->artisan('private:restore-import116-source', ['school' => $this->school->id, 'schoolyear' => $this->schoolyear->id, 'run' => $run->id])->assertSuccessful();
-        expect(hash_file('sha256', $source))->toBe($checksum)->and("$vault/source.xlsx")->not->toBeFile();
+        $plaintext = app(Import116SourceArchive::class)->materialize($source);
+        try {
+            expect(hash_file('sha256', $plaintext))->toBe($checksum)->and("$vault/source.xlsx")->not->toBeFile();
+        } finally {
+            File::delete($plaintext);
+        }
     });
 
     test('destroy_run retains a shared source and restores a moved file if the audit fails', function () {
@@ -895,7 +917,12 @@ describe('import run history integration', function () {
         $this->mock(UserService::class)->shouldReceive('recordSecurityEvent')->once()->andThrow(new RuntimeException('Fiktiver Fehler im Audit.'));
         $this->deleteJson("$base/{$retained->id}", ['preview' => $preview])->assertInternalServerError();
         $this->assertDatabaseHas('import116_runs', ['id' => $retained->id]);
-        expect(File::get($source))->toBe('shared workbook fixture');
+        $plaintext = app(Import116SourceArchive::class)->materialize($source);
+        try {
+            expect(File::get($plaintext))->toBe('shared workbook fixture');
+        } finally {
+            File::delete($plaintext);
+        }
     });
 
     test('destroy_run never moves a source outside its archive scope', function () {

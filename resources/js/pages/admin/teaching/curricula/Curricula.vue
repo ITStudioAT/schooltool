@@ -18,26 +18,33 @@
             </div>
         </v-sheet>
 
-        <div v-if="isResolvingCurriculum" class="curricula-loading text-center py-6">
-            <v-progress-circular indeterminate color="primary" size="28" class="mb-2" />
-            <div>Curriculum wird geladen...</div>
-        </div>
+        <Transition name="curricula-view" mode="out-in" :css="v4Layout">
+            <div v-if="isResolvingCurriculum" key="loading" class="curricula-loading text-center py-6">
+                <v-progress-circular indeterminate color="primary" size="28" class="mb-2" />
+                <div>Curriculum wird geladen...</div>
+            </div>
 
-        <CurriculaOverview
-            v-else-if="sub_action === 'overview' && !selectedCurriculum"
-            :v4-layout="v4Layout"
-            @select="openCurriculum" />
+            <CurriculaOverview
+                v-else-if="!selectedCurriculum"
+                key="overview"
+                :v4-layout="v4Layout"
+                @select="openCurriculum" />
 
-        <CurriculumDetail
-            v-else-if="sub_action === 'overview' && selectedCurriculum"
-            :curriculum="selectedCurriculum"
-            @back="closeCurriculum"
-            @updated="updateCurriculum" />
+            <CurriculaPrint
+                v-else-if="sub_action === 'print'"
+                key="print"
+                :curriculum="selectedCurriculum"
+                @back="returnFromPrint" />
 
-        <CurriculaPrint
-            v-else-if="sub_action === 'print'"
-            :curriculum="selectedCurriculum"
-            @back="returnFromPrint" />
+            <CurriculumDetail
+                v-else
+                :key="selectedCurriculum.id"
+                :curriculum="selectedCurriculum"
+                :v4-layout="v4Layout"
+                @back="closeCurriculum"
+                @print-options="handleSubmenu('print')"
+                @updated="updateCurriculum" />
+        </Transition>
 
     </v-col>
 </template>
@@ -47,7 +54,8 @@ import { defineAsyncComponent } from 'vue'
 import CurriculaOverview from './CurriculaOverview.vue'
 import { useCurriculumStore } from '@/stores/admin/teaching/CurriculumStore'
 
-const CurriculumDetail = defineAsyncComponent(() => import('./CurriculumDetail.vue'))
+const loadCurriculumDetail = () => import('./CurriculumDetail.vue')
+const CurriculumDetail = defineAsyncComponent(loadCurriculumDetail)
 const CurriculaPrint = defineAsyncComponent(() => import('./CurriculaPrint.vue'))
 
 export default {
@@ -68,6 +76,7 @@ export default {
     },
     computed: {
         visibleSubmenuItems() {
+            if (this.v4Layout) return []
             return this.submenuItems.filter((item) => !item.requiresCurriculum || this.selectedCurriculum)
         },
     },
@@ -99,7 +108,9 @@ export default {
             this.setViewQuery('overview')
         },
         openCurriculum(curriculum) {
-            this.selectedCurriculum = curriculum
+            if (Array.isArray(curriculum?.topics)) {
+                this.selectedCurriculum = curriculum
+            }
             this.setCurriculumQuery(curriculum?.id ?? null)
         },
         updateCurriculum(curriculum) {
@@ -152,6 +163,8 @@ export default {
             this.isResolvingCurriculum = true
 
             try {
+                // Start loading the detail component while Laravel retrieves the curriculum.
+                void loadCurriculumDetail().catch(() => {})
                 const curriculum = await this.curriculumStore.show(normalizedId)
 
                 if (this.routeSyncToken !== token) {
@@ -176,6 +189,16 @@ export default {
 </script>
 
 <style scoped>
+.curricula-view-enter-active,
+.curricula-view-leave-active { transition: opacity 220ms ease; }
+.curricula-view-enter-from,
+.curricula-view-leave-to { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+    .curricula-view-enter-active,
+    .curricula-view-leave-active { transition-duration: 150ms; }
+}
+
 .curricula-submenu {
     border: 1px solid rgba(99, 102, 241, 0.2);
     background: rgba(15, 23, 42, 0.7);

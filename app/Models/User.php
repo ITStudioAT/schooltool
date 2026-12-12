@@ -7,6 +7,7 @@ use App\Notifications\StandardEmail;
 use App\Services\AccessScopeService;
 use App\Services\EmailAliasResolver;
 use App\Traits\UserTrait;
+use Closure;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Auth\MustVerifyEmail as MustVerifyEmailContract;
@@ -168,6 +169,7 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
         'materials_admin',
         'lunch_admin',
         'studentstimetables_admin',
+        'studentstimetables_moderator',
     ];
 
     use TwoFactorAuthenticatable {
@@ -420,9 +422,9 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
         return true;
     }
 
-    public function sendVerificationEmail(bool $keepActiveLink = false): void
+    public function sendVerificationEmail(bool $keepActiveLink = false, ?Closure $reserveResend = null): void
     {
-        $token = $keepActiveLink ? $this->resendEmailVerificationToken() : $this->issueEmailVerificationToken();
+        $token = $keepActiveLink ? $this->resendEmailVerificationToken($reserveResend) : $this->issueEmailVerificationToken();
         if ($token === null) {
             return;
         }
@@ -493,12 +495,16 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
             && Carbon::parse($this->uuid_at)->gt(now()->subMinutes(config('spa.token_expire_time')));
     }
 
-    private function resendEmailVerificationToken(): ?string
+    private function resendEmailVerificationToken(?Closure $reserveResend): ?string
     {
-        return DB::transaction(function (): ?string {
+        return DB::transaction(function () use ($reserveResend): ?string {
             $user = self::query()->lockForUpdate()->find($this->id);
             if (! $user || $user->isExplicitlyInactive() || $user->hasCurrentMailboxProof()
                 || $user->email !== $this->email || $user->school_id !== $this->school_id) {
+                return null;
+            }
+
+            if ($reserveResend && ! $reserveResend()) {
                 return null;
             }
 

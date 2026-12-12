@@ -142,9 +142,25 @@ describe('Teaching curricula overview actions', () => {
         expect(store.store).toHaveBeenCalledWith({
             title: 'INF 5+ TAG',
             description: 'Tagescurriculum',
-            topics: [],
         })
         expect(component.dialogOpen).toBe(false)
+    })
+
+    it('loads the personal list before requesting the imported curricula', async () => {
+        const store = buildStore()
+        let completeIndex!: (result: boolean) => void
+        store.index.mockReturnValue(new Promise<boolean>(resolve => { completeIndex = resolve }))
+        const { wrapper } = mountCurriculaOverview(store)
+
+        expect(store.index).toHaveBeenCalledOnce()
+        expect(store.loadImportedCurricula).not.toHaveBeenCalled()
+
+        completeIndex(true)
+        await flushPromises()
+
+        expect(wrapper.text()).toContain('Deutsch')
+        expect(store.loadImportedCurricula).toHaveBeenCalledOnce()
+        wrapper.unmount()
     })
 
     it('keeps the action container click-stopped in the component source', async () => {

@@ -20,6 +20,7 @@ use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\FileUploadService;
+use App\Services\Import116SourceArchive;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -419,7 +420,7 @@ describe('import 116 job dispatch', function () {
                     "app/private/{$this->school->id}/import116-sources/{$this->schoolyear->id}/",
                 )
                 && is_file(storage_path($job->path))
-                && file_get_contents(storage_path($job->path)) === $content;
+                && app(Import116SourceArchive::class)->isEncrypted(storage_path($job->path));
         });
     });
 
@@ -498,8 +499,17 @@ describe('import 116 job dispatch', function () {
             $lock->release();
             $this->travelBack();
         }
-        expect(file_get_contents(storage_path($sourceA)))->toBe($a)
-            ->and(file_get_contents(storage_path($sourceB)))->toBe($b);
+        $archives = app(Import116SourceArchive::class);
+        foreach ([$sourceA => $a, $sourceB => $b] as $source => $bytes) {
+            $stored = storage_path($source);
+            expect($archives->isEncrypted($stored))->toBeTrue();
+            $plaintext = $archives->materialize($stored);
+            try {
+                expect(file_get_contents($plaintext))->toBe($bytes);
+            } finally {
+                unlink($plaintext);
+            }
+        }
         $this->actingAs($this->admin, 'sanctum');
         $this->post('/api/admin/teaching_upload/116')->assertOk();
     });

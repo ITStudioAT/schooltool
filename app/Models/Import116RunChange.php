@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\Import116HistorySnapshot;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -22,8 +23,8 @@ class Import116RunChange extends Model
     ];
 
     protected $casts = [
-        'before_snapshot' => 'array',
-        'after_snapshot' => 'array',
+        'before_snapshot' => Import116HistorySnapshot::class,
+        'after_snapshot' => Import116HistorySnapshot::class,
         'summary' => 'array',
     ];
 

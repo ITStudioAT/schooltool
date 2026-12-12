@@ -21,6 +21,7 @@ use App\Models\User;
 use App\Services\StudentsTimetables\StudentTimetableV3TimetableService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
@@ -1340,6 +1341,29 @@ it('creates the first automatic timetable for the authenticated student', functi
         ->assertSuccessful()
         ->assertJsonPath('data.availability.additional:D2.available', true)
         ->assertJsonPath('data.availability.additional:D2.valid_timetable_count', 1);
+
+    $availabilityEndpoint = '/api/homepage/students-timetables/automatic-timetable-availability';
+    foreach ([25, 100] as $limit) {
+        $candidates = array_map(fn (int $number): array => [
+            'availability_key' => 'additional:'.$number,
+            'course_key' => $selectedAdditionalCourseKey,
+            'course_group' => 'additional',
+        ], range(1, $limit + 1));
+
+        $this->postJson($availabilityEndpoint, [
+            'selected_course_keys' => [$selectedCourseKey],
+            'availability_only' => $limit === 100,
+            'candidate_courses' => $candidates,
+        ])->assertUnprocessable()->assertJsonValidationErrors('candidate_courses');
+    }
+
+    $runningCalculation = Cache::lock('student-timetable-account:'.$user->id, 180);
+    expect($runningCalculation->get())->toBeTrue();
+    try {
+        $this->postJson($availabilityEndpoint)->assertTooManyRequests()->assertHeader('Retry-After', '2');
+    } finally {
+        $runningCalculation->release();
+    }
 
     $this->actingAs($user)
         ->postJson('/api/homepage/students-timetables/automatic-timetable', [

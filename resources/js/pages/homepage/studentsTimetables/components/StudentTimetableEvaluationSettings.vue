@@ -963,6 +963,7 @@ const TIMETABLE_AVOID_DISTANCE_LEARNING_CRITERION_KEY = 'avoid_distance_learning
 const TIMETABLE_NO_DISTANCE_LEARNING_OPTION_VALUE = 'none'
 const TIMETABLE_SATURDAY_FREE_CRITERION_KEY = 'saturday_free'
 const TIMETABLE_STARTS_FROM_PERIOD_10_CRITERION_KEY = 'starts_from_period_10'
+const TIMETABLE_AVAILABILITY_BATCH_SIZE = 100
 
 export default {
     props: {
@@ -2204,11 +2205,23 @@ export default {
                 selectedQualityCriterionKeys: this.normalizedCourseKeys(this.selectedQualityCriterionKeys).sort(),
             })
         },
-        requestResultMoreCourseAvailability(courses) {
-            return axios.post(
-                '/api/homepage/students-timetables/automatic-timetable-availability',
-                this.automaticTimetableAvailabilityPayload(courses),
-            )
+        async requestResultMoreCourseAvailability(courses, requestId) {
+            const { candidate_courses: candidates, ...settings } = this.automaticTimetableAvailabilityPayload(courses)
+            const availability = Object.create(null)
+
+            for (let offset = 0; offset < candidates.length; offset += TIMETABLE_AVAILABILITY_BATCH_SIZE) {
+                if (requestId !== this.resultMoreCourseAvailabilityRequestId) {
+                    break
+                }
+
+                const response = await axios.post('/api/homepage/students-timetables/automatic-timetable-availability', {
+                    ...settings,
+                    candidate_courses: candidates.slice(offset, offset + TIMETABLE_AVAILABILITY_BATCH_SIZE),
+                })
+                Object.assign(availability, response.data?.data?.availability)
+            }
+
+            return availability
         },
         ensureResultMoreCourseAvailability() {
             const availabilitySignature = this.resultMoreCourseAvailabilityCurrentSignature()
@@ -2251,15 +2264,15 @@ export default {
                 this.startResultCalculationProgress('availability')
             }
 
-            const availabilityPromise = this.requestResultMoreCourseAvailability(coursesToCheck)
-                .then((response) => {
+            const availabilityPromise = this.requestResultMoreCourseAvailability(coursesToCheck, requestId)
+                .then((availability) => {
                     if (requestId !== this.resultMoreCourseAvailabilityRequestId) {
                         return []
                     }
 
                     const availabilityByKey = {
                         ...this.resultMoreCourseAvailabilityByKey,
-                        ...(response.data?.data?.availability || {}),
+                        ...availability,
                     }
                     const mergedAvailabilityByKey = {}
 
@@ -2280,8 +2293,19 @@ export default {
 
                     return this.resultMoreCourseAvailabilityByKey
                 })
-                .catch(() => {
+                .catch((error) => {
                     if (requestId !== this.resultMoreCourseAvailabilityRequestId) {
+                        return []
+                    }
+
+                    if (error?.response?.status === 429) {
+                        this.resultMoreCourseAvailabilityByKey = {}
+                        this.resultMoreCourseAvailabilitySignature = ''
+                        useNotificationStore().notify({
+                            message: 'Die Stundenplanberechnung ist gerade ausgelastet. Öffne die Kursauswahl in Kürze erneut.',
+                            type: 'warning',
+                            timeout: 5000,
+                        })
                         return []
                     }
 

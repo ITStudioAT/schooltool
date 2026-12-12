@@ -478,6 +478,33 @@ describe('Students timetable timetable page', () => {
         }
     })
 
+    it('requests an available Import 116 original only after confirmation for that run', async () => {
+        const run = { id: 24, status: 'completed', source_available: true, source_download_allowed: true, counts: {} }
+        const get = vi.fn(async (url: string, _options?: unknown) => {
+            if (url.endsWith('/download')) throw new Error('test download')
+            return { data: { data: url.endsWith('/import116/runs') ? [run] : [] } }
+        })
+        vi.stubGlobal('axios', { get })
+        const wrapper = mountImport116Page()
+        try {
+            await flushPromises()
+            const download = wrapper.get('[title="Importierte Quelldatei herunterladen"]')
+            expect(download.attributes('href')).toBeUndefined()
+            await download.trigger('click')
+
+            const confirmation = wrapper.getComponent(ProfileSecurityConfirmation)
+            expect(confirmation.props('purpose')).toBe('import116-source-download')
+            expect(confirmation.props('targetId')).toBe(run.id)
+            expect(get.mock.calls.some(([url]) => url.endsWith('/download'))).toBe(false)
+            confirmation.vm.$emit('confirmed')
+            await flushPromises()
+            expect(get).toHaveBeenCalledWith('/api/admin/students-timetables/import116/runs/24/download', { responseType: 'blob' })
+        } finally {
+            wrapper.unmount()
+            vi.unstubAllGlobals()
+        }
+    })
+
     it('shows every affected student row when opening import 116 details on the timetable page', async () => {
         const warnings = [652, 653].map(row =>
             `Excel-Zeile ${row}: Muster Anna (Klasse 2U, Schülerkennzahl STU-002): Schulstufe 10_1 nicht zulässig.`,
@@ -844,15 +871,12 @@ describe('Students timetable timetable page', () => {
         expect(componentSource).toContain("import { downloadSource as downloadImport116Source } from '@/actions/App/Http/Controllers/Admin/Teaching/Import116Controller'")
         expect(componentSource).toContain(':href="timetableSourceDownloadUrl(importItem)"')
         expect(componentSource).toContain(':href="recognitionSourceDownloadUrl(importItem)"')
-        expect(componentSource).toContain(':href="import116SourceDownloadUrl(run)"')
         expect(componentSource).toContain('mdi-download-outline')
         expect(componentSource).toContain('Quelldatei nicht mehr verfügbar')
         expect(componentSource.indexOf('@click.stop="openDeleteDialog(importItem)"'))
             .toBeLessThan(componentSource.indexOf(':href="timetableSourceDownloadUrl(importItem)"'))
         expect(componentSource.indexOf('@click.stop="openRecognitionDeleteDialog(importItem)"'))
             .toBeLessThan(componentSource.indexOf(':href="recognitionSourceDownloadUrl(importItem)"'))
-        expect(componentSource.indexOf('@click.stop="import116OpenDeleteDialog(run)"'))
-            .toBeLessThan(componentSource.indexOf(':href="import116SourceDownloadUrl(run)"'))
         expect(componentSource).toContain("const shouldLoadFullTimetableImports = this.activeImportPage === 'stundenplan'")
         expect(componentSource).toContain("const shouldLoadFullRecognitionImports = this.activeImportPage === 'anrechnungen'")
         expect(componentSource).toContain('per_page: shouldLoadFullTimetableImports ? 100 : 1')

@@ -14,15 +14,18 @@ use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Support\UserAdministrationChange;
 use App\Support\UserAdministrationSchool;
+use Illuminate\Cache\RateLimiter as CacheRateLimiter;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Throwable;
 
 class UserService
 {
@@ -322,12 +325,34 @@ class UserService
     public function resendUnverifiedEmail(int $schoolId, string $email): void
     {
         $email = mb_strtolower(trim($email));
+        try {
+            $user = User::query()->where('school_id', $schoolId)->where('email', $email)->first();
+            $user?->sendVerificationEmail(
+                keepActiveLink: true,
+                reserveResend: fn (): bool => $this->reserveVerificationResend($schoolId, $email),
+            );
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+    }
+
+    private function reserveVerificationResend(int $schoolId, string $email): bool
+    {
         $key = 'resend-verification:'.$schoolId.':'.hash('sha256', $email);
-        RateLimiter::attempt($key, 1, function () use ($schoolId, $email): void {
-            RateLimiter::attempt('resend-verification:school:'.$schoolId, 20, function () use ($schoolId, $email): void {
-                User::query()->where('school_id', $schoolId)->where('email', $email)->first()?->sendVerificationEmail(keepActiveLink: true);
-            }, 60);
-        }, 60);
+        $schoolKey = 'resend-verification:school:'.$schoolId;
+        $cache = Cache::store('database');
+
+        return $cache->lock($schoolKey.':lock', 5)->get(function () use ($cache, $schoolKey, $key): bool {
+            $limiter = new CacheRateLimiter($cache);
+            if ($limiter->tooManyAttempts($key, 1) || $limiter->tooManyAttempts($schoolKey, 20)) {
+                return false;
+            }
+
+            $limiter->hit($key, 60);
+            $limiter->hit($schoolKey, 60);
+
+            return true;
+        }) === true;
     }
 
     public function resendUnverifiedEmailForUser(int $id, int $schoolId, string $email): void

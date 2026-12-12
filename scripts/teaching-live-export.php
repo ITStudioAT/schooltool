@@ -29,6 +29,7 @@ try {
     // Use the local reviewed reader implementation, without installing code or booting LIVE providers.
     eval(substr(base64_decode('__TEACHING_GRAPH__', true), 5));
     eval(substr(base64_decode('__TEACHING_FILES__', true), 5));
+    eval(substr(base64_decode('__TEACHING_IMPORT116_HISTORY__', true), 5));
     if (! $app->environment('production') || filter_var(env('SCHOOLTOOL_PREVIEW_INSTANCE', false), FILTER_VALIDATE_BOOLEAN)) {
         throw new RuntimeException('MAIN production required.');
     }
@@ -47,10 +48,11 @@ try {
             throw new RuntimeException('Transactional InnoDB base tables required.');
         }
         $stage = 'teaching_rows';
-        $data = (new TeachingSynchronisationGraph)->capture($connection, $schoolId);
         // Register encryption only; do not boot production providers or copy the installation key.
         (new EncryptionServiceProvider($app))->register();
-        $data['mc_access_tokens'] = (new TeachingSynchronisationGraph)->accessTokens($data, $app->make('encrypter'));
+        $encrypter = $app->make('encrypter');
+        $data = (new TeachingSynchronisationGraph)->capture($connection, $schoolId, sourceEncrypter: $encrypter);
+        $data['mc_access_tokens'] = (new TeachingSynchronisationGraph)->accessTokens($data, $encrypter);
         $data['school'] = (array) $school;
         $data['captured_at'] = gmdate(DATE_ATOM);
         $userIds = array_merge(array_column($data['import116'], 'user_id'), array_column($data['import116'], 'import_user_id'));

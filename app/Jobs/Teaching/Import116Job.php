@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Teaching;
 
+use App\Casts\Import116HistorySnapshot;
 use App\Enums\StudentTimetableStudyProgram;
 use App\Events\Import116FinishedEvent;
 use App\Models\Import116;
@@ -13,6 +14,7 @@ use App\Models\Schoolyear;
 use App\Models\TeachingCourseStudent;
 use App\Models\User;
 use App\Models\UserGroupMember;
+use App\Services\Import116SourceArchive;
 use App\Services\StudentsTimetables\StudentTimetablesStudentOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableStudySelectionRefreshService;
 use App\Services\TeachingCourseStudentRole;
@@ -133,8 +135,40 @@ class Import116Job implements ShouldQueue
             return;
         }
 
-        $actor = $executionContext['actor'];
-        $fullPath = $executionContext['full_path'];
+        $source = $executionContext['full_path'];
+        try {
+            $fullPath = app(Import116SourceArchive::class)->materialize($source);
+        } catch (RuntimeException) {
+            $this->broadcastRejectedExecution();
+
+            return;
+        }
+        try {
+            if ($this->sourceSha256 !== null) {
+                $checksum = hash_file('sha256', $fullPath);
+                if (! is_string($checksum) || ! hash_equals($this->sourceSha256, $checksum)) {
+                    $this->broadcastRejectedExecution();
+
+                    return;
+                }
+            }
+
+            $this->process($executionContext['actor'], $fullPath, strtolower(pathinfo($source, PATHINFO_EXTENSION)),
+                $studySelectionRefreshService, $studentOverviewService);
+        } finally {
+            if ($fullPath !== $source) {
+                @unlink($fullPath);
+            }
+        }
+    }
+
+    private function process(
+        User $actor,
+        string $fullPath,
+        string $extension,
+        ?StudentTimetableStudySelectionRefreshService $studySelectionRefreshService,
+        ?StudentTimetablesStudentOverviewService $studentOverviewService,
+    ): void {
         $studySelectionRefreshService ??= app(StudentTimetableStudySelectionRefreshService::class);
         $studentOverviewService ??= $this->requiresStudentTimetableData
             ? app(StudentTimetablesStudentOverviewService::class)
@@ -165,7 +199,7 @@ class Import116Job implements ShouldQueue
         $stagingTableCreated = false;
 
         try {
-            $reader = SimpleExcelReader::create($fullPath);
+            $reader = SimpleExcelReader::create($fullPath, $extension);
             $headers = $reader->getHeaders();
             $missingRequiredHeaders = $this->missingRequiredHeaderLabels($headers);
 
@@ -944,12 +978,6 @@ class Import116Job implements ShouldQueue
         if (! $absoluteSourcePath) {
             return null;
         }
-        if ($this->sourceSha256 !== null) {
-            $checksum = hash_file('sha256', $absoluteSourcePath);
-            if (! is_string($checksum) || ! hash_equals($this->sourceSha256, $checksum)) {
-                return null;
-            }
-        }
 
         return [
             'actor' => $actor,
@@ -993,8 +1021,8 @@ class Import116Job implements ShouldQueue
                 'schoolyear_id' => $schoolyearId,
                 'student_code' => (string) ($change['student_code'] ?? ''),
                 'change_type' => (string) ($change['change_type'] ?? 'updated'),
-                'before_snapshot' => isset($change['before_snapshot']) ? json_encode($change['before_snapshot'], JSON_UNESCAPED_UNICODE) : null,
-                'after_snapshot' => isset($change['after_snapshot']) ? json_encode($change['after_snapshot'], JSON_UNESCAPED_UNICODE) : null,
+                'before_snapshot' => Import116HistorySnapshot::encode($change['before_snapshot'] ?? null),
+                'after_snapshot' => Import116HistorySnapshot::encode($change['after_snapshot'] ?? null),
                 'summary' => isset($change['summary']) ? json_encode($change['summary'], JSON_UNESCAPED_UNICODE) : null,
                 'created_at' => $timestamp,
                 'updated_at' => $timestamp,

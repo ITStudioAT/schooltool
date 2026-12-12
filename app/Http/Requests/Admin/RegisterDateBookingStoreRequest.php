@@ -29,7 +29,7 @@ class RegisterDateBookingStoreRequest extends FormRequest
                 ->where('school_id', $this->user()?->school_id)
                 ->where('schoolyear_id', $this->user()?->schoolyear_id)
                 ->where('register_id', $this->user()?->register_id)],
-            'email' => ['required', 'email', 'max:255', Rule::exists('users', 'email')->where('school_id', $this->user()?->school_id)],
+            'email' => ['required', 'email', 'max:255'],
             'student_last_name' => 'required|max:255',
             'student_first_name' => 'nullable|max:255',
             'student_birthdate' => 'nullable|date',

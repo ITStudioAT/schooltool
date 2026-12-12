@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\Matura\MaturaReportService;
 use App\Services\Matura\MaturaSetupService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Spatie\Permission\Models\Role;
@@ -54,6 +55,42 @@ function maturaRequest(object $test, MaturaSession $session, int $studentIndex =
 
     return $session->visits()->latest('id')->first();
 }
+
+test('prunes old closed visit history and its events while preserving the Matura setup and current visits', function () {
+    $this->travelTo(Carbon::parse('2027-01-15 12:00:00'));
+    config(['schooltool.matura_visit_history_retention_days' => 90]);
+
+    $visits = [];
+    $sessions = [];
+    foreach ([
+        ['closed', now()->subDays(91), 'completed'],
+        ['closed', now()->subDays(89), 'completed'],
+        ['active', now()->subDays(91), 'completed'],
+        ['closed', now()->subDays(91), 'requested'],
+    ] as [$status, $closedAt, $visitStatus]) {
+        [$manager, $session] = maturaFixture();
+        $this->actingAs($manager);
+        $visit = maturaRequest($this, $session);
+        $visit->update(['status' => $visitStatus]);
+        $session->forceFill(['status' => $status, 'updated_at' => $closedAt])->save();
+        $visits[] = $visit;
+        $sessions[] = $session;
+    }
+
+    $this->artisan('matura:prune-visit-history')->expectsOutput('Eligible Matura sessions: 1')->assertSuccessful();
+    expect($visits[0]->fresh())->not->toBeNull();
+
+    $this->artisan('matura:prune-visit-history --apply')->expectsOutput('Removed Matura visit records: 1')->assertSuccessful();
+    expect($visits[0]->fresh())->toBeNull()
+        ->and($sessions[0]->events()->whereNotNull('matura_visit_id')->exists())->toBeFalse()
+        ->and($sessions[0]->latestSetupConfiguration()->exists())->toBeTrue()
+        ->and($sessions[0]->assignedStudents()->count())->toBe(3)
+        ->and($visits[1]->fresh())->not->toBeNull()
+        ->and($visits[2]->fresh())->not->toBeNull()
+        ->and($visits[3]->fresh())->not->toBeNull();
+
+    $this->artisan('matura:prune-visit-history --apply')->expectsOutput('Removed Matura visit records: 0')->assertSuccessful();
+});
 
 test('accounts outside the exam planning roles cannot retrieve the roster or create a term', function () {
     [$planner, $session, $year] = maturaFixture(active: false);

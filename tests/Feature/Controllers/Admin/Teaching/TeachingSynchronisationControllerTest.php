@@ -1094,6 +1094,7 @@ test('proven changed student emails and deleted historical aliases preserve the 
         ->and($student->fresh()->user_id)->toBe($account->id)
         ->and($this->course->fresh()->user_id)->toBe($account->id)
         ->and($change->fresh()->after_snapshot['user_id'])->toBe($account->id)
+        ->and($change->fresh()->getRawOriginal('after_snapshot'))->not->toContain('cloud-contact@example.test')
         ->and(User::where('email', 'cloud-contact@example.test')->exists())->toBeFalse();
 });
 
