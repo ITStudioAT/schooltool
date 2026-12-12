@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.25
+
+- Die Versionsanzeige entspricht dem Release. Dieser Patch enthält das überarbeitete Admin-Design und die Änderungen zur Kontosicherheit aus 3.56.24.
+
 ## 3.56.24
 
 ### Neues Admin-Design
