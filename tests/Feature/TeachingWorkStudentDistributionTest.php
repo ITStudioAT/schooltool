@@ -2447,6 +2447,7 @@ test('the student deadline check contains only deadlines and a revision that cha
     $modules = $this->mock(DropboxModuleLinks::class);
     $modules->shouldNotReceive('cachedAssessmentPreparation');
     $modules->shouldReceive('current')->andReturnNull();
+    $modules->shouldReceive('rescheduleExamFolder')->twice()->passthru();
     $snapshotUrl = $this->tasksUrl.'?view=deadlines';
     $before = $this->actingAs($this->student, 'web')->getJson($snapshotUrl)->assertOk()
         ->assertJsonPath('tasks.0.deadline', ['date' => '2026-11-07', 'time' => '12:00'])->json('version');

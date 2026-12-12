@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.56.29
+
+- Die Freigabetests verwenden den vorgesehenen Authenticator-Ablauf für Lehrkräfte, prüfen die Schuladmin-Rolle beim Ändern registrierter Lehrerkonten und senden signierte Anfragen von zwei unabhängigen Windows-Geräten.
+- Unterricht Tools berücksichtigt verknüpfte Lehrkonten in der Schulauswahl, wenn beide Konten im selben Browser frisch bestätigt wurden.
+
 ## 3.56.28
 
 - Die Freigabetests für persönliche Unterrichtssicherungen prüfen Download, Versand und Wiederherstellung mit der verpflichtenden Authenticator-Bestätigung für Lehrkräfte.

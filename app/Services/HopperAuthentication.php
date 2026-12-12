@@ -35,9 +35,28 @@ class HopperAuthentication
 
     public function authorizeBrowser(Request $request, User $source): void
     {
-        abort_unless($request->hasSession() && ! $request->bearerToken()
+        abort_unless($this->isAuthorizedBrowser($request, $source), 403);
+    }
+
+    public function hasFreshAccountProofs(Request $request, User $source, User $target): bool
+    {
+        if (! $this->isAuthorizedBrowser($request, $source)) {
+            return false;
+        }
+
+        $session = $request->session();
+        $primary = (int) $session->get(self::PRIMARY);
+
+        return ($primary === $source->id || $primary === $target->id)
+            && $this->proofWithin($session, $source, self::PROTECTED_SWITCH_SECONDS) !== null
+            && $this->proofWithin($session, $target, self::PROTECTED_SWITCH_SECONDS) !== null;
+    }
+
+    private function isAuthorizedBrowser(Request $request, User $source): bool
+    {
+        return $request->hasSession() && ! $request->bearerToken()
             && Auth::guard('web')->id() === $source->getKey()
-            && ! $this->impersonation->isImpersonating() && $this->eligible($source), 403);
+            && ! $this->impersonation->isImpersonating() && $this->eligible($source);
     }
 
     public function recordDirectLogin(Session $session, User $user): void

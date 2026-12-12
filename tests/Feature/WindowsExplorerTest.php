@@ -119,15 +119,7 @@ function windowsExplorerDefaultKey(): OpenSSLAsymmetricKey
 
 function windowsExplorerRequestHeaders(string $token, string $endpoint, ?array $payload = null, ?OpenSSLAsymmetricKey $key = null): array
 {
-    $time = (string) now()->timestamp;
-    $nonce = bin2hex(random_bytes(16));
-    $body = $payload === null ? '' : json_encode($payload, JSON_THROW_ON_ERROR);
-    $message = implode("\n", ['schooltool-explorer-request-v1', $payload === null ? 'GET' : 'POST', 'windows-explorer.'.$endpoint,
-        hash('sha256', $token), hash('sha256', $body), $time, $nonce]);
-    expect(openssl_sign($message, $signature, $key ?? windowsExplorerDefaultKey(), OPENSSL_ALGO_SHA256))->toBeTrue();
-
-    return ['Authorization' => 'Bearer '.$token, 'X-Schooltool-Device-Time' => $time,
-        'X-Schooltool-Device-Nonce' => $nonce, 'X-Schooltool-Device-Signature' => base64_encode($signature)];
+    return WindowsExplorerTestKey::requestHeaders($key ?? windowsExplorerDefaultKey(), $token, $endpoint, $payload);
 }
 
 function windowsExplorerRequest(string $token, string $endpoint, ?array $payload = null, ?OpenSSLAsymmetricKey $key = null): TestResponse

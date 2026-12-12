@@ -106,7 +106,7 @@ class TeachingToolsSchoolScope
     private function accounts(User $active): Collection
     {
         $roles = $this->access->roleNamesForScope('teaching_access');
-        $linked = $this->hopper->switchableAccountUsers($active)
+        $linked = $this->hopper->switchableAccountUsers($active, request())
             ->filter(fn (User $account): bool => $account->selectedSchool !== null
                 && $account->hasAnyRole($roles)
                 && $this->modules->adminVisibleForModule('teaching', $account->selectedSchool)

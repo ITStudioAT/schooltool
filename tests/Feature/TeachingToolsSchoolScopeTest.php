@@ -12,6 +12,8 @@ use App\Models\TeachingCourse;
 use App\Models\TeachingCourseWork;
 use App\Models\TeachingExplanationShare;
 use App\Models\User;
+use App\Services\HopperAuthentication;
+use App\Services\ImpersonationSession;
 use App\Services\TeachingSimulationMailpit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
@@ -47,6 +49,28 @@ function teachingToolsSchoolAccount(string $name, bool $licensed = true, string 
 
 function linkTeachingToolsSchools(User $active, User ...$linked): void
 {
+    $browser = test()->withHeader('Origin', config('app.url'))->withCredentials()->withSession([]);
+    $session = app('session.store');
+    $authentication = app(HopperAuthentication::class);
+    $security = app(ImpersonationSession::class);
+    $proofs = [];
+
+    foreach ([...$linked, $active] as $account) {
+        if (! $account->is_active || $account->is_2fa) {
+            continue;
+        }
+        if (! $account->hasEnabledTwoFactorAuthentication()) {
+            enrollTestAuthenticator($account);
+        }
+        $account->refresh();
+        $security->rememberMfa($session, $account);
+        $authentication->recordDirectLogin($session, $account);
+        $proofs += $session->get('auth.hopper.proofs', []);
+    }
+
+    $session->put('auth.hopper.proofs', $proofs);
+    $session->save();
+    $browser->withCookie($session->getName(), $session->getId());
     linkVerifiedHopperAccountsForTests($active, ...$linked);
 }
 
@@ -172,6 +196,19 @@ test('school reads require a verified account pair and revoke access when either
     $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs', []);
 
     expect($linked->email)->not->toBe($active->email);
+    linkVerifiedHopperAccountsForTests($active, $linked);
+    $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs', []);
+
+    linkTeachingToolsSchools($active, $linked);
+    $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs.0.id', $catalog->id);
+
+    $this->withToken($active->createToken('synthetic-school-scope-test')->plainTextToken)
+        ->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs', []);
+    $this->withoutToken();
+
+    $this->travel(2)->minutes();
+    $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs', []);
+    $this->getJson("$path?focus_catalog_id={$catalog->id}")->assertNotFound();
     linkTeachingToolsSchools($active, $linked);
     $this->getJson("$path?school_scope=all")->assertOk()->assertJsonPath('catalogs.0.id', $catalog->id);
 

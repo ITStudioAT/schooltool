@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Psr\Http\Message\RequestInterface;
 use Spatie\Permission\Models\Role;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -375,42 +376,46 @@ it('publishes the same confirmed personal changes to independent Windows devices
     $bucket->add($root.'Alt/Unterordner/Datei.txt', 'synthetic');
     $bucket->add('Users/other/Explorer/extern.txt', 'outside');
     $access = app(WindowsExplorerAccess::class);
-    $key = WindowsExplorerTestKey::generate();
-    $deviceKey = base64_encode(openssl_pkey_get_details($key)['rsa']['n']);
-    $connect = static function (User $user) use ($access, $root, $deviceKey): array {
+    $connect = function (User $user) use ($access, $root): Closure {
+        $key = WindowsExplorerTestKey::generate();
+        $deviceKey = base64_encode(openssl_pkey_get_details($key)['rsa']['n']);
         app(ImpersonationSession::class)->rememberMfa(app('session.store'), $user);
         $secret = bin2hex(random_bytes(32));
         $pairing = $access->start(hash('sha256', $secret), $deviceKey, null);
         expect($access->approve($user, rtrim($root, '/'), $pairing['code']))->toBeTrue();
+        $token = $access->claim($pairing['id'], $secret)['token'];
 
-        return ['Authorization' => 'Bearer '.$access->claim($pairing['id'], $secret)['token']];
+        return function (string $endpoint, ?array $payload = null) use ($key, $token): TestResponse {
+            $url = route('windows-explorer.'.$endpoint);
+            $headers = WindowsExplorerTestKey::requestHeaders($key, $token, $endpoint, $payload);
+
+            return $payload === null ? $this->get($url, $headers + ['Accept' => 'application/json']) : $this->postJson($url, $payload, $headers);
+        };
     };
     $first = $connect($owner);
     $second = $connect($linked);
-    $status = route('windows-explorer.status');
-    $inventory = route('windows-explorer.folders');
     $phase = 'X-Schooltool-Storage-Revision';
-    $this->getJson($status, $first)->assertNoContent()->assertHeader($phase, 'initial');
-    $this->getJson($status, $second)->assertNoContent()->assertHeader($phase, 'initial');
+    $first('status')->assertNoContent()->assertHeader($phase, 'initial');
+    $second('status')->assertNoContent()->assertHeader($phase, 'initial');
     expect(array_column($bucket->listRequests, 'max'))->toBe([1, 1, 1]);
-    $this->postJson($inventory, ['recursive' => true], $first)->assertOk()
+    $first('folders', ['recursive' => true])->assertOk()
         ->assertJsonPath('entries.0.name', 'Alt/Unterordner/Datei.txt')->assertJsonCount(1, 'entries');
-    $this->postJson($inventory, ['recursive' => true, 'path' => 'Alt'], $first)->assertUnprocessable();
+    $first('folders', ['recursive' => true, 'path' => 'Alt'])->assertUnprocessable();
     expect(end($bucket->listRequests)['prefix'])->toBe($root);
 
     $this->actingAs($linked)->patchJson(route('admin.ovh-storage-explorer.rename-folder'), ['source' => 'Alt', 'name' => 'Neu'])->assertOk();
-    $renamed = $this->getJson($status, $first)->assertNoContent()->headers->get($phase);
+    $renamed = $first('status')->assertNoContent()->headers->get($phase);
     expect($renamed)->not->toBe('initial')->and(Str::isUuid($renamed))->toBeTrue();
-    $this->getJson($status, $second)->assertNoContent()->assertHeader($phase, $renamed);
-    $updated = $this->postJson($inventory, ['recursive' => true], $second)->assertOk()->json('entries');
+    $second('status')->assertNoContent()->assertHeader($phase, $renamed);
+    $updated = $second('folders', ['recursive' => true])->assertOk()->json('entries');
     expect(array_column($updated, 'name'))->toContain('Neu/Unterordner/Datei.txt')->not->toContain('Alt/Unterordner/Datei.txt');
 
     $token = $this->postJson(route('admin.ovh-storage-explorer.preview-folder-deletion'), ['source' => 'Neu'])->assertOk()->json('token');
     $this->deleteJson(route('admin.ovh-storage-explorer.delete-folder'), ['source' => 'Neu', 'token' => $token])->assertOk();
-    $deleted = $this->getJson($status, $first)->assertNoContent()->headers->get($phase);
+    $deleted = $first('status')->assertNoContent()->headers->get($phase);
     expect($deleted)->not->toBe($renamed);
-    $this->getJson($status, $second)->assertNoContent()->assertHeader($phase, $deleted);
-    $this->postJson($inventory, ['recursive' => true], $first)->assertOk()->assertJsonCount(0, 'entries');
+    $second('status')->assertNoContent()->assertHeader($phase, $deleted);
+    $first('folders', ['recursive' => true])->assertOk()->assertJsonCount(0, 'entries');
 });
 
 it('preserves significant spaces when deleting an empty folder beside a similarly named folder', function (): void {

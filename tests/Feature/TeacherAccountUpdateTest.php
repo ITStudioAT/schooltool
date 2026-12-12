@@ -44,8 +44,8 @@ it('updates an imported teacher without changing the active state', function () 
         ->is_active->toBeFalse();
 });
 
-it('updates a registered teacher while preserving active state and timetable role', function () {
-    $manager = createTeacherRosterUpdateManager();
+it('allows a school admin to update a registered teacher while preserving active state and timetable role', function () {
+    $manager = createTeacherRosterUpdateManager('admin');
     $teacherRole = Role::firstOrCreate(['name' => 'teacher', 'guard_name' => 'web']);
     $moderatorRole = Role::firstOrCreate(['name' => 'studentstimetables_moderator', 'guard_name' => 'web']);
     $teacher = User::factory()->create([
@@ -116,7 +116,7 @@ it('protects super admin login identities in the school staff editors', function
 })->with(['teacher roster', 'timetable staff', 'teachers']);
 
 it('rejects teacher emails already used by another roster entry in the school', function () {
-    $manager = createTeacherRosterUpdateManager();
+    $manager = createTeacherRosterUpdateManager('admin');
     $existingUser = User::factory()->create([
         'school_id' => $manager->school_id,
         'email' => 'used.by.user@example.test',

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -22,10 +23,11 @@ class UserHopperService
     /**
      * @return Collection<int, User>
      */
-    public function switchableAccountUsers(User $user): Collection
+    public function switchableAccountUsers(User $user, ?Request $browser = null): Collection
     {
         return $this->verifiedLinkedAccounts($user)
-            ->reject(fn (User $target): bool => $this->requiresTwoFactor($target))
+            ->filter(fn (User $target): bool => ! $this->requiresTwoFactor($target)
+                || ($browser !== null && app(HopperAuthentication::class)->hasFreshAccountProofs($browser, $user, $target)))
             ->values();
     }
 

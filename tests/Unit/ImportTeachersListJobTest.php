@@ -164,7 +164,6 @@ it('persists a scoped status for the polling fallback', function () {
 describe('handle - successful imports', function () {
     it('does not apply the preview and rejects a changed account plan after approval', function () {
         $account = User::factory()->create(['school_id' => $this->school->id, 'email' => 'account@example.test', 'is_active' => false]);
-        $account->assignRole('teacher');
         $path = createTestExcelFile(['Nachname', 'Vorname', 'Email'], [['Nachname', 'Vorname', $account->email]]);
         $job = new ImportTeachersListJob($this->user, $path);
         $job->handle();
@@ -172,7 +171,7 @@ describe('handle - successful imports', function () {
         expect($status['state'])->toBe('preview')->and($status['data']['activations'][0]['id'])->toBe($account->id);
         expect((bool) $account->fresh()->is_active)->toBeFalse();
 
-        $account->assignRole('admin');
+        $account->assignRole('teacher');
         (new ImportTeachersListJob($this->user, $path, $status['data']['preview']))->handle();
         expect((bool) $account->fresh()->is_active)->toBeFalse();
         $this->assertDatabaseCount('admin_user_change_audits', 0);

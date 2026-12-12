@@ -12,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
@@ -106,7 +107,7 @@ describe('login', function () {
         ]);
     })->throws(HttpException::class, 'Benutzer ist gesperrt.');
 
-    it('sets teacher schoolyear from school tool when schoolyear_id is null', function () {
+    it('sets the teacher schoolyear after password and authenticator verification', function () {
         $school = School::factory()->create();
         $schoolyear = Schoolyear::factory()->create([
             'school_id' => $school->id,
@@ -129,7 +130,19 @@ describe('login', function () {
             'school' => ['id' => $school->id],
         ];
 
-        $this->service->login($data);
+        expect(fn () => $this->service->login($data))->toThrow(HttpException::class, 'Bitte melden Sie sich über die Admin-Anmeldung mit Ihrer Authenticator-App an.');
+        expect($user->fresh()->schoolyear_id)->toBeNull();
+
+        $secret = enrollTestAuthenticator($user);
+        $response = $this->withHeader('Origin', config('app.url'))->postJson('/api/admin/login_step_2', ['data' => $data + [
+            'step' => 'LOGIN_ENTER_PASSWORD',
+            'password' => 'password',
+        ]])->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+        carryAdminSessionCookie($this, $response);
+        $this->postJson('/api/admin/two-factor-challenge', [
+            'code' => (new Google2FA)->getCurrentOtp($secret),
+        ])->assertOk();
+        $this->assertAuthenticatedAs($user, 'web');
 
         $user->refresh();
         expect($user->schoolyear_id)->toBe($schoolyear->id);
@@ -222,7 +235,7 @@ describe('login2Fa', function () {
         $this->service->login2Fa($data);
     })->throws(HttpException::class, 'Der Token ist ungültig oder abgelaufen.');
 
-    it('sets teacher schoolyear from school tool when schoolyear_id is null', function () {
+    it('rejects a teacher email factor without starting a session or assigning the schoolyear', function () {
         $school = School::factory()->create();
         $schoolyear = Schoolyear::factory()->create([
             'school_id' => $school->id,
@@ -249,10 +262,9 @@ describe('login2Fa', function () {
             'token_2fa' => $code,
         ];
 
-        $this->service->login2Fa($data);
-
-        $user->refresh();
-        expect($user->schoolyear_id)->toBe($schoolyear->id);
+        expect(fn () => $this->service->login2Fa($data))->toThrow(HttpException::class, 'Bitte melden Sie sich über die Admin-Anmeldung mit Ihrer Authenticator-App an.');
+        expect($user->fresh()->schoolyear_id)->toBeNull();
+        $this->assertGuest('web');
     });
 });
 
@@ -351,6 +363,7 @@ describe('passwordUnkownSendToken', function () {
             'confirmed_at' => now(),
         ]);
         $user->assignRole(Role::findOrCreate('teacher', 'web'));
+        enrollTestAuthenticator($user);
 
         config(['schooltool.token_expire_time' => 10]);
 
@@ -380,7 +393,7 @@ describe('passwordUnkownSendToken', function () {
 });
 
 describe('loginWithEmailCode', function () {
-    it('validates token successfully', function () {
+    it('validates the mailbox code and starts the teacher authenticator challenge', function () {
         $school = School::factory()->create();
         $user = User::factory()->create([
             'email' => 'test@example.com',
@@ -388,6 +401,7 @@ describe('loginWithEmailCode', function () {
         ]);
 
         $user->assignRole(Role::findOrCreate('teacher', 'web'));
+        enrollTestAuthenticator($user);
         $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
         $data = [
             'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
@@ -398,8 +412,8 @@ describe('loginWithEmailCode', function () {
 
         $result = $this->service->loginWithEmailCode($data);
 
-        expect($result)->toBeArray()
-            ->and($result['auth'])->toBeTrue();
+        expect($result)->toMatchArray(['step' => 'LOGIN_ENTER_TWO_FACTOR', 'auth' => false]);
+        $this->assertGuest('web');
     });
 
     it('aborts when token is wrong', function () {
@@ -410,7 +424,8 @@ describe('loginWithEmailCode', function () {
         ]);
 
         $user->assignRole(Role::findOrCreate('teacher', 'web'));
-        $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
+        enrollTestAuthenticator($user);
+        app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
         $data = [
             'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
             'email' => 'test@example.com',
@@ -429,6 +444,7 @@ describe('loginWithEmailCode', function () {
         ]);
 
         $user->assignRole(Role::findOrCreate('teacher', 'web'));
+        enrollTestAuthenticator($user);
         $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::EmailLogin, $user->email, session()->getId());
         $data = [
             'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
