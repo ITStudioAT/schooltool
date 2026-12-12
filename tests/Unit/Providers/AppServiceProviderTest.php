@@ -72,6 +72,8 @@ test('app service provider registers rate limiters', function () {
     ]);
     $authenticationRequest->server->set('REMOTE_ADDR', '127.0.0.1');
     $authenticationLimits = $authenticationLimiter($authenticationRequest);
+    $authenticationRequest->setLaravelSession(app('session.store'));
+    $browserAuthenticationLimits = $authenticationLimiter($authenticationRequest);
     $flowUuid = 'c59a0bcb-bf68-4f69-be03-de2eb074d03f';
     $sepaRequest = Request::create('/api/homepage/restaurant/sepa/store', 'POST', [
         'data' => ['flow_uuid' => $flowUuid],
@@ -86,9 +88,13 @@ test('app service provider registers rate limiters', function () {
         ->and($globalLimit->maxAttempts)->toBe(1000)
         ->and($globalLimit->key)->toBe('127.0.0.1')
         ->and($authenticationLimits)->toHaveCount(2)
-        ->and($authenticationLimits[0]->maxAttempts)->toBe(10)
-        ->and($authenticationLimits[0]->key)->toContain('user@example.test')
-        ->and($authenticationLimits[1]->maxAttempts)->toBe(60)
+        ->and($authenticationLimits[0]->maxAttempts)->toBe(240)
+        ->and($authenticationLimits[0]->key)->toBe('authentication-endpoint-ip:api/admin/login_step_email|127.0.0.1')
+        ->and($authenticationLimits[1]->maxAttempts)->toBe(10)
+        ->and($authenticationLimits[1]->key)->toBe('authentication:api/admin/login_step_email|user@example.test|127.0.0.1')
+        ->and($browserAuthenticationLimits)->toHaveCount(3)
+        ->and($browserAuthenticationLimits[2]->maxAttempts)->toBe(20)
+        ->and($browserAuthenticationLimits[2]->key)->toBe('authentication-browser:'.hash('sha256', $authenticationRequest->session()->getId()))
         ->and($sepaLimits[0]->maxAttempts)->toBe(10)
         ->and($sepaLimits[0]->key)->toContain($flowUuid)
         ->and($sepaLimits[1]->maxAttempts)->toBe(30)

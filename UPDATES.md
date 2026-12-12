@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.30
+
+- Ein Freigabetest prüft die Anmeldebegrenzung pro Endpunkt und IP-Adresse, pro Konto sowie pro Browsersitzung.
+
 ## 3.56.29
 
 - Die Freigabetests verwenden den vorgesehenen Authenticator-Ablauf für Lehrkräfte, prüfen die Schuladmin-Rolle beim Ändern registrierter Lehrerkonten und senden signierte Anfragen von zwei unabhängigen Windows-Geräten.
