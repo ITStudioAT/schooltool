@@ -15,9 +15,14 @@ use Barryvdh\DomPDF\Facade\Pdf as DomPdf;
 use Barryvdh\DomPDF\PDF;
 use Dompdf\Dompdf as BaseDompdf;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 uses(TestCase::class, RefreshDatabase::class);
+
+it('creates generated PDFs with embedded scripts disabled', function () {
+    expect(app('dompdf')->getOptions()->isJavascriptEnabled())->toBeFalse();
+});
 
 it('keeps internal exports distinct and reuses the separate public render', function () {
     $this->freezeTime();
@@ -65,6 +70,35 @@ it('checks current plan visibility even after the public PDF has been cached', f
     $this->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertContent('public menu fixture');
     $plan->update(['is_available' => false]);
     $this->get($url)->assertNotFound();
+});
+
+it('serves a cached plan while a different public render waits for capacity', function () {
+    $plan = RestaurantMenuPlan::factory()->create([
+        'start_date' => today()->toDateString(),
+        'end_date' => today()->addWeek()->toDateString(),
+        'is_available' => true,
+    ]);
+    $otherPlan = RestaurantMenuPlan::factory()->for($plan->school)->create([
+        'start_date' => $plan->start_date,
+        'end_date' => $plan->end_date,
+        'is_available' => true,
+    ]);
+    $wrapper = Mockery::mock(PDF::class);
+    DomPdf::shouldReceive('loadView')->once()->with('pdfs.restaurantMenuPlan', Mockery::type('array'))->andReturn($wrapper);
+    $wrapper->shouldReceive('setPaper')->once()->with('a4', 'landscape')->andReturnSelf();
+    $wrapper->shouldReceive('output')->once()->andReturn('public menu fixture');
+    $firstUrl = '/api/homepage/restaurant/menu-plans/'.$plan->id.'/print';
+    $this->get($firstUrl)->assertOk()->assertContent('public menu fixture');
+
+    $rendering = Cache::store('database')->lock('restaurant-public-pdf:render-slot', 60);
+    expect($rendering->get())->toBeTrue();
+    try {
+        $this->get('/api/homepage/restaurant/menu-plans/'.$otherPlan->id.'/print')
+            ->assertServiceUnavailable()->assertHeader('Retry-After', '3');
+        $this->get($firstUrl)->assertOk()->assertContent('public menu fixture');
+    } finally {
+        $rendering->release();
+    }
 });
 
 it('builds a menu plan pdf with free days and entry details', function () {

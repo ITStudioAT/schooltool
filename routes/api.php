@@ -177,8 +177,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         ->middleware('throttle:restaurant-public-pdf');
     Route::post('/homepage/restaurant/check_email', [HomepageController::class, 'restaurantCheckEmail'])
         ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
-    Route::post('/homepage/restaurant/send_login_code', [HomepageController::class, 'restaurantSendLoginCode'])->middleware(['tool-licensed:Restaurant', 'throttle:authentication']);
-    Route::post('/homepage/restaurant/login_with_code', [HomepageController::class, 'restaurantLoginWithCode'])->middleware(['tool-licensed:Restaurant', 'throttle:authentication']);
+    Route::post('/homepage/restaurant/send_login_code', [HomepageController::class, 'restaurantSendLoginCode'])
+        ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
+    Route::post('/homepage/restaurant/login_with_code', [HomepageController::class, 'restaurantLoginWithCode'])
+        ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
     Route::post('/homepage/restaurant/login_with_password', [HomepageController::class, 'restaurantLoginWithPassword'])
         ->middleware(['tool-licensed:Restaurant', 'throttle:authentication', 'throttle:account-password'])->block();
     Route::post('/homepage/restaurant/verify_password_code', [HomepageController::class, 'restaurantVerifyPasswordCode'])

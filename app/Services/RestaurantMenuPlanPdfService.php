@@ -35,7 +35,14 @@ class RestaurantMenuPlanPdfService
         if ($encoded === null) {
             try {
                 $encoded = $cache->lock($key.':render', 60)->block(3, fn () => $cache->remember(
-                    $key, 120, fn (): string => base64_encode($this->renderPlan($plan)->output()),
+                    $key, 120, function () use ($cache, $plan): string {
+                        $content = $cache->lock('restaurant-public-pdf:render-slot', 60)->get(
+                            fn (): string => base64_encode($this->renderPlan($plan)->output()),
+                        );
+                        abort_if($content === false, 503, 'Ein Menüplan wird gerade vorbereitet.', ['Retry-After' => '3']);
+
+                        return $content;
+                    },
                 ));
             } catch (LockTimeoutException) {
                 abort(503, 'Der Menüplan wird gerade vorbereitet.', ['Retry-After' => '3']);

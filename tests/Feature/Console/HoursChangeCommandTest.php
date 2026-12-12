@@ -10,15 +10,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 uses(RefreshDatabase::class);
 
 it('changes configured hours only for records that belong to school_id 5', function () {
-    School::factory()->count(4)->create();
-
-    $targetSchool = School::query()->forceCreate([
+    $targetSchool = School::query()->findOr(5, fn (): School => School::factory()->create([
         'id' => 5,
         'long_name' => 'School 5',
         'short_name' => 'S5',
         'email' => 'school5@example.test',
         'is_selectable' => true,
-    ]);
+    ]));
 
     $otherSchool = School::factory()->create();
 

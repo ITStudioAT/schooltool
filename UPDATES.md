@@ -1,5 +1,17 @@
 # UPDATES
 
+## 3.56.18
+
+### Sicherheit
+
+- Öffentliche Schul- und Bistro-Registrierungen begrenzen Bestätigungsmails ab der ersten Abfrage pro Empfänger, Schule und Instanz. Gleichzeitige Eingaben von Bistro-Anmeldecodes werden je Sitzung nacheinander verarbeitet.
+- Öffentliche Menüplan-PDFs werden einzeln neu berechnet. Bereits gespeicherte PDFs bleiben währenddessen abrufbar.
+- Der Abruf externer ABA-Quellen setzt HTTPS voraus. Neu erzeugte PDFs enthalten keine eingebetteten Skripte mehr.
+
+### Tests
+
+- Der Test für die schulbezogene Änderung von Unterrichtsstunden verwendet eindeutige Testdaten.
+
 ## 3.56.17
 
 ### Sicherheit

@@ -3,10 +3,11 @@
 namespace App\ABA\Services;
 
 use App\Support\RemoteUrlGuard;
+use GuzzleHttp\Handler\CurlHandler;
 use Illuminate\Support\Facades\Http;
 
 /**
- * Ruft den Inhalt einer registrierten ABA-Quelle per HTTP ab.
+ * Ruft den Inhalt einer registrierten ABA-Quelle per HTTPS ab.
  *
  * Nur explizit aktivierte Quellen mit gültiger URL werden tatsächlich abgerufen.
  * Verbindungsfehler werden sauber abgefangen – keine Exception bis ins UI.
@@ -38,8 +39,12 @@ class FetchSourceContent
         $enabled = $source['enabled'] ?? false;
         $strategy = $source['fetch_strategy'] ?? 'disabled';
 
-        if (empty($url) || ! $enabled || $strategy === 'disabled') {
-            return $this->skipped($source['source_id'], $url, 'Quelle ohne URL oder deaktiviert.');
+        if (! is_string($url) || $url === '' || ! $enabled || $strategy === 'disabled') {
+            return $this->skipped($source['source_id'], is_string($url) ? $url : null, 'Quelle ohne URL oder deaktiviert.');
+        }
+
+        if (strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https') {
+            return $this->skipped($source['source_id'], $url, 'Externe Quellen werden nur über HTTPS geprüft.');
         }
 
         $startMs = (int) round(microtime(true) * 1000);
@@ -49,15 +54,20 @@ class FetchSourceContent
             if (! defined('CURLOPT_RESOLVE') || ! function_exists('curl_exec')) {
                 return $this->skipped($source['source_id'], $url, 'Der abgesicherte Abruf ist nicht verfügbar.');
             }
-            $ip = str_contains($target['ip'], ':') ? '['.$target['ip'].']' : $target['ip'];
+            $curlOptions = [];
+            if (filter_var($target['host'], FILTER_VALIDATE_IP) === false) {
+                $ip = str_contains($target['ip'], ':') ? '['.$target['ip'].']' : $target['ip'];
+                $curlOptions[CURLOPT_RESOLVE] = ["{$target['host']}:{$target['port']}:{$ip}"];
+            }
+
             $response = Http::timeout(self::TIMEOUT_SECONDS)
                 ->connectTimeout(4)
+                ->setHandler(new CurlHandler)
                 ->withOptions([
                     'allow_redirects' => false,
                     'proxy' => '',
-                    'stream' => false,
                     'decode_content' => false,
-                    'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$ip}"]],
+                    'curl' => $curlOptions,
                     'progress' => static function ($total, $downloaded): void {
                         if ($total > self::MAX_RESPONSE_BYTES || $downloaded > self::MAX_RESPONSE_BYTES) {
                             throw new \RuntimeException('Die Antwort der Quelle ist zu groß.');

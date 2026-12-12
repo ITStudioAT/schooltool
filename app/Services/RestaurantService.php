@@ -381,7 +381,7 @@ class RestaurantService
     {
         $plan = RestaurantMenuPlan::query()
             ->where('is_available', true)
-            ->with(['school', 'entries' => fn ($q) => $q->orderBy('plan_date'), 'entries.menu.foods.category', 'entries.eatingTimes'])
+            ->with('school.schoolTool')
             ->find($id);
 
         if (! $plan) {

@@ -52,6 +52,7 @@ class RestaurantHomepageAuthService
         $code = $data['code'] ?? null;
         if ($code === null) {
             $school = School::query()->findOrFail($schoolId);
+            $this->codes->reservePublicRegistrationDelivery($schoolId, $email);
             $directUser = $this->findDirectRestaurantUser($schoolId, $email);
             $session->forget(['restaurant.verified_lookup', 'restaurant.lookup_challenge', self::PASSWORD_CHALLENGE_SESSION_KEY]);
             if ($directUser && $this->requiresPasswordFactor($directUser)) {
@@ -1142,7 +1143,7 @@ class RestaurantHomepageAuthService
     private function sendManualRegistrationCode(int $schoolId, string $normalizedEmail): void
     {
         $school = School::query()->findOrFail($schoolId);
-        $this->codes->reservePublicRegistrationDelivery($schoolId);
+        $this->codes->reservePublicRegistrationDelivery($schoolId, $normalizedEmail);
         $token = (string) random_int(100000, 999999);
 
         $this->storeManualRegistrationPayload(

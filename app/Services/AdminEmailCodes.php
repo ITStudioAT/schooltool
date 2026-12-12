@@ -56,7 +56,7 @@ class AdminEmailCodes
                     $cache->increment($deliveryKey);
                 }
                 if ($publicRegistration) {
-                    $this->reservePublicRegistrationDelivery((int) $user->school_id);
+                    $this->reservePublicRegistrationDelivery((int) $user->school_id, $address);
                 }
                 $cache->increment($issueKey);
 
@@ -96,16 +96,51 @@ class AdminEmailCodes
         }
     }
 
-    public function reservePublicRegistrationDelivery(int $schoolId): void
+    public function reservePublicRegistrationDelivery(int $schoolId, string $address): void
     {
         $cache = Cache::store('database');
-        $minute = intdiv(now()->timestamp, 60);
-        $key = "public-registration-deliveries:{$schoolId}:{$minute}";
+        $recipient = hash_hmac('sha256', mb_strtolower(trim($address)), (string) config('app.key'));
+        $limits = config('schooltool.public_registration_mail_limits');
 
-        $cache->add($key, 0, 120);
-        $reserved = $cache->increment($key);
-        abort_unless(is_int($reserved), 503, 'Der Bestätigungscode konnte nicht gesendet werden.');
-        abort_if($reserved > (int) config('schooltool.public_registration_code_limit'), 429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.');
+        try {
+            // Validate both windows under one lock before charging the delivery.
+            $cache->lock('public-registration-mail:reserve', 5)->block(1, function () use ($cache, $schoolId, $recipient, $limits): void {
+                $now = now()->timestamp;
+                $windows = [];
+
+                foreach ([60 => 'minute', 3600 => 'hour'] as $seconds => $period) {
+                    $key = "public-registration-mail:{$period}";
+                    $state = $cache->get($key);
+                    if ($state === null || $state['expires_at'] <= $now) {
+                        $state = ['expires_at' => $now + $seconds, 'total' => 0, 'schools' => [], 'recipients' => []];
+                    }
+
+                    $schoolLimit = $period === 'minute' ? (int) config('schooltool.public_registration_code_limit') : $limits['school_per_hour'];
+                    $schoolCount = $state['schools'][$schoolId] ?? 0;
+                    $recipientCount = $state['recipients'][$recipient] ?? 0;
+                    if ($state['total'] >= $limits["total_per_{$period}"] || $schoolCount >= $schoolLimit
+                        || ($period === 'hour' && $recipientCount >= $limits['recipient_per_hour'])) {
+                        abort(429, 'Bitte warten Sie, bevor Sie einen neuen Code anfordern.', [
+                            'Retry-After' => (string) ($state['expires_at'] - $now),
+                        ]);
+                    }
+
+                    $state['total']++;
+                    $state['schools'][$schoolId] = $schoolCount + 1;
+                    if ($period === 'hour') {
+                        $state['recipients'][$recipient] = $recipientCount + 1;
+                    }
+                    $windows[$key] = $state;
+                }
+
+                // Reuse two cache records. Their recipient maps are bounded by the delivery limits.
+                foreach ($windows as $key => $state) {
+                    abort_unless($cache->put($key, $state, $state['expires_at'] - $now), 503, 'Der Bestätigungscode konnte nicht gesendet werden.');
+                }
+            });
+        } catch (LockTimeoutException) {
+            abort(429, 'Bitte versuchen Sie es erneut.', ['Retry-After' => '1']);
+        }
     }
 
     public function verify(

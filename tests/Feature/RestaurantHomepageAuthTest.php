@@ -59,6 +59,49 @@ beforeEach(function () {
     Role::firstOrCreate(['name' => 'user', 'guard_name' => 'web']);
 });
 
+it('preserves an issued restaurant lookup code when a resend reaches the school limit', function () {
+    $this->freezeTime();
+    config(['schooltool.public_registration_code_limit' => 1]);
+    $this->withHeader('Origin', config('app.url'));
+    $url = '/api/homepage/restaurant/check_email';
+    $data = ['school_id' => $this->school->id, 'email' => 'recipient@example.test'];
+
+    $first = $this->postJson($url, ['data' => $data])->assertOk()->assertJsonPath('status', 'VERIFY_EMAIL');
+    carryAdminSessionCookie($this, $first);
+    $code = lastAdminEmailCode();
+    $this->postJson($url, ['data' => $data])->assertTooManyRequests()->assertHeader('Retry-After', '60');
+    Notification::assertCount(1);
+
+    $this->postJson($url, ['data' => $data + ['code' => $code]])
+        ->assertOk()->assertSessionHas('restaurant.verified_lookup');
+});
+
+it('limits public restaurant verification across schools and opens delivery after the applicable window', function (string $policy, string $nextEmail, int $seconds) {
+    $this->freezeTime();
+    config(["schooltool.public_registration_mail_limits.{$policy}" => 1]);
+
+    $otherSchool = School::factory()->create(['is_selectable' => true]);
+    $otherSchool->licences()->attach($this->restaurantLicence->id, ['valid_until' => now()->addYear()->toDateString()]);
+    SchoolTool::factory()->create(['school_id' => $otherSchool->id, 'restaurant_visible_user' => true]);
+
+    $requestCode = fn (School $school, string $email) => $this->withHeader('Origin', config('app.url'))
+        ->postJson('/api/homepage/restaurant/check_email', [
+            'data' => ['school_id' => $school->id, 'email' => $email],
+        ]);
+
+    $requestCode($this->school, 'first@example.test')->assertOk();
+    $requestCode($otherSchool, $nextEmail)->assertTooManyRequests()->assertHeader('Retry-After', (string) $seconds);
+    Notification::assertCount(1);
+
+    $this->travel($seconds)->seconds();
+    $requestCode($otherSchool, $nextEmail)->assertOk();
+    Notification::assertCount(2);
+})->with([
+    'installation per minute' => ['total_per_minute', 'second@example.test', 60],
+    'installation per hour' => ['total_per_hour', 'second@example.test', 3600],
+    'normalized recipient across schools' => ['recipient_per_hour', 'First@example.test', 3600],
+]);
+
 it('does not disclose registration or account details before email verification', function () {
     $user = User::factory()->create(['school_id' => $this->school->id, 'email' => 'private@example.test']);
     $user->assignRole('lunch_user');
@@ -1276,7 +1319,7 @@ it('creates a dedicated parent lunch user from import116 contact data without re
 it('uses the shared school delivery limit for manual restaurant registrations', function () {
     $this->freezeTime();
     config(['schooltool.public_registration_code_limit' => 1]);
-    app(AdminEmailCodes::class)->reservePublicRegistrationDelivery($this->school->id);
+    app(AdminEmailCodes::class)->reservePublicRegistrationDelivery($this->school->id, 'first@example.test');
 
     verifiedRestaurantPost($this, '/api/homepage/restaurant/register', [
         'data' => [

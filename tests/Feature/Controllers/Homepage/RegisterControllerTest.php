@@ -87,7 +87,10 @@ beforeEach(function () {
 
 it('limits new registration mail per school and preserves the login of a verified account', function () {
     $this->freezeTime();
-    config(['schooltool.public_registration_code_limit' => 2]);
+    config([
+        'schooltool.public_registration_code_limit' => 2,
+        'schooltool.public_registration_mail_limits.school_per_hour' => 3,
+    ]);
 
     $requestCode = fn (string $email) => $this->withHeader('Origin', config('app.url'))
         ->postJson('/api/homepage/register/check_email', ['data' => [
@@ -107,6 +110,7 @@ it('limits new registration mail per school and preserves the login of a verifie
 
     $this->travel(1)->minute();
     $requestCode('third@example.test')->assertOk()->assertJsonPath('step', 'EMAIL_TOKEN');
+    $requestCode('fourth@example.test')->assertTooManyRequests()->assertHeader('Retry-After', '3540');
     Notification::assertCount(4);
 });
 
