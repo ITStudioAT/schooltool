@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -24,7 +25,7 @@ class SpecialistAdminSetup
         return $user->is_active && $user->confirmed_at !== null && $user->getAuthPassword() === null
             && ! $user->hasEnabledTwoFactorAuthentication()
             && ! $user->hasAnyRole(['admin', 'super_admin'])
-            && $user->hasAnyRole(User::SPECIALIST_ADMIN_ROLES)
+            && $user->hasAnyRole(['teacher', ...User::SPECIALIST_ADMIN_ROLES])
             && $this->mailbox($user) !== null;
     }
 
@@ -34,7 +35,11 @@ class SpecialistAdminSetup
             $user = User::whereKey($target->id)->where('school_id', $schoolId)->lockForUpdate()->firstOrFail();
             abort_unless($this->eligible($user), 409, 'Für dieses Konto ist keine Ersteinrichtung möglich.');
             $token = Str::random(48);
-            abort_unless(Cache::store('database')->put($this->cacheKey($user), $this->digest($user, $token), now()->addMinutes(30)), 503);
+            abort_unless(Cache::store('database')->put($this->cacheKey($user), [
+                'digest' => $this->digest($user, $token),
+                'issuer_id' => $actor->id,
+                'issuer_credentials' => app(ImpersonationSession::class)->credentialFingerprint($actor),
+            ], now()->addMinutes(30)), 503);
             Log::info('Specialist admin setup invitation issued.', ['actor_id' => $actor->id, 'user_id' => $user->id, 'school_id' => $schoolId]);
 
             return $token;
@@ -75,15 +80,24 @@ class SpecialistAdminSetup
     private function lockedCandidate(int $userId, string $token): User
     {
         $user = User::whereKey($userId)->lockForUpdate()->first();
-        $digest = $user ? Cache::store('database')->get($this->cacheKey($user)) : null;
-        abort_unless($user && is_string($digest) && $this->eligible($user)
-            && hash_equals($digest, $this->digest($user, $token)), 422, 'Die Einladung ist ungültig oder abgelaufen.');
+        $grant = $user ? Cache::store('database')->get($this->cacheKey($user)) : null;
+        abort_unless($user && is_array($grant) && $this->eligible($user)
+            && hash_equals($grant['digest'], $this->digest($user, $token)), 422, 'Die Einladung ist ungültig oder abgelaufen.');
+        $issuer = User::query()->lockForUpdate()->find($grant['issuer_id']);
+        abort_unless($issuer && ! $issuer->isExplicitlyInactive()
+            && Gate::forUser($issuer)->allows('updateManagedAccount', [$user, (int) $user->school_id])
+            && hash_equals($grant['issuer_credentials'], app(ImpersonationSession::class)->credentialFingerprint($issuer)),
+            422, 'Die Einladung ist ungültig oder abgelaufen.');
 
         return $user;
     }
 
     private function mailbox(User $user): ?string
     {
+        if ($user->hasRole('teacher')) {
+            return PrivilegedAuthenticatorEnrollment::verifiedMailbox($user);
+        }
+
         if ($user->is_2fa) {
             return filled($user->email_2fa) && strcasecmp($user->email, $user->email_2fa) !== 0 ? $user->email_2fa : null;
         }

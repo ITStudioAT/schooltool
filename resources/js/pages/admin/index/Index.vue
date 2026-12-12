@@ -1,12 +1,13 @@
 <template>
-    <div v-if="config && config.is_auth" class="admin-dashboard-page">
+    <div v-if="config && config.is_auth" class="admin-dashboard-page" :class="{ 'admin-dashboard-page--v4': v4Overview }">
         <v-container fluid class="admin-dashboard-page__content">
             <header class="admin-dashboard-page__onebar">
                 <div class="admin-dashboard-page__brand">
                     <div class="admin-dashboard-page__brand-mark">
                         <v-icon icon="mdi-school-outline" size="21" />
                     </div>
-                    <h1 v-if="config.admin_tile_navigation_enabled" class="admin-dashboard-page__overview-title">Übersicht</h1>
+                    <h2 v-if="v4Overview" class="admin-dashboard-page__overview-title">Systemstatus</h2>
+                    <h1 v-else-if="config.admin_tile_navigation_enabled" class="admin-dashboard-page__overview-title">Übersicht</h1>
                     <div v-else>
                         <div class="admin-dashboard-page__brand-name">SchoolTool</div>
                         <div class="admin-dashboard-page__eyebrow">Admin Dashboard</div>
@@ -60,7 +61,7 @@
                 </v-btn>
             </header>
 
-            <main class="admin-dashboard-page__main">
+            <component :is="v4Overview ? 'div' : 'main'" class="admin-dashboard-page__main">
                 <section
                     v-if="diagnostics_visible && health_loaded && healthStore.is_healthy === false && isAllowed(['admin', 'super_admin'])"
                     id="system-diagnostics"
@@ -327,7 +328,7 @@
                     </v-card>
                 </div>
                 </section>
-            </main>
+            </component>
         </v-container>
 
         <v-dialog v-model="activation_dialog_open" max-width="560">
@@ -485,6 +486,7 @@ import ConnectionStatusCard from '@/pages/admin/components/ConnectionStatusCard.
 
 export default {
     components: { ConnectionStatusCard },
+    props: { v4Overview: Boolean },
 
     async beforeMount() {
         if (typeof window.ensureCsrfCookie === 'function') {
@@ -1407,6 +1409,61 @@ export default {
     max-width: 1224px;
     padding: 28px 34px 40px;
 }
+
+.admin-dashboard-page--v4 {
+    background: transparent;
+    color: var(--v4-ink);
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__main {
+    max-width: none;
+    padding: 14px 0 0;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__onebar,
+.admin-dashboard-page--v4 .admin-dashboard-page__panel,
+.admin-dashboard-page--v4 :deep(.connections-card) {
+    color: var(--v4-ink);
+    border: 1px solid var(--v4-line);
+    border-radius: 12px !important;
+    background: var(--v4-card);
+    box-shadow: none;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__onebar { padding: 12px 16px; }
+.admin-dashboard-page--v4 .admin-dashboard-page__health {
+    display: flex;
+    border-color: var(--v4-line);
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__brand-mark,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-symbol {
+    color: var(--v4-system-ink);
+    background: var(--v4-system-tint);
+    box-shadow: none;
+}
+.admin-dashboard-page--v4 .admin-dashboard-page__section-title,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-title,
+.admin-dashboard-page--v4 .admin-dashboard-page__account-copy .admin-dashboard-page__account-name { color: var(--v4-ink); }
+.admin-dashboard-page--v4 .admin-dashboard-page__app-version { color: var(--v4-system-ink); }
+.admin-dashboard-page--v4 .admin-dashboard-page__eyebrow,
+.admin-dashboard-page--v4 .admin-dashboard-page__health-detail,
+.admin-dashboard-page--v4 .admin-dashboard-page__meta-user,
+.admin-dashboard-page--v4 .admin-dashboard-page__about-section h2,
+.admin-dashboard-page--v4 .admin-dashboard-page__about-section dt,
+.admin-dashboard-page--v4 .admin-dashboard-page__account-copy span,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-heading p,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-copy span,
+.admin-dashboard-page--v4 .admin-dashboard-page__empty span { color: var(--v4-muted); }
+.admin-dashboard-page--v4 .admin-dashboard-page__meta-chip,
+.admin-dashboard-page--v4 .admin-dashboard-page__role,
+.admin-dashboard-page--v4 .admin-dashboard-page__tech-item,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-list { background: var(--v4-hover); }
+.admin-dashboard-page--v4 .admin-dashboard-page__meta-chip,
+.admin-dashboard-page--v4 .admin-dashboard-page__role,
+.admin-dashboard-page--v4 .admin-dashboard-page__tech-item span { color: var(--v4-muted); }
+.admin-dashboard-page--v4 .admin-dashboard-page__tech-item strong,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-panel-heading h3,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-copy strong { color: var(--v4-ink); }
+.admin-dashboard-page--v4 .admin-dashboard-page__about-section,
+.admin-dashboard-page--v4 .admin-dashboard-page__about-section dl > div,
+.admin-dashboard-page--v4 .admin-dashboard-page__licence-row { border-color: var(--v4-line); }
 
 .admin-dashboard-page__diagnostics {
     margin-bottom: 12px;

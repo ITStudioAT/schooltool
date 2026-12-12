@@ -642,6 +642,20 @@ class RestaurantHomepageAuthService
         ];
     }
 
+    public function passwordAccountForLimit(int $schoolId, string $address, mixed $targetId): ?User
+    {
+        $email = $this->normalizeEmail($address);
+        if ($targetId === null) {
+            return $this->findDirectRestaurantUser($schoolId, $email);
+        }
+
+        $id = filter_var($targetId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        abort_if($id === false, 422);
+        $this->assertVerifiedLookup(['school_id' => $schoolId, 'email' => $email]);
+
+        return $this->resolveLoginUser($schoolId, $email, $id);
+    }
+
     /**
      * @param  array{school_id:int|string, email:string, token_2fa:string}  $data
      * @return array<string, mixed>
@@ -1385,8 +1399,15 @@ class RestaurantHomepageAuthService
      */
     private function parentImportsForEmail(int $schoolId, string $normalizedEmail): Collection
     {
+        $schoolyear = $this->activeSchoolyearIdForSchool($schoolId);
+        if (! $schoolyear) {
+            return collect();
+        }
+
         return Import116::query()
             ->where('school_id', $schoolId)
+            ->where('schoolyear_id', $schoolyear)
+            ->whereNotNull('exists_date')
             ->where(function ($query) use ($normalizedEmail): void {
                 $query->whereRaw('LOWER(mother_email) = ?', [$normalizedEmail])
                     ->orWhereRaw('LOWER(father_email) = ?', [$normalizedEmail]);
@@ -1395,6 +1416,12 @@ class RestaurantHomepageAuthService
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->get();
+    }
+
+    public function hasCurrentParentAccess(User $user, string $email): bool
+    {
+        return $this->matchedUsersFromParentEmail((int) $user->school_id, $this->normalizeEmail($email))
+            ->contains(fn (User $candidate): bool => $candidate->is($user));
     }
 
     /**

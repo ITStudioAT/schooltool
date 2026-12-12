@@ -1,5 +1,5 @@
 <template>
-    <div class="curricula-overview">
+    <div class="curricula-overview" :class="{ 'curricula-overview--v4': v4Layout }">
         <v-sheet rounded="xl" class="curricula-overview__toolbar pa-3 mb-3">
             <div class="curricula-overview__toolbar-inner">
                 <v-btn
@@ -23,12 +23,12 @@
         </v-sheet>
 
         <v-row class="ma-0">
-            <v-col cols="12" md="6" class="pa-0 pr-md-2 pb-3">
+            <v-col cols="12" :md="v4Layout ? undefined : '6'" class="pa-0 pb-3" :class="{ 'pr-md-2': !v4Layout }">
                 <v-sheet rounded="xl" class="curricula-overview__list pa-4 h-100">
                     <div class="curricula-overview__section-header d-flex align-center justify-space-between ga-3 mb-3">
                         <div>
                             <div class="text-subtitle-1 font-weight-bold">Eigene Curricula</div>
-                            <div class="text-caption curricula-overview__muted">Deine persönlichen Curricula für den Unterricht.</div>
+                            <div v-if="!v4Layout" class="text-caption curricula-overview__muted">Deine persönlichen Curricula für den Unterricht.</div>
                         </div>
                     </div>
 
@@ -41,7 +41,7 @@
                         <div class="text-body-2 font-weight-medium">Noch keine Curricula vorhanden.</div>
                         <div class="text-caption">Lege ein erstes Curriculum an.</div>
                     </div>
-                    <v-list v-else bg-color="transparent" density="compact" class="py-0">
+                    <v-list v-else bg-color="transparent" density="compact" class="curricula-overview__items py-0">
                         <v-list-item
                             v-for="curriculum in curricula"
                             :key="curriculum.id"
@@ -108,15 +108,15 @@
                 </v-sheet>
             </v-col>
 
-            <v-col cols="12" md="6" class="pa-0 pl-md-2 pb-3">
+            <v-col v-show="!v4Layout || imported_curricula.length" cols="12" :md="v4Layout ? undefined : '6'" class="pa-0 pb-3" :class="{ 'pl-md-2': !v4Layout }">
                 <v-sheet
                     v-if="imported_curricula.length"
                     rounded="xl"
                     class="curricula-overview__list curricula-overview__import-list pa-3">
                     <div class="text-subtitle-1 font-weight-bold mb-3">Importierte Curricula</div>
 
-                    <v-list bg-color="transparent" density="compact" class="py-0">
-                        <template v-for="curriculum in imported_curricula" :key="curriculum.id">
+                    <v-list bg-color="transparent" density="compact" class="curricula-overview__items py-0">
+                        <div v-for="curriculum in imported_curricula" :key="curriculum.id" class="curricula-overview__import-entry">
                             <v-list-item
                                 class="curricula-overview__item mb-2 px-3"
                                 min-height="52"
@@ -200,7 +200,7 @@
                                     </div>
                                 </div>
                             </v-expand-transition>
-                        </template>
+                        </div>
                     </v-list>
                 </v-sheet>
             </v-col>
@@ -331,6 +331,7 @@ import { useCurriculumStore } from '@/stores/admin/teaching/CurriculumStore'
 const FilePond = vueFilePond(FilePondPluginFileValidateType)
 
 export default {
+    props: { v4Layout: Boolean },
     name: 'TeachingCurriculaOverview',
     emits: ['select'],
     components: { FilePond },
@@ -834,6 +835,91 @@ export default {
     color: #4338ca;
     font-weight: 600;
 }
+
+.curricula-overview__import-entry { display: contents; }
+
+.curricula-overview--v4 {
+    max-width: none;
+}
+
+.curricula-overview--v4 :is(.curricula-overview__toolbar, .curricula-overview__list) {
+    border: 0;
+    background: transparent;
+    color: var(--v4-ink);
+    box-shadow: none;
+    padding-inline: 0 !important;
+}
+
+.curricula-overview--v4 .curricula-overview__items {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
+    gap: 10px;
+    align-items: stretch;
+}
+
+.curricula-overview--v4 .curricula-overview__import-entry {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+    gap: 6px;
+}
+
+.curricula-overview--v4 .curricula-overview__item {
+    align-items: start;
+    grid-template-areas: 'prepend content' 'append append' !important;
+    grid-template-columns: max-content minmax(0, 1fr) !important;
+    min-height: 92px;
+    min-width: 0;
+    padding: 10px 12px !important;
+    margin-bottom: 0 !important;
+    border: 1px solid var(--v4-line);
+    border-radius: 9px;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+}
+
+.curricula-overview--v4 :is(.v-list-item-title, .v-list-item-subtitle) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: unset;
+}
+
+.curricula-overview--v4 .v-list-item-title {
+    font-weight: 500 !important;
+}
+
+.curricula-overview--v4 :is(.curricula-overview__muted, .curricula-overview__total, .v-list-item-subtitle) {
+    color: var(--v4-muted);
+}
+
+.curricula-overview--v4 :deep(.v-list-item__prepend) {
+    margin-inline-end: 8px;
+    align-self: start;
+    padding: 6px;
+    border-radius: 6px;
+    background: var(--v4-teaching-tint);
+    color: var(--v4-teaching-ink);
+}
+
+.curricula-overview--v4 :deep(.v-list-item__prepend .v-icon) {
+    color: inherit !important;
+    margin: 0 !important;
+}
+
+.curricula-overview--v4 :deep(.v-list-item__prepend .v-list-item__spacer) {
+    display: none;
+}
+
+.curricula-overview--v4 :deep(.v-list-item__append) {
+    margin-inline-start: 0;
+    padding-top: 6px;
+    justify-self: end;
+}
+
+@media (max-width: 599px) {
+    .curricula-overview--v4 .curricula-overview__items { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 600px) {
     .curricula-overview__toolbar-inner :deep(.v-btn),
     .curricula-overview__section-header :deep(.v-btn) {

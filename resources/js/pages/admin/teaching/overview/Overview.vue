@@ -39,10 +39,11 @@
         :lg="selected_course && show_students ? 12 : 7"
         :xl="selected_course && show_students ? 12 : 6"
         class="teaching-overview-card-col"
+        :class="{ 'teaching-overview-card-col--v4-table': v4TeachingTable && !selected_course }"
         v-if="show_students || !selected_course">
-        <v-row v-if="!selected_course && action != 'teaching_course_new_or_edit'" :style="contentLockStyle">
-            <v-col>
-                <MyTimetable />
+        <v-row v-if="!selected_course && action != 'teaching_course_new_or_edit'" :class="{ 'mx-0': v4TeachingTable }" :style="contentLockStyle">
+            <v-col :class="{ 'px-0': v4TeachingTable }">
+                <MyTimetable :v4-timetable="v4TeachingTable" />
             </v-col>
         </v-row>
 
@@ -221,6 +222,7 @@ const PerformancesDummy = defineAsyncComponent(() => import('../more/components/
 const PerformancesPlusDummy = defineAsyncComponent(() => import('../more/components/PerformancesPlusDummy.vue'))
 
 export default {
+    props: { v4TeachingTable: Boolean },
     components: {
         MyCourses,
         CourseStudents,
@@ -1169,6 +1171,12 @@ export default {
 
 .teaching-overview-card-col {
     flex-grow: 0;
+}
+
+.teaching-overview-card-col--v4-table {
+    flex-basis: 100%;
+    max-width: 100%;
+    min-width: 0;
 }
 
 @media (max-width: 700px) {

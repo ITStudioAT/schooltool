@@ -18,6 +18,8 @@ class BrowserSecurityHeaders
     {
         $enforceScripts = $request->is(
             '/',
+            'anmeldung-freigeben',
+            'anmeldung-freigeben/*',
             'admin',
             'admin/*',
             'application',

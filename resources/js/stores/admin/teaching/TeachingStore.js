@@ -75,7 +75,8 @@ export const useTeachingStore = defineStore('AdminTeachingStore', {
             homepageStore.is_loading++
             const search_string = this.search_string
             try {
-                const response = await axios.get(`/api/admin/teaching/search116`, { params: { search_string, page } })
+                const full_name = homepageStore.config?.admin_tile_navigation_enabled === true ? 1 : undefined
+                const response = await axios.get('/api/admin/teaching/search116', { params: { search_string, page, full_name } })
                 this.import116 = response.data.data
                 this.meta = response.data.meta
                 return true

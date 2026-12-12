@@ -2,6 +2,29 @@
     <v-app>
         <ImpersonationTransitionOverlay />
         <ImpersonationMfaDialog />
+        <v-dialog
+            v-if="useTileNavigation"
+            v-model="logoutConfirmationOpen"
+            persistent
+            max-width="420"
+            aria-labelledby="admin-logout-title"
+            aria-describedby="admin-logout-detail">
+            <v-card rounded="lg">
+                <v-card-title id="admin-logout-title">Von Schooltool abmelden?</v-card-title>
+                <v-card-text id="admin-logout-detail">
+                    Möchtest du deine Sitzung beenden?
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer />
+                    <v-btn variant="text" min-height="44" :disabled="logoutPending" @click="logoutConfirmationOpen = false">
+                        Abbrechen
+                    </v-btn>
+                    <v-btn color="primary" variant="flat" min-height="44" :loading="logoutPending" :disabled="logoutPending" @click="confirmLogout">
+                        Abmelden
+                    </v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
         <admin-navigation-drawer
             v-model="show_navigation_drawer"
             :is-visible="isAdminShellVisible && !useTileNavigation"
@@ -14,6 +37,7 @@
             @call-item-click="callItemClick" />
 
         <admin-app-bar
+            ref="adminAppBar"
             v-model="show_navigation_drawer"
             :is-visible="isAdminShellVisible"
             :selected-school-logo-src="selectedSchoolLogoSrc"
@@ -25,11 +49,14 @@
             :title="config?.selected_school?.long_name || ''"
             :installed-version="config?.version || ''"
             :tile-navigation="useTileNavigation"
-            :tile-dashboard="isTileMenu"
-            :schoolyear-target="tileSchoolyearTarget"
+            :tile-dashboard="isTileSurface"
+            :preview-title="visibleTilePageTitle"
+            :preview-home="visibleTileSurface === 'home'"
+            :preview-role="visibleTileSurface === 'home' && config?.roles?.includes('super_admin') ? 'Superadmin' : ''"
+            :preview-rolling="isPreviewNavigation"
             :home-disabled="isMenuInteractionDisabled"
             @navigate-home="navigateMenuRoute('/admin')">
-            <template v-if="useTileNavigation && !isTileMenu && hopperMenuItem" #account-switch>
+            <template v-if="useTileNavigation && hopperMenuItem" #account-switch>
                 <AdminMenuTile
                     :item="hopperMenuItem"
                     variant="header"
@@ -41,8 +68,13 @@
 
         <v-main
             v-if="config"
+            ref="adminMain"
             class="bg-background"
-            :class="{ 'admin-workspace': isAdminShellVisible, 'admin-workspace--tiles': isTileMenu }"
+            :class="{
+                'admin-workspace': isAdminShellVisible,
+                'admin-workspace--tiles': isTileSurface,
+                'admin-workspace--preview-rolling': isPreviewNavigation,
+            }"
             :data-admin-color-scheme="useTileNavigation ? tileColorScheme : undefined">
             <v-progress-linear
                 :active="is_loading > 0"
@@ -61,22 +93,46 @@
                 :current-impersonated-user-label="currentImpersonatedUserLabel"
                 :impersonator-label="impersonatorLabel"
                 @stop="stopImpersonationAndReturn" />
-            <AdminTileNavigation
-                v-if="isTileMenu"
-                :menu="config.menu || []"
-                :account-email="config.user?.email || ''"
-                :super-admin="config.roles?.includes('super_admin')"
-                :disabled="isMenuInteractionDisabled"
-                :color-scheme="tileColorScheme"
-                :color-scheme-pending="Boolean(pendingTileColorScheme)"
-                @update:color-scheme="setTileColorScheme"
-                @set-schoolyear-target="tileSchoolyearTarget = $event"
-                @navigate-menu-route="navigateTileRoute"
-                @call-item-click="callItemClick" />
             <router-view v-slot="{ Component }">
+                <Transition
+                    name="admin-preview-roll"
+                    :css="isPreviewNavigation"
+                    :mode="isPreviewNavigation ? 'out-in' : undefined"
+                    @before-leave="lockPreviewDuringLeave"
+                    @before-enter="preparePreviewEntrance"
+                    @after-enter="finishPreviewEntrance"
+                    @enter-cancelled="unlockPreview"
+                    @leave-cancelled="unlockPreview">
+                    <div
+                        v-if="isTileSurface || isTileTeachingWorkspace"
+                        :key="isTileTeachingWorkspace ? 'teaching' : tileSurface"
+                        :class="{
+                            'admin-v4-surface': isTileSurface,
+                            'admin-v4-surface--page': isCenteredTeachingPage || tileSurface === 'overview',
+                            'admin-teaching-outlet': !isTileSurface && !isCenteredTeachingPage,
+                        }">
+                        <AdminTileNavigation
+                            v-if="isTileMenu"
+                            :menu="config.menu || []"
+                            :account-email="config.user?.email || ''"
+                            :disabled="isMenuInteractionDisabled"
+                            :color-scheme="tileColorScheme"
+                            :color-scheme-pending="Boolean(pendingTileColorScheme)"
+                            :animations-enabled="tileAnimationsEnabled"
+                            :animations-pending="pendingTileAnimations === config.user?.id"
+                            :show-teaching-preview="isTeachingPreviewEnabled"
+                            @update:color-scheme="setTileColorScheme"
+                            @update:animations-enabled="setTileAnimations"
+                            @navigate-menu-route="navigateTileRoute"
+                            @call-item-click="callItemClick" />
+                        <AdminTeachingPreview v-else-if="tileSurface === 'lehr-seite'" />
+                        <component v-else-if="tileSurface === 'overview'" :is="Component" v4-overview />
+                        <component v-else :is="Component" />
+                    </div>
+                </Transition>
                 <KeepAlive include="Games" :max="1">
                     <component
-                        v-if="!isTileMenu"
+                        v-if="!isTileSurface && !isTileTeachingWorkspace"
                         :is="Component"
                         :key="Component?.type.name === 'Games' ? gamesSession : undefined" />
                 </KeepAlive>
@@ -101,11 +157,13 @@ import AdminImportCompletionListener from '@/pages/admin/components/AdminImportC
 import AdminImpersonationAlert from '@/pages/admin/components/AdminImpersonationAlert.vue'
 import AdminMenuTile from '@/pages/admin/components/AdminMenuTile.vue'
 import AdminNavigationDrawer from '@/pages/admin/components/AdminNavigationDrawer.vue'
+import AdminTeachingPreview from '@/pages/admin/components/AdminTeachingPreview.vue'
 import AdminTileNavigation from '@/pages/admin/components/AdminTileNavigation.vue'
 import ItsNotification from '@/pages/components/ItsNotification.vue'
 import ImpersonationTransitionOverlay from '@/pages/components/ImpersonationTransitionOverlay.vue'
 import ImpersonationMfaDialog from '@/pages/admin/components/ImpersonationMfaDialog.vue'
 import { useAdminRouteNavigation } from '@/composables/useAdminRouteNavigation'
+import { adminTileSurfaceTitle, resolveAdminTileSurface } from '@/composables/adminTeachingPreview'
 import { resolveLightSchoolLogoSrc, resolveSelectedSchoolLogoSrc } from '@/helpers/adminSchoolLogo'
 import { resolveAdminShellColor, resolveAdminShellTextColor } from '@/helpers/adminShellTheme'
 import { normalizeAdminTileColorScheme } from '@/helpers/adminTileColorScheme'
@@ -122,6 +180,7 @@ export default {
         AdminImpersonationAlert,
         AdminMenuTile,
         AdminNavigationDrawer,
+        AdminTeachingPreview,
         AdminTileNavigation,
         ItsNotification,
         ImpersonationTransitionOverlay,
@@ -133,9 +192,14 @@ export default {
             adminStore: null,
             schoolStore: null,
             routeNavigation: null,
+            isPreviewNavigation: false,
+            tileSurfaceBeforeRoll: null,
+            releasePreviewLayout: null,
+            logoutConfirmationOpen: false,
+            logoutPending: false,
             gamesSession: 0,
-            tileSchoolyearTarget: null,
             pendingTileColorScheme: null,
+            pendingTileAnimations: null,
             admins: ['super_admin', 'admin', 'register_admin', 'teaching_admin', 'materials_admin', 'materials_moderator', 'teacher', 'lunch_admin', 'aba_teacher', 'studentstimetables_admin', 'studentstimetables_moderator'],
         }
     },
@@ -144,7 +208,7 @@ export default {
         ...mapWritableState(useAdminStore, ['config', 'is_loading', 'show_navigation_drawer', 'is_navigation_locked', 'is_struktur_modus', 'load_config']),
         selectedSchoolLogoSrc() {
             const logo = resolveSelectedSchoolLogoSrc(this.config?.selected_school?.logo)
-            return this.isTileMenu && this.adminShellTextColor !== '#FFFFFF' ? resolveLightSchoolLogoSrc(logo) : logo
+            return this.isTileSurface && this.adminShellTextColor !== '#FFFFFF' ? resolveLightSchoolLogoSrc(logo) : logo
         },
         adminShellColor() {
             return resolveAdminShellColor(this.config?.selected_school, this.config?.user)
@@ -183,8 +247,34 @@ export default {
                 : normalizeAdminTileColorScheme(user?.admin_tile_color_scheme)
         },
         isTileMenu() {
-            const view = this.$route?.query?.view
-            return this.useTileNavigation && this.isAdminHomeRoute() && !['overview', 'home'].includes(view)
+            return this.tileSurface === 'home'
+        },
+        tileAnimationsEnabled() {
+            return this.config?.user?.admin_tile_animations_enabled !== false
+        },
+        isTeachingPreviewEnabled() {
+            return this.useTileNavigation && import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+        },
+        tileSurface() {
+            return this.useTileNavigation ? resolveAdminTileSurface(this.$route, this.isTeachingPreviewEnabled) : null
+        },
+        isTileSurface() {
+            return Boolean(this.tileSurface)
+        },
+        isTileTeachingWorkspace() {
+            return this.useTileNavigation && this.$route.meta?.teachingWorkspace === true
+        },
+        isCenteredTeachingPage() {
+            return this.tileSurface?.startsWith('teaching-') === true
+        },
+        tilePageTitle() {
+            return adminTileSurfaceTitle(this.tileSurface)
+        },
+        visibleTileSurface() {
+            return this.tileSurfaceBeforeRoll ?? this.tileSurface
+        },
+        visibleTilePageTitle() {
+            return adminTileSurfaceTitle(this.visibleTileSurface)
         },
         hopperMenuItem() {
             return this.config?.menu?.find((item) => item.children?.some((child) => child.click === 'switchHopperAccount'))
@@ -207,6 +297,16 @@ export default {
             const schoolName = this.config?.selected_school?.long_name || this.config?.selected_school?.short_name || ''
             const detailParts = [email, schoolName].filter((item) => !!String(item || '').trim())
             return detailParts.length >= 1 ? `${displayName} (${detailParts.join(' | ')})` : displayName
+        },
+    },
+
+    watch: {
+        $route(to, from) {
+            const previousSurface = this.useTileNavigation ? resolveAdminTileSurface(from, this.isTeachingPreviewEnabled) : null
+            const withinTeaching = from.meta?.teachingWorkspace && to.meta?.teachingWorkspace
+            this.isPreviewNavigation = Boolean(this.tileAnimationsEnabled && previousSurface && this.tileSurface && previousSurface !== this.tileSurface && !withinTeaching)
+            this.tileSurfaceBeforeRoll = this.isPreviewNavigation ? previousSurface : null
+            if (!this.isPreviewNavigation) this.stopPreviewLayoutSync()
         },
     },
 
@@ -239,9 +339,63 @@ export default {
     unmounted() {
         window.removeEventListener('pageshow', this.resetGamesAfterDocumentRestore)
         this.routeNavigation?.unregisterRouteNavigationHooks()
+        this.stopPreviewLayoutSync()
     },
 
     methods: {
+        lockPreviewDuringLeave(surface) {
+            if (!this.isPreviewNavigation) return
+            surface.inert = true
+            this.startPreviewLayoutSync()
+        },
+        startPreviewLayoutSync() {
+            if (this.releasePreviewLayout || typeof ResizeObserver === 'undefined') return
+
+            const bar = this.$refs.adminAppBar?.getPreviewBarElement()
+            const main = this.$refs.adminMain?.$el
+            if (!bar || !main) return
+
+            const border = parseFloat(getComputedStyle(bar).borderBottomWidth) || 0
+            const setHeight = height => main.style.setProperty('--admin-preview-bar-height', `${height - border}px`)
+            setHeight(bar.getBoundingClientRect().height)
+            const observer = new ResizeObserver(([entry]) => {
+                setHeight(entry.borderBoxSize?.[0]?.blockSize ?? bar.getBoundingClientRect().height)
+            })
+            observer.observe(bar, { box: 'border-box' })
+            this.releasePreviewLayout = () => {
+                observer.disconnect()
+                main.style.removeProperty('--admin-preview-bar-height')
+            }
+        },
+        stopPreviewLayoutSync() {
+            this.releasePreviewLayout?.()
+            this.releasePreviewLayout = null
+        },
+        preparePreviewEntrance(surface) {
+            if (!this.isPreviewNavigation) return
+            this.tileSurfaceBeforeRoll = null
+            surface.inert = true
+            window.scrollTo({ top: 0, behavior: 'instant' })
+        },
+        unlockPreview(surface) {
+            surface.inert = false
+        },
+        finishPreviewEntrance(surface) {
+            this.unlockPreview(surface)
+            if (!this.isPreviewNavigation || !surface.isConnected) return
+
+            this.stopPreviewLayoutSync()
+            this.isPreviewNavigation = false
+            if (this.tilePageTitle) {
+                this.$refs.adminAppBar?.focusPreviewTitle()
+                return
+            }
+
+            const heading = surface.querySelector('h1')
+            if (!heading) return
+            heading.tabIndex = -1
+            heading.focus({ preventScroll: true })
+        },
         resetGamesAfterDocumentRestore(event) {
             if (event.persisted) this.gamesSession++
         },
@@ -253,7 +407,7 @@ export default {
             const previousRoute = this.$route?.fullPath
             await this.routeNavigation?.navigateMenuRoute(target, this.isMenuInteractionDisabled)
 
-            if (this.useTileNavigation && this.isAdminHomeRoute() && this.$route.fullPath !== previousRoute) {
+            if (this.useTileNavigation && !this.isPreviewNavigation && this.isAdminHomeRoute() && this.$route.fullPath !== previousRoute) {
                 window.scrollTo({ top: 0, behavior: 'instant' })
             }
         },
@@ -271,9 +425,30 @@ export default {
                 this.pendingTileColorScheme = null
             }
         },
+        async setTileAnimations(enabled) {
+            const userId = this.config?.user?.id
+            if (!userId || this.pendingTileAnimations === userId || enabled === this.tileAnimationsEnabled) return
+
+            this.pendingTileAnimations = userId
+            try {
+                await this.adminStore.saveAdminTileAnimations(enabled)
+            } finally {
+                if (this.pendingTileAnimations === userId) this.pendingTileAnimations = null
+            }
+        },
         async logout() {
-            if (!(await this.adminStore.executeLogout())) return
+            if (!(await this.adminStore.executeLogout())) return false
             window.location.replace('/admin/login')
+            return true
+        },
+        async confirmLogout() {
+            if (!this.logoutConfirmationOpen || this.logoutPending) return
+            this.logoutPending = true
+            try {
+                if (await this.logout()) this.logoutConfirmationOpen = false
+            } finally {
+                this.logoutPending = false
+            }
         },
         async stopImpersonationAndReturn() {
             const returnUrl = await this.adminStore.stopImpersonation()
@@ -336,6 +511,10 @@ export default {
         },
         callItemClick(item) {
             const fnName = item.click
+            if (fnName === 'logout' && this.useTileNavigation) {
+                this.logoutConfirmationOpen = true
+                return
+            }
             if (fnName && typeof this[fnName] === 'function') {
                 this[fnName](item)
             } else {
@@ -348,4 +527,38 @@ export default {
 
 <style scoped>
 .admin-workspace--tiles { background-color: var(--v4-canvas) !important; }
+.admin-teaching-outlet { display: contents; }
+.admin-v4-surface--page {
+    max-width: 1440px;
+    margin-inline: auto;
+    padding: 16px clamp(15px, 4vw, 56px) 25px;
+}
+.admin-workspace--preview-rolling {
+    padding-top: var(--admin-preview-bar-height, var(--v-layout-top));
+    transition: none;
+    overflow-anchor: none;
+}
+.admin-preview-roll-enter-active,
+.admin-preview-roll-leave-active {
+    animation: admin-preview-roll-open var(--preview-roll-duration) var(--preview-roll-easing) both;
+}
+.admin-preview-roll-leave-active {
+    --preview-roll-duration: calc(450ms / 1.69);
+    --preview-roll-easing: cubic-bezier(.28, .28, .66, .92);
+    animation-direction: reverse;
+}
+.admin-preview-roll-enter-active {
+    --preview-roll-duration: calc(500ms / 1.69);
+    --preview-roll-easing: cubic-bezier(.22, .58, .36, 1);
+}
+@keyframes admin-preview-roll-open {
+    from {
+        clip-path: inset(0 0 100% 0);
+        transform: translateY(clamp(-62px, -7vh, -38px));
+    }
+    to {
+        clip-path: inset(0 0 0 0);
+        transform: translateY(0);
+    }
+}
 </style>

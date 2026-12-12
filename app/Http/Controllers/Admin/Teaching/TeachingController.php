@@ -9,6 +9,7 @@ use App\Models\Import116;
 use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseBehaviourEntry;
+use App\Models\TeachingCourseStudent;
 use App\Models\TeachingCourseStudentCategoryEvaluation;
 use App\Models\TeachingCourseStudentEntry;
 use App\Models\TeachingCourseWork;
@@ -19,6 +20,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class TeachingController extends Controller
 {
@@ -32,32 +34,54 @@ class TeachingController extends Controller
         $validated = $request->validate([
             'search_string' => 'nullable|string|max:255',
             'page' => 'sometimes|integer|min:1',
+            'full_name' => 'sometimes|boolean',
         ]);
 
         $searchString = $validated['search_string'] ?? null;
+        $normalizedName = $request->boolean('full_name') ? Str::squish($searchString ?? '') : '';
+        $fullNameLike = str_contains($normalizedName, ' ')
+            ? '%'.strtr($normalizedName, ['!' => '!!', '%' => '!%', '_' => '!_']).'%'
+            : null;
+        $canReadImportDetails = $auth_user->hasAnyRole(['admin', 'teaching_admin']);
 
         $import116 = Import116::where('school_id', $auth_user->school_id)
             ->where('schoolyear_id', $auth_user->schoolyear_id)
-            ->when($searchString, function ($query) use ($searchString) {
+            ->when(! $canReadImportDetails, function (Builder $query) use ($auth_user): void {
+                $courseMembers = TeachingCourseStudent::query()->whereNull('canceled_at')
+                    ->whereHas('teachingCourse', fn (Builder $course) => $course->where('user_id', $auth_user->id)
+                        ->where('school_id', $auth_user->school_id)->where('schoolyear_id', $auth_user->schoolyear_id));
+                $query->whereNotNull('exists_date')->where(function (Builder $scope) use ($courseMembers): void {
+                    $scope->whereIn('id', (clone $courseMembers)->select('import116_id'))
+                        ->orWhereIn('user_id', (clone $courseMembers)->select('user_id'));
+                });
+            })
+            ->when($searchString, function (Builder $query) use ($searchString, $fullNameLike, $canReadImportDetails): void {
                 $like = '%'.$searchString.'%';
-                $query->where(function ($query) use ($like) {
-                    $query->where('last_name', 'like', $like)
+                $query->where(function (Builder $names) use ($like, $fullNameLike, $canReadImportDetails): void {
+                    $names->where('last_name', 'like', $like)
                         ->orWhere('first_name', 'like', $like)
-                        ->orWhere('email', 'like', $like)
-                        ->orWhere('mother_name', 'like', $like)
-                        ->orWhere('mother_email', 'like', $like)
-                        ->orWhere('father_name', 'like', $like)
-                        ->orWhere('father_email', 'like', $like)
-                        ->orWhere('religion', 'like', $like)
                         ->orWhere('class', 'like', $like);
+                    if ($fullNameLike !== null) {
+                        $names->orWhereRaw("CONCAT(TRIM(first_name), ' ', TRIM(last_name)) LIKE ? ESCAPE '!'", [$fullNameLike])
+                            ->orWhereRaw("CONCAT(TRIM(last_name), ' ', TRIM(first_name)) LIKE ? ESCAPE '!'", [$fullNameLike]);
+                    }
+                    if ($canReadImportDetails) {
+                        $names->orWhere('email', 'like', $like)
+                            ->orWhere('mother_name', 'like', $like)
+                            ->orWhere('mother_email', 'like', $like)
+                            ->orWhere('father_name', 'like', $like)
+                            ->orWhere('father_email', 'like', $like)
+                            ->orWhere('religion', 'like', $like);
+                    }
                 });
             })
             ->orderBy('last_name')
             ->orderBy('first_name')
-            ->paginate(config('schooltool.pagination'));
+            ->paginate(config('schooltool.pagination'), $canReadImportDetails ? ['*'] : ['id', 'class', 'first_name', 'last_name']);
 
         return response()->json([
-            'data' => Import116Resource::collection($import116),
+            'data' => $canReadImportDetails ? Import116Resource::collection($import116) : $import116->getCollection()
+                ->map(fn (Import116 $student): array => $student->only(['id', 'class', 'first_name', 'last_name']) + ['import116_id' => $student->id]),
             'meta' => new PaginateResource($import116),
         ]);
     }

@@ -166,6 +166,15 @@
                             <v-btn color="success" variant="flat" rounded="lg" type="submit">Speichern</v-btn>
                         </div>
                     </v-form>
+                    <div v-if="action === 'edit_teacher'" class="mt-4">
+                        <v-btn color="primary" variant="tonal" :loading="issuingActivation" :disabled="Boolean(activationCode)"
+                            @click="issueActivationCode">Freigabecode ausstellen</v-btn>
+                        <v-alert v-if="activationError" type="error" density="compact" class="mt-2">{{ activationError }}</v-alert>
+                        <div v-if="activationCode" class="mt-2">
+                            <p>Geben Sie den einmalig nutzbaren Freigabecode persönlich oder über einen unabhängig bestätigten Kontaktweg weiter. Er gilt 24 Stunden.</p>
+                            <code class="user-select-all">{{ activationCode }}</code>
+                        </div>
+                    </div>
                 </template>
 
                 <template v-else-if="action == 'delete_teacher' && deletion">
@@ -195,6 +204,8 @@
 </template>
 
 <script>
+import axios from 'axios'
+import { teachersListApi } from '@/domains/teachersList/api'
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -230,6 +241,9 @@ export default {
             is_valid: false,
             deletion: null,
             deleteConfirmation: false,
+            activationCode: null,
+            activationError: '',
+            issuingActivation: false,
         }
     },
 
@@ -241,7 +255,7 @@ export default {
                 return ['create_teacher', 'edit_teacher', 'delete_teacher'].includes(this.action)
             },
             set(value) {
-                if (!value) { this.action = '' }
+                if (!value) this.abort()
             },
         },
         teacherDialogMaxWidth() {
@@ -297,10 +311,32 @@ export default {
         editTeacher(teacher_id) {
             const teacher = this.teachers.find((s) => s.id === teacher_id)
             this.data = JSON.parse(JSON.stringify(teacher))
+            this.activationCode = null
+            this.activationError = ''
             this.action = 'edit_teacher'
         },
 
+        async issueActivationCode() {
+            if (this.issuingActivation || this.activationCode || !this.data?.id) return
+            const teacher = this.data
+            this.issuingActivation = true
+            this.activationError = ''
+            try {
+                await window.ensureCsrfCookie?.()
+                const response = await axios.post(teachersListApi.activationCode(teacher.id))
+                if (this.action === 'edit_teacher' && this.data === teacher) this.activationCode = response.data.activation_code
+            } catch (error) {
+                if (this.action === 'edit_teacher' && this.data === teacher) {
+                    this.activationError = error.response?.data?.message || 'Der Freigabecode konnte nicht ausgestellt werden.'
+                }
+            } finally {
+                this.issuingActivation = false
+            }
+        },
+
         abort() {
+            this.activationCode = null
+            this.activationError = ''
             this.action = ''
             this.deletion = null
         },

@@ -147,6 +147,7 @@ use App\Http\Controllers\Student\StudentController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
 use App\Http\Middleware\RequireImpersonationMfa;
+use App\Http\Middleware\ThrottleAccountPassword;
 use App\Services\TeachingStudentFiles;
 use Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests;
 use Illuminate\Http\Request;
@@ -167,7 +168,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::get('/homepage/login_schools', [HomepageController::class, 'loginSchools'])->middleware(StartSession::class);
     Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
         Route::post('/homepage/login_step_email', [HomepageController::class, 'homepageLoginStepEmail']);
-        Route::post('/homepage/login_step_password', [HomepageController::class, 'homepageLoginStepPassword'])->middleware('throttle:account-password');
+        Route::post('/homepage/login_step_password', [HomepageController::class, 'homepageLoginStepPassword'])->middleware(ThrottleAccountPassword::class.':account-password');
         Route::post('/homepage/login_step_2fa', [HomepageController::class, 'homepageLoginStep2fa']);
     });
     Route::get('/homepage/config', [HomepageController::class, 'config']);
@@ -182,7 +183,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::post('/homepage/restaurant/login_with_code', [HomepageController::class, 'restaurantLoginWithCode'])
         ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
     Route::post('/homepage/restaurant/login_with_password', [HomepageController::class, 'restaurantLoginWithPassword'])
-        ->middleware(['tool-licensed:Restaurant', 'throttle:authentication', 'throttle:account-password'])->block();
+        ->middleware(['tool-licensed:Restaurant', 'throttle:authentication', ThrottleAccountPassword::class.':account-password'])->block();
     Route::post('/homepage/restaurant/verify_password_code', [HomepageController::class, 'restaurantVerifyPasswordCode'])
         ->middleware(['tool-licensed:Restaurant', 'throttle:authentication'])->block();
     Route::post('/homepage/restaurant/change_password', [HomepageController::class, 'restaurantChangePassword'])->middleware(['auth:sanctum', 'tool-licensed:Restaurant', 'throttle:password-confirmation']);
@@ -209,7 +210,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/homepage/student/config', [StudentController::class, 'config']);
         Route::post('/homepage/student/login_step_email', [StudentController::class, 'loginStepEmail'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication']);
         Route::post('/homepage/student/login_step_code', [StudentController::class, 'loginStepCode'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication']);
-        Route::post('/homepage/student/login_step_password', [StudentController::class, 'loginStepPassword'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication', 'throttle:account-password']);
+        Route::post('/homepage/student/login_step_password', [StudentController::class, 'loginStepPassword'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication', ThrottleAccountPassword::class.':account-password']);
         Route::post('/homepage/student/login_step_parent_student', [StudentController::class, 'loginStepParentStudent'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication']);
         Route::get('/homepage/student/parent_students', [StudentController::class, 'parentStudents'])->middleware(['tool-licensed:Lehrertool', 'throttle:authentication']);
         Route::get('/homepage/student/user', [StudentController::class, 'user'])->middleware('tool-licensed:Lehrertool');
@@ -246,7 +247,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/homepage/students-timetables/config', [StudentsTimetablesStudentController::class, 'config']);
         Route::post('/homepage/students-timetables/login_step_email', [StudentsTimetablesStudentController::class, 'loginStepEmail'])->middleware(['tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:authentication']);
         Route::post('/homepage/students-timetables/login_step_code', [StudentsTimetablesStudentController::class, 'loginStepCode'])->middleware(['tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:authentication']);
-        Route::post('/homepage/students-timetables/login_step_password', [StudentsTimetablesStudentController::class, 'loginStepPassword'])->middleware(['tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:authentication', 'throttle:account-password']);
+        Route::post('/homepage/students-timetables/login_step_password', [StudentsTimetablesStudentController::class, 'loginStepPassword'])->middleware(['tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:authentication', ThrottleAccountPassword::class.':account-password']);
         Route::get('/homepage/students-timetables/user', [StudentsTimetablesStudentController::class, 'user'])->middleware('tool-licensed:StudentsTimetables,auto,studentstimetables_user');
         Route::get('/homepage/students-timetables/overview', [StudentsTimetablesStudentController::class, 'overview'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
         Route::put('/homepage/students-timetables/profile-selection', [StudentsTimetablesStudentController::class, 'updateProfileSelection'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auto,studentstimetables_user']);
@@ -546,12 +547,12 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     });
 
     Route::post('/admin/login_step_email', [AdminController::class, 'loginStepEmail'])->middleware('throttle:authentication');
-    Route::post('/admin/login_step_2', [AdminController::class, 'loginStep2'])->middleware([StartSession::class, 'throttle:authentication', 'throttle:account-password']);
-    Route::post('/admin/login_step_3', [AdminController::class, 'loginStep3'])->middleware([StartSession::class, 'throttle:authentication', 'throttle:account-password']);
+    Route::post('/admin/login_step_2', [AdminController::class, 'loginStep2'])->middleware([StartSession::class, 'throttle:authentication', ThrottleAccountPassword::class.':account-password']);
+    Route::post('/admin/login_step_3', [AdminController::class, 'loginStep3'])->middleware([StartSession::class, 'throttle:authentication', ThrottleAccountPassword::class.':account-password']);
     Route::post('/admin/two-factor-challenge', TwoFactorChallengeController::class)
         ->middleware([StartSession::class, 'throttle:two-factor-challenge']);
     Route::post('/admin/two-factor-passkey/options', [TwoFactorChallengeController::class, 'passkeyOptions'])
-        ->middleware([StartSession::class, 'throttle:two-factor-challenge']);
+        ->middleware([StartSession::class, 'throttle:two-factor-passkey-options']);
     Route::post('/admin/authenticator-enrollment', [AdminController::class, 'confirmAuthenticatorEnrollment'])
         ->middleware([StartSession::class, 'throttle:authentication', 'throttle:two-factor-management']);
     Route::middleware([StartSession::class, 'throttle:authentication'])->group(function (): void {
@@ -698,6 +699,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     Route::middleware(['auth:sanctum'])->group(function () {
         Route::put('/admin/user-preferences/admin-shell-color', [AdminShellColorPreferenceController::class, 'update']);
         Route::put('/admin/user-preferences/admin-tile-color-scheme', [AdminShellColorPreferenceController::class, 'updateTileColorScheme']);
+        Route::put('/admin/user-preferences/admin-tile-animations', [AdminShellColorPreferenceController::class, 'updateTileAnimations']);
         Route::put('/admin/users/update_profile/{user}', [UserController::class, 'updateProfile'])->middleware(StartSession::class);
         Route::post('/admin/users/confirm-security', [UserController::class, 'confirmProfileSecurity'])
             ->middleware([StartSession::class, 'throttle:password-confirmation'])
@@ -749,6 +751,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teachers/preview_delete_teachers', [TeacherController::class, 'previewDeleteTeachers']);
         Route::post('/admin/teachers/delete_teachers', [TeacherController::class, 'deleteTeachers']);
         Route::apiResource('/admin/teachers_list', TeachersListController::class);
+        Route::post('/admin/teachers_list/{teacher}/activation-code', [TeachersListController::class, 'issueActivationCode'])
+            ->middleware([StartSession::class, 'throttle:two-factor-management']);
         Route::post('/admin/teachers_list/preview_delete_teachers', [TeachersListController::class, 'previewDeleteTeachers']);
         Route::post('/admin/teachers_list/delete_teachers', [TeachersListController::class, 'deleteTeachers'])
             ->middleware(StartSession::class)->name('admin.teachers-list.delete');

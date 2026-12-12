@@ -30,7 +30,7 @@
                                 </div>
                             </div>
                             <p v-if="removed.length" class="mt-3 text-medium-emphasis">Beim Abwählen einer Klasse entfallen ihre Schülerauswahl und die Raumzuordnungen ihrer importierten Schüler.</p>
-                            <div v-if="selection.editable" class="matura-additional-class mt-3">
+                            <div v-if="selection.editable && selection.can_manage_additional_roster !== false" class="matura-additional-class mt-3">
                                 <v-btn v-if="!classEntryOpen" id="matura-additional-class-add" type="button" variant="outlined"
                                     color="primary" :disabled="saving || rosterBusy" @click="openClassEntry">Zusatzklasse anlegen</v-btn>
                                 <template v-else>
@@ -73,7 +73,7 @@
                                         :aria-pressed="!hiddenClasses.has(group.class_name)" :aria-controls="studentGroupId(index)"
                                         @click="toggleVisibility(group.class_name)">{{ group.class_name }}</v-btn>
                             </div>
-                            <p v-if="!selection.additional_classes?.length" class="mb-3 text-body-2 text-medium-emphasis">
+                            <p v-if="selection.can_manage_additional_roster !== false && !selection.additional_classes?.length" class="mb-3 text-body-2 text-medium-emphasis">
                                 Zusatzklassen legst du im Dialog „Klassen“ an.
                             </p>
                             <template v-if="selection.groups.length">

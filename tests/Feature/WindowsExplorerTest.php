@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
 use Spatie\Permission\Models\Role;
 use Tests\Support\WindowsExplorerTestKey;
 
@@ -100,8 +101,7 @@ function windowsExplorerDeviceKey(): OpenSSLAsymmetricKey
 
 function windowsExplorerStartInput(string $secret, ?OpenSSLAsymmetricKey $key = null): array
 {
-    static $fixtureKey;
-    $key ??= ($fixtureKey ??= windowsExplorerDeviceKey());
+    $key ??= windowsExplorerDefaultKey();
 
     return [
         'device_hash' => hash('sha256', $secret),
@@ -109,6 +109,47 @@ function windowsExplorerStartInput(string $secret, ?OpenSSLAsymmetricKey $key = 
         'device_name' => 'Windows-Prüfgerät',
     ];
 }
+
+function windowsExplorerDefaultKey(): OpenSSLAsymmetricKey
+{
+    static $key;
+
+    return $key ??= windowsExplorerDeviceKey();
+}
+
+function windowsExplorerRequestHeaders(string $token, string $endpoint, ?array $payload = null, ?OpenSSLAsymmetricKey $key = null): array
+{
+    $time = (string) now()->timestamp;
+    $nonce = bin2hex(random_bytes(16));
+    $body = $payload === null ? '' : json_encode($payload, JSON_THROW_ON_ERROR);
+    $message = implode("\n", ['schooltool-explorer-request-v1', $payload === null ? 'GET' : 'POST', 'windows-explorer.'.$endpoint,
+        hash('sha256', $token), hash('sha256', $body), $time, $nonce]);
+    expect(openssl_sign($message, $signature, $key ?? windowsExplorerDefaultKey(), OPENSSL_ALGO_SHA256))->toBeTrue();
+
+    return ['Authorization' => 'Bearer '.$token, 'X-Schooltool-Device-Time' => $time,
+        'X-Schooltool-Device-Nonce' => $nonce, 'X-Schooltool-Device-Signature' => base64_encode($signature)];
+}
+
+function windowsExplorerRequest(string $token, string $endpoint, ?array $payload = null, ?OpenSSLAsymmetricKey $key = null): TestResponse
+{
+    $url = route('windows-explorer.'.$endpoint);
+    $headers = windowsExplorerRequestHeaders($token, $endpoint, $payload, $key);
+
+    return $payload === null ? test()->get($url, $headers + ['Accept' => 'application/json']) : test()->postJson($url, $payload, $headers);
+}
+
+it('requires a valid device proof for every read and accepts it only once', function (): void {
+    $owner = windowsExplorerUser();
+    windowsExplorerOvh($owner);
+    $token = windowsExplorerPair($owner);
+    $url = route('windows-explorer.status');
+
+    $this->get($url, ['Authorization' => 'Bearer '.$token, 'Accept' => 'application/json'])->assertUnauthorized();
+    windowsExplorerRequest($token, 'status', key: windowsExplorerDeviceKey())->assertUnauthorized();
+    $headers = windowsExplorerRequestHeaders($token, 'status') + ['Accept' => 'application/json'];
+    $this->get($url, $headers)->assertNoContent();
+    $this->get($url, $headers)->assertUnauthorized();
+});
 
 function windowsExplorerPairedDevice(User $browser, ?OpenSSLAsymmetricKey $key = null): array
 {
@@ -135,7 +176,7 @@ it('revokes an existing device grant after a password change', function () {
     $token = windowsExplorerPair($browser);
     $browser->setPassword('synthetic-new-password');
 
-    $this->withToken($token)->getJson(route('windows-explorer.status'))
+    windowsExplorerRequest($token, 'status')
         ->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
 });
 
@@ -172,22 +213,21 @@ it('uses the same personal root from a directly signed-in linked account and ret
     windowsExplorerOvh($owner);
 
     $token = windowsExplorerPair($linked);
-    $headers = ['Authorization' => 'Bearer '.$token];
-    $this->postJson(route('windows-explorer.folders'), ['path' => ''], $headers)
+    windowsExplorerRequest($token, 'folders', ['path' => ''])
         ->assertOk()->assertJsonPath('entries.0.name', 'Testordner')
         ->assertJsonPath('operation_status.id', 'example')->assertJsonPath('operation_status.phase', 'done');
-    $this->postJson(route('windows-explorer.folders'), ['path' => 'Testordner'], $headers)
+    windowsExplorerRequest($token, 'folders', ['path' => 'Testordner'])
         ->assertOk()->assertJsonPath('entries.0.name', 'Datei.txt');
-    $this->postJson(route('windows-explorer.file'), [
+    windowsExplorerRequest($token, 'file', [
         'path' => 'Testordner/Datei.txt', 'version' => '"f11e"', 'offset' => 0, 'length' => 5,
-    ], $headers)->assertOk()->assertStreamedContent('Datei');
-    $this->postJson(route('windows-explorer.file'), [
+    ])->assertOk()->assertStreamedContent('Datei');
+    windowsExplorerRequest($token, 'file', [
         'path' => '../fremd.txt', 'version' => '"f11e"', 'offset' => 0, 'length' => 5,
-    ], $headers)->assertUnprocessable();
+    ])->assertUnprocessable();
 
     $owner->forceFill(['hopper_account_ids' => []])->save();
-    $this->getJson(route('windows-explorer.status'), $headers)->assertForbidden();
-    $this->postJson(route('windows-explorer.folders'), [], $headers)->assertForbidden();
+    windowsExplorerRequest($token, 'status')->assertForbidden();
+    windowsExplorerRequest($token, 'folders', [])->assertForbidden();
 });
 
 it('offers only the verified pilot ZIP to signed-in users on the local localhost instance', function (): void {
@@ -331,9 +371,9 @@ it('protects another account and turns provider failures into a safe unavailable
 
     $token = windowsExplorerPair($owner);
     $this->actingAs($another)->post(route('admin.windows-explorer.revoke'))->assertRedirect();
-    $this->postJson(route('windows-explorer.folders'), [], ['Authorization' => 'Bearer '.$token])->assertOk();
+    windowsExplorerRequest($token, 'folders', [])->assertOk();
     $offline = true;
-    $this->postJson(route('windows-explorer.folders'), [], ['Authorization' => 'Bearer '.$token])
+    windowsExplorerRequest($token, 'folders', [])
         ->assertServiceUnavailable()->assertDontSee('private upstream details');
 });
 
@@ -343,8 +383,8 @@ it('revokes access and approved pending pairings for only the addressed account'
     linkSameEmailHopperAccountsForTests($owner, $linked);
     windowsExplorerOvh($owner);
 
-    $headers = ['Authorization' => 'Bearer '.windowsExplorerPair($owner)];
-    $linkedHeaders = ['Authorization' => 'Bearer '.windowsExplorerPair($linked)];
+    $token = windowsExplorerPair($owner);
+    $linkedToken = windowsExplorerPair($linked);
     $deviceSecret = bin2hex(random_bytes(32));
     $pending = $this->postJson(route('windows-explorer.start'), windowsExplorerStartInput($deviceSecret))
         ->assertCreated()->json();
@@ -354,26 +394,26 @@ it('revokes access and approved pending pairings for only the addressed account'
     app(ImpersonationSession::class)->rememberMfa(app('session.store'), $owner);
     $this->actingAs($owner)->post(route('admin.windows-explorer.approve'), ['code' => $pending['code']])->assertRedirect();
     $this->get(route('admin.windows-explorer.setup'))->assertSee('Dein Code wurde bestätigt.');
-    $this->getJson(route('windows-explorer.status'), $headers)->assertNoContent();
+    windowsExplorerRequest($token, 'status')->assertNoContent();
     $file = ['path' => 'Testordner/Datei.txt', 'version' => '"f11e"', 'offset' => 0, 'length' => 5];
-    $this->postJson(route('windows-explorer.file'), $file, $headers)->assertStreamedContent('Datei');
+    windowsExplorerRequest($token, 'file', $file)->assertStreamedContent('Datei');
 
     $this->post(route('admin.windows-explorer.revoke'))->assertRedirect();
     $this->get(route('admin.windows-explorer.setup'))->assertSee('Windows-Zugriff widerrufen')->assertSee('Erneut verbinden');
-    $this->getJson(route('windows-explorer.status'), $headers)->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
-    $this->postJson(route('windows-explorer.folders'), [], $headers)->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
-    $this->postJson(route('windows-explorer.file'), $file, $headers)->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
+    windowsExplorerRequest($token, 'status')->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
+    windowsExplorerRequest($token, 'folders', [])->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
+    windowsExplorerRequest($token, 'file', $file)->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
     $this->postJson(route('windows-explorer.claim'), ['id' => $pending['id'], 'device_secret' => $deviceSecret])
         ->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
     $this->postJson(route('windows-explorer.claim'), ['id' => $anonymous['id'], 'device_secret' => $anonymousSecret])
         ->assertAccepted();
-    $this->getJson(route('windows-explorer.status'), $linkedHeaders)->assertNoContent();
-    $this->postJson(route('windows-explorer.file'), $file, $linkedHeaders)->assertStreamedContent('Datei');
+    windowsExplorerRequest($linkedToken, 'status')->assertNoContent();
+    windowsExplorerRequest($linkedToken, 'file', $file)->assertStreamedContent('Datei');
 
-    $renewed = ['Authorization' => 'Bearer '.windowsExplorerPair($owner)];
-    $this->postJson(route('windows-explorer.folders'), [], $renewed)->assertOk();
-    $this->postJson(route('windows-explorer.file'), $file, $renewed)->assertStreamedContent('Datei');
-    $this->getJson(route('windows-explorer.status'), $headers)->assertUnauthorized();
+    $renewed = windowsExplorerPair($owner);
+    windowsExplorerRequest($renewed, 'folders', [])->assertOk();
+    windowsExplorerRequest($renewed, 'file', $file)->assertStreamedContent('Datei');
+    windowsExplorerRequest($token, 'status')->assertUnauthorized();
 });
 
 it('expires short-lived access and renews only with the approved device key and a fresh proof', function (): void {
@@ -383,7 +423,7 @@ it('expires short-lived access and renews only with the approved device key and 
     $key = windowsExplorerDeviceKey();
     $grant = windowsExplorerPairedDevice($owner, $key);
     $id = $grant['device_id'];
-    $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$grant['token']])->assertNoContent();
+    windowsExplorerRequest($grant['token'], 'status', key: $key)->assertNoContent();
 
     $this->travel(11)->minutes();
     $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$grant['token']])->assertUnauthorized();
@@ -394,7 +434,7 @@ it('expires short-lived access and renews only with the approved device key and 
 
     $proof = windowsExplorerRenewal($id, $key);
     $token = $this->postJson(route('windows-explorer.renew'), $proof)->assertOk()->assertJsonPath('expires_in', 600)->json('token');
-    $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$token])->assertNoContent();
+    windowsExplorerRequest($token, 'status', key: $key)->assertNoContent();
     $this->postJson(route('windows-explorer.renew'), $proof)->assertUnauthorized();
 
     $this->travel(8)->days();
@@ -413,11 +453,11 @@ it('lets the browser revoke only its own individual device and blocks further re
     $this->actingAs($other)->post($url)->assertNotFound();
     $this->actingAs($owner)->get(route('admin.windows-explorer.setup'))->assertSee('Windows-Prüfgerät')->assertSee('Dieses Gerät trennen');
     $this->post($url)->assertRedirect();
-    $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$device['token']])
+    windowsExplorerRequest($device['token'], 'status', key: $key)
         ->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
     $this->postJson(route('windows-explorer.renew'), windowsExplorerRenewal($device['device_id'], $key))
         ->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
-    $this->getJson(route('windows-explorer.status'), ['Authorization' => 'Bearer '.$sibling['token']])->assertNoContent();
+    windowsExplorerRequest($sibling['token'], 'status')->assertNoContent();
 });
 
 it('requires an updated device pairing for already-issued legacy grants', function (): void {
@@ -438,16 +478,16 @@ it('requires an updated device pairing for already-issued legacy grants', functi
 it('disconnects only the Windows device presenting its own access', function (): void {
     $owner = windowsExplorerUser();
     windowsExplorerOvh($owner);
-    $first = ['Authorization' => 'Bearer '.windowsExplorerPair($owner)];
-    $second = ['Authorization' => 'Bearer '.windowsExplorerPair($owner)];
-    $storageId = $this->getJson(route('windows-explorer.status'), $first)->assertNoContent()->headers->get('X-Schooltool-Storage-Id');
+    $first = windowsExplorerPair($owner);
+    $second = windowsExplorerPair($owner);
+    $storageId = windowsExplorerRequest($first, 'status')->assertNoContent()->headers->get('X-Schooltool-Storage-Id');
     expect($storageId)->toMatch('/\A[0-9a-f]{64}\z/');
 
-    $this->postJson(route('windows-explorer.disconnect'), ['target' => $second['Authorization']], $first)->assertNoContent();
-    $this->postJson(route('windows-explorer.disconnect'), [], $first)->assertNoContent();
-    $this->getJson(route('windows-explorer.status'), $first)->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
-    $this->getJson(route('windows-explorer.status'), $second)->assertNoContent()->assertHeader('X-Schooltool-Storage-Id', $storageId);
-    $this->postJson(route('windows-explorer.folders'), [], $second)->assertOk();
+    windowsExplorerRequest($first, 'disconnect', ['target' => 'Bearer '.$second])->assertNoContent();
+    windowsExplorerRequest($first, 'disconnect', [])->assertNoContent();
+    windowsExplorerRequest($first, 'status')->assertUnauthorized()->assertHeader('X-Schooltool-Access', 'revoked');
+    windowsExplorerRequest($second, 'status')->assertNoContent()->assertHeader('X-Schooltool-Storage-Id', $storageId);
+    windowsExplorerRequest($second, 'folders', [])->assertOk();
     $this->get(route('admin.windows-explorer.setup'))
         ->assertSee('Windows-Zugriff aktiv')
         ->assertSee('Im Windows-Explorer öffnen')

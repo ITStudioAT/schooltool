@@ -159,7 +159,7 @@ test('requires a direct verified pair and both fresh independent secrets', funct
         ->and($this->second->fresh()->two_factor_secret)->not->toBeNull();
 });
 
-test('uses one recovery code pool, limits attempts across members and rejects a different installation', function (): void {
+test('shares recovery codes, limits attempts per account and rejects a different installation', function (): void {
     $code = $this->first->recoveryCodes()[0];
     connectPersonalAuthenticators($this);
     $verifier = app(UserAuthenticator::class);
@@ -172,11 +172,12 @@ test('uses one recovery code pool, limits attempts across members and rejects a 
 
     expect($verifier->consumeRecoveryCode($this->first, $code))->not->toBeNull()
         ->and($verifier->consumeRecoveryCode($this->second, $code))->toBeNull();
-    foreach (range(1, 4) as $attempt) {
+    foreach (range(1, 5) as $attempt) {
         expect($verifier->verify($this->first, '000000'))->toBeFalse();
     }
-    expect(fn () => $verifier->verify($this->second, '000000'))
-        ->toThrow(HttpException::class, 'Zu viele Versuche');
+    expect(fn () => $verifier->verify($this->first, '000000'))
+        ->toThrow(HttpException::class, 'Zu viele Authenticator-Versuche');
+    expect($verifier->verify($this->second, '000000'))->toBeFalse();
 });
 
 test('requires the new factor before separating and leaves the other account protected by the existing entry', function (): void {

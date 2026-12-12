@@ -9,6 +9,7 @@ use App\Models\RestaurantMenuPlanBooking;
 use App\Models\RestaurantMenuPlanEntry;
 use App\Models\School;
 use App\Models\SchoolTool;
+use App\Models\Schoolyear;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -529,6 +530,8 @@ it('rejects an eating time that is not attached to the selected menu entry', fun
 
 it('returns child options and remembered booking defaults for import116 parents', function () {
     $school = School::factory()->create();
+    $year = Schoolyear::factory()->create(['school_id' => $school->id]);
+    SchoolTool::factory()->create(['school_id' => $school->id, 'active_schoolyear_id' => $year->id]);
     $user = User::factory()->create([
         'school_id' => $school->id,
         'email' => 'parent@example.test',
@@ -545,6 +548,7 @@ it('returns child options and remembered booking defaults for import116 parents'
 
     $firstChild = Import116::factory()->create([
         'school_id' => $school->id,
+        'schoolyear_id' => $year->id,
         'class' => '1A',
         'first_name' => 'Anna',
         'last_name' => 'Muster',
@@ -553,6 +557,7 @@ it('returns child options and remembered booking defaults for import116 parents'
 
     $secondChild = Import116::factory()->create([
         'school_id' => $school->id,
+        'schoolyear_id' => $year->id,
         'class' => '1A',
         'first_name' => 'Ben',
         'last_name' => 'Muster',

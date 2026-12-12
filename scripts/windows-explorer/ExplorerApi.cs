@@ -403,11 +403,19 @@ namespace Schooltool.Explorer
         {
             using (var request = new HttpRequestMessage(method, endpoint))
             {
+                string body = payload == null ? "" : new JavaScriptSerializer().Serialize(payload);
                 if (payload != null)
-                    request.Content = new StringContent(new JavaScriptSerializer().Serialize(payload), Encoding.UTF8, "application/json");
+                    request.Content = new StringContent(body, Encoding.UTF8, "application/json");
                 request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                 if (token != null)
-                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await Bearer(token, cancellation).ConfigureAwait(false));
+                {
+                    string[] device = DeviceParts(token);
+                    if (device == null)
+                        throw new ExplorerRequestException(HttpStatusCode.Unauthorized);
+                    string bearer = await Bearer(token, cancellation).ConfigureAwait(false);
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+                    SignRequest(request, endpoint, body, bearer, device[2]);
+                }
 
                 HttpCompletionOption mode = endpoint == "file" ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead;
                 HttpResponseMessage response = await http.SendAsync(request, mode, cancellation).ConfigureAwait(false);
@@ -424,6 +432,37 @@ namespace Schooltool.Explorer
                 var error = new ExplorerRequestException(response.StatusCode, wasRevoked, retryAfter);
                 response.Dispose();
                 throw error;
+            }
+        }
+
+        private static void SignRequest(HttpRequestMessage request, string endpoint, string body, string bearer, string keyName)
+        {
+            string timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string nonce = Guid.NewGuid().ToString("N");
+            string message;
+            using (var hash = SHA256.Create())
+            {
+                message = String.Join("\n", new[] {
+                    "schooltool-explorer-request-v1", request.Method.Method, "windows-explorer." + endpoint,
+                    Hex(hash.ComputeHash(Encoding.ASCII.GetBytes(bearer))),
+                    Hex(hash.ComputeHash(Encoding.UTF8.GetBytes(body))), timestamp, nonce
+                });
+            }
+
+            try
+            {
+                using (CngKey key = CngKey.Open(keyName, DeviceProvider))
+                using (var signer = new RSACng(key))
+                {
+                    byte[] signature = signer.SignData(Encoding.UTF8.GetBytes(message), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                    request.Headers.Add("X-Schooltool-Device-Time", timestamp);
+                    request.Headers.Add("X-Schooltool-Device-Nonce", nonce);
+                    request.Headers.Add("X-Schooltool-Device-Signature", Convert.ToBase64String(signature));
+                }
+            }
+            catch (CryptographicException)
+            {
+                throw new ExplorerRequestException(HttpStatusCode.Unauthorized);
             }
         }
 

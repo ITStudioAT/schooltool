@@ -6,7 +6,6 @@ use App\Models\Import116;
 use App\Models\RestaurantMenuPlan;
 use App\Models\RestaurantMenuPlanBooking;
 use App\Models\RestaurantMenuPlanEntry;
-use App\Models\SchoolTool;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
@@ -176,27 +175,16 @@ class RestaurantBookingService
     }
 
     /**
-     * @return array<int, array{id:int,name:string,email:?string,schoolclass:?string}>
+     * @return array<int, array{id:int,name:string,schoolclass:?string}>
      */
-    public function getChildOptionsForUser(User $user, ?int $schoolyearId = null, bool $lock = false): array
+    public function getChildOptionsForUser(User $user, bool $lock = false): array
     {
-        $normalizedEmail = mb_strtolower(trim((string) $user->email));
-        if ($normalizedEmail === '') {
-            return [];
-        }
-
-        return Import116::query()
-            ->where('school_id', $user->school_id)
-            ->where('schoolyear_id', $schoolyearId ?? SchoolTool::query()->where('school_id', $user->school_id)->value('active_schoolyear_id'))
-            ->where(function ($query) use ($normalizedEmail): void {
-                $query->whereRaw('LOWER(TRIM(mother_email)) = ?', [$normalizedEmail])
-                    ->orWhereRaw('LOWER(TRIM(father_email)) = ?', [$normalizedEmail]);
-            })
+        return Import116::query()->activeForParent($user)
             ->orderBy('class')
             ->orderBy('last_name')
             ->orderBy('first_name')
             ->when($lock, fn ($query) => $query->sharedLock())
-            ->get(['id', 'first_name', 'last_name', 'email', 'class'])
+            ->get(['id', 'first_name', 'last_name', 'class'])
             ->map(function (Import116 $import): array {
                 return [
                     'id' => (int) $import->id,
@@ -204,7 +192,6 @@ class RestaurantBookingService
                         trim((string) $import->first_name),
                         trim((string) $import->last_name),
                     ]))),
-                    'email' => trim((string) ($import->email ?? '')) ?: null,
                     'schoolclass' => trim((string) ($import->class ?? '')) ?: null,
                 ];
             })
@@ -229,7 +216,7 @@ class RestaurantBookingService
      * @return array{
      *     is_import116_parent: bool,
      *     self_name: string,
-     *     child_options: array<int, array{id:int,name:string,email:?string,schoolclass:?string}>,
+     *     child_options: array<int, array{id:int,name:string,schoolclass:?string}>,
      *     booking_defaults: array{
      *         recipients: array<int, array{name:string,type:string,import116_id:int|null}>,
      *         single_recipient_customized: bool
@@ -244,7 +231,7 @@ class RestaurantBookingService
             'is_import116_parent' => $childOptions !== [],
             'self_name' => $this->defaultSelfRecipientName($user),
             'child_options' => $childOptions,
-            'booking_defaults' => $this->bookingDefaultsForUser($user),
+            'booking_defaults' => $this->bookingDefaultsForUser($user, array_column($childOptions, 'id')),
         ];
     }
 
@@ -417,12 +404,20 @@ class RestaurantBookingService
      *     single_recipient_customized: bool
      * }
      */
-    private function bookingDefaultsForUser(User $user): array
+    private function bookingDefaultsForUser(User $user, array $activeChildIds): array
     {
         $defaults = $user->restaurant_booking_defaults;
         $recipients = collect(is_array($defaults) ? ($defaults['recipients'] ?? []) : [])
-            ->map(fn ($recipient): array => $this->normalizeRecipient($recipient))
-            ->filter(fn (array $recipient): bool => $recipient['name'] !== '')
+            ->map(function ($recipient): array {
+                $recipient = $this->normalizeRecipient($recipient);
+                if ($recipient['import116_id'] === 0) {
+                    $recipient['import116_id'] = null;
+                }
+
+                return $recipient;
+            })
+            ->filter(fn (array $recipient): bool => $recipient['name'] !== ''
+                && ($recipient['import116_id'] === null || in_array($recipient['import116_id'], $activeChildIds, true)))
             ->values()
             ->all();
 

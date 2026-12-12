@@ -10,6 +10,7 @@ use App\Http\Resources\Admin\TeachersListResource;
 use App\Jobs\ImportTeachersListJob;
 use App\Models\Teacher;
 use App\Services\FileUploadService;
+use App\Services\ImpersonationSession;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\TeacherListService;
 use App\Traits\PaginationTrait;
@@ -77,6 +78,17 @@ class TeachersListController extends Controller
     public function show(string $id)
     {
         //
+    }
+
+    public function issueActivationCode(Request $request, Teacher $teacher, TeacherListService $service, ImpersonationSession $security): JsonResponse
+    {
+        $admin = $this->userHasRole(['admin']) ?: abort(403);
+        abort_unless((int) $teacher->school_id === (int) $admin->school_id && $teacher->is_active, 404);
+        abort_unless($request->user('web')?->is($admin) && $security->hasRecentMfa($request->session(), $admin),
+            428, 'Melden Sie sich mit Ihrem Authenticator erneut an, um den Freigabecode auszustellen.');
+
+        return response()->json(['activation_code' => $service->issueActivationCode($teacher, $admin)])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     /**

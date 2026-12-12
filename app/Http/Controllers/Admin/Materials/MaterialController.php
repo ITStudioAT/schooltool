@@ -29,9 +29,11 @@ use App\Models\MaterialUnit;
 use App\Models\MaterialUnitInboxImport;
 use App\Models\User;
 use App\Models\UserGroup;
+use App\Services\LicenceService;
 use App\Services\Materials\MaterialAttachmentPreviewService;
 use App\Services\Materials\MaterialService;
 use App\Services\Materials\MaterialWorkspaceService;
+use App\Services\SchoolToolModuleStatusService;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -762,6 +764,7 @@ class MaterialController extends Controller
     public function wordDesktopUrl(MaterialCardAttachment $material_card_attachment, Request $request): JsonResponse
     {
         $authUser = $this->authorizeForMaterials();
+        abort_if($authUser->isExplicitlyInactive(), 403);
         $material_card_attachment->loadMissing('materialCard');
         $this->assertCanReadAttachment($authUser, $material_card_attachment, $request);
         $allowSharedDiskFallback = $this->isSharedInboxAttachmentReadable($authUser, $material_card_attachment, $request);
@@ -770,12 +773,18 @@ class MaterialController extends Controller
             abort(422, 'In Word öffnen ist nur für DOCX-Dateien verfügbar.');
         }
 
+        $path = (string) $material_card_attachment->file_path;
+        abort_if($path === '', 404, 'Datei nicht gefunden');
+
         $wordUrl = URL::temporarySignedRoute(
             'admin.materials.attachments.openInWord',
-            now()->addMinutes(10),
+            now()->addMinutes(5),
             [
                 'material_card_attachment' => $material_card_attachment->id,
-                'shared' => $allowSharedDiskFallback ? 1 : 0,
+                'issuer' => $authUser->id,
+                'rule_id' => $allowSharedDiskFallback ? (int) $request->query('rule_id') : null,
+                'material_id' => $allowSharedDiskFallback ? $material_card_attachment->material_card_id : null,
+                'file_version' => hash('sha256', $path),
             ]
         );
 
@@ -795,7 +804,20 @@ class MaterialController extends Controller
             abort(404, 'Datei nicht gefunden');
         }
 
-        $disk = $this->resolveAttachmentStorageDisk($relativePath, $request->boolean('shared'));
+        $version = $request->query('file_version');
+        abort_unless(is_string($version) && hash_equals(hash('sha256', $relativePath), $version), 403);
+
+        $issuer = User::query()->find((int) $request->query('issuer'));
+        abort_unless($issuer && ! $issuer->isExplicitlyInactive() && $issuer->hasAnyRole(['admin', 'materials_admin', 'materials_moderator']), 403);
+        $school = $issuer->selectedSchool;
+        $modules = app(SchoolToolModuleStatusService::class);
+        $module = $modules->moduleKeyForLicence('Materialientool');
+        abort_unless($school && $module && $modules->adminVisibleForModule($module, $school)
+            && app(LicenceService::class)->toolAccessStatusForUser($issuer, $school, 'Materialientool', ['admin', 'materials_admin', 'materials_moderator']) === 'active', 403);
+        $material_card_attachment->loadMissing('materialCard');
+        $this->assertCanReadAttachment($issuer, $material_card_attachment, $request);
+        $shared = $this->isSharedInboxAttachmentReadable($issuer, $material_card_attachment, $request);
+        $disk = $this->resolveAttachmentStorageDisk($relativePath, $shared);
         if ($disk === null) {
             abort(404, 'Datei nicht gefunden');
         }
@@ -828,6 +850,7 @@ class MaterialController extends Controller
             [
                 'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                 'Cache-Control' => 'private, no-store, max-age=0',
+                'Referrer-Policy' => 'no-referrer',
                 'X-Content-Type-Options' => 'nosniff',
             ]
         );

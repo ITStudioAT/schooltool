@@ -1,7 +1,7 @@
 <template>
     <div class="admin-page-heading">
         <header class="admin-page-header admin-page-header--branded" aria-label="Seitenkopf">
-            <div class="admin-page-header__brand">
+            <div v-if="!contextOnly" class="admin-page-header__brand">
                 <div class="admin-page-header__mark" aria-hidden="true">
                     <v-icon icon="mdi-school-outline" size="21" />
                 </div>
@@ -10,6 +10,7 @@
                     <h1 class="admin-page-header__location">{{ locationLabel }}</h1>
                 </div>
             </div>
+            <span v-else class="admin-page-header__location">{{ locationLabel }}</span>
             <div v-if="contextLabel || statusLabel" class="admin-page-header__status" role="status">
                 <span class="admin-page-header__schoolyear">{{ contextLabel }}</span>
                 <span v-if="statusLabel" class="admin-page-header__status-value" :class="{ 'admin-page-header__status-value--open': isOpen }">
@@ -46,6 +47,7 @@ export default {
         isOpen: { type: Boolean, default: false },
         statusIcon: { type: String, default: '' },
         singleLineAccount: Boolean,
+        contextOnly: Boolean,
     },
     computed: {
         ...mapState(useAdminStore, ['config']),

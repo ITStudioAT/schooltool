@@ -7,6 +7,7 @@ use App\Models\MaturaVisit;
 use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
+use App\Models\TeachingCourse;
 use App\Models\User;
 use App\Services\Matura\MaturaReportService;
 use App\Services\Matura\MaturaSetupService;
@@ -17,14 +18,14 @@ use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
-function maturaFixture(int $places = 1, bool $active = true): array
+function maturaFixture(int $places = 1, bool $active = true, string $role = 'teaching_admin'): array
 {
     $school = School::factory()->create();
     SchoolTool::factory()->create(['school_id' => $school->id, 'version_four_visible' => true]);
     $year = Schoolyear::factory()->create(['school_id' => $school->id]);
     $user = User::factory()->create(['school_id' => $school->id, 'schoolyear_id' => $year->id, 'is_active' => true]);
     Role::findOrCreate('teacher', 'web');
-    $user->assignRole('teacher');
+    $user->assignRole(Role::findOrCreate($role, 'web'));
     $session = app(MaturaSetupService::class)->save($user, [
         'name' => 'Deutsch · Haupttermin', 'exam_date' => '2026-10-04', 'schoolyear_id' => $year->id, 'waiting_places' => $places,
         'rooms' => [
@@ -53,6 +54,18 @@ function maturaRequest(object $test, MaturaSession $session, int $studentIndex =
 
     return $session->visits()->latest('id')->first();
 }
+
+test('accounts outside the exam planning roles cannot retrieve the roster or create a term', function () {
+    [$planner, $session, $year] = maturaFixture(active: false);
+    $staff = User::factory()->create(['school_id' => $planner->school_id, 'schoolyear_id' => $year->id, 'is_active' => true]);
+    $staff->assignRole(Role::findOrCreate('materials_moderator', 'web'));
+    $query = ['schoolyear_id' => $year->id];
+
+    $this->actingAs($staff)->getJson(route('admin.matura.index', $query))->assertOk()->assertJsonPath('can_plan', false);
+    $this->getJson(route('admin.matura.roster', $query))->assertForbidden();
+    $this->postJson(route('admin.matura.store'), $query + ['name' => 'Synthetic', 'exam_date' => '2026-10-04'])->assertForbidden();
+    $this->actingAs($planner)->getJson(route('admin.matura.roster', $query))->assertOk();
+});
 
 test('stores additional classes for the session schoolyear and selects them separately', function () {
     [$owner, $session, $year] = maturaFixture(active: false);
@@ -347,7 +360,7 @@ test('lists the matura schoolyear classes and applies class changes without repl
     $read = route('admin.matura.classes', $session);
     $write = route('admin.matura.update_classes', $session);
     $this->actingAs($owner)->getJson($read)->assertOk()->assertExactJson([
-        'classes' => ['8A', '8B', '8C'], 'selected_classes' => ['8A'], 'additional_classes' => [], 'editable' => true,
+        'classes' => ['8A', '8B', '8C'], 'selected_classes' => ['8A'], 'additional_classes' => [], 'can_manage_additional_roster' => true, 'editable' => true,
     ]);
 
     $this->patchJson($write, ['added_classes' => ['8C'], 'removed_classes' => []])->assertOk()->assertJsonPath('students_count', 2);
@@ -771,4 +784,23 @@ test('a schoolyear with a matura cannot be removed through the schoolyear endpoi
     ])->assertConflict();
     $this->assertModelExists($session);
     $this->assertModelExists($year);
+});
+
+test('teachers can retrieve only current course enrolments in the matura roster', function (): void {
+    [$teacher, $session, $year] = maturaFixture(active: false, role: 'teacher');
+    $attrs = ['school_id' => $teacher->school_id, 'schoolyear_id' => $year->id, 'class' => '8A'];
+    $own = Import116::factory()->create(['first_name' => 'Eigene', 'last_name' => 'Zuordnung'] + $attrs);
+    $other = Import116::factory()->create(['first_name' => 'Andere', 'last_name' => 'Zuordnung'] + $attrs);
+    $course = TeachingCourse::factory()->create(['user_id' => $teacher->id, 'classes' => ['8A']] + array_diff_key($attrs, ['class' => true]));
+    $course->teachingCourseStudents()->create(['import116_id' => $own->id]);
+    $course->teachingCourseStudents()->create(['import116_id' => $other->id, 'canceled_at' => now()]);
+
+    $this->actingAs($teacher)->getJson(route('admin.matura.roster', ['schoolyear_id' => $year->id]))
+        ->assertOk()->assertJsonCount(1, 'students')->assertJsonPath('students.0.id', $own->id);
+
+    $url = route('admin.matura.additional_student_options', ['matura' => $session, 'query' => 'Zuordnung']);
+    $this->getJson($url)->assertOk()->assertJsonCount(1)->assertJsonPath('0.id', $own->id);
+    $this->getJson(route('admin.matura.classes', $session))->assertOk()
+        ->assertJsonPath('can_manage_additional_roster', false)->assertJsonPath('additional_classes', []);
+    $this->postJson(route('admin.matura.add_additional_class', $session), ['name' => 'Neue Klasse'])->assertForbidden();
 });

@@ -8,6 +8,8 @@ use App\Models\MaturaAdditionalStudent;
 use App\Models\MaturaSession;
 use App\Models\School;
 use App\Models\Schoolyear;
+use App\Models\TeachingCourseStudent;
+use App\Models\User;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -31,9 +33,20 @@ class MaturaAdditionalRoster
     }
 
     /** @return Builder<Import116> */
-    public function imports(int $schoolId, int $schoolyearId): Builder
+    public function imports(int $schoolId, int $schoolyearId, ?User $viewer = null): Builder
     {
-        return Import116::query()->where('school_id', $schoolId)->where('schoolyear_id', $schoolyearId)->whereNotNull('exists_date');
+        $imports = Import116::query()->where('school_id', $schoolId)->where('schoolyear_id', $schoolyearId)->whereNotNull('exists_date');
+        if ($viewer === null || MaturaAccessService::hasSchoolRosterAccess($viewer)) {
+            return $imports;
+        }
+
+        $enrolments = TeachingCourseStudent::query()->whereNull('canceled_at')
+            ->whereHas('teachingCourse', fn (Builder $course) => $course->where('user_id', $viewer->id)
+                ->where('school_id', $schoolId)->where('schoolyear_id', $schoolyearId));
+
+        return $imports->where(fn (Builder $query) => $query
+            ->whereIn('id', (clone $enrolments)->whereNotNull('import116_id')->select('import116_id'))
+            ->orWhereIn('user_id', $enrolments->whereNotNull('user_id')->select('user_id')));
     }
 
     public function addClass(MaturaSession $existing, string $input): void
@@ -94,10 +107,10 @@ class MaturaAdditionalRoster
     }
 
     /** @return list<array{id: int, first_name: string, last_name: string, class: string}> */
-    public function importOptions(MaturaSession $session, string $query): array
+    public function importOptions(MaturaSession $session, string $query, User $viewer): array
     {
         abort_unless($session->canEditSetup(), 409);
-        $imports = $this->imports($session->school_id, $session->schoolyear_id)
+        $imports = $this->imports($session->school_id, $session->schoolyear_id, $viewer)
             ->whereNotIn('id', $this->members($session)->whereNotNull('import116_id')->select('import116_id'));
         foreach (explode(' ', Str::squish($query)) as $part) {
             $term = '%'.addcslashes($part, '\\%_').'%';
@@ -109,15 +122,18 @@ class MaturaAdditionalRoster
     }
 
     /** @param array{class_id: int, import116_id?: int, first_name?: string, last_name?: string} $data */
-    public function saveMember(MaturaSession $existing, array $data, ?int $memberId = null): void
+    public function saveMember(MaturaSession $existing, array $data, User $viewer, ?int $memberId = null): void
     {
-        $this->edit($existing, function (MaturaSession $session) use ($data, $memberId): void {
+        $this->edit($existing, function (MaturaSession $session) use ($data, $memberId, $viewer): void {
             $targetClass = $this->classes($session->school_id, $session->schoolyear_id)->findOrFail($data['class_id']);
             $member = $memberId === null ? new MaturaAdditionalStudent : $this->members($session)->findOrFail($memberId);
 
             if (! $member->exists && isset($data['import116_id'])) {
-                $source = $this->imports($session->school_id, $session->schoolyear_id)->findOrFail($data['import116_id']);
+                $source = $this->imports($session->school_id, $session->schoolyear_id, $viewer)->findOrFail($data['import116_id']);
                 $member->import116_id = $source->id;
+            }
+            if ($member->exists && $member->import116_id !== null) {
+                $this->imports($session->school_id, $session->schoolyear_id, $viewer)->findOrFail($member->import116_id);
             }
             if ($member->import116_id !== null && $this->members($session)->where('import116_id', $member->import116_id)
                 ->when($member->exists, fn (Builder $query) => $query->whereKeyNot($member->id))->exists()) {
@@ -140,9 +156,15 @@ class MaturaAdditionalRoster
         });
     }
 
-    public function removeMember(MaturaSession $existing, int $memberId): void
+    public function removeMember(MaturaSession $existing, int $memberId, User $viewer): void
     {
-        $this->edit($existing, fn (MaturaSession $session) => $this->members($session)->findOrFail($memberId)->delete());
+        $this->edit($existing, function (MaturaSession $session) use ($memberId, $viewer): void {
+            $member = $this->members($session)->findOrFail($memberId);
+            if ($member->import116_id !== null) {
+                $this->imports($session->school_id, $session->schoolyear_id, $viewer)->findOrFail($member->import116_id);
+            }
+            $member->delete();
+        });
     }
 
     private function edit(MaturaSession $existing, Closure $change): void

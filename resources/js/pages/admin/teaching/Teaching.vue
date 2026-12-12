@@ -1,6 +1,17 @@
 <template>
-    <v-container fluid class="teaching-page ma-0 w-100 pa-2">
+    <v-container
+        fluid
+        class="teaching-page ma-0 w-100"
+        :class="{
+            'teaching-page--v4-layout pa-0': v4TeachingTable || v4TeachingSection,
+            'teaching-page--v4-workspace': v4TeachingWorkspace,
+            'teaching-page--v4-table': v4TeachingTable,
+            'pa-2': !v4TeachingTable && !v4TeachingSection,
+            'teaching-page--v4-mobile-navigation': showV4MobileNavigation,
+        }">
         <AdminPageHeader
+            v-if="!v4TeachingWorkspace"
+            :context-only="v4TeachingSection"
             single-line-account
             class="mb-3"
             :location="teachingHeaderTitle"
@@ -18,6 +29,16 @@
                     <v-icon icon="mdi-calendar-clock" size="17" />
                     <span>{{ lessonAvailabilityLabel }}</span>
                 </div>
+                <template v-if="v4TeachingWorkspace">
+                    <div v-if="teacherCoursesLabel" class="teaching-context__item">
+                        <v-icon icon="mdi-book-open-variant-outline" size="17" />
+                        <span>{{ teacherCoursesLabel }}</span>
+                    </div>
+                    <div v-if="teacherMetricsLabel" class="teaching-context__item">
+                        <v-icon icon="mdi-account-group-outline" size="17" />
+                        <span>{{ teacherMetricsLabel }}</span>
+                    </div>
+                </template>
             </div>
             <div class="teaching-context__progress">
                 <div class="teaching-context__progress-heading">
@@ -57,7 +78,45 @@
 
         <TeachingDueReminders />
 
-        <v-sheet v-if="!selected_course && main_action !== 'administration'" class="teaching-nav mb-2" :class="{ 'is-locked': isNavigationLocked }">
+        <v-sheet v-if="showV4MobileNavigation" class="teaching-nav teaching-nav--v4-mobile mb-2">
+            <v-btn
+                ref="mobileNavigationTrigger"
+                block
+                variant="text"
+                class="teaching-nav__mobile-trigger text-none"
+                :disabled="isNavigationLocked"
+                :prepend-icon="mobileNavigationItem.icon"
+                :append-icon="mobileNavigationOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                :aria-label="`Unterrichtsnavigation: ${mobileNavigationItem.label}`"
+                :aria-expanded="mobileNavigationOpen"
+                aria-controls="teaching-mobile-sections"
+                @click="mobileNavigationOpen = !mobileNavigationOpen">
+                {{ mobileNavigationItem.label }}
+            </v-btn>
+            <div
+                v-show="mobileNavigationOpen"
+                id="teaching-mobile-sections"
+                class="teaching-nav__mobile-options"
+                role="group"
+                aria-label="Unterrichtsbereiche"
+                @keydown.esc.stop.prevent="closeMobileNavigation">
+                <v-btn
+                    v-for="item in visibleNavigationItems"
+                    :key="item.key"
+                    block
+                    min-height="40"
+                    class="text-none"
+                    :variant="main_action === item.key ? 'tonal' : 'text'"
+                    :prepend-icon="item.icon"
+                    :aria-pressed="main_action === item.key"
+                    :disabled="isNavigationLocked"
+                    @click="selectMobileNavigation(item.key)">
+                    {{ item.label }}
+                </v-btn>
+            </div>
+        </v-sheet>
+
+        <v-sheet v-else-if="!selected_course && main_action !== 'administration'" class="teaching-nav mb-2" :class="{ 'is-locked': isNavigationLocked }">
             <v-btn-toggle
                 :model-value="main_action"
                 mandatory
@@ -83,6 +142,7 @@
 
         <TeacherAdministration
             v-if="main_action === 'administration' && canManageTeachingAdministration"
+            :v4-layout="v4TeachingSection"
             :navigation-locked="isNavigationLocked">
             <template #navigation="{ panels, selectedPanel, activatePanel, activeSchoolyearLabel, hasMissingSchoolHours }">
                 <v-sheet class="teaching-nav mb-2" :class="{ 'is-locked': isNavigationLocked }" data-testid="teaching-administration-nav">
@@ -110,7 +170,7 @@
                             <span v-if="panel.id === 'school_hours' && hasMissingSchoolHours" class="ml-2 text-error font-weight-black" aria-label="Keine Schulstunden vorhanden">!</span>
                         </v-btn>
                     </v-btn-toggle>
-                    <v-btn-toggle :model-value="main_action" mandatory color="primary" class="teaching-nav__return" :disabled="isNavigationLocked">
+                    <v-btn-toggle v-if="!showV4MobileNavigation" :model-value="main_action" mandatory color="primary" class="teaching-nav__return" :disabled="isNavigationLocked">
                         <v-btn
                             value="overview"
                             prepend-icon="mdi-school-outline"
@@ -128,105 +188,120 @@
             </template>
         </TeacherAdministration>
 
-        <v-sheet
-            v-if="main_action === 'overview'"
-            rounded="xl"
-            class="teaching-subnav mb-2"
-            :class="{ 'is-locked': isNavigationLocked || isStudentDetailActive }">
-            <div class="teaching-subnav__inner">
-                <div class="teaching-subnav__courses">
-                    <div v-if="!courses.length" class="teaching-subnav__empty" role="status">
-                        <v-icon icon="mdi-invoice-list-outline" color="primary" size="20" />
-                        <span>Noch keine Fächer vorhanden.</span>
+        <div
+            v-if="main_action !== 'administration'"
+            :class="v4TeachingWorkspace ? 'teaching-panel' : 'teaching-panel--legacy'">
+            <v-sheet
+                v-if="main_action === 'overview'"
+                rounded="xl"
+                class="teaching-subnav mb-2"
+                :class="{ 'is-locked': isNavigationLocked || isStudentDetailActive }">
+                <div class="teaching-subnav__inner">
+                    <div class="teaching-subnav__courses">
+                        <div v-if="!courses.length" class="teaching-subnav__empty" role="status">
+                            <v-icon icon="mdi-invoice-list-outline" color="primary" size="20" />
+                            <span>Noch keine Fächer vorhanden.</span>
+                        </div>
+                        <v-btn
+                            v-if="selected_course"
+                            size="small"
+                            variant="tonal"
+                            class="teaching-subnav__course-btn teaching-subnav__course-btn--overview"
+                            prepend-icon="mdi-arrow-left"
+                            :disabled="isNavigationLocked || isStudentDetailActive"
+                            @click="handleCourseClear">
+                            Übersicht
+                        </v-btn>
+                        <v-btn
+                            v-for="course in displayedCourses"
+                            :key="course.id"
+                            size="small"
+                            :variant="selected_course?.id === course.id ? 'flat' : 'tonal'"
+                            :class="selected_course?.id === course.id ? 'teaching-subnav__course-btn--active' : 'teaching-subnav__course-btn--idle'"
+                            class="teaching-subnav__course-btn"
+                            :disabled="isNavigationLocked || isStudentDetailActive"
+                            @click="handleCourseSelect(course)">
+                            {{ course.title }}
+                            <span
+                                v-if="courseStore?.courseHasProblems(course)"
+                                class="ml-1 text-error font-weight-black"
+                                aria-label="Probleme im Fach">!</span>
+                        </v-btn>
                     </div>
-                    <v-btn
-                        v-if="selected_course"
-                        size="small"
-                        variant="tonal"
-                        class="teaching-subnav__course-btn teaching-subnav__course-btn--overview"
-                        prepend-icon="mdi-arrow-left"
-                        :disabled="isNavigationLocked || isStudentDetailActive"
-                        @click="handleCourseClear">
-                        Übersicht
-                    </v-btn>
-                    <v-btn
-                        v-for="course in courses"
-                        :key="course.id"
-                        size="small"
-                        :variant="selected_course?.id === course.id ? 'flat' : 'tonal'"
-                        :class="selected_course?.id === course.id ? 'teaching-subnav__course-btn--active' : 'teaching-subnav__course-btn--idle'"
-                        class="teaching-subnav__course-btn"
-                        :disabled="isNavigationLocked || isStudentDetailActive"
-                        @click="handleCourseSelect(course)">
-                        {{ course.title }}
-                        <span
-                            v-if="courseStore?.courseHasProblems(course)"
-                            class="ml-1 text-error font-weight-black"
-                            aria-label="Probleme im Fach">!</span>
-                    </v-btn>
+                    <div class="teaching-subnav__actions ml-auto d-flex ga-2">
+                        <v-btn
+                            v-if="selected_course"
+                            icon="mdi-pencil-outline"
+                            variant="tonal"
+                            color="primary"
+                            title="Fach bearbeiten"
+                            :disabled="isNavigationLocked || isStudentDetailActive"
+                            @click="handleEditCourse" />
+                        <v-btn
+                            v-if="selected_course"
+                            icon="mdi-delete-outline"
+                            variant="tonal"
+                            color="warning"
+                            title="Fach löschen"
+                            :disabled="isNavigationLocked || isStudentDetailActive"
+                            @click="show_delete_confirm = true" />
+                        <v-btn
+                            v-if="!selected_course && v4TeachingTable"
+                            prepend-icon="mdi-plus"
+                            variant="tonal"
+                            color="primary"
+                            class="teaching-v4-action"
+                            :disabled="isNavigationLocked || isStudentDetailActive"
+                            @click="handleNewCourse">Kurs hinzufügen</v-btn>
+                        <template v-else>
+                            <v-btn
+                                v-if="!selected_course"
+                                icon="mdi-plus"
+                                variant="tonal"
+                                color="success"
+                                title="Neues Fach anlegen"
+                                class="teaching-subnav__add-btn"
+                                :disabled="isNavigationLocked || isStudentDetailActive"
+                                @click="handleNewCourse" />
+                        </template>
+                    </div>
                 </div>
-                <div class="teaching-subnav__actions ml-auto d-flex ga-2">
-                    <v-btn
-                        v-if="selected_course"
-                        icon="mdi-pencil-outline"
-                        variant="tonal"
-                        color="primary"
-                        title="Fach bearbeiten"
-                        :disabled="isNavigationLocked || isStudentDetailActive"
-                        @click="handleEditCourse" />
-                    <v-btn
-                        v-if="selected_course"
-                        icon="mdi-delete-outline"
-                        variant="tonal"
-                        color="warning"
-                        title="Fach löschen"
-                        :disabled="isNavigationLocked || isStudentDetailActive"
-                        @click="show_delete_confirm = true" />
-                    <v-btn
-                        v-if="!selected_course"
-                        icon="mdi-plus"
-                        variant="tonal"
-                        color="success"
-                        title="Neues Fach anlegen"
-                        class="teaching-subnav__add-btn"
-                        :disabled="isNavigationLocked || isStudentDetailActive"
-                        @click="handleNewCourse" />
-                </div>
-            </div>
-        </v-sheet>
+            </v-sheet>
 
-        <v-dialog v-model="show_delete_confirm" max-width="420" persistent>
-            <v-card rounded="xl">
-                <v-card-title class="text-subtitle-1 d-flex align-center ga-2 pt-4 px-4">
-                    <v-icon color="error" size="20">mdi-delete-outline</v-icon>
-                    Fach löschen
-                </v-card-title>
-                <v-card-text class="px-4">
-                    Soll das Fach <strong>„{{ selected_course?.title }}"</strong> wirklich gelöscht werden? Diese Aktion kann nicht rückgängig gemacht werden.
-                </v-card-text>
-                <v-card-actions class="teaching-dialog-actions px-4 pb-4">
-                    <v-btn variant="tonal" @click="show_delete_confirm = false">Abbrechen</v-btn>
-                    <v-spacer />
-                    <v-btn color="error" variant="flat" :loading="delete_loading" @click="handleDeleteCourse">Löschen</v-btn>
-                </v-card-actions>
-            </v-card>
-        </v-dialog>
+            <v-dialog v-model="show_delete_confirm" max-width="420" persistent>
+                <v-card rounded="xl">
+                    <v-card-title class="text-subtitle-1 d-flex align-center ga-2 pt-4 px-4">
+                        <v-icon color="error" size="20">mdi-delete-outline</v-icon>
+                        Fach löschen
+                    </v-card-title>
+                    <v-card-text class="px-4">
+                        Soll das Fach <strong>„{{ selected_course?.title }}"</strong> wirklich gelöscht werden? Diese Aktion kann nicht rückgängig gemacht werden.
+                    </v-card-text>
+                    <v-card-actions class="teaching-dialog-actions px-4 pb-4">
+                        <v-btn variant="tonal" @click="show_delete_confirm = false">Abbrechen</v-btn>
+                        <v-spacer />
+                        <v-btn color="error" variant="flat" :loading="delete_loading" @click="handleDeleteCourse">Löschen</v-btn>
+                    </v-card-actions>
+                </v-card>
+            </v-dialog>
 
-        <v-row v-if="main_action !== 'administration'" class="w-100 teaching-content" dense>
-            <Overview v-if="main_action === 'overview'" />
-            <Settings v-if="main_action === 'settings'" :key="`settings-${settings_view_key}`" />
-            <Admin v-if="main_action === 'admin'" />
-            <Search v-if="main_action === 'search'" />
-            <Schoolyear v-if="main_action === 'schoolyear'" />
-            <DataBackup v-if="main_action === 'datensicherung'" />
-            <Curricula v-if="main_action === 'curricula' && curriculaEnabled" />
-        </v-row>
+            <v-row class="w-100 teaching-content" dense>
+                <Overview v-if="main_action === 'overview'" :v4-teaching-table="v4TeachingTable" />
+                <Settings v-if="main_action === 'settings'" :key="`settings-${settings_view_key}`" />
+                <Admin v-if="main_action === 'admin'" />
+                <Search v-if="main_action === 'search'" :v4-layout="v4TeachingWorkspace" />
+                <Schoolyear v-if="main_action === 'schoolyear'" />
+                <DataBackup v-if="main_action === 'datensicherung'" />
+                <Curricula v-if="main_action === 'curricula' && curriculaEnabled" :v4-layout="v4TeachingWorkspace" />
+            </v-row>
+        </div>
     </v-container>
 </template>
 
 <script>
 import { defineAsyncComponent } from 'vue'
 import { mapWritableState } from 'pinia'
+import { resolveAdminTileSurface } from '@/composables/adminTeachingPreview'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useSchoolStore } from '@/stores/admin/SchoolStore'
 import { useCourseStore } from '@/stores/admin/teaching/CourseStore'
@@ -242,6 +317,9 @@ import TeachingDueReminders from './overview/components/TeachingDueReminders.vue
 function calendarDateValue(date) {
     return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
 }
+
+const courseCollator = new Intl.Collator('de-AT', { numeric: true, sensitivity: 'base' })
+const teachingWorkspaceSurfaces = ['teaching-table', 'teaching-search', 'teaching-curricula', 'teaching-datensicherung', 'teaching-settings']
 
 const Overview = defineAsyncComponent(() => import('./overview/Overview.vue'))
 const Settings = defineAsyncComponent(() => import('./settings/Settings.vue'))
@@ -294,7 +372,7 @@ export default {
     },
 
     unmounted() {
-        useCourseStore().clearTimetableNavigation()
+        useCourseStore().clearTimetableNavigation(this.config?.admin_tile_navigation_enabled === true)
         this.action = ''
         this.action_2 = ''
         if (this.nowTimer) clearInterval(this.nowTimer)
@@ -309,6 +387,7 @@ export default {
             main_action: normalizeTeachingSection(this.$route.params.section),
             settings_view_key: 0,
             show_delete_confirm: false,
+            mobileNavigationOpen: false,
             delete_loading: false,
             hopper_switching_id: null,
             nowTs: Date.now(),
@@ -320,6 +399,32 @@ export default {
     },
 
     computed: {
+        teachingTileSurface() {
+            return this.config?.admin_tile_navigation_enabled === true ? resolveAdminTileSurface(this.$route) : null
+        },
+        v4TeachingTable() {
+            return this.main_action === 'overview' && this.teachingTileSurface === 'teaching-table'
+        },
+        v4TeachingWorkspace() {
+            return teachingWorkspaceSurfaces.includes(this.teachingTileSurface)
+        },
+        displayedCourses() {
+            if (!this.v4TeachingTable) return this.courses
+
+            return this.courses.map(course => {
+                const classes = Array.isArray(course.classes) ? course.classes : []
+                const firstClass = classes.filter(label => typeof label === 'string' && label.trim())
+                    .map(label => label.trim()).sort(courseCollator.compare)[0] || ''
+
+                return { course, firstClass }
+            }).sort((a, b) => Number(!a.firstClass) - Number(!b.firstClass)
+                || courseCollator.compare(a.firstClass, b.firstClass)
+                || courseCollator.compare(a.course.title, b.course.title))
+                .map(item => item.course)
+        },
+        v4TeachingSection() {
+            return !this.v4TeachingTable && this.teachingTileSurface?.startsWith('teaching-') === true
+        },
         curriculaEnabled() {
             return this.config?.user?.teaching_curricula_enabled !== false
         },
@@ -713,6 +818,13 @@ export default {
                 },
             ].filter((item) => item.visible)
         },
+        showV4MobileNavigation() {
+            return (this.v4TeachingTable || this.v4TeachingSection) && this.$vuetify?.display.xs && !this.selected_course
+        },
+        mobileNavigationItem() {
+            return this.visibleNavigationItems.find(item => item.key === this.main_action)
+                || { label: 'Unterricht', icon: 'mdi-school-outline' }
+        },
     },
 
     watch: {
@@ -724,11 +836,15 @@ export default {
         lessonContextKey: 'reloadLessonContext',
         main_action(section) {
             if (section !== 'overview') {
-                useCourseStore().clearTimetableNavigation()
+                useCourseStore().clearTimetableNavigation(this.config?.admin_tile_navigation_enabled === true)
             }
         },
         '$route.params.section'(section) {
+            this.mobileNavigationOpen = false
             this.syncSection(section)
+        },
+        showV4MobileNavigation(visible) {
+            if (!visible) this.mobileNavigationOpen = false
         },
         canManageTeachingAdministration(allowed) {
             if (!allowed && this.main_action === 'administration') {
@@ -847,9 +963,17 @@ export default {
             }
             this.navigateTo(target)
         },
+        selectMobileNavigation(target) {
+            this.closeMobileNavigation()
+            if (target !== this.main_action) this.handleNavigation(target)
+        },
+        closeMobileNavigation() {
+            this.mobileNavigationOpen = false
+            this.$refs.mobileNavigationTrigger?.$el.focus()
+        },
         openTeachingTable() {
             this.resetTeachingOverviewSelection()
-            this.main_action = 'overview'
+            if (!this.v4TeachingWorkspace && !this.v4TeachingSection) this.main_action = 'overview'
             this.$router.replace({ path: '/admin/teaching', query: { panel: 'table' } })
         },
         navigateTo(section) {
@@ -859,12 +983,12 @@ export default {
                     return
                 }
 
-                this.main_action = section
+                if (!this.v4TeachingWorkspace && !this.v4TeachingSection) this.main_action = section
                 this.$router.replace({ path: teachingAdministration.url(), query: { panel: 'teachers' } })
                 return
             }
 
-            this.main_action = section
+            if (!this.v4TeachingWorkspace && !this.v4TeachingSection) this.main_action = section
             const path = section === 'overview' ? '/admin/teaching' : `/admin/teaching/${section}`
             this.$router.replace({ path, query: { ...this.$route.query } })
         },
@@ -1029,6 +1153,81 @@ export default {
     min-height: 100vh;
 }
 
+.teaching-page--v4-workspace {
+    --v4-teaching-panel-radius: 12px;
+    background: transparent;
+    color: var(--v4-ink);
+}
+.teaching-page--v4-workspace .teaching-context,
+.teaching-page--v4-workspace .teaching-nav,
+.teaching-page--v4-table .teaching-subnav {
+    border: 1px solid var(--v4-line);
+    border-radius: var(--v4-teaching-panel-radius) !important;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+    box-shadow: none;
+}
+.teaching-page--v4-workspace .teaching-context__empty,
+.teaching-page--v4-workspace .teaching-context__semester,
+.teaching-page--v4-table .teaching-subnav__empty { color: var(--v4-muted); }
+.teaching-page--v4-workspace .teaching-context__progress-label { color: var(--v4-ink); }
+.teaching-page--v4-workspace .teaching-nav__button { color: var(--v4-ink); }
+.teaching-page--v4-workspace .teaching-nav__button[aria-pressed='true'] {
+    color: var(--v4-teaching-ink) !important;
+    background: var(--v4-teaching-tint) !important;
+}
+.teaching-page--v4-table .teaching-subnav__course-btn--idle {
+    background: var(--v4-teaching-tint) !important;
+    border-color: var(--v4-line) !important;
+    color: var(--v4-teaching-ink) !important;
+}
+.teaching-page--v4-table :deep(.teaching-timetable .its-grid-box__card) {
+    border: 0;
+    border-radius: 0 !important;
+    background: transparent;
+    box-shadow: none;
+    animation: none;
+}
+.teaching-page--v4-table :deep(.teaching-timetable .its-grid-box__content) {
+    min-width: 0;
+    color: var(--v4-ink);
+    border: 0;
+    background: transparent;
+    backdrop-filter: none;
+}
+.teaching-page--v4-table :deep(.teaching-timetable .timetable-range-toggle) {
+    border: 1px solid var(--v4-line);
+    border-radius: 9px;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+}
+.teaching-page--v4-table :deep(.teaching-timetable .v-btn--variant-tonal),
+.teaching-page--v4-table :deep(.teaching-timetable .v-btn--active) {
+    color: var(--v4-teaching-ink) !important;
+    background: var(--v4-teaching-tint) !important;
+}
+.teaching-page--v4-table :deep(.teaching-v4-action) {
+    min-height: 40px;
+    border-radius: 8px;
+    color: var(--v4-teaching-ink) !important;
+    background: var(--v4-teaching-tint);
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 600;
+}
+.teaching-page--v4-table :deep(.teaching-timetable .timetable-grid-table th),
+.teaching-page--v4-table :deep(.teaching-timetable .timetable-grid-table td) { border-color: var(--v4-line); }
+.teaching-page--v4-table :deep(.teaching-timetable .timetable-hour-header-cell),
+.teaching-page--v4-table :deep(.teaching-timetable .timetable-hour-cell),
+.teaching-page--v4-table :deep(.teaching-timetable .timetable-day-header-cell:not(.day-today, .day-holiday, .day-free)) {
+    background: var(--v4-teaching-tint);
+    color: var(--v4-teaching-ink);
+}
+.teaching-page--v4-table :deep(.teaching-timetable .timetable-grid-item) { color: #162822; }
+
+.teaching-panel { display: flow-root; }
+.teaching-panel--legacy { display: contents; }
+
 .teaching-context {
     display: flex;
     align-items: center;
@@ -1097,6 +1296,10 @@ export default {
 }
 
 @media (max-width: 599px) {
+    .teaching-page--v4-workspace .teaching-context { display: none; }
+    .teaching-page--v4-mobile-navigation { display: flex; flex-direction: column; }
+    .teaching-page--v4-mobile-navigation .teaching-nav--v4-mobile { order: -1; }
+
     .teaching-context { padding: 14px; }
     .teaching-context__progress { flex-basis: 100%; }
     .teaching-context__metrics {
@@ -1104,6 +1307,26 @@ export default {
         flex: 1;
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+}
+
+.teaching-nav.teaching-nav--v4-mobile {
+    display: block;
+    padding: 3px;
+    border: 1px solid var(--v4-line);
+    border-radius: var(--v4-teaching-panel-radius, 12px);
+    background: var(--v4-card);
+    color: var(--v4-ink);
+}
+.teaching-nav__mobile-trigger {
+    min-height: 44px;
+    justify-content: space-between;
+    letter-spacing: 0;
+}
+.teaching-nav__mobile-options {
+    display: grid;
+    gap: 2px;
+    padding: 4px;
+    border-top: 1px solid var(--v4-line);
 }
 
 .teaching-nav {
@@ -1354,6 +1577,17 @@ export default {
 
 .teaching-content {
     margin-top: 2px;
+}
+
+.teaching-page--v4-layout :deep(.teaching-content) {
+    margin-inline: 0;
+    padding-inline: clamp(8px, 1.15vw, 16px);
+}
+
+.teaching-page--v4-layout :deep(.teaching-content > :is(.v-col, .v-col-12)) {
+    min-width: 0;
+    margin-inline: auto;
+    padding-inline: 0;
 }
 
 </style>

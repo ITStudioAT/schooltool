@@ -28,7 +28,7 @@ function roomFixture() {
     ] }
     context.route.query = { matura: '1' }
     vi.mocked(axios.get).mockImplementation(async (url) => {
-        if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [saved.session] } }
+        if (String(url).includes('schoolyear_id=')) return { data: { ready: true, can_plan: true, sessions: [saved.session] } }
         if (String(url).endsWith('/roster')) return { data: { students: [{ id: 1, last_name: 'Müller', first_name: 'Änne', class: '8B' }], supervisors: [] } }
         return { data: saved }
     })
@@ -90,7 +90,7 @@ beforeEach(() => {
     vi.mocked(axios.get).mockReset().mockImplementation(async (url) => {
         if (String(url).includes('schoolyear_id=')) {
             const year = Number(new URL(String(url), 'http://localhost').searchParams.get('schoolyear_id'))
-            return { data: { ready: true, sessions: [session(year === 10 ? 1 : 2, year)] } }
+            return { data: { ready: true, can_plan: true, sessions: [session(year === 10 ? 1 : 2, year)] } }
         }
         if (String(url).endsWith('/roster')) return { data: { students: [], supervisors: [] } }
         return { data: detail() }
@@ -155,7 +155,7 @@ describe('00-Manager selected schoolyear', () => {
             { id: 4, last_name: 'Nicht', first_name: 'Sichtbar', class: '8B' },
         ]
         vi.mocked(axios.get).mockImplementation(async (url) => {
-            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [saved.session] } }
+            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, can_plan: true, sessions: [saved.session] } }
             if (String(url).endsWith('/roster')) return { data: { students: pool, supervisors: [] } }
             return { data: saved }
         })
@@ -494,7 +494,7 @@ describe('00-Manager selected schoolyear', () => {
         ] }
         context.route.query = { matura: '1' }
         vi.mocked(axios.get).mockImplementation(async (url) => String(url).includes('schoolyear_id=')
-            ? { data: { ready: true, sessions: [saved.session] } } : { data: saved })
+            ? { data: { ready: true, can_plan: true, sessions: [saved.session] } } : { data: saved })
         mountManager(true)
         await fireEvent.click(await screen.findByRole('button', { name: 'Vorbereitung' }))
 
@@ -533,7 +533,7 @@ describe('00-Manager selected schoolyear', () => {
         const saved = { ...detail(), actor: { manager: false, name: 'Aufsicht Eins' } }
         context.route.query = { matura: '1' }
         vi.mocked(axios.get).mockImplementation(async (url) => String(url).includes('schoolyear_id=')
-            ? { data: { ready: true, sessions: [saved.session] } } : { data: saved })
+            ? { data: { ready: true, can_plan: true, sessions: [saved.session] } } : { data: saved })
         mountManager(true)
 
         await screen.findByText('Live-Details')
@@ -550,7 +550,7 @@ describe('00-Manager selected schoolyear', () => {
         ] }
         context.route.query = { matura: '1' }
         vi.mocked(axios.get).mockImplementation(async (url) => {
-            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [saved.session] } }
+            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, can_plan: true, sessions: [saved.session] } }
             if (String(url).endsWith('/roster')) return { data: { students: [{ id: 1, last_name: 'Müller', first_name: 'Änne', class: '8A' }, { id: 2, last_name: 'Beispiel', first_name: 'Emil', class: '8B' }], supervisors: [] } }
             return { data: saved }
         })
@@ -607,7 +607,7 @@ describe('00-Manager selected schoolyear', () => {
         ] }
         context.route.query = { matura: '1' }
         vi.mocked(axios.get).mockImplementation(async (url) => {
-            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [saved.session] } }
+            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, can_plan: true, sessions: [saved.session] } }
             if (String(url).endsWith('/roster')) return { data: { students: [], supervisors: [] } }
             return { data: saved }
         })
@@ -628,7 +628,7 @@ describe('00-Manager selected schoolyear', () => {
         ] }
         context.route.query = { matura: '1' }
         vi.mocked(axios.get).mockImplementation(async (url) => {
-            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [saved.session] } }
+            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, can_plan: true, sessions: [saved.session] } }
             if (String(url).endsWith('/roster')) return { data: { students: [], supervisors: [] } }
             return { data: saved }
         })
@@ -717,7 +717,7 @@ describe('00-Manager selected schoolyear', () => {
         await screen.findByRole('button', { name: /Matura 20/ })
         context.admin.selected_schoolyear = { id: 10 }
         await screen.findByRole('button', { name: /Matura 10/ })
-        oldList.resolve({ data: { ready: true, sessions: [{ ...session(99), name: 'Veraltete Liste' }] } })
+        oldList.resolve({ data: { ready: true, can_plan: true, sessions: [{ ...session(99), name: 'Veraltete Liste' }] } })
         await nextTick()
         await nextTick()
         expect(screen.queryByText('Veraltete Liste')).not.toBeInTheDocument()
@@ -726,7 +726,7 @@ describe('00-Manager selected schoolyear', () => {
     it('ignores pending detail and invitation responses from the previous year', async () => {
         const oldDetail = deferred()
         context.route.query = { matura: '1' }
-        vi.mocked(axios.get).mockImplementationOnce(async () => ({ data: { ready: true, sessions: [session()] } }))
+        vi.mocked(axios.get).mockImplementationOnce(async () => ({ data: { ready: true, can_plan: true, sessions: [session()] } }))
             .mockImplementationOnce(() => oldDetail.promise as any)
         mountManager()
         await waitFor(() => expect(axios.get).toHaveBeenCalledWith('/admin/helpers/00-manager/1', expect.anything()))
@@ -779,7 +779,7 @@ describe('00-Manager selected schoolyear', () => {
         await screen.findByText('Einrichtung offen')
         vi.mocked(axios.post).mockResolvedValueOnce({ data: { id: 99 } })
         vi.mocked(axios.get).mockImplementation(async (url) => String(url).includes('schoolyear_id=')
-            ? { data: { ready: true, sessions: [{ ...session(99), name: 'Neue Matura' }] } }
+            ? { data: { ready: true, can_plan: true, sessions: [{ ...session(99), name: 'Neue Matura' }] } }
             : { data: detail(99) })
         await fireEvent.click(screen.getByRole('button', { name: 'Einrichtung speichern' }))
         await screen.findByRole('button', { name: /Neue Matura/ })
@@ -827,7 +827,7 @@ describe('00-Manager selected schoolyear', () => {
         const savedSession = { ...session(99), status: 'draft', name: 'Englisch', exam_date: '2027-05-04', exam_start_time: '08:30', exam_end_time: '11:45' }
         vi.mocked(axios.post).mockResolvedValueOnce({ data: { id: 99 } })
         vi.mocked(axios.get).mockImplementation(async (url) => {
-            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [savedSession] } }
+            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, can_plan: true, sessions: [savedSession] } }
             if (String(url).endsWith('/roster')) return { data: { students: [], supervisors: [] } }
             return { data: { ...detail(99), session: savedSession, rooms: [], students: [], accesses: [] } }
         })
@@ -917,7 +917,7 @@ describe('00-Manager selected schoolyear', () => {
         await screen.findByRole('button', { name: 'Matura anlegen' })
         vi.mocked(axios.post).mockResolvedValueOnce({ data: { id: 99 } })
         vi.mocked(axios.get).mockImplementation(async (url) => String(url).includes('schoolyear_id=')
-            ? { data: { ready: true, sessions: [{ ...session(99), name: 'Neue Matura' }] } } : { data: detail(99) })
+            ? { data: { ready: true, can_plan: true, sessions: [{ ...session(99), name: 'Neue Matura' }] } } : { data: detail(99) })
         await fireEvent.click(screen.getByRole('button', { name: 'Matura anlegen' }))
         await screen.findByRole('button', { name: /Neue Matura/ })
         expect(readSetupDraft(setupDraftKey(scope))).toBeNull()
@@ -935,7 +935,7 @@ describe('00-Manager selected schoolyear', () => {
         storeDraft(draftFixture({ form: { ...draftFixture().form, name: 'Bearbeiteter Entwurf' } }), 1)
         context.route.query = { matura: '1' }
         vi.mocked(axios.get).mockImplementation(async (url) => {
-            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [{ ...session(), status: 'draft', can_manage: true }] } }
+            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, can_plan: true, sessions: [{ ...session(), status: 'draft', can_manage: true }] } }
             if (String(url).endsWith('/roster')) return { data: { students: [], supervisors: [] } }
             return { data: { ...detail(), session: { ...session(), status: 'draft' } } }
         })
@@ -994,7 +994,7 @@ describe('00-Manager selected schoolyear', () => {
         const savedSession = { ...session(99), status: 'draft', can_manage: true, name: previous.form.name }
         vi.mocked(axios.post).mockResolvedValueOnce({ data: { id: 99 } })
         vi.mocked(axios.get).mockImplementation(async (url) => {
-            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, sessions: [savedSession] } }
+            if (String(url).includes('schoolyear_id=')) return { data: { ready: true, can_plan: true, sessions: [savedSession] } }
             if (String(url).endsWith('/roster')) return { data: { students, supervisors: [] } }
             return { data: { ...detail(99), session: savedSession, rooms: [], students: [], accesses: [] } }
         })

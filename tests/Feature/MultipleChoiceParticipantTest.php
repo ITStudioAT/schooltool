@@ -420,3 +420,12 @@ test('revoking a personal link blocks existing read and write requests but keeps
     McTest::query()->whereKey($this->test->id)->update(['access_links_disabled_at' => null]);
     $this->withHeader('X-MC-Access', $token)->getJson('/api/multiple-choice/access')->assertOk()->assertJsonPath('attempt.id', $this->attempt->id);
 });
+
+test('a guest link expires when its student changes the password and normal account access survives', function (): void {
+    $this->withHeader('X-MC-Access', $this->attempt->access_token)->getJson($this->url)->assertOk();
+    $this->student->setPassword('Synthetisches-neues-Kennwort-73');
+    $this->getJson($this->url)->assertForbidden();
+
+    $this->flushHeaders();
+    $this->actingAs($this->student->fresh())->getJson($this->url)->assertOk();
+});

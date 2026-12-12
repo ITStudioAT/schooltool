@@ -2,6 +2,8 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
+use App\Services\RestaurantHomepageAuthService;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -10,6 +12,8 @@ use Symfony\Component\HttpFoundation\Response;
 class RestrictRestaurantParentSession
 {
     public const SESSION_KEY = 'restaurant.parent_user_id';
+
+    public function __construct(private RestaurantHomepageAuthService $access) {}
 
     /**
      * Handle an incoming request.
@@ -27,10 +31,23 @@ class RestrictRestaurantParentSession
             return $next($request);
         }
 
-        if ((int) Auth::guard('web')->id() !== $parentUserId) {
-            $request->session()->forget(self::SESSION_KEY);
+        $user = Auth::guard('web')->user();
+        if (! $user instanceof User || (int) $user->id !== $parentUserId) {
+            $request->session()->forget([self::SESSION_KEY, 'restaurant.parent_email']);
 
             return $next($request);
+        }
+
+        $email = $request->session()->get('restaurant.parent_email');
+        if (! $request->is('api/homepage/logout', 'api/admin/execute_logout')
+            && (! is_string($email) || ! $this->access->hasCurrentParentAccess($user, $email))) {
+            Auth::guard('web')->logoutCurrentDevice();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return $request->expectsJson() || $request->is('api/*')
+                ? response()->json(['message' => 'Der Elternzugang ist nicht mehr gültig.'], 401)
+                : redirect('/homepage/restaurant');
         }
 
         if (! $request->is('api/homepage/restaurant/change_password') && $request->is(

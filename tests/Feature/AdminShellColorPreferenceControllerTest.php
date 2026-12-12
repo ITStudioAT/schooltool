@@ -182,3 +182,36 @@ test('denies the dashboard color scheme endpoint to guests and accounts without 
 
     expect($user->fresh()->admin_tile_color_scheme)->toBe(AdminTileColorScheme::Light);
 });
+
+test('stores the dashboard animation setting for the current account and restores it in admin config', function () {
+    $first = ($this->createShellUser)('teacher');
+    $second = ($this->createShellUser)('teacher');
+    $endpoint = '/api/admin/user-preferences/admin-tile-animations';
+
+    $this->actingAs($first)->getJson('/api/admin/config')
+        ->assertOk()->assertJsonPath('user.admin_tile_animations_enabled', true);
+    $this->putJson($endpoint, ['admin_tile_animations_enabled' => false, 'user_id' => $second->id])
+        ->assertOk()->assertJsonPath('admin_tile_animations_enabled', false);
+
+    $this->actingAs($second->fresh())->getJson('/api/admin/config')
+        ->assertOk()->assertJsonPath('user.admin_tile_animations_enabled', true);
+    $this->actingAs($first->fresh())->getJson('/api/admin/config')
+        ->assertOk()->assertJsonPath('user.admin_tile_animations_enabled', false);
+
+    $this->putJson($endpoint, ['admin_tile_animations_enabled' => true])
+        ->assertOk()->assertJsonPath('admin_tile_animations_enabled', true);
+    expect($first->fresh()->admin_tile_animations_enabled)->toBeTrue();
+});
+
+test('validates dashboard animation settings and requires admin shell access', function () {
+    $endpoint = '/api/admin/user-preferences/admin-tile-animations';
+
+    $this->putJson($endpoint, ['admin_tile_animations_enabled' => false])->assertUnauthorized();
+    $this->actingAs(($this->createShellUser)('user'))
+        ->putJson($endpoint, ['admin_tile_animations_enabled' => false])->assertForbidden();
+
+    $user = ($this->createShellUser)('teacher');
+    $this->actingAs($user)->putJson($endpoint, ['admin_tile_animations_enabled' => ['on']])
+        ->assertUnprocessable()->assertJsonValidationErrors('admin_tile_animations_enabled');
+    expect($user->fresh()->admin_tile_animations_enabled)->toBeTrue();
+});

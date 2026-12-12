@@ -100,7 +100,7 @@ class NumberSystemGameService
             abort_if($session->status === 'ended', 422, 'Diese Runde ist bereits beendet. Deine Lehrkraft kann ein neues Abenteuer öffnen.');
             if ($invitedRun) {
                 $run = $invitedRun;
-                abort_if($run->participants()->count() >= 4, 422, 'Dieses Team ist vollständig (maximal vier Personen).');
+                abort_if(app(NumberSystemPresence::class)->teamOccupancy($run) >= NumberSystemPresence::TEAM_CAPACITY, 422, 'Dieses Team ist vollständig (maximal vier Personen).');
                 abort_if($run->completed_at, 422, 'Dieses Team hat das Abenteuer bereits abgeschlossen.');
             } else {
                 if ($session->mode === 'teams') {
@@ -189,7 +189,7 @@ class NumberSystemGameService
                 $locked->draft = $this->cleanDraft($mission, $data['draft']);
             }
             if ($action === 'answer') {
-                abort_if($session->mode === 'teams' && $mission['kind'] === 'vault' && $locked->participants()->count() < 2, 422, 'Für die verteilten Hinweise brauchst du mindestens eine weitere Person im Team. Gib deinen Teamcode weiter.');
+                abort_if($session->mode === 'teams' && $mission['kind'] === 'vault' && app(NumberSystemPresence::class)->teamOccupancy($locked) < 2, 422, 'Für die verteilten Hinweise brauchst du mindestens eine weitere Person im Team. Gib deinen Teamcode weiter.');
                 $feedback = $this->engine->check($mission, $locked->draft);
                 $locked->attempts = min(65535, $locked->attempts + 1);
                 $locked->feedback = $feedback;
@@ -232,7 +232,9 @@ class NumberSystemGameService
         $session = $run->session;
         $mission = $run->puzzles[$run->position];
         $public = $this->engine->publicMission($mission);
-        $members = $run->participants();
+        $members = $session->mode === 'teams' && $session->status !== 'ended'
+            ? app(NumberSystemPresence::class)->activeTeamMembers($run)
+            : $run->participants();
         if ($session->mode === 'teams' && $mission['kind'] === 'vault') {
             $memberIndex = $members->search(fn (User|NumberSystemGameGuest $member): bool => $member::class === $student::class && (int) $member->id === (int) $student->id);
             $public['role_cards'] = array_values(array_filter($mission['private_clues'] ?? [], fn (string $clue, int $index): bool => ($index + $run->position) % max(1, $members->count()) === $memberIndex, ARRAY_FILTER_USE_BOTH));

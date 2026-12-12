@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\RestrictRestaurantParentSession;
 use App\Models\Import116;
 use App\Models\Licence;
 use App\Models\School;
@@ -10,7 +11,10 @@ use App\Models\User;
 use App\Notifications\StandardEmail;
 use App\Services\AdminEmailCodes;
 use App\Services\ImpersonationSession;
+use App\Services\RestaurantHomepageAuthService;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -684,7 +688,7 @@ it('finds lunch users through import116 parent email', function () {
     ]);
     $lunchUser->assignRole('lunch_user');
 
-    Import116::factory()->create([
+    $current = Import116::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'user_id' => $lunchUser->id,
@@ -708,6 +712,45 @@ it('finds lunch users through import116 parent email', function () {
         ->assertJsonPath('matched_users_count', 1)
         ->assertJsonPath('matched_users.0.email', 'student@test.local')
         ->assertJsonPath('matched_users.0.matched_children.0', 'Susi Student');
+
+    $target = ['school_id' => $this->school->id, 'email' => 'parent@test.local', 'user_id' => $lunchUser->id];
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', ['data' => $target])->assertOk();
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/login_with_code', [
+        'data' => $target + ['token_2fa' => lastAdminEmailCode()],
+    ])->assertOk()->assertJsonPath('status', 'LOGGED_IN')
+        ->assertSessionHas(RestrictRestaurantParentSession::SESSION_KEY, $lunchUser->id);
+    Auth::forgetGuards();
+    $this->getJson('/api/homepage/restaurant/bookings')->assertOk();
+
+    $olderYear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+    $current->update(['schoolyear_id' => $olderYear->id]);
+    expect(app(RestaurantHomepageAuthService::class)->hasCurrentParentAccess($lunchUser, 'parent@test.local'))->toBeFalse();
+    Auth::forgetGuards();
+    $this->getJson('/api/homepage/restaurant/bookings')->assertUnauthorized()
+        ->assertSessionMissing(RestrictRestaurantParentSession::SESSION_KEY);
+    $this->assertGuest('web');
+    verifiedRestaurantPost($this, '/api/homepage/restaurant/send_login_code', ['data' => [
+        'school_id' => $this->school->id, 'email' => 'parent@test.local', 'user_id' => $lunchUser->id,
+    ]])->assertForbidden();
+});
+
+it('uses one password limit for the same lunch account through its own address and a verified parent address', function () {
+    $user = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $user->assignRole('lunch_user');
+    $parent = 'synthetic-parent@example.test';
+    Import116::factory()->create(['school_id' => $user->school_id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $user->id, 'email' => $user->email, 'mother_email' => $parent]);
+
+    $limiter = app(RateLimiter::class)->limiter('account-password');
+    $payload = ['school_id' => $user->school_id, 'user_id' => $user->id];
+    $request = fn (string $email) => Request::create('/api/homepage/restaurant/login_with_password', 'POST', ['data' => $payload + ['email' => $email]]);
+    foreach ([$user->email, $parent] as $email) {
+        $input = $request($email);
+        $input->setLaravelSession(app('session.store'));
+        $input->session()->put('restaurant.verified_lookup', ['school_id' => $user->school_id, 'email' => $email, 'expires_at' => now()->addMinute()->timestamp]);
+        app()->instance('request', $input);
+        expect(array_column($limiter($input), 'key'))->toBe(['account-password-short:user:'.$user->id, 'account-password-long:user:'.$user->id]);
+    }
 });
 
 it('offers registration for an existing same-school user without lunch role', function () {

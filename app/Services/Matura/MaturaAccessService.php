@@ -9,6 +9,8 @@ use Illuminate\Http\Request;
 
 class MaturaAccessService
 {
+    public const PLANNER_ROLES = ['admin', 'super_admin', 'teaching_admin', 'teacher'];
+
     public function admin(Request $request): User
     {
         $user = $request->user();
@@ -17,10 +19,31 @@ class MaturaAccessService
         return $user;
     }
 
+    public function planner(Request $request): User
+    {
+        $user = $this->admin($request);
+        abort_unless($user->hasAnyRole(self::PLANNER_ROLES), 403);
+
+        return $user;
+    }
+
+    public static function hasSchoolRosterAccess(User $user): bool
+    {
+        return $user->hasAnyRole(['admin', 'super_admin', 'teaching_admin']);
+    }
+
+    public function rosterManager(Request $request, MaturaSession $session): User
+    {
+        $user = $this->manager($request, $session);
+        abort_unless(self::hasSchoolRosterAccess($user), 403);
+
+        return $user;
+    }
+
     public function canManage(MaturaSession $session, User $user): bool
     {
         return (int) $session->school_id === (int) $user->school_id
-            && $user->is_active && $user->hasAdminShellAccess()
+            && $user->is_active && $user->hasAnyRole(self::PLANNER_ROLES)
             && ((int) $session->created_by === (int) $user->id || $user->hasAnyRole(['admin', 'super_admin']));
     }
 

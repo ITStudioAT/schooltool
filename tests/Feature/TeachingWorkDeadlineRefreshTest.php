@@ -80,6 +80,7 @@ test('refresh validates the internal time and keeps a different teachers work pr
 
 test('normal saving can shorten a historical work, synchronizes its linked folders, and the old editor is gone', function (): void {
     $this->work->update(['status' => ['communicated_deadline_date' => '2026-10-22']]);
+    app(DropboxModuleLinks::class)->shouldReceive('rescheduleExamFolder')->once()->passthru();
     $this->deadlines->shouldReceive('syncLinkedFolders')->once()
         ->withArgs(fn ($work, $actor): bool => $work->finish_until_date->format('Y-m-d') === '2026-10-21' && $actor->is($this->user));
     $base = '/api/admin/teaching/course_works/'.$this->work->id;
@@ -87,4 +88,5 @@ test('normal saving can shorten a historical work, synchronizes its linked folde
         ->assertOk()->assertJsonPath('data.finish_until_date', '2026-10-21')->assertJsonMissingPath('data.status.communicated_deadline_date');
     $this->postJson($base.'/student-deadline', [])->assertNotFound();
     expect($this->work->fresh()->status['communicated_deadline_date'])->toBe('2026-10-22');
+    Http::assertNothingSent();
 });

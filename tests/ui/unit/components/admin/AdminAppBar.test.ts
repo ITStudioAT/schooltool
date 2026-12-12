@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/vue'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/vue'
 import { createTestingPinia } from '@pinia/testing'
 import { describe, expect, it, vi } from 'vitest'
 import AdminAppBar from '@/pages/admin/components/AdminAppBar.vue'
@@ -8,7 +8,7 @@ import { useSchoolyearStore } from '@/stores/admin/SchoolyearStore'
 const vuetifyStubs = {
     'v-app-bar': {
         props: ['color'],
-        template: '<header :data-color="color"><slot name="prepend" /><slot name="title" /><slot name="append" /></header>',
+        template: '<header :data-color="color"><slot name="prepend" /><slot name="title" /><slot name="append" /><slot name="extension" /></header>',
     },
     'v-btn': {
         props: ['disabled', 'loading'],
@@ -98,6 +98,32 @@ describe('AdminAppBar', () => {
         expect(screen.getByRole('banner')).toHaveAttribute('data-color', '#336699')
     })
 
+    it('shows the teaching preview title and keeps the navigation and year controls in its header', async () => {
+        const { emitted, rerender } = renderAppBar({
+            tileNavigation: true,
+            tileDashboard: true,
+            installedVersion: '7.8.9',
+            selectedSchoolLogoSrc: '/storage/images/logo.png',
+            previewTitle: 'Lehr-Seite',
+        })
+        const header = within(screen.getByRole('banner'))
+        expect(header.getByRole('heading', { name: 'Lehr-Seite', level: 1 })).toBeVisible()
+        expect(header.getByText('v7.8.9')).toBeVisible()
+        expect(header.getByRole('img', { name: 'Schullogo' })).toBeVisible()
+        expect(header.queryByText('Testschule')).not.toBeInTheDocument()
+
+        const navigation = within(header.getByRole('navigation', { name: 'Schulwechsel und Schuljahre' }))
+        expect(await navigation.findByRole('button', { name: 'Schulweit aktives Schuljahr 2026/27' })).toBeVisible()
+        expect(navigation.getByRole('button', { name: 'Persönliches Ansichtsjahr 2026/27' })).toBeVisible()
+        await fireEvent.click(header.getByRole('button', { name: 'Home' }))
+        expect(emitted('navigate-home')).toEqual([[]])
+
+        await rerender({ previewTitle: '' })
+        expect(header.queryByRole('heading', { name: 'Lehr-Seite' })).not.toBeInTheDocument()
+        expect(header.queryByRole('navigation', { name: 'Schulwechsel und Schuljahre' })).not.toBeInTheDocument()
+        expect(header.getByText('v7.8.9')).toBeVisible()
+    })
+
     it('always shows the schoolwide and personal schoolyears', () => {
         renderAppBar()
 
@@ -106,6 +132,25 @@ describe('AdminAppBar', () => {
         expect(screen.getAllByText('2026/27')).toHaveLength(2)
         expect(screen.getByRole('button', { name: 'Schulweit aktives Schuljahr 2026/27' })).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Persönliches Ansichtsjahr 2026/27' })).toBeInTheDocument()
+    })
+
+    it('shows the Home title and optional role in the common bar without a Home action', async () => {
+        const { rerender } = renderAppBar({
+            tileNavigation: true,
+            tileDashboard: true,
+            previewTitle: 'Home',
+            previewHome: true,
+            previewRole: 'Superadmin',
+        })
+        const header = within(screen.getByRole('banner'))
+        expect(header.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible()
+        expect(header.getByText('Superadmin')).toBeVisible()
+        expect(header.queryByRole('button', { name: 'Home' })).not.toBeInTheDocument()
+        const years = within(header.getByRole('navigation', { name: 'Schuljahre' }))
+        expect(await years.findByRole('button', { name: 'Schulweit aktives Schuljahr 2026/27' })).toBeVisible()
+        expect(years.getByRole('button', { name: 'Persönliches Ansichtsjahr 2026/27' })).toBeVisible()
+        await rerender({ previewRole: '' })
+        expect(header.queryByText('Superadmin')).not.toBeInTheDocument()
     })
 
     it('warns when the personal view uses a different schoolyear', () => {

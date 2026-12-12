@@ -7,9 +7,11 @@ use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 
@@ -58,18 +60,22 @@ class ParentStudentAccessService
 
     public function startChallenge(string $email, int $schoolId, int $schoolyearId): void
     {
+        $recipient = EmailAliasResolver::resolveConfigured($email);
+        app(AdminEmailCodes::class)->reservePublicRegistrationDelivery($schoolId, $this->normalizeEmail($recipient));
+
         $token = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
         $expiresAt = now()->addMinutes((int) config('schooltool.token_expire_time'));
         $school = School::query()->findOrFail($schoolId);
 
         $this->clear();
+        $challengeId = bin2hex(random_bytes(24));
+        abort_unless(Cache::store('database')->put($this->codeKey($challengeId), Hash::make($token), $expiresAt), 503);
         session()->put(self::SESSION_KEY, [
+            'challenge_id' => $challengeId,
             'school_id' => $schoolId,
             'schoolyear_id' => $schoolyearId,
             'email' => $this->normalizeEmail($email),
-            'token_hash' => Hash::make($token),
             'expires_at' => $expiresAt->timestamp,
-            'attempts_remaining' => self::MAXIMUM_CODE_ATTEMPTS,
             'verified_at' => null,
             'student_import_id' => null,
         ]);
@@ -86,7 +92,7 @@ class ParentStudentAccessService
 
         $notification = new StandardEmail($mail);
 
-        Notification::route('mail', EmailAliasResolver::resolveConfigured($email))->notify($notification);
+        Notification::route('mail', $recipient)->notify($notification);
     }
 
     public function verifyChallenge(
@@ -103,17 +109,11 @@ class ParentStudentAccessService
             return false;
         }
 
-        $attemptsRemaining = (int) ($challenge['attempts_remaining'] ?? 0);
-        $tokenHash = (string) ($challenge['token_hash'] ?? '');
-
-        if ($attemptsRemaining < 1 || $tokenHash === '' || ! Hash::check($token, $tokenHash)) {
-            $challenge['attempts_remaining'] = max(0, $attemptsRemaining - 1);
-            session()->put(self::SESSION_KEY, $challenge);
-
+        $challengeId = $challenge['challenge_id'] ?? null;
+        if (! is_string($challengeId) || ! $this->consumeCode($challengeId, $token, (int) $challenge['expires_at'])) {
             return false;
         }
 
-        $challenge['token_hash'] = null;
         $challenge['verified_at'] = now()->timestamp;
         session()->put(self::SESSION_KEY, $challenge);
 
@@ -237,7 +237,38 @@ class ParentStudentAccessService
 
     public function clear(): void
     {
+        $challengeId = $this->challenge()['challenge_id'] ?? null;
+        if (is_string($challengeId)) {
+            Cache::store('database')->forget($this->codeKey($challengeId));
+        }
         session()->forget(self::SESSION_KEY);
+    }
+
+    private function consumeCode(string $challengeId, #[\SensitiveParameter] string $token, int $expiresAt): bool
+    {
+        $cache = Cache::store('database');
+        $key = $this->codeKey($challengeId);
+
+        return $cache->lock($key.':verify', 10)->get(function () use ($cache, $key, $token, $expiresAt): bool {
+            $hash = $cache->get($key);
+            $attempts = new RateLimiter($cache);
+            $attemptKey = $key.':attempts';
+            if (! is_string($hash) || $expiresAt <= now()->timestamp || $attempts->tooManyAttempts($attemptKey, self::MAXIMUM_CODE_ATTEMPTS)) {
+                return false;
+            }
+            if (! Hash::check($token, $hash)) {
+                $attempts->hit($attemptKey, max(1, $expiresAt - now()->timestamp));
+
+                return false;
+            }
+
+            return $cache->forget($key);
+        }) === true;
+    }
+
+    private function codeKey(string $challengeId): string
+    {
+        return 'teaching-parent-code:'.$challengeId;
     }
 
     /** @return array<string, int|string|null>|null */

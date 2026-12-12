@@ -52,6 +52,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property Carbon|null $updated_at
  * @property bool $use_school_color_for_admin_ui
  * @property AdminTileColorScheme|null $admin_tile_color_scheme
+ * @property bool|null $admin_tile_animations_enabled
  * @property string|null $last_name
  * @property string|null $first_name
  * @property string|null $phone
@@ -317,6 +318,7 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
             'students_timetables_teacher_listed' => 'boolean',
             'use_school_color_for_admin_ui' => 'boolean',
             'admin_tile_color_scheme' => AdminTileColorScheme::class,
+            'admin_tile_animations_enabled' => 'boolean',
         ];
     }
 
@@ -560,7 +562,7 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
 
     public function requiresAuthenticator(): bool
     {
-        return $this->hasAnyRole(['admin', 'super_admin', ...self::SPECIALIST_ADMIN_ROLES]);
+        return $this->hasAnyRole(['admin', 'super_admin', 'teacher', ...self::SPECIALIST_ADMIN_ROLES]);
     }
 
     public function needsAuthenticatorSession(): bool

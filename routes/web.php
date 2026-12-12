@@ -11,6 +11,7 @@ use App\Http\Controllers\Homepage\RestaurantSepaReceiptController;
 use App\Http\Controllers\MaturaStationController;
 use App\Http\Controllers\MultipleChoiceParticipantController;
 use App\Http\Controllers\NumberSystemPlayerController;
+use App\Http\Controllers\PasswordThrottleRecoveryController;
 use App\Http\Controllers\RestaurantIngredientImageController;
 use App\Http\Controllers\SharedTeachingExplanationController;
 use App\Http\Controllers\Student\CourseController;
@@ -26,6 +27,13 @@ require __DIR__.'/windows-explorer.php';
 
 // Alles wird gethrottlet
 Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
+    Route::get('/anmeldung-freigeben', [PasswordThrottleRecoveryController::class, 'show'])->name('password-throttle.show');
+    Route::post('/anmeldung-freigeben', [PasswordThrottleRecoveryController::class, 'send'])
+        ->middleware('throttle:authentication')->name('password-throttle.send');
+    Route::post('/anmeldung-freigeben/bestaetigen', [PasswordThrottleRecoveryController::class, 'verify'])
+        ->middleware('throttle:authentication')->name('password-throttle.verify');
+    Route::post('/anmeldung-freigeben/authenticator', [PasswordThrottleRecoveryController::class, 'verifyAuthenticator'])
+        ->middleware('throttle:authentication')->name('password-throttle.authenticator');
     Route::get('/assets/restaurant/ingredient-icons/{icon}', RestaurantIngredientImageController::class)
         ->whereNumber('icon')->name('restaurant.ingredient-icon');
 

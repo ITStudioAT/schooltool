@@ -141,12 +141,12 @@ class RestaurantSepaMandateService
                 'sepa_mandate_text_snapshot' => $schoolSettings['sepa_mandate_text'],
                 'accepted_at' => now(),
                 'accepted_ip' => $ipAddress,
-                'confirmation_code' => Hash::make($confirmationCode),
                 'confirmation_attempts' => 0,
                 'confirmation_code_expires_at' => now()->addMinutes($this->confirmationTtlMinutes()),
                 'code_sent_at' => now(),
                 'code_sent_ip' => $ipAddress,
             ]);
+            $mandate->confirmation_code = Hash::make($this->confirmationInput($mandate, $confirmationCode));
             $mandate->save();
 
             return [$mandate->fresh(['user.selectedSchool']), $confirmationCode];
@@ -179,7 +179,7 @@ class RestaurantSepaMandateService
                 $this->throwInvalidConfirmationCode();
             }
 
-            if (! Hash::check($providedCode, $expectedCodeHash)) {
+            if (! Hash::check($this->confirmationInput($mandate, $providedCode), $expectedCodeHash)) {
                 $mandate->confirmation_attempts++;
                 if ($mandate->confirmation_attempts >= 5) {
                     $mandate->confirmation_code = null;
@@ -234,12 +234,12 @@ class RestaurantSepaMandateService
 
             $confirmationCode = $this->generateConfirmationCode();
             $mandate->fill([
-                'confirmation_code' => Hash::make($confirmationCode),
                 'confirmation_attempts' => 0,
                 'confirmation_code_expires_at' => now()->addMinutes($this->confirmationTtlMinutes()),
                 'code_sent_at' => now(),
                 'code_sent_ip' => $ipAddress,
             ]);
+            $mandate->confirmation_code = Hash::make($this->confirmationInput($mandate, $confirmationCode));
             $mandate->save();
 
             return [$mandate->fresh(['user.selectedSchool']), $confirmationCode];
@@ -376,14 +376,7 @@ class RestaurantSepaMandateService
      */
     private function defaultChildEntries(User $user): array
     {
-        $email = mb_strtolower(trim((string) $user->email));
-
-        $children = Import116::query()
-            ->where('school_id', $user->school_id)
-            ->where(function ($query) use ($email): void {
-                $query->whereRaw('LOWER(TRIM(mother_email)) = ?', [$email])
-                    ->orWhereRaw('LOWER(TRIM(father_email)) = ?', [$email]);
-            })
+        $children = Import116::query()->activeForParent($user)
             ->orderBy('class')
             ->orderBy('last_name')
             ->orderBy('first_name')
@@ -438,7 +431,7 @@ class RestaurantSepaMandateService
         $user = $mandate->user;
         $school = $user?->selectedSchool;
         $settings = $this->schoolSettingsForUser($user);
-        $children = collect($mandate->child_entries ?: $this->defaultChildEntries($user))
+        $children = collect($mandate->status === 'draft' ? $this->defaultChildEntries($user) : $mandate->child_entries)
             ->map(fn (array $entry): array => [
                 'name' => trim((string) ($entry['name'] ?? '')),
                 'schoolclass' => trim((string) ($entry['schoolclass'] ?? '')),
@@ -517,6 +510,20 @@ class RestaurantSepaMandateService
         throw ValidationException::withMessages([
             'data.code' => 'Der Code ist falsch oder abgelaufen.',
         ]);
+    }
+
+    private function confirmationInput(RestaurantSepaMandate $mandate, #[\SensitiveParameter] string $code): string
+    {
+        $user = $mandate->user;
+
+        return hash_hmac('sha256', json_encode([
+            $code, $mandate->flow_uuid, $user->id, $user->school_id,
+            $user->email, EmailAliasResolver::resolveConfigured((string) $user->email),
+            $user->getAuthPassword(), $user->auth_session_version,
+            $mandate->account_holder_name, $mandate->address_line, $mandate->postal_code,
+            $mandate->city, $mandate->country, $mandate->iban, $mandate->bic,
+            $mandate->child_entries, $mandate->sepa_payee_snapshot, $mandate->sepa_mandate_text_snapshot,
+        ], JSON_THROW_ON_ERROR), config('app.key'));
     }
 
     private function generateConfirmationCode(): string

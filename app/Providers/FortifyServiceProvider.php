@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Actions\Fortify\ResetUserPassword;
 use App\Rules\NotCommonPassword;
+use App\Rules\PasswordHashLength;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Laravel\Fortify\Fortify;
@@ -23,7 +24,7 @@ class FortifyServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        Password::defaults(fn (): Password => Password::min(15)->rules([new NotCommonPassword]));
+        Password::defaults(fn (): Password => Password::min(15)->rules([new PasswordHashLength, new NotCommonPassword]));
 
         Fortify::resetUserPasswordsUsing(ResetUserPassword::class);
     }

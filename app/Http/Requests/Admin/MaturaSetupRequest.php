@@ -2,13 +2,14 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Services\Matura\MaturaAccessService;
 use Illuminate\Foundation\Http\FormRequest;
 
 class MaturaSetupRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->is_active && $this->user()?->hasAdminShellAccess();
+        return $this->user()?->is_active && $this->user()->hasAnyRole(MaturaAccessService::PLANNER_ROLES);
     }
 
     /** @return array<string, array<int, string>> */

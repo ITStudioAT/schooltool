@@ -47,6 +47,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rules\Password;
 use Lab404\Impersonate\Services\ImpersonateManager;
+use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 
 class AdminController extends Controller
 {
@@ -483,10 +484,15 @@ class AdminController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 
-    public function confirmAuthenticatorEnrollment(Request $request, PrivilegedAuthenticatorEnrollment $enrollment, AdminService $adminService): JsonResponse
+    public function confirmAuthenticatorEnrollment(Request $request, PrivilegedAuthenticatorEnrollment $enrollment, AdminService $adminService, TeacherListService $teachers, TwoFactorAuthenticationProvider $provider): JsonResponse
     {
-        $validated = $request->validate(['code' => ['required', 'string', 'regex:/\A[0-9]{6}\z/']]);
-        $user = $enrollment->confirm($validated['code']);
+        $validated = $request->validate([
+            'code' => ['required', 'string', 'regex:/\A[0-9]{6}\z/'],
+            'teacher_enrollment' => ['sometimes', 'boolean'],
+        ]);
+        $user = ($validated['teacher_enrollment'] ?? false)
+            ? $teachers->confirmEnrollment($validated['code'], $provider)
+            : $enrollment->confirm($validated['code']);
         $adminService->completeLogin($user, authenticatorVerified: true);
 
         return response()->json(['recovery_codes' => $user->recoveryCodes()])
@@ -566,19 +572,15 @@ class AdminController extends Controller
         ])->header('Cache-Control', 'no-store');
     }
 
-    public function newTeacherStepCode(AdminNewTeacherStepCodeRequest $request, TeacherListService $service): JsonResponse
+    public function newTeacherStepCode(AdminNewTeacherStepCodeRequest $request, TeacherListService $service, TwoFactorAuthenticationProvider $provider): JsonResponse
     {
         $validated = $request->validated();
-        $user = $service->verifyEnrollmentCode((int) $validated['school_id'], $validated['email'], $validated['token']);
-        if ($user) {
-            Auth::guard('web')->login($user, true);
-            $request->session()->regenerate();
-        }
+        $setup = $service->beginEnrollment((int) $validated['school_id'], $validated['email'], $validated['token'], $validated['activation_code'] ?? null, $provider);
 
         return response()->json([
-            'step' => $user ? 'NEW_TEACHER_OK' : 'NEW_TEACHER_TOKEN_WRONG',
+            'step' => $setup ? 'LOGIN_ENROLL_AUTHENTICATOR' : 'NEW_TEACHER_TOKEN_WRONG',
             'email' => $validated['email'],
             'school_id' => (int) $validated['school_id'],
-        ])->header('Cache-Control', 'no-store');
+        ] + ($setup ?? []))->header('Cache-Control', 'no-store');
     }
 }

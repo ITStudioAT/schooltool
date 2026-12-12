@@ -39,6 +39,7 @@ class Import116Controller extends Controller
         $schoolclass = $validated['schoolclass'] ?? null;
         $schoolclasses = $validated['schoolclasses'] ?? null;
 
+        $managesImports = $auth_user->hasAnyRole(['admin', 'teaching_admin', 'studentstimetables_admin']);
         $studentsQuery = Import116::query()
             ->where('school_id', $auth_user->school_id)
             ->where('schoolyear_id', $auth_user->schoolyear_id)
@@ -49,6 +50,19 @@ class Import116Controller extends Controller
             $studentsQuery->whereIn('class', $schoolclasses);
         } elseif ($schoolclass) {
             $studentsQuery->where('class', $schoolclass);
+        } elseif (! $managesImports) {
+            return response()->json(['data' => [], 'classes' => []]);
+        }
+
+        if (! $managesImports) {
+            $students = $studentsQuery->whereNotNull('exists_date')
+                ->orderBy('class')->orderBy('last_name')->orderBy('first_name')
+                ->get(['id', 'class', 'last_name', 'first_name', 'sex']);
+
+            return response()->json([
+                'data' => $students->map(fn (Import116 $student): array => $student->attributesToArray() + ['import116_id' => $student->id]),
+                'classes' => $students->pluck('class')->unique()->values(),
+            ]);
         }
 
         $students = $studentsQuery
@@ -74,7 +88,7 @@ class Import116Controller extends Controller
 
     public function runs(Request $request)
     {
-        if (! $auth_user = $this->userHasRole(['admin', 'teaching_admin', 'teacher', 'studentstimetables_admin'])) {
+        if (! $auth_user = $this->userHasRole(['admin', 'teaching_admin', 'studentstimetables_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 
@@ -117,7 +131,7 @@ class Import116Controller extends Controller
 
     public function runDetails(Request $request, Import116Run $import116_run)
     {
-        if (! $auth_user = $this->userHasRole(['admin', 'teaching_admin', 'teacher', 'studentstimetables_admin'])) {
+        if (! $auth_user = $this->userHasRole(['admin', 'teaching_admin', 'studentstimetables_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
         }
 

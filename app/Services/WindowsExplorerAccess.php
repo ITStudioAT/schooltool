@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
@@ -138,10 +140,9 @@ class WindowsExplorerAccess
     }
 
     /** @return array{User, string} */
-    public function owner(?string $token): array
+    public function owner(Request $request): array
     {
-        $grant = $this->tokenGrants($token)->first();
-        abort_unless($grant, 401);
+        $grant = $this->signedGrant($request);
         $this->requireNotRevoked($grant->revoked_at);
         $user = User::find($grant->user_id);
         abort_unless($user && $this->isEligible($user), 403);
@@ -156,12 +157,49 @@ class WindowsExplorerAccess
         $this->active()->where('user_id', $user->getKey())->update(['revoked_at' => now()]);
     }
 
-    public function revokeDevice(?string $token): void
+    public function revokeDevice(Request $request): void
     {
-        $grants = $this->tokenGrants($token);
-        if ((clone $grants)->whereNull('revoked_at')->update(['revoked_at' => now()]) === 0) {
-            abort_unless($grants->exists(), 401);
+        $grant = $this->signedGrant($request);
+        $this->active()->where('id', $grant->id)->update(['revoked_at' => now()]);
+    }
+
+    private function signedGrant(Request $request): object
+    {
+        $token = $request->bearerToken();
+        $grant = $this->tokenGrants($token)->first();
+        abort_unless($grant, 401);
+
+        $timestamp = (string) $request->header('X-Schooltool-Device-Time');
+        $nonce = (string) $request->header('X-Schooltool-Device-Nonce');
+        $signature = (string) $request->header('X-Schooltool-Device-Signature');
+        abort_unless(preg_match('/\A[0-9]{10}\z/', $timestamp) && abs(now()->timestamp - (int) $timestamp) <= 45
+            && preg_match('/\A[a-f0-9]{32}\z/', $nonce) && strlen($signature) === 344, 401);
+        $bytes = base64_decode($signature, true);
+        $key = $this->publicKey($grant->device_key);
+        $message = implode("\n", ['schooltool-explorer-request-v1', $request->method(), $request->route()->getName(),
+            hash('sha256', $token), hash('sha256', $request->getContent()), $timestamp, $nonce]);
+        abort_unless($key && is_string($bytes) && strlen($bytes) === 256
+            && openssl_verify($message, $bytes, $key, OPENSSL_ALGO_SHA256) === 1, 401);
+
+        $cache = Cache::store('database');
+        $replayKey = 'windows-explorer-request-proofs:'.$grant->id;
+        try {
+            $accepted = $cache->lock($replayKey.':lock', 5)->block(1, function () use ($cache, $replayKey, $nonce, $timestamp): bool {
+                $now = now()->timestamp;
+                $proofs = array_filter($cache->get($replayKey, []), static fn (int $until): bool => $until >= $now);
+                if (isset($proofs[$nonce]) || (int) $timestamp + 45 < $now || count($proofs) >= 1000) {
+                    return false;
+                }
+                $proofs[$nonce] = (int) $timestamp + 45;
+
+                return $cache->put($replayKey, $proofs, 91);
+            });
+        } catch (LockTimeoutException) {
+            abort(429, 'Bitte versuchen Sie es erneut.', ['Retry-After' => '1']);
         }
+        abort_unless($accepted, 401);
+
+        return $grant;
     }
 
     public function revokeOwnedDevice(User $user, string $id): void

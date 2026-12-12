@@ -238,29 +238,40 @@ describe('Admin two-factor challenge', () => {
         wrapper.unmount()
     })
 
-    it.each(['NEW_TEACHER_TOKEN_WRONG', 'NEW_TEACHER_OK'])(
-        'opens a fresh admin document only after verified teacher enrollment: %s',
+    it.each(['NEW_TEACHER_TOKEN_WRONG', 'LOGIN_ENROLL_AUTHENTICATOR'])(
+        'requires authenticator confirmation before opening admin for a new teacher: %s',
         async outcome => {
             const context: any = {
                 data: { school_id: 7, email: 'teacher@example.test', token: '123456' },
+                teacherActivationCode: 'a'.repeat(32),
                 adminStore: {
                     newTeacherStepCode: vi.fn(async () => {
-                        context.data = { step: outcome }
+                        context.data = { step: outcome, qr_code_svg: '<svg />', manual_key: 'setup-key' }
                         return true
                     }),
                     loadConfig: vi.fn(),
+                    is_loading: 0,
+                    confirmAuthenticatorEnrollment: vi.fn().mockResolvedValue({ recovery_codes: ['test-recovery-code'] }),
                 },
             }
 
             await methods.newTeacherStepCode.call(context)
             expect(context.adminStore.newTeacherStepCode).toHaveBeenCalledWith({
                 step: 'NEW_TEACHER_INPUT_CODE', school_id: 7, email: 'teacher@example.test', token: '123456',
+                activation_code: 'a'.repeat(32),
             })
-            if (outcome === 'NEW_TEACHER_OK') {
-                expect(window.location.replace).toHaveBeenCalledWith('/admin')
-            } else {
+            expect(window.location.replace).not.toHaveBeenCalled()
+            expect(context.step).toBe(outcome)
+            if (outcome === 'LOGIN_ENROLL_AUTHENTICATOR') {
+                expect(context.enrollment).toEqual({ qrCode: '<svg />', manualKey: 'setup-key', teacherEnrollment: true })
+                expect(context.teacherActivationCode).toBe('')
+                context.twoFactorCode = '654321'
+                await methods.submitAuthenticatorEnrollment.call(context)
+                expect(context.adminStore.confirmAuthenticatorEnrollment).toHaveBeenCalledWith('654321', true)
+                expect(context.step).toBe('LOGIN_SAVE_RECOVERY_CODES')
                 expect(window.location.replace).not.toHaveBeenCalled()
-                expect(context.step).toBe('NEW_TEACHER_TOKEN_WRONG')
+                methods.finishAuthenticatorEnrollment.call(context)
+                expect(window.location.replace).toHaveBeenCalledWith('/admin')
             }
             expect(context.adminStore.loadConfig).not.toHaveBeenCalled()
         },

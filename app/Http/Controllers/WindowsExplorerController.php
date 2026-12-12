@@ -156,7 +156,7 @@ class WindowsExplorerController extends Controller
 
     public function disconnect(Request $request): Response
     {
-        $this->access->revokeDevice($request->bearerToken());
+        $this->access->revokeDevice($request);
 
         return response()->noContent()->header('Cache-Control', 'private, no-store');
     }
@@ -177,7 +177,7 @@ class WindowsExplorerController extends Controller
 
     private function clientScope(Request $request): array
     {
-        [$user, $rootHash] = $this->access->owner($request->bearerToken());
+        [$user, $rootHash] = $this->access->owner($request);
         [$client, $root] = $this->storage->scope($user, $rootHash);
         abort_unless(hash_equals($rootHash, $this->access->rootHash($root)), 403, 'Die Zuordnung hat sich geändert. Verbinde Schooltool erneut.');
 

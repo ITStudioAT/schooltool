@@ -99,7 +99,7 @@ export const routes = [
         meta: { capability: 'storage' },
     },
     { path: '/admin/super_admin/:section?', redirect: '/admin' },
-    { path: '/admin/teaching/:section?', component: Teaching, meta: { capability: 'teaching' } },
+    { path: '/admin/teaching/:section?', component: Teaching, meta: { capability: 'teaching', teachingWorkspace: true } },
     { path: '/admin/teaching-tools', redirect: '/admin/teaching-tools/multiple-choice', meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/multiple-choice', component: TeachingTools, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/tests', component: TeachingTools, props: { section: 'tests' }, meta: { capability: 'teaching' } },

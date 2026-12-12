@@ -27,7 +27,7 @@ class UserAuthenticator
             }
 
             $factor = $current->authenticator();
-            $limiter = $factor instanceof SharedAuthenticator ? $this->limitSharedAttempts($factor) : null;
+            $limiter = $factor instanceof SharedAuthenticator ? $this->limitSharedAttempts($current) : null;
             if (! $this->verifySecret($factor->two_factor_secret, $code)) {
                 return false;
             }
@@ -40,7 +40,7 @@ class UserAuthenticator
             }
 
             if ($limiter !== null) {
-                $limiter->clear($this->limiterKey($factor));
+                $limiter->clear($this->limiterKey($current));
             }
 
             return true;
@@ -58,7 +58,7 @@ class UserAuthenticator
             $factor = $current;
             if ($current->shared_authenticator_id !== null) {
                 $factor = $current->authenticator();
-                $this->limitSharedAttempts($factor);
+                $this->limitSharedAttempts($current);
             }
 
             $codes = $current->recoveryCodes();
@@ -70,7 +70,7 @@ class UserAuthenticator
             $codes[$matchingIndex] = RecoveryCode::generate();
             $factor->forceFill(['two_factor_recovery_codes' => self::encryptCodes($codes)])->save();
             if ($factor instanceof SharedAuthenticator) {
-                (new RateLimiter(Cache::store('database')))->clear($this->limiterKey($factor));
+                (new RateLimiter(Cache::store('database')))->clear($this->limiterKey($current));
             }
             RecoveryCodeReplaced::dispatch($current, $code);
 
@@ -135,18 +135,18 @@ class UserAuthenticator
         return $current;
     }
 
-    private function limitSharedAttempts(SharedAuthenticator $factor): RateLimiter
+    private function limitSharedAttempts(User $user): RateLimiter
     {
         $limiter = new RateLimiter(Cache::store('database'));
-        $key = $this->limiterKey($factor);
-        abort_if($limiter->tooManyAttempts($key, 5), 429, 'Zu viele Versuche für den gemeinsamen Authenticator.');
+        $key = $this->limiterKey($user);
+        abort_if($limiter->tooManyAttempts($key, 5), 429, 'Zu viele Authenticator-Versuche für dieses Konto.');
         $limiter->hit($key, 60);
 
         return $limiter;
     }
 
-    private function limiterKey(SharedAuthenticator $factor): string
+    private function limiterKey(User $user): string
     {
-        return 'shared-authenticator-attempts:'.$factor->getKey();
+        return 'shared-authenticator-account-attempts:'.$user->getKey();
     }
 }

@@ -15,7 +15,7 @@
     <section v-else aria-labelledby="matura-list-heading">
         <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-4">
             <h2 id="matura-list-heading" class="text-h6">Maturen</h2>
-            <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!schoolyearId || loading || saving" @click="openCreation">Neu anlegen</v-btn>
+            <v-btn v-if="canPlan || !schoolyearId" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!schoolyearId || loading || saving" @click="openCreation">Neu anlegen</v-btn>
         </div>
         <p v-if="loading" class="text-body-2 pa-4" role="status">Maturen werden geladen …</p>
         <v-sheet v-else-if="!sessions.length && !error" border rounded="lg" class="pa-4 text-body-2 text-medium-emphasis">
@@ -85,7 +85,8 @@ const draftScope = computed(() => setupDraftScope(
     schoolyearId.value,
 ))
 const draftKey = computed(() => setupDraftKey(draftScope.value))
-const creating = computed(() => schoolyearId.value && route.query.matura_setup === 'new' && !('matura' in route.query))
+const canPlan = ref(false)
+const creating = computed(() => canPlan.value && schoolyearId.value && route.query.matura_setup === 'new' && !('matura' in route.query))
 const initialDraft = ref(null)
 const draftWarning = ref('')
 const sessions = ref([])
@@ -122,6 +123,7 @@ async function loadSessions() {
         if (request !== listRequest) return
         sessions.value = data.sessions
         ready.value = data.ready
+        canPlan.value = data.can_plan === true
         currentPage.value = Math.min(currentPage.value, pageCount.value)
     } catch (failure) {
         if (request === listRequest) error.value = errorMessage(failure)
@@ -240,6 +242,7 @@ watch([schoolyearId, draftScope], (_, previous) => {
     currentPage.value = 1
     saving.value = false
     if (previous.length && creating.value) void returnToOverview()
+    canPlan.value = false
     void loadSessions()
 }, { immediate: true, flush: 'sync' })
 

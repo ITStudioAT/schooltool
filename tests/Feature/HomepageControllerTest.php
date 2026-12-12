@@ -11,6 +11,7 @@
  */
 
 use App\Enums\AdminEmailCodePurpose;
+use App\Models\Import116;
 use App\Models\Licence;
 use App\Models\RestaurantMenuPlan;
 use App\Models\School;
@@ -876,4 +877,21 @@ describe('logout', function () {
         // Session should be regenerated (can't directly test token change in tests)
         expect(Auth::check())->toBeFalse();
     });
+});
+
+test('the homepage confirms an eligible account only through a current active import', function () {
+    SchoolTool::factory()->create(['school_id' => $this->school->id, 'active_schoolyear_id' => $this->schoolyear->id]);
+    $formerYear = Schoolyear::factory()->create(['school_id' => $this->school->id]);
+    $user = User::factory()->create(['school_id' => $this->school->id, 'confirmed_at' => null, 'is_active' => true, 'password' => Hash::make('synthetic-password')]);
+    $import = Import116::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $formerYear->id, 'email' => $user->email, 'exists_date' => now()]);
+    $login = ['school_id' => $this->school->id, 'email' => $user->email, 'password' => 'synthetic-password'];
+
+    $this->postJson('/api/homepage/login_step_password', $login)->assertStatus(423);
+    $import->update(['schoolyear_id' => $this->schoolyear->id, 'exists_date' => null]);
+    $this->postJson('/api/homepage/login_step_password', $login)->assertStatus(423);
+    $this->assertGuest('web');
+
+    $import->update(['exists_date' => now()]);
+    $this->postJson('/api/homepage/login_step_password', $login)->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    expect($user->fresh()->confirmed_at)->not->toBeNull();
 });

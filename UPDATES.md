@@ -1,5 +1,22 @@
 # UPDATES
 
+## 3.56.24
+
+### Neues Admin-Design
+
+- Home, Unterricht und Verwaltungsübersicht nutzen einen gemeinsamen Seitenkopf. Hopp steht bei den Schuljahresauswahlen. Die Rollanimation für den Wechsel von und zu Home lässt sich pro Konto umschalten.
+- Der Unterrichtsbereich zeigt den Stundenplan mit den drei wichtigsten Zeiträumen. Kurse sind nach Klasse und Kurstitel sortiert. Aufeinanderfolgende Stunden und Termine bleiben auch mit dem Hinweis „Entfallen“ lesbar.
+- Suche und Curricula zeigen ihre Einträge als responsive Karten. Die Personensuche findet Vor- und Nachnamen in beiden Reihenfolgen. Beim Abmelden bittet Schooltool um Bestätigung.
+
+### Sicherheit
+
+- Lehrkräfte melden sich im Admin-Bereich mit dem Authenticator an. Beim Kontowechsel und bei der Wiederherstellung prüft Schooltool die Berechtigung und den bestätigten Faktor.
+- Unterrichtssuche, Materialzugriff, Matura, Bistro und weitere Module prüfen Konto, Schule und Berechtigungen bei der Datenfreigabe genauer.
+
+### Tests
+
+- Der Abgabefrist-Test prüft die Anbindung an die Dropbox-Ordnerlogik ohne externen Aufruf.
+
 ## 3.56.23
 
 - Laravel Pint für die Entwicklungs- und CI-Prüfungen auf die korrigierte Version aktualisiert.

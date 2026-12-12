@@ -25,6 +25,10 @@ class HopperAuthentication
 
     private const PROTECTED_SWITCH_SECONDS = 120;
 
+    private const LOCAL_PROTECTED_SWITCH_SECONDS = 20 * 60;
+
+    private const LOOPBACK = ['127.0.0.1', '::1', '[::1]', 'localhost'];
+
     private ?bool $available = null;
 
     public function __construct(private readonly ImpersonationSession $security, private readonly ImpersonateManager $impersonation) {}
@@ -56,10 +60,12 @@ class HopperAuthentication
 
         if ($this->eligible($user)) {
             $proofs = $session->get(self::PROOFS, []);
+            $localPreview = $this->allowsLocalProofReuse(request());
             $proofs[$user->id] = [
                 'credentials' => $this->fingerprint($user),
                 'verified_at' => now()->timestamp,
-                'expires_at' => now()->addMinutes(self::PROOF_MINUTES)->timestamp,
+                'expires_at' => now()->addSeconds($localPreview ? self::LOCAL_PROTECTED_SWITCH_SECONDS : self::PROOF_MINUTES * 60)->timestamp,
+                'local_preview' => $localPreview,
                 'authenticator' => $this->security->hopperMfaProof($session, $user),
             ];
             $session->put(self::PROOFS, array_slice($proofs, -10, null, true));
@@ -103,12 +109,13 @@ class HopperAuthentication
         $primary = (int) $session->get(self::PRIMARY);
         $primaryCanReachTarget = $primary === $source->id || $primary === $target->id;
         $targetProtected = $target->requiresAuthenticator() || $target->hasEnabledTwoFactorAuthentication() || $target->is_2fa;
-        $targetProof = $targetProtected ? $this->recentProtectedSwitchProof($session, $target) : null;
+        $targetProof = $targetProtected ? $this->recentProtectedSwitchProof($request, $target) : null;
         if ($linked && $primaryCanReachTarget && (! $targetProtected || $targetProof)) {
             $this->resetBrowser($session);
             Auth::guard('web')->login($target, false);
             if ($target->needsAuthenticatorSession()) {
-                $this->security->restoreHopperMfa($session, $target, $targetProof['authenticator'] ?? null);
+                $this->security->restoreHopperMfa($session, $target, $targetProof['authenticator'] ?? null,
+                    $targetProof['maximum_age'] ?? self::PROTECTED_SWITCH_SECONDS);
             }
             $session->put(self::ACTIVE_LINK, ['source' => $source->id, 'target' => $target->id]);
             $session->regenerate(true);
@@ -233,24 +240,62 @@ class HopperAuthentication
 
     private function recentProof(Session $session, User $user): ?array
     {
+        return $this->proofWithin($session, $user, self::PROOF_MINUTES * 60);
+    }
+
+    private function proofWithin(Session $session, User $user, int $maximumAge): ?array
+    {
         $proof = $session->get(self::PROOFS.'.'.$user->id);
-        if (! $this->eligible($user) || ! is_array($proof) || $proof['expires_at'] <= now()->timestamp
+        $verifiedAt = $proof['verified_at'] ?? null;
+        $now = now()->timestamp;
+        if (! $this->eligible($user) || ! is_array($proof) || $proof['expires_at'] <= $now
+            || ! is_int($verifiedAt) || $verifiedAt > $now || $verifiedAt <= $now - $maximumAge
             || $proof['credentials'] !== $this->fingerprint($user)
-            || ($user->needsAuthenticatorSession() && ! $this->security->validHopperMfa($user, $proof['authenticator'] ?? null))) {
+            || ($user->needsAuthenticatorSession() && ! $this->security->validHopperMfa($user, $proof['authenticator'] ?? null, $maximumAge))) {
             return null;
         }
 
         return $proof;
     }
 
-    private function recentProtectedSwitchProof(Session $session, User $target): ?array
+    private function recentProtectedSwitchProof(Request $request, User $target): ?array
     {
-        $proof = $this->recentProof($session, $target);
-        $verifiedAt = $proof['verified_at'] ?? null;
-        $now = now()->timestamp;
+        $session = $request->session();
+        $proof = $session->get(self::PROOFS.'.'.$target->id);
+        $maximumAge = ($proof['local_preview'] ?? false) === true && $this->allowsLocalProofReuse($request)
+            ? self::LOCAL_PROTECTED_SWITCH_SECONDS : self::PROTECTED_SWITCH_SECONDS;
+        $verified = $this->proofWithin($session, $target, $maximumAge);
 
-        return is_int($verifiedAt) && $verifiedAt <= $now && $verifiedAt > $now - self::PROTECTED_SWITCH_SECONDS
-            ? $proof : null;
+        return $verified === null ? null : [...$verified, 'maximum_age' => $maximumAge];
+    }
+
+    private function allowsLocalProofReuse(Request $request): bool
+    {
+        if (config('spa.local_hopper_proof_reuse') !== true || ! app()->environment(['local', 'testing'])) {
+            return false;
+        }
+
+        // PHP supplies SERVER_NAME from the listening address in the built-in server.
+        // The CLI exception is for isolated HTTP feature tests with synthetic server parameters.
+        $builtInServer = PHP_SAPI === 'cli-server' || (PHP_SAPI === 'cli' && app()->runningUnitTests());
+        $serverAddress = $request->server('SERVER_ADDR') ?? $request->server('SERVER_NAME');
+        $appUrl = parse_url((string) config('app.url'));
+        if (! $builtInServer || ! in_array($serverAddress, self::LOOPBACK, true)
+            || ! in_array($request->server('REMOTE_ADDR'), ['127.0.0.1', '::1'], true)
+            || ! in_array($appUrl['host'] ?? null, self::LOOPBACK, true)
+            || ! in_array($request->getHost(), self::LOOPBACK, true)
+            || $request->headers->get('Origin') !== $request->getSchemeAndHttpHost()
+            || $request->getPort() !== ($appUrl['port'] ?? (($appUrl['scheme'] ?? null) === 'https' ? 443 : 80))) {
+            return false;
+        }
+
+        foreach ($request->headers->keys() as $header) {
+            if (str_starts_with($header, 'x-forwarded-') || in_array($header, ['forwarded', 'via', 'x-real-ip', 'cf-connecting-ip'], true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function fingerprint(User $user): string

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\ThrottleAccountPassword;
 use App\Http\Resources\Admin\Teaching\StudentResource;
 use App\Models\Import116;
 use App\Models\Licence;
@@ -11,6 +12,7 @@ use App\Models\TeachingCourse;
 use App\Models\TeachingCourseStudentEntry;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Services\ParentStudentAccessService;
 use App\Services\TeachingCourseService;
 use Carbon\Carbon;
 use Illuminate\Cache\RateLimiter;
@@ -329,11 +331,11 @@ test('student import does not reactivate a suspended account without the student
     Notification::assertNothingSent();
 });
 
-test('matching import grants the student role to an existing account only after authentication', function (bool $isActive, string $loginType): void {
+test('matching imported students respect the existing account authentication requirements', function (bool $isActive, string $loginType, bool $isTeacher = false): void {
     $this->travelTo(Carbon::parse('2026-03-29 22:05:00', 'UTC')->setTimezone('Europe/Vienna'));
     Notification::fake();
     $this->student->removeRole('student');
-    if ($isActive) {
+    if ($isTeacher) {
         $this->student->assignRole('teacher');
     }
     // Load the historical placeholder state without simulating an administrative suspension.
@@ -362,7 +364,7 @@ test('matching import grants the student role to an existing account only after 
     $student = $this->student->fresh();
     expect((bool) $student->is_active)->toBe($isActive)
         ->and($student->hasRole('student'))->toBeFalse()
-        ->and($student->hasRole('teacher'))->toBe($isActive)
+        ->and($student->hasRole('teacher'))->toBe($isTeacher)
         ->and($student->password)->toBe($originalPassword)
         ->and($student->import116_id)->toBeNull()
         ->and(User::query()->count())->toBe($usersBefore);
@@ -399,8 +401,17 @@ test('matching import grants the student role to an existing account only after 
     $this->assertGuest();
     expect($student->fresh()->hasRole('student'))->toBeFalse()
         ->and((bool) $student->fresh()->is_active)->toBe($isActive);
-    $this->postJson($endpoint, $validCredentials)
-        ->assertOk()->assertJsonPath('status', 'login_ok');
+    $login = $this->postJson($endpoint, $validCredentials);
+    if ($isTeacher) {
+        $login->assertStatus(423);
+        $this->assertGuest();
+        expect($student->refresh()->hasRole('student'))->toBeFalse()
+            ->and($student->import116_id)->toBeNull();
+
+        return;
+    }
+
+    $login->assertOk()->assertJsonPath('status', 'login_ok');
     $this->assertAuthenticatedAs($student, 'web');
     expect($student->refresh()->login_at)->toBe(now()->toDateTimeString())
         ->and($student->hasRole('student'))->toBeTrue()
@@ -413,6 +424,8 @@ test('matching import grants the student role to an existing account only after 
     'inactive account and code' => [false, 'login_without_password'],
     'active account and password' => [true, 'login_with_password'],
     'active account and code' => [true, 'login_without_password'],
+    'teacher account and password' => [true, 'login_with_password', true],
+    'teacher account and code' => [true, 'login_without_password', true],
 ]);
 
 test('an account without the student role is not released by a missing or mismatched import', function (string $importScope): void {
@@ -1132,7 +1145,7 @@ test('password failure limits are shared between the school account login routes
         $admin = Request::create($path, 'POST', [
             'data' => ['email' => 'member@example.test', 'school' => ['id' => $this->school->id]],
         ]);
-        expect(app('router')->getRoutes()->match($admin)->gatherMiddleware())->toContain('throttle:account-password')
+        expect(app('router')->getRoutes()->match($admin)->gatherMiddleware())->toContain(ThrottleAccountPassword::class.':account-password')
             ->and(array_column($limiter($admin), 'key'))->toBe(array_column($teachingLimits, 'key'));
     }
 });
@@ -1278,4 +1291,33 @@ test('parent child selection only includes children with an active course', func
     $this->postJson('/api/homepage/student/login_step_parent_student', [
         'student_import_id' => $childWithCancelledCourse->id,
     ])->assertForbidden();
+});
+
+test('teaching parent email delivery honors the shared recipient limit', function () {
+    Notification::fake();
+    config(['schooltool.public_registration_mail_limits.recipient_per_hour' => 1]);
+    $email = 'synthetic-parent@example.test';
+    $child = Import116::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'birth_date' => now()->subYears(12)->toDateString(), 'mother_email' => $email, 'exists_date' => now(),
+    ]);
+    TeachingCourse::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id, 'students' => [['import116_id' => $child->id]],
+    ]);
+    $attempt = ['type' => 'login_without_password', 'school_id' => $this->school->id, 'email' => $email];
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.1'])->postJson('/api/homepage/student/login_step_email', $attempt)->assertOk();
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.2'])->postJson('/api/homepage/student/login_step_email', $attempt)->assertOk();
+    Notification::assertCount(1);
+});
+
+test('a successfully verified teaching parent code can be consumed only once', function (): void {
+    Notification::fake();
+    $access = app(ParentStudentAccessService::class);
+    $email = 'one-use-parent@example.test';
+    $access->startChallenge($email, $this->school->id, $this->schoolyear->id);
+    $code = lastAdminEmailCode();
+
+    expect($access->verifyChallenge($code, $email, $this->school->id, $this->schoolyear->id))->toBeTrue()
+        ->and($access->verifyChallenge($code, $email, $this->school->id, $this->schoolyear->id))->toBeFalse();
 });

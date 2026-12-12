@@ -109,20 +109,20 @@ class ImpersonationSession
         return $this->validHopperMfa($actor, $proof) ? $proof : null;
     }
 
-    public function restoreHopperMfa(Session $session, User $actor, ?array $proof): void
+    public function restoreHopperMfa(Session $session, User $actor, ?array $proof, int $maximumAge = self::MFA_MINUTES * 60): void
     {
-        abort_unless($this->validHopperMfa($actor, $proof), 403, 'Die Authenticator-Bestätigung ist abgelaufen.');
+        abort_unless($this->validHopperMfa($actor, $proof, $maximumAge), 403, 'Die Authenticator-Bestätigung ist abgelaufen.');
         $session->put(self::MFA, $proof);
     }
 
-    public function validHopperMfa(User $actor, mixed $proof): bool
+    public function validHopperMfa(User $actor, mixed $proof, int $maximumAge = self::MFA_MINUTES * 60): bool
     {
         $now = now()->timestamp;
 
         return $this->matchesMfa($proof, $actor)
             && is_int($proof['verified_at'] ?? null)
             && $proof['verified_at'] <= $now
-            && $proof['verified_at'] > $now - (self::MFA_MINUTES * 60);
+            && $proof['verified_at'] > $now - $maximumAge;
     }
 
     private function matchesMfa(mixed $proof, User $actor): bool

@@ -266,16 +266,24 @@
 
             <v-card-text class="crud-dialog-body">
                 <template v-if="action == 'create_user' || action == 'edit_user'">
-                    <div v-if="action === 'edit_user' && (data.can_recover_account || canRecoverAuthenticator)" class="d-flex flex-wrap ga-2 mb-4">
+                    <div v-if="action === 'edit_user' && (data.can_recover_account || data.can_release_password_throttle || canRecoverAuthenticator)" class="d-flex flex-wrap ga-2 mb-4">
                         <v-btn v-if="data.can_recover_account" variant="tonal" color="primary" min-height="44" prepend-icon="mdi-lock-reset"
                             :loading="recoveryBusy" @click="recoveryConfirmation = true">
                             Konto wiederherstellen
+                        </v-btn>
+                        <v-btn v-if="data.can_release_password_throttle" variant="tonal" color="primary" min-height="44"
+                            :loading="recoveryBusy" @click="passwordThrottleConfirmation = true">
+                            Kennwortanmeldung freigeben
                         </v-btn>
                         <v-btn v-if="canRecoverAuthenticator" variant="tonal" color="primary" min-height="44" prepend-icon="mdi-cellphone-key"
                             :loading="authenticatorRecoveryBusy" @click="openAuthenticatorRecovery">
                             Authenticator neu einrichten
                         </v-btn>
                     </div>
+                    <v-alert v-if="action === 'edit_user' && passwordThrottleToken" type="info" class="mb-4">
+                        Der Code gilt zehn Minuten. Geben Sie ihn direkt an die überprüfte Person weiter.
+                        <v-btn variant="text" min-height="44" @click="copyText(passwordThrottleToken)">Freigabecode kopieren</v-btn>
+                    </v-alert>
                     <div v-if="action === 'edit_user' && data.can_invite_specialist" class="mb-4">
                         <v-btn variant="tonal" color="primary" :loading="invitationBusy" @click="inviteConfirmation = true">
                             Einladung zur Ersteinrichtung erstellen
@@ -407,6 +415,9 @@
         title="Kontowiederherstellung bestätigen" @confirmed="requestRecovery">
         <p class="mb-4">Der Kontoinhaber erhält eine E-Mail an die bestätigte Adresse und setzt das neue Kennwort selbst.</p>
     </ProfileSecurityConfirmation>
+    <ProfileSecurityConfirmation v-if="data.can_release_password_throttle" v-model="passwordThrottleConfirmation"
+        purpose="managed-password-throttle-recovery" :target-id="data.id" :context="userStore.schoolScope"
+        title="Freigabe der Kennwortanmeldung bestätigen" @confirmed="requestPasswordThrottleRecovery" />
     <ProfileSecurityConfirmation v-if="pendingAuthenticatorRecovery" v-model="authenticatorRecoveryConfirmation"
         purpose="managed-authenticator-recovery" :target-id="pendingAuthenticatorRecovery.id"
         :context="pendingAuthenticatorRecovery.context" title="Authenticator-Neueinrichtung bestätigen"
@@ -491,6 +502,8 @@ export default {
             managementSchools: [],
             homeSchoolId: null,
             recoveryConfirmation: false,
+            passwordThrottleConfirmation: false,
+            passwordThrottleToken: null,
             recoveryBusy: false,
             authenticatorRecoveryDialog: false,
             authenticatorRecoveryConfirmation: false,
@@ -711,6 +724,29 @@ export default {
             }
         },
 
+        async requestPasswordThrottleRecovery() {
+            const userId = this.data.id
+            if (this.action !== 'edit_user' || !this.data.can_release_password_throttle || this.recoveryBusy) return
+
+            this.recoveryBusy = true
+            this.passwordThrottleToken = null
+            try {
+                const { data } = await axios.post(issueRecovery.url(userId), {
+                    ...this.userStore.schoolScope,
+                    mode: 'password-throttle',
+                })
+                if (this.action === 'edit_user' && this.data.id === userId) this.passwordThrottleToken = data.token
+            } catch (error) {
+                useNotificationStore().notify({
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Der Freigabecode konnte nicht erstellt werden.',
+                    type: 'error',
+                })
+            } finally {
+                this.recoveryBusy = false
+            }
+        },
+
         openAuthenticatorRecovery() {
             this.authenticatorOwnerConfirmed = false
             this.authenticatorRecoveryReason = ''
@@ -852,6 +888,7 @@ export default {
 
             this.data = user
             this.invitationUrl = ''
+            this.passwordThrottleToken = null
 
             if (this.canManageRoles()) {
                 this.data.roles = this.roles.map((role) => ({
@@ -889,6 +926,8 @@ export default {
         abort() {
             this.inviteConfirmation = false
             this.recoveryConfirmation = false
+            this.passwordThrottleConfirmation = false
+            this.passwordThrottleToken = null
             this.authenticatorRecoveryDialog = false
             this.authenticatorRecoveryConfirmation = false
             this.pendingAuthenticatorRecovery = null

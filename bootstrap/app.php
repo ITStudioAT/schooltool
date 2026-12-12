@@ -58,6 +58,11 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->dontFlash([
             'new_password', 'confirm_password', 'data.current_password', 'data.new_password', 'data.confirm_password',
-            'target_password', 'code', 'target_code', 'recovery_code',
+            'target_password', 'data.password', 'data.password_confirmation',
+            'password_repeat', 'data.password_repeat', 'login_code', 'data.login_code',
+            'target_code', 'data.target_code', 'verification_code', 'data.verification_code',
+            'code', 'data.code', 'recovery_code', 'data.recovery_code',
+            'token_2fa', 'data.token_2fa', 'token_2fa_2', 'data.token_2fa_2', 'passkey', 'data.passkey',
+            'token', 'data.token', 'credential', 'data.credential', 'authenticator_code', 'device_secret', 'activation_code',
         ]);
     })->create();

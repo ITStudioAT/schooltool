@@ -45,8 +45,8 @@ class MaturaSetupService
             }
             $ids = collect($rooms)->flatMap(fn (array $room): array => $room['student_ids']);
             abort_unless($ids->unique()->count() === $ids->count(), 422, 'Jeder Schüler darf nur einem Raum zugeordnet werden.');
-            $students = Import116::query()->where('school_id', $user->school_id)->where('schoolyear_id', $data['schoolyear_id'])
-                ->whereNotNull('exists_date')->whereIn('id', $ids)->get()->keyBy('id');
+            $students = $this->additionalRoster->imports($user->school_id, $data['schoolyear_id'], $user)
+                ->whereIn('id', $ids)->get()->keyBy('id');
             abort_unless($students->count() === $ids->count(), 422, 'Mindestens ein Schüler gehört nicht zum gewählten Schuljahr.');
             $selectedClasses = $data['selected_classes'] ?? array_values(array_unique([
                 ...$configuration['selected_classes'], ...$students->pluck('class')->filter()->all(),
@@ -82,18 +82,21 @@ class MaturaSetupService
         }, 3);
     }
 
-    /** @return array{classes: list<string>, selected_classes: list<string>, additional_classes: list<array{id: int, name: string}>, editable: bool} */
-    public function classSelection(MaturaSession $session): array
+    /** @return array{classes: list<string>, selected_classes: list<string>, additional_classes: list<array{id: int, name: string}>, can_manage_additional_roster: bool, editable: bool} */
+    public function classSelection(MaturaSession $session, User $viewer): array
     {
         $selectedClasses = array_values(array_diff($session->setupConfiguration()['selected_classes'], $this->archivedClassNames($session)));
         $classes = array_unique([...$this->classesForSchoolyear($session->school_id, $session->schoolyear_id), ...$selectedClasses]);
         sort($classes, SORT_NATURAL | SORT_FLAG_CASE);
 
+        $schoolRoster = MaturaAccessService::hasSchoolRosterAccess($viewer);
+
         return [
             'classes' => $classes,
             'selected_classes' => $selectedClasses,
-            'additional_classes' => $this->additionalRoster->classes($session->school_id, $session->schoolyear_id)
-                ->orderBy('name')->get(['id', 'name'])->toArray(),
+            'additional_classes' => $schoolRoster ? $this->additionalRoster->classes($session->school_id, $session->schoolyear_id)
+                ->orderBy('name')->get(['id', 'name'])->toArray() : [],
+            'can_manage_additional_roster' => $schoolRoster,
             'editable' => $session->canEditSetup(),
         ];
     }
@@ -136,16 +139,21 @@ class MaturaSetupService
     }
 
     /** @return array<string, mixed> */
-    public function studentSelection(MaturaSession $session): array
+    public function studentSelection(MaturaSession $session, User $viewer): array
     {
         $selectedClasses = $session->setupConfiguration()['selected_classes'];
-        $additionalClasses = $this->additionalRoster->classes($session->school_id, $session->schoolyear_id)
-            ->withTrashed()->orderBy('name')->get(['id', 'name', 'deleted_at'])->keyBy('name');
+        $schoolRoster = MaturaAccessService::hasSchoolRosterAccess($viewer);
+        $additionalClasses = $schoolRoster
+            ? $this->additionalRoster->classes($session->school_id, $session->schoolyear_id)
+                ->withTrashed()->orderBy('name')->get(['id', 'name', 'deleted_at'])->keyBy('name')
+            : collect();
         $activeClasses = $additionalClasses->reject(fn ($class): bool => $class->trashed());
         $classes = array_values(array_unique([...$selectedClasses, ...$activeClasses->pluck('name')->all()]));
         sort($classes, SORT_NATURAL | SORT_FLAG_CASE);
-        $members = $this->eligibleMembers($session, $classes, true)->get()->groupBy('matura_additional_class_id');
-        $students = $this->eligibleStudents($session, $classes, true)
+        $members = $schoolRoster
+            ? $this->eligibleMembers($session, $classes, true)->get()->groupBy('matura_additional_class_id')
+            : collect();
+        $students = $this->eligibleStudents($session, $classes, true, $viewer)
             ->orderBy('last_name')->orderBy('first_name')->orderBy('id')
             ->get(['id', 'class', 'first_name', 'last_name', 'sex']);
         $byClass = $students->groupBy('class');
@@ -190,6 +198,7 @@ class MaturaSetupService
         return [
             'groups' => $groups,
             'additional_classes' => $activeClasses->map(fn ($class): array => $class->only(['id', 'name']))->values()->all(),
+            'can_manage_additional_roster' => $schoolRoster,
             'selected_student_ids' => array_values(array_intersect($saved['selected_student_ids'] ?? $this->roomStudentIds($session), $importIds)),
             'selected_manual_student_ids' => array_values(array_intersect($saved['selected_manual_student_ids'] ?? [], $manualIds)),
             'editable' => $session->canEditSetup(),
@@ -211,7 +220,8 @@ class MaturaSetupService
             $classNames = $session->setupConfiguration()['selected_classes'];
             $changedIds = [...$addedIds, ...$removedIds];
             $changedManualIds = [...$addedManualIds, ...$removedManualIds];
-            abort_unless($this->eligibleStudents($session, $classNames)->whereIn('id', $changedIds)->count() === count($changedIds)
+            abort_if($changedManualIds !== [] && ! MaturaAccessService::hasSchoolRosterAccess($manager), 403);
+            abort_unless($this->eligibleStudents($session, $classNames, viewer: $manager)->whereIn('id', $changedIds)->count() === count($changedIds)
                 && $this->eligibleMembers($session, $classNames)->whereNull('import116_id')->whereIn('id', $changedManualIds)->count() === count($changedManualIds),
                 422, 'Bitte Schüler aus den zugeordneten Klassen dieser Matura auswählen.');
 
@@ -328,11 +338,11 @@ class MaturaSetupService
      * @param  list<string>  $classes
      * @return Builder<Import116>
      */
-    private function eligibleStudents(MaturaSession $session, array $classes, bool $includingArchived = false): Builder
+    private function eligibleStudents(MaturaSession $session, array $classes, bool $includingArchived = false, ?User $viewer = null): Builder
     {
         $linked = $this->eligibleMembers($session, $classes, $includingArchived)->whereNotNull('import116_id')->select('import116_id');
 
-        return $this->additionalRoster->imports($session->school_id, $session->schoolyear_id)
+        return $this->additionalRoster->imports($session->school_id, $session->schoolyear_id, $viewer)
             ->where(fn (Builder $query) => $query->whereIn('class', $classes)->orWhereIn('id', $linked));
     }
 

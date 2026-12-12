@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\ManagedAccountRecovery;
+use App\Services\ManagedPasswordThrottleRecovery;
 use App\Support\UserAdministrationSchool;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,13 @@ class ManagedAccountRecoveryController extends Controller
     {
         $actor = $request->user();
         $schoolId = UserAdministrationSchool::resolve($request, $actor);
+        $data = $request->validate(['mode' => ['sometimes', 'in:password-throttle']]);
+        if (($data['mode'] ?? null) === 'password-throttle') {
+            $token = app(ManagedPasswordThrottleRecovery::class)->issue($request, $actor, $account, $schoolId);
+
+            return response()->json(['token' => $token])->header('Cache-Control', 'private, no-store');
+        }
+
         $recovery->issue($request, $actor, $account, $schoolId);
 
         return response()->json(['message' => 'Die E-Mail zur Wiederherstellung wurde angefordert.']);

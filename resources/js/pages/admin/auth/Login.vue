@@ -245,7 +245,9 @@
                             <v-alert type="info" density="compact" text="Wenn für diese Schule eine Ersteinrichtung möglich ist, erhalten Sie einen Code per E-Mail." class="mb-3" />
                             <p class="step-hint">Bitte den Code laut E-Mail eingeben</p>
                             <v-otp-input autofocus v-model="data.token" class="mb-3" />
-                            <v-btn block color="success" flat size="large" type="submit">Anmelden</v-btn>
+                            <v-text-field v-model="teacherActivationCode" label="Freigabecode der Schuladministration"
+                                type="password" autocomplete="off" :maxlength="32" />
+                            <v-btn block color="success" flat size="large" type="submit">Weiter zur Authenticator-Einrichtung</v-btn>
                         </v-form>
                         <v-btn block variant="text" color="warning" @click="restartLogin" class="mt-3">Zurück</v-btn>
                     </div>
@@ -317,6 +319,7 @@ export default {
             twoFactorCode: '',
             emailConfirmationPassword: null,
             enrollment: null,
+            teacherActivationCode: '',
             recoveryCode: '',
             manualSchoolId: '',
             setupInvitation: null,
@@ -374,12 +377,18 @@ export default {
             const token = String(this.data.token ?? '')
             if (!/^\d{6}$/.test(token)) return
 
+            const activation_code = this.teacherActivationCode.trim().toLowerCase()
+            if (!/^[a-f0-9]{32}$/.test(activation_code)) return
             if (!(await this.adminStore.newTeacherStepCode({
-                step: 'NEW_TEACHER_INPUT_CODE', school_id: this.data.school_id, email: this.data.email, token,
+                step: 'NEW_TEACHER_INPUT_CODE', school_id: this.data.school_id, email: this.data.email, token, activation_code,
             }))) return
 
-            if (this.data.step === 'NEW_TEACHER_OK') {
-                window.location.replace('/admin')
+            if (this.data.step === 'LOGIN_ENROLL_AUTHENTICATOR') {
+                this.teacherActivationCode = ''
+                this.enrollment = { qrCode: this.data.qr_code_svg, manualKey: this.data.manual_key, teacherEnrollment: true }
+                this.step = 'LOGIN_ENROLL_AUTHENTICATOR'
+                this.adminStore.data = null
+                this.adminStore.api_response = null
                 return
             }
             this.step = this.data.step
@@ -401,6 +410,8 @@ export default {
             this.data.password = null
             this.data.token_2fa = null
             this.emailConfirmationPassword = null
+            this.teacherActivationCode = ''
+            this.data.token = null
             this.twoFactorCode = ''
             this.enrollment = null
             this.recoveryCode = ''
@@ -535,7 +546,9 @@ export default {
             const code = String(this.twoFactorCode || '').replace(/\s+/g, '')
             if (!/^\d{6}$/.test(code) || this.adminStore.is_loading > 0) return
 
-            const response = await this.adminStore.confirmAuthenticatorEnrollment(code)
+            const response = this.enrollment?.teacherEnrollment
+                ? await this.adminStore.confirmAuthenticatorEnrollment(code, true)
+                : await this.adminStore.confirmAuthenticatorEnrollment(code)
             this.twoFactorCode = ''
             if (!response) return
 

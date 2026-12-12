@@ -174,12 +174,32 @@ describe('authorization', function () {
         $response->assertStatus(200);
     });
 
-    test('teacher can access load_class_students', function () {
+    test('teacher receives only minimal candidates for explicitly selected classes and cannot view import runs', function () {
         $this->actingAs($this->teacher, 'sanctum');
+        $candidate = Import116::factory()->create([
+            'school_id' => $this->teacher->school_id, 'schoolyear_id' => $this->teacher->schoolyear_id, 'class' => '5A',
+        ]);
 
-        $response = $this->getJson('/api/admin/teaching/import116/load_class_students');
+        $this->getJson('/api/admin/teaching/import116/load_class_students')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/admin/teaching/import116/load_class_students?schoolclass=5A')->assertOk()
+            ->assertJsonPath('data.0.import116_id', $candidate->id)->assertJsonMissingPath('data.0.birth_date')
+            ->assertJsonMissingPath('data.0.mother_email')->assertJsonMissingPath('data.0.religion');
+        $this->getJson('/api/admin/teaching/import116/runs')->assertForbidden();
+        $this->getJson('/api/admin/teaching/search116')->assertOk()->assertJsonCount(0, 'data');
 
-        $response->assertStatus(200);
+        $course = TeachingCourse::factory()->create([
+            'school_id' => $this->teacher->school_id, 'schoolyear_id' => $this->teacher->schoolyear_id, 'user_id' => $this->teacher->id,
+        ]);
+        $member = TeachingCourseStudent::query()->create(['teaching_course_id' => $course->id, 'import116_id' => $candidate->id]);
+        $candidate->update(['mother_email' => 'synthetic-guardian@example.test', 'religion' => 'Synthetic field']);
+        $this->getJson('/api/admin/teaching/search116')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $candidate->id)
+            ->assertJsonMissingPath('data.0.mother_email')->assertJsonMissingPath('data.0.religion')
+            ->assertJsonMissingPath('data.0.birth_date');
+        $this->getJson('/api/admin/teaching/search116?search_string=synthetic-guardian')
+            ->assertOk()->assertJsonCount(0, 'data');
+        $member->update(['canceled_at' => now()]);
+        $this->getJson('/api/admin/teaching/search116')->assertOk()->assertJsonCount(0, 'data');
     });
 });
 
@@ -1616,7 +1636,7 @@ describe('run endpoint authorization matrix', function () {
         'run destroy' => ['DELETE', fn (int $runId): string => "/api/admin/teaching/import116/runs/{$runId}"],
     ]);
 
-    test('teacher role can read runs but is forbidden for reset and destroy :dataset', function (string $method, callable $uriResolver, array $payload, int $expectedStatus) {
+    test('teacher role cannot access import runs :dataset', function (string $method, callable $uriResolver, array $payload, int $expectedStatus) {
         $run = Import116Run::query()->create([
             'school_id' => $this->school->id,
             'schoolyear_id' => $this->schoolyear->id,
@@ -1637,8 +1657,8 @@ describe('run endpoint authorization matrix', function () {
 
         $response->assertStatus($expectedStatus);
     })->with([
-        'runs list readable' => ['GET', fn (int $runId): string => '/api/admin/teaching/import116/runs', [], 200],
-        'run details readable' => ['GET', fn (int $runId): string => "/api/admin/teaching/import116/runs/{$runId}", [], 200],
+        'runs list forbidden' => ['GET', fn (int $runId): string => '/api/admin/teaching/import116/runs', [], 403],
+        'run details forbidden' => ['GET', fn (int $runId): string => "/api/admin/teaching/import116/runs/{$runId}", [], 403],
         'runs reset forbidden' => ['POST', fn (int $runId): string => '/api/admin/teaching/import116/runs/reset', ['count' => 1], 403],
         'run destroy forbidden' => ['DELETE', fn (int $runId): string => "/api/admin/teaching/import116/runs/{$runId}", [], 403],
     ]);

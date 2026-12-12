@@ -9,17 +9,23 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Models\UserGroupMember;
 use App\Notifications\StandardEmail;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Timebox;
+use Illuminate\Validation\ValidationException;
+use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
+use Laravel\Fortify\Fortify;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 class TeacherListService
 {
+    private const ENROLLMENT_SESSION = 'login.teacher_authenticator_enrollment';
+
     public function create(int $schoolId, array $data): Teacher
     {
         $short = trim((string) ($data['short'] ?? ''));
@@ -181,23 +187,39 @@ class TeacherListService
         }, 400_000);
     }
 
-    public function verifyEnrollmentCode(int $schoolId, string $email, string $code): ?User
+    public function issueActivationCode(Teacher $teacher, User $issuer): string
     {
-        return app(Timebox::class)->call(function (Timebox $timebox) use ($schoolId, $email, $code): ?User {
+        abort_unless($this->canAuthorizeEnrollment($issuer, (int) $teacher->school_id), 403);
+        $cache = Cache::store('database');
+        $key = $this->activationKey($teacher->id);
+        $code = bin2hex(random_bytes(16));
+        $stored = $cache->lock($key.':lock', 10)->get(fn (): bool => $cache->put(
+            $key, [
+                'digest' => $this->activationDigest($teacher, $code),
+                'issuer_id' => $issuer->id,
+                'issuer_credentials' => app(ImpersonationSession::class)->credentialFingerprint($issuer),
+            ], now()->addDay(),
+        ));
+        abort_unless($stored, 503, 'Der Freigabecode konnte nicht gespeichert werden.');
+
+        return $code;
+    }
+
+    public function beginEnrollment(int $schoolId, string $email, string $code, ?string $activationCode, TwoFactorAuthenticationProvider $provider): ?array
+    {
+        abort_if(Auth::guard('web')->check(), 409);
+
+        return app(Timebox::class)->call(function (Timebox $timebox) use ($schoolId, $email, $code, $activationCode, $provider): ?array {
             try {
-                $user = DB::transaction(function () use ($schoolId, $email, $code): ?User {
-                    $teacher = Teacher::where('school_id', $schoolId)->where('email', $email)->where('is_active', true)->lockForUpdate()->first();
-                    if (! $teacher || User::where('school_id', $schoolId)->where('email', $email)->exists() || ! $this->consumeToken($teacher, $code)) {
-                        return null;
-                    }
-
-                    $user = $this->createUserFromTeacher(['school_id' => $schoolId, 'email' => $email]);
-                    $user->verifyCurrentMailbox($email);
-
-                    return $user->assignRole('teacher');
-                });
-            } catch (UniqueConstraintViolationException) {
-                return null;
+                $teacher = Teacher::where('school_id', $schoolId)->where('email', $email)->where('is_active', true)->first();
+                if (! $teacher || $activationCode === null || User::where('school_id', $schoolId)->where('email', $email)->exists()) {
+                    return null;
+                }
+                $activation = $this->activationDigest($teacher, $activationCode);
+                if (! $this->activationIsValid($teacher->id, $schoolId, $activation)
+                    || ! $this->consumeToken($teacher, $code)) {
+                    return null;
+                }
             } catch (HttpExceptionInterface $exception) {
                 if ($exception->getStatusCode() === 429) {
                     return null;
@@ -206,12 +228,94 @@ class TeacherListService
                 throw $exception;
             }
 
-            if ($user) {
-                $timebox->returnEarly();
-            }
+            $secret = $provider->generateSecretKey((int) config('fortify-options.two-factor-authentication.secret-length', 16));
+            $encryptedSecret = Fortify::currentEncrypter()->encrypt($secret);
+            $account = new User(['email' => $teacher->email]);
+            $account->two_factor_secret = $encryptedSecret;
+            session()->regenerate(true);
+            session()->put(self::ENROLLMENT_SESSION, [
+                'teacher_id' => $teacher->id,
+                'school_id' => $teacher->school_id,
+                'email' => $teacher->email,
+                'secret' => $encryptedSecret,
+                'activation' => $activation,
+                'expires_at' => now()->addMinutes(10)->timestamp,
+            ]);
+            $timebox->returnEarly();
 
-            return $user;
+            return ['qr_code_svg' => $account->twoFactorQrCodeSvg(), 'manual_key' => $secret];
         }, 400_000);
+    }
+
+    public function confirmEnrollment(string $code, TwoFactorAuthenticationProvider $provider): User
+    {
+        abort_if(Auth::guard('web')->check(), 409);
+        $pending = session()->get(self::ENROLLMENT_SESSION, []);
+        abort_unless(($pending['expires_at'] ?? 0) > now()->timestamp, 401, 'Die Einrichtung ist abgelaufen. Starten Sie die Anmeldung erneut.');
+
+        if (! $provider->verify(Fortify::currentEncrypter()->decrypt($pending['secret']), $code)) {
+            throw ValidationException::withMessages(['code' => 'Der Authenticator-Code ist ungültig.']);
+        }
+
+        $cache = Cache::store('database');
+        $key = $this->activationKey($pending['teacher_id']);
+        $account = $cache->lock($key.':lock', 10)->get(function () use ($pending, $key, $cache): User {
+            return DB::transaction(function () use ($pending, $key, $cache): User {
+                abort_unless(isset($pending['activation']) && $this->activationIsValid($pending['teacher_id'],
+                    $pending['school_id'], $pending['activation'], lockIssuer: true),
+                    401, 'Die Freigabe ist abgelaufen oder wurde widerrufen.');
+
+                $teacher = Teacher::query()->whereKey($pending['teacher_id'])->where('school_id', $pending['school_id'])
+                    ->where('email', $pending['email'])->where('is_active', true)->lockForUpdate()->first();
+                abort_unless($teacher && $teacher->email === $pending['email'], 401, 'Die Einrichtung ist abgelaufen.');
+
+                $account = $this->createUserFromTeacher(['school_id' => $teacher->school_id, 'email' => $teacher->email]);
+                $account->verifyCurrentMailbox($teacher->email);
+                $account->assignRole('teacher');
+                $account->forceFill([
+                    'two_factor_secret' => $pending['secret'],
+                    'two_factor_confirmed_at' => now(),
+                    'two_factor_recovery_codes' => UserAuthenticator::newRecoveryCodes(),
+                ])->save();
+                abort_unless($cache->forget($key), 409, 'Die Freigabe ist abgelaufen.');
+
+                return $account;
+            });
+        });
+        abort_if($account === false, 429, 'Die Freigabe wird bereits verarbeitet.');
+
+        session()->forget(self::ENROLLMENT_SESSION);
+
+        return $account;
+    }
+
+    private function activationIsValid(int $teacherId, int $schoolId, string $digest, bool $lockIssuer = false): bool
+    {
+        $grant = Cache::store('database')->get($this->activationKey($teacherId));
+        if (! is_array($grant) || ! hash_equals($grant['digest'], $digest)) {
+            return false;
+        }
+
+        $issuer = User::query()->when($lockIssuer, fn ($query) => $query->lockForUpdate())->find($grant['issuer_id']);
+
+        return $issuer && $this->canAuthorizeEnrollment($issuer, $schoolId)
+            && hash_equals($grant['issuer_credentials'], app(ImpersonationSession::class)->credentialFingerprint($issuer));
+    }
+
+    private function canAuthorizeEnrollment(User $issuer, int $schoolId): bool
+    {
+        return (int) $issuer->school_id === $schoolId && $issuer->is_active && $issuer->confirmed_at !== null
+            && $issuer->hasRole('admin') && $issuer->hasEnabledTwoFactorAuthentication();
+    }
+
+    private function activationKey(int $teacherId): string
+    {
+        return 'teacher-enrollment-activation:'.$teacherId;
+    }
+
+    private function activationDigest(Teacher $teacher, string $code): string
+    {
+        return hash_hmac('sha256', $teacher->school_id.'|'.$teacher->email.'|'.$code, (string) config('app.key'));
     }
 
     public function sendCode(int $schoolId, string $email): void

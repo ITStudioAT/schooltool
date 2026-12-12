@@ -239,3 +239,26 @@ test('a school admin can recover a local account only with its current verified 
     $this->post("/admin/kontowiederherstellung/{$target->id}", $payload)->assertUnprocessable();
     expect(Hash::check('password', $target->fresh()->password))->toBeTrue();
 })->with([true, false]);
+
+test('an administrator can grant a single browser quota to an account without a verified mailbox or authenticator', function (): void {
+    $target = managedRecoveryAccount($this->other, 'user', ['email_verified_at' => null]);
+    $url = "/api/admin/users20/{$target->id}/recovery";
+    $mode = $this->schoolContext + ['mode' => 'password-throttle'];
+    $this->actingAs($this->actor, 'web')->postJson($url, $mode)->assertStatus(428);
+
+    confirmSensitiveAdminAction($this, $this->actor, ProfileSecurityConfirmation::MANAGED_PASSWORD_THROTTLE_RECOVERY,
+        $target->id, $this->schoolContext);
+    $token = $this->postJson($url, $mode)->assertOk()->json('token');
+    expect($token)->toHaveLength(32);
+    $this->postJson($url, $mode)->assertStatus(428);
+    Auth::guard('web')->logout();
+
+    $payload = ['school_id' => $this->other->id, 'email' => $target->email, 'token' => $token, 'method' => 'support'];
+    $this->post(route('password-throttle.verify'), ['email' => $this->target->email] + $payload)->assertUnprocessable();
+    $this->post(route('password-throttle.verify'), $payload)->assertOk()
+        ->assertSessionHas('login.password_throttle_proof.user_id', $target->id);
+    $this->assertGuest('web');
+    $this->post(route('password-throttle.verify'), $payload)->assertUnprocessable();
+    $this->assertDatabaseHas('admin_user_change_audits', ['event' => 'password_throttle_recovery_redeemed', 'target_id' => $target->id]);
+    Notification::assertNothingSent();
+});

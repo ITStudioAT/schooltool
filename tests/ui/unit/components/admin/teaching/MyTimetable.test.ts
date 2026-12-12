@@ -83,7 +83,8 @@ describe('MyTimetable automatic week selection', () => {
             ],
         }] as any
         const route = { path: '/admin/teaching', query: {} }
-        const mountTimetable = () => mount(MyTimetable, {
+        const mountTimetable = (v4Timetable = false) => mount(MyTimetable, {
+            props: { v4Timetable },
             global: {
                 mocks: { $route: route },
                 stubs: { ItsGridBox: { template: '<div><slot /></div>' }, VDivider: true, VListItemTitle: true },
@@ -609,6 +610,28 @@ describe('MyTimetable automatic week selection', () => {
             await flushPromises()
             expect((wrapper.vm as any).range).toBe('next_week')
             expect((wrapper.vm as any).filteredItems[0].date).toBe('2026-04-10')
+        } finally {
+            wrapper.unmount()
+            sessionStorage.clear()
+        }
+    })
+
+    it('uses the V4 table and default range without overwriting the old month and list view', async () => {
+        const { courseStore, route, mountTimetable } = prepareTimetable('2026-03-06T09:00:00Z')
+        const state = {
+            path: route.path, query: route.query, range: 'month', offset: 2,
+            viewMode: 'list', left: 0, top: 0, tableLeft: 0, tableTop: 0,
+        }
+        courseStore.rememberTimetableView(state)
+        courseStore.rememberTimetableView(state, true)
+        const wrapper = mountTimetable(true)
+        try {
+            await flushPromises()
+            expect((wrapper.vm as any).range).toBe('week')
+            expect((wrapper.vm as any).offset).toBe(0)
+            expect((wrapper.vm as any).activeViewMode).toBe('table')
+            expect(courseStore.getTimetableView(route.path, route.query)).toMatchObject({ range: 'month', viewMode: 'list' })
+            expect(courseStore.getTimetableView(route.path, route.query, true)).toMatchObject({ range: 'week', viewMode: 'table' })
         } finally {
             wrapper.unmount()
             sessionStorage.clear()

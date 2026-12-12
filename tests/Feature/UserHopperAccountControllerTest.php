@@ -3,7 +3,9 @@
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\HopperAuthentication;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -83,7 +85,7 @@ beforeEach(function () {
         'name' => '2025/2026',
     ]);
 
-    collect(['admin', 'teacher', 'user', 'lunch_admin', 'super_admin'])->each(
+    collect(['admin', 'teacher', 'studentstimetables_moderator', 'user', 'lunch_admin', 'super_admin'])->each(
         fn (string $role) => Role::firstOrCreate(['name' => $role, 'guard_name' => 'web'])
     );
 
@@ -96,7 +98,7 @@ beforeEach(function () {
         'password' => Hash::make('main-password'),
         'is_active' => true,
     ]);
-    $this->currentUser->assignRole('teacher');
+    $this->currentUser->assignRole('studentstimetables_moderator');
 
     $this->targetUser = User::factory()->create([
         'school_id' => $this->otherSchool->id,
@@ -107,7 +109,7 @@ beforeEach(function () {
         'password' => Hash::make('target-password'),
         'is_active' => true,
     ]);
-    $this->targetUser->assignRole('teacher');
+    $this->targetUser->assignRole('studentstimetables_moderator');
 });
 
 test('links two accounts after genuine same-browser login and allows fast hops in both directions', function () {
@@ -310,7 +312,7 @@ test('successful authentication at a different school does not finish pending en
         'school_id' => $this->thirdSchool->id,
         'schoolyear_id' => $this->thirdSchoolyear->id,
         'password' => Hash::make('third-password'),
-    ])->assignRole('teacher');
+    ])->assignRole('studentstimetables_moderator');
     carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', [
         'school_id' => $this->otherSchool->id,
@@ -352,7 +354,13 @@ test('unverified legacy bookmarks expose no identity and can be verified again b
     $this->assertDatabaseCount('hopper_verified_links', 1);
 });
 
-test('a fast hop to a privileged account requires its own recent authenticator proof in this browser', function () {
+test('a fast hop to a privileged account requires its own recent authenticator proof in this browser', function (bool $optIn, string $listenAddress, bool $extended, bool $proxy = false) {
+    config(['spa.local_hopper_proof_reuse' => $optIn]);
+    $this->withServerVariables(['SERVER_ADDR' => $listenAddress, 'REMOTE_ADDR' => '127.0.0.1']);
+    if ($proxy) {
+        $this->withHeader('X-Forwarded-For', '192.0.2.20');
+    }
+    $this->freezeTime();
     $this->targetUser->assignRole('admin');
     $secret = hopperAuthenticatorSecret($this->targetUser);
     carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
@@ -375,7 +383,7 @@ test('a fast hop to a privileged account requires its own recent authenticator p
     ])->assertNoContent());
     $this->assertAuthenticatedAs($this->currentUser, 'web');
 
-    $this->travel(1)->minute();
+    $this->travel($extended ? 1199 : 119)->seconds();
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
         'target_user_id' => $this->targetUser->id,
     ])->assertNoContent());
@@ -385,11 +393,36 @@ test('a fast hop to a privileged account requires its own recent authenticator p
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
         'target_user_id' => $this->currentUser->id,
     ])->assertNoContent());
-    $this->travel(1)->minute();
+    $this->travel(1)->seconds();
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
         'target_user_id' => $this->targetUser->id,
     ])->assertAccepted()->assertJsonPath('reauthentication_required', true));
     $this->assertGuest('web');
+})->with([
+    'default window' => [false, '127.0.0.1', false],
+    'opted in loopback keeps the original proof for exactly twenty minutes' => [true, '127.0.0.1', true],
+    'public listener ignores opt-in' => [true, '0.0.0.0', false],
+    'proxied request ignores opt-in' => [true, '127.0.0.1', false, true],
+]);
+
+test('production never records the local Hopp proof even if the switch is set', function () {
+    config(['spa.local_hopper_proof_reuse' => true]);
+    $environment = app()->environment();
+    $request = Request::create(config('app.url').'/api/admin/login_step_2', 'POST', server: [
+        'SERVER_ADDR' => '127.0.0.1',
+        'REMOTE_ADDR' => '127.0.0.1',
+        'HTTP_ORIGIN' => config('app.url'),
+    ]);
+    app()->instance('request', $request);
+    $session = app('session.store');
+    try {
+        app()->instance('env', 'production');
+        app(HopperAuthentication::class)->recordDirectLogin($session, $this->currentUser);
+    } finally {
+        app()->instance('env', $environment);
+    }
+
+    expect($session->get('auth.hopper.proofs.'.$this->currentUser->id.'.local_preview'))->toBeFalse();
 });
 
 test('bearer auth cannot start linking or switching browser accounts', function () {

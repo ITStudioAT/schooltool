@@ -66,19 +66,20 @@ class NumberSystemPlayerController extends Controller
                 $guest = NumberSystemGameGuest::query()->firstOrNew(['session_id' => $session->id, 'token_hash' => hash('sha256', $token)]);
                 if (! $guest->exists) {
                     abort_if($session->status === 'ended', 422, 'Diese Runde ist bereits beendet.');
-                    abort_if(NumberSystemGameGuest::query()->where('session_id', $session->id)->count() >= (int) config('schooltool.number_system_guest_limit', 80),
-                        429, 'Diese Runde hat bereits die maximale Zahl an Gästen erreicht.');
                     $guest->first_name = trim($data['display_name']);
                     $guest->save();
                 }
 
-                return [$this->games->join($guest, $data['code'], $data['team_name'] ?? null, $data['team_code'] ?? null), $guest];
+                $run = $this->games->join($guest, $data['code'], $data['team_name'] ?? null, $data['team_code'] ?? null);
+                app(NumberSystemPresence::class)->record($run, $guest);
+
+                return [$run, $guest];
             }, 3);
         } else {
             $student = $this->student();
             $run = $this->games->join($student, $data['code'], $data['team_name'] ?? null, $data['team_code'] ?? null);
+            app(NumberSystemPresence::class)->record($run, $student);
         }
-        app(NumberSystemPresence::class)->record($run, $student);
 
         return $this->respond(['run' => $this->games->state($run, $student)]);
     }
@@ -119,6 +120,10 @@ class NumberSystemPlayerController extends Controller
             'draft.*' => ['nullable']]);
         if (in_array($data['action'], ['draft', 'answer'], true)) {
             abort_unless(array_key_exists('draft', $data), 422, 'Der Eingabeentwurf fehlt.');
+        }
+
+        if ($student instanceof NumberSystemGameGuest) {
+            app(NumberSystemPresence::class)->record($run, $student);
         }
 
         return $this->respond(['run' => $this->games->mutate($run, $student, $data['action'], $data)]);

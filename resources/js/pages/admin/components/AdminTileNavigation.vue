@@ -1,30 +1,41 @@
 <template>
-    <div class="admin-tile-navigation">
-        <AdminTilePageHeader class="admin-tile-navigation__heading" title="Home" :subtitle="superAdmin ? 'Superadmin' : ''">
-            <div class="admin-tile-navigation__controls">
-                <div id="admin-dashboard-schoolyears" :ref="setSchoolyearTarget"></div>
-                <AdminTileDesignSetting v-if="superAdmin" compact />
-            </div>
-        </AdminTilePageHeader>
-
+    <div class="admin-tile-navigation" :class="{ 'admin-tile-navigation--teaching-preview': showTeachingPreview }">
         <div class="admin-tile-navigation__toolbar">
-            <div class="admin-tile-navigation__schemes" role="group" aria-label="Farbschema" :aria-busy="colorSchemePending">
-                <button
-                    v-for="scheme in adminTileColorSchemes"
-                    :key="scheme.value"
-                    class="admin-tile-navigation__scheme"
-                    :data-swatch="scheme.value"
-                    type="button"
-                    :aria-label="scheme.label"
-                    :title="scheme.label"
-                    :aria-pressed="colorScheme === scheme.value"
-                    :aria-disabled="colorSchemePending || undefined"
-                    @click="!colorSchemePending && $emit('update:color-scheme', scheme.value)">
-                    <v-icon class="admin-tile-navigation__choice-check" icon="mdi-check" size="14" aria-hidden="true" />
-                </button>
+            <div class="admin-tile-navigation__preferences">
+                <div class="admin-tile-navigation__schemes" role="group" aria-label="Farbschema" :aria-busy="colorSchemePending">
+                    <button
+                        v-for="scheme in adminTileColorSchemes"
+                        :key="scheme.value"
+                        class="admin-tile-navigation__scheme"
+                        :data-swatch="scheme.value"
+                        type="button"
+                        :aria-label="scheme.label"
+                        :title="scheme.label"
+                        :aria-pressed="colorScheme === scheme.value"
+                        :aria-disabled="colorSchemePending || undefined"
+                        @click="!colorSchemePending && $emit('update:color-scheme', scheme.value)">
+                        <v-icon class="admin-tile-navigation__choice-check" icon="mdi-check" size="14" aria-hidden="true" />
+                    </button>
+                </div>
+                <v-btn
+                    class="admin-tile-navigation__animation text-none"
+                    size="small"
+                    variant="outlined"
+                    role="switch"
+                    aria-label="Animationen"
+                    :aria-checked="animationsEnabled"
+                    :aria-disabled="animationsPending || undefined"
+                    :prepend-icon="animationsEnabled ? 'mdi-motion-play-outline' : 'mdi-motion-pause-outline'"
+                    @click="!animationsPending && emit('update:animations-enabled', !animationsEnabled)">
+                    Animationen {{ animationsEnabled ? 'ein' : 'aus' }}
+                </v-btn>
             </div>
 
-            <nav v-if="sections[0].items.length" class="admin-tile-navigation__actions" aria-label="Kontofunktionen">
+            <nav
+                v-if="sections[0].items.length"
+                class="admin-tile-navigation__actions"
+                :class="{ 'admin-tile-navigation__actions--profile-address': profileEmail }"
+                aria-label="Kontofunktionen">
                 <AdminMenuTile
                     v-for="item in sections[0].items"
                     :key="menuKey(item)"
@@ -33,7 +44,11 @@
                     variant="compact"
                     :disabled="disabled"
                     @navigate-menu-route="$emit('navigate-menu-route', $event)"
-                    @call-item-click="$emit('call-item-click', $event)" />
+                    @call-item-click="$emit('call-item-click', $event)">
+                    <template v-if="item.to === '/admin/profile' && profileEmail" #additional-detail>
+                        <bdi dir="ltr" class="admin-tile-navigation__profile-email">{{ profileEmail.slice(0, profileEmailBreak) }}<wbr />{{ profileEmail.slice(profileEmailBreak) }}</bdi>
+                    </template>
+                </AdminMenuTile>
             </nav>
         </div>
 
@@ -45,7 +60,6 @@
                         v-for="item in section.items"
                         :key="menuKey(item)"
                         :item="item"
-                        :description="descriptions[menuKey(item)]"
                         :icon="menuKey(item) === '/admin/helpers' ? 'mdi-widgets-outline' : undefined"
                         :disabled="disabled"
                         @navigate-menu-route="$emit('navigate-menu-route', $event)"
@@ -58,23 +72,26 @@
 
 <script setup>
 import { computed } from 'vue'
+import { teachingPreviewTarget } from '@/composables/adminTeachingPreview'
 import AdminMenuTile from '@/pages/admin/components/AdminMenuTile.vue'
-import AdminTilePageHeader from '@/pages/admin/components/AdminTilePageHeader.vue'
-import AdminTileDesignSetting from '@/pages/admin/settings/components/AdminTileDesignSetting.vue'
 import { adminTileColorSchemes } from '@/helpers/adminTileColorScheme'
 
 const props = defineProps({
     menu: { type: Array, required: true },
     accountEmail: { type: String, default: '' },
-    superAdmin: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
     colorScheme: { type: String, default: 'light' },
     colorSchemePending: { type: Boolean, default: false },
+    animationsEnabled: { type: Boolean, default: true },
+    animationsPending: { type: Boolean, default: false },
+    showTeachingPreview: { type: Boolean, default: false },
 })
-const emit = defineEmits(['navigate-menu-route', 'call-item-click', 'set-schoolyear-target', 'update:color-scheme'])
+const emit = defineEmits(['navigate-menu-route', 'call-item-click', 'update:color-scheme', 'update:animations-enabled'])
 
+const profileEmail = computed(() => props.accountEmail.trim())
+const profileEmailBreak = computed(() => profileEmail.value.lastIndexOf('@') + 1)
 const profileName = computed(() => {
-    const [localPart, domain] = props.accountEmail.trim().split('@', 2)
+    const [localPart, domain] = profileEmail.value.split('@', 2)
     if (!localPart || !domain) return ''
 
     return localPart.split('+', 1)[0]
@@ -86,11 +103,11 @@ const profileName = computed(() => {
 })
 
 const layout = [
-    { destinations: ['Hopp', '/admin/profile', 'logout'] },
+    { destinations: ['/admin/profile', 'logout'] },
     {
         title: 'Unterricht und Lernen',
         color: 'tiles-teaching',
-        destinations: ['/admin/teaching', '/admin/teaching-tools/multiple-choice', '/admin/nachhilfe', '/admin/aba', '/admin/spiele'],
+        destinations: ['/admin/teaching', '/admin/teaching-tools/multiple-choice', '/admin/nachhilfe', '/admin/aba', '/admin/spiele', teachingPreviewTarget],
     },
     {
         title: 'Schulbetrieb',
@@ -103,39 +120,26 @@ const layout = [
     },
 ]
 
-const descriptions = {
-    '/admin': 'Version, Konto und Systemstatus',
-    '/admin/teaching': 'Kurse und Leistungen',
-    '/admin/teaching-tools/multiple-choice': 'Tests und Werkzeuge',
-    '/admin/nachhilfe': 'Nachhilfe verwalten',
-    '/admin/aba': 'Abschließende Arbeiten',
-    '/admin/spiele': 'Spiele verwalten',
-    '/admin/register_system': 'Anmeldungen verwalten',
-    '/admin/students-timetables': 'Schülerstundenpläne',
-    '/admin/materials': 'Klassische Materialablage',
-    '/admin/materials-v2': 'Materialien und Bereiche',
-    '/admin/restaurant': 'Bestellungen verwalten',
-    '/admin/settings': 'Schule und System',
-    '/admin/speicher': 'Dateispeicher prüfen',
-    '/admin/helpers': 'Matura und Wahlen',
-    '/documentation/index.html': 'Anleitungen öffnen',
-}
-
 function menuKey(item) {
+    if (item.to === teachingPreviewTarget) return teachingPreviewTarget
     return item.to?.split('?')[0] ?? item.href ?? item.click ?? item.title
-}
-
-function setSchoolyearTarget(target) {
-    emit('set-schoolyear-target', target)
 }
 
 const sections = computed(() => {
     const remaining = new Map(props.menu
-        .filter((item) => item.to || item.href || item.click || item.children?.length)
+        .filter((item) => menuKey(item) !== 'Hopp' && (item.to || item.href || item.click || item.children?.length))
         .map((item) => [
             menuKey(item),
             item.to === '/admin' ? { ...item, title: 'Übersicht', icon: 'mdi-view-dashboard-outline' } : item,
         ]))
+    if (props.showTeachingPreview) {
+        remaining.set(teachingPreviewTarget, {
+            title: 'Lehr-Seite',
+            icon: 'mdi-presentation',
+            to: teachingPreviewTarget,
+            is_active: true,
+        })
+    }
     const grouped = layout.map((section) => {
         const items = section.destinations.flatMap((destination) => {
             const item = remaining.get(destination)
@@ -159,25 +163,32 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
     color: var(--v4-ink);
 }
 
-.admin-tile-navigation > .admin-tile-navigation__heading {
-    min-height: 108px;
-    gap: 12px;
-    padding-block: 12px;
-}
-
-.admin-tile-navigation__heading :deep(p) { margin-top: 5px; }
-
-.admin-tile-navigation__controls {
-    display: grid;
-    min-width: 0;
-}
-
 .admin-tile-navigation__toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 11px 20px;
-    margin-top: 10px;
+}
+
+.admin-tile-navigation__preferences {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    min-width: 0;
+}
+
+.admin-tile-navigation__animation {
+    min-height: 36px;
+    border-color: var(--v4-line);
+    color: var(--v4-ink);
+    background: var(--v4-card);
+    letter-spacing: 0;
+}
+
+.admin-tile-navigation__animation[aria-checked='true'] {
+    color: var(--v4-teaching-ink);
+    background: var(--v4-teaching-tint);
 }
 
 .admin-tile-navigation__schemes {
@@ -240,6 +251,13 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 }
 
+.admin-tile-navigation__profile-email {
+    color: var(--v4-muted);
+    font-size: .85rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
 .admin-tile-navigation__modules { display: grid; gap: 22px; margin-top: 25px; }
 .admin-tile-navigation__modules h2 {
     display: flex;
@@ -254,10 +272,11 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
 .admin-tile-navigation__modules h2::after { content: ''; height: 1px; flex: 1; background: var(--v4-line); }
 .admin-tile-navigation__grid { grid-template-columns: repeat(var(--section-columns, 5), minmax(0, 1fr)); }
 .tiles-teaching { --tile-ink: var(--v4-teaching-ink); --tile-tint: var(--v4-teaching-tint); }
+.admin-tile-navigation--teaching-preview .tiles-teaching { --section-columns: 6; }
 .tiles-system { --tile-ink: var(--v4-system-ink); --tile-tint: var(--v4-system-tint); --section-columns: 6; }
 
 @media (max-width: 1099px) {
-    .tiles-system { --section-columns: 3; }
+    .tiles-system, .admin-tile-navigation--teaching-preview .tiles-teaching { --section-columns: 3; }
 }
 
 @media (max-width: 900px) {
@@ -268,5 +287,6 @@ const moduleSections = computed(() => sections.value.slice(1).filter((section) =
     .admin-tile-navigation { padding-top: 12px; }
     .admin-tile-navigation__actions, .admin-tile-navigation__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .admin-tile-navigation__actions > :last-child:nth-child(3) { grid-column: 1 / -1; }
+    .admin-tile-navigation__actions--profile-address { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

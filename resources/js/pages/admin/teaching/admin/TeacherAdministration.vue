@@ -29,7 +29,7 @@
         </v-col>
     </slot>
 
-    <v-row class="w-100 ma-0" dense>
+    <v-row class="w-100 ma-0" :class="{ 'teaching-content': v4Layout }" dense>
         <Teachers v-if="selectedPanel === 'teachers'" :hide-back-button="true" />
         <Synchronisation v-else-if="selectedPanel === 'synchronisation'" />
         <v-col v-else cols="12" md="6" lg="7" xl="4">
@@ -53,6 +53,7 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 import { administration as teachingAdministration } from '@/routes/admin/teaching'
 
 const props = defineProps({
+    v4Layout: Boolean,
     navigationLocked: { type: Boolean, default: false },
 })
 

@@ -25,6 +25,7 @@
 
         <CurriculaOverview
             v-else-if="sub_action === 'overview' && !selectedCurriculum"
+            :v4-layout="v4Layout"
             @select="openCurriculum" />
 
         <CurriculumDetail
@@ -52,6 +53,7 @@ const CurriculaPrint = defineAsyncComponent(() => import('./CurriculaPrint.vue')
 export default {
     name: 'TeachingCurricula',
     components: { CurriculaOverview, CurriculumDetail, CurriculaPrint },
+    props: { v4Layout: Boolean },
     data() {
         return {
             curriculumStore: useCurriculumStore(),

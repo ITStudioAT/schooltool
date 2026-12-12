@@ -16,6 +16,7 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseBehaviourEntry;
+use App\Models\TeachingCourseStudent;
 use App\Models\TeachingCourseStudentCategoryEvaluation;
 use App\Models\TeachingCourseStudentEntry;
 use App\Models\TeachingCourseWork;
@@ -190,6 +191,60 @@ describe('authorization', function () {
 // ============================================================================
 // Search116 Response Structure Tests
 // ============================================================================
+
+test('V4 name search finds multi-part names in both orders and keeps existing search modes', function () {
+    $student = Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'first_name' => 'Anna Maria',
+        'last_name' => 'von Muster',
+        'class' => '5A',
+        'email' => 'anna.von-muster@beispiel.test',
+        'mother_name' => null,
+        'father_name' => null,
+    ]);
+
+    $this->actingAs($this->admin, 'sanctum');
+    $endpoint = '/api/admin/teaching/search116';
+    foreach (['von Muster Anna Maria', "Anna\tMaria   von Muster", 'Muster', '5A', 'anna.von-muster@beispiel.test'] as $term) {
+        $this->getJson($endpoint.'?'.http_build_query(['full_name' => 1, 'search_string' => $term]))
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $student->id);
+    }
+
+    $this->getJson($endpoint.'?'.http_build_query(['search_string' => 'Anna Maria von Muster']))
+        ->assertOk()->assertJsonCount(0, 'data');
+});
+
+test('V4 name search obeys teacher course membership and hidden contact fields', function () {
+    $member = Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'first_name' => 'Kim',
+        'last_name' => 'Testperson',
+        'mother_name' => 'Alex Muster',
+        'exists_date' => now()->toDateString(),
+    ]);
+    Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'first_name' => 'Kim',
+        'last_name' => 'Testperson',
+        'exists_date' => now()->toDateString(),
+    ]);
+    $course = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id,
+    ]);
+    TeachingCourseStudent::query()->create(['teaching_course_id' => $course->id, 'import116_id' => $member->id]);
+
+    $this->actingAs($this->teacher, 'sanctum');
+    $this->getJson('/api/admin/teaching/search116?full_name=1&search_string=Kim+Testperson')
+        ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $member->id)
+        ->assertJsonMissingPath('data.0.mother_name');
+    $this->getJson('/api/admin/teaching/search116?full_name=1&search_string=Alex+Muster')
+        ->assertOk()->assertJsonCount(0, 'data');
+});
 
 describe('response structure', function () {
     test('returns correct JSON structure with data and meta', function () {

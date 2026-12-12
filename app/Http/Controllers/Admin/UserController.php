@@ -40,6 +40,7 @@ use App\Services\AdminService;
 use App\Services\ImpersonationSession;
 use App\Services\ManagedAccountRecovery;
 use App\Services\ManagedAuthenticatorRecovery;
+use App\Services\ManagedPasswordThrottleRecovery;
 use App\Services\PersonalTeachingBackupRecoveryService;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\SpecialistAdminSetup;
@@ -79,12 +80,14 @@ class UserController extends Controller
         }
         $context = null;
         $purpose = $request->input('purpose');
-        if ($purpose === ProfileSecurityConfirmation::MANAGED_ACCOUNT_RECOVERY) {
+        if (in_array($purpose, [ProfileSecurityConfirmation::MANAGED_ACCOUNT_RECOVERY, ProfileSecurityConfirmation::MANAGED_PASSWORD_THROTTLE_RECOVERY], true)) {
             $targetId = $request->validate(['target_id' => ['required', 'integer', 'min:1']])['target_id'];
             $schoolId = UserAdministrationSchool::resolve($request, $user, 'context.school_id');
             $target = User::where('school_id', $schoolId)->findOrFail($targetId);
             Gate::forUser($user)->authorize('updateManagedAccount', [$target, $schoolId]);
-            $context = app(ManagedAccountRecovery::class)->confirmationContext($target);
+            $context = $purpose === ProfileSecurityConfirmation::MANAGED_ACCOUNT_RECOVERY
+                ? app(ManagedAccountRecovery::class)->confirmationContext($target)
+                : app(ManagedPasswordThrottleRecovery::class)->confirmationContext($user, $target);
         }
         if ($purpose === ProfileSecurityConfirmation::MANAGED_AUTHENTICATOR_RECOVERY) {
             abort_unless($user->hasRole('super_admin'), 403);
@@ -365,6 +368,7 @@ class UserController extends Controller
             'login_ip' => $user->login_ip,
             'can_invite_specialist' => $setup->eligible($user),
             'can_recover_account' => $recovery->eligible($user),
+            'can_release_password_throttle' => app(ManagedPasswordThrottleRecovery::class)->eligible($request->user(), $user),
             'can_recover_authenticator' => $authenticatorRecovery->canIssueFor($request->user(), $user),
         ])->header('Cache-Control', 'no-store');
     }
@@ -565,7 +569,11 @@ class UserController extends Controller
             ])->header('Cache-Control', 'no-store');
         }
 
-        return response()->json(UserListResource::make($user))->header('Cache-Control', 'no-store');
+        $details = $request->user()->hasAnyRole(['admin', 'super_admin'])
+            ? UserListResource::make($user)
+            : $user->only(['id', 'first_name', 'last_name', 'schoolclass']);
+
+        return response()->json($details)->header('Cache-Control', 'no-store');
     }
 
     public function update(UpdateUserRequest $request, User $user, UserService $service)

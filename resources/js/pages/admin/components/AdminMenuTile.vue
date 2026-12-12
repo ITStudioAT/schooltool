@@ -32,9 +32,10 @@
         <v-icon class="admin-menu-tile__icon" :icon="icon || item.icon" aria-hidden="true" />
         <span class="admin-menu-tile__copy">
             <strong>{{ item.title }}</strong>
-            <span v-if="item.status_title || item.subtitle || description" class="admin-menu-tile__detail">
-                {{ item.status_title || item.subtitle || description }}
+            <span v-if="item.status_title || accountDetail" class="admin-menu-tile__detail">
+                {{ item.status_title || accountDetail }}
             </span>
+            <slot name="additional-detail" />
         </span>
         <v-icon
             class="admin-menu-tile__trailing"
@@ -56,6 +57,7 @@ const props = defineProps({
 const emit = defineEmits(['navigate-menu-route', 'call-item-click'])
 const isDisabled = computed(() => props.disabled || !props.item.is_active)
 const variantClass = computed(() => `admin-menu-tile--${props.variant}`)
+const accountDetail = computed(() => props.variant === 'compact' ? props.item.subtitle || props.description : '')
 
 function activate(item) {
     if (props.disabled || !item.is_active) return
@@ -90,10 +92,11 @@ function activate(item) {
 .admin-menu-tile:hover:not(:disabled) { border-color: var(--v4-emphasis, #7f9e89); background: var(--v4-hover, #f9fcfa); }
 .admin-menu-tile:focus-visible { outline: 2px solid var(--v4-emphasis, #1d5c44); outline-offset: 3px; }
 .admin-menu-tile:disabled { background: var(--v4-disabled, #edf2ee); color: var(--v4-muted, #40574c); cursor: default; }
-.admin-menu-tile--module { min-height: 115px; }
+.admin-menu-tile--module { min-height: 88px; }
 .admin-menu-tile__copy { display: flex; min-width: 0; flex-direction: column; gap: 5px; }
 .admin-menu-tile--compact .admin-menu-tile__copy { gap: 2px; }
 .admin-menu-tile strong { font-size: 1.05rem; line-height: 1.25; overflow-wrap: anywhere; }
+.admin-menu-tile--module strong { font-weight: 400; }
 .admin-menu-tile__detail { color: var(--v4-muted, #4a6057); font-size: .85rem; line-height: 1.3; overflow-wrap: anywhere; }
 
 .admin-menu-tile__icon {

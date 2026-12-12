@@ -1354,3 +1354,15 @@ test('lunch admin can start 2FA setup for own profile', function () {
     ])->assertStatus(200)
         ->assertJsonFragment(['result' => TwoFaResult::TWO_FA_EMAIL_IS_NEW]);
 });
+
+test('school directory users cannot see another account security metadata', function (string $role) {
+    $school = School::factory()->create();
+    $actor = User::factory()->create(['school_id' => $school->id]);
+    $actor->assignRole(Role::findOrCreate($role, 'web'));
+    $target = User::factory()->create(['school_id' => $school->id, 'login_at' => now(), 'is_2fa' => true]);
+
+    $this->actingAs($actor, 'sanctum')->getJson('/api/admin/users/'.$target->id)->assertOk()
+        ->assertJsonPath('id', $target->id)
+        ->assertJsonMissingPath('email')->assertJsonMissingPath('login_at')
+        ->assertJsonMissingPath('roles')->assertJsonMissingPath('is_2fa');
+})->with(['teacher', 'register_admin']);

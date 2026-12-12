@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Http\Controllers\PasswordThrottleRecoveryController;
 use App\Http\Middleware\RestrictModuleSession;
+use App\Http\Middleware\ThrottleAccountPassword;
 use App\Listeners\StudentTimetableV3SessionSubscriber;
 use App\Listeners\TeachingAssessmentRelaySubscriber;
 use App\Listeners\TwoFactorSecuritySubscriber;
@@ -12,6 +14,7 @@ use App\Services\EmailAliasResolver;
 use App\Services\ImpersonationSession;
 use App\Services\OvhProductionStorage;
 use App\Services\ProfileSecurityConfirmation;
+use App\Services\RestaurantHomepageAuthService;
 use App\Services\SchoolToolModuleStatusService;
 use App\Services\SchoolUserLicenceAssignmentService;
 use App\Services\SchoolyearService;
@@ -160,17 +163,21 @@ class AppServiceProvider extends ServiceProvider
             $identity = data_get($request->all(), 'data.email')
                 ?? $request->input('email')
                 ?? data_get($request->all(), 'data.user_id')
-                ?? $request->input('user_id')
-                ?? 'unknown';
-            $identity = is_scalar($identity) ? $identity : 'invalid';
-            $identity = Str::lower(trim((string) $identity));
+                ?? $request->input('user_id');
+            $identity = is_scalar($identity) ? Str::lower(trim((string) $identity)) : '';
             $ip = (string) $request->ip();
             $endpoint = $request->path();
+            $browser = $request->hasSession() ? hash('sha256', $request->session()->getId()) : null;
 
-            return [
-                Limit::perMinute(10)->by("authentication:{$endpoint}|{$identity}|{$ip}"),
-                Limit::perMinute(60)->by("authentication-ip:{$ip}"),
-            ];
+            $limits = [Limit::perMinute(240)->by("authentication-endpoint-ip:{$endpoint}|{$ip}")];
+            if ($identity !== '') {
+                $limits[] = Limit::perMinute(10)->by("authentication:{$endpoint}|{$identity}|{$ip}");
+            }
+            if ($browser !== null) {
+                $limits[] = Limit::perMinute(20)->by('authentication-browser:'.$browser);
+            }
+
+            return $limits;
         });
 
         RateLimiter::for('restaurant-public-pdf', fn (Request $request): array => [
@@ -179,17 +186,21 @@ class AppServiceProvider extends ServiceProvider
         ]);
 
         RateLimiter::for('account-password', function (Request $request): array {
+            $restaurant = $request->is('api/homepage/restaurant/login_with_password');
             [$email, $school] = match (true) {
                 $request->is('api/admin/login_step_2', 'api/admin/login_step_3') => [$request->input('data.email'), $request->input('data.school.id')],
-                $request->is('api/homepage/restaurant/login_with_password') => [$request->input('data.email'), $request->input('data.school_id')],
+                $restaurant => [$request->input('data.email'), $request->input('data.school_id')],
                 default => [$request->input('email'), $request->input('school_id')],
             };
             if (! is_string($email) || strlen($email) > 255 || ! is_scalar($school)
                 || filter_var($school, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
                 return [];
             }
-            $userId = User::query()->where('school_id', (int) $school)->where('email', trim($email))->value('id');
-            $account = $userId !== null ? 'user:'.$userId : 'address:'.hash('sha256', (int) $school.'|'.Str::lower(trim($email)));
+            $user = $restaurant
+                ? app(RestaurantHomepageAuthService::class)->passwordAccountForLimit((int) $school, $email, $request->input('data.user_id'))
+                : User::query()->where('school_id', (int) $school)->where('email', trim($email))->first();
+            $account = $user ? 'user:'.$user->id : 'address:'.hash('sha256', (int) $school.'|'.Str::lower(trim($email)));
+            $request->attributes->set(ThrottleAccountPassword::ACCOUNT_ATTRIBUTE, $account);
             $failedPassword = static function (Response $response): bool {
                 if ($response->getStatusCode() === 401) {
                     return true;
@@ -199,22 +210,30 @@ class AppServiceProvider extends ServiceProvider
                 return in_array($data['status'] ?? null, ['password_not_valid', 'RETRY_PASSWORD'], true);
             };
 
+            if ($user && PasswordThrottleRecoveryController::hasProof($request, $user)) {
+                return [Limit::perMinutes(10, 5)->by('account-password-verified:'.$account)->after($failedPassword)];
+            }
+
+            $blocked = static fn (Request $request, array $headers): JsonResponse => response()->json([
+                'message' => 'Zu viele Fehlversuche. Öffnen Sie /anmeldung-freigeben, um die Kennwortanmeldung in diesem Browser freizugeben.',
+                'recovery_url' => route('password-throttle.show', absolute: false),
+            ], 429, $headers + ['Cache-Control' => 'no-store']);
+
             return [
-                Limit::perMinutes(3, 12)->by('account-password-short:'.$account)->after($failedPassword),
-                Limit::perMinutes(15, 30)->by('account-password-long:'.$account)->after($failedPassword),
+                Limit::perMinutes(3, 12)->by('account-password-short:'.$account)->after($failedPassword)->response($blocked),
+                Limit::perMinutes(15, 30)->by('account-password-long:'.$account)->after($failedPassword)->response($blocked),
             ];
         });
 
-        RateLimiter::for('two-factor-challenge', function (Request $request) {
-            $userId = $request->hasSession()
-                ? (string) $request->session()->get('login.id', 'missing')
-                : 'missing:'.$request->ip();
+        foreach (['two-factor-challenge', 'two-factor-passkey-options'] as $phase) {
+            RateLimiter::for($phase, function (Request $request) use ($phase): Limit {
+                $userId = $request->hasSession() ? $request->session()->get('login.id') : null;
 
-            return [
-                Limit::perMinute(5)->by("two-factor-challenge-user:{$userId}"),
-                Limit::perMinute(30)->by('two-factor-challenge-ip:'.$request->ip()),
-            ];
-        });
+                return $userId === null
+                    ? Limit::perMinute(30)->by($phase.':anonymous:'.$request->ip())
+                    : Limit::perMinute(5)->by($phase.':user:'.$userId);
+            });
+        }
 
         RateLimiter::for('two-factor-management', function (Request $request) {
             $userId = (string) ($request->user()?->getAuthIdentifier() ?? 'missing');

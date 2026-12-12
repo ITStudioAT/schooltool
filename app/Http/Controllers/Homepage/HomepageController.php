@@ -24,6 +24,7 @@ use App\Http\Resources\Homepage\UserResource;
 use App\Models\Import116;
 use App\Models\Licence;
 use App\Models\School;
+use App\Models\SchoolTool;
 use App\Models\User;
 use App\Services\AdminEmailCodes;
 use App\Services\AdminService;
@@ -238,6 +239,8 @@ class HomepageController extends Controller
         abort_unless($user->is_active, 423, 'Benutzer ist gesperrt.');
         abort_unless($user->confirmed_at || Import116::where('email', $user->email)
             ->where('school_id', $user->school_id)
+            ->whereIn('schoolyear_id', SchoolTool::query()->where('school_id', $user->school_id)->select('active_schoolyear_id'))
+            ->whereNotNull('exists_date')
             ->exists(), 423, 'Benutzer ist noch nicht bestätigt.');
     }
 

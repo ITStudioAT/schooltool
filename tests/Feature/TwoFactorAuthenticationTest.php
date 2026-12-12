@@ -4,8 +4,11 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\ImpersonationSession;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -201,7 +204,7 @@ test('recovery codes require confirmation can be regenerated and old codes stop 
 });
 
 test('a non-privileged user can cancel pending setup and disable confirmed two factor authentication', function () {
-    $this->user->syncRoles([Role::findOrCreate('teacher', 'web')]);
+    $this->user->syncRoles([Role::findOrCreate('studentstimetables_moderator', 'web')]);
     $this->user->forceFill([
         'two_factor_secret' => encrypt(TWO_FACTOR_SECRET),
         'two_factor_recovery_codes' => encrypt(json_encode(['pending-code'])),
@@ -537,4 +540,133 @@ test('sensitive two factor attributes are hidden from serialization', function (
 
     expect($this->user->fresh()->toArray())
         ->not->toHaveKeys(['two_factor_secret', 'two_factor_recovery_codes']);
+});
+
+test('invalid login forms retain the address but never flash nested authentication data', function () {
+    $email = 'address@example.test';
+    $this->from('/admin/login')->post('/api/admin/login_step_2', ['data' => [
+        'email' => $email,
+        'password' => 'synthetic-password',
+        'token_2fa' => '000000',
+        'passkey' => 'synthetic-assertion',
+        'token' => 'synthetic-invitation',
+        'credential' => 'synthetic-passkey-data',
+        'password_repeat' => 'synthetic-password',
+        'login_code' => '000000',
+        'school' => ['id' => $this->school->id],
+    ], 'password_repeat' => 'synthetic-password', 'login_code' => '000000'])->assertRedirect('/admin/login')
+        ->assertSessionHasErrors('data.step')
+        ->assertSessionHas('_old_input.data.email', $email)
+        ->assertSessionMissing('_old_input.data.password')
+        ->assertSessionMissing('_old_input.data.token_2fa')
+        ->assertSessionMissing('_old_input.data.passkey')
+        ->assertSessionMissing('_old_input.data.token')
+        ->assertSessionMissing('_old_input.data.credential')
+        ->assertSessionMissing('_old_input.password_repeat')->assertSessionMissing('_old_input.data.password_repeat')
+        ->assertSessionMissing('_old_input.login_code')->assertSessionMissing('_old_input.data.login_code');
+});
+
+test('verified mailbox grants the same browser a separate password quota without skipping MFA', function () {
+    Notification::fake();
+    confirmedTwoFactorUser($this->user);
+    $this->user->verifyCurrentMailbox($this->user->email);
+    $account = ['email' => $this->user->email, 'school_id' => $this->school->id];
+    $payload = ['data' => ['step' => 'LOGIN_ENTER_PASSWORD', 'email' => $account['email'],
+        'school' => ['id' => $account['school_id']], 'password' => 'password']];
+    $counter = md5('account-password'.'account-password-short:user:'.$this->user->id);
+    app(RateLimiter::class)->increment($counter, decaySeconds: 180, amount: 12);
+    $this->postJson('/api/admin/login_step_2', $payload)->assertTooManyRequests()->assertJsonPath('recovery_url', '/anmeldung-freigeben');
+
+    $start = $this->post(route('password-throttle.send'), $account)->assertOk();
+    carryAdminSessionCookie($this, $start);
+    $response = $this->post(route('password-throttle.verify'), $account + ['code' => lastAdminEmailCode()])->assertOk();
+    carryAdminSessionCookie($this, $response);
+    $this->assertGuest('web');
+    $this->postJson('/api/admin/login_step_2', $payload)->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    $this->assertGuest('web');
+    app('session.store')->flush();
+    $this->withUnencryptedCookie(config('session.cookie'), bin2hex(random_bytes(20)));
+    $this->postJson('/api/admin/login_step_2', $payload)->assertTooManyRequests();
+});
+
+test('an enrolled authenticator can restore the password quota without an email or an authenticated session', function () {
+    $this->freezeTime();
+    Notification::fake();
+    confirmedTwoFactorUser($this->user);
+    $this->user->forceFill(['email_verified_at' => null])->save();
+    $account = ['email' => $this->user->email, 'school_id' => $this->school->id];
+    $payload = ['data' => ['step' => 'LOGIN_ENTER_PASSWORD', 'email' => $account['email'],
+        'school' => ['id' => $account['school_id']], 'password' => 'password']];
+    $counter = md5('account-password'.'account-password-short:user:'.$this->user->id);
+    app(RateLimiter::class)->increment($counter, decaySeconds: 180, amount: 12);
+    $this->postJson('/api/admin/login_step_2', $payload)->assertTooManyRequests();
+
+    $start = $this->post(route('password-throttle.send'), $account + ['method' => 'authenticator'])->assertOk();
+    carryAdminSessionCookie($this, $start);
+    $code = (new Google2FA)->getCurrentOtp(TWO_FACTOR_SECRET);
+    $this->post(route('password-throttle.authenticator'), $account + ['password' => 'wrong-password', 'authenticator_code' => $code])->assertUnprocessable();
+    $response = $this->post(route('password-throttle.authenticator'), $account + ['password' => 'password', 'authenticator_code' => $code])->assertOk();
+    carryAdminSessionCookie($this, $response);
+    Notification::assertNothingSent();
+    $this->assertGuest('web');
+    $this->postJson('/api/admin/login_step_2', $payload)->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    $this->assertGuest('web');
+});
+
+test('school network authentication buckets separate the login steps and browsers', function () {
+    $limiter = app(RateLimiter::class)->limiter('authentication');
+    $emailInput = ['email' => 'synthetic@example.test'];
+    $start = Request::create('/api/homepage/student/login_step_email', 'POST', $emailInput);
+    $verify = Request::create('/api/homepage/student/login_step_code', 'POST', $emailInput);
+    $start->setLaravelSession(app('session.store'));
+    $limits = $limiter($start);
+
+    expect($limits[0]->maxAttempts)->toBe(240)
+        ->and($limits[0]->key)->not->toBe($limiter($verify)[0]->key)
+        ->and($limits[1]->maxAttempts)->toBe(10)
+        ->and($limits[2]->maxAttempts)->toBe(20);
+
+    $codeStep = Request::create('/api/admin/authenticator-enrollment', 'POST');
+    $codeStep->setLaravelSession(app('session.store'));
+    $firstBrowser = $limiter($codeStep);
+    $codeStep->session()->setId(str_repeat('b', 40));
+    $secondBrowser = $limiter($codeStep);
+    expect($firstBrowser)->toHaveCount(2)
+        ->and($firstBrowser[0]->key)->toBe($secondBrowser[0]->key)
+        ->and($firstBrowser[1]->key)->not->toBe($secondBrowser[1]->key);
+});
+
+test('a password check reserves the same account across both admin login routes', function (): void {
+    confirmedTwoFactorUser($this->user);
+    $payload = ['data' => ['step' => 'LOGIN_ENTER_PASSWORD', 'email' => $this->user->email,
+        'school' => ['id' => $this->school->id], 'password' => 'password']];
+    $reservation = Cache::store('database')->lock('account-password-in-flight:user:'.$this->user->id, 30);
+    expect($reservation->get())->toBeTrue();
+    try {
+        $this->postJson('/api/admin/login_step_2', $payload)->assertTooManyRequests()->assertHeader('Retry-After', '1');
+        $this->postJson('/api/admin/login_step_3', $payload)->assertTooManyRequests();
+    } finally {
+        $reservation->release();
+    }
+
+    $this->postJson('/api/admin/login_step_2', $payload)->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+});
+
+test('passkey preparation and MFA checks have separate budgets for accounts on a shared network', function (): void {
+    $request = Request::create('/api/admin/two-factor-challenge', 'POST');
+    $session = app('session.store');
+    $request->setLaravelSession($session);
+    $limiter = app(RateLimiter::class);
+    $verify = $limiter->limiter('two-factor-challenge');
+    $prepare = $limiter->limiter('two-factor-passkey-options');
+
+    $session->put('login.id', $this->user->id);
+    $first = $verify($request);
+    expect($first->key)->not->toBe($prepare($request)->key)->and($first->maxAttempts)->toBe(5);
+
+    $session->put('login.id', $this->user->id + 1);
+    expect($verify($request)->key)->not->toBe($first->key);
+
+    $session->forget('login.id');
+    expect($verify($request)->maxAttempts)->toBe(30);
 });

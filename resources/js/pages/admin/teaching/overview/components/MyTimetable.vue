@@ -1,5 +1,15 @@
 <template>
-    <ItsGridBox variant="overview" color="primary" title="Stundenplan" icon="mdi-calendar-clock" class="w-100" :disabled="action != ''">
+    <ItsGridBox
+        variant="overview"
+        color="primary"
+        title="Stundenplan"
+        icon="mdi-calendar-clock"
+        class="w-100 teaching-timetable"
+        :class="{ 'teaching-timetable--v4': v4Timetable }"
+        :hide-header="v4Timetable"
+        :role="v4Timetable ? 'region' : undefined"
+        :aria-label="v4Timetable ? 'Stundenplan' : undefined"
+        :disabled="action != ''">
         <template #header-actions>
             <div class="d-flex flex-wrap align-center ga-2">
             <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-calendar-plus" @click="$refs.personalAppointments.open()">Termin hinzufügen</v-btn>
@@ -14,33 +24,42 @@
             @loaded="appointmentDefinitions = $event" @load-error="appointmentLoadError = $event" />
         <v-card tile flat color="transparent" class="w-100">
             <v-card-text class="text-body-1 d-flex flex-column ga-2">
-                <v-btn-toggle v-model="rangeSelection" mandatory color="primary" class="w-100 timetable-range-toggle">
-                    <v-btn :value="RANGE_TODAY">Heute</v-btn>
-                    <v-btn :value="RANGE_WEEK">Diese Woche</v-btn>
-                    <v-btn :value="RANGE_NEXT_WEEK">Nächster Unterricht</v-btn>
-                    <v-btn :value="RANGE_MONTH">Dieser Monat</v-btn>
-                    <v-btn :value="RANGE_CURRENT_SEMESTER">{{ currentSemesterButtonLabel }}</v-btn>
-                </v-btn-toggle>
-
-                <!-- Navigation -->
-                <div class="d-flex align-center ga-2">
-                    <v-btn
-                        icon="mdi-chevron-left"
-                        size="small"
-                        variant="tonal"
-                        :disabled="!canNavigatePrevious"
-                        @click="navigatePrevious"
-                    />
-                    <div class="flex-grow-1 text-center text-caption">
-                        <span v-if="dateRangeLabel">{{ dateRangeLabel }}</span>
+                <div :class="v4Timetable ? 'timetable-v4-controls' : 'timetable-legacy-controls'">
+                    <v-btn-toggle v-model="rangeSelection" mandatory color="primary" class="timetable-range-toggle" :class="{ 'w-100': !v4Timetable }">
+                        <v-btn :value="RANGE_TODAY">Heute</v-btn>
+                        <v-btn :value="RANGE_WEEK">Diese Woche</v-btn>
+                        <v-btn :value="RANGE_NEXT_WEEK">Nächster Unterricht</v-btn>
+                        <template v-if="!v4Timetable">
+                            <v-btn :value="RANGE_MONTH">Dieser Monat</v-btn>
+                            <v-btn :value="RANGE_CURRENT_SEMESTER">{{ currentSemesterButtonLabel }}</v-btn>
+                        </template>
+                    </v-btn-toggle>
+                    <div class="timetable-date-navigation d-flex align-center ga-2">
+                        <v-btn
+                            icon="mdi-chevron-left"
+                            size="small"
+                            variant="tonal"
+                            :aria-label="v4Timetable ? 'Vorheriger Zeitraum' : undefined"
+                            :disabled="!canNavigatePrevious"
+                            @click="navigatePrevious" />
+                        <div class="flex-grow-1 text-center text-caption">
+                            <span v-if="dateRangeLabel">{{ dateRangeLabel }}</span>
+                        </div>
+                        <v-btn
+                            icon="mdi-chevron-right"
+                            size="small"
+                            variant="tonal"
+                            :aria-label="v4Timetable ? 'Nächster Zeitraum' : undefined"
+                            :disabled="!canNavigateNext"
+                            @click="navigateNext" />
                     </div>
                     <v-btn
-                        icon="mdi-chevron-right"
-                        size="small"
+                        v-if="v4Timetable"
+                        class="teaching-v4-action"
                         variant="tonal"
-                        :disabled="!canNavigateNext"
-                        @click="navigateNext"
-                    />
+                        color="primary"
+                        prepend-icon="mdi-calendar-plus"
+                        @click="$refs.personalAppointments.open()">Termin hinzufügen</v-btn>
                 </div>
 
                 <!-- List View -->
@@ -117,16 +136,16 @@
 
                 <!-- Table View -->
                 <v-card v-else variant="outlined" class="mt-2 timetable-table-card">
-                    <v-card-title class="text-subtitle-2 d-flex align-center ga-2">
+                    <v-card-title v-if="!v4Timetable" class="text-subtitle-2 d-flex align-center ga-2">
                         <v-icon size="18">mdi-table</v-icon>
                         Stundenplan
                         <v-chip size="x-small" color="primary" variant="tonal">{{ filteredItems.length }}</v-chip>
                     </v-card-title>
-                    <v-divider />
-                    <v-card-text class="pa-1">
+                    <v-divider v-if="!v4Timetable" />
+                    <v-card-text :class="v4Timetable ? 'pa-0' : 'pa-1'">
                         <div class="timetable-table-wrapper">
                             <div class="timetable-grid-width" :style="{ minWidth: `${44 + tableWeekDays.length * 130}px` }">
-                            <table v-scale-appointments class="timetable-grid-table">
+                            <table v-scale-appointments class="timetable-grid-table" :aria-label="v4Timetable ? 'Stundenplan' : undefined">
                                 <colgroup>
                                     <col style="width: 44px">
                                     <col v-for="day in tableWeekDays" :key="normalizeDateToString(day)">
@@ -215,7 +234,7 @@
                                             </div>
                                             </div>
                                             <div v-for="column in tablePersonalAppointmentColumns(day, hour)" :key="column.appointment.id"
-                                                class="timetable-cell-appointments" :style="{ gridTemplateRows: tableBlockSlots(day, hour).map((slot) => slot.gap ? 'minmax(28px, auto)' : 'minmax(0, 1fr)').join(' ') }">
+                                                class="timetable-cell-appointments" :style="{ gridTemplateRows: tableBlockSlots(day, hour).map((slot) => slot.gap ? 'minmax(28px, auto)' : v4Timetable ? 'minmax(min-content, 1fr)' : 'minmax(0, 1fr)').join(' ') }">
                                                 <PersonalAppointmentCard v-for="block in column.blocks" :key="block.start"
                                                     :class="{ 'timetable-duration-card': tableBlockSlots(day, hour)[block.start - 1]?.gap }"
                                                     :data-duration="tableBlockSlots(day, hour)[block.start - 1]?.gap ? personalAppointmentDuration(block.time_segments) : undefined"
@@ -311,19 +330,21 @@ const scaleAppointments = {
 export default {
     directives: { scaleAppointments },
     components: { ItsGridBox, PersonalAppointments, PersonalAppointmentCard },
+    props: { v4Timetable: Boolean },
 
     beforeMount() {
         const courseStore = useCourseStore()
         if (this.config?.user?.id && this.config?.selected_school?.id && this.config?.selected_schoolyear?.id) {
             useHolidayStore().indexMine()
         }
-        const returnState = courseStore.getTimetableReturn(this.$route?.path)
-            || courseStore.getTimetableView(this.$route?.path, this.$route?.query)
+        const savedState = courseStore.getTimetableReturn(this.$route?.path, this.v4Timetable)
+            || courseStore.getTimetableView(this.$route?.path, this.$route?.query, this.v4Timetable)
+        const returnState = savedState && (!this.v4Timetable || this.isAllowedRange(savedState.range)) ? savedState : null
         this.pendingTimetableRestore = returnState
         if (returnState) {
             this.range = returnState.range
             this.offset = returnState.offset
-            this.timetable_view_mode = returnState.viewMode
+            if (!this.v4Timetable) this.timetable_view_mode = returnState.viewMode
         } else {
             this.range = this.defaultRange()
         }
@@ -409,7 +430,7 @@ export default {
                 return this.range === RANGE_NEXT_WEEK && this.offset !== 0 ? null : this.range
             },
             set(value) {
-                if (!value) return
+                if (!value || (this.v4Timetable && !this.isAllowedRange(value))) return
                 this.range = value
                 this.resetOffset()
             },
@@ -643,6 +664,7 @@ export default {
             return this.range === RANGE_TODAY || this.range === RANGE_WEEK || this.range === RANGE_NEXT_WEEK
         },
         activeViewMode() {
+            if (this.v4Timetable) return 'table'
             return this.tableViewAllowed ? this.timetable_view_mode : 'list'
         },
         tableWeekDays() {
@@ -704,6 +726,11 @@ export default {
     },
 
     watch: {
+        v4Timetable(enabled) {
+            if (!enabled || this.isAllowedRange(this.range)) return
+            this.range = this.defaultRange()
+            this.offset = 0
+        },
         range: { handler: 'persistTimetableView', flush: 'post' },
         offset: { handler: 'persistTimetableView', flush: 'post' },
         timetable_view_mode: { handler: 'persistTimetableView', flush: 'post' },
@@ -711,6 +738,9 @@ export default {
     },
 
     methods: {
+        isAllowedRange(range) {
+            return [RANGE_TODAY, RANGE_WEEK, RANGE_NEXT_WEEK].includes(range)
+        },
         scheduledWorkIconColor(date) {
             return scheduledWorkIconColor(date, new Date(this.nowTs))
         },
@@ -788,12 +818,12 @@ export default {
                 query: { ...this.$route?.query },
                 range: this.range,
                 offset: this.offset,
-                viewMode: this.timetable_view_mode,
+                viewMode: this.v4Timetable ? 'table' : this.timetable_view_mode,
                 left: window.scrollX,
                 top: window.scrollY,
                 tableLeft: table?.scrollLeft || 0,
                 tableTop: table?.scrollTop || 0,
-            })
+            }, this.v4Timetable)
         },
         normalizeDay(date) {
             const d = new Date(date)
@@ -938,12 +968,12 @@ export default {
                 query: { ...this.$route.query },
                 range: this.range,
                 offset: this.offset,
-                viewMode: this.timetable_view_mode,
+                viewMode: this.v4Timetable ? 'table' : this.timetable_view_mode,
                 left: window.scrollX,
                 top: window.scrollY,
                 tableLeft: table?.scrollLeft || 0,
                 tableTop: table?.scrollTop || 0,
-            })
+            }, this.v4Timetable)
             courseStore.ensureCourseStudentCollections(course)
 
             this.selected_course = course
@@ -1208,6 +1238,28 @@ export default {
 .timetable-range-toggle :deep(.v-btn) {
     height: 52px !important;
 }
+.timetable-legacy-controls { display: contents; }
+.timetable-v4-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 14px;
+}
+.timetable-v4-controls > .timetable-range-toggle { justify-self: start; max-width: 100%; }
+.timetable-v4-controls > .timetable-date-navigation { justify-self: center; min-width: 0; }
+.timetable-v4-controls > .teaching-v4-action { justify-self: end; }
+.timetable-v4-controls :deep(.timetable-range-toggle .v-btn) {
+    min-height: 40px;
+    height: 40px !important;
+}
+@media (max-width: 900px) {
+    .timetable-v4-controls { grid-template-columns: minmax(0, 1fr) auto; }
+    .timetable-v4-controls > .timetable-date-navigation { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 560px) {
+    .timetable-v4-controls { grid-template-columns: minmax(0, 1fr); }
+    .timetable-v4-controls > .timetable-date-navigation { grid-row: 3; }
+}
 
 .chip-truncate {
     max-width: 100%;
@@ -1286,6 +1338,37 @@ export default {
 .timetable-table-card {
     width: 100%;
     max-width: 100%;
+}
+
+.teaching-timetable--v4 :deep(.its-grid-box__content),
+.teaching-timetable--v4 .timetable-table-card {
+    padding-inline: 0;
+}
+
+.teaching-timetable--v4 :deep(.its-grid-box__content > .v-card > .v-card-text) {
+    padding: 0;
+}
+
+.teaching-timetable--v4 .timetable-table-card {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+.teaching-timetable--v4 .timetable-cell-content {
+    height: auto;
+    min-height: 51px;
+    flex-wrap: wrap;
+}
+
+.teaching-timetable--v4 :is(.timetable-cell-courses, .timetable-cell-appointments) {
+    flex: 1 1 84px;
+    min-width: min(100%, 84px);
+}
+
+.teaching-timetable--v4 .timetable-cell-courses > .timetable-grid-item {
+    flex-basis: auto;
+    min-height: 51px;
 }
 
 .timetable-grid-table {

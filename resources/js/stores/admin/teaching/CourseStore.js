@@ -12,6 +12,10 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 
 const timetableSessionKey = 'schooltool:teaching:timetable'
 
+function timetableStorageKey(v4Timetable) {
+    return v4Timetable ? `${timetableSessionKey}:v4` : timetableSessionKey
+}
+
 function timetableQueryKey(query = {}) {
     return JSON.stringify(Object.keys(query).sort().map((key) => [key, query[key]]))
 }
@@ -55,16 +59,17 @@ export const useCourseStore = defineStore('AdminCourseStore', {
     },
 
     actions: {
-        rememberTimetableReturn(state) {
+        rememberTimetableReturn(state, v4Timetable = false) {
             const config = useAdminStore().config
             this.timetable_return_state = {
                 ...state,
+                v4Timetable,
                 userId: config?.user?.id,
                 schoolId: config?.school?.id,
                 schoolyearId: config?.selected_schoolyear?.id,
                 savedDate: applicationDate(),
             }
-            this.rememberTimetableView(state)
+            this.rememberTimetableView(state, v4Timetable)
         },
         isTimetableStateCurrent(state, path) {
             const config = useAdminStore().config
@@ -74,18 +79,19 @@ export const useCourseStore = defineStore('AdminCourseStore', {
                 && state?.schoolId === config?.school?.id
                 && state?.schoolyearId === config?.selected_schoolyear?.id
         },
-        getTimetableReturn(path) {
+        getTimetableReturn(path, v4Timetable) {
             const state = this.timetable_return_state
             if (state && !this.isTimetableStateCurrent(state, path)) {
                 this.timetable_return_state = null
             }
+            if (v4Timetable !== undefined && Boolean(state?.v4Timetable) !== v4Timetable) return null
             return this.timetable_return_state
         },
-        rememberTimetableView(state) {
+        rememberTimetableView(state, v4Timetable = false) {
             if (!state.path) return
             const config = useAdminStore().config
             try {
-                sessionStorage.setItem(timetableSessionKey, JSON.stringify({
+                sessionStorage.setItem(timetableStorageKey(v4Timetable), JSON.stringify({
                     ...state,
                     userId: config?.user?.id,
                     schoolId: config?.school?.id,
@@ -96,9 +102,10 @@ export const useCourseStore = defineStore('AdminCourseStore', {
                 // The in-memory course return remains available if tab storage is disabled.
             }
         },
-        getTimetableView(path, query) {
+        getTimetableView(path, query, v4Timetable = false) {
+            const storageKey = timetableStorageKey(v4Timetable)
             try {
-                const state = JSON.parse(sessionStorage.getItem(timetableSessionKey) || 'null')
+                const state = JSON.parse(sessionStorage.getItem(storageKey) || 'null')
                 if (state && this.isTimetableStateCurrent(state, path)
                     && timetableQueryKey(state.query) === timetableQueryKey(query)
                     && ['today', 'week', 'next_week', 'month', 'current_semester'].includes(state.range)
@@ -106,16 +113,16 @@ export const useCourseStore = defineStore('AdminCourseStore', {
                     && ['offset', 'left', 'top', 'tableLeft', 'tableTop'].every((key) => Number.isFinite(state[key]))) {
                     return state
                 }
-                sessionStorage.removeItem(timetableSessionKey)
+                sessionStorage.removeItem(storageKey)
             } catch {
                 return null
             }
             return null
         },
-        clearTimetableNavigation() {
+        clearTimetableNavigation(v4Timetable = false) {
             this.timetable_return_state = null
             try {
-                sessionStorage.removeItem(timetableSessionKey)
+                sessionStorage.removeItem(timetableStorageKey(v4Timetable))
             } catch {
                 // Tab storage may be unavailable in restricted browser sessions.
             }

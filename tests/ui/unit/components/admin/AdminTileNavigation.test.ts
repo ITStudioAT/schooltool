@@ -17,21 +17,27 @@ const menu = [
 ]
 
 describe('AdminTileNavigation', () => {
-    it('shows only the formatted account name in the profile shortcut', async () => {
+    it('shows the signed-in account name and full email address in the profile shortcut', async () => {
+        const firstEmail = 'Anna-Maria.Groß+schule@beispiel.test'
+        const nextEmail = 'MAX_MUSTER@andere-schule.test'
         const { rerender } = render(AdminTileNavigation, {
-            props: { menu, accountEmail: 'Anna-Maria.Groß+schule@beispiel.test' },
+            props: { menu, accountEmail: firstEmail },
         })
         const accountActions = within(screen.getByRole('navigation', { name: 'Kontofunktionen' }))
 
-        expect(accountActions.getByRole('button', { name: 'Profil Anna-Maria Groß' })).toBeVisible()
-        expect(accountActions.queryByText(/@|\+schule/)).not.toBeInTheDocument()
+        const profile = accountActions.getByRole('button', { name: /^Profil Anna-Maria Groß/ })
+        expect(within(profile).getByText(firstEmail, { exact: true })).toBeVisible()
+        expect(screen.getAllByText(firstEmail, { exact: true })).toHaveLength(1)
 
-        await rerender({ accountEmail: 'MAX_MUSTER@andere-schule.test' })
-        expect(accountActions.getByRole('button', { name: 'Profil Max Muster' })).toBeVisible()
+        await rerender({ accountEmail: nextEmail })
+        const updatedProfile = accountActions.getByRole('button', { name: /^Profil Max Muster/ })
+        expect(within(updatedProfile).getByText(nextEmail, { exact: true })).toBeVisible()
+        expect(screen.queryByText(firstEmail, { exact: true })).not.toBeInTheDocument()
         expect(accountActions.queryByText('Anna-Maria Groß')).not.toBeInTheDocument()
 
         await rerender({ accountEmail: '' })
         expect(accountActions.getByRole('button', { name: 'Profil', exact: true })).toBeVisible()
+        expect(screen.queryByText(nextEmail, { exact: true })).not.toBeInTheDocument()
     })
 
     it('selects one of five swatches with accessible names and no visible text', async () => {
@@ -56,7 +62,7 @@ describe('AdminTileNavigation', () => {
     })
 
     it('uses the authorized menu, existing endpoints and account actions', async () => {
-        const { emitted } = render(AdminTileNavigation, {
+        const { emitted, rerender } = render(AdminTileNavigation, {
             props: { menu },
             global: {
                 stubs: {
@@ -67,25 +73,29 @@ describe('AdminTileNavigation', () => {
         })
 
         const actions = within(screen.getByRole('navigation', { name: 'Kontofunktionen' }))
-        expect(screen.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible()
         expect(actions.queryByRole('button', { name: /Home|Übersicht/ })).not.toBeInTheDocument()
         const administration = within(screen.getByRole('region', { name: 'Verwaltung und Hilfe' }))
         const overview = administration.getByRole('button', { name: /^Übersicht/ })
-        expect(overview).toBeVisible()
+        expect(overview).toHaveAccessibleName('Übersicht')
         expect(actions.getByRole('button', { name: 'Profil' })).toBeVisible()
-        expect(actions.getByRole('button', { name: 'Hopp' })).toBeVisible()
+        expect(screen.queryByRole('button', { name: 'Hopp' })).not.toBeInTheDocument()
         expect(screen.getByRole('link', { name: /Dokumentation/ })).toHaveAttribute('target', '_blank')
         expect(screen.getByRole('button', { name: /Lizenz abgelaufen/ })).toBeDisabled()
         expect(screen.getByRole('button', { name: 'Weiteres Modul' })).toBeVisible()
         expect(screen.queryByRole('button', { name: 'Speicher' })).not.toBeInTheDocument()
+        const teachingSection = within(screen.getByRole('region', { name: 'Unterricht und Lernen' }))
+        expect(teachingSection.queryByRole('button', { name: 'Lehr-Seite', exact: true })).not.toBeInTheDocument()
+        await rerender({ showTeachingPreview: true })
+        const teachingPreview = teachingSection.getByRole('button', { name: 'Lehr-Seite', exact: true })
+        expect(teachingPreview).toBeVisible()
 
         await fireEvent.click(overview)
-        await fireEvent.click(screen.getByRole('button', { name: /^Unterricht/ }))
+        await fireEvent.click(teachingPreview)
+        await fireEvent.click(screen.getByRole('button', { name: 'Unterricht', exact: true }))
         await fireEvent.click(actions.getByRole('button', { name: 'Abmelden' }))
-        await fireEvent.click(actions.getByRole('button', { name: 'Beispielschule' }))
 
-        expect(emitted('navigate-menu-route')).toEqual([['/admin'], [teaching.to]])
-        expect(emitted('call-item-click')).toEqual([[logout], [switchAccount]])
+        expect(emitted('navigate-menu-route')).toEqual([['/admin'], ['/admin?view=lehr-seite'], [teaching.to]])
+        expect(emitted('call-item-click')).toEqual([[logout]])
     })
 
     it('blocks both navigation and external links while the admin shell is locked', () => {

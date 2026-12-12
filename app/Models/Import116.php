@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\StudentTimetableStudyProgram;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -94,6 +95,21 @@ class Import116 extends Model
         'import_date' => 'datetime',
         'exists_date' => 'datetime',
     ];
+
+    /** @param Builder<self> $query */
+    public function scopeActiveForParent(Builder $query, User $parent): void
+    {
+        $email = mb_strtolower(trim((string) $parent->email));
+
+        $query->where('school_id', $parent->school_id)
+            ->whereIn('schoolyear_id', SchoolTool::query()->where('school_id', $parent->school_id)->select('active_schoolyear_id'))
+            ->whereNotNull('exists_date')
+            ->where(function (Builder $query) use ($email): void {
+                $query->whereRaw('LOWER(TRIM(mother_email)) = ?', [$email])
+                    ->orWhereRaw('LOWER(TRIM(father_email)) = ?', [$email]);
+            })
+            ->when($email === '', fn (Builder $query) => $query->whereRaw('1 = 0'));
+    }
 
     public function user(): BelongsTo
     {

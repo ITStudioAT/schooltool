@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { update as updateAdminShellColorPreference, updateTileColorScheme } from '@/actions/App/Http/Controllers/Admin/AdminShellColorPreferenceController'
+import { update as updateAdminShellColorPreference, updateTileAnimations, updateTileColorScheme } from '@/actions/App/Http/Controllers/Admin/AdminShellColorPreferenceController'
 import { newTeacherStepEmail, newTeacherStepSchool, newTeacherStepCode } from '@/actions/App/Http/Controllers/Admin/AdminController'
 import { start as startImpersonation, stop as stopImpersonation } from '@/actions/App/Http/Controllers/Admin/ImpersonationController'
 import { createResourceStore } from './ResourceStore'
@@ -171,6 +171,32 @@ export const useAdminStore = defineStore('AdminAdminStore', {
                 return false
             } finally {
                 this.is_loading--
+            }
+        },
+
+        async saveAdminTileAnimations(enabled) {
+            const accountId = this.config?.user?.id
+            if (!accountId) return false
+
+            try {
+                const { data } = await axios.put(updateTileAnimations.url(), {
+                    admin_tile_animations_enabled: enabled,
+                })
+                await this.config_request_promise
+
+                if (this.config?.user?.id === accountId) {
+                    this.config.user.admin_tile_animations_enabled = data.admin_tile_animations_enabled
+                }
+
+                return true
+            } catch (error) {
+                useNotificationStore().notify({
+                    status: error.response?.status || 500,
+                    message: error.response?.data?.message || 'Die Animationseinstellung konnte nicht gespeichert werden.',
+                    type: 'error',
+                    timeout: this.config?.timeout,
+                })
+                return false
             }
         },
 
@@ -586,12 +612,14 @@ export const useAdminStore = defineStore('AdminAdminStore', {
             }
         },
 
-        async confirmAuthenticatorEnrollment(code) {
+        async confirmAuthenticatorEnrollment(code, teacherEnrollment = false) {
             const notification = useNotificationStore()
             this.is_loading++
             try {
                 await ensureCsrfCookie()
-                const response = await axios.post('/api/admin/authenticator-enrollment', { code })
+                const response = await axios.post('/api/admin/authenticator-enrollment', {
+                    code, ...(teacherEnrollment ? { teacher_enrollment: true } : {}),
+                })
                 return response.data
             } catch (error) {
                 notification.notify({

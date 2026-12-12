@@ -2981,7 +2981,23 @@ test('owner can open a docx attachment through a temporary signed Word URL', fun
     $this->get($wordUrl)
         ->assertSuccessful()
         ->assertDownload('arbeitsblatt.docx')
-        ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+        ->assertHeader('Referrer-Policy', 'no-referrer');
+
+    $replacementPath = "materials/cards/{$card->id}/neues-arbeitsblatt.docx";
+    Storage::disk('local')->put($replacementPath, 'new docx content');
+    $attachment->update(['file_path' => $replacementPath]);
+    $this->get($wordUrl)->assertForbidden();
+
+    $freshUrl = $this->getJson("/api/admin/materials/attachments/{$attachment->id}/word-desktop-url")
+        ->assertSuccessful()->json('url');
+    expect($this->get($freshUrl)->assertSuccessful()->streamedContent())->toBe('new docx content');
+    $this->get($freshUrl)->assertSuccessful();
+    $this->teacher->forceFill(['is_active' => false])->save();
+    $this->get($freshUrl)->assertForbidden();
+    $this->teacher->forceFill(['is_active' => true])->save();
+    $this->travel(6)->minutes();
+    $this->get($freshUrl)->assertForbidden();
 });
 
 test('Word document endpoint rejects unsigned URLs and non-docx attachments', function () {
@@ -3017,6 +3033,28 @@ test('Word document endpoint rejects unsigned URLs and non-docx attachments', fu
     ]);
 
     $this->get($unsignedUrl)->assertForbidden();
+});
+
+test('a shared Word document URL is rejected as soon as the share is revoked', function () {
+    if (! materialShareTablesAvailable()) {
+        $this->markTestSkipped('Material sharing tables are not available.');
+    }
+    Storage::fake('local');
+    $card = MaterialCard::factory()->create(['school_id' => $this->school->id, 'user_id' => $this->materialsAdmin->id]);
+    $rule = MaterialShareRule::query()->create(['school_id' => $this->school->id, 'created_by_user_id' => $card->user_id,
+        'scope_type' => MaterialShareRule::SCOPE_MATERIAL, 'scope_id' => $card->id, 'is_active' => true]);
+    MaterialShareTarget::query()->create(['material_share_rule_id' => $rule->id, 'target_type' => MaterialShareTarget::TARGET_USER,
+        'user_id' => $this->teacher->id, 'permission' => MaterialShareTarget::PERMISSION_READ_ONLY]);
+    $path = "materials/cards/{$card->id}/shared.docx";
+    Storage::disk('local')->put($path, 'synthetic docx');
+    $attachment = $card->attachments()->create(['attachment_type' => MaterialCardAttachment::TYPE_FILE, 'name' => 'shared.docx', 'file_path' => $path]);
+    $issue = "/api/admin/materials/attachments/{$attachment->id}/word-desktop-url?rule_id={$rule->id}&material_id={$card->id}";
+
+    $url = $this->actingAs($this->teacher, 'sanctum')->getJson($issue)->assertOk()->json('url');
+    $this->get($url)->assertDownload('shared.docx');
+    $rule->update(['is_active' => false]);
+    $this->get($url)->assertForbidden();
+    $this->getJson($issue)->assertForbidden();
 });
 
 test('adding file attachment on s3 keeps canonical relative materials path structure', function () {

@@ -35,6 +35,7 @@ class AdminEmailCodes
             AdminEmailCodePurpose::RestaurantLogin,
             AdminEmailCodePurpose::SchoolRegistration,
             AdminEmailCodePurpose::SchoolRegistrationLogin,
+            AdminEmailCodePurpose::PasswordThrottleRecovery,
         ], true);
 
         $publicRegistration = $context !== null && in_array($purpose, [

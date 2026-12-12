@@ -3,10 +3,12 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use App\Rules\PasswordHashLength;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Validator;
 
 #[Signature('user:create')]
 #[Description('Interaktiv einen neuen Benutzer erstellen')]
@@ -21,6 +23,13 @@ class CreateUserCommand extends Command
         $lastName = $this->ask('Nachname');
         $email = $this->ask('E-Mail');
         $password = $this->secret('Passwort (wird ausgeblendet)');
+
+        $validator = Validator::make(['password' => $password], ['password' => ['required', new PasswordHashLength]]);
+        if ($validator->fails()) {
+            $this->error($validator->errors()->first('password'));
+
+            return self::FAILURE;
+        }
 
         if (User::where('email', $email)->exists()) {
             $this->error('Diese E-Mail-Adresse existiert bereits!');

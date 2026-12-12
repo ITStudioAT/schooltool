@@ -763,3 +763,46 @@ test('teacher ownership enrolment and ended rounds remain enforced after joining
     TeachingCourseStudent::where('teaching_course_id', $this->course->id)->where('user_id', $this->students[0]->id)->first()->update(['canceled_at' => now()]);
     nsGameAs($this, $this->students[0])->getJson('/api/number-systems/runs/'.$joined['id'])->assertNotFound();
 });
+
+test('inactive guests free a round place and reacquire it without losing their game', function () {
+    config(['schooltool.number_system_guest_limit' => 1]);
+    $this->freezeTime();
+    $this->session->update(['audience' => 'external', 'teaching_course_id' => null]);
+    $payload = ['code' => $this->session->join_code, 'display_name' => 'Synthetic guest'];
+    $join = '/api/number-systems/join';
+    $token = str_repeat('a', 64);
+    $second = str_repeat('b', 64);
+
+    $run = $this->withSession(['number_systems.guest_token' => $token])->postJson($join, $payload)->assertOk()->json('run.id');
+    $this->withSession(['number_systems.guest_token' => $second])->postJson($join, $payload)->assertTooManyRequests();
+    $this->assertDatabaseCount('number_system_game_guests', 1);
+    $this->travel(5)->minutes();
+    $this->withSession(['number_systems.guest_token' => $second])->postJson($join, $payload)->assertOk();
+    $this->withSession(['number_systems.guest_token' => $token])->getJson('/api/number-systems/runs/'.$run)->assertTooManyRequests();
+    $this->travel(5)->minutes();
+    $this->withSession(['number_systems.guest_token' => $token])->getJson('/api/number-systems/runs/'.$run)
+        ->assertOk()->assertJsonPath('run.id', $run);
+    $this->assertDatabaseCount('number_system_game_guests', 2);
+});
+
+test('a guest team seat expires at five minutes and a replacement can play without losing the previous member history', function (): void {
+    $this->freezeSecond();
+    $this->session->update(['audience' => 'mixed', 'mode' => 'teams']);
+    $games = app(NumberSystemGameService::class);
+    $team = $games->join($this->students[0], $this->session->join_code, 'Gastwechsel', null);
+    $games->join($this->students[1], $this->session->join_code, null, $team->team_code);
+    $games->join($this->students[2], $this->session->join_code, null, $team->team_code);
+
+    $payload = ['code' => $this->session->join_code, 'team_code' => $team->team_code];
+    $first = ['number_systems' => ['guest_token' => str_repeat('a', 64)]];
+    $next = ['number_systems' => ['guest_token' => str_repeat('b', 64)]];
+    $this->withSession($first)->postJson('/api/number-systems/join', ['display_name' => 'Erster Gast'] + $payload)->assertOk();
+    $this->travel(299)->seconds();
+    $this->withSession($next)->postJson('/api/number-systems/join', ['display_name' => 'Ersatzgast'] + $payload)->assertUnprocessable();
+
+    $this->travel(1)->seconds();
+    $this->withSession($next)->postJson('/api/number-systems/join', ['display_name' => 'Ersatzgast'] + $payload)
+        ->assertOk()->assertJsonPath('run.id', $team->id)->assertJsonCount(4, 'run.members');
+    $this->withSession($first)->postJson('/api/number-systems/runs/'.$team->id.'/presence')->assertUnprocessable();
+    expect($team->guests()->pluck('first_name')->all())->toEqualCanonicalizing(['Erster Gast', 'Ersatzgast']);
+});

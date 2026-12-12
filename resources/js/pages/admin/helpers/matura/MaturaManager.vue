@@ -71,7 +71,7 @@
             <section v-else-if="!loading" aria-labelledby="matura-list-heading">
                 <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-4">
                     <h2 id="matura-list-heading" class="matura-list-heading">Maturen</h2>
-                    <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!schoolyearId || busy" @click="newSession">Neu anlegen</v-btn>
+                    <v-btn v-if="canPlan || !schoolyearId" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!schoolyearId || busy" @click="newSession">Neu anlegen</v-btn>
                 </div>
                 <v-sheet v-if="!sessions.length && !error" border rounded="lg" class="pa-4 text-body-2 text-medium-emphasis">
                     <p>{{ schoolyearId ? 'Für dieses Schuljahr sind noch keine Maturen angelegt.' : 'Bitte zuerst ein Schuljahr auswählen.' }}</p>
@@ -128,6 +128,7 @@ const visibleSessions = computed(() => {
 const state = ref(null)
 const roster = ref({ students: [], supervisors: [] })
 const ready = ref(true)
+const canPlan = ref(false)
 const loading = ref(false)
 const busy = ref(false)
 const stale = ref(false)
@@ -204,6 +205,7 @@ async function list() {
     sessions.value = response.data.sessions
     currentPage.value = Math.min(currentPage.value, pageCount.value)
     ready.value = response.data.ready
+    canPlan.value = response.data.can_plan === true
     listedYear = year
     if (selectedId.value && !isListed(selectedId.value)) selectedId.value = null
 }
@@ -267,7 +269,7 @@ function cancelSetup() {
 async function resumeSetup() {
     if (!ready.value || !draftScope.value) return
     const active = readActiveSetup(draftScope.value)
-    if (route.query.matura_setup === 'new' && !selectedId.value) { newSession(); return }
+    if (canPlan.value && route.query.matura_setup === 'new' && !selectedId.value) { newSession(); return }
     if (!active?.sessionId || active.sessionId !== selectedId.value) return
     const version = contextVersion
     const session = sessions.value.find((item) => Number(item.id) === active.sessionId)
@@ -291,7 +293,7 @@ async function resumeSetup() {
     await editSetup()
 }
 function newSession() {
-    if (!schoolyearId.value) return
+    if (!canPlan.value || !schoolyearId.value) return
     error.value = ''
     openSetup(false)
     if (route.query.matura_setup !== 'new') void router.replace({ query: { ...route.query, matura_setup: 'new' } })
@@ -455,6 +457,7 @@ watch(() => `${schoolyearId.value}:${draftScope.value}`, () => {
     retainTabDraftsForScope(draftScope.value)
     contextVersion++
     sessions.value = []
+    canPlan.value = false
     currentPage.value = 1
     listedYear = null
     selectedId.value = null
