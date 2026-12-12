@@ -1,3 +1,12 @@
+const schoolLogosForLightBackgrounds = {
+    '/storage/images/logos/logo_1.png': '/images/school-logo-cdgym-positive.png',
+    '/storage/images/logos/logo_2.png': '/images/school-logo-bgz-positive.jpg',
+}
+
+export function resolveLightSchoolLogoSrc(logoSrc) {
+    return schoolLogosForLightBackgrounds[logoSrc] ?? logoSrc
+}
+
 export function resolveSelectedSchoolLogoSrc(logo) {
     if (!logo) return null
 

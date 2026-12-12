@@ -4,7 +4,7 @@
         <ImpersonationMfaDialog />
         <admin-navigation-drawer
             v-model="show_navigation_drawer"
-            :is-visible="isAdminShellVisible"
+            :is-visible="isAdminShellVisible && !useTileNavigation"
             :config="config"
             :shell-color="adminShellColor"
             :shell-text-color="adminShellTextColor"
@@ -22,9 +22,28 @@
             :schoolwide-active-schoolyear="config?.schoolwide_active_schoolyear"
             :selected-schoolyear="config?.selected_schoolyear"
             :can-manage-schoolwide-schoolyear="canManageSchoolwideSchoolyear"
-            :title="config?.selected_school?.long_name || ''" />
+            :title="config?.selected_school?.long_name || ''"
+            :installed-version="config?.version || ''"
+            :tile-navigation="useTileNavigation"
+            :tile-dashboard="isTileMenu"
+            :schoolyear-target="tileSchoolyearTarget"
+            :home-disabled="isMenuInteractionDisabled"
+            @navigate-home="navigateMenuRoute('/admin')">
+            <template v-if="useTileNavigation && !isTileMenu && hopperMenuItem" #account-switch>
+                <AdminMenuTile
+                    :item="hopperMenuItem"
+                    variant="header"
+                    :disabled="isMenuInteractionDisabled"
+                    @navigate-menu-route="navigateMenuRoute"
+                    @call-item-click="callItemClick" />
+            </template>
+        </admin-app-bar>
 
-        <v-main class="bg-background" :class="{ 'admin-workspace': isAdminShellVisible }" v-if="config">
+        <v-main
+            v-if="config"
+            class="bg-background"
+            :class="{ 'admin-workspace': isAdminShellVisible, 'admin-workspace--tiles': isTileMenu }"
+            :data-admin-color-scheme="useTileNavigation ? tileColorScheme : undefined">
             <v-progress-linear
                 :active="is_loading > 0"
                 absolute
@@ -42,9 +61,24 @@
                 :current-impersonated-user-label="currentImpersonatedUserLabel"
                 :impersonator-label="impersonatorLabel"
                 @stop="stopImpersonationAndReturn" />
+            <AdminTileNavigation
+                v-if="isTileMenu"
+                :menu="config.menu || []"
+                :account-email="config.user?.email || ''"
+                :super-admin="config.roles?.includes('super_admin')"
+                :disabled="isMenuInteractionDisabled"
+                :color-scheme="tileColorScheme"
+                :color-scheme-pending="Boolean(pendingTileColorScheme)"
+                @update:color-scheme="setTileColorScheme"
+                @set-schoolyear-target="tileSchoolyearTarget = $event"
+                @navigate-menu-route="navigateTileRoute"
+                @call-item-click="callItemClick" />
             <router-view v-slot="{ Component }">
                 <KeepAlive include="Games" :max="1">
-                    <component :is="Component" :key="Component?.type.name === 'Games' ? gamesSession : undefined" />
+                    <component
+                        v-if="!isTileMenu"
+                        :is="Component"
+                        :key="Component?.type.name === 'Games' ? gamesSession : undefined" />
                 </KeepAlive>
             </router-view>
             <its-notification />
@@ -65,24 +99,30 @@
 import AdminAppBar from '@/pages/admin/components/AdminAppBar.vue'
 import AdminImportCompletionListener from '@/pages/admin/components/AdminImportCompletionListener.vue'
 import AdminImpersonationAlert from '@/pages/admin/components/AdminImpersonationAlert.vue'
+import AdminMenuTile from '@/pages/admin/components/AdminMenuTile.vue'
 import AdminNavigationDrawer from '@/pages/admin/components/AdminNavigationDrawer.vue'
+import AdminTileNavigation from '@/pages/admin/components/AdminTileNavigation.vue'
 import ItsNotification from '@/pages/components/ItsNotification.vue'
 import ImpersonationTransitionOverlay from '@/pages/components/ImpersonationTransitionOverlay.vue'
 import ImpersonationMfaDialog from '@/pages/admin/components/ImpersonationMfaDialog.vue'
 import { useAdminRouteNavigation } from '@/composables/useAdminRouteNavigation'
-import { resolveSelectedSchoolLogoSrc } from '@/helpers/adminSchoolLogo'
+import { resolveLightSchoolLogoSrc, resolveSelectedSchoolLogoSrc } from '@/helpers/adminSchoolLogo'
 import { resolveAdminShellColor, resolveAdminShellTextColor } from '@/helpers/adminShellTheme'
+import { normalizeAdminTileColorScheme } from '@/helpers/adminTileColorScheme'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useSchoolStore } from '@/stores/admin/SchoolStore'
 import { resolveAdminRouteAccess } from '../../../routes/admin.js'
 import { mapWritableState } from 'pinia'
+import '../../../css/admin-tile-design.css'
 
 export default {
     components: {
         AdminAppBar,
         AdminImportCompletionListener,
         AdminImpersonationAlert,
+        AdminMenuTile,
         AdminNavigationDrawer,
+        AdminTileNavigation,
         ItsNotification,
         ImpersonationTransitionOverlay,
         ImpersonationMfaDialog,
@@ -94,6 +134,8 @@ export default {
             schoolStore: null,
             routeNavigation: null,
             gamesSession: 0,
+            tileSchoolyearTarget: null,
+            pendingTileColorScheme: null,
             admins: ['super_admin', 'admin', 'register_admin', 'teaching_admin', 'materials_admin', 'materials_moderator', 'teacher', 'lunch_admin', 'aba_teacher', 'studentstimetables_admin', 'studentstimetables_moderator'],
         }
     },
@@ -101,7 +143,8 @@ export default {
     computed: {
         ...mapWritableState(useAdminStore, ['config', 'is_loading', 'show_navigation_drawer', 'is_navigation_locked', 'is_struktur_modus', 'load_config']),
         selectedSchoolLogoSrc() {
-            return resolveSelectedSchoolLogoSrc(this.config?.selected_school?.logo)
+            const logo = resolveSelectedSchoolLogoSrc(this.config?.selected_school?.logo)
+            return this.isTileMenu && this.adminShellTextColor !== '#FFFFFF' ? resolveLightSchoolLogoSrc(logo) : logo
         },
         adminShellColor() {
             return resolveAdminShellColor(this.config?.selected_school, this.config?.user)
@@ -127,7 +170,24 @@ export default {
             if (!this.config?.is_auth) return false
             if (this.$route.path === '/admin/login') return false
             const roles = this.config?.roles || []
-            return roles.some((item) => this.admins.includes(item)) || this.isImpersonating
+            return roles.some((item) => this.admins.includes(item)) || this.isImpersonating || this.config.admin_tile_navigation_enabled === true
+        },
+        useTileNavigation() {
+            return this.isAdminShellVisible && this.config.admin_tile_navigation_enabled === true
+        },
+        tileColorScheme() {
+            const user = this.config?.user
+            const pending = this.pendingTileColorScheme
+            return pending && pending.userId === user?.id
+                ? pending.scheme
+                : normalizeAdminTileColorScheme(user?.admin_tile_color_scheme)
+        },
+        isTileMenu() {
+            const view = this.$route?.query?.view
+            return this.useTileNavigation && this.isAdminHomeRoute() && !['overview', 'home'].includes(view)
+        },
+        hopperMenuItem() {
+            return this.config?.menu?.find((item) => item.children?.some((child) => child.click === 'switchHopperAccount'))
         },
         impersonatorLabel() {
             const impersonator = this.config?.impersonation?.impersonator
@@ -190,7 +250,26 @@ export default {
         },
 
         async navigateMenuRoute(target) {
+            const previousRoute = this.$route?.fullPath
             await this.routeNavigation?.navigateMenuRoute(target, this.isMenuInteractionDisabled)
+
+            if (this.useTileNavigation && this.isAdminHomeRoute() && this.$route.fullPath !== previousRoute) {
+                window.scrollTo({ top: 0, behavior: 'instant' })
+            }
+        },
+        navigateTileRoute(target) {
+            return this.navigateMenuRoute(target === '/admin' ? '/admin?view=overview' : target)
+        },
+        async setTileColorScheme(scheme) {
+            const userId = this.config?.user?.id
+            if (!userId || this.pendingTileColorScheme || scheme === this.tileColorScheme) return
+
+            this.pendingTileColorScheme = { userId, scheme }
+            try {
+                await this.adminStore.saveAdminTileColorScheme(scheme)
+            } finally {
+                this.pendingTileColorScheme = null
+            }
         },
         async logout() {
             if (!(await this.adminStore.executeLogout())) return
@@ -266,3 +345,7 @@ export default {
     },
 }
 </script>
+
+<style scoped>
+.admin-workspace--tiles { background-color: var(--v4-canvas) !important; }
+</style>

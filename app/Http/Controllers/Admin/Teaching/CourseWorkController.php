@@ -1692,10 +1692,16 @@ class CourseWorkController extends Controller
                             abort(409, 'Der Titel konnte nicht vollständig gespeichert werden. Ein Prüfungsordner wurde möglicherweise bereits umbenannt. Bitte denselben Titel erneut speichern und den Stand prüfen.');
                         }
                     }
-                    $attributes = $this->mergeWorkCompletionOverride($locked, $validated, $completionOverride);
+                    $attributes = $this->moveCommonIndividualWorkDate($locked, $validated);
+                    $attributes = $this->mergeWorkCompletionOverride($locked, $attributes, $completionOverride);
+                    $before = clone $locked;
                     app(TeachingWorkDeadlineSync::class)->saveWorkWithDeadline($locked, $attributes, expected: $expectedDeadline);
                     if (! $titleOnly) {
-                        $entrySyncService->syncWork($locked->fresh());
+                        $locked = $locked->fresh();
+                        $entrySyncService->syncWork($locked);
+                        if ($locked->title === $before->title) {
+                            app(DropboxModuleLinks::class)->rescheduleExamFolder($course_work, $before, $locked, $auth_user);
+                        }
                     }
 
                     return $locked;
@@ -1710,14 +1716,18 @@ class CourseWorkController extends Controller
             }
             app(DropboxModuleLinks::class)->forgetExerciseCache($course_work, $auth_user);
         } else {
-            $course_work = DB::transaction(function () use ($course_work, $validated, $entrySyncService, $expectedDeadline, $completionOverride): TeachingCourseWork {
+            $course_work = DB::transaction(function () use ($course_work, $validated, $auth_user, $entrySyncService, $expectedDeadline, $completionOverride): TeachingCourseWork {
                 $locked = TeachingCourseWork::query()->lockForUpdate()->findOrFail($course_work->id);
                 app(TeachingAssessmentRuns::class)->assertNoActiveCreation($locked);
                 abort_if(isset($locked->status['deletion_receipt']), 409,
                     'Die Löschung ist noch nicht abgeschlossen. Bitte die Zuordnung prüfen und erneut löschen.');
-                $attributes = $this->mergeWorkCompletionOverride($locked, $validated, $completionOverride);
+                $attributes = $this->moveCommonIndividualWorkDate($locked, $validated);
+                $attributes = $this->mergeWorkCompletionOverride($locked, $attributes, $completionOverride);
+                $before = clone $locked;
                 app(TeachingWorkDeadlineSync::class)->saveWorkWithDeadline($locked, $attributes, expected: $expectedDeadline);
-                $entrySyncService->syncWork($locked->fresh());
+                $locked = $locked->fresh();
+                $entrySyncService->syncWork($locked);
+                app(DropboxModuleLinks::class)->rescheduleExamFolder($course_work, $before, $locked, $auth_user);
 
                 return $locked;
             });
@@ -1734,6 +1744,28 @@ class CourseWorkController extends Controller
         }
 
         return response()->json(['data' => $entrySyncService->serializeWork($course_work->fresh('teachingCourseWorkGroupStudents'))] + $response);
+    }
+
+    private function moveCommonIndividualWorkDate(TeachingCourseWork $work, array $attributes): array
+    {
+        $previous = $work->date_for_all_groups?->format('Y-m-d');
+        $next = $attributes['date_for_all_groups'] ?? null;
+        if ($work->is_group_work || ! $previous || ! $next || $previous === $next || ! isset($attributes['groups'])) {
+            return $attributes;
+        }
+
+        $dates = array_filter([...array_column($work->groups ?? [], 'date'), ...array_column($attributes['groups'], 'date')]);
+        if (array_diff($dates, [$previous, $next]) !== []) {
+            return $attributes;
+        }
+
+        foreach ($attributes['groups'] as &$group) {
+            if (($group['date'] ?? null) === $previous) {
+                $group['date'] = $next;
+            }
+        }
+
+        return $attributes;
     }
 
     private function updateWorkMetadata(

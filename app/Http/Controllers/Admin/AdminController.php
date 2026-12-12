@@ -121,6 +121,7 @@ class AdminController extends Controller
 
         $menu = $user ? $navigationService->dashboardMenu() : [];
         $capabilities = $navigationService->routeCapabilities($user, $menu);
+        $moduleStatuses = app(SchoolToolModuleStatusService::class);
 
         $data = [
             'logo' => config('schooltool.logo', ''),
@@ -150,9 +151,10 @@ class AdminController extends Controller
             ])) : null,
             'menu' => $menu,
             'capabilities' => $capabilities,
+            'admin_tile_navigation_enabled' => $capabilities['home'] && $moduleStatuses->versionFourFeatures()['admin_design'],
             'helpers_features' => [
-                'elections' => app(SchoolToolModuleStatusService::class)->canAccessVersionFourFeature($user, 'elections'),
-                'matura' => app(SchoolToolModuleStatusService::class)->canAccessVersionFourFeature($user, 'matura'),
+                'elections' => $moduleStatuses->canAccessVersionFourFeature($user, 'elections'),
+                'matura' => $moduleStatuses->canAccessVersionFourFeature($user, 'matura'),
             ],
             'roles' => $user ? $user->getRoleNames() : [],
             'impersonation' => [

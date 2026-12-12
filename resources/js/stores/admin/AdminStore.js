@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { update as updateAdminShellColorPreference } from '@/actions/App/Http/Controllers/Admin/AdminShellColorPreferenceController'
+import { update as updateAdminShellColorPreference, updateTileColorScheme } from '@/actions/App/Http/Controllers/Admin/AdminShellColorPreferenceController'
 import { newTeacherStepEmail, newTeacherStepSchool, newTeacherStepCode } from '@/actions/App/Http/Controllers/Admin/AdminController'
 import { start as startImpersonation, stop as stopImpersonation } from '@/actions/App/Http/Controllers/Admin/ImpersonationController'
 import { createResourceStore } from './ResourceStore'
@@ -139,6 +139,35 @@ export const useAdminStore = defineStore('AdminAdminStore', {
                     timeout: this.config?.timeout,
                 })
 
+                return false
+            } finally {
+                this.is_loading--
+            }
+        },
+
+        async saveAdminTileColorScheme(scheme) {
+            const accountId = this.config?.user?.id
+            const notification = useNotificationStore()
+            this.is_loading++
+
+            try {
+                const { data } = await axios.put(updateTileColorScheme.url(), {
+                    admin_tile_color_scheme: scheme,
+                })
+                await this.config_request_promise
+
+                if (accountId && this.config?.user?.id === accountId) {
+                    this.config.user.admin_tile_color_scheme = data.admin_tile_color_scheme
+                }
+
+                return true
+            } catch (error) {
+                notification.notify({
+                    status: error.response?.status || 500,
+                    message: error.response?.data?.message || 'Das Farbschema konnte nicht gespeichert werden.',
+                    type: 'error',
+                    timeout: this.config?.timeout,
+                })
                 return false
             } finally {
                 this.is_loading--

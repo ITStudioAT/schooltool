@@ -63,16 +63,41 @@ test('keeps the homepage available and the retired game inaccessible with a prev
     expect($tool->fresh()->version_four_features)->toMatchArray(['homepage' => false, 'inselpost' => true]);
 });
 
-test('returns 403 when an ordinary admin tries to change superadmin visibility', function () {
+test('returns 403 when an ordinary admin tries to change superadmin visibility', function (string $feature) {
     [$user, $tool] = versionFourFeatureFixture('admin');
 
     $this->actingAs($user)->postJson('/api/admin/school_tools/save_module_statuses', ['data' => [
         'id' => $tool->id,
-        'version_four_features' => ['homepage' => true],
+        'version_four_features' => [$feature => true],
     ]])->assertForbidden();
 
     expect($tool->fresh()->version_four_features)->toBe([]);
     $this->getJson('/api/admin/school_tools/load_config')->assertOk()->assertJsonMissingPath('version_four_features');
+})->with(['homepage', 'admin_design']);
+
+test('stores the admin layout independently and applies it across schools without changing navigation access', function () {
+    [$superAdmin, $globalTool] = versionFourFeatureFixture(features: ['homepage' => false]);
+    [$admin, $otherTool] = versionFourFeatureFixture('admin');
+
+    $initial = $this->actingAs($admin)->getJson('/api/admin/config')
+        ->assertOk()->assertJsonPath('admin_tile_navigation_enabled', false);
+
+    foreach ([true, false] as $enabled) {
+        $this->actingAs($superAdmin)->postJson('/api/admin/school_tools/save_module_statuses', ['data' => [
+            'id' => $globalTool->id,
+            'version_four_features' => ['admin_design' => $enabled],
+        ]])->assertOk()
+            ->assertJsonPath('version_four_features.admin_design', $enabled)
+            ->assertJsonPath('version_four_features.homepage', false)
+            ->assertJsonPath('version_four_visible', false);
+
+        $this->actingAs($admin)->getJson('/api/admin/config')->assertOk()
+            ->assertJsonPath('admin_tile_navigation_enabled', $enabled)
+            ->assertJsonPath('menu', $initial->json('menu'))
+            ->assertJsonPath('capabilities', $initial->json('capabilities'));
+    }
+
+    expect($otherTool->fresh()->version_four_features)->toBe([]);
 });
 
 test('the tutoring switch controls the dashboard menu and direct page access', function () {
@@ -142,6 +167,7 @@ test('validates feature names and boolean values', function (array $features, st
 })->with([
     [['unrecognised' => true], 'data.version_four_features'],
     [['homepage' => 'enabled'], 'data.version_four_features.homepage'],
+    [['admin_design' => 'enabled'], 'data.version_four_features.admin_design'],
     [['inselpost' => true], 'data.version_four_features'],
     [[], 'data.version_four_features'],
 ]);

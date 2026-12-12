@@ -319,6 +319,22 @@ class TeachingWorkPortalSubmissionCopy
             'folder_id' => $target['folder']['id'], 'candidates' => ['id' => $target['candidates_id']], 'observed_at' => now()->toIso8601String()]);
     }
 
+    public function rescheduleTargetProof(TeachingCourseWork $work, TeachingWorkModuleLink|TeachingWorkDropboxFolder $before,
+        TeachingWorkModuleLink|TeachingWorkDropboxFolder $after, string $folderId, string $from, string $to): void
+    {
+        $status = $work->status ?? [];
+        $proof = $status['portal_submission_copy'][$from] ?? null;
+        if (($proof['folder_id'] ?? null) !== $folderId || ($proof['binding'] ?? null) !== $this->binding($work, $before)
+            || isset($status['portal_submission_copy'][$to])) {
+            return;
+        }
+
+        $proof['binding'] = $this->binding($work, $after);
+        $status['portal_submission_copy'][$to] = $proof;
+        unset($status['portal_submission_copy'][$from]);
+        $work->update(['status' => $status]);
+    }
+
     private function recordTarget(TeachingCourseWork $work, array $plan, ?array $file = null, ?string $destinationId = null): void
     {
         $status = $work->status;

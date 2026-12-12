@@ -1,5 +1,5 @@
 <template>
-    <div class="settings-page" v-if="config && config.is_auth">
+    <div class="settings-page" :class="{ 'settings-page--tiles': config?.admin_tile_navigation_enabled }" v-if="config && config.is_auth">
         <div class="settings-bg">
             <div class="settings-bg-image"></div>
             <div class="settings-bg-glow settings-bg-glow-left"></div>
@@ -7,7 +7,14 @@
         </div>
 
         <v-container fluid class="ma-0 w-100 pa-2 settings-page-inner">
+            <AdminTilePageHeader
+                v-if="config.admin_tile_navigation_enabled"
+                class="mb-3"
+                title="Einstellungen"
+                :subtitle="activeSubSection"
+                compact />
             <AdminSectionHero
+                v-else
                 class="mb-3"
                 eyebrow="Verwaltung"
                 title="Einstellungen"
@@ -82,6 +89,7 @@
                 <v-row class="w-100 ma-0" dense>
                     <div v-if="isSuperAdminTab && sub_action === 'general'" class="settings-general-wrap">
                         <ModuleStatusesCard v-if="general_action === 'module_visibility'" />
+                        <AdminTileDesignSetting v-else-if="general_action === 'admin_design'" />
                     </div>
 
                     <div v-else-if="(isSuperAdminTab || isAdminTab) && sub_action === 'schools'" class="settings-schools-wrap">
@@ -153,6 +161,7 @@ import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { administration as teachingAdministration } from '@/routes/admin/teaching'
 import AdminSectionSubNavigation from '@/pages/admin/components/AdminSectionSubNavigation.vue'
+import AdminTilePageHeader from '@/pages/admin/components/AdminTilePageHeader.vue'
 
 const Schools = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Schools.vue'))
 const Schoolyears = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Schoolyears.vue'))
@@ -162,15 +171,21 @@ const LicenceSchools = defineAsyncComponent(() => import('@/pages/admin/superAdm
 const Roles = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Roles.vue'))
 const Log = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/Log.vue'))
 const ModuleStatusesCard = defineAsyncComponent(() => import('@/pages/admin/settings/components/ModuleStatusesCard.vue'))
+const AdminTileDesignSetting = defineAsyncComponent(() => import('@/pages/admin/settings/components/AdminTileDesignSetting.vue'))
 const ActiveSchool = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/ActiveSchool.vue'))
 const UserImpersonation = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/UserImpersonation.vue'))
 const StorageAudit = defineAsyncComponent(() => import('@/pages/admin/superAdmin/components/StorageAudit.vue'))
 const Groups = defineAsyncComponent(() => import('@/pages/admin/groups/Groups.vue'))
 
+const generalNavigationItems = [
+    { key: 'module_visibility', label: 'Sichtbarkeit Modul' },
+    { key: 'admin_design', label: 'Admin – neues Design, Version 4' },
+]
+
 export default {
     components: {
-        AdminSectionSubNavigation, Schools, Schoolyears, Users, Licences, LicenceSchools, Roles, Log,
-        ModuleStatusesCard, ActiveSchool, UserImpersonation, StorageAudit, Groups,
+        AdminSectionSubNavigation, AdminTilePageHeader, Schools, Schoolyears, Users, Licences, LicenceSchools, Roles, Log,
+        ModuleStatusesCard, AdminTileDesignSetting, ActiveSchool, UserImpersonation, StorageAudit, Groups,
     },
 
     mounted() {
@@ -348,12 +363,7 @@ export default {
             return this.isSuperAdminTab && this.sub_action === 'general'
         },
         generalNavigationItems() {
-            return [
-                {
-                    key: 'module_visibility',
-                    label: 'Sichtbarkeit Modul',
-                },
-            ]
+            return generalNavigationItems
         },
         activeSubSection() {
             if (!this.showsSubNavigation) {
@@ -506,9 +516,7 @@ export default {
         },
         initialGeneralAction() {
             const panel = this.$route?.query?.general_panel || 'module_visibility'
-            const keys = ['module_visibility']
-
-            return keys.includes(panel) ? panel : 'module_visibility'
+            return generalNavigationItems.some((item) => item.key === panel) ? panel : 'module_visibility'
         },
         syncRouteQuery() {
             if (this.$route.query?.tab === 'register' && this.canAccessRegisterSystem) {
@@ -596,6 +604,14 @@ export default {
 </script>
 
 <style scoped>
+.v-main.admin-workspace .settings-page--tiles > .settings-page-inner {
+    max-width: 1440px;
+    margin-inline: auto !important;
+    padding: 26px clamp(15px, 4vw, 56px) 18px !important;
+}
+
+.settings-page--tiles .settings-general-wrap { width: 100%; }
+
 .settings-page {
     position: relative;
     min-height: 100vh;

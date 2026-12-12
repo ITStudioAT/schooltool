@@ -6,7 +6,8 @@
                     <div class="admin-dashboard-page__brand-mark">
                         <v-icon icon="mdi-school-outline" size="21" />
                     </div>
-                    <div>
+                    <h1 v-if="config.admin_tile_navigation_enabled" class="admin-dashboard-page__overview-title">Übersicht</h1>
+                    <div v-else>
                         <div class="admin-dashboard-page__brand-name">SchoolTool</div>
                         <div class="admin-dashboard-page__eyebrow">Admin Dashboard</div>
                     </div>
@@ -142,7 +143,9 @@
                         <v-card-text class="pa-0">
                             <div class="admin-dashboard-page__version-heading">
                                 <div>
-                                    <h1 class="admin-dashboard-page__section-title">Aktuelle Version</h1>
+                                    <component
+                                        :is="config.admin_tile_navigation_enabled ? 'h2' : 'h1'"
+                                        class="admin-dashboard-page__section-title">Aktuelle Version</component>
                                     <div class="admin-dashboard-page__app-version" data-testid="app-version">
                                         {{ appVersion }}
                                     </div>
@@ -1289,6 +1292,12 @@ export default {
 
 .admin-dashboard-page__brand-name {
     font-size: 0.95rem;
+    font-weight: 750;
+    line-height: 1.15;
+}
+
+.admin-dashboard-page__overview-title {
+    font-size: 1.18rem;
     font-weight: 750;
     line-height: 1.15;
 }

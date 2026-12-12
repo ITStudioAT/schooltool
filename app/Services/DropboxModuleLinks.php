@@ -565,20 +565,8 @@ class DropboxModuleLinks
 
                 continue;
             }
-            $assignment = $record['components']['aufgabenblatt'] ?? null;
-            $mc = $record['components']['multiple_choice'] ?? null;
-            $points = fn (mixed $value): bool => (is_int($value) || is_float($value)) && is_finite((float) $value) && $value >= 0 && $value <= 100000;
-            $validAssignment = is_array($assignment) && (
-                (($assignment['included'] ?? null) === true && $points($assignment['points'] ?? null))
-                || ($record['prepared'] && ($assignment['included'] ?? null) === false && array_key_exists('points', $assignment)
-                    && $assignment['points'] === null && ($mc['included'] ?? null) === true)
-            );
-            abort_unless($validAssignment
-                && is_array($mc) && is_bool($mc['included'] ?? null)
-                && ($mc['included'] ? ($points($mc['points'] ?? null) && $mc['points'] > 0) : array_key_exists('points', $mc) && $mc['points'] === null)
-                && $points($record['total_points'] ?? null)
-                && abs($record['total_points'] - ($assignment['points'] ?? 0) - ($mc['points'] ?? 0)) < 0.000001,
-                409, 'Die Bestandteile oder Punkte der Statusdatei sind ungültig oder widersprüchlich.');
+            $this->assertPreparedExerciseComponents($record);
+            $mc = $record['components']['multiple_choice'];
             if (! $record['prepared']) {
                 $matches[] = ['date' => $date, 'reusable' => 'partial',
                     'folder' => ['id' => $confirmed['id'], 'name' => $confirmed['name'], 'path' => $confirmed['path_display'] ?? $confirmed['path_lower']]];
@@ -614,6 +602,24 @@ class DropboxModuleLinks
         }
 
         return ['status' => 'found', 'matches' => $matches];
+    }
+
+    private function assertPreparedExerciseComponents(array $record): void
+    {
+        $assignment = $record['components']['aufgabenblatt'] ?? null;
+        $mc = $record['components']['multiple_choice'] ?? null;
+        $points = fn (mixed $value): bool => (is_int($value) || is_float($value)) && is_finite((float) $value) && $value >= 0 && $value <= 100000;
+        $validAssignment = is_array($assignment) && (
+            (($assignment['included'] ?? null) === true && $points($assignment['points'] ?? null))
+            || ($record['prepared'] && ($assignment['included'] ?? null) === false && array_key_exists('points', $assignment)
+                && $assignment['points'] === null && ($mc['included'] ?? null) === true)
+        );
+        abort_unless($validAssignment
+            && is_array($mc) && is_bool($mc['included'] ?? null)
+            && ($mc['included'] ? ($points($mc['points'] ?? null) && $mc['points'] > 0) : array_key_exists('points', $mc) && $mc['points'] === null)
+            && $points($record['total_points'] ?? null)
+            && abs($record['total_points'] - ($assignment['points'] ?? 0) - ($mc['points'] ?? 0)) < 0.000001,
+            409, 'Die Bestandteile oder Punkte der Statusdatei sind ungültig oder widersprüchlich.');
     }
 
     /** @return array<string, mixed> */
@@ -747,6 +753,223 @@ class DropboxModuleLinks
 
             return ['status' => 'unknown', 'confirmed_count' => 0];
         }
+    }
+
+    public function rescheduleExamFolder(TeachingCourseWork $requested, TeachingCourseWork $before, TeachingCourseWork $saved, User $actor): void
+    {
+        $oldDates = $this->storedExamDates($before);
+        $newDates = $this->storedExamDates($saved);
+        $removed = array_values(array_diff($oldDates, $newDates));
+        if ($removed === []) {
+            return;
+        }
+
+        $module = $this->current($saved);
+        $links = TeachingWorkDropboxFolder::query()->where('teaching_course_work_id', $saved->id)->lockForUpdate()->get();
+        if (! $module && $links->isEmpty()) {
+            return;
+        }
+        abort_unless($this->storedExamDates($requested) === $oldDates, 409,
+            'Der Durchführungstermin wurde inzwischen geändert. Bitte die Arbeit erneut öffnen.');
+        abort_if($links->count() > 1 || app(TeachingAssessmentRuns::class)->pendingExerciseDeletion($saved), 409,
+            'Die Prüfungsordnerzuordnung ist nicht eindeutig oder wird gerade gelöscht.');
+
+        $direct = $links->first();
+        $connection = DropboxConnection::query()->where('user_id', $actor->id)->whereNull('revoked_at')
+            ->find($module?->dropbox_connection_id ?? $direct->dropbox_connection_id);
+        abort_unless($connection && (! $module || $connection->account_id === $module->account_id)
+            && (! $direct || $direct->dropbox_connection_id === $connection->id), 409,
+            'Die zugehörige Dropbox-Verbindung ist für die Terminänderung nicht eindeutig verfügbar.');
+
+        $message = 'Der Prüfungsordner kann für den neuen Termin nicht eindeutig zugeordnet werden.';
+        $added = array_values(array_diff($newDates, $oldDates));
+        $unchanged = array_values(array_intersect($oldDates, $newDates));
+        $group = TeachingAssessmentTargetGuard::courseGroup($saved->teachingCourse)['folder_group'];
+
+        try {
+            [$parent, $moduleFolder, $moduleChildren] = $this->rescheduleExamParent($connection, $module, $direct);
+            $entries = $parent ? $this->exerciseChildren($connection, $parent['id']) : [];
+            $matching = function (array $dates) use ($saved, $group, $entries): array {
+                $names = $group === null ? [] : array_map(
+                    fn (string $date): string => mb_strtolower($this->datedPortalFolderName($saved, $date)), $dates);
+
+                return array_values(array_filter($entries, fn (array $entry): bool => in_array(mb_strtolower($entry['name'] ?? ''), $names, true)));
+            };
+            $sources = $matching($removed);
+            $targets = $matching($added);
+            $unchangedIds = array_column(array_filter($matching($unchanged), fn (array $entry): bool => $entry['.tag'] === 'folder'), 'id');
+            $possibleIds = [...$unchangedIds, ...array_column([...$sources, ...$targets], 'id')];
+            if ($moduleFolder) {
+                $this->assertNoUnexpectedExerciseEvidence($connection, $before, $moduleFolder['folder_id'],
+                    $moduleFolder['folder_path'], $possibleIds, $moduleChildren, 'Der Durchführungstermin kann nicht geändert werden');
+            }
+            if ($direct && $direct->folder_id !== $module?->folder_id && ! in_array($direct->folder_id, $possibleIds, true)) {
+                $bound = $this->dropbox->findFolderById($connection, $direct->folder_id);
+                abort_if(! $bound || in_array(basename(dirname($bound['path_lower'])), ['leistungsfeststellung', 'leistungsfeststellungen'], true),
+                    409, $message);
+            }
+            if ($sources === [] && $targets === []) {
+                return;
+            }
+
+            // An occupied date or multiple simultaneous replacements cannot be matched safely.
+            abort_unless(count($removed) === 1 && count($added) === 1 && count($sources) + count($targets) === 1, 409,
+                'Die bisherigen Prüfungsordner lassen sich keinem eindeutigen neuen Termin zuordnen oder der Zielname ist bereits belegt.');
+            [$from] = $removed;
+            [$to] = $added;
+            $entry = $sources[0] ?? $targets[0];
+            abort_unless($entry['.tag'] === 'folder' && $group !== null, 409, $message);
+            $folder = $this->dropbox->findFolderById($connection, $entry['id']);
+            $targetName = $this->datedPortalFolderName($saved, $to);
+            $targetPath = ($parent['path_display'] ?? $parent['path_lower']).'/'.$targetName;
+            $expectedName = $this->datedPortalFolderName($saved, $sources === [] ? $to : $from);
+            abort_unless($folder && $folder['name'] === $expectedName
+                && $folder['path_lower'] === $parent['path_lower'].'/'.mb_strtolower($expectedName)
+                && empty($folder['sharing_info']) && ($folder['has_explicit_shared_members'] ?? false) !== true
+                && ! $this->dropbox->isTemporaryFolderPath($folder['path_lower'])
+                && ! TeachingWorkDropboxFolder::query()->where('folder_id', $folder['id'])
+                    ->where('teaching_course_work_id', '!=', $saved->id)->exists(), 409, $message);
+            if ($module) {
+                app(TeachingAssessmentTargetGuard::class)->assertUnique($saved, $module, $to, $group);
+            }
+            $mcBindings = $saved->status['multiple_choice_tests'] ?? [];
+            $moveMc = $mcBindings[$from] ?? null;
+            abort_if($moveMc && (($moveMc['work_id'] ?? null) !== $saved->id
+                || (isset($mcBindings[$to]) && $mcBindings[$to] !== $moveMc)), 409,
+                'Die Multiple-Choice-Zuordnung für den neuen Termin ist nicht eindeutig.');
+            $this->assertUnchangedExamParticipants($before, $saved, $from, $to);
+            $this->rescheduleVerifiedExam($connection, $saved, $folder, $targetPath, $group, $from, $to);
+        } catch (HttpExceptionInterface $exception) {
+            throw $exception;
+        } catch (\Throwable $exception) {
+            report($exception);
+            abort(409, 'Der Dropbox-Prüfungsordner konnte nicht vollständig auf den neuen Termin umgestellt werden. Bitte denselben Termin erneut speichern.');
+        }
+
+        $previousDirect = $direct ? clone $direct : null;
+        if ($direct?->folder_id === $folder['id']) {
+            $direct->update(['folder_name' => $targetName]);
+        }
+        if ($moveMc) {
+            $status = $saved->status;
+            $status['multiple_choice_tests'][$to] = $moveMc;
+            unset($status['multiple_choice_tests'][$from]);
+            $saved->update(['status' => $status]);
+        }
+        app(TeachingWorkPortalSubmissionCopy::class)->rescheduleTargetProof($saved, $module ?? $previousDirect,
+            $module ?? $direct, $folder['id'], $from, $to);
+        $this->forgetExerciseCache($saved, $actor);
+        app(TeachingWorkCollectionStatus::class)->forget($saved);
+    }
+
+    /** @return list<string> */
+    private function storedExamDates(TeachingCourseWork $work): array
+    {
+        $dates = array_values(array_unique(array_filter([$work->date_for_all_groups?->format('Y-m-d'),
+            ...array_column($work->groups ?? [], 'date')])));
+        sort($dates, SORT_STRING);
+
+        return $dates;
+    }
+
+    private function assertUnchangedExamParticipants(TeachingCourseWork $before, TeachingCourseWork $saved, string $from, string $to): void
+    {
+        $participants = function (TeachingCourseWork $work, string $date): array {
+            $groups = array_filter($work->groups ?? [], fn (array $group): bool => ($group['date'] ?? $work->date_for_all_groups?->format('Y-m-d')) === $date);
+            $students = array_unique(array_map('intval', array_merge([], ...array_column($groups, 'student_ids'))));
+            sort($students, SORT_NUMERIC);
+
+            return $students;
+        };
+        $previous = $participants($before, $from);
+        $current = $participants($saved, $to);
+        abort_if($previous !== $current && ($previous !== [] && $current !== []
+            || count($this->storedExamDates($before)) > 1 || count($this->storedExamDates($saved)) > 1), 409,
+            'Die Teilnehmer:innen des bisherigen und des neuen Prüfungstermins stimmen nicht eindeutig überein.');
+    }
+
+    private function rescheduleExamParent(DropboxConnection $connection, ?TeachingWorkModuleLink $module, ?TeachingWorkDropboxFolder $direct): array
+    {
+        if (! $module) {
+            $folder = $this->dropbox->findFolderById($connection, $direct->folder_id);
+            abort_if(! $folder || basename(dirname($folder['path_lower'])) === 'leistungsfeststellung', 409,
+                'Der direkt verknüpfte Prüfungsordner benötigt eine eindeutige aktuelle Terminzuordnung.');
+            if (basename(dirname($folder['path_lower'])) !== 'leistungsfeststellungen') {
+                return [null, null, null];
+            }
+
+            return [$this->dropbox->metadata($connection, dirname($folder['path_lower'])), null, null];
+        }
+
+        $moduleFolder = $this->verifyExerciseModule($connection, $module);
+        $children = $this->exerciseChildren($connection, $moduleFolder['folder_id']);
+        $roots = array_values(array_filter($children, fn (array $entry): bool => $entry['.tag'] === 'folder'
+            && strcasecmp($entry['name'], 'Leistungsfeststellungen') === 0));
+        abort_if(count($roots) > 1, 409, 'Der Ordner Leistungsfeststellungen ist nicht eindeutig.');
+        $parent = $roots === [] ? null : $this->dropbox->metadata($connection, $roots[0]['id']);
+        abort_if($parent && dirname($parent['path_lower']) !== mb_strtolower($moduleFolder['folder_path']), 409,
+            'Der Prüfungsordner gehört nicht mehr zum bestätigten Lernmodul.');
+
+        return [$parent, $moduleFolder, $children];
+    }
+
+    private function rescheduleVerifiedExam(DropboxConnection $connection, TeachingCourseWork $work, array $folder,
+        string $target, string $group, string $from, string $to): void
+    {
+        $document = $this->dropbox->readExerciseDocument($connection, $folder['id'], 'status.json');
+        abort_unless($document && strlen($document['contents']) <= DropboxWorkImport::MAX_EXERCISE_STATUS_BYTES, 409,
+            'Die Statusdatei für die Terminänderung fehlt oder ist zu groß.');
+        $atTarget = $folder['path_lower'] === mb_strtolower($target);
+        $raw = json_decode($document['contents'], false, 32, JSON_THROW_ON_ERROR);
+        // A retry can find the folder at the target with either revision of the status.
+        $statusDate = $atTarget && ($raw->scheduled_date ?? null) === $to ? $to : $from;
+        $status = $this->parsePreparedExerciseStatus($document['contents'], $work, $group, $statusDate);
+        if (! $this->isInitializedExerciseStatus($status)) {
+            $this->assertPreparedExerciseComponents($status);
+            abort_unless($status['prepared'], 409, 'Die Leistungsfeststellung ist nur teilweise vorbereitet. Bitte zuerst die Anlage abschließen.');
+        } else {
+            $children = $this->exerciseChildren($connection, $folder['id']);
+            abort_unless(count($children) === 1 && ($children[0]['name'] ?? null) === 'status.json', 409,
+                'Der unvorbereitete Prüfungsordner enthält weitere Dateien und muss zuerst geprüft werden.');
+        }
+        if (! $atTarget || $statusDate !== $to) {
+            abort_unless($this->dropbox->canWrite($connection), 409, 'Für die Terminänderung fehlt die Dropbox-Schreibfreigabe.');
+        }
+        $contents = $document['contents'];
+        if ($statusDate !== $to) {
+            $pattern = '/("scheduled_date"\s*:\s*")'.preg_quote($from, '/').'(")/';
+            $contents = preg_replace($pattern, '${1}'.$to.'${2}', $contents, -1, $changes);
+            abort_unless($contents !== null && $changes === 1, 409, 'Die Terminangabe in der Statusdatei ist nicht eindeutig.');
+            $this->parsePreparedExerciseStatus($contents, $work, $group, $to);
+        }
+        if (! $atTarget) {
+            $this->dropbox->moveExamFolder($connection, $folder['id'], $folder['path_display'] ?? $folder['path_lower'], $target);
+            // Dropbox may assign a new revision to an unchanged file when its parent is renamed.
+            $current = $this->dropbox->readExerciseDocument($connection, $folder['id'], 'status.json');
+            abort_unless($current && $current['contents'] === $document['contents'], 409,
+                'Die Statusdatei wurde während des Verschiebens geändert. Bitte den Prüfungsordner prüfen.');
+            $document = $current;
+        }
+        if ($statusDate !== $to) {
+            try {
+                $this->dropbox->writeExerciseDocument($connection, $folder['id'], 'status.json', $contents, $document['rev'], mb_strtolower($target));
+            } catch (\Throwable $failure) {
+                $actual = $this->dropbox->readExerciseDocument($connection, $folder['id'], 'status.json');
+                if (($actual['contents'] ?? null) !== $contents) {
+                    if (! $atTarget && $actual === $document) {
+                        // The unchanged revision proves the write did not happen. The move cannot overwrite the old path.
+                        $this->dropbox->moveExamFolder($connection, $folder['id'], $target, $folder['path_display'] ?? $folder['path_lower']);
+                    }
+                    throw $failure;
+                }
+            }
+        }
+        $confirmed = $this->dropbox->findFolderById($connection, $folder['id']);
+        $confirmedDocument = $this->dropbox->readExerciseDocument($connection, $folder['id'], 'status.json');
+        abort_unless($confirmed && $confirmed['path_lower'] === mb_strtolower($target) && $confirmed['name'] === basename($target)
+            && empty($confirmed['sharing_info']) && ($confirmed['has_explicit_shared_members'] ?? false) !== true
+            && $confirmedDocument && $confirmedDocument['contents'] === $contents, 409,
+            'Die Terminänderung konnte in Dropbox nicht abschließend bestätigt werden. Bitte denselben Termin erneut speichern.');
     }
 
     /** @return array<string, string> */
@@ -891,7 +1114,8 @@ class DropboxModuleLinks
     }
 
     /** @param list<string> $permittedFolderIds */
-    private function assertNoUnexpectedExerciseEvidence(DropboxConnection $connection, TeachingCourseWork $work, string $moduleId, string $modulePath, array $permittedFolderIds, ?array $moduleChildren = null): void
+    private function assertNoUnexpectedExerciseEvidence(DropboxConnection $connection, TeachingCourseWork $work, string $moduleId, string $modulePath, array $permittedFolderIds,
+        ?array $moduleChildren = null, string $action = 'Der Titel kann nicht geändert werden'): void
     {
         $roots = array_values(array_filter($moduleChildren ?? $this->exerciseChildren($connection, $moduleId),
             fn (array $entry): bool => ($entry['.tag'] ?? null) === 'folder'
@@ -899,10 +1123,10 @@ class DropboxModuleLinks
         foreach ($roots as $rootEntry) {
             $root = $this->dropbox->metadata($connection, $rootEntry['id']);
             abort_unless(dirname($root['path_lower']) === mb_strtolower($modulePath), 409,
-                'Der Titel kann nicht geändert werden: Ein Prüfungsordner ist nicht eindeutig zugeordnet.');
+                "$action: Ein Prüfungsordner ist nicht eindeutig zugeordnet.");
             $folders = array_values(array_filter($this->exerciseChildren($connection, $root['id']),
                 fn (array $entry): bool => ($entry['.tag'] ?? null) === 'folder'));
-            abort_if(count($folders) > 20, 409, 'Der Titel kann nicht geändert werden: Zu viele Prüfungsordner für eine eindeutige Prüfung.');
+            abort_if(count($folders) > 20, 409, "$action: Zu viele Prüfungsordner für eine eindeutige Prüfung.");
             $children = $this->exerciseCandidateChildren($connection, $folders);
             $requests = [];
             foreach ($children as $folderId => $entries) {
@@ -917,25 +1141,25 @@ class DropboxModuleLinks
                         $record = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
                         abort_unless(is_array($record) && $this->hasUniqueJsonKeys($raw), 409);
                     } catch (JsonException) {
-                        abort(409, 'Der Titel kann nicht geändert werden: Ein Prüfungsstatus ist ungültig.');
+                        abort(409, "$action: Ein Prüfungsstatus ist ungültig.");
                     }
                     abort_if((($record['schooltool']['work_id'] ?? null) === $work->id && ! in_array($candidate['id'], $permittedFolderIds, true))
                         || ! is_int($record['schooltool']['work_id'] ?? null)
                         || ! is_int($record['schooltool']['course_id'] ?? null), 409,
-                        'Der Titel kann nicht geändert werden: Ein Prüfungsordner gehört zu dieser Arbeit oder ist nicht eindeutig zugeordnet.');
+                        "$action: Ein Prüfungsordner gehört zu dieser Arbeit oder ist nicht eindeutig zugeordnet.");
                 }
                 $old = $legacy[$candidate['id']] ?? null;
                 abort_if(is_array($old) && (! is_int($old['Schooltool_Arbeit_ID'] ?? null)
                     || ! is_int($old['Schooltool_Kurs_ID'] ?? null)), 409,
-                    'Der Titel kann nicht geändert werden: Ein älterer Prüfungsordner ist nicht eindeutig zugeordnet.');
+                    "$action: Ein älterer Prüfungsordner ist nicht eindeutig zugeordnet.");
                 abort_if(is_array($old) && ($old['Schooltool_Arbeit_ID'] ?? null) === $work->id && ! in_array($candidate['id'], $permittedFolderIds, true), 409,
-                    'Der Titel kann nicht geändert werden: Ein Prüfungsordner ist bereits zugeordnet.');
+                    "$action: Ein Prüfungsordner ist bereits zugeordnet.");
                 if ($raw === null && $old === null && ! in_array($candidate['id'], $permittedFolderIds, true)) {
                     $dates = array_filter([$work->date_for_all_groups?->format('Y-m-d'), ...array_column($work->groups ?? [], 'date')]);
                     foreach ($dates as $date) {
                         abort_if(str_starts_with($candidate['name'] ?? '', $date)
                             && str_contains(mb_strtolower($candidate['name'] ?? ''), mb_strtolower((string) $work->title)), 409,
-                            'Der Titel kann nicht geändert werden: Ein möglicher Prüfungsordner hat keinen eindeutigen Nachweis.');
+                            "$action: Ein möglicher Prüfungsordner hat keinen eindeutigen Nachweis.");
                     }
                 }
             }

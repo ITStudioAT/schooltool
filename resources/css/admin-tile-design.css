@@ -1,0 +1,114 @@
+[data-admin-color-scheme] {
+    --v4-canvas: #f3f6f4;
+    --v4-card: #ffffff;
+    --v4-ink: #162822;
+    --v4-muted: #4a6057;
+    --v4-line: #d7e1da;
+    --v4-hover: #f9fcfa;
+    --v4-emphasis: #1d5c44;
+    --v4-arrow: #547064;
+    --v4-disabled: #edf2ee;
+    --v4-hero: #112e24;
+    --v4-hero-grid: #c1e3cc28;
+    --v4-hero-muted: #e0efe5;
+    --v4-hero-control: #1c3e31;
+    --v4-hero-control-border: #50735f;
+    --v4-teaching-ink: #205576;
+    --v4-teaching-tint: #eaf3fa;
+    --v4-school-ink: #1d5c44;
+    --v4-school-tint: #e6f3eb;
+    --v4-system-ink: #98441b;
+    --v4-system-tint: #fbefe6;
+}
+
+[data-admin-color-scheme="navy"] {
+    --v4-canvas: #131f2e;
+    --v4-card: #1e2d40;
+    --v4-ink: #eef5ff;
+    --v4-muted: #bfcee0;
+    --v4-line: #3e526a;
+    --v4-hover: #2a405a;
+    --v4-emphasis: #a9d6ff;
+    --v4-arrow: #b7cde4;
+    --v4-disabled: #25364a;
+    --v4-hero: #182b47;
+    --v4-hero-grid: #a1cbff30;
+    --v4-hero-muted: #dbeaff;
+    --v4-hero-control: #243b5b;
+    --v4-hero-control-border: #617c9d;
+    --v4-teaching-ink: #b6dafe;
+    --v4-teaching-tint: #284766;
+    --v4-school-ink: #b0eed5;
+    --v4-school-tint: #244b4c;
+    --v4-system-ink: #ffdbb0;
+    --v4-system-tint: #4c3940;
+}
+
+[data-admin-color-scheme="sand"] {
+    --v4-canvas: #f5eee4;
+    --v4-card: #fffaf3;
+    --v4-ink: #38281f;
+    --v4-muted: #604d41;
+    --v4-line: #d9c8b3;
+    --v4-hover: #fbefdd;
+    --v4-emphasis: #814827;
+    --v4-arrow: #755644;
+    --v4-disabled: #eee2d5;
+    --v4-hero: #4c3329;
+    --v4-hero-grid: #efc8a93f;
+    --v4-hero-muted: #f5e1cb;
+    --v4-hero-control: #664638;
+    --v4-hero-control-border: #a08069;
+    --v4-teaching-ink: #3c6171;
+    --v4-teaching-tint: #e2eceb;
+    --v4-school-ink: #506240;
+    --v4-school-tint: #e6ebda;
+    --v4-system-ink: #874b2d;
+    --v4-system-tint: #f4e3d3;
+}
+
+[data-admin-color-scheme="petrol"] {
+    --v4-canvas: #e8f4f3;
+    --v4-card: #f7fdfc;
+    --v4-ink: #133537;
+    --v4-muted: #3b5f60;
+    --v4-line: #a9cccc;
+    --v4-hover: #dff0ed;
+    --v4-emphasis: #00696e;
+    --v4-arrow: #366e70;
+    --v4-disabled: #e3efed;
+    --v4-hero: #005357;
+    --v4-hero-grid: #a4dedd42;
+    --v4-hero-muted: #dcf4f1;
+    --v4-hero-control: #11696c;
+    --v4-hero-control-border: #77b5b2;
+    --v4-teaching-ink: #275b7a;
+    --v4-teaching-tint: #e0eff8;
+    --v4-school-ink: #006568;
+    --v4-school-tint: #daefec;
+    --v4-system-ink: #855135;
+    --v4-system-tint: #f3e8dc;
+}
+
+[data-admin-color-scheme="plum"] {
+    --v4-canvas: #f1e9f2;
+    --v4-card: #fffaff;
+    --v4-ink: #342239;
+    --v4-muted: #634a62;
+    --v4-line: #d5c1d5;
+    --v4-hover: #f7ebf7;
+    --v4-emphasis: #854b7d;
+    --v4-arrow: #714a6a;
+    --v4-disabled: #eee2ef;
+    --v4-hero: #543149;
+    --v4-hero-grid: #e8b5dc42;
+    --v4-hero-muted: #f4e3f2;
+    --v4-hero-control: #714560;
+    --v4-hero-control-border: #b789a8;
+    --v4-teaching-ink: #435b88;
+    --v4-teaching-tint: #e9ebf7;
+    --v4-school-ink: #405f59;
+    --v4-school-tint: #e3eeeb;
+    --v4-system-ink: #8a4c55;
+    --v4-system-tint: #f5e4e6;
+}

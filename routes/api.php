@@ -697,6 +697,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
     /* SANCTUM - admin shell profile */
     Route::middleware(['auth:sanctum'])->group(function () {
         Route::put('/admin/user-preferences/admin-shell-color', [AdminShellColorPreferenceController::class, 'update']);
+        Route::put('/admin/user-preferences/admin-tile-color-scheme', [AdminShellColorPreferenceController::class, 'updateTileColorScheme']);
         Route::put('/admin/users/update_profile/{user}', [UserController::class, 'updateProfile'])->middleware(StartSession::class);
         Route::post('/admin/users/confirm-security', [UserController::class, 'confirmProfileSecurity'])
             ->middleware([StartSession::class, 'throttle:password-confirmation'])

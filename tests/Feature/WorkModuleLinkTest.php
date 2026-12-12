@@ -17,6 +17,7 @@ use App\Services\ModuleHandshake;
 use App\Services\TeachingAssessmentTargetGuard;
 use App\Services\TeachingCourseWorkEntrySyncService;
 use App\Services\TeachingDirectAssessment;
+use App\Services\TeachingStudentFiles;
 use App\Services\TeachingWorkDeadlineSync;
 use App\Support\SchooltoolAssessmentJson;
 use GuzzleHttp\Promise\Promise;
@@ -27,6 +28,7 @@ use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
@@ -117,6 +119,14 @@ function fakeModuleDropbox(object $context): void
                     $entry['path_lower'] = mb_strtolower($entry['path_display']);
                     if ($entry['id'] === $source['id']) {
                         $entry['name'] = basename($target);
+                    }
+                    if (($context->reviseOnMove ?? false) && $entry['name'] === 'status.json') {
+                        $revision = hash('sha256', $entry['rev'].$target);
+                        $context->exerciseDocuments['rev:'.$revision] = $context->exerciseDocuments['rev:'.$entry['rev']];
+                        $entry['rev'] = $revision;
+                        if ($context->failRescheduleReadback ?? false) {
+                            $context->failDownloadPath = 'rev:'.$revision;
+                        }
                     }
                 }
             }
@@ -237,6 +247,9 @@ function fakeModuleDropbox(object $context): void
             expect(basename($argument['path']))->toBe('status.json');
             $file = collect($context->online)->firstWhere('path_lower', $folder['path_lower'].'/status.json');
             expect($argument['mode'])->toBe(['.tag' => 'update', 'update' => $file['rev']]);
+            if ($context->failRescheduleUpload ?? false) {
+                return Http::response([], 503);
+            }
             $revision = hash('sha256', $request->body());
             $context->exerciseDocuments['rev:'.$revision] = $request->body();
             if ($context->failVerificationAfterReset ?? false) {
@@ -247,7 +260,7 @@ function fakeModuleDropbox(object $context): void
                     $entry['rev'] = $revision;
                     $entry['size'] = strlen($request->body());
 
-                    return Http::response($entry);
+                    return ($context->loseRescheduleUploadResponse ?? false) ? Http::response([], 503) : Http::response($entry);
                 }
             }
         }
@@ -1116,6 +1129,160 @@ test('changing a saved exam date together with its title stops before moving any
         ->assertJsonPath('message', 'Bitte Durchführungstermine und Titel getrennt ändern, damit die vorhandenen Prüfungsordner zugeordnet bleiben.');
     expect($this->work->fresh()->title)->toBe('Word');
     Http::assertNotSent(fn (Request $request): bool => str_ends_with($request->url(), '/files/move_v2'));
+});
+
+test('changing a work date moves its confirmed exam and preserves the portal original', function (): void {
+    linkExerciseFixture($this);
+    $oldPath = addModernExerciseFixture($this);
+    $student = User::factory()->create(['school_id' => $this->course->school_id, 'schoolyear_id' => $this->course->schoolyear_id]);
+    $this->course->teachingCourseStudents()->create(['user_id' => $student->id]);
+    $group = ['date' => '2026-10-06', 'student_ids' => [$student->id]];
+    $this->work->update(['groups' => [$group]]);
+    $this->connection->update(['credentials' => [...$this->connection->credentials,
+        'scopes' => [...($this->connection->credentials['scopes'] ?? []), 'files.content.write']]]);
+    $this->resetExerciseStatus = true;
+    $this->reviseOnMove = true;
+    $this->loseRescheduleUploadResponse = true;
+    $original = 'Synthetic portal original';
+    $fileId = (string) Str::uuid();
+    $filePath = TeachingStudentFiles::submissionDirectory($this->course->school_id, $student->id, $this->work->id).'/'.$fileId;
+    Storage::fake('local')->put($filePath, $original);
+    $receipt = ['id' => $fileId, 'student_id' => $student->id, 'name' => 'original.txt', 'storage_disk' => 'local',
+        'file_path' => $filePath, 'sha256' => hash('sha256', $original), 'size' => strlen($original), 'withdrawn_at' => null];
+    $folder = collect($this->online)->firstWhere('path_display', $oldPath);
+    $candidates = collect($this->online)->firstWhere('path_display', $oldPath.'/Kandidaten');
+    $module = TeachingWorkModuleLink::query()->where('teaching_course_work_id', $this->work->id)->firstOrFail();
+    $copy = ['folder_id' => $folder['id'], 'candidates_id' => $candidates['id'], 'observed_at' => now()->toIso8601String(), 'files' => [],
+        'binding' => SchooltoolAssessmentJson::digest([$module->getAttributes(), $this->work->title, '3B_Gruppe-2'])];
+    $this->work->update(['status' => ['portal_submissions' => [$receipt], 'portal_submission_copy' => ['2026-10-06' => $copy]]]);
+    $oldStatus = collect($this->online)->firstWhere('name', 'status.json');
+    $originalStatus = $this->exerciseDocuments['rev:'.$oldStatus['rev']];
+    $url = '/api/admin/teaching/course_works/'.$this->work->id;
+
+    $this->putJson($url, ['date_for_all_groups' => '2026-10-09'])
+        ->assertOk()->assertJsonPath('data.date_for_all_groups', '2026-10-09');
+
+    $this->getJson($this->url.'?include_exercise=1&refresh=1&date=2026-10-09')->assertOk()
+        ->assertJsonPath('exercise.folder.id', $folder['id'])->assertJsonPath('exercise.preparation.status', 'ready')
+        ->assertJsonPath('exercise.preparation.portal_candidates_id', $candidates['id']);
+    $currentStatus = collect($this->online)->firstWhere('name', 'status.json');
+    expect($currentStatus['id'])->toBe($oldStatus['id'])
+        ->and($this->exerciseDocuments['rev:'.$currentStatus['rev']])->toBe(str_replace('"scheduled_date":"2026-10-06"', '"scheduled_date":"2026-10-09"', $originalStatus))
+        ->and($this->work->fresh()->status['portal_submissions'])->toEqual([$receipt])
+        ->and($this->work->fresh()->status['portal_submission_copy'])->toEqual(['2026-10-09' => $copy]);
+    $this->get($url.'/submissions/'.$fileId)->assertOk()->assertStreamedContent($original);
+});
+
+test('retrying the same work date recovers an interrupted exam move', function (bool $failedReadback): void {
+    linkExerciseFixture($this);
+    $path = addModernExerciseFixture($this);
+    $this->connection->update(['credentials' => [...$this->connection->credentials,
+        'scopes' => [...($this->connection->credentials['scopes'] ?? []), 'files.content.write']]]);
+    $this->resetExerciseStatus = true;
+    $this->reviseOnMove = true;
+    $this->failRescheduleReadback = $failedReadback;
+    $this->failRescheduleUpload = ! $failedReadback;
+    $folderId = collect($this->online)->firstWhere('path_display', $path)['id'];
+    $url = '/api/admin/teaching/course_works/'.$this->work->id;
+    $change = ['date_for_all_groups' => '2026-10-09', 'groups' => []];
+
+    $this->putJson($url, $change)->assertConflict();
+    expect($this->work->fresh()->date_for_all_groups->toDateString())->toBe('2026-10-06')
+        ->and(collect($this->online)->firstWhere('id', $folderId)['name'])->toStartWith($failedReadback ? '2026-10-09' : '2026-10-06');
+    $this->failRescheduleReadback = false;
+    $this->failRescheduleUpload = false;
+    $this->failDownloadPath = null;
+    $this->putJson($url, $change)->assertOk()->assertJsonPath('data.date_for_all_groups', '2026-10-09');
+    $this->putJson($url, $change)->assertOk();
+
+    $this->getJson($this->url.'?include_exercise=1&refresh=1&date=2026-10-09')->assertOk()
+        ->assertJsonPath('exercise.folder.id', $folderId)->assertJsonPath('exercise.preparation.status', 'ready');
+    expect($this->moveCount)->toBe($failedReadback ? 1 : 3);
+})->with([true, false]);
+
+test('rescheduling does not overwrite an occupied location or merge distinct exam dates', function (bool $alreadyScheduled): void {
+    linkExerciseFixture($this);
+    $oldPath = addModernExerciseFixture($this);
+    $this->connection->update(['credentials' => [...$this->connection->credentials,
+        'scopes' => [...($this->connection->credentials['scopes'] ?? []), 'files.content.write']]]);
+    $target = dirname($oldPath).'/2026-10-09 – 3B_Gruppe-2 – Word';
+    if ($alreadyScheduled) {
+        $this->work->update(['is_group_work' => true, 'groups' => [['date' => '2026-10-09', 'student_ids' => [123]]]]);
+    } else {
+        $this->online[] = ['.tag' => 'folder', 'id' => 'id:occupied', 'name' => basename($target),
+            'path_display' => $target, 'path_lower' => mb_strtolower($target)];
+    }
+    $before = $this->online;
+
+    $this->putJson('/api/admin/teaching/course_works/'.$this->work->id,
+        ['date_for_all_groups' => '2026-10-09', 'groups' => []])->assertConflict();
+
+    expect($this->online)->toBe($before)->and($this->work->fresh()->date_for_all_groups->toDateString())->toBe('2026-10-06');
+    Http::assertNotSent(fn (Request $request): bool => preg_match('#/files/(move_v2|upload)$#', $request->url()) === 1);
+})->with([false, true]);
+
+test('saving another date with a module but without any exam folder creates no folder', function (): void {
+    linkExerciseFixture($this);
+
+    $this->putJson('/api/admin/teaching/course_works/'.$this->work->id, ['date_for_all_groups' => '2026-10-09'])
+        ->assertOk()->assertJsonPath('data.date_for_all_groups', '2026-10-09');
+
+    Http::assertNotSent(fn (Request $request): bool => preg_match('#/files/(move_v2|upload|create_folder_v2)$#', $request->url()) === 1);
+});
+
+test('rescheduling one exam date leaves the other scheduled group and folder intact', function (): void {
+    linkExerciseFixture($this);
+    $firstPath = addModernExerciseFixture($this);
+    $secondPath = addModernExerciseFixture($this, date: '2026-10-07');
+    $students = User::factory()->count(2)->create(['school_id' => $this->course->school_id, 'schoolyear_id' => $this->course->schoolyear_id]);
+    foreach ($students as $student) {
+        $this->course->teachingCourseStudents()->create(['user_id' => $student->id]);
+    }
+    $first = ['date' => '2026-10-06', 'student_ids' => [$students[0]->id]];
+    $second = ['date' => '2026-10-07', 'student_ids' => [$students[1]->id]];
+    $this->work->update(['is_group_work' => true, 'groups' => [$first, $second]]);
+    $this->connection->update(['credentials' => [...$this->connection->credentials, 'scopes' => ['files.content.write']]]);
+    $this->resetExerciseStatus = true;
+    $firstId = collect($this->online)->firstWhere('path_display', $firstPath)['id'];
+    $secondFolder = collect($this->online)->firstWhere('path_display', $secondPath);
+
+    $first['date'] = '2026-10-09';
+    $this->putJson('/api/admin/teaching/course_works/'.$this->work->id,
+        ['date_for_all_groups' => '2026-10-09', 'groups' => [$first, $second]])->assertOk();
+
+    $this->getJson($this->url.'?include_exercise=1&refresh=1&date=2026-10-09')->assertOk()->assertJsonPath('exercise.folder.id', $firstId);
+    $this->getJson($this->url.'?include_exercise=1&date=2026-10-07')->assertOk()->assertJsonPath('exercise.folder.id', $secondFolder['id']);
+    expect(collect($this->online)->firstWhere('id', $secondFolder['id']))->toBe($secondFolder);
+});
+
+test('rescheduling a directly bound exam keeps its stored Dropbox folder identity', function (): void {
+    linkExerciseFixture($this);
+    $oldPath = addModernExerciseFixture($this);
+    $this->connection->update(['credentials' => [...$this->connection->credentials, 'scopes' => ['files.content.write']]]);
+    $this->resetExerciseStatus = true;
+    $folder = collect($this->online)->firstWhere('path_display', $oldPath);
+    TeachingWorkModuleLink::query()->where('teaching_course_work_id', $this->work->id)->delete();
+    $binding = TeachingWorkDropboxFolder::query()->create(['teaching_course_work_id' => $this->work->id,
+        'dropbox_connection_id' => $this->connection->id, 'folder_id' => $folder['id'], 'folder_name' => $folder['name']]);
+
+    $this->putJson('/api/admin/teaching/course_works/'.$this->work->id,
+        ['date_for_all_groups' => '2026-10-09', 'groups' => []])->assertOk()->assertJsonPath('data.date_for_all_groups', '2026-10-09');
+
+    expect($binding->fresh()->folder_id)->toBe($folder['id'])
+        ->and($binding->fresh()->folder_name)->toBe('2026-10-09 – 3B_Gruppe-2 – Word');
+    $status = collect($this->online)->firstWhere('name', 'status.json');
+    expect(json_decode($this->exerciseDocuments['rev:'.$status['rev']], true, flags: JSON_THROW_ON_ERROR)['scheduled_date'])->toBe('2026-10-09');
+});
+
+test('rescheduling leaves an older exam without a current status untouched', function (): void {
+    linkExerciseFixture($this);
+    addExerciseFixture($this);
+
+    $this->putJson('/api/admin/teaching/course_works/'.$this->work->id, ['date_for_all_groups' => '2026-10-09'])
+        ->assertConflict();
+
+    expect($this->work->fresh()->date_for_all_groups->toDateString())->toBe('2026-10-06');
+    Http::assertNotSent(fn (Request $request): bool => preg_match('#/files/(move_v2|upload)$#', $request->url()) === 1);
 });
 
 test('a case-only title change is stopped before touching the Dropbox folder', function (): void {

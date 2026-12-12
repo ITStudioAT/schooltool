@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Admin;
 
+use App\Enums\AdminTileColorScheme;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -22,6 +23,7 @@ class UserWithRoleResource extends JsonResource
             'last_name' => $this->last_name,
             'email' => $this->email,
             'use_school_color_for_admin_ui' => (bool) $this->use_school_color_for_admin_ui,
+            'admin_tile_color_scheme' => ($this->admin_tile_color_scheme ?? AdminTileColorScheme::Light)->value,
             'is_2fa' => $this->is_2fa ? true : false,
             'is_active' => $this->is_active ? true : false,
             'is_confirmed' => $this->confirmed_at ? true : false,

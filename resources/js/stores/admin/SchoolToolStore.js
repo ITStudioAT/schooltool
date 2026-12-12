@@ -18,8 +18,8 @@ export const useSchoolToolStore = defineStore('AdminSchoolToolStore', {
                 return true
             } catch (error) {
                 notification.notify({
-                    status: error.response.status,
-                    message: error.response.data.message || 'Fehler passiert.',
+                    status: error.response?.status || 500,
+                    message: error.response?.data?.message || 'Fehler passiert.',
                     type: 'error',
                     timeout: 3000,
                 })
@@ -42,8 +42,8 @@ export const useSchoolToolStore = defineStore('AdminSchoolToolStore', {
                 return true
             } catch (error) {
                 notification.notify({
-                    status: error.response.status,
-                    message: error.response.data.message || 'Fehler passiert.',
+                    status: error.response?.status || 500,
+                    message: error.response?.data?.message || 'Fehler passiert.',
                     type: 'error',
                     timeout: 3000,
                 })

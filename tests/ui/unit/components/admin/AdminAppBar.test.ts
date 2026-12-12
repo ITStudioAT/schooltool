@@ -77,6 +77,21 @@ function renderAppBar(overrides = {}) {
 }
 
 describe('AdminAppBar', () => {
+    it('shows the installed version in the V4 title bar', async () => {
+        const { rerender } = renderAppBar({
+            tileNavigation: true,
+            tileDashboard: true,
+            installedVersion: '7.8.9',
+        })
+        expect(screen.getByText('v7.8.9')).toBeVisible()
+
+        await rerender({ installedVersion: 'v7.9.0' })
+        expect(screen.getByText('v7.9.0')).toBeVisible()
+
+        await rerender({ installedVersion: 'x.x.x' })
+        expect(screen.queryByText('vx.x.x')).not.toBeInTheDocument()
+    })
+
     it('uses the resolved admin shell color', () => {
         renderAppBar({ shellColor: '#336699' })
 

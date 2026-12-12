@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.56.22
+
+- Das neue Admin-Design bietet eine kompakte Startseite, fünf speicherbare Farbschemata und Schnellzugriffe auf Hopp, Profil und Abmelden. Die installierte Version steht in der Titelleiste.
+- Beim Ändern eines Durchführungstermins aktualisiert Schooltool den eindeutig zugeordneten Dropbox-Prüfungsordner. Die Portalabgaben bleiben über dieselbe Arbeit abrufbar.
+
 ## 3.56.21
 
 - Schüler können Unterrichtsmitteilungen in ihrer regulären Unterrichtssitzung bestätigen. Die Bestätigung prüft weiterhin das vorgesehene Empfängerkonto.

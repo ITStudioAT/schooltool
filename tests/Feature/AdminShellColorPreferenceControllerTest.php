@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\AdminTileColorScheme;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
@@ -121,4 +122,63 @@ test('updating the preference changes only the authenticated account', function 
 
     expect($user->fresh()->use_school_color_for_admin_ui)->toBeFalse()
         ->and($otherUser->fresh()->use_school_color_for_admin_ui)->toBeTrue();
+});
+
+test('ordinary admin shell users can save each dashboard color scheme', function (AdminTileColorScheme $scheme) {
+    $user = ($this->createShellUser)('teacher');
+
+    $this->actingAs($user)->putJson('/api/admin/user-preferences/admin-tile-color-scheme', [
+        'admin_tile_color_scheme' => $scheme->value,
+    ])->assertOk()->assertJsonPath('admin_tile_color_scheme', $scheme->value);
+
+    expect($user->fresh()->admin_tile_color_scheme)->toBe($scheme);
+})->with(AdminTileColorScheme::cases());
+
+test('keeps the dashboard color scheme separate for two accounts and returns it in admin config', function () {
+    $first = ($this->createShellUser)('teacher');
+    $second = ($this->createShellUser)('teacher');
+    $endpoint = '/api/admin/user-preferences/admin-tile-color-scheme';
+
+    $this->actingAs($first)->putJson($endpoint, [
+        'admin_tile_color_scheme' => 'petrol',
+        'user_id' => $second->id,
+    ])->assertOk();
+
+    $this->actingAs($second)->getJson('/api/admin/config')
+        ->assertOk()->assertJsonPath('user.admin_tile_color_scheme', 'light');
+
+    $this->putJson($endpoint, ['admin_tile_color_scheme' => 'plum'])->assertOk();
+
+    $this->actingAs($first->fresh())->getJson('/api/admin/config')
+        ->assertOk()
+        ->assertJsonPath('user.admin_tile_color_scheme', 'petrol')
+        ->assertJsonPath('user.use_school_color_for_admin_ui', true);
+    $this->actingAs($second->fresh())->getJson('/api/admin/config')
+        ->assertOk()->assertJsonPath('user.admin_tile_color_scheme', 'plum');
+});
+
+test('rejects invalid dashboard color schemes', function (mixed $scheme) {
+    $user = ($this->createShellUser)('teacher');
+
+    $this->actingAs($user)->putJson('/api/admin/user-preferences/admin-tile-color-scheme', [
+        'admin_tile_color_scheme' => $scheme,
+    ])->assertUnprocessable()->assertJsonValidationErrors('admin_tile_color_scheme');
+
+    expect($user->fresh()->admin_tile_color_scheme)->toBe(AdminTileColorScheme::Light);
+})->with([
+    'unknown' => 'unknown',
+    'array' => [['light']],
+    'null' => null,
+]);
+
+test('denies the dashboard color scheme endpoint to guests and accounts without shell access', function () {
+    $endpoint = '/api/admin/user-preferences/admin-tile-color-scheme';
+    $payload = ['admin_tile_color_scheme' => 'sand'];
+
+    $this->putJson($endpoint, $payload)->assertUnauthorized();
+
+    $user = ($this->createShellUser)('user');
+    $this->actingAs($user)->putJson($endpoint, $payload)->assertForbidden();
+
+    expect($user->fresh()->admin_tile_color_scheme)->toBe(AdminTileColorScheme::Light);
 });

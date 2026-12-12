@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\AdminTileColorScheme;
 use App\Notifications\StandardEmail;
 use App\Services\AccessScopeService;
 use App\Services\EmailAliasResolver;
@@ -50,6 +51,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property bool $use_school_color_for_admin_ui
+ * @property AdminTileColorScheme|null $admin_tile_color_scheme
  * @property string|null $last_name
  * @property string|null $first_name
  * @property string|null $phone
@@ -314,6 +316,7 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
             'hopper_account_ids' => 'array',
             'students_timetables_teacher_listed' => 'boolean',
             'use_school_color_for_admin_ui' => 'boolean',
+            'admin_tile_color_scheme' => AdminTileColorScheme::class,
         ];
     }
 
