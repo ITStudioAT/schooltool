@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.20
+
+- Die Tests für den Neuversand von Bestätigungs-E-Mails prüfen die erforderliche Schulzuordnung und das einheitliche Verhalten bei unbekannten Adressen.
+
 ## 3.56.19
 
 - Matura-Gasteinladungen sind einmalig einlösbar. Personenbezogene Angaben erscheinen nur für die übernommene Aufsicht und ihren Aufgabenbereich.

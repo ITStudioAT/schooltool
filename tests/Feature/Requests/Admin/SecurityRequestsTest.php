@@ -283,16 +283,19 @@ describe('SendVerificationEmailInitializedFromUserRequest', function () {
         expect($request->authorize())->toBeTrue();
     });
 
-    it('passes with valid email', function () {
+    it('passes with a valid email and school', function () {
         $validator = validateSecurityRequest(SendVerificationEmailInitializedFromUserRequest::class, [
             'email' => $this->user->email,
+            'school_id' => $this->user->school_id,
         ]);
 
         expect($validator->passes())->toBeTrue();
     });
 
     it('fails when email is missing', function () {
-        $validator = validateSecurityRequest(SendVerificationEmailInitializedFromUserRequest::class, []);
+        $validator = validateSecurityRequest(SendVerificationEmailInitializedFromUserRequest::class, [
+            'school_id' => $this->user->school_id,
+        ]);
 
         expect($validator->fails())->toBeTrue()
             ->and($validator->errors()->has('email'))->toBeTrue();
@@ -301,14 +304,26 @@ describe('SendVerificationEmailInitializedFromUserRequest', function () {
     it('fails when email is invalid', function () {
         $validator = validateSecurityRequest(SendVerificationEmailInitializedFromUserRequest::class, [
             'email' => 'not-an-email',
+            'school_id' => $this->user->school_id,
         ]);
 
-        expect($validator->fails())->toBeTrue();
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->errors()->has('email'))->toBeTrue();
+    });
+
+    it('requires a school when requesting a verification email', function () {
+        $validator = validateSecurityRequest(SendVerificationEmailInitializedFromUserRequest::class, [
+            'email' => $this->user->email,
+        ]);
+
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->errors()->has('school_id'))->toBeTrue();
     });
 
     it('accepts a well-formed email without disclosing whether the account exists', function () {
         $validator = validateSecurityRequest(SendVerificationEmailInitializedFromUserRequest::class, [
             'email' => 'missing@example.com',
+            'school_id' => $this->user->school_id,
         ]);
 
         expect($validator->passes())->toBeTrue();
