@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.38
+
+- Sicherheitsupdate für den HTML-Parser der PDF-Erzeugung. Dieser Patch enthält auch die Änderungen aus 3.56.37.
+
 ## 3.56.37
 
 - Multiple Choice nutzt im neuen Admin-Design den gemeinsamen Kopf und ein responsives Raster für Fragenkataloge.
