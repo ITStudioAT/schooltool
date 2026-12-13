@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.45
+
+- Die Versionsanzeige in Schooltool entspricht wieder dem veröffentlichten Stand.
+
 ## 3.56.44
 
 - Beide KI-Kopieraufträge für Frühwarnungen verlangen die Information der betroffenen Schüler:innen. Am Christian-Doppler-Gymnasium müssen auch beide festgelegten schulischen Infoempfänger in der edu.FLOW-Vorschau erscheinen.
