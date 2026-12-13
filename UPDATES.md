@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.34
+
+- Der Freigabetest für den Sokrates-Download bestätigt den Abruf mit dem Authenticator für den konkreten Importlauf.
+
 ## 3.56.33
 
 - Der Freigabetest für die Passwortänderung prüft die Bestätigung mit Authenticator und die Zuordnung zum richtigen Schulkonto.

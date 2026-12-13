@@ -9,6 +9,7 @@ use App\Models\Schoolyear;
 use App\Models\StudentTimetableRecognitionImport;
 use App\Models\TimetableImport;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -170,7 +171,8 @@ it('downloads archived Sokrates sources and marks legacy runs as unavailable', f
         ->assertJsonPath('data.1.id', $legacyRun->id)
         ->assertJsonPath('data.1.source_available', false);
 
-    $response = $this->actingAs($this->admin, 'sanctum')
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::IMPORT116_SOURCE_DOWNLOAD, $archivedRun->id);
+    $response = $this
         ->get("/api/admin/students-timetables/import116/runs/{$archivedRun->id}/download");
 
     $response->assertSuccessful()->assertDownload('sokrates-116.xlsx');
