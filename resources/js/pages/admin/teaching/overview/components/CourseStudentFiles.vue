@@ -176,27 +176,28 @@ async function openOriginalPdf(entry) {
     const { signal } = pdfRequest
 
     try {
-        const response = await fetch(entry.url, {
-            mode: 'same-origin', credentials: 'same-origin', redirect: 'manual', cache: 'no-store', signal,
+        const { data: pdf } = await axios.get(entry.url, {
+            adapter: 'fetch',
+            fetchOptions: { mode: 'same-origin', redirect: 'manual', cache: 'no-store' },
+            responseType: 'blob',
+            signal,
             headers: { Accept: 'application/json, application/pdf' },
         })
-        if (response.status === 401 || response.status === 419 || response.type === 'opaqueredirect') {
-            previewError.value = 'Die Sitzung muss erneut bestätigt werden. Melde dich an und öffne die Datei noch einmal.'
-            return
-        }
-        if (response.status === 403) {
-            previewError.value = 'Du hast keinen Zugriff auf diese Original-PDF.'
-            return
-        }
-        if (!response.ok) throw new Error()
-
-        const pdf = await response.blob()
         if (pdf.type !== 'application/pdf' || await pdf.slice(0, 5).text() !== '%PDF-') throw new Error()
         if (signal.aborted) return
 
         pdfPreview.value = { name: entry.name, url: URL.createObjectURL(pdf) }
-    } catch {
-        if (!signal.aborted) previewError.value = 'Die Original-PDF konnte nicht geöffnet werden.'
+    } catch (failure) {
+        if (signal.aborted) return
+
+        const status = failure.response?.status
+        if (status === 401 || status === 419) {
+            previewError.value = 'Keine gültige Anmeldung. Bitte melde dich erneut an.'
+            return
+        }
+        previewError.value = status === 403
+            ? 'Du hast keinen Zugriff auf diese Original-PDF.'
+            : 'Die Original-PDF konnte nicht geöffnet werden.'
     } finally {
         pdfRequest = null
         openingPdf.value = false

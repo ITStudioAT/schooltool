@@ -19,7 +19,9 @@ class TeachingStudentFiles
 
     public const WarningFolders = ['mahnungen', 'leistungsabfall', 'nichtbeurteilung'];
 
-    public const WarningFilename = '[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-f0-9]{64}\.pdf';
+    public const WarningId = '[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-f0-9]{64}';
+
+    public const WarningFilename = self::WarningId.'\.pdf';
 
     public function __construct(private TeachingCourseStudentActivity $activity) {}
 

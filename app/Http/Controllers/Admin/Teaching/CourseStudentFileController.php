@@ -110,11 +110,13 @@ class CourseStudentFileController extends Controller
             }
 
             $date = substr($filename, 0, 10);
+            // Keep the authenticated URL extensionless so proxies do not treat it as a static PDF.
             $files[] = [
                 'name' => "Sokrates-Original-{$date}.pdf",
                 'date' => $date,
                 'url' => route('teaching.course-student-files.direct-warning', [
-                    'course' => $course, 'courseStudent' => $courseStudent, 'folder' => $folder, 'filename' => $filename,
+                    'course' => $course, 'courseStudent' => $courseStudent, 'folder' => $folder,
+                    'filename' => pathinfo($filename, PATHINFO_FILENAME),
                 ], false),
             ];
         }
@@ -125,6 +127,7 @@ class CourseStudentFileController extends Controller
     public function downloadDirectWarning(TeachingCourse $course, TeachingCourseStudent $courseStudent, string $folder, string $filename): StreamedResponse
     {
         $directory = $this->warningDirectory($course, $courseStudent, $folder);
+        $filename = Str::finish($filename, '.pdf');
         ['stream' => $stream, 'size' => $size] = TeachingWorkSubmissions::verifiedContents(
             ['disk' => TeachingWorkSubmissions::OVH_DISK, 'path' => "{$directory}/{$filename}"],
             ['sha256' => substr($filename, 11, 64)],

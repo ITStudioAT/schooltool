@@ -100,18 +100,28 @@ test('student documents and both old warning PDF links work with the teacher ses
             ->assertOk()->assertJsonCount(1);
         carryAdminSessionCookie($this, $directList);
         $entryUrl = '/api/admin/teaching/course_student_entries/'.$attached->id.'/sokrates-pdf';
-        $directUrl = route('teaching.course-student-files.direct-warning', $warningParams + ['filename' => $filename], false);
-        $directList->assertJsonPath('0.url', $directUrl);
+        $legacyUrl = route('teaching.course-student-files.direct-warning', $warningParams + ['filename' => $filename], false);
+        $directUrl = $directList->json('0.url');
+        expect($directUrl)->toStartWith('/api/admin/teaching/')->not->toContain('.pdf');
         $newRequest();
-        $preview = $this->get($directUrl, ['Accept' => 'application/json, application/pdf', 'Sec-Fetch-Mode' => 'same-origin'])
+        $preview = $this->get($directUrl, [
+            'Accept' => 'application/json, application/pdf',
+            'Sec-Fetch-Mode' => 'same-origin',
+            'X-Requested-With' => 'XMLHttpRequest',
+        ])
             ->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertHeader('Cache-Control', 'no-store, private');
         expect($preview->streamedContent())->toBe($directBytes);
+        carryAdminSessionCookie($this, $preview);
+        $newRequest();
+        $this->getJson(route('teaching.course-student-files.direct-warnings', $warningParams))
+            ->assertOk()->assertJsonPath('0.url', $directUrl);
         $links = [
             [$list->json('documents.0.url'), 'Beispiel.txt', $bytes],
             [$entryUrl, 'Sokrates-Fruehwarnung.pdf', $attachedBytes],
             ['/api/admin/teaching/course_student_entries/'.$direct->id.'/sokrates-pdf', 'Sokrates-Fruehwarnung.pdf', $directBytes],
             [$list->json('notices.0.url'), 'Sokrates-Fruehwarnung.pdf', $attachedBytes],
-            [$directList->json('0.url'), 'Sokrates-Original-2026-12-02.pdf', $directBytes],
+            [$directUrl, 'Sokrates-Original-2026-12-02.pdf', $directBytes],
+            [$legacyUrl, 'Sokrates-Original-2026-12-02.pdf', $directBytes],
             [route('browser.teaching.course-student-files.direct-warning', $warningParams + ['filename' => $filename]), 'Sokrates-Original-2026-12-02.pdf', $directBytes],
         ];
         $this->withoutHeaders(['Origin', 'Referer']);
@@ -258,10 +268,11 @@ test('direct OVH originals can only be listed and downloaded within their course
     $disk->put("{$base}/kurs-{$other->id}/2026-12-10-".hash('sha256', $bytes).'.pdf', $bytes);
     $otherScope = ['course' => $other, 'courseStudent' => $membership, 'folder' => 'mahnungen'];
 
-    $this->getJson(route('teaching.course-student-files.direct-warnings', $scope))->assertOk()->assertJsonCount(1)
-        ->assertJsonPath('0.date', '2026-12-09');
-    $url = route('teaching.course-student-files.direct-warning', $scope + ['filename' => $filename]);
+    $url = $this->getJson(route('teaching.course-student-files.direct-warnings', $scope))->assertOk()->assertJsonCount(1)
+        ->assertJsonPath('0.date', '2026-12-09')->json('0.url');
     expect($this->get($url)->assertDownload('Sokrates-Original-2026-12-09.pdf')->streamedContent())->toBe($bytes);
+    $this->getJson($url.'.txt')->assertNotFound();
+    $this->getJson(route('teaching.course-student-files.direct-warning', $otherScope + ['filename' => basename($url)]))->assertNotFound();
     $this->getJson(route('teaching.course-student-files.direct-warning', $otherScope + ['filename' => $filename]))->assertNotFound();
     $this->getJson(route('teaching.course-student-files.direct-warnings', [...$scope, 'courseStudent' => $membership]))->assertNotFound();
 

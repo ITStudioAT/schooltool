@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.42
+
+- Lehrkräfte können Sokrates-Originale unter „Zugehörige Dateien → Frühwarnungen“ mit ihrer laufenden Anmeldung direkt öffnen und herunterladen.
+
 ## 3.56.41
 
 - Sokrates-Originale unter „Zugehörige Dateien → Frühwarnungen“ öffnen direkt in einer PDF-Vorschau. Wenn die Datei nicht abrufbar ist, zeigt der Dialog eine Meldung und bleibt geöffnet.

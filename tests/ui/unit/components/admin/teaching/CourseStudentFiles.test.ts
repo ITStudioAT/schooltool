@@ -80,18 +80,24 @@ it('lists all early-warning types together and uploads to the explicitly selecte
     wrapper.unmount()
 })
 
-it('opens the actual warning PDF in a preview and handles authentication or HTML responses in the dialog', async () => {
-    const pdfUrl = '/api/admin/direct-ovh-original'
+it('opens the original with the course session and only offers a verified PDF for download', async () => {
+    const pdfUrl = '/api/admin/teaching/courses/18/students/71/warnings/mahnungen/2026-12-09-' + 'a'.repeat(64)
     const filename = 'Sokrates-Original-2026-12-09.pdf'
+    const { default: client } = await vi.importActual<typeof import('axios')>('axios')
+    const api = client.create({ baseURL: window.location.origin, withCredentials: true })
     vi.mocked(axios.get).mockResolvedValueOnce({ data: { documents: [], notices: [], submissions: [] } })
         .mockResolvedValueOnce({ data: [{ name: filename, date: '2026-12-09', url: pdfUrl }] })
         .mockResolvedValueOnce({ data: [] })
         .mockResolvedValueOnce({ data: [] })
+        .mockImplementation(api.get)
 
     const fetchPdf = vi.fn()
-        .mockResolvedValueOnce({ type: 'opaqueredirect', status: 0 })
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockResolvedValueOnce(new Response(null, { status: 419 }))
         .mockResolvedValueOnce(new Response(null, { status: 403 }))
+        .mockResolvedValueOnce(Response.error())
         .mockResolvedValueOnce(new Response('<html>Login</html>', { headers: { 'Content-Type': 'text/html' } }))
+        .mockResolvedValueOnce(new Response('Not a PDF', { headers: { 'Content-Type': 'application/pdf' } }))
         .mockResolvedValueOnce(new Response('%PDF-1.4\n%%EOF', { headers: { 'Content-Type': 'application/pdf' } }))
     vi.stubGlobal('fetch', fetchPdf)
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -109,7 +115,8 @@ it('opens the actual warning PDF in a preview and handles authentication or HTML
     const buttonNamed = (label: string) => wrapper.findAll('button').find(button => button.text() === label)!
     await buttonNamed('Frühwarnungen').trigger('click')
     await flushPromises()
-    for (const message of ['Sitzung muss erneut bestätigt werden', 'keinen Zugriff', 'konnte nicht geöffnet werden']) {
+    const invalidPdf = 'konnte nicht geöffnet werden'
+    for (const message of ['Keine gültige Anmeldung', 'Keine gültige Anmeldung', 'keinen Zugriff', invalidPdf, invalidPdf, invalidPdf]) {
         await buttonNamed(filename).trigger('click')
         await flushPromises()
         expect(wrapper.get('[role="alert"]').text()).toContain(message)
@@ -117,11 +124,14 @@ it('opens the actual warning PDF in a preview and handles authentication or HTML
     }
     await buttonNamed(filename).trigger('click')
     await flushPromises()
-    expect(fetchPdf).toHaveBeenLastCalledWith(pdfUrl, expect.objectContaining({
-        credentials: 'same-origin', mode: 'same-origin', redirect: 'manual',
-    }))
+    const [request] = fetchPdf.mock.lastCall!
+    expect(request.url).toBe(window.location.origin + pdfUrl)
+    expect(request.credentials).toBe('include')
+    expect(request.mode).toBe('same-origin')
+    expect(request.redirect).toBe('manual')
     expect(createUrl).toHaveBeenCalledOnce()
     expect(wrapper.get(`iframe[title="${filename}"]`).attributes('src')).toBe('blob:synthetic-pdf')
+    expect(buttonNamed('Herunterladen').attributes('download')).toBe(filename)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     wrapper.unmount()
     expect(revoke).toHaveBeenCalledWith('blob:synthetic-pdf')

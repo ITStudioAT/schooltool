@@ -165,7 +165,7 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
                 ->whereNumber('course_student_entry')->name('course-student-entries.sokrates-pdf');
             Route::get('/courses/{course}/students/{courseStudent}/warnings/{folder}/{filename}', [CourseStudentFileController::class, 'downloadDirectWarning'])
                 ->whereIn('folder', TeachingStudentFiles::WarningFolders)
-                ->where('filename', TeachingStudentFiles::WarningFilename)->name('course-student-files.direct-warning');
+                ->where('filename', TeachingStudentFiles::WarningId.'(?:\.pdf)?')->name('course-student-files.direct-warning');
         });
 
     Route::get('/admin/teaching/{any?}', function () {
