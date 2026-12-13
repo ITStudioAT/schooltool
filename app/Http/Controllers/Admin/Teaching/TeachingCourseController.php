@@ -854,6 +854,35 @@ class TeachingCourseController extends Controller
         return response()->json(new CourseResource($course));
     }
 
+    public function updateStudentGrades(
+        Request $request,
+        TeachingCourse $course,
+        TeachingCourseStudent $courseStudent,
+    ): JsonResponse {
+        Gate::authorize('update', $course);
+        abort_unless((int) $courseStudent->teaching_course_id === (int) $course->id, 404);
+
+        $courseActor = $this->teachingCourseActor($request->user(), $course);
+        $schemaCache = [];
+        $schema = $this->teachingSchemaForCourse($courseActor, $course, new TeachingService, $schemaCache);
+        $twoSemesters = $course->semesterCount($schema) === 2;
+        $fields = $twoSemesters ? ['sem_1_grade', 'sem_2_grade'] : ['sem_grade'];
+        if ($courseActor->teaching_show_behaviour ?? true) {
+            $fields = [...$fields, ...($twoSemesters ? ['behaviour_1_grade', 'behaviour_2_grade'] : ['behaviour_grade'])];
+        }
+
+        $rules = ['grades' => ['required', 'array:'.implode(',', $fields), 'min:1']];
+        foreach ($fields as $field) {
+            $rules["grades.{$field}"] = ['sometimes', 'nullable', 'string', 'max:50'];
+        }
+
+        $grades = $request->validate($rules)['grades'];
+        $courseStudent->update($grades);
+
+        return response()->json(['data' => $courseStudent->only(array_keys($grades))])
+            ->header('Cache-Control', 'no-store, private');
+    }
+
     /**
      * Remove the specified resource from storage.
      */

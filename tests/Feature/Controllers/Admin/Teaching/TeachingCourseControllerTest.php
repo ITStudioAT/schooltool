@@ -149,9 +149,93 @@ beforeEach(function () {
     }
 });
 
-// ============================================================================
-// Index Tests
-// ============================================================================
+describe('update course student grades', function () {
+    test('updates only the provided semester grades for one course membership', function () {
+        $course = TeachingCourse::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->teacher->id,
+            'teaching_schema_id' => $this->schemaId,
+            'teaching_student_grade_columns' => ['show_semester_grade' => false, 'show_behaviour_grade' => false],
+        ]);
+        $member = $course->teachingCourseStudents()->create([
+            'user_id' => $this->regularUser->id,
+            'sem_1_grade' => '2',
+            'sem_2_grade' => '3',
+            'sem_grade' => '4',
+            'behaviour_1_grade' => 'Gut',
+            'behaviour_2_grade' => 'Sehr gut',
+            'behaviour_grade' => 'Zufriedenstellend',
+        ]);
+        $courseUrl = "/api/admin/teaching/courses/{$course->id}";
+        $gradesUrl = "{$courseUrl}/students/{$member->id}/grades";
+
+        $this->actingAs($this->teacher, 'sanctum');
+        $this->patchJson($gradesUrl, ['grades' => ['sem_1_grade' => '1', 'behaviour_1_grade' => 'Sehr gut']])
+            ->assertOk()->assertExactJson(['data' => ['sem_1_grade' => '1', 'behaviour_1_grade' => 'Sehr gut']]);
+        $this->patchJson($gradesUrl, ['grades' => ['sem_2_grade' => null, 'behaviour_2_grade' => 'Gut']])
+            ->assertOk()->assertExactJson(['data' => ['sem_2_grade' => null, 'behaviour_2_grade' => 'Gut']]);
+        $this->patchJson($gradesUrl, ['grades' => ['sem_grade' => '5']])->assertUnprocessable();
+        $this->patchJson($gradesUrl, ['grades' => ['sem_1_grade' => str_repeat('5', 51)]])->assertUnprocessable();
+
+        $student = collect($this->getJson($courseUrl)->assertOk()->json('data.students'))->firstWhere('course_student_id', $member->id);
+        expect($student)->toMatchArray([
+            'sem_1_grade' => '1',
+            'sem_2_grade' => null,
+            'sem_grade' => '4',
+            'behaviour_1_grade' => 'Sehr gut',
+            'behaviour_2_grade' => 'Gut',
+            'behaviour_grade' => 'Zufriedenstellend',
+        ]);
+        expect($course->fresh()->teaching_student_grade_columns)->toBe(['show_semester_grade' => false, 'show_behaviour_grade' => false]);
+
+        $otherCourse = TeachingCourse::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->teacher->id,
+        ]);
+        $this->patchJson("/api/admin/teaching/courses/{$otherCourse->id}/students/{$member->id}/grades", ['grades' => ['sem_1_grade' => '5']])
+            ->assertNotFound();
+        $otherTeacher = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id])->assignRole('teacher');
+        $this->actingAs($otherTeacher, 'sanctum')->patchJson($gradesUrl, ['grades' => ['sem_1_grade' => '5']])->assertForbidden();
+        expect($member->fresh()->sem_1_grade)->toBe('1');
+    });
+
+    test('uses the single semester fields for a course with a single semester entry area', function () {
+        $entryArea = TeachingEntryArea::query()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->teacher->id,
+            'name' => 'Einsemestriges Schema',
+            'semester_count' => 1,
+        ]);
+        $course = TeachingCourse::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->teacher->id,
+            'teaching_entry_area_id' => $entryArea->id,
+        ]);
+        $member = $course->teachingCourseStudents()->create([
+            'user_id' => $this->regularUser->id,
+            'sem_1_grade' => '3',
+            'behaviour_2_grade' => 'Gut',
+        ]);
+        $gradesUrl = "/api/admin/teaching/courses/{$course->id}/students/{$member->id}/grades";
+
+        $this->actingAs($this->teacher, 'sanctum');
+        $this->patchJson($gradesUrl, ['grades' => ['sem_grade' => '2', 'behaviour_grade' => 'Sehr gut']])
+            ->assertOk()->assertExactJson(['data' => ['sem_grade' => '2', 'behaviour_grade' => 'Sehr gut']]);
+        $this->patchJson($gradesUrl, ['grades' => ['behaviour_1_grade' => 'Gut']])->assertUnprocessable();
+        $this->teacher->forceFill(['teaching_show_behaviour' => false])->save();
+        $this->patchJson($gradesUrl, ['grades' => ['behaviour_grade' => 'Gut']])->assertUnprocessable();
+        expect($member->fresh()->getAttributes())->toMatchArray([
+            'sem_grade' => '2',
+            'behaviour_grade' => 'Sehr gut',
+            'sem_1_grade' => '3',
+            'behaviour_2_grade' => 'Gut',
+        ]);
+    });
+});
 
 describe('index', function () {
     test('timetable work dates follow the existing individual and group scheduling rules', function (bool $groupWork, ?string $date, array $groups, array $expectedDates) {

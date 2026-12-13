@@ -18,7 +18,7 @@
             </div>
         </v-sheet>
 
-        <Transition name="curricula-view" mode="out-in" :css="v4Layout">
+        <Transition name="curricula-view" :mode="v4Layout ? 'out-in' : undefined" :css="v4Layout">
             <div v-if="isResolvingCurriculum" key="loading" class="curricula-loading text-center py-6">
                 <v-progress-circular indeterminate color="primary" size="28" class="mb-2" />
                 <div>Curriculum wird geladen...</div>

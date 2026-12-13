@@ -1,5 +1,13 @@
 # UPDATES
 
+## 3.56.35
+
+- Die V4-Kursansicht nutzt einen gemeinsamen Seitenkopf und die verfügbare Breite. Die Kurstabelle lässt sich auch in der Curriculum-Zeile seitlich ziehen. Beim Überfahren einer Arbeit erscheint eine kurze Zusammenfassung der Bewertung.
+- Unter Infos lassen sich Fachinfos bearbeiten und das Benotungsschema des Kurses zuordnen. Im Reiter Schüler:innen lassen sich Semester- und Verhaltensnoten je Beurteilungszeitraum auswählen. Der Dateidialog zeigt Mahnungen, Leistungsabfall und Nichtbeurteilung gemeinsam unter Frühwarnungen.
+- Die Terminübersicht für Schüler:innen trennt heutige und spätere Termine von vergangenen. Uhrzeit und Datum stehen beieinander. Prüfungen, Anwesenheit und grün gekennzeichnete freie Tage sind direkt am Termin ersichtlich. Lernmaterialien stehen beim zugehörigen Unterrichtstermin.
+- In der bisherigen Admin-Ansicht öffnen sich Curriculum-Details auch über Direktlinks. Profilaktionen warten auf die Daten des gewählten Kontos. Das Nachhilfe-Tool zeigt einen Hinweis zur aktuellen Verfügbarkeit.
+- Die Freigabetests decken die vorgesehenen Authenticator- und Sitzungsabläufe für Passwortbereitstellung, Hopp und Schulwechsel ab.
+
 ## 3.56.34
 
 - Der Freigabetest für den Sokrates-Download bestätigt den Abruf mit dem Authenticator für den konkreten Importlauf.

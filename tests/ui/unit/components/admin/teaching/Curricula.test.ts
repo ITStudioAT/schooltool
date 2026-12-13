@@ -1,6 +1,7 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick, reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Curricula from '@/pages/admin/teaching/curricula/Curricula.vue'
-import CurriculumDetail from '@/pages/admin/teaching/curricula/CurriculumDetail.vue'
 import CurriculaOverview from '@/pages/admin/teaching/curricula/CurriculaOverview.vue'
 import { useCurriculumStore } from '@/stores/admin/teaching/CurriculumStore'
 
@@ -11,6 +12,42 @@ vi.mock('@/stores/admin/teaching/CurriculumStore', () => ({
 describe('Teaching curricula route sync', () => {
     beforeEach(() => {
         vi.mocked(useCurriculumStore).mockReset()
+    })
+
+    it.each(['direct URL', 'overview navigation'])('renders the classic curriculum detail via %s', async (entry) => {
+        const curriculum = { id: 15, title: 'Deutsch', topics: [] }
+        const loading = Promise.withResolvers<typeof curriculum>()
+        vi.mocked(useCurriculumStore).mockReturnValue({ show: vi.fn().mockReturnValue(loading.promise) } as any)
+        const route = reactive({ query: { panel: 'table', curriculum: entry === 'direct URL' ? '15' : undefined } })
+        const wrapper = mount(Curricula, {
+            global: {
+                mocks: { $route: route },
+                stubs: {
+                    transition: false,
+                    VCol: { template: '<div><slot /></div>' },
+                    VSheet: { template: '<div><slot /></div>' },
+                    VBtn: { template: '<button><slot /></button>' },
+                    VIcon: true,
+                    VProgressCircular: true,
+                    CurriculaOverview: { template: '<h2>Curricula</h2>' },
+                    CurriculumDetail: { props: ['curriculum'], template: '<h2>{{ curriculum.title }}</h2>' },
+                },
+            },
+        })
+
+        try {
+            if (entry === 'overview navigation') {
+                expect(wrapper.get('h2').text()).toBe('Curricula')
+                route.query.curriculum = '15'
+                await nextTick()
+            }
+            expect(wrapper.text()).toContain('Curriculum wird geladen')
+            loading.resolve(curriculum)
+            await flushPromises()
+            expect(wrapper.get('h2').text()).toBe('Deutsch')
+        } finally {
+            wrapper.unmount()
+        }
     })
 
     it('stores the selected curriculum in the URL query', () => {

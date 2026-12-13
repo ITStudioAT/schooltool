@@ -1,7 +1,7 @@
 <template>
     <v-col v-if="functionalPanels.length" cols="12" class="pb-1">
         <div class="teaching-overview-toolbar-width">
-            <section class="teaching-overview-toolbar" :class="{ 'is-locked': isControlLocked }">
+            <section class="teaching-overview-toolbar" :class="{ 'is-locked': isControlLocked, 'teaching-overview-toolbar--v4': v4CourseLayout }">
                 <v-btn-toggle
                     v-model="functionalPanelSelection"
                     class="teaching-overview-panel-switcher"
@@ -13,6 +13,7 @@
                         class="teaching-overview-toolbar-btn"
                         :value="panel.id"
                         :disabled="isControlLocked"
+                        :aria-pressed="v4CourseLayout ? functionalPanelSelection === panel.id : undefined"
                         :prepend-icon="panel.icon">
                         {{ panel.label }}
                         <span
@@ -39,7 +40,7 @@
         :lg="selected_course && show_students ? 12 : 7"
         :xl="selected_course && show_students ? 12 : 6"
         class="teaching-overview-card-col"
-        :class="{ 'teaching-overview-card-col--v4-table': v4TeachingTable && !selected_course }"
+        :class="{ 'teaching-overview-card-col--full-width': v4TeachingTable && !selected_course }"
         v-if="show_students || !selected_course">
         <v-row v-if="!selected_course && action != 'teaching_course_new_or_edit'" :class="{ 'mx-0': v4TeachingTable }" :style="contentLockStyle">
             <v-col :class="{ 'px-0': v4TeachingTable }">
@@ -49,7 +50,7 @@
 
         <v-row v-if="selected_course && !courseDetailsPending && action != 'teaching_course_new_or_edit' && show_students && action_2 != 'course_student_view'">
             <v-col>
-                <CourseStudents />
+                <CourseStudents :v4-layout="v4CourseLayout" />
             </v-col>
         </v-row>
 
@@ -67,11 +68,12 @@
         :lg="['attendance', 'dates', 'table'].includes(secondaryOverviewPanelSelection) ? 12 : 7"
         :xl="['attendance', 'dates', 'table'].includes(secondaryOverviewPanelSelection) ? 12 : 6"
         class="teaching-overview-card-col"
-        v-if="selected_course && !courseDetailsPending && secondaryOverviewPanelSelection && action != 'teaching_course_new_or_edit'"
+        :class="{ 'teaching-overview-card-col--full-width': v4CourseLayout }"
+        v-if="selected_course && !courseDetailsPending && secondaryOverviewPanelSelection && (action !== 'teaching_course_new_or_edit' || editGradingSchemaOnly)"
         :style="contentLockStyle">
         <v-row v-if="secondaryOverviewPanelSelection === 'infos'">
             <v-col>
-                <CourseInfos />
+                <CourseInfos :v4-layout="v4CourseLayout" @edit-grading-schema="editCourseGradingSchema" />
             </v-col>
         </v-row>
 
@@ -87,24 +89,24 @@
             </v-col>
         </v-row>
 
-        <v-row v-if="secondaryOverviewPanelSelection === 'table'" class="mt-n6">
+        <v-row v-if="secondaryOverviewPanelSelection === 'table'" :class="v4CourseLayout ? 'mt-0' : 'mt-n6'">
             <v-col>
                 <CourseTable
                     view="entries"
+                    :v4-layout="v4CourseLayout"
+                    v-model:active-semester="courseTableSemester"
                     @manage-curriculum="startCurriculumEdit"
-                    :active-semester="activeSemester"
-                    :semester-two-start-date="sem2StartDate"
-                    @update:active-semester="activeSemester = $event" />
+                    :semester-two-start-date="sem2StartDate" />
             </v-col>
         </v-row>
 
-        <v-row v-if="secondaryOverviewPanelSelection === 'attendance'" class="mt-n6">
+        <v-row v-if="secondaryOverviewPanelSelection === 'attendance'" :class="v4CourseLayout ? 'mt-0' : 'mt-n6'">
             <v-col>
                 <CourseTable
                     view="attendance"
-                    :active-semester="activeSemester"
-                    :semester-two-start-date="sem2StartDate"
-                    @update:active-semester="activeSemester = $event" />
+                    :v4-layout="v4CourseLayout"
+                    v-model:active-semester="courseTableSemester"
+                    :semester-two-start-date="sem2StartDate" />
             </v-col>
         </v-row>
 
@@ -150,7 +152,7 @@
     </v-col>
 
     <div v-if="action === 'teaching_course_new_or_edit'" class="d-none">
-        <MyCourses />
+        <MyCourses :grading-schema-only="editGradingSchemaOnly" />
     </div>
 
     <v-dialog v-if="curriculaEnabled" v-model="curriculumEditMode" persistent scrollable max-width="800">
@@ -222,7 +224,7 @@ const PerformancesDummy = defineAsyncComponent(() => import('../more/components/
 const PerformancesPlusDummy = defineAsyncComponent(() => import('../more/components/PerformancesPlusDummy.vue'))
 
 export default {
-    props: { v4TeachingTable: Boolean },
+    props: { v4TeachingTable: Boolean, v4CourseLayout: Boolean },
     components: {
         MyCourses,
         CourseStudents,
@@ -262,6 +264,7 @@ export default {
             teachingStore: null,
             courseDetailsErrorId: null,
             activeSemester: 1,
+            singleGradingPeriodTableSemester: 3,
             _urlPanelRestored: false,
             curriculumSelectionId: null,
             curriculumLoading: false,
@@ -273,6 +276,8 @@ export default {
             curriculumPreviewRequestId: 0,
             selectedCurriculumDetail: null,
             selectedCurriculumDetailLoadingId: null,
+            editGradingSchemaOnly: false,
+            gradingSchemaTrigger: null,
         }
     },
 
@@ -331,6 +336,18 @@ export default {
         },
         semesterCount() {
             return teachingSemesterCount(this.selected_course, this.selectedSchema)
+        },
+        courseTableSemester: {
+            get() {
+                return this.v4CourseLayout && this.semesterCount === 1 ? this.singleGradingPeriodTableSemester : this.activeSemester
+            },
+            set(semester) {
+                if (this.v4CourseLayout && this.semesterCount === 1) {
+                    this.singleGradingPeriodTableSemester = semester
+                } else {
+                    this.activeSemester = semester
+                }
+            },
         },
         sem2StartDate() {
             return this.config?.selected_schoolyear?.sem_2_start || this.config?.user?.teaching_count_for_semester_2_date || null
@@ -541,6 +558,14 @@ export default {
     },
 
     watch: {
+        action(action) {
+            if (action === 'teaching_course_new_or_edit' || !this.editGradingSchemaOnly) return
+
+            const trigger = this.gradingSchemaTrigger
+            this.editGradingSchemaOnly = false
+            this.gradingSchemaTrigger = null
+            this.$nextTick(() => trigger?.focus())
+        },
         attendanceVisible(visible) {
             if (!visible && this.show_attendance) this.functionalPanelSelection = 'table'
         },
@@ -804,6 +829,14 @@ export default {
             } finally {
                 if (requestId === this.curriculumPreviewRequestId) this.curriculumPreviewLoading = false
             }
+        },
+        editCourseGradingSchema(trigger) {
+            if (!this.v4CourseLayout || this.isControlLocked || !this.selected_course?.id) return
+
+            this.editGradingSchemaOnly = true
+            this.gradingSchemaTrigger = trigger
+            this.courseStore.pending_edit_course_id = this.selected_course.id
+            this.action = 'teaching_course_new_or_edit'
         },
         async startCurriculumEdit() {
             if (this.curriculaEnabled === false) return
@@ -1165,6 +1198,46 @@ export default {
     opacity: 0.68;
 }
 
+.teaching-overview-toolbar--v4 {
+    width: auto;
+    margin-inline: calc(-1 * var(--teaching-content-gutter, 0px));
+    padding: 0;
+    overflow: hidden;
+    border-color: var(--v4-line);
+    border-radius: var(--v4-teaching-panel-radius);
+    background: var(--v4-card);
+    box-shadow: none;
+}
+
+.teaching-overview-toolbar--v4 .teaching-overview-panel-switcher {
+    width: 100%;
+    gap: 0;
+    border-radius: inherit;
+}
+
+.teaching-overview-toolbar--v4 .teaching-overview-toolbar-btn {
+    flex: 1 1 auto;
+    border-radius: 0 !important;
+    border-color: var(--v4-line) !important;
+    background: var(--v4-card) !important;
+    color: var(--v4-ink) !important;
+    box-shadow: none !important;
+}
+
+.teaching-overview-toolbar--v4 .teaching-overview-toolbar-btn:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -3px;
+}
+
+.teaching-overview-toolbar--v4 .teaching-overview-toolbar-btn:is(:hover, [aria-pressed='true']) {
+    background: var(--v4-teaching-tint) !important;
+    color: var(--v4-teaching-ink) !important;
+}
+
+.teaching-overview-toolbar--v4 .teaching-overview-toolbar-btn[aria-pressed='true'] {
+    box-shadow: inset 0 -2px var(--v4-teaching-ink) !important;
+}
+
 .teaching-overview-toolbar-width {
     width: 100%;
 }
@@ -1173,10 +1246,19 @@ export default {
     flex-grow: 0;
 }
 
-.teaching-overview-card-col--v4-table {
+.teaching-overview-card-col--full-width {
     flex-basis: 100%;
     max-width: 100%;
     min-width: 0;
+}
+
+.teaching-overview-card-col--full-width > .v-row {
+    margin-inline: 0;
+}
+
+.teaching-overview-card-col--full-width > .v-row > .v-col {
+    min-width: 0;
+    padding-inline: 0;
 }
 
 @media (max-width: 700px) {

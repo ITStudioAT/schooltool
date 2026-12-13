@@ -109,6 +109,7 @@
                         :class="{
                             'admin-v4-surface': isTileSurface,
                             'admin-v4-surface--page': isCenteredTeachingPage || tileSurface === 'overview',
+                            'admin-v4-surface--course': tileSurface === 'teaching-course',
                             'admin-teaching-outlet': !isTileSurface && !isCenteredTeachingPage,
                         }">
                         <AdminTileNavigation
@@ -532,6 +533,10 @@ export default {
     max-width: 1440px;
     margin-inline: auto;
     padding: 16px clamp(15px, 4vw, 56px) 25px;
+}
+.admin-v4-surface--course {
+    max-width: none;
+    padding-inline: clamp(8px, 1.1vw, 16px);
 }
 .admin-workspace--preview-rolling {
     padding-top: var(--admin-preview-bar-height, var(--v-layout-top));

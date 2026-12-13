@@ -5,11 +5,14 @@ use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\ProfileSecurityConfirmation;
 use App\Services\UserService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -45,6 +48,11 @@ it('requires a configured account password in each regular password login', func
         'confirmed_at' => now(),
     ]);
     $established->assignRole($role);
+
+    if ($area === 'admin') {
+        $this->withHeader('Origin', config('app.url'));
+        $secret = enrollTestAuthenticator($established);
+    }
 
     if ($area === 'timetable') {
         foreach ([$pending, $established] as $student) {
@@ -107,7 +115,13 @@ it('requires a configured account password in each regular password login', func
     $this->assertGuest('web');
     expect($pending->refresh()->password)->toBeNull();
 
-    $login($established)->assertOk();
+    $response = $login($established)->assertOk();
+    if ($area === 'admin') {
+        carryAdminSessionCookie($this, $response->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR'));
+        $this->assertGuest('web');
+        $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
+            ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    }
     $this->assertAuthenticatedAs($established, 'web');
 })->with([
     'admin shell' => ['admin', 'studentstimetables_moderator'],
@@ -117,7 +131,7 @@ it('requires a configured account password in each regular password login', func
     'restaurant' => ['restaurant', 'lunch_user'],
 ]);
 
-it('requires a separate confirmed password change after a timetable moderator signs in by email', function () {
+it('provisions a timetable moderator through an invitation without granting email-only access', function () {
     $school = School::factory()->create();
     $role = Role::findOrCreate('studentstimetables_moderator', 'web');
     $user = app(UserService::class)->store($school->id, [
@@ -126,78 +140,129 @@ it('requires a separate confirmed password change after a timetable moderator si
         'roles' => [['name' => $role->name, 'checked' => true]],
     ]);
 
-    $loginCode = startAdminEmailLogin($this, $user);
+    $this->withHeader('Origin', config('app.url'));
+    $this->postJson('/api/admin/password_unknown_step_school', ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL',
+        'email' => $user->email,
+        'school_id' => $school->id,
+    ]])->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN');
+    Notification::assertNothingSent();
     $this->assertGuest('web');
+    expect($user->fresh()->password)->toBeNull();
+
+    $admin = User::factory()->create(['school_id' => $school->id])
+        ->assignRole(Role::findOrCreate('admin', 'web'));
+    $invitationPath = "/api/admin/users20/{$user->id}/specialist-invitation";
+    confirmSensitiveAdminAction($this, $admin, ProfileSecurityConfirmation::SPECIALIST_ADMIN_INVITATION);
+    $invitation = [
+        'user_id' => $user->id,
+        'token' => $this->postJson($invitationPath)->assertOk()->json('token'),
+    ];
+    carryAdminSessionCookie($this, $this->postJson('/api/admin/execute_logout')->assertOk());
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->assertGuest('web');
+
+    $start = $this->postJson('/api/admin/specialist-setup/start', $invitation)
+        ->assertOk()->assertJsonPath('code_sent', true);
+    carryAdminSessionCookie($this, $start);
     $password = Str::password(24);
-    $legacyRequest = [
+    $code = lastAdminEmailCode();
+    $this->postJson('/api/admin/password_unknown_step_password', ['data' => [
         'step' => 'PASSWORD_UNKNOWN_ENTER_PASSWORD',
         'email' => $user->email,
         'school_id' => $school->id,
         'password' => $password,
-    ];
-    $this->postJson('/api/admin/password_unknown_step_password', ['data' => $legacyRequest + ['token_2fa' => $loginCode]])
-        ->assertUnauthorized();
-
-    $login = $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
-        'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
-        'email' => $user->email,
-        'school_id' => $school->id,
-        'token_2fa' => $loginCode,
-    ]])->assertOk()->assertJsonPath('auth', true);
-    carryAdminSessionCookie($this, $login);
-    $this->assertAuthenticatedAs($user, 'web');
-    expect($user->refresh()->password)->toBeNull();
-
-    $setup = ['password' => $password, 'password_repeat' => $password];
-    $this->postJson('/api/admin/users/save_password', $setup)->assertOk();
-    $changeCode = lastAdminEmailCode();
-    $this->postJson('/api/admin/password_unknown_step_password', ['data' => $legacyRequest + ['token_2fa' => $changeCode]])
-        ->assertOk()->assertExactJson(['step' => 'PASSWORD_UNKNOWN_FINISHED']);
-    expect(Hash::check($password, $user->refresh()->password))->toBeTrue();
-    $this->postJson('/api/admin/password_unknown_step_password', ['data' => $legacyRequest + ['token_2fa' => $changeCode]])
-        ->assertStatus(428);
-});
-
-it('changes only the authenticated school account password from the profile', function () {
-    $school = School::factory()->create();
-    $role = Role::findOrCreate('studentstimetables_moderator', 'web');
-    $user = app(UserService::class)->store($school->id, [
-        'email' => 'profile-setup@example.test',
-        'last_name' => 'Testverwaltung',
-        'roles' => [['name' => $role->name, 'checked' => true]],
-    ]);
-    $other = User::factory()->create(['email' => $user->email, 'school_id' => School::factory()->create()->id]);
-    $otherPassword = $other->password;
-    $code = startAdminEmailLogin($this, $user);
-    $login = $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
-        'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
-        'email' => $user->email,
-        'school_id' => $school->id,
         'token_2fa' => $code,
-    ]])->assertOk()->assertJsonPath('auth', true);
-    carryAdminSessionCookie($this, $login);
-    $this->assertAuthenticatedAs($user, 'web');
-    expect($user->refresh()->password)->toBeNull();
+    ]])->assertUnauthorized();
 
-    $password = Str::password(24);
-    $setup = ['password' => $password, 'password_repeat' => $password];
-    $this->postJson('/api/admin/users/save_password', $setup)
-        ->assertOk()->assertJsonPath('step', 'PASSWORD_ENTER_TOKEN');
-    $changeCode = lastAdminEmailCode();
-    $different = Str::password(24);
-    $this->postJson('/api/admin/users/save_password_with_code', [
-        'password' => $different, 'password_repeat' => $different, 'token_2fa' => $changeCode,
-    ])->assertUnauthorized();
-    $this->postJson('/api/admin/users/save_password_with_code', $setup + ['token_2fa' => $changeCode])->assertNoContent();
-
-    $this->postJson('/api/admin/execute_logout')->assertOk();
+    $finish = $this->postJson('/api/admin/specialist-setup/finish', $invitation + [
+        'password' => $password, 'password_confirmation' => $password, 'code' => $code,
+    ])->assertOk()->assertJsonPath('school_id', $school->id);
+    carryAdminSessionCookie($this, $finish);
     $this->assertGuest('web');
+    expect(Hash::check($password, $user->refresh()->password))->toBeTrue()
+        ->and($user->hasEnabledTwoFactorAuthentication())->toBeFalse();
+    $this->postJson('/api/admin/specialist-setup/start', $invitation)->assertUnprocessable();
     $this->postJson('/api/admin/login_step_2', ['data' => [
         'step' => 'LOGIN_ENTER_PASSWORD',
         'email' => $user->email,
         'school' => ['id' => $school->id],
         'password' => $password,
-    ]])->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    ]])->assertOk()->assertJsonPath('authenticator_enrollment', true);
+    $this->assertGuest('web');
+});
+
+it('changes only the authenticated school account password from the profile', function () {
+    $school = School::factory()->create();
+    $role = Role::findOrCreate('studentstimetables_moderator', 'web');
+    $currentPassword = Str::password(24);
+    $user = User::factory()->create([
+        'email' => 'profile-setup@example.test',
+        'school_id' => $school->id,
+        'password' => Hash::make($currentPassword),
+        'is_2fa' => false,
+    ])->assignRole($role);
+    $other = User::factory()->create(['email' => $user->email, 'school_id' => School::factory()->create()->id]);
+    $otherPassword = $other->password;
+    $this->withHeader('Origin', config('app.url'));
+    $otp = new class extends Google2FA
+    {
+        public int $step = 60_000_000;
+
+        public function getTimestamp(): int
+        {
+            return $this->step;
+        }
+    };
+    app()->instance(Google2FA::class, $otp);
+    $secret = enrollTestAuthenticator($user);
+
+    $code = startAdminEmailLogin($this, $user);
+    $challenge = $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
+        'email' => $user->email,
+        'school_id' => $school->id,
+        'token_2fa' => $code,
+    ]])->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR')->assertJsonPath('auth', false);
+    carryAdminSessionCookie($this, $challenge);
+    $this->assertGuest('web');
+    $login = $this->postJson('/api/admin/two-factor-challenge', ['code' => $otp->getCurrentOtp($secret)])
+        ->assertOk()->assertJsonPath('auth', true);
+    carryAdminSessionCookie($this, $login);
+    $this->assertAuthenticatedAs($user, 'web');
+
+    $password = Str::password(24);
+    $setup = ['password' => $password, 'password_repeat' => $password];
+    $this->postJson('/api/admin/users/save_password_with_code', $setup + ['token_2fa' => $code])->assertStatus(428);
+    $this->postJson('/api/admin/users/save_password', $setup)->assertStatus(428);
+    expect(Hash::check($currentPassword, $user->fresh()->password))->toBeTrue();
+
+    $otp->step += 3;
+    $proof = $this->postJson('/api/admin/users/confirm-security', [
+        'purpose' => ProfileSecurityConfirmation::PASSWORD,
+        'password' => $currentPassword,
+        'code' => $otp->getCurrentOtp($secret),
+    ])->assertOk()->assertJsonPath('confirmed', true);
+    carryAdminSessionCookie($this, $proof);
+    $changed = $this->postJson('/api/admin/users/save_password', $setup)
+        ->assertOk()->assertJsonPath('step', 'PASSWORD_CHANGED');
+    carryAdminSessionCookie($this, $changed);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->assertGuest('web');
+
+    $challenge = $this->postJson('/api/admin/login_step_2', ['data' => [
+        'step' => 'LOGIN_ENTER_PASSWORD',
+        'email' => $user->email,
+        'school' => ['id' => $school->id],
+        'password' => $password,
+    ]])->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    carryAdminSessionCookie($this, $challenge);
+    $this->assertGuest('web');
+    $otp->step += 3;
+    $this->postJson('/api/admin/two-factor-challenge', ['code' => $otp->getCurrentOtp($secret)])
+        ->assertOk()->assertJsonPath('auth', true);
     $this->assertAuthenticatedAs($user, 'web');
     expect($other->refresh()->password)->toBe($otherPassword);
 });

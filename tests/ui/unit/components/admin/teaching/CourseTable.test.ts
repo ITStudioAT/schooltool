@@ -662,6 +662,32 @@ describe('CourseTable manual work completion', () => {
             } finally { wrapper.unmount() }
         })
 
+        it('scrolls when starting on either curriculum button and opens the corresponding action on click', async () => {
+            const { wrapper, scroll, date } = await mountScrollableCourseTable('entries')
+            const details = wrapper.get('.course-table-curriculum-cell-button').element
+            const assignment = wrapper.get('.course-table-curriculum-label-content').element
+            const openDetails = vi.spyOn(wrapper.vm as any, 'openCurriculumDialog').mockImplementation(() => {})
+            try {
+                for (const button of [details, assignment]) {
+                    scroll.scrollLeft = 80
+                    pointer(button.querySelector('span')!, 'pointerdown')
+                    pointer(button, 'pointermove', { clientX: 120 })
+                    expect(scroll.scrollLeft).toBe(110)
+                    pointer(scroll, 'pointermove', { clientX: 160 })
+                    expect(scroll.scrollLeft).toBe(70)
+                    pointer(scroll, 'pointerup', { buttons: 0 })
+                    expect(mouseClick(button)).toBe(false)
+                }
+                expect(openDetails).not.toHaveBeenCalled()
+                expect(wrapper.emitted('manage-curriculum')).toBeUndefined()
+
+                expect(mouseClick(details)).toBe(true)
+                expect(openDetails).toHaveBeenCalledExactlyOnceWith(date, details)
+                expect(mouseClick(assignment)).toBe(true)
+                expect(wrapper.emitted('manage-curriculum')).toHaveLength(1)
+            } finally { wrapper.unmount() }
+        })
+
         it.each(['pointercancel', 'lostpointercapture'])('ends a drag on %s and allows a fresh gesture', async (endEvent) => {
             const { wrapper, scroll, cell } = await mountScrollableCourseTable('entries')
             try {
@@ -2777,7 +2803,6 @@ describe('CourseTable evaluation PDF links', () => {
             expect(card.text()).not.toContain('Download Aufgabenversand')
             expect(card.text()).not.toContain('Download Ergebnisbenachrichtigung')
             expect(card.text()).toContain('Ergebnisbenachrichtigung zuletzt versandt am 04.10.2026 um 02:15 Uhr.')
-            expect(vm.cellEntryHoverItems(student, courseDate)[0].notification).toBe('Aufgabenversand: lokaler Mailpit-Test am 02.10.2026 um 17:02 Uhr.\nÜber die Korrektur per E-Mail verständigt am 04.10.2026 um 02:15 Uhr.')
             vm.startEditingDateWork(work)
             await flushPromises()
             const form = wrapper.get('.course-table-date-work-form')
@@ -3209,6 +3234,20 @@ describe('CourseTable', () => {
         context.activeSemester = 3
         expect(computed.sortedCourseDates.call(context).map((courseDate: { id: number }) => courseDate.id))
             .toEqual([1, 2, 3])
+    })
+
+    it('filters a single-grading-period course by the school semester in V4', () => {
+        const sortedCourseDates = (CourseTable as any).computed.sortedCourseDates
+        const firstDate = { id: 1, date: '2026-02-08' }
+        const semesterStart = { id: 2, date: '2026-02-09' }
+        const context = {
+            selected_course: { semester_count: 1, course_dates: [firstDate, semesterStart] },
+            activeSemester: 2,
+            semesterTwoStartDate: '2026-02-09',
+        }
+
+        expect(sortedCourseDates.call({ ...context, v4Layout: true })).toEqual([semesterStart])
+        expect(sortedCourseDates.call({ ...context, v4Layout: false })).toEqual([firstDate, semesterStart])
     })
 
     it('keeps the course-date scroll signature stable when attendance changes', () => {
@@ -6352,14 +6391,16 @@ describe('CourseTable', () => {
             .toEqual([entries[0]])
     })
 
-    it('builds one compact hover summary without the full work description', () => {
+    it('keeps work hover summaries short, including when a work record is unavailable', () => {
         const methods = (CourseTable as any).methods
         const workEntry = {
             uid: 'assessment-1',
             kind: 'assessment',
             source: 'course_work',
             type: 'TW',
+            description: 'Ausführliche Kriterien und Rückmeldung\n'.repeat(20),
         }
+        const unlinkedWorkEntry = { ...workEntry, uid: 'assessment-3', grade: '0' }
         const behaviourEntry = {
             uid: 'behaviour-2',
             kind: 'behaviour',
@@ -6367,28 +6408,25 @@ describe('CourseTable', () => {
             description: 'Ruhig mitgearbeitet',
         }
         const ctx = {
-            compactWorkAssessmentComment: methods.compactWorkAssessmentComment,
             cellEntryKindLabel: methods.cellEntryKindLabel,
             cellEntryTypeLabel: vi.fn((entry) => entry.type),
             courseWorkForCellEntry: vi.fn((entry) => entry === workEntry ? {
                 title: 'Schreibübungen bis Lektion 40',
                 description: 'Bitte sehr genau arbeiten!',
             } : null),
-            courseWorkStudentComment: vi.fn().mockReturnValue('Super gemacht'),
+            courseWorkStudentComment: vi.fn().mockReturnValue(workEntry.description),
             courseWorkStudentGrade: vi.fn().mockReturnValue('+'),
-            entriesForCell: vi.fn().mockReturnValue([workEntry, behaviourEntry]),
+            entriesForCell: vi.fn().mockReturnValue([workEntry, behaviourEntry, unlinkedWorkEntry]),
             registeredStudentUserId: methods.registeredStudentUserId,
         }
 
         expect(methods.cellEntryHoverItems.call(ctx, { id: 10 }, { id: 7 })).toEqual([
             {
-                comment: 'Super gemacht',
+                comment: '',
                 isWork: true,
-                notification: '',
-                statuses: [],
-                description: '',
                 grade: '+',
                 kind: 'Bewertung',
+                status: undefined,
                 title: 'Schreibübungen bis Lektion 40',
                 type: 'TW',
                 uid: 'assessment-1',
@@ -6396,16 +6434,25 @@ describe('CourseTable', () => {
             {
                 comment: 'Ruhig mitgearbeitet',
                 isWork: false,
-                notification: '',
-                statuses: [],
-                description: '',
                 grade: '',
                 kind: 'Verhalten',
+                status: undefined,
                 title: '',
                 type: 'V',
                 uid: 'behaviour-2',
             },
+            {
+                comment: '',
+                isWork: true,
+                grade: '0',
+                kind: 'Bewertung',
+                status: undefined,
+                title: '',
+                type: 'TW',
+                uid: 'assessment-3',
+            },
         ])
+        expect(ctx.courseWorkStudentComment).not.toHaveBeenCalled()
     })
 
     it('compacts performance entries with the same type into one cell chip', () => {
@@ -7858,9 +7905,9 @@ describe('CourseTable', () => {
         expect(source).toContain('data-testid="course-table-semester-selection"')
         expect(source).toContain('class="w-100"')
         expect(source).toContain('<v-btn-toggle v-model="selectedSemester" mandatory')
-        expect(source).toContain('<v-btn :value="1" size="small">1. Sem</v-btn>')
-        expect(source).toContain('<v-btn :value="2" size="small">2. Sem</v-btn>')
-        expect(source).toContain('<v-btn :value="3" size="small">Sem 1+2</v-btn>')
+        expect(source).toMatch(/<v-btn :value="1"[^>]*>1\. Sem<\/v-btn>/)
+        expect(source).toMatch(/<v-btn :value="2"[^>]*>2\. Sem<\/v-btn>/)
+        expect(source).toMatch(/<v-btn :value="3"[^>]*>Sem 1\+2<\/v-btn>/)
         expect(source).toContain('position: sticky;')
         expect(source).toContain('class="course-table-title-row"')
         expect(source).toContain('class="course-table-work-row"')

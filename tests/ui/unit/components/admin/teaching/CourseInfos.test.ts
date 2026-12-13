@@ -374,7 +374,8 @@ describe('CourseInfos course-specific definitions', () => {
         )
         const source = readFileSync(componentPath, 'utf8')
 
-        expect(source).toContain('<div v-if="selected_course.description" class="course-info-block course-info-block--description">')
+        expect(source).toContain('<div v-if="v4Layout || selected_course.description" class="course-info-block course-info-block--description">')
+        expect(source).toContain('<div v-if="selected_course.description" class="text-body-2 course-description"')
         expect(source).not.toContain('Keine Fachinfos vorhanden.')
     })
 

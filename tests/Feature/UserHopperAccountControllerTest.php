@@ -10,11 +10,11 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Testing\TestResponse;
-use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
-use Laravel\Fortify\Fortify;
 use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
+
+require_once dirname(__DIR__).'/Support/VerifiedHopperAccounts.php';
 
 uses(RefreshDatabase::class);
 
@@ -37,15 +37,18 @@ function carryHopperBrowserSession(TestCase $test, TestResponse $response): void
     Auth::shouldUse('web');
 }
 
-function hopperAuthenticatorSecret(User $account): string
+function signInHopperAccount(TestCase $test, User $account, string $password): void
 {
-    $secret = app(TwoFactorAuthenticationProvider::class)->generateSecretKey();
-    $account->forceFill([
-        'two_factor_secret' => Fortify::currentEncrypter()->encrypt($secret),
-        'two_factor_confirmed_at' => now(),
-    ])->save();
+    $secret = enrollTestAuthenticator($account);
+    $challenge = hopperPasswordLogin($test, $account, $password)
+        ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+    carryHopperBrowserSession($test, $challenge);
+    $test->assertGuest('web');
 
-    return $secret;
+    $login = $test->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    carryHopperBrowserSession($test, $login);
+    $test->assertAuthenticatedAs($account, 'web');
 }
 
 beforeEach(function () {
@@ -113,8 +116,7 @@ beforeEach(function () {
 });
 
 test('links two accounts after genuine same-browser login and allows fast hops in both directions', function () {
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')
-        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS'));
+    signInHopperAccount($this, $this->currentUser, 'main-password');
 
     $pending = $this->postJson('/api/admin/hopper_accounts', [
         'school_id' => $this->otherSchool->id,
@@ -135,8 +137,7 @@ test('links two accounts after genuine same-browser login and allows fast hops i
     $this->assertGuest('web');
     $this->assertDatabaseCount('hopper_verified_links', 0);
 
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->targetUser, 'target-password')
-        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS'));
+    signInHopperAccount($this, $this->targetUser, 'target-password');
     expect($this->currentUser->fresh()->hopper_account_ids)->toBe([$this->targetUser->id])
         ->and($this->targetUser->fresh()->hopper_account_ids)->toBe([$this->currentUser->id]);
     $this->assertDatabaseCount('hopper_verified_links', 1);
@@ -166,7 +167,7 @@ test('links a protected Hopp account only after email and authenticator enrollme
     Notification::fake();
     $this->targetUser->syncRoles(['admin']);
     $this->targetUser->forceFill(['email_verified_at' => now()])->save();
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    signInHopperAccount($this, $this->currentUser, 'main-password');
     $this->getJson('/api/admin/config')->assertOk()->assertJsonMissing(['title' => 'Hopp']);
 
     $pending = $this->postJson('/api/admin/hopper_accounts', [
@@ -234,7 +235,7 @@ test('starting to link requires genuine direct login to the source browser accou
 });
 
 test('logging into the target in another browser does not complete the first browser’s link', function () {
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    signInHopperAccount($this, $this->currentUser, 'main-password');
     $this->postJson('/api/admin/hopper_accounts', [
         'school_id' => $this->otherSchool->id,
         'email' => $this->targetUser->email,
@@ -243,8 +244,7 @@ test('logging into the target in another browser does not complete the first bro
     Auth::forgetGuards();
     Auth::shouldUse('web');
     $this->flushSession()->withUnencryptedCookie(config('session.cookie'), '');
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->targetUser, 'target-password')
-        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS'));
+    signInHopperAccount($this, $this->targetUser, 'target-password');
 
     expect($this->currentUser->fresh()->hopper_account_ids)->toBeNull()
         ->and($this->targetUser->fresh()->hopper_account_ids)->toBeNull();
@@ -275,7 +275,7 @@ test('enrollment starts the same login for a known, absent or inactive target', 
     } elseif ($targetState === 'inactive') {
         $this->targetUser->forceFill(['is_active' => false])->save();
     }
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    signInHopperAccount($this, $this->currentUser, 'main-password');
 
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', [
         'school_id' => $this->otherSchool->id,
@@ -296,13 +296,13 @@ test('enrollment starts the same login for a known, absent or inactive target', 
 
 test('an exact school number still supports known accounts in unlisted institutions', function () {
     $this->otherSchool->forceFill(['is_selectable' => false])->save();
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    signInHopperAccount($this, $this->currentUser, 'main-password');
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', [
         'school_id' => $this->otherSchool->id,
         'email' => $this->targetUser->email,
     ])->assertAccepted()->assertJsonPath('login_hint.school_label', null));
 
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->targetUser, 'target-password')->assertOk());
+    signInHopperAccount($this, $this->targetUser, 'target-password');
     $this->assertDatabaseCount('hopper_verified_links', 1);
 });
 
@@ -313,12 +313,12 @@ test('successful authentication at a different school does not finish pending en
         'schoolyear_id' => $this->thirdSchoolyear->id,
         'password' => Hash::make('third-password'),
     ])->assignRole('studentstimetables_moderator');
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    signInHopperAccount($this, $this->currentUser, 'main-password');
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', [
         'school_id' => $this->otherSchool->id,
         'email' => $this->targetUser->email,
     ])->assertAccepted());
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $otherAccount, 'third-password')->assertOk());
+    signInHopperAccount($this, $otherAccount, 'third-password');
 
     $this->assertAuthenticatedAs($otherAccount, 'web');
     $this->assertDatabaseCount('hopper_verified_links', 0);
@@ -338,7 +338,7 @@ test('the enrollment rate limit counts attempts without a recent source proof', 
 test('unverified legacy bookmarks expose no identity and can be verified again by normal login', function () {
     $this->currentUser->forceFill(['hopper_account_ids' => [$this->targetUser->id]])->save();
     $this->targetUser->forceFill(['hopper_account_ids' => [$this->currentUser->id]])->save();
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    signInHopperAccount($this, $this->currentUser, 'main-password');
 
     $this->getJson('/api/admin/hopper_accounts')->assertOk()->assertExactJson(['data' => []]);
     $this->postJson('/api/admin/hopper_accounts/switch', [
@@ -350,7 +350,7 @@ test('unverified legacy bookmarks expose no identity and can be verified again b
         'school_id' => $this->otherSchool->id,
         'email' => $this->targetUser->email,
     ])->assertAccepted());
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->targetUser, 'target-password')->assertOk());
+    signInHopperAccount($this, $this->targetUser, 'target-password');
     $this->assertDatabaseCount('hopper_verified_links', 1);
 });
 
@@ -362,8 +362,8 @@ test('a fast hop to a privileged account requires its own recent authenticator p
     }
     $this->freezeTime();
     $this->targetUser->assignRole('admin');
-    $secret = hopperAuthenticatorSecret($this->targetUser);
-    carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')->assertOk());
+    $secret = enrollTestAuthenticator($this->targetUser);
+    signInHopperAccount($this, $this->currentUser, 'main-password');
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts', [
         'school_id' => $this->otherSchool->id,
         'email' => $this->targetUser->email,
@@ -425,23 +425,27 @@ test('production never records the local Hopp proof even if the switch is set', 
     expect($session->get('auth.hopper.proofs.'.$this->currentUser->id.'.local_preview'))->toBeFalse();
 });
 
-test('bearer auth cannot start linking or switching browser accounts', function () {
-    $this->currentUser->forceFill(['hopper_account_ids' => [$this->targetUser->id]])->save();
+test('bearer auth cannot start linking or switching browser accounts', function (string $role, int $status) {
+    $this->currentUser->syncRoles([Role::findOrCreate($role, 'web')]);
+    linkVerifiedHopperAccountsForTests($this->currentUser, $this->targetUser);
     $this->withToken($this->currentUser->createToken('synthetic-hopper-access')->plainTextToken);
 
     $this->postJson('/api/admin/hopper_accounts', [
         'school_id' => $this->otherSchool->id,
         'email' => $this->targetUser->email,
-    ])->assertForbidden();
-    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $this->targetUser->id])->assertForbidden();
-    $this->assertDatabaseCount('hopper_verified_links', 0);
+    ])->assertStatus($status);
+    $this->postJson('/api/admin/hopper_accounts/switch', ['target_user_id' => $this->targetUser->id])->assertStatus($status);
+    $this->assertDatabaseCount('hopper_verified_links', 1);
     $this->assertGuest('web');
-});
+})->with([
+    'privileged bearer token rejected by Sanctum' => ['studentstimetables_moderator', 401],
+    'valid bearer token refused for browser actions' => ['materials_moderator', 403],
+]);
 
 test('an impersonated session cannot start linking or switching browser accounts', function () {
     $this->currentUser->forceFill(['hopper_account_ids' => [$this->targetUser->id]])->save();
     $this->targetUser->assignRole('super_admin');
-    $secret = hopperAuthenticatorSecret($this->targetUser);
+    $secret = enrollTestAuthenticator($this->targetUser);
     carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->targetUser, 'target-password')
         ->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR'));
     carryHopperBrowserSession($this, $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])

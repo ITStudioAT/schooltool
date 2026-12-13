@@ -11,31 +11,34 @@
                 <v-alert v-if="error" type="error" variant="tonal" class="mb-3" role="alert">{{ error }}</v-alert>
                 <v-progress-linear v-if="loading" indeterminate aria-label="Dateien werden geladen" />
                 <template v-else-if="loaded">
-                <nav aria-label="Dateiordner" class="d-flex flex-wrap ga-2 mb-4">
-                    <v-btn v-for="folder in folders" :key="folder.key" height="44" prepend-icon="mdi-folder-outline"
-                        :variant="selectedFolder === folder.key ? 'flat' : 'tonal'" :aria-pressed="selectedFolder === folder.key"
-                        color="primary" :disabled="uploading" @click="selectFolder(folder.key)">
-                        {{ folder.label }}
-                    </v-btn>
-                </nav>
-                <h3 class="text-subtitle-2 mb-2">{{ folderHeading }}</h3>
-                <v-progress-linear v-if="directLoading" indeterminate aria-label="OVH-Originale werden geladen" />
-                <v-alert v-if="directError" type="error" variant="tonal" density="compact" class="mb-3" role="alert">
-                    {{ directError }}
-                    <v-btn variant="text" @click="loadDirectWarnings">Erneut laden</v-btn>
-                </v-alert>
-                <form v-if="selectedFolder !== 'submissions'" class="d-flex flex-wrap align-start ga-2 mb-3" @submit.prevent="upload">
+                    <nav aria-label="Dateiordner" class="d-flex flex-wrap ga-2 mb-4">
+                        <v-btn v-for="folder in folders" :key="folder.key" height="44" prepend-icon="mdi-folder-outline"
+                            :variant="selectedFolder === folder.key ? 'flat' : 'tonal'" :aria-pressed="selectedFolder === folder.key"
+                            color="primary" :disabled="uploading" @click="selectFolder(folder.key)">
+                            {{ folder.label }}
+                        </v-btn>
+                    </nav>
+                    <h3 class="text-subtitle-2 mb-2">{{ folderHeading }}</h3>
+                    <v-progress-linear v-if="directLoading" indeterminate aria-label="OVH-Originale werden geladen" />
+                    <v-alert v-if="directError" type="error" variant="tonal" density="compact" class="mb-3" role="alert">
+                        {{ directError }}
+                        <v-btn variant="text" @click="loadDirectWarnings">Erneut laden</v-btn>
+                    </v-alert>
+                    <form v-if="selectedFolder !== 'submissions'" class="d-flex flex-wrap align-start ga-2 mb-3" @submit.prevent="upload">
+                        <v-select v-if="selectedFolder === 'warnings'" v-model="selectedWarningType" :items="warningTypes"
+                            item-title="label" item-value="key" label="Art der Frühwarnung" density="compact"
+                            class="flex-grow-1" hide-details :disabled="uploading" />
                         <v-file-input v-model="file" label="Datei auswählen" density="compact" class="flex-grow-1"
                             hide-details :disabled="uploading" />
-                        <v-btn type="submit" color="primary" height="44" :loading="uploading" :disabled="!file">
+                        <v-btn type="submit" color="primary" height="44" :loading="uploading" :disabled="!file || !uploadFolder">
                             Hochladen
                         </v-btn>
                     </form>
-                <v-list v-if="visibleFiles.length" density="compact">
-                    <v-list-item v-for="entry in visibleFiles" :key="entry.url" :href="entry.url"
-                        :title="entry.name" :subtitle="entry.date || entry.title" prepend-icon="mdi-download" />
+                    <v-list v-if="visibleFiles.length" density="compact">
+                        <v-list-item v-for="entry in visibleFiles" :key="entry.url" :href="entry.url"
+                            :title="entry.name" :subtitle="entry.subtitle" prepend-icon="mdi-download" />
                     </v-list>
-                <p v-else-if="!directLoading && !directError" class="text-body-2">Dieser Ordner ist leer.</p>
+                    <p v-else-if="!directLoading && !directError" class="text-body-2">Dieser Ordner ist leer.</p>
                 </template>
                 <v-btn v-else variant="tonal" height="44" @click="load">Erneut laden</v-btn>
             </v-card-text>
@@ -54,14 +57,19 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 const scope = { course: props.courseId, courseStudent: props.student.course_student_id }
+const warningTypes = [
+    { key: 'mahnungen', label: 'Mahnung' },
+    { key: 'leistungsabfall', label: 'Leistungsabfall' },
+    { key: 'nichtbeurteilung', label: 'Nichtbeurteilung' },
+]
+const warningLabels = new Map(warningTypes.map(({ key, label }) => [key, label]))
 const folders = [
     { key: 'documents', label: 'Dokumente' },
-    { key: 'mahnungen', label: 'Mahnungen', hasDirectWarnings: true },
-    { key: 'leistungsabfall', label: 'Leistungsabfall', hasDirectWarnings: true },
-    { key: 'nichtbeurteilung', label: 'Nichtbeurteilung', hasDirectWarnings: true },
+    { key: 'warnings', label: 'Frühwarnungen' },
     { key: 'submissions', label: 'Abgaben' },
 ]
 const selectedFolder = ref('documents')
+const selectedWarningType = ref(null)
 const documents = ref([])
 const notices = ref([])
 const submissions = ref([])
@@ -77,15 +85,27 @@ const error = ref('')
 const folderHeading = computed(() => selectedFolder.value === 'submissions'
     ? 'Abgaben dieses Kurses'
     : folders.find((folder) => folder.key === selectedFolder.value)?.label)
-const visibleFiles = computed(() => selectedFolder.value === 'submissions'
-    ? submissions.value
-    : [...documents.value.filter((entry) => (entry.folder ?? 'documents') === selectedFolder.value),
-        ...notices.value.filter((entry) => (entry.folder ?? 'documents') === selectedFolder.value), ...directFiles.value])
+const uploadFolder = computed(() => selectedFolder.value === 'warnings' ? selectedWarningType.value : selectedFolder.value)
+const visibleFiles = computed(() => {
+    if (selectedFolder.value === 'submissions') {
+        return submissions.value.map((entry) => ({ ...entry, subtitle: entry.date || entry.title }))
+    }
+
+    return [...documents.value, ...notices.value, ...directFiles.value]
+        .filter((entry) => selectedFolder.value === 'warnings'
+            ? warningLabels.has(entry.folder)
+            : (entry.folder ?? 'documents') === selectedFolder.value)
+        .map((entry) => ({
+            ...entry,
+            subtitle: [warningLabels.get(entry.folder), entry.date || entry.title].filter(Boolean).join(' · '),
+        }))
+})
 
 function selectFolder(folder) {
     if (folder === selectedFolder.value) return
 
     selectedFolder.value = folder
+    selectedWarningType.value = null
     file.value = null
     error.value = ''
     loadDirectWarnings()
@@ -93,20 +113,27 @@ function selectFolder(folder) {
 
 async function loadDirectWarnings() {
     const version = ++directRequestVersion
-    const folder = selectedFolder.value
     directError.value = ''
     directFiles.value = []
-    directLoading.value = Boolean(props.student.user_id && folders.find((item) => item.key === folder)?.hasDirectWarnings)
+    directLoading.value = Boolean(props.student.user_id && selectedFolder.value === 'warnings')
     if (!directLoading.value) return
 
-    try {
-        const { data } = await axios.get(directWarnings.url({ ...scope, folder }))
-        if (version === directRequestVersion) directFiles.value = data
-    } catch {
-        if (version === directRequestVersion) directError.value = 'Die direkt gespeicherten OVH-Originale konnten nicht geladen werden.'
-    } finally {
-        if (version === directRequestVersion) directLoading.value = false
+    const results = await Promise.allSettled(warningTypes.map(({ key }) => axios.get(directWarnings.url({ ...scope, folder: key }))))
+    if (version !== directRequestVersion) return
+
+    const unavailable = []
+    directFiles.value = results.flatMap((result, index) => {
+        const { key, label } = warningTypes[index]
+        if (result.status === 'fulfilled') {
+            return result.value.data.map((entry) => ({ ...entry, folder: key }))
+        }
+        unavailable.push(label)
+        return []
+    })
+    if (unavailable.length) {
+        directError.value = `OVH-Originale konnten nicht geladen werden (${unavailable.join(', ')}).`
     }
+    directLoading.value = false
 }
 
 async function load() {
@@ -127,13 +154,14 @@ async function load() {
 
 async function upload() {
     const selected = Array.isArray(file.value) ? file.value[0] : file.value
-    if (!selected || uploading.value || selectedFolder.value === 'submissions') return
+    const folder = uploadFolder.value
+    if (!selected || !folder || uploading.value || folder === 'submissions') return
 
     uploading.value = true
     error.value = ''
     const form = new FormData()
     form.append('file', selected)
-    form.append('folder', selectedFolder.value)
+    form.append('folder', folder)
     try {
         const { data } = await axios.post(store.url(scope), form)
         documents.value = [data, ...documents.value.filter((document) => document.id !== data.id)]

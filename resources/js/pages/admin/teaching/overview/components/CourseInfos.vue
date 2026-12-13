@@ -5,15 +5,17 @@
         :title="selected_course.title + ' (' + selectedCourseClasses + ')'"
         icon="mdi-information-box"
         class="w-100"
+        :class="{ 'course-infos--v4 v4-teaching-course-panel': v4Layout }"
         v-if="selected_course"
         :disabled="isInfoLocked">
         <template #header-actions>
-            <v-btn v-if="action !== 'edit_description'" icon="mdi-pencil" size="small" variant="tonal" :disabled="isSavingInfo" @click="editDescription" />
+            <v-btn v-if="!v4Layout && action !== 'edit_description'" icon="mdi-pencil" size="small" variant="tonal"
+                aria-label="Fachinfos bearbeiten" :disabled="isSavingInfo" @click="editDescription" />
         </template>
         <v-card tile flat color="transparent" class="w-100" :disabled="isSavingInfo">
-            <v-card-text class="text-body-1 d-flex flex-column ga-2" v-if="action != 'edit_description'">
+            <v-card-text class="text-body-1" :class="v4Layout ? 'course-infos-layout' : 'd-flex flex-column ga-2'" v-if="action != 'edit_description'">
                 <div class="course-infos-grid mt-2">
-                    <v-card variant="outlined" v-if="openNotifications.length" class="course-info-card">
+                    <v-card v-if="openNotifications.length" :variant="v4Layout ? 'text' : 'outlined'" class="course-info-card">
                         <v-card-title class="text-subtitle-2 d-flex align-center ga-2 flex-wrap">
                             <v-icon size="18">mdi-bell-alert</v-icon>
                             Offene Erinnerungen und Verständigungen
@@ -49,7 +51,7 @@
                         </v-card-text>
                     </v-card>
 
-                    <v-card variant="outlined" class="course-info-card course-info-summary-card">
+                    <v-card :variant="v4Layout ? 'text' : 'outlined'" class="course-info-card course-info-summary-card">
                         <v-card-text class="course-info-summary-card__content">
                             <div class="course-info-block course-info-block--countdown">
                                 <div class="text-caption text-medium-emphasis">{{ representativeCountdownLabel }}</div>
@@ -57,23 +59,35 @@
                             </div>
                             <div class="course-info-block course-info-block--schema">
                                 <div class="text-caption text-medium-emphasis">Benotungsschema</div>
-                                <div class="text-body-2">{{ schemaName }}</div>
+                                <div class="text-body-2" :class="{ 'd-flex align-center flex-wrap ga-1': v4Layout }">
+                                    <span>{{ schemaName }}</span>
+                                    <v-btn v-if="v4Layout" icon="mdi-pencil" variant="text" size="small"
+                                        class="course-infos-schema-edit" aria-label="Benotungsschema ändern"
+                                        title="Benotungsschema ändern" aria-haspopup="dialog"
+                                        :disabled="isInfoLocked" @click="$emit('edit-grading-schema', $event.currentTarget)" />
+                                </div>
                             </div>
-                            <div v-if="selected_course.description" class="course-info-block course-info-block--description">
-                                <div class="text-caption text-medium-emphasis mb-1">Fachinfos</div>
-                                <div class="text-body-2 course-description" v-html="descriptionHtml"></div>
+                            <div v-if="v4Layout || selected_course.description" class="course-info-block course-info-block--description">
+                                <div v-if="v4Layout" class="d-flex justify-end">
+                                    <v-btn prepend-icon="mdi-pencil" variant="tonal" class="course-infos-edit"
+                                        aria-label="Fachinfos bearbeiten" :disabled="isInfoLocked"
+                                        @click="editDescription">Fachinfos</v-btn>
+                                </div>
+                                <div v-else class="text-caption text-medium-emphasis mb-1">Fachinfos</div>
+                                <div v-if="selected_course.description" class="text-body-2 course-description"
+                                    :class="{ 'mt-2': v4Layout }" v-html="descriptionHtml"></div>
                             </div>
                         </v-card-text>
                     </v-card>
                 </div>
 
-                <v-card variant="outlined" class="mt-3 course-student-display-card">
+                <v-card :variant="v4Layout ? 'text' : 'outlined'" class="mt-3 course-student-display-card">
                     <v-card-title class="text-subtitle-2 d-flex align-center ga-2">
                         <v-icon size="18">mdi-account-eye-outline</v-icon>
                         Schüler:innen-Anzeige
                     </v-card-title>
-                    <v-divider />
-                    <v-card-text class="d-flex flex-wrap ga-3 py-2">
+                    <v-divider v-if="!v4Layout" />
+                    <v-card-text :class="v4Layout ? 'student-display-options' : 'd-flex flex-wrap ga-3 py-2'">
                         <v-checkbox
                             :model-value="student_display_show_age"
                             label="Alter"
@@ -91,15 +105,15 @@
                     </v-card-text>
                 </v-card>
 
-                <v-card variant="outlined" class="mt-3 course-student-grades-card">
+                <v-card :variant="v4Layout ? 'text' : 'outlined'" class="mt-3 course-student-grades-card">
                     <v-card-title class="text-subtitle-2 d-flex align-center ga-2 flex-wrap">
                         <v-icon size="18">mdi-eye-outline</v-icon>
                         Punktefortschritt auf der Schüler:innen-Seite
                     </v-card-title>
-                    <v-divider />
+                    <v-divider v-if="!v4Layout" />
                     <v-card-text>
                         <div class="text-body-2 text-medium-emphasis mb-2">
-                            Zeige die vorhandenen Punktebereiche dieses Kurses. Änderungen werden sofort gespeichert.
+                            <template v-if="!v4Layout">Zeige die vorhandenen Punktebereiche dieses Kurses. </template>Änderungen werden sofort gespeichert.
                         </div>
                         <div class="student-grade-switches">
                             <v-switch
@@ -122,8 +136,8 @@
                                 :loading="saving_info_action === 'show_stars'"
                                 @update:model-value="saveAssignedGradeVisibility('show_stars', $event)" />
                         </div>
-                        <v-divider class="my-4" />
-                        <div class="text-subtitle-2 mb-2">Vergebene Noten auf der Schüler:innen-Seite</div>
+                        <v-divider :class="v4Layout ? 'my-2' : 'my-4'" />
+                        <div class="text-subtitle-2" :class="{ 'mb-2': !v4Layout }">Vergebene Noten auf der Schüler:innen-Seite</div>
                         <div class="student-grade-switches">
                             <v-switch
                                 :model-value="studentSemesterGradeVisible"
@@ -185,6 +199,8 @@ export default {
     },
 
     components: { ItsGridBox, ItsMenuButton, ItsRichTextEditor },
+    props: { v4Layout: Boolean },
+    emits: ['edit-grading-schema'],
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -822,9 +838,149 @@ export default {
     gap: 8px 24px;
 }
 
+.course-infos--v4 {
+    max-width: 80rem;
+    margin-inline: auto;
+}
+
+.course-infos--v4 :deep(.its-grid-box__title-text) {
+    min-width: 0;
+    color: var(--v4-ink);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.course-infos--v4 .course-infos-edit {
+    min-height: 44px;
+    color: var(--v4-teaching-ink);
+    background: var(--v4-teaching-tint);
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.course-infos-layout {
+    --course-infos-gap: clamp(16px, 2.4vw, 32px);
+
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 8px var(--course-infos-gap);
+    align-items: start;
+    padding: 10px clamp(4px, 1vw, 12px) 12px;
+}
+
+.course-infos-layout .course-infos-grid {
+    display: contents;
+}
+
+.course-infos-layout .course-info-card:not(.course-info-summary-card) {
+    grid-column: 1 / -1;
+    border-block-end: 1px solid var(--v4-line);
+    padding-block-end: 8px;
+    margin-block-end: 4px;
+}
+
+.course-infos-layout .course-info-summary-card {
+    grid-row: span 2;
+    align-self: stretch;
+    border-inline-end: 1px solid var(--v4-line);
+    border-radius: 0;
+    padding-inline-end: var(--course-infos-gap);
+}
+
+.course-infos-layout :is(.course-student-display-card, .course-student-grades-card) {
+    grid-column: 2;
+    margin-top: 0 !important;
+}
+
+.course-infos-layout .course-student-grades-card {
+    border-block-start: 1px solid var(--v4-line);
+    border-radius: 0;
+    padding-block-start: 10px;
+}
+
+.course-infos-layout :is(.v-card-title, .v-card-text) {
+    padding: 0;
+}
+
+.course-infos-layout .v-card-title {
+    white-space: normal;
+}
+
+.course-infos-layout :is(.student-display-options, .student-grade-switches) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+    gap: 0 16px;
+}
+
+.course-infos-layout .student-display-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.course-infos-layout :deep(.v-selection-control) {
+    min-height: 44px;
+}
+
+.course-infos-layout .text-medium-emphasis {
+    color: var(--v4-muted) !important;
+}
+
+.course-infos-layout .course-info-summary-card__content {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 16px;
+}
+
+.course-infos-layout .course-info-block {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    overflow-wrap: anywhere;
+}
+
+.course-infos-layout .course-info-block--countdown > div:last-child {
+    color: var(--v4-teaching-ink) !important;
+    font-size: 1.125rem !important;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600 !important;
+}
+
+.course-infos-layout .course-info-block--description {
+    grid-column: 1 / -1;
+    border-block-start: 1px solid var(--v4-line);
+    border-radius: 0;
+    padding-block-start: 12px;
+}
+
+.course-infos-schema-edit {
+    color: var(--v4-teaching-ink);
+}
+
+.course-infos-layout .course-description {
+    max-width: 64ch;
+    line-height: 1.55;
+}
+
 @media (max-width: 700px) {
     .course-infos-grid {
         grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 959px) {
+    .course-infos-layout {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 12px;
+    }
+
+    .course-infos-layout .course-info-summary-card {
+        grid-row: auto;
+        border-inline-end: 0;
+        border-block-end: 1px solid var(--v4-line);
+        padding: 0 0 12px;
+    }
+
+    .course-infos-layout :is(.course-student-display-card, .course-student-grades-card) {
+        grid-column: 1;
     }
 }
 </style>

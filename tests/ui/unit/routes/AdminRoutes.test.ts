@@ -1,3 +1,4 @@
+import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import router, { resolveAdminRouteAccess, routes } from '../../../../resources/routes/admin.js'
 
@@ -50,7 +51,21 @@ describe('admin routes', () => {
 
         expect(route.matched).toHaveLength(1)
         expect(resolveAdminRouteAccess(path)).toEqual({ public: false, capability: 'tutoring_dashboard' })
-        await expect(route.matched[0].components.default()).resolves.toHaveProperty('default')
+        const { default: Dashboard } = await route.matched[0].components.default()
+        const wrapper = mount(Dashboard, {
+            global: {
+                stubs: {
+                    AdminPageHeader: true,
+                    VContainer: { template: '<div><slot /></div>' },
+                    VAlert: { template: '<div><slot /></div>' },
+                },
+            },
+        })
+        try {
+            expect(wrapper.get('[role="status"]').text()).toContain('Nachhilfe-Tool')
+        } finally {
+            wrapper.unmount()
+        }
     })
 
     it('registers the restaurant menu plans route', () => {

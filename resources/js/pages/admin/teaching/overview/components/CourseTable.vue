@@ -1,13 +1,17 @@
 <template>
-    <ItsGridBox
+    <component
         v-if="selected_course && !entryCreationStudent"
-        variant="overview"
-        color="primary"
-        :icon="tableView === 'attendance' ? 'mdi-account-check' : 'mdi-table-large'"
+        :is="v4Layout ? 'ItsGridBox' : 'div'"
         class="w-100"
-        :disabled="action != ''">
+        :class="{ 'course-table-panel--v4 v4-teaching-course-panel': v4Layout }"
+        v-bind="v4Layout ? {
+            variant: 'overview',
+            color: 'primary',
+            icon: tableView === 'attendance' ? 'mdi-account-check' : 'mdi-table-large',
+            disabled: action !== '',
+        } : {}">
         <template #title>
-            <div>{{ tableView === 'attendance' ? 'Anwesenheiten' : 'Tabelle' }} - {{ selected_course.title }}</div>
+            <div class="course-table-heading">{{ tableView === 'attendance' ? 'Anwesenheiten' : 'Tabelle' }} - {{ selected_course.title }}</div>
         </template>
         <template #header-actions>
             <div class="d-flex align-center ga-1 flex-wrap justify-end">
@@ -29,20 +33,17 @@
         </div>
 
         <v-card
-            class="mt-3 mb-3"
+            class="mt-3 mb-3 course-table-period"
             color="primary"
             data-testid="course-table-semester-selection"
             variant="tonal">
             <v-card-text class="d-flex align-center flex-wrap ga-3 px-3 py-2">
                 <span class="text-caption text-medium-emphasis font-weight-medium">Zeitraum:</span>
                 <v-btn-toggle v-model="selectedSemester" mandatory density="compact" color="primary" variant="tonal">
-                    <v-btn :value="1" size="small">1. Sem</v-btn>
-                    <v-btn :value="2" size="small">2. Sem</v-btn>
-                    <v-btn :value="3" size="small">Sem 1+2</v-btn>
+                    <v-btn :value="1" :aria-pressed="v4Layout ? selectedSemester === 1 : undefined" size="small">1. Sem</v-btn>
+                    <v-btn :value="2" :aria-pressed="v4Layout ? selectedSemester === 2 : undefined" size="small">2. Sem</v-btn>
+                    <v-btn :value="3" :aria-pressed="v4Layout ? selectedSemester === 3 : undefined" size="small">Sem 1+2</v-btn>
                 </v-btn-toggle>
-                <span class="course-table-drag-hint text-caption text-medium-emphasis">
-                    Mit gedrückter linker Maustaste seitlich ziehen
-                </span>
                 <v-btn
                     class="ml-auto"
                     color="error"
@@ -670,21 +671,12 @@
                                                 :key="detail.uid"
                                                 class="course-table-entry-tooltip-item">
                                                 <div class="course-table-entry-tooltip-meta">
-                                                    <span>{{ detail.kind }}</span>
-                                                    <strong>{{ detail.type }}</strong>
-                                                    <span v-if="detail.grade">{{ detail.isWork ? 'Bewertung' : 'Note' }}: {{ detail.grade }}</span>
+                                                    <span v-if="!detail.isWork" class="course-table-entry-tooltip-kind">{{ detail.kind }}</span>
+                                                    <strong>{{ detail.title || detail.type }}</strong>
+                                                    <span v-if="detail.grade" class="course-table-entry-tooltip-grade">{{ detail.isWork ? 'Bewertung' : 'Note' }}: {{ detail.grade }}</span>
                                                 </div>
-                                                <div v-if="detail.title" class="course-table-entry-tooltip-title">
-                                                    {{ detail.title }}
-                                                </div>
-                                                <div v-for="(status, statusIndex) in detail.statuses" :key="statusIndex" class="course-table-entry-tooltip-text">
-                                                    {{ status }}
-                                                </div>
-                                                <div v-if="detail.notification && !detail.isWork" class="course-table-entry-tooltip-text">
-                                                    {{ detail.notification }}
-                                                </div>
-                                                <div v-if="detail.description" class="course-table-entry-tooltip-text">
-                                                    <span>Aufgabe:</span> {{ detail.description }}
+                                                <div v-if="detail.status" class="course-table-entry-tooltip-text">
+                                                    {{ detail.status }}
                                                 </div>
                                                 <div v-if="detail.comment" class="course-table-entry-tooltip-text">
                                                     {{ detail.comment }}
@@ -1910,7 +1902,7 @@
             </v-card>
         </v-dialog>
 
-    </ItsGridBox>
+    </component>
 
     <template v-if="selected_course">
         <v-dialog v-model="entryDialog.open" persistent max-width="860"
@@ -2724,6 +2716,7 @@
 <script>
 import { comparePersonNames } from '@/helpers/personNames'
 import { defineAsyncComponent } from 'vue'
+import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import { assessmentDeductionComment, assessmentWrongQuestions } from '@/helpers/assessmentDeductions'
 import { loadCourseGradingReport } from '@/helpers/courseGradingReport'
 import { downloadEvaluation, update as updateCourseWork } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseWorkController'
@@ -2777,13 +2770,12 @@ import WorkDispatchLog from './WorkDispatchLog.vue'
 import WorkDispatchStatus from './WorkDispatchStatus.vue'
 import WorkCellStatus from './WorkCellStatus.vue'
 import WorkFinalDeadline from './WorkFinalDeadline.vue'
-import { workCellPendingStatuses } from '@/helpers/workCellStatus'
 import { attendanceChecked, attendancePercentage, attendanceState } from '@/helpers/courseAttendance'
 import { workAutomationEnabled, workUsesDropboxAssessment } from '@/helpers/workAutomation'
+import { workCellPendingStatuses } from '@/helpers/workCellStatus'
 import { networkTestStatusLabel } from '@/pages/admin/teachingTools/networkTestDisplay'
 import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
 import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
-import { dispatchNotificationText, workDispatchRecord } from '@/helpers/workDispatch'
 
 const tableMarkingColors = new Set(['blue', 'green', 'orange', 'purple', 'red'])
 const ItsRichTextEditor = defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue'))
@@ -2806,11 +2798,12 @@ function courseTableEntry(entry, source) {
 }
 
 export default {
-    components: { ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
+    components: { ItsGridBox, ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
 
     emits: ['update:activeSemester', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 
     props: {
+        v4Layout: Boolean,
         entryCreationStudent: {
             type: Object,
             default: null,
@@ -3212,7 +3205,8 @@ export default {
 
                 return Number(first?.id || 0) - Number(second?.id || 0)
             })
-            return sortedDates.filter((courseDate) => isInTeachingSemester(courseDate?.date, this.selected_course?.semester_count === 1 ? 3 : this.activeSemester, this.semesterTwoStartDate))
+            const semester = !this.v4Layout && Number(this.selected_course?.semester_count) === 1 ? 3 : this.activeSemester
+            return sortedDates.filter((courseDate) => isInTeachingSemester(courseDate?.date, semester, this.semesterTwoStartDate))
         },
         todayDateKey() {
             return applicationDate(new Date(this.deadlineNow))
@@ -3420,7 +3414,7 @@ export default {
             const lessonDates = new Set(this.sortedCourseDates
                 .filter((courseDate) => !this.isFreeCourseDate(courseDate))
                 .map((courseDate) => this.normalizeDateKey(courseDate.date)))
-            const semester = Number(course.semester_count) === 1 ? 3 : this.activeSemester
+            const semester = !this.v4Layout && Number(course.semester_count) === 1 ? 3 : this.activeSemester
             const schoolyear = this.config?.selected_schoolyear
             const courseSchoolyear = teachingCourseMatchesSchoolyear(course, schoolyear) ? schoolyear : null
 
@@ -6033,24 +6027,17 @@ export default {
             const studentId = this.registeredStudentUserId(student)
 
             return this.entriesForCell(student, courseDate).map((entry) => {
-                const work = entry?.source === 'course_work' ? this.courseWorkForCellEntry(entry) : null
-                const comment = work
-                    ? this.courseWorkStudentComment(entry, studentId)
-                    : String(entry?.description || '').trim()
+                const isWork = entry?.source === 'course_work'
+                const work = isWork ? this.courseWorkForCellEntry(entry) : null
 
                 return {
-                    isWork: Boolean(work),
-                    statuses: work ? workCellPendingStatuses(work, studentId, this.deadlineNow).map(item => item.label) : [],
-                    notification: ['tasks', 'results'].map(purpose => {
-                        const record = workDispatchRecord(work, studentId, purpose)
-                        return record ? dispatchNotificationText(record.sent_at, purpose, record.mode) : ''
-                    }).filter(Boolean).join('\n'),
-                    comment: work ? this.compactWorkAssessmentComment(work, studentId, comment, this.courseWorkStudentGrade(entry, studentId)) : comment,
-                    description: '',
+                    isWork,
+                    comment: isWork ? '' : String(entry?.description || '').trim(),
                     grade: work
                         ? this.courseWorkStudentGrade(entry, studentId)
                         : String(entry?.effective_grade || entry?.grade || '').trim(),
                     kind: this.cellEntryKindLabel(entry),
+                    status: workCellPendingStatuses(work, studentId, this.deadlineNow)[0]?.label,
                     title: String(work?.title || '').trim(),
                     type: this.cellEntryTypeLabel(entry),
                     uid: entry.uid,
@@ -7418,10 +7405,12 @@ export default {
             this.courseTableDragClickPending = false
             const { currentTarget, target } = event
             if (event.button !== 0 || event.buttons !== 1 || currentTarget.scrollWidth <= currentTarget.clientWidth) return
-            if (!target.closest('td, th') || target.closest(
+            if (!target.closest('td, th')) return
+            const control = target.closest(
                 'button, a, input, select, textarea, label, img, [contenteditable]:not([contenteditable="false"]), '
                 + '[draggable="true"], [role="button"]:not(td, th), [role="link"], [role="switch"]',
-            )) return
+            )
+            if (control && !control.matches('.course-table-curriculum-cell-button, .course-table-curriculum-label-content')) return
 
             this.courseTableDrag = {
                 pointerId: event.pointerId,
@@ -7686,6 +7675,31 @@ export default {
     overflow: hidden;
 }
 
+.course-table-panel--v4 .course-table-heading {
+    min-width: 0;
+    font-weight: 600;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.course-table-panel--v4 .course-table-period {
+    border: 1px solid var(--v4-line);
+    border-radius: 9px;
+    background: var(--v4-canvas);
+    color: var(--v4-ink);
+}
+
+.course-table-panel--v4 .course-table-period :deep(.v-btn-toggle) {
+    border-color: var(--v4-line);
+    background: var(--v4-card);
+}
+
+.course-table-panel--v4 .course-table-period :deep([aria-pressed='true']) {
+    color: var(--v4-teaching-ink) !important;
+    background: var(--v4-teaching-tint);
+    box-shadow: inset 0 -2px var(--v4-teaching-ink);
+}
+
 .course-table-scroll {
     max-width: 100%;
     overflow: auto;
@@ -7697,12 +7711,6 @@ export default {
     user-select: none;
 }
 
-@media (not (any-pointer: fine)) {
-    .course-table-drag-hint {
-        display: none;
-    }
-}
-
 .course-table {
     --course-table-free-cell-background: #e8f5e9;
 
@@ -7711,6 +7719,10 @@ export default {
     min-width: 760px;
     table-layout: auto;
     width: max-content;
+}
+
+.course-table-panel--v4 .course-table {
+    min-width: max(100%, 760px);
 }
 
 .course-table th,
@@ -9511,8 +9523,7 @@ export default {
 }
 
 .course-table-entry-tooltip-header > span,
-.course-table-entry-tooltip-meta > span:first-child,
-.course-table-entry-tooltip-text > span {
+.course-table-entry-tooltip-kind {
     color: #d1d5db;
 }
 
@@ -9533,15 +9544,10 @@ export default {
     gap: 8px;
 }
 
-.course-table-entry-tooltip-meta > span:last-child {
+.course-table-entry-tooltip-grade {
     border: 1px solid rgba(255, 255, 255, 0.48);
     border-radius: 999px;
     padding: 1px 7px;
-}
-
-.course-table-entry-tooltip-title {
-    font-weight: 700;
-    margin-top: 4px;
 }
 
 .course-table-entry-tooltip-text {

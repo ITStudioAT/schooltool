@@ -148,24 +148,25 @@
     <v-dialog
         :model-value="action === 'teaching_course_new_or_edit'"
         :theme="courseDialogColorScheme === 'navy' ? 'dark' : undefined"
-        persistent scrollable max-width="760"
+        persistent scrollable :max-width="gradingSchemaOnly ? 480 : 760"
         aria-labelledby="course-dialog-heading">
         <v-card class="course-dialog" :data-admin-color-scheme="courseDialogColorScheme">
             <header class="course-dialog__header">
                 <v-icon icon="mdi-school-outline" class="course-dialog__icon" aria-hidden="true" />
-                <h2 id="course-dialog-heading">{{ data.id ? 'Kurs bearbeiten' : 'Kurs anlegen' }}</h2>
+                <h2 id="course-dialog-heading">{{ courseDialogTitle }}</h2>
                 <v-btn icon="mdi-close" variant="text" size="small" aria-label="Kursdialog schließen" :disabled="isSavingCourse" @click="abortNewCourse" />
             </header>
             <v-card-text class="course-dialog__body" :class="{ 'course-dialog__body--saving': isSavingCourse }">
                 <v-form ref="form" v-model="is_valid" :disabled="isSavingCourse">
                     <section class="course-dialog__section" aria-labelledby="course-details-heading">
-                        <h3 id="course-details-heading">Kursdaten</h3>
-                        <div class="course-dialog__fields">
-                            <v-text-field autofocus v-model="data.title" label="Kursname *" variant="outlined"
+                        <h3 id="course-details-heading">{{ gradingSchemaOnly ? selected_course?.title : 'Kursdaten' }}</h3>
+                        <div :class="{ 'course-dialog__fields': !gradingSchemaOnly }">
+                            <v-text-field v-if="!gradingSchemaOnly" autofocus v-model="data.title" label="Kursname *" variant="outlined"
                                 density="comfortable" hide-details="auto" :rules="[required(), maxLength(255)]" />
                             <v-select
                                 v-if="uses_entry_areas_for_grading_schema"
                                 v-model="data.teaching_entry_area_id"
+                                :autofocus="gradingSchemaOnly"
                                 :items="entryAreaItems"
                                 label="Benotungsschema *"
                                 variant="outlined"
@@ -176,6 +177,7 @@
                             <v-select
                                 v-else
                                 v-model="data.teaching_schema_id"
+                                :autofocus="gradingSchemaOnly"
                                 :items="schemaItems"
                                 label="Benotungsschema *"
                                 variant="outlined"
@@ -185,6 +187,7 @@
                                 :rules="[required()]" />
                         </div>
                         <v-autocomplete
+                            v-if="!gradingSchemaOnly"
                             v-model="data.classes"
                             :items="classes"
                             class="mt-3"
@@ -195,7 +198,7 @@
                             hide-details="auto"
                             no-data-text="Keine passenden Klassen"
                             multiple chips closable-chips />
-                        <details v-if="data?.class_head_emails?.length" class="course-dialog__details mt-3">
+                        <details v-if="!gradingSchemaOnly && data?.class_head_emails?.length" class="course-dialog__details mt-3">
                             <summary>Klassenvorstand</summary>
                             <v-row v-for="classHeadEmail in data.class_head_emails" :key="classHeadEmail.class_name" align="center">
                                 <v-col cols="12" sm="2">
@@ -212,7 +215,7 @@
                     </section>
                 </v-form>
 
-                <section class="course-dialog__section" aria-labelledby="course-students-heading">
+                <section v-if="!gradingSchemaOnly" class="course-dialog__section" aria-labelledby="course-students-heading">
                     <div class="course-dialog__students-heading">
                         <div class="d-flex align-center ga-2">
                             <h3 id="course-students-heading">Teilnehmende</h3>
@@ -334,7 +337,7 @@
                     variant="flat"
                     class="text-none"
                     :loading="isSavingCourseDetails"
-                    :disabled="isSavingCourse || !data.title?.trim() || !data.classes?.length || !hasSelectedGradingSchema"
+                    :disabled="!canSaveCourse"
                     @click="
                         $refs.form.validate().then((v) => {
                             if (v.valid) save(data)
@@ -366,6 +369,7 @@ export default {
     },
 
     components: { ItsGridBox, ItsMenuButton },
+    props: { gradingSchemaOnly: Boolean },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -428,6 +432,19 @@ export default {
         },
         hasSelectedGradingSchema() {
             return this.uses_entry_areas_for_grading_schema ? Boolean(this.data?.teaching_entry_area_id) : Boolean(this.data?.teaching_schema_id)
+        },
+        courseDialogTitle() {
+            if (this.gradingSchemaOnly) return 'Benotungsschema ändern'
+            return this.data.id ? 'Kurs bearbeiten' : 'Kurs anlegen'
+        },
+        canSaveCourse() {
+            if (this.isSavingCourse || !this.data.title?.trim() || !this.data.classes?.length || !this.hasSelectedGradingSchema) {
+                return false
+            }
+            if (!this.gradingSchemaOnly) return true
+
+            const field = this.uses_entry_areas_for_grading_schema ? 'teaching_entry_area_id' : 'teaching_schema_id'
+            return String(this.data[field]) !== String(this.selected_course?.[field])
         },
         classHeadTeacherItems() {
             return (this.class_head_teachers || []).map((teacher) => {
@@ -516,7 +533,7 @@ export default {
         },
         'data.classes': {
             handler(newClasses) {
-                if (this.action !== 'teaching_course_new_or_edit') return
+                if (this.action !== 'teaching_course_new_or_edit' || this.gradingSchemaOnly) return
                 if (!Array.isArray(newClasses)) return
                 this.syncClassHeadEmailRows(newClasses)
                 this.selectStudents(newClasses)
@@ -876,6 +893,12 @@ export default {
                 } else {
                     result = await this.courseStore.store(payload)
                 }
+                if (this.gradingSchemaOnly) {
+                    if (!result) return
+                    await this.courseStore.refreshCourseById(data.id)
+                    this.action = ''
+                    return
+                }
                 await this.courseStore.index()
                 const savedId = result?.data?.id || result?.id || data.id || null
                 this.selected_course = savedId ? this.courses.find((c) => c.id === savedId) || null : null
@@ -1010,6 +1033,10 @@ export default {
             let freshCourse = course
             if (course?.id) {
                 const refreshed = await this.courseStore.refreshCourseById(course.id)
+                if (!refreshed && this.gradingSchemaOnly) {
+                    this.action = ''
+                    return
+                }
                 if (refreshed) {
                     freshCourse = refreshed
                 }
@@ -1021,9 +1048,13 @@ export default {
             this.courseStore.ensureCourseStudentCollections(this.data)
             this.resetClassHeadEmailDrafts(this.data.class_head_emails || [])
             this.action = 'teaching_course_new_or_edit'
-            this.selectStudents(this.data.classes || [])
+            if (!this.gradingSchemaOnly) this.selectStudents(this.data.classes || [])
         },
         async abortNewCourse() {
+            if (this.gradingSchemaOnly) {
+                this.action = ''
+                return
+            }
             const courseId = this.data?.id || null
             if (courseId) {
                 await this.courseStore.index()

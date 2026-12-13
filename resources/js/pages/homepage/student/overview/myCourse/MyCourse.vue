@@ -1,5 +1,5 @@
 <template>
-    <div class="lernportal-page student-workspace student-course-page">
+    <div class="lernportal-page student-workspace student-course-page" :class="{ 'student-course-page--dates': currentTab === 'dates' }">
         <div class="bg-shape bg-shape-1"></div>
         <div class="bg-shape bg-shape-2"></div>
 
@@ -15,11 +15,11 @@
 
                 <div class="course-identity">
                     <div>
-                        <span class="course-eyebrow">DEIN LERNRAUM</span>
+                        <span v-if="currentTab !== 'dates'" class="course-eyebrow">DEIN LERNRAUM</span>
                         <h1 class="hero-title">{{ course?.title || 'Fach wird geladen...' }}</h1>
                         <p class="hero-subtitle">{{ course?.teacher || 'Dein Unterricht' }}<span v-if="course?.classes?.length"> · {{ course.classes.join(', ') }}</span></p>
                     </div>
-                    <div class="course-emblem" aria-hidden="true"><v-icon size="44">mdi-lightning-bolt-outline</v-icon></div>
+                    <div v-if="currentTab !== 'dates'" class="course-emblem" aria-hidden="true"><v-icon size="44">mdi-lightning-bolt-outline</v-icon></div>
                 </div>
 
                 <div class="hero-badges">
@@ -77,7 +77,7 @@
                             <v-icon start>mdi-information-variant-circle-outline</v-icon>
                             Weitere
                         </v-btn>
-                        <v-btn class="course-tab-mobile-btn" :aria-pressed="currentTab === 'dates'" :variant="currentTab === 'dates' ? 'flat' : 'text'" :color="currentTab === 'dates' ? '#4056d6' : undefined" @click="openDates">
+                        <v-btn class="course-tab-mobile-btn" :aria-pressed="currentTab === 'dates'" :variant="currentTab === 'dates' ? 'flat' : 'text'" :color="currentTab === 'dates' ? '#4056d6' : undefined" @click="currentTab = 'dates'">
                             <v-icon start>mdi-calendar-month</v-icon>
                             Termine
                         </v-btn>
@@ -403,102 +403,95 @@
 
                         <!-- Termine Tab -->
                         <v-tabs-window-item value="dates">
-                            <div v-if="courseDates.length === 0" class="profile-info-box">
-                                <v-icon color="#fd802e" size="24">mdi-calendar-month</v-icon>
-                                <div>
-                                    <strong>Termine:</strong>
-                                    Keine Termine vorhanden.
-                                </div>
-                            </div>
-                            <div v-else class="dates-section">
-                                <div class="dates-toolbar">
-                                    <div class="dates-toolbar-title">
-                                        <v-icon size="18">mdi-calendar-month</v-icon>
-                                        <span>Termine</span>
-                                        <v-chip v-if="filteredDates.length" size="x-small" color="primary" variant="tonal">
-                                            {{ filteredDates.length }}
-                                        </v-chip>
-                                    </div>
-                                </div>
-
-                                <div v-if="hasTwoSemesters" class="dates-semester-filter">
-                                    <v-btn-toggle v-model="selectedSemesterDates" class="semester-toggle" mandatory density="compact" color="#4056d6">
-                                        <v-btn :value="1" size="small">1. Sem</v-btn>
-                                        <v-btn :value="2" size="small">2. Sem</v-btn>
-                                        <v-btn :value="3" size="small">1+2</v-btn>
+                            <section class="dates-section" aria-labelledby="student-course-dates-title">
+                                <header class="dates-toolbar">
+                                    <h2 id="student-course-dates-title">Termine</h2>
+                                    <v-btn-toggle v-if="courseDates.length && hasTwoSemesters" v-model="selectedSemesterDates"
+                                        class="semester-toggle dates-semester-filter" role="group" aria-label="Semester"
+                                        mandatory density="compact">
+                                        <v-btn :value="3" :aria-pressed="selectedSemesterDates === 3">Beide Semester</v-btn>
+                                        <v-btn :value="1" :aria-pressed="selectedSemesterDates === 1">1. Semester</v-btn>
+                                        <v-btn :value="2" :aria-pressed="selectedSemesterDates === 2">2. Semester</v-btn>
                                     </v-btn-toggle>
+                                </header>
+
+                                <div v-if="filteredDates.length" class="dates-range" role="group" aria-label="Zeitraum">
+                                    <button type="button" :aria-pressed="activeDateRange === 'upcoming'" @click="dateRange = 'upcoming'">
+                                        Heute und später <span>{{ courseDatesByRange.upcoming.length }}</span>
+                                    </button>
+                                    <button type="button" :aria-pressed="activeDateRange === 'past'" @click="dateRange = 'past'">
+                                        Vergangen <span>{{ courseDatesByRange.past.length }}</span>
+                                    </button>
                                 </div>
 
-                                <v-card v-if="filteredDates.length > 0" variant="outlined">
-                                    <ul ref="dateList" class="date-list" role="list">
-                                        <li v-for="(dateEntry, index) in filteredDates" :key="dateEntry.id || index"
-                                            class="date-row"
-                                            :class="[getDateStatusClass(dateEntry.status), { 'date-row--today': isDateToday(dateEntry.date) }]">
-                                            <div class="date-header">
-                                                <div class="date-meta">
-                                                    <v-icon size="22" :color="getDateIconColor(dateEntry.date, dateEntry.status)">{{ getDateLeadingIcon(dateEntry.date) }}</v-icon>
-                                                    <v-chip v-if="isDateToday(dateEntry.date)" size="small" color="warning" variant="flat">
-                                                        <time :datetime="normalizeDateKey(dateEntry.date)">Heute</time>
-                                                    </v-chip>
-                                                    <v-chip v-else-if="dateEntry.date" size="small" variant="tonal" color="primary">
-                                                        <time :datetime="normalizeDateKey(dateEntry.date)">{{ formatDate(dateEntry.date) }}</time>
-                                                    </v-chip>
-                                                    <v-chip v-if="dateEntry.hours?.length" size="small" variant="outlined">
-                                                        {{ dateEntry.hours.join(', ') }}. Std
-                                                    </v-chip>
-                                                    <v-chip v-if="hasFreeStatus(dateEntry.status) && dateEntry.free_reason" size="small" color="success" variant="tonal">
-                                                        {{ dateEntry.free_reason }}
-                                                    </v-chip>
-                                                </div>
+                                <ul v-if="visibleCourseDates.length" class="date-list" role="list">
+                                    <li v-for="(dateEntry, index) in visibleCourseDates" :key="dateEntry.id || index"
+                                        class="date-row"
+                                        :class="[getDateStatusClass(dateEntry.status), { 'date-row--today': isDateToday(dateEntry.date) }]">
+                                        <div class="date-header">
+                                            <div class="date-heading-line">
+                                                <h3 class="date-title">
+                                                    <time v-if="dateEntry.date" :datetime="normalizeDateKey(dateEntry.date)">
+                                                        {{ formatCourseDate(dateEntry.date) }}
+                                                    </time>
+                                                    <span v-else>Datum offen</span>
+                                                </h3>
+                                                <p v-if="dateEntry.starts_at || dateEntry.hours?.length" class="date-time">
+                                                    {{ courseDateTimeLabel(dateEntry) }}
+                                                </p>
+                                            </div>
+                                            <div class="date-meta">
+                                                <v-chip v-if="isDateToday(dateEntry.date)" size="small" color="#263d88" variant="tonal">Heute</v-chip>
+                                                <v-chip v-if="getDateStatusClass(dateEntry.status) === 'date-row--exam'"
+                                                    size="small" variant="tonal" color="#875015">Prüfung</v-chip>
+                                                <v-chip v-if="hasFreeStatus(dateEntry.status)" size="small" color="#206744" variant="tonal">
+                                                    {{ dateEntry.free_reason || 'Entfällt' }}
+                                                </v-chip>
                                                 <v-chip v-if="dateAttendanceIndicator(dateEntry)" size="small" variant="tonal"
-                                                    :color="dateAttendanceIndicator(dateEntry).color"
-                                                    :prepend-icon="dateAttendanceIndicator(dateEntry).icon">
+                                                    :color="dateAttendanceIndicator(dateEntry).color" :prepend-icon="dateAttendanceIndicator(dateEntry).icon">
                                                     {{ dateAttendanceIndicator(dateEntry).label }}
                                                 </v-chip>
                                             </div>
+                                        </div>
 
-                                            <div v-if="dateEntry.content" class="date-content" v-html="dateEntry.content"></div>
-                                            <ul v-if="dateEntry.adopted_materials?.length" class="date-adopted-materials" role="list">
-                                                <li v-for="material in dateEntry.adopted_materials" :key="material.id"
-                                                    class="date-adopted-material">
-                                                    <div class="date-adopted-item">
-                                                        <v-icon size="16" color="#4caf50">mdi-check-circle-outline</v-icon>
-                                                        <div>
-                                                            {{ material.title }}
-                                                            <v-chip v-if="material.type" size="x-small" variant="tonal" color="primary" class="ml-1">
-                                                                {{ material.type }}
-                                                            </v-chip>
+                                        <div v-if="dateEntry.content" class="date-content" v-html="dateEntry.content"></div>
+                                        <ul v-if="dateEntry.adopted_materials?.length" class="date-adopted-materials" role="list">
+                                            <li v-for="material in dateEntry.adopted_materials" :key="material.id"
+                                                class="date-adopted-material">
+                                                <div class="date-adopted-item">
+                                                    <v-icon size="18">mdi-folder-outline</v-icon>
+                                                    <div>
+                                                        {{ material.title }}
+                                                        <v-chip v-if="material.type" size="x-small" variant="tonal" color="primary" class="ml-1">
+                                                            {{ material.type }}
+                                                        </v-chip>
+                                                    </div>
+                                                </div>
+                                                <div v-if="material.attachments?.length" class="date-adopted-attachment-groups">
+                                                    <div v-for="group in dateMaterialAttachmentGroups(material.attachments)" :key="group.id"
+                                                        :class="{ 'date-adopted-attachment-group--interactive': group.id === 'interactive' }"
+                                                        :role="group.label ? 'group' : undefined" :aria-label="group.label">
+                                                        <div v-if="group.label" class="date-adopted-attachment-label" aria-hidden="true">
+                                                            {{ group.label }}
+                                                        </div>
+                                                        <div class="date-adopted-attachments">
+                                                            <a v-for="attachment in group.attachments" :key="attachment.id"
+                                                                :href="attachment.preview_url" target="_blank" rel="noopener"
+                                                                class="date-adopted-attachment">
+                                                                <v-icon size="18">
+                                                                    {{ attachment.explanation_key ? 'mdi-presentation-play' : attachment.mime_type === 'application/pdf' ? 'mdi-file-pdf-box' : 'mdi-paperclip' }}
+                                                                </v-icon>
+                                                                <span>{{ attachment.name }}</span>
+                                                            </a>
                                                         </div>
                                                     </div>
-                                                    <div v-if="material.attachments?.length" class="date-adopted-attachment-groups">
-                                                        <div v-for="group in dateMaterialAttachmentGroups(material.attachments)" :key="group.id"
-                                                            :class="{ 'date-adopted-attachment-group--interactive': group.id === 'interactive' }"
-                                                            :role="group.label ? 'group' : undefined" :aria-label="group.label">
-                                                            <div v-if="group.label" class="date-adopted-attachment-label" aria-hidden="true">
-                                                                {{ group.label }}
-                                                            </div>
-                                                            <div class="date-adopted-attachments">
-                                                                <a v-for="attachment in group.attachments" :key="attachment.id"
-                                                                    :href="attachment.preview_url" target="_blank" rel="noopener"
-                                                                    class="date-adopted-attachment">
-                                                                    <v-icon size="18">
-                                                                        {{ attachment.explanation_key ? 'mdi-presentation-play' : attachment.mime_type === 'application/pdf' ? 'mdi-file-pdf-box' : 'mdi-paperclip' }}
-                                                                    </v-icon>
-                                                                    <span>{{ attachment.name }}</span>
-                                                                </a>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </li>
-                                            </ul>
-                                        </li>
-                                    </ul>
-                                </v-card>
-                                <div v-else class="profile-info-box" style="margin-top: 16px">
-                                    <v-icon color="#999" size="24">mdi-calendar-blank</v-icon>
-                                    <div>Keine Termine für dieses Semester vorhanden.</div>
-                                </div>
-                            </div>
+                                                </div>
+                                            </li>
+                                        </ul>
+                                    </li>
+                                </ul>
+                                <p v-else class="dates-empty">{{ datesEmptyText }}</p>
+                            </section>
                         </v-tabs-window-item>
                     </v-tabs-window>
                 </div>
@@ -519,7 +512,7 @@ import { teachingSemesterCount } from '@/helpers/teachingSemester'
 import { mapWritableState } from 'pinia'
 import { useStudentStore } from '@/stores/student/StudentStore'
 import { useCourseStore } from '@/stores/student/CourseStore'
-import { applicationDate, parseLocalDate } from '@/helpers/date'
+import { applicationDate, parseLocalDate, viennaDateTime } from '@/helpers/date'
 import { percentageProgressGradient } from '@/helpers/gradeCalculation'
 import {
     normalizeTeachingCategoryEvaluationValueItems,
@@ -538,6 +531,7 @@ import StudentCourseNotifications from './StudentCourseNotifications.vue'
 import '../../../../../../css/student.css'
 
 const pointsProgressPercentFormat = new Intl.NumberFormat('de-AT', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+const courseDateFormat = new Intl.DateTimeFormat('de-AT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 
 export default {
     components: {
@@ -590,7 +584,7 @@ export default {
             loadingEntries: false,
             selectedSemester: 3, // 1 = Semester 1, 2 = Semester 2, 3 = Both (for entries)
             selectedSemesterDates: 3, // 1 = Semester 1, 2 = Semester 2, 3 = Both (for dates)
-            dateScrollRequest: null,
+            dateRange: null,
             sortByType: false,
             expandedEntries: {}, // Track which work entries are expanded
             nowTs: Date.now(),
@@ -926,6 +920,27 @@ export default {
                 return true
             })
         },
+        courseDatesByRange() {
+            const upcoming = []
+            const past = []
+            for (const entry of this.filteredDates) {
+                if (this.isDatePast(entry.date)) past.push(entry)
+                else upcoming.push(entry)
+            }
+            past.sort((first, second) => this.normalizeDateKey(second.date).localeCompare(this.normalizeDateKey(first.date)))
+            return { upcoming, past }
+        },
+        activeDateRange() {
+            return this.dateRange || (this.courseDatesByRange.upcoming.length ? 'upcoming' : 'past')
+        },
+        visibleCourseDates() {
+            return this.courseDatesByRange[this.activeDateRange]
+        },
+        datesEmptyText() {
+            if (!this.courseDates.length) return 'Für dieses Fach sind noch keine Termine eingetragen.'
+            if (!this.filteredDates.length) return 'Für dieses Semester sind keine Termine eingetragen.'
+            return this.activeDateRange === 'upcoming' ? 'Keine Termine ab heute.' : 'Keine vergangenen Termine.'
+        },
 
         sortedEntries() {
             const list = this.filteredEntries || []
@@ -1034,7 +1049,7 @@ export default {
         },
         currentTab(newTab) {
             if (newTab !== 'dates') {
-                this.dateScrollRequest = null
+                this.dateRange = null
             }
             if (newTab === 'behaviour') {
                 this.currentTab = 'entries'
@@ -1045,6 +1060,9 @@ export default {
                 && !this.loadingEntries) {
                 this.loadEntries()
             }
+        },
+        selectedSemesterDates() {
+            this.dateRange = null
         },
         '$route.query.live_timer'() {
             this.setupSimulatedTimer()
@@ -1067,69 +1085,6 @@ export default {
                 query: { ...this.$route.query, panel: selectedPanel },
                 hash: this.$route.hash,
             })
-        },
-
-        async openDates() {
-            if (this.currentTab === 'dates') return
-
-            const request = Symbol()
-            this.dateScrollRequest = request
-            if (await this.changeCoursePanel('dates')) return
-            await this.$nextTick()
-
-            const index = this.dateScrollTargetIndex()
-            const row = this.$refs.dateList?.children[index]
-            if (!row) return
-
-            // Vuetify applies the entering panel and its container transitions on the next frames.
-            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-            const animations = row.closest('.v-window')?.getAnimations({ subtree: true }) ?? []
-            await Promise.allSettled(animations
-                .filter(animation => animation.effect?.target instanceof Element && animation.effect.target.contains(row))
-                .map(animation => animation.finished))
-            await new Promise(resolve => requestAnimationFrame(resolve))
-
-            if (this.dateScrollRequest !== request || this.currentTab !== 'dates'
-                || this.$refs.dateList?.children[index] !== row) return
-
-            const styles = getComputedStyle(row)
-            const viewport = window.visualViewport
-            const viewportTop = viewport?.offsetTop ?? 0
-            const visibleTop = viewportTop + (parseFloat(styles.getPropertyValue('--v-layout-top')) || 0)
-            const visibleBottom = viewportTop + (viewport?.height ?? document.documentElement.clientHeight)
-                - (parseFloat(styles.getPropertyValue('--v-layout-bottom')) || 0)
-            const rowBounds = row.getBoundingClientRect()
-            const availableHeight = visibleBottom - visibleTop
-            const targetTop = rowBounds.height <= availableHeight
-                ? visibleTop + (availableHeight - rowBounds.height) / 2
-                : visibleTop + 12
-
-            window.scrollBy({ top: rowBounds.top - targetTop, behavior: 'instant' })
-        },
-
-        dateScrollTargetIndex(now = new Date()) {
-            const today = applicationDate(now)
-            const timestamp = now.getTime()
-            let firstTodayIndex = -1
-            let latestPastIndex = -1
-            let latestPastDate = ''
-
-            for (const [index, entry] of this.filteredDates.entries()) {
-                const date = this.normalizeDateKey(entry.date)
-                if (!date || date > today || this.hasFreeStatus(entry.status)) continue
-
-                if (date === today) {
-                    if (Date.parse(entry.starts_at) <= timestamp && timestamp < Date.parse(entry.ends_at)) {
-                        return index
-                    }
-                    if (firstTodayIndex === -1) firstTodayIndex = index
-                } else if (date > latestPastDate) {
-                    latestPastDate = date
-                    latestPastIndex = index
-                }
-            }
-
-            return firstTodayIndex === -1 ? latestPastIndex : firstTodayIndex
         },
 
         progressValueText(part) {
@@ -1476,6 +1431,19 @@ export default {
                 return dateString
             }
         },
+        formatCourseDate(value) {
+            const date = parseLocalDate(this.normalizeDateKey(value))
+            return Number.isFinite(date.getTime()) ? courseDateFormat.format(date) : value
+        },
+        courseDateTimeLabel(entry) {
+            const start = viennaDateTime(entry.starts_at).slice(11)
+            const end = viennaDateTime(entry.ends_at).slice(11)
+            const hours = entry.hours?.length ? `${entry.hours.join(', ')}. Std.` : ''
+            if (!start) return hours
+
+            const time = end ? `${start}–${end} Uhr` : `${start} Uhr`
+            return hours ? `${time} (${hours})` : time
+        },
         isDateToday(dateValue) {
             const targetKey = this.normalizeDateKey(dateValue)
             if (!targetKey) return false
@@ -1485,9 +1453,6 @@ export default {
             const targetKey = this.normalizeDateKey(dateValue)
             if (!targetKey) return false
             return targetKey < this.schoolToday
-        },
-        getDateLeadingIcon(dateValue) {
-            return this.isDatePast(dateValue) ? 'mdi-check-circle' : 'mdi-calendar'
         },
         dateAttendanceIndicator(dateEntry) {
             if (this.hasFreeStatus(dateEntry.status)) {
@@ -1621,29 +1586,12 @@ export default {
 
         getDateStatusClass(status) {
             if (!status || !Array.isArray(status)) return ''
+            if (this.hasFreeStatus(status)) return 'date-row--free'
             const statusStr = status.join(' ').toLowerCase()
             if (statusStr.includes('pruefung') || statusStr.includes('prüfung')) {
                 return 'date-row--exam'
             }
-            if (this.hasFreeStatus(status)) {
-                return 'date-row--free'
-            }
             return ''
-        },
-
-        getDateIconColor(dateValue, status) {
-            if (this.isDatePast(dateValue)) {
-                return '#4caf50'
-            }
-            if (!status || !Array.isArray(status)) return '#2196f3'
-            const statusStr = status.join(' ').toLowerCase()
-            if (statusStr.includes('pruefung') || statusStr.includes('prüfung')) {
-                return '#ff5722'
-            }
-            if (this.hasFreeStatus(status)) {
-                return '#4caf50'
-            }
-            return '#2196f3'
         },
 
         hasFreeStatus(status) {
@@ -2212,68 +2160,133 @@ export default {
     min-width: 0;
 }
 
+.student-course-page.student-course-page--dates .hero-card {
+    padding: 14px clamp(16px, 3vw, 26px) 18px;
+}
+
+.student-course-page--dates .course-identity {
+    margin-top: 6px;
+}
+
+.student-course-page.student-course-page--dates .hero-title {
+    font-size: clamp(1.45rem, 3vw, 2.25rem);
+    overflow-wrap: anywhere;
+}
+
+.student-course-page.student-course-page--dates .student-course-nav {
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+    box-shadow: none;
+}
+
+.student-course-page.student-course-page--dates .student-course-nav .v-btn {
+    height: 46px;
+    border-radius: 8px;
+    box-shadow: none;
+    text-transform: none;
+}
+
 .dates-section {
     container: course-dates / inline-size;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+    display: grid;
+    gap: 16px;
+    color: #202b4b;
 }
 
 .dates-toolbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
-.dates-toolbar-title {
+.dates-toolbar h2 {
+    font-size: clamp(1.35rem, 2.5vw, 1.8rem);
+    font-weight: 750;
+    line-height: 1.25;
+}
+
+.dates-section .dates-semester-filter {
+    width: fit-content;
+    max-width: 100%;
+    height: auto;
+    flex-wrap: wrap;
+}
+
+.dates-semester-filter :deep(.v-btn) {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding-inline: 10px;
+    font-size: .8rem;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.dates-range {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-block-end: 8px;
+    border-block-end: 1px solid #dce3f0;
+}
+
+.dates-range button {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    min-height: 44px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    color: #475675;
     font-weight: 600;
-    color: #314d5d;
 }
 
-.dates-semester-filter {
-    display: flex;
-    justify-content: flex-start;
-    width: 100%;
+.dates-range button[aria-pressed='true'] {
+    color: #263d88;
+    background: #e6ebff;
+}
+
+.dates-range button span {
+    font-size: .8rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.dates-range button:focus-visible {
+    outline: 2px solid #4056d6;
+    outline-offset: 2px;
 }
 
 .date-list {
     display: grid;
-    gap: 10px;
-    padding: 12px;
+    gap: 8px;
+    padding: 0;
+    margin: 0;
     list-style: none;
 }
 
 .date-row {
     display: grid;
-    gap: 12px;
-    padding: 12px;
-    border-radius: 8px;
+    gap: 10px;
+    padding: 12px clamp(12px, 2vw, 20px);
+    border: 1px solid #dce3f0;
+    border-inline-start-width: 3px;
+    border-radius: 10px;
     background-color: #ffffff;
-    color: #314d5d;
     overflow-wrap: anywhere;
 }
 
-.date-row:where(:nth-child(even)) {
-    background-color: #e3f2fd;
+.date-row--today {
+    border-inline-start-color: #4056d6;
 }
 
 .date-row--exam {
-    background-color: #ffebee;
-    border-inline-start: 4px solid #ff5722;
+    border-inline-start-color: #a66116;
 }
 
 .date-row--free {
-    background-color: #c8e6c9;
-    border-inline-start: 4px solid #4caf50;
-}
-
-.date-row--today {
-    box-shadow: inset 0 0 0 2px rgba(255, 152, 0, 0.55);
+    border-inline-start-color: #2d8257;
 }
 
 .date-header,
@@ -2287,6 +2300,36 @@ export default {
 
 .date-header {
     justify-content: space-between;
+}
+
+.date-heading-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 12px;
+    min-width: 0;
+}
+
+.date-title {
+    font-size: 1.02rem;
+    line-height: 1.35;
+    font-weight: 700;
+}
+
+.date-time,
+.dates-empty {
+    color: #475675;
+    font-size: .9rem;
+}
+
+.date-time {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.dates-empty {
+    margin: 0;
+    padding-block: 8px;
 }
 
 .date-row :deep(.v-chip) {
@@ -2305,6 +2348,7 @@ export default {
     font-size: 0.9rem;
     font-weight: 400;
     line-height: 1.5;
+    overflow-x: auto;
     white-space: pre-wrap;
 }
 
@@ -2412,21 +2456,29 @@ export default {
 }
 
 @container course-dates (min-width: 680px) {
-    .date-row,
-    .date-adopted-material:has(.date-adopted-attachment-groups) {
-        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-        column-gap: 16px;
-    }
-
-    .date-header,
-    .date-adopted-materials,
-    .date-content:last-child {
-        grid-column: 1 / -1;
-    }
-
     .date-adopted-attachment-groups {
-        padding-inline-start: 16px;
-        border-inline-start: 1px solid rgba(49, 77, 93, 0.18);
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    }
+}
+
+@media (max-width: 720px) {
+    .dates-section .dates-semester-filter {
+        width: 100%;
+    }
+
+    .student-course-page.student-course-page--dates .student-course-nav {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 94px), 1fr));
+    }
+
+    .student-course-page.student-course-page--dates .student-course-nav .v-btn {
+        height: 56px;
+        font-size: .75rem;
+    }
+
+    .student-course-page--dates .student-course-nav :deep(.v-btn__content) {
+        gap: 3px;
+        white-space: normal;
     }
 }
 
@@ -2830,8 +2882,7 @@ export default {
     }
 
     .entry-row,
-    .date-row,
-    .date-list {
+    .date-row {
         padding: 10px;
     }
 

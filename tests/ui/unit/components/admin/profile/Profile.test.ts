@@ -49,7 +49,14 @@ describe('Admin profile page', () => {
         expect(source).toContain('color: #10263a;')
     })
 
-    it('shows the Hopper Schulen section when the new profile button is clicked', async () => {
+    it.each(['already loaded', 'still loading'])('opens Hopper Schulen with profile data %s', async (profileState) => {
+        const account = {
+            id: 1,
+            last_name: 'Teacher',
+            first_name: 'Anna',
+            email: 'anna@example.test',
+            use_school_color_for_admin_ui: true,
+        }
         render(Profile, {
             props: {
                 embedded: true,
@@ -60,25 +67,10 @@ describe('Admin profile page', () => {
                         stubActions: true,
                         initialState: {
                             AdminAdminStore: {
-                                config: {
-                                    user: {
-                                        id: 1,
-                                        last_name: 'Teacher',
-                                        first_name: 'Anna',
-                                        email: 'anna@example.com',
-                                        use_school_color_for_admin_ui: true,
-                                    },
-                                },
+                                config: { user: account },
                             },
                             AdminUserStore: {
-                                item: {
-                                    id: 1,
-                                    last_name: 'Teacher',
-                                    first_name: 'Anna',
-                                    email: 'anna@example.com',
-                                    is_2fa: false,
-                                    use_school_color_for_admin_ui: true,
-                                },
+                                item: profileState === 'already loaded' ? { ...account, is_2fa: false } : null,
                                 api_answer: null,
                             },
                         },

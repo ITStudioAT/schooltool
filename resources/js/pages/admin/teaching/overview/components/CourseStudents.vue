@@ -194,6 +194,10 @@
                                                     variant="text" size="small" title="Zugehörige Dateien"
                                                     :aria-label="`Zugehörige Dateien von ${student.first_name} ${student.last_name}`"
                                                     @click.stop="$refs.studentNotes.openFiles(student)" />
+                                                <v-btn v-if="v4Layout && student.course_student_id" variant="tonal" color="primary"
+                                                    size="small" height="44" class="text-none" prepend-icon="mdi-pencil-outline" aria-haspopup="dialog"
+                                                    :aria-label="`Noten für ${student.first_name} ${student.last_name} erfassen`"
+                                                    @click.stop="openGrades(student, $event)">Noten</v-btn>
                                                 <v-btn
                                                     v-if="canImpersonateStudents && canOpenCourseStudentAccount(student, config?.user?.id)"
                                                     size="x-small"
@@ -315,6 +319,10 @@
                                             variant="text" size="small" title="Zugehörige Dateien"
                                             :aria-label="`Zugehörige Dateien von ${item.student.first_name} ${item.student.last_name}`"
                                             @click.stop="$refs.studentNotes.openFiles(item.student)" />
+                                        <v-btn v-if="v4Layout && item.student.course_student_id" variant="tonal" color="primary"
+                                            size="small" height="44" class="text-none" prepend-icon="mdi-pencil-outline" aria-haspopup="dialog"
+                                            :aria-label="`Noten für ${item.student.first_name} ${item.student.last_name} erfassen`"
+                                            @click.stop="openGrades(item.student, $event)">Noten</v-btn>
                                         <v-btn
                                             v-if="canImpersonateStudents && canOpenCourseStudentAccount(item.student, config?.user?.id)"
                                             size="x-small"
@@ -367,6 +375,10 @@
             @entry-created="loadStudentPerformance(selected_course.id)"
             @entry-creation-closed="closeEntryCreation" />
         <CourseStudentNotes ref="studentNotes" :course="selected_course" />
+        <CourseStudentGradesDialog
+            v-if="gradeStudent && gradeCourseId === selected_course?.id"
+            :course-id="gradeCourseId" :student="gradeStudent"
+            :semester-count="semesterCount" :show-behaviour="showBehaviourGrades" @close="closeGrades" />
     </ItsGridBox>
 </template>
 <script>
@@ -391,6 +403,7 @@ import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import ItsMenuButton from '@/pages/components/ItsMenuButton.vue'
 import CourseStudentNotes from './CourseStudentNotes.vue'
+import CourseStudentGradesDialog from './CourseStudentGradesDialog.vue'
 import CourseStudentIndicators from './CourseStudentIndicators.vue'
 import CourseStudentPerformance from './CourseStudentPerformance.vue'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
@@ -416,10 +429,11 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { ItsGridBox, ItsMenuButton, CourseStudentNotes, CourseStudentIndicators, CourseStudentPerformance, CourseTable },
+    components: { ItsGridBox, ItsMenuButton, CourseStudentNotes, CourseStudentGradesDialog, CourseStudentIndicators, CourseStudentPerformance, CourseTable },
 
     props: {
         showPerformances: { type: Boolean, default: true },
+        v4Layout: Boolean,
     },
 
     async beforeMount() {
@@ -479,6 +493,9 @@ export default {
             performanceData: { entries: [], behaviourEntries: [], works: [], evaluations: [], gradingReport: null },
             entryCreationStudent: null,
             entryCreationTrigger: null,
+            gradeStudent: null,
+            gradeCourseId: null,
+            gradeTrigger: null,
             initialStudentEntry: null,
             savingCalculatedGradePreference: false,
             schoolHourStore: null,
@@ -560,6 +577,11 @@ export default {
         },
         semesterCount() {
             return teachingSemesterCount(this.selected_course, this.selectedCourseSchema)
+        },
+        showBehaviourGrades() {
+            return this.selected_course?.teacher_teaching_show_behaviour
+                ?? this.teachingStore?.settings?.teaching_show_behaviour
+                ?? true
         },
         teachingWorks() {
             const assignedEntryArea = this.selected_course?.teaching_entry_area || null
@@ -917,6 +939,7 @@ export default {
     watch: {
         'selected_course.id'() {
             this.closeEntryCreation()
+            this.closeGrades()
         },
         studentLoginCourseId: {
             immediate: true,
@@ -1062,6 +1085,18 @@ export default {
         },
         canCreateEntry(student) {
             return Boolean(student.user_id) && !this.isStudentCanceled(student) && !this.hasInactiveAccount(student)
+        },
+        openGrades(student, event) {
+            this.gradeCourseId = this.selected_course?.id
+            this.gradeStudent = student
+            this.gradeTrigger = event.currentTarget
+        },
+        closeGrades() {
+            const trigger = this.gradeTrigger
+            this.gradeCourseId = null
+            this.gradeStudent = null
+            this.gradeTrigger = null
+            this.$nextTick(() => trigger?.focus())
         },
         openEntryCreation(student, event) {
             this.initialStudentEntry = null

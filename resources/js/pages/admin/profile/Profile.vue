@@ -134,7 +134,7 @@
 
                     <v-card-actions class="pa-5 pt-0 ga-2">
                         <template v-if="!is_edit">
-                            <v-btn block color="primary" variant="flat" rounded="lg" @click="is_edit = true">
+                            <v-btn block color="primary" variant="flat" rounded="lg" :disabled="!item" @click="is_edit = true">
                                 <v-icon size="16" class="mr-1">mdi-pencil-outline</v-icon>
                                 Ändern
                             </v-btn>
@@ -440,7 +440,7 @@ export default {
         abort() {
             this.is_edit = false
             this.step = ''
-            this.data = JSON.parse(JSON.stringify(this.item))
+            this.data = this.item ? JSON.parse(JSON.stringify(this.item)) : {}
         },
 
         wantToChangePassword() {
@@ -477,6 +477,7 @@ export default {
         },
 
         async save(data, confirmed = false) {
+            if (!this.item) return
             await this.$refs.form.validate()
             if (!this.is_valid) return
 
@@ -492,7 +493,7 @@ export default {
             if (this.api_answer?.answer == 'INPUT_CODE') {
                 this.step = 'INPUT_CODE'
             } else {
-                this.data = JSON.parse(JSON.stringify(this.item))
+                if (this.item) this.data = JSON.parse(JSON.stringify(this.item))
                 await this.adminStore.loadConfig()
                 await this.userStore.show(this.config.user.id)
                 this.abort()

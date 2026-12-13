@@ -1072,6 +1072,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::apiResource('/admin/teaching/course_behaviour_entries', CourseBehaviourEntryController::class)->only(['index', 'store', 'update', 'destroy']);
         Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/special-information', [CourseStudentSpecialInformationController::class, 'show']);
         Route::put('/admin/teaching/courses/{course}/students/{courseStudent}/special-information', [CourseStudentSpecialInformationController::class, 'update']);
+        Route::patch('/admin/teaching/courses/{course}/students/{courseStudent}/grades', [TeachingCourseController::class, 'updateStudentGrades']);
         Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/files', [CourseStudentFileController::class, 'index'])
             ->name('teaching.course-student-files.index');
         Route::post('/admin/teaching/courses/{course}/students/{courseStudent}/files', [CourseStudentFileController::class, 'store'])

@@ -742,9 +742,9 @@ describe('Teaching page navigation', () => {
         const validPanels = source.match(/const validPanels = \[([\s\S]*?)\]/)?.[1] || ''
         expect(validPanels).toContain("'table'")
         expect(validPanels).toContain("'attendance'")
-        expect(source).toContain('v-if="selected_course && !courseDetailsPending && secondaryOverviewPanelSelection && action != \'teaching_course_new_or_edit\'"')
-        expect(source).toContain('v-if="secondaryOverviewPanelSelection === \'table\'" class="mt-n6"')
-        expect(source).not.toContain('v-if="secondaryOverviewPanelSelection === \'curriculum\'" class="mt-n6"')
+        expect(source).toContain("secondaryOverviewPanelSelection && (action !== 'teaching_course_new_or_edit' || editGradingSchemaOnly)")
+        expect(source).toContain('v-if="secondaryOverviewPanelSelection === \'table\'"')
+        expect(source).not.toContain('v-if="secondaryOverviewPanelSelection === \'curriculum\'"')
         expect(source).not.toContain('data-testid="teaching-curriculum-card"')
     })
 

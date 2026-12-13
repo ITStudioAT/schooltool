@@ -36,55 +36,38 @@ describe('Student MyCourse date materials', () => {
     })
 })
 
-describe('Student MyCourse date scroll target', () => {
-    const methods = (MyCourse as any).methods
-    const today = '2026-12-08'
-    const now = new Date('2026-12-08T09:10:00+01:00')
+describe('Student MyCourse date ranges', () => {
+    const { computed, methods } = MyCourse as any
 
-    function targetIndex(filteredDates: { date: string; status?: string[]; starts_at?: string; ends_at?: string }[], at = now) {
-        return methods.dateScrollTargetIndex.call({
+    it('keeps today and future dates visible, with past dates most recent first', () => {
+        const filteredDates = [
+            { id: 1, date: '2026-12-01' },
+            { id: 2, date: '2026-12-07', status: ['free'] },
+            { id: 3, date: '2026-12-08' },
+            { id: 4, date: '2026-12-09', status: ['entfaellt'] },
+            { id: 5, date: null },
+        ]
+        const groups = computed.courseDatesByRange.call({
             filteredDates,
+            schoolToday: '2026-12-08',
             normalizeDateKey: methods.normalizeDateKey,
-            hasFreeStatus: methods.hasFreeStatus,
-        }, at)
-    }
+            isDatePast: methods.isDatePast,
+        })
 
-    it('prefers the running lesson to an earlier displayed lesson and skips cancelled ones', () => {
-        const running = {
-            date: today,
-            starts_at: '2026-12-08T09:00:00+01:00',
-            ends_at: '2026-12-08T09:45:00+01:00',
-        }
-
-        expect(targetIndex([{ date: today }, { ...running, status: ['entfaellt'] }, running])).toBe(2)
+        expect(groups.upcoming).toEqual(filteredDates.slice(2))
+        expect(groups.past).toEqual([filteredDates[1], filteredDates[0]])
     })
 
-    it('uses the first eligible lesson today when none is running', () => {
-        expect(targetIndex([
-            { date: today, status: ['free'] },
-            { date: today },
-            { date: today, starts_at: '2026-12-08T08:00:00+01:00', ends_at: now.toISOString() },
-        ])).toBe(1)
+    it('defaults to the past dates when the selected semester has no upcoming lessons', () => {
+        expect(computed.activeDateRange.call({ dateRange: null, courseDatesByRange: { upcoming: [] } })).toBe('past')
+        expect(computed.activeDateRange.call({ dateRange: 'upcoming', courseDatesByRange: { upcoming: [] } })).toBe('upcoming')
     })
 
-    it('chooses the most recent past lesson from the filtered list without reordering it', () => {
-        expect(targetIndex([
-            { date: '2026-12-04' },
-            { date: '2026-12-02' },
-            { date: '2026-12-04' },
-            { date: '2026-12-07', status: ['free'] },
-            { date: today, status: ['entfällt'] },
-            { date: '2026-12-09' },
-        ])).toBe(0)
-    })
-
-    it('uses the school day at midnight in Vienna', () => {
-        expect(targetIndex([{ date: '2026-12-07' }, { date: today }], new Date('2026-12-07T23:10:00Z'))).toBe(1)
-    })
-
-    it('leaves future-only and empty lists at their normal starting position', () => {
-        expect(targetIndex([{ date: '2026-12-09' }])).toBe(-1)
-        expect(targetIndex([])).toBe(-1)
+    it('shows school-local time and keeps school hours as the fallback', () => {
+        expect(methods.courseDateTimeLabel({
+            starts_at: '2026-12-08T07:45:00Z', ends_at: '2026-12-08T09:30:00Z', hours: [1, 2],
+        })).toBe('08:45–10:30 Uhr (1, 2. Std.)')
+        expect(methods.courseDateTimeLabel({ hours: [1, 2] })).toBe('1, 2. Std.')
     })
 })
 
@@ -157,16 +140,6 @@ describe('Student MyCourse date status display', () => {
         expect(hasFreeStatus).toBe(true)
     })
 
-    it('returns green icon color for entfaellt status', () => {
-        const ctx = {
-            hasFreeStatus: (MyCourse as any).methods.hasFreeStatus,
-            isDatePast: () => false,
-        }
-        const color = (MyCourse as any).methods.getDateIconColor.call(ctx, '2099-03-01', ['entfaellt'])
-
-        expect(color).toBe('#4caf50')
-    })
-
     it('returns free row class for entfaellt status', () => {
         const ctx = {
             hasFreeStatus: (MyCourse as any).methods.hasFreeStatus,
@@ -209,22 +182,9 @@ describe('Student MyCourse date status display', () => {
         expect(isPast).toBe(true)
     })
 
-    it('uses a checked icon for past date entries', () => {
+    it('displays the cancelled status when an exam is cancelled', () => {
         const methods = (MyCourse as any).methods
-        const icon = methods.getDateLeadingIcon.call({
-            isDatePast: () => true,
-        }, '2026-03-01')
-
-        expect(icon).toBe('mdi-check-circle')
-    })
-
-    it('uses green icon color for past date entries', () => {
-        const methods = (MyCourse as any).methods
-        const color = methods.getDateIconColor.call({
-            isDatePast: () => true,
-            hasFreeStatus: methods.hasFreeStatus,
-        }, '2026-03-01', ['pruefung'])
-
-        expect(color).toBe('#4caf50')
+        expect(methods.getDateStatusClass.call({ hasFreeStatus: methods.hasFreeStatus }, ['pruefung', 'entfaellt']))
+            .toBe('date-row--free')
     })
 })

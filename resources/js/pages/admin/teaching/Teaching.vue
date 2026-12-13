@@ -6,6 +6,7 @@
             'teaching-page--v4-layout pa-0': v4TeachingTable || v4TeachingSection,
             'teaching-page--v4-workspace': v4TeachingWorkspace,
             'teaching-page--v4-table': v4TeachingTable,
+            'teaching-page--v4-course': v4TeachingCourse,
             'teaching-page--curricula': main_action === 'curricula',
             'pa-2': !v4TeachingTable && !v4TeachingSection,
             'teaching-page--v4-mobile-navigation': showV4MobileNavigation,
@@ -130,7 +131,7 @@
         </Transition>
 
         <Transition name="teaching-chrome" :css="animateTeachingChrome">
-            <div v-if="!isCurriculumDetail && !showV4MobileNavigation && !selected_course && main_action !== 'administration'" class="teaching-chrome">
+            <div v-if="!isCurriculumDetail && !showV4MobileNavigation && !selected_course && !v4TeachingCourse && main_action !== 'administration'" class="teaching-chrome">
                 <div class="teaching-chrome__body">
                     <v-sheet class="teaching-nav mb-2" :class="{ 'is-locked': isNavigationLocked }">
                         <v-btn-toggle
@@ -237,6 +238,7 @@
                             :variant="selected_course?.id === course.id ? 'flat' : 'tonal'"
                             :class="selected_course?.id === course.id ? 'teaching-subnav__course-btn--active' : 'teaching-subnav__course-btn--idle'"
                             class="teaching-subnav__course-btn"
+                            :aria-current="v4TeachingCourse && selected_course?.id === course.id ? 'true' : undefined"
                             :disabled="isNavigationLocked || isStudentDetailActive"
                             @click="handleCourseSelect(course)">
                             {{ course.title }}
@@ -304,7 +306,10 @@
             </v-dialog>
 
             <v-row class="w-100 teaching-content" dense>
-                <Overview v-if="main_action === 'overview'" :v4-teaching-table="v4TeachingTable" />
+                <Overview
+                    v-if="main_action === 'overview'"
+                    :v4-teaching-table="v4TeachingTable"
+                    :v4-course-layout="v4TeachingCourse" />
                 <Settings v-if="main_action === 'settings'" :key="`settings-${settings_view_key}`" />
                 <Admin v-if="main_action === 'admin'" />
                 <Search v-if="main_action === 'search'" :v4-layout="v4TeachingWorkspace" />
@@ -338,6 +343,7 @@ function calendarDateValue(date) {
 const courseCollator = new Intl.Collator('de-AT', { numeric: true, sensitivity: 'base' })
 const teachingWorkspaceSurfaces = [
     'teaching-table',
+    'teaching-course',
     'teaching-search',
     'teaching-curricula',
     'teaching-settings',
@@ -431,11 +437,14 @@ export default {
         v4TeachingTable() {
             return this.main_action === 'overview' && this.teachingTileSurface === 'teaching-table'
         },
+        v4TeachingCourse() {
+            return this.teachingTileSurface === 'teaching-course'
+        },
         v4TeachingWorkspace() {
             return teachingWorkspaceSurfaces.includes(this.teachingTileSurface)
         },
         displayedCourses() {
-            if (!this.v4TeachingTable) return this.courses
+            if (!this.v4TeachingTable && !this.v4TeachingCourse) return this.courses
 
             return this.courses.map(course => {
                 const classes = Array.isArray(course.classes) ? course.classes : []
@@ -841,7 +850,8 @@ export default {
             ].filter((item) => item.visible)
         },
         showV4MobileNavigation() {
-            return !this.isCurriculumDetail && (this.v4TeachingTable || this.v4TeachingSection) && this.$vuetify?.display.xs && !this.selected_course
+            return !this.isCurriculumDetail && !this.v4TeachingCourse && (this.v4TeachingTable || this.v4TeachingSection)
+                && this.$vuetify?.display.xs && !this.selected_course
         },
         mobileNavigationItem() {
             return this.visibleNavigationItems.find(item => item.key === this.main_action)
@@ -1184,7 +1194,7 @@ export default {
 }
 .teaching-page--v4-workspace .teaching-context,
 .teaching-page--v4-workspace .teaching-nav,
-.teaching-page--v4-table .teaching-subnav {
+.teaching-page--v4-workspace .teaching-subnav {
     border: 1px solid var(--v4-line);
     border-radius: var(--v4-teaching-panel-radius) !important;
     background: var(--v4-card);
@@ -1193,17 +1203,45 @@ export default {
 }
 .teaching-page--v4-workspace .teaching-context__empty,
 .teaching-page--v4-workspace .teaching-context__semester,
-.teaching-page--v4-table .teaching-subnav__empty { color: var(--v4-muted); }
+.teaching-page--v4-workspace .teaching-subnav__empty { color: var(--v4-muted); }
 .teaching-page--v4-workspace .teaching-context__progress-label { color: var(--v4-ink); }
 .teaching-page--v4-workspace .teaching-nav__button { color: var(--v4-ink); }
 .teaching-page--v4-workspace .teaching-nav__button[aria-pressed='true'] {
     color: var(--v4-teaching-ink) !important;
     background: var(--v4-teaching-tint) !important;
 }
-.teaching-page--v4-table .teaching-subnav__course-btn--idle {
+.teaching-page--v4-workspace .teaching-subnav__course-btn--idle {
     background: var(--v4-teaching-tint) !important;
     border-color: var(--v4-line) !important;
     color: var(--v4-teaching-ink) !important;
+}
+.teaching-page--v4-course .teaching-subnav__course-btn--overview {
+    background: var(--v4-card) !important;
+    border-color: var(--v4-line) !important;
+    color: var(--v4-ink) !important;
+}
+.teaching-page--v4-course .teaching-subnav__course-btn--active {
+    background: var(--v4-teaching-tint) !important;
+    color: var(--v4-teaching-ink) !important;
+    box-shadow: inset 0 -2px var(--v4-teaching-ink) !important;
+}
+.teaching-page--v4-course :deep(.v4-teaching-course-panel > .its-grid-box__card) {
+    border-color: var(--v4-line);
+    border-radius: var(--v4-teaching-panel-radius) !important;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+    box-shadow: none;
+    animation: none;
+}
+.teaching-page--v4-course :deep(.v4-teaching-course-panel > .its-grid-box__card > .its-grid-box__title) {
+    border-color: var(--v4-line);
+    background: var(--v4-card);
+}
+.teaching-page--v4-course :deep(.v4-teaching-course-panel > .its-grid-box__card > .its-grid-box__content) {
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    backdrop-filter: none;
 }
 .teaching-page--v4-table :deep(.teaching-timetable .its-grid-box__card) {
     border: 0;
@@ -1611,6 +1649,10 @@ export default {
     --teaching-content-gutter: clamp(8px, 1.15vw, 16px);
     margin-inline: 0;
     padding-inline: var(--teaching-content-gutter);
+}
+
+.teaching-page--v4-course :deep(.teaching-content) {
+    --teaching-content-gutter: 0px;
 }
 
 .teaching-page--v4-layout :deep(.teaching-content > :is(.v-col, .v-col-12)) {

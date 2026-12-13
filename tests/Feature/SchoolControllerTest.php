@@ -502,7 +502,7 @@ test('non super admin cannot load switchable schools', function () {
 // switchSchool
 // ============================================================================
 
-test('super admin can switch school in one step after confirming an ordinary Hopp link', function () {
+test('super admin can switch school in one step for a verified target without an authenticator requirement', function () {
     $targetSchool = School::factory()->create(['long_name' => 'Target School', 'short_name' => 'TRG']);
 
     $targetUser = User::factory()->create([
@@ -511,7 +511,7 @@ test('super admin can switch school in one step after confirming an ordinary Hop
         'email' => $this->superAdmin->email,
         'is_active' => true,
     ]);
-    $targetUser->assignRole(Role::firstOrCreate(['name' => 'studentstimetables_moderator', 'guard_name' => 'web'], ['is_admin' => true]));
+    $targetUser->assignRole(Role::findOrCreate('materials_moderator', 'web'));
     $source = $this->superAdmin->refresh();
     $this->actingAs($source, 'web')->postJson('/api/admin/schools/switch_school', ['school_id' => $targetSchool->id])
         ->assertForbidden();
@@ -535,7 +535,7 @@ test('a protected target school without a fresh browser proof requests direct au
         ->postJson('/api/admin/schools/switch_school', ['school_id' => $target->school_id])
         ->assertAccepted()->assertJsonPath('reauthentication_required', true)->assertJsonPath('login_hint.school_id', $target->school_id);
     $this->assertGuest('web');
-})->with(['super_admin', 'teacher']);
+})->with(['super_admin', 'teacher', 'studentstimetables_moderator']);
 
 test('school switching rejects selection of another account by a super admin', function () {
     $targetSchool = School::factory()->create();
