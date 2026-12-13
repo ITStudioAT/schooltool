@@ -4,8 +4,11 @@ use App\Http\Controllers\Admin\ManagedAccountRecoveryController;
 use App\Http\Controllers\Admin\ManagedAuthenticatorRecoveryController;
 use App\Http\Controllers\Admin\MaturaController;
 use App\Http\Controllers\Admin\Teaching\CourseDateController;
+use App\Http\Controllers\Admin\Teaching\CourseStudentEntryController;
+use App\Http\Controllers\Admin\Teaching\CourseStudentFileController;
 use App\Http\Controllers\Admin\Teaching\CurriculumUnitFileController;
 use App\Http\Controllers\Admin\Teaching\WorkDropboxController;
+use App\Http\Controllers\Admin\Teaching\WorkSubmissionController;
 use App\Http\Controllers\Homepage\HomepageController;
 use App\Http\Controllers\Homepage\RestaurantSepaReceiptController;
 use App\Http\Controllers\MaturaStationController;
@@ -18,6 +21,7 @@ use App\Http\Controllers\Student\CourseController;
 use App\Http\Controllers\TeachingCourseStudentEntryNotificationConfirmationController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
+use App\Services\TeachingStudentFiles;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Route;
 
@@ -138,6 +142,20 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
     Route::get('/admin/teaching/dropbox/callback', [WorkDropboxController::class, 'callback'])
         ->middleware(['auth:sanctum', 'web-allowed:scope:tool_web_access', 'tool-licensed:Lehrertool,auth,scope:tool_web_access'])
         ->name('teaching.dropbox.callback');
+
+    Route::prefix('/admin/teaching/student-file-downloads')->name('browser.teaching.')
+        ->middleware(['auth:web', 'api-allowed:scope:teaching_access', 'tool-licensed:Lehrertool,auto,scope:teaching_access'])
+        ->group(function (): void {
+            Route::get('/courses/{course}/students/{courseStudent}/documents/{documentId}', [CourseStudentFileController::class, 'download'])
+                ->whereUuid('documentId')->name('course-student-files.download');
+            Route::get('/courses/{course}/students/{courseStudent}/warnings/{folder}/{filename}', [CourseStudentFileController::class, 'downloadDirectWarning'])
+                ->whereIn('folder', TeachingStudentFiles::WarningFolders)
+                ->where('filename', TeachingStudentFiles::WarningFilename)->name('course-student-files.direct-warning');
+            Route::get('/entries/{course_student_entry}/warning', [CourseStudentEntryController::class, 'downloadSokratesPdf'])
+                ->whereNumber('course_student_entry')->name('course-student-entries.sokrates-pdf');
+            Route::get('/works/{course_work}/submissions/{fileId}', [WorkSubmissionController::class, 'download'])
+                ->whereUuid('fileId')->name('work-submissions.download');
+        });
 
     Route::get('/admin/teaching/{any?}', function () {
         return view('spa::admin');

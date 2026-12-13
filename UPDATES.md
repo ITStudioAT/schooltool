@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.39
+
+- Lehrkräfte können die für sie freigegebenen Dateien aus der Schülerkarte direkt mit ihrer laufenden Anmeldung herunterladen.
+
 ## 3.56.38
 
 - Sicherheitsupdate für den HTML-Parser der PDF-Erzeugung. Dieser Patch enthält auch die Änderungen aus 3.56.37.

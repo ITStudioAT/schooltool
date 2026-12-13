@@ -8,7 +8,12 @@ use App\Models\TeachingCourse;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 require_once dirname(__DIR__).'/Support/MultipleChoiceTestDatabase.php';
@@ -31,6 +36,69 @@ beforeEach(function (): void {
     $this->course = TeachingCourse::factory()->create($this->scope + ['user_id' => $this->teacher->id]);
     $this->membership = $this->course->teachingCourseStudents()->create(['user_id' => $this->student->id]);
     $this->params = ['course' => $this->course, 'courseStudent' => $this->membership];
+});
+
+test('the student card downloads a file with the teacher session cookie and no referrer', function (): void {
+    Storage::fake('local');
+    $sessionDirectory = storage_path('framework/testing/student-file-session-'.Str::uuid());
+    File::ensureDirectoryExists($sessionDirectory);
+    config([
+        'filesystems.teaching_work_submissions' => 'local',
+        'spa.local_persistent_session' => false,
+        'session.driver' => 'file',
+        'session.files' => $sessionDirectory,
+    ]);
+    $newRequest = function (): void {
+        Auth::forgetGuards();
+        Session::forgetDrivers();
+        $this->app->forgetInstance('session.store');
+    };
+
+    try {
+        $newRequest();
+        $secret = enrollTestAuthenticator($this->teacher);
+        $this->withHeader('Origin', config('app.url'));
+        $challenge = $this->postJson('/api/admin/login_step_2', ['data' => [
+            'step' => 'LOGIN_ENTER_PASSWORD',
+            'email' => $this->teacher->email,
+            'password' => 'password',
+            'school' => ['id' => $this->school->id],
+        ]])->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TWO_FACTOR');
+        carryAdminSessionCookie($this, $challenge);
+        $login = $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
+            ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+        carryAdminSessionCookie($this, $login);
+        $newRequest();
+
+        $bytes = 'Synthetische Datei aus der Schülerkarte';
+        $this->postJson(route('teaching.course-student-files.store', $this->params), [
+            'file' => UploadedFile::fake()->createWithContent('Beispiel.txt', $bytes),
+        ])->assertCreated();
+        $list = $this->getJson(route('teaching.course-student-files.index', $this->params))->assertOk();
+        carryAdminSessionCookie($this, $list);
+        $url = $list->json('documents.0.url');
+        $this->withoutHeaders(['Origin', 'Referer']);
+        $newRequest();
+
+        $download = $this->get($url, ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Site' => 'same-origin'])
+            ->assertOk()->assertDownload('Beispiel.txt')->assertHeader('Cache-Control', 'no-store, private');
+        expect($download->streamedContent())->toBe($bytes);
+
+        $this->travel(31)->minutes();
+        $newRequest();
+        $this->get($url)->assertRedirect('/admin/login');
+
+        $this->unencryptedCookies = [];
+        $newRequest();
+        $this->getJson($url)->assertUnauthorized();
+        $newRequest();
+        $this->actingAs(User::factory()->create($this->scope)->assignRole('teacher'), 'web')->getJson($url)->assertForbidden();
+    } finally {
+        foreach (File::files($sessionDirectory) as $sessionFile) {
+            File::delete($sessionFile->getPathname());
+        }
+        rmdir($sessionDirectory);
+    }
 });
 
 test('staff files are private, byte exact and idempotent through the student card routes', function (): void {

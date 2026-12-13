@@ -42,7 +42,7 @@ class CourseStudentFileController extends Controller
                     $submissions[] = [
                         'name' => $file['name'],
                         'title' => $work->title,
-                        'url' => route('teaching.work-submissions.download', ['course_work' => $work, 'fileId' => $file['id']], false),
+                        'url' => $this->downloadUrl('teaching.work-submissions.download', ['course_work' => $work, 'fileId' => $file['id']]),
                     ];
                 }
             }
@@ -52,7 +52,7 @@ class CourseStudentFileController extends Controller
                     'name' => 'Sokrates-Fruehwarnung.pdf',
                     'date' => $entry->getRawOriginal('date'),
                     'folder' => TeachingSokratesPdf::folderForType($entry->type),
-                    'url' => route('teaching.course-student-entries.sokrates-pdf', $entry->id, false),
+                    'url' => $this->downloadUrl('teaching.course-student-entries.sokrates-pdf', ['course_student_entry' => $entry->id]),
                 ]);
         }
 
@@ -113,9 +113,9 @@ class CourseStudentFileController extends Controller
             $files[] = [
                 'name' => "Sokrates-Original-{$date}.pdf",
                 'date' => $date,
-                'url' => route('teaching.course-student-files.direct-warning', [
+                'url' => $this->downloadUrl('teaching.course-student-files.direct-warning', [
                     'course' => $course, 'courseStudent' => $courseStudent, 'folder' => $folder, 'filename' => $filename,
-                ], false),
+                ]),
             ];
         }
 
@@ -153,11 +153,18 @@ class CourseStudentFileController extends Controller
             'folder' => $document->folder ?? 'documents',
             'size' => $document->size,
             'created_at' => $document->created_at,
-            'url' => route('teaching.course-student-files.download', [
+            'url' => $this->downloadUrl('teaching.course-student-files.download', [
                 'course' => $course,
                 'courseStudent' => $courseStudent,
                 'documentId' => $document->id,
-            ], false),
+            ]),
         ];
+    }
+
+    /** @param array<string, mixed> $parameters */
+    private function downloadUrl(string $route, array $parameters): string
+    {
+        // A browser navigation may omit Referer and Origin, which Sanctum needs to start an API session.
+        return route(request()->user('web') === null ? $route : 'browser.'.$route, $parameters, false);
     }
 }
