@@ -138,6 +138,49 @@ describe('deployment notices', () => {
         expect(reload).not.toHaveBeenCalled()
     })
 
+    it('offers a reload after a background tab misses the entire deployment', async () => {
+        fetchStatus.mockResolvedValue(jsonResponse({ state: 'completed', id: 'old-release' }))
+        await start()
+        expect(notice()).toBeNull()
+
+        vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(60000)
+        expect(fetchStatus).toHaveBeenCalledTimes(1)
+
+        fetchStatus.mockResolvedValueOnce(jsonResponse({ state: 'completed', id: 'new-release' }))
+            .mockResolvedValueOnce(jsonResponse({ status: 'up' }))
+        vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+        document.dispatchEvent(new Event('visibilitychange'))
+        await monitor.checkNow()
+
+        expect(notice()?.textContent ?? '').toContain('Jetzt neu laden')
+        expect(document.querySelector('input')?.value).toBe('Unsaved lesson plan')
+        expect(reload).not.toHaveBeenCalled()
+    })
+
+    it('checks health and announces consecutive completions without observed active phases', async () => {
+        await start()
+        fetchStatus.mockResolvedValueOnce(jsonResponse({ state: 'completed', id: 'release-1' }))
+            .mockResolvedValueOnce(jsonResponse({ status: 'down' }))
+        await monitor.checkNow()
+        expect(notice()?.textContent ?? '').not.toContain('Jetzt neu laden')
+
+        fetchStatus.mockResolvedValueOnce(jsonResponse({ state: 'completed', id: 'release-1' }))
+            .mockResolvedValueOnce(jsonResponse({ status: 'up' }))
+        await monitor.checkNow()
+        expect(notice()?.textContent ?? '').toContain('Jetzt neu laden')
+        notice()?.querySelector<HTMLButtonElement>('[aria-label="Hinweis schließen"]')?.click()
+        expect(notice()).not.toBeVisible()
+
+        fetchStatus.mockResolvedValueOnce(jsonResponse({ state: 'completed', id: 'release-2' }))
+            .mockResolvedValueOnce(jsonResponse({ status: 'up' }))
+        await monitor.checkNow()
+        expect(notice()).toBeVisible()
+        expect(notice()?.textContent).toContain('Jetzt neu laden')
+        expect(reload).not.toHaveBeenCalled()
+    })
+
     it.each([
         null,
         { state: 'unknown', id: 'release-1' },

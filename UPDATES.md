@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.36
+
+- Ein offener Tab zeigt nach einem Update „Jetzt neu laden“ auch dann an, wenn er Ankündigung und Wartung im Hintergrund verpasst hat. Offene Eingaben bleiben bis zum manuellen Neuladen erhalten.
+
 ## 3.56.35
 
 - Die V4-Kursansicht nutzt einen gemeinsamen Seitenkopf und die verfügbare Breite. Die Kurstabelle lässt sich auch in der Curriculum-Zeile seitlich ziehen. Beim Überfahren einer Arbeit erscheint eine kurze Zusammenfassung der Bewertung.

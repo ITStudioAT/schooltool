@@ -21,6 +21,7 @@ export function startDeploymentNotice({ axiosClient, fetchStatus = window.fetch.
     }
 
     let observedDeployment = Boolean(deploymentId);
+    let lastSeenDeploymentId = deploymentId ?? undefined;
 
     function rememberDeployment(id) {
         deploymentId = id;
@@ -169,11 +170,27 @@ export function startDeploymentNotice({ axiosClient, fetchStatus = window.fetch.
             if (activeStates.includes(status.state)) {
                 observedDeployment = true;
                 recovered = false;
+                lastSeenDeploymentId = status.id || lastSeenDeploymentId;
                 rememberDeployment(status.id);
                 showNotice(status.state);
 
                 return;
             }
+
+            const completedId = status.state === 'completed' ? status.id : null;
+
+            // The first successful poll establishes a baseline for newly opened pages.
+            if (completedId && lastSeenDeploymentId !== undefined && completedId !== lastSeenDeploymentId) {
+                if (recovered) {
+                    visibleState = null;
+                }
+
+                observedDeployment = true;
+                recovered = false;
+                rememberDeployment(completedId);
+            }
+
+            lastSeenDeploymentId = completedId || lastSeenDeploymentId || null;
 
             if (observedDeployment && !recovered) {
                 const health = await fetchJson('/up');
