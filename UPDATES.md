@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.33
+
+- Der Freigabetest für die Passwortänderung prüft die Bestätigung mit Authenticator und die Zuordnung zum richtigen Schulkonto.
+
 ## 3.56.32
 
 - `gitdeploy` startet nach der Release-Vorprüfung. Noch laufende GitHub-Tests laufen im Hintergrund weiter. Bereits gemeldete Fehler stoppen das Deployment.

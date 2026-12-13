@@ -5,6 +5,7 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Services\ProfileSecurityConfirmation;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -89,10 +90,7 @@ it('uses the shared reset action only for the school account with a confirmed pa
 
     Notification::fake();
     $target->assignRole(Role::findOrCreate('studentstimetables_moderator', 'web'));
-    $this->actingAs($target, 'web')->postJson('/api/admin/users/confirm-security', [
-        'purpose' => 'password',
-        'password' => 'old-password',
-    ])->assertOk()->assertJsonPath('confirmed', true);
+    confirmSensitiveAdminAction($this, $target, ProfileSecurityConfirmation::PASSWORD, password: 'old-password');
     $this->postJson('/api/admin/users/save_password', [
         'password' => 'Station-profile-Winter-309',
         'password_repeat' => 'Station-profile-Winter-309',
