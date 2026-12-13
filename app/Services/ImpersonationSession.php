@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\SharedAuthenticator;
 use App\Models\User;
+use App\Support\LocalDevelopmentRequest;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Events\Dispatcher;
@@ -38,6 +39,7 @@ class ImpersonationSession
                 'verified_at' => $now,
                 'authenticated_at' => $this->matchesMfa($proof, $actor) ? ($proof['authenticated_at'] ?? $now) : $now,
                 'last_activity_at' => $now,
+                'local_persistent' => LocalDevelopmentRequest::allowsPersistentSession(request()),
             ]);
         }
     }
@@ -57,12 +59,21 @@ class ImpersonationSession
         }
 
         $proof = $session->get($proofKey);
-        if (! $this->matchesMfa($proof, $user)
-            || ($proof['authenticated_at'] ?? 0) <= $now - 12 * 60 * 60
-            || ($proof['last_activity_at'] ?? 0) <= $now - 30 * 60) {
+        if (! $this->matchesMfa($proof, $user)) {
             return false;
         }
 
+        $localPersistent = $proofKey === self::MFA && LocalDevelopmentRequest::allowsPersistentSession(request());
+        $expired = ($proof['authenticated_at'] ?? 0) <= $now - 12 * 60 * 60
+            || ($proof['last_activity_at'] ?? 0) <= $now - 30 * 60;
+        if ($expired && (! $localPersistent || ($proof['local_persistent'] ?? false) !== true)) {
+            return false;
+        }
+
+        if ($localPersistent) {
+            // A still-valid session can opt in on its first qualifying local request.
+            $session->put($proofKey.'.local_persistent', true);
+        }
         $session->put($proofKey.'.last_activity_at', $now);
 
         return true;

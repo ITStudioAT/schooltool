@@ -46,6 +46,21 @@
             <span v-if="!tileDashboard" class="d-none d-sm-inline">{{ title }}</span>
         </template>
         <template #append>
+            <v-btn
+                v-if="canSwitchAdminDesign"
+                class="admin-app-bar__design-switch text-none"
+                variant="outlined"
+                size="small"
+                role="switch"
+                aria-label="Admin-Ansicht Version 4"
+                :aria-checked="tileNavigation"
+                :disabled="adminDesignSaving || homeDisabled"
+                :loading="adminDesignSaving"
+                @click="$emit('update:admin-design', !tileNavigation)">
+                <span class="d-none d-md-inline">Admin-Ansicht Version 4</span>
+                <span class="d-md-none">V4</span>
+                <strong class="ms-1">{{ tileNavigation ? 'Ja' : 'Nein' }}</strong>
+            </v-btn>
             <div v-if="tileNavigation" class="admin-app-bar__tile-account">
                 <template v-if="tileDashboard">
                     <img v-if="selectedSchoolLogoSrc" :src="selectedSchoolLogoSrc" :alt="previewTitle ? 'Schullogo' : title || 'Schullogo'" />
@@ -254,9 +269,11 @@ export default {
         previewRole: { type: String, default: '' },
         installedVersion: { type: String, default: '' },
         homeDisabled: Boolean,
+        canSwitchAdminDesign: Boolean,
+        adminDesignSaving: Boolean,
     },
 
-    emits: ['update:modelValue', 'navigate-home'],
+    emits: ['update:modelValue', 'navigate-home', 'update:admin-design'],
 
     data() {
         return {
@@ -482,6 +499,16 @@ export default {
 
 .admin-app-bar__wordmark b { color: #ff5a00; }
 .admin-app-bar__tile-account { display: flex; align-items: center; gap: 12px; }
+.admin-app-bar__design-switch {
+    min-width: 0;
+    min-height: 44px;
+    margin-inline: 5px 8px;
+    letter-spacing: 0;
+}
+.admin-app-bar__design-switch[aria-checked='true'] {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.admin-app-bar__design-switch:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
 .admin-app-bar__tile-account + .admin-app-bar__schoolyears { padding-inline-start: 10px; }
 .admin-app-bar__hop:empty { display: none; }
 .admin-app-bar__tile-account img { max-width: 220px; height: 64px; object-fit: contain; }
@@ -602,6 +629,7 @@ export default {
     .admin-app-bar--dashboard :deep(.v-toolbar__content) { justify-content: space-between; }
     .admin-app-bar--dashboard :deep(.v-toolbar__append) { flex: 0 1 auto; }
     .admin-app-bar--tiles:not(.admin-app-bar--dashboard) :deep(.v-toolbar__content) { padding-inline: 8px; }
+    .admin-app-bar__design-switch { margin-inline: 3px; padding-inline: 6px; }
     .admin-app-bar__tile-brand { align-items: flex-start; flex-direction: column; gap: 0; }
     .admin-app-bar__tile-version { font-size: .72rem; }
     .admin-app-bar__wordmark { font-size: 1.1rem; gap: 7px; }

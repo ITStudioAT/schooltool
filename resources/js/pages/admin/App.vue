@@ -55,6 +55,9 @@
             :preview-role="visibleTileSurface === 'home' && config?.roles?.includes('super_admin') ? 'Superadmin' : ''"
             :preview-rolling="isPreviewNavigation"
             :home-disabled="isMenuInteractionDisabled"
+            :can-switch-admin-design="canSwitchAdminDesign"
+            :admin-design-saving="adminDesignSaving"
+            @update:admin-design="setAdminDesign"
             @navigate-home="navigateMenuRoute('/admin')">
             <template v-if="useTileNavigation && hopperMenuItem" #account-switch>
                 <AdminMenuTile
@@ -170,6 +173,7 @@ import { resolveAdminShellColor, resolveAdminShellTextColor } from '@/helpers/ad
 import { normalizeAdminTileColorScheme } from '@/helpers/adminTileColorScheme'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useSchoolStore } from '@/stores/admin/SchoolStore'
+import { useSchoolToolStore } from '@/stores/admin/SchoolToolStore'
 import { resolveAdminRouteAccess } from '../../../routes/admin.js'
 import { mapWritableState } from 'pinia'
 import '../../../css/admin-tile-design.css'
@@ -201,6 +205,7 @@ export default {
             gamesSession: 0,
             pendingTileColorScheme: null,
             pendingTileAnimations: null,
+            adminDesignSaving: false,
             admins: ['super_admin', 'admin', 'register_admin', 'teaching_admin', 'materials_admin', 'materials_moderator', 'teacher', 'lunch_admin', 'aba_teacher', 'studentstimetables_admin', 'studentstimetables_moderator'],
         }
     },
@@ -221,6 +226,9 @@ export default {
             const roles = this.config?.roles || []
 
             return roles.includes('super_admin') || roles.includes('admin')
+        },
+        canSwitchAdminDesign() {
+            return this.config?.roles?.includes('super_admin') === true && !this.isImpersonating
         },
         isMenuInteractionDisabled() {
             return this.is_navigation_locked || this.isRouteNavigationPending || this.is_struktur_modus
@@ -414,6 +422,24 @@ export default {
         },
         navigateTileRoute(target) {
             return this.navigateMenuRoute(target === '/admin' ? '/admin?view=overview' : target)
+        },
+        async setAdminDesign(enabled) {
+            const userId = this.config?.user?.id
+            if (!userId || !this.canSwitchAdminDesign || this.isMenuInteractionDisabled || this.adminDesignSaving || enabled === this.useTileNavigation) return
+
+            this.adminDesignSaving = true
+            const schoolTool = useSchoolToolStore()
+            try {
+                const loaded = await schoolTool.loadConfig()
+                if (!loaded || !schoolTool.data?.id || !this.canSwitchAdminDesign || this.config?.user?.id !== userId) return
+
+                await schoolTool.saveModuleStatuses({
+                    id: schoolTool.data.id,
+                    version_four_features: { admin_design: enabled },
+                })
+            } finally {
+                this.adminDesignSaving = false
+            }
         },
         async setTileColorScheme(scheme) {
             const userId = this.config?.user?.id

@@ -6,6 +6,7 @@ const teachingSectionTitles = {
     'teaching-curricula': 'Curricula',
     'teaching-settings': 'Einstellungen',
     'teaching-administration': 'Admin',
+    'teaching-tools-multiple-choice': 'Multiple Choice',
 }
 
 export function resolveAdminTileSurface(route, showTeachingPreview) {
@@ -14,6 +15,8 @@ export function resolveAdminTileSurface(route, showTeachingPreview) {
         if (showTeachingPreview && route.query.view === teachingPreviewView) return teachingPreviewView
         return ['overview', 'home'].includes(route.query.view) ? 'overview' : 'home'
     }
+
+    if (path === '/admin/teaching-tools/multiple-choice') return 'teaching-tools-multiple-choice'
 
     if (route.meta?.teachingWorkspace) {
         if (path === '/admin/teaching') {

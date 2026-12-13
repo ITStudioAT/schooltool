@@ -10,6 +10,7 @@ use App\Http\Middleware\RestrictModuleSession;
 use App\Http\Middleware\RestrictRestaurantParentSession;
 use App\Http\Middleware\RestrictStudentsTimetablesImpersonation;
 use App\Http\Middleware\ToolLicensed;
+use App\Http\Middleware\UsePersistentLocalSession;
 use App\Http\Middleware\WebAllowed;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -31,6 +32,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->prepend(BrowserSecurityHeaders::class);
+        $middleware->prepend(UsePersistentLocalSession::class);
         $isCspReport = static fn (Request $request): bool => $request->is(CspReportController::PATH);
         $middleware->trimStrings(except: [$isCspReport, 'data.current_password']);
         $middleware->convertEmptyStringsToNull(except: [$isCspReport]);

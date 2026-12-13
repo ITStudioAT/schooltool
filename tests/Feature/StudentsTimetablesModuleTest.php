@@ -2106,7 +2106,7 @@ it('updates only students timetables moderator users', function () {
         ->assertForbidden();
 });
 
-it('lets timetables admins set the status of moderators and protects higher roles', function () {
+it('requires a school admin to change the status of an authenticator-protected moderator', function () {
     $user = createStudentsTimetablesUserWithLicence(roleName: 'studentstimetables_admin');
     $role = Role::firstOrCreate(['name' => 'studentstimetables_moderator', 'guard_name' => 'web']);
     $moderatorUser = User::factory()->create([
@@ -2129,12 +2129,14 @@ it('lets timetables admins set the status of moderators and protects higher role
 
     confirmSensitiveAdminAction($this, $user, 'timetable-account-change', $moderatorUser->id,
         ['action' => 'managed-status', 'active' => false, 'role' => 'studentstimetables_moderator']);
+    $moderatorStatus = ['user_id' => $moderatorUser->id, 'is_active' => false];
+    $this->postJson($endpoint, $moderatorStatus)->assertForbidden();
+    expect((bool) $moderatorUser->fresh()->is_active)->toBeTrue();
 
-    $this->actingAs($user)
-        ->postJson($endpoint, [
-            'user_id' => $moderatorUser->id,
-            'is_active' => false,
-        ])
+    $schoolAdmin = User::factory()->create(['school_id' => $user->school_id])->assignRole('admin');
+    confirmSensitiveAdminAction($this, $schoolAdmin, 'timetable-account-change', $moderatorUser->id,
+        ['action' => 'managed-status', 'active' => false, 'role' => 'studentstimetables_moderator']);
+    $this->postJson($endpoint, $moderatorStatus)
         ->assertSuccessful()
         ->assertJsonPath('is_active', false);
 
@@ -9254,7 +9256,7 @@ it('blocks timetable-only login email changes on privileged accounts even with e
     'custom admin role in the roster' => ['teacher', 'teacher-list/users', 'custom_module_admin'],
 ]);
 
-it('allows timetable-only login email changes on ordinary accounts with exact proof', function (string $managedRole, string $route) {
+it('requires a school admin and exact proof to change a protected timetable login email', function (string $managedRole, string $route) {
     $actor = createStudentsTimetablesUserWithLicence(roleName: 'studentstimetables_admin');
     $role = Role::firstOrCreate(['name' => $managedRole, 'guard_name' => 'web']);
     $role->forceFill(['is_admin' => true])->save();
@@ -9264,15 +9266,18 @@ it('allows timetable-only login email changes on ordinary accounts with exact pr
     $url = "/api/admin/students-timetables/$route/{$target->id}";
     $payload = ['id' => $target->id, 'last_name' => 'Geändert', 'email' => $newEmail];
 
-    $this->actingAs($actor)->withHeader('Origin', config('app.url'))->putJson($url, $payload)->assertStatus(428);
-    confirmSensitiveAdminAction($this, $actor, 'timetable-account-change', $target->id,
+    $this->actingAs($actor)->withHeader('Origin', config('app.url'))->putJson($url, $payload)->assertForbidden();
+    $schoolAdmin = User::factory()->create(['school_id' => $actor->school_id])
+        ->assignRole(Role::findOrCreate('admin', 'web'));
+    Auth::forgetGuards();
+    confirmSensitiveAdminAction($this, $schoolAdmin, 'timetable-account-change', $target->id,
         ['action' => 'email', 'email' => $newEmail]);
     $this->putJson($url, array_replace($payload, ['email' => 'different-address@example.test']))->assertStatus(428);
     $this->putJson($url, $payload)->assertOk()->assertJsonPath('email', $newEmail);
     expect($target->fresh()->email_verified_at)->toBeNull();
-    $this->assertDatabaseHas('admin_user_change_audits', ['actor_id' => $actor->id, 'target_id' => $target->id]);
+    $this->assertDatabaseHas('admin_user_change_audits', ['actor_id' => $schoolAdmin->id, 'target_id' => $target->id]);
 })->with([
-    'ordinary timetable moderator' => ['studentstimetables_moderator', 'moderator-users'],
+    'timetable moderator' => ['studentstimetables_moderator', 'moderator-users'],
 ]);
 
 it('keeps the original protected login address during timetable roster name updates', function () {

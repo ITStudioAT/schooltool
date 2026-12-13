@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use App\Support\LocalDevelopmentRequest;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -26,8 +27,6 @@ class HopperAuthentication
     private const PROTECTED_SWITCH_SECONDS = 120;
 
     private const LOCAL_PROTECTED_SWITCH_SECONDS = 20 * 60;
-
-    private const LOOPBACK = ['127.0.0.1', '::1', '[::1]', 'localhost'];
 
     private ?bool $available = null;
 
@@ -290,31 +289,9 @@ class HopperAuthentication
 
     private function allowsLocalProofReuse(Request $request): bool
     {
-        if (config('spa.local_hopper_proof_reuse') !== true || ! app()->environment(['local', 'testing'])) {
-            return false;
-        }
-
-        // PHP supplies SERVER_NAME from the listening address in the built-in server.
-        // The CLI exception is for isolated HTTP feature tests with synthetic server parameters.
-        $builtInServer = PHP_SAPI === 'cli-server' || (PHP_SAPI === 'cli' && app()->runningUnitTests());
-        $serverAddress = $request->server('SERVER_ADDR') ?? $request->server('SERVER_NAME');
-        $appUrl = parse_url((string) config('app.url'));
-        if (! $builtInServer || ! in_array($serverAddress, self::LOOPBACK, true)
-            || ! in_array($request->server('REMOTE_ADDR'), ['127.0.0.1', '::1'], true)
-            || ! in_array($appUrl['host'] ?? null, self::LOOPBACK, true)
-            || ! in_array($request->getHost(), self::LOOPBACK, true)
-            || $request->headers->get('Origin') !== $request->getSchemeAndHttpHost()
-            || $request->getPort() !== ($appUrl['port'] ?? (($appUrl['scheme'] ?? null) === 'https' ? 443 : 80))) {
-            return false;
-        }
-
-        foreach ($request->headers->keys() as $header) {
-            if (str_starts_with($header, 'x-forwarded-') || in_array($header, ['forwarded', 'via', 'x-real-ip', 'cf-connecting-ip'], true)) {
-                return false;
-            }
-        }
-
-        return true;
+        return config('spa.local_hopper_proof_reuse') === true
+            && $request->header('Origin') === $request->getSchemeAndHttpHost()
+            && LocalDevelopmentRequest::isLoopbackPhpServer($request);
     }
 
     private function fingerprint(User $user): string

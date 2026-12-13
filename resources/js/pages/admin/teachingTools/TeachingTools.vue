@@ -1,9 +1,10 @@
 <template>
-    <v-container fluid class="teaching-page ma-0 w-100 pa-2">
-        <AdminPageHeader class="mb-3" location="Unterricht Tools" single-line-account />
+    <v-container fluid class="ma-0 w-100" :class="v4MultipleChoice ? 'teaching-page--v4 pa-0' : 'teaching-page pa-2'">
+        <AdminPageHeader v-if="!v4MultipleChoice" class="mb-3" location="Unterricht Tools" single-line-account />
 
         <v-sheet class="teaching-nav mb-2" aria-label="Unterricht Tools">
-            <v-btn-toggle :model-value="section" mandatory divided color="primary" class="teaching-nav__buttons">
+            <v-btn-toggle :model-value="section" mandatory :divided="!v4MultipleChoice"
+                :color="v4MultipleChoice ? undefined : 'primary'" class="teaching-nav__buttons">
                 <v-btn
                     value="multiple-choice"
                     to="/admin/teaching-tools/multiple-choice"
@@ -68,7 +69,7 @@
                 <v-alert v-else-if="isSuperAdmin" type="info" variant="tonal">Der Aufgaben-Simulator ist nur in der lokalen Testumgebung verfügbar.</v-alert>
                 <v-alert v-else type="warning" variant="tonal">Für den Aufgaben-Simulator ist die Superadmin-Rolle erforderlich.</v-alert>
             </template>
-            <MultipleChoiceWorkspace v-else :key="accountKey" />
+            <MultipleChoiceWorkspace v-else :key="accountKey" :v4="v4MultipleChoice" />
         </template>
     </v-container>
 </template>
@@ -99,6 +100,8 @@ const props = defineProps({
     category: { type: String, default: null },
     explanation: { type: String, default: null },
 })
+
+const v4MultipleChoice = computed(() => props.section === 'multiple-choice' && admin.config?.admin_tile_navigation_enabled === true)
 
 const allSchools = 'all'
 const schools = ref([])
@@ -234,5 +237,46 @@ function selectSchools(values) {
 
 .teaching-nav__button-title {
     font-weight: 650;
+}
+
+.teaching-page--v4 { color: var(--v4-ink); }
+
+.teaching-page--v4 .teaching-nav {
+    padding: 5px;
+    border-color: var(--v4-line);
+    border-radius: 12px;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+}
+
+.teaching-page--v4 .teaching-nav__buttons {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr));
+    gap: 4px;
+}
+
+.teaching-page--v4 .teaching-nav__button {
+    min-width: 0;
+    min-height: 44px !important;
+    padding: 6px 10px;
+    border-radius: 8px;
+    color: var(--v4-ink) !important;
+    font-weight: 500;
+}
+
+.teaching-page--v4 .teaching-nav__button-title { font-weight: inherit; }
+.teaching-page--v4 .teaching-nav__button :deep(.v-btn__content) { white-space: normal; }
+.teaching-page--v4 .teaching-nav__button[aria-pressed='true'] {
+    background: var(--v4-teaching-tint) !important;
+    color: var(--v4-teaching-ink) !important;
+    box-shadow: inset 0 -2px var(--v4-teaching-ink);
+}
+.teaching-page--v4 .teaching-nav__button:focus-visible {
+    outline: 2px solid var(--v4-emphasis);
+    outline-offset: -2px;
+}
+
+@media (max-width: 600px) {
+    .teaching-page--v4 .teaching-nav__buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

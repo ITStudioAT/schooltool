@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.56.37
+
+- Multiple Choice nutzt im neuen Admin-Design den gemeinsamen Kopf und ein responsives Raster für Fragenkataloge.
+- Superadmins können Version 4 im Admin-Kopf ein- und ausschalten. Die Einstellung der Schüleransicht ist unabhängig davon.
+- Die ausdrücklich aktivierte lokale Entwicklungsansicht kann bestätigte Sitzungen über einen Browserneustart hinweg behalten. Live und Staging verwenden weiterhin ihre regulären Sitzungsfristen.
+
 ## 3.56.36
 
 - Ein offener Tab zeigt nach einem Update „Jetzt neu laden“ auch dann an, wenn er Ankündigung und Wartung im Hintergrund verpasst hat. Offene Eingaben bleiben bis zum manuellen Neuladen erhalten.

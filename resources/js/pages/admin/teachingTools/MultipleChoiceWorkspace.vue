@@ -1,7 +1,11 @@
 <template>
-    <div class="mc-workspace teaching-tool-workspace" :class="{ 'mc-catalog-detail': section === 'catalogs' && catalogEditing, 'mc-test-create': section === 'tests' && preparingTest }">
-        <section class="mc-heading">
-            <div>
+    <div class="mc-workspace teaching-tool-workspace" :class="{
+        'mc-workspace--v4': v4,
+        'mc-catalog-detail': section === 'catalogs' && catalogEditing,
+        'mc-test-create': section === 'tests' && preparingTest,
+    }">
+        <section v-if="!v4 || !available || section !== 'catalogs' || catalogEditing" class="mc-heading">
+            <div v-if="!v4">
                 <h1>Multiple Choice</h1>
                 <p>Fragen vorbereiten, gemeinsam starten und Ergebnisse im Blick behalten.</p>
             </div>
@@ -42,10 +46,14 @@
                             <h2>Meine Fragenkataloge</h2>
                             <p class="text-body-2 text-medium-emphasis mt-1">{{ catalogs.length }} {{ catalogs.length === 1 ? 'Katalog' : 'Kataloge' }}</p>
                         </div>
-                        <v-spacer />
-                        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus"
-                            :disabled="!!busy || loading || (schoolScope.query !== null && !schoolScope.targetSchools.length)"
-                            @click="newCatalog">Neuer Katalog</v-btn>
+                        <v-spacer v-if="!v4" />
+                        <div class="mc-catalog-heading__actions">
+                            <v-btn v-if="v4" variant="text" prepend-icon="mdi-refresh" :loading="loading"
+                                @click="loadIndex">Aktualisieren</v-btn>
+                            <v-btn color="primary" variant="flat" prepend-icon="mdi-plus"
+                                :disabled="!!busy || loading || (schoolScope.query !== null && !schoolScope.targetSchools.length)"
+                                @click="newCatalog">Neuer Katalog</v-btn>
+                        </div>
                     </div>
                     <v-sheet v-if="!catalogs.length" border rounded="lg" class="mc-catalog-empty">
                         <v-icon icon="mdi-bookshelf" size="36" color="primary" aria-hidden="true" />
@@ -56,6 +64,7 @@
                         <li v-for="item in catalogs" :key="item.id">
                             <TeachingToolCard :title="item.title">
                                 <template #status>
+                                    <v-icon v-if="v4" class="mc-catalog-icon" icon="mdi-format-list-checks" size="19" aria-hidden="true" />
                                     <v-chip size="small" :color="readyQuestions(item.questions ?? []).length ? 'success' : undefined" variant="tonal">
                                         {{ readyQuestions(item.questions ?? []).length ? 'Für Tests bereit' : 'Entwurf' }}
                                     </v-chip>
@@ -1171,6 +1180,8 @@ import {
 } from './multipleChoiceTeacher'
 
 const FilePond = vueFilePond(FilePondPluginFileValidateType)
+defineProps({ v4: Boolean })
+
 const route = useRoute()
 const router = useRouter()
 const { scope: schoolScope, schoolName } = useTeachingToolsSchools()
@@ -3116,6 +3127,7 @@ h3 {
 .mc-catalog-actions :deep(.v-btn) { max-width: 100%; height: auto; min-height: 36px; }
 .mc-catalog-actions :deep(.v-btn__content) { white-space: normal; text-align: center; }
 .mc-catalog-heading { margin: 8px 0 20px; }
+.mc-catalog-heading__actions { display: contents; }
 .mc-catalog-empty { text-align: center; padding: 46px 20px; color: #68768a; }
 .mc-catalog-empty h3 { color: #243447; margin: 14px 0 6px; }
 .mc-test-list { grid-auto-rows: 1fr; }
@@ -3324,6 +3336,83 @@ h3 {
     overflow-wrap: anywhere;
 }
 
+.mc-workspace--v4 {
+    padding-inline: 0;
+    color: var(--v4-ink);
+}
+
+.mc-workspace--v4:is(.mc-catalog-detail, .mc-test-create) { margin-inline: auto; }
+.mc-workspace--v4 .mc-heading { justify-content: flex-end; padding: 2px 0 10px; }
+.mc-workspace--v4 .mc-catalog-heading {
+    justify-content: space-between;
+    margin: 16px 0 12px;
+}
+.mc-workspace--v4 .mc-catalog-heading__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.mc-workspace--v4 .mc-catalog-heading__actions :deep(.v-btn),
+.mc-workspace--v4 .mc-heading :deep(.v-btn) { min-height: 44px; }
+.mc-workspace--v4 .mc-catalog-heading__actions :deep(.bg-primary) {
+    background: var(--v4-teaching-ink) !important;
+    color: var(--v4-card) !important;
+}
+.mc-workspace--v4 .teaching-tool-card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+    gap: 12px;
+}
+.mc-workspace--v4 .mc-catalog-icon {
+    width: 32px;
+    height: 32px;
+    margin-inline-end: 8px;
+    border-radius: 7px;
+    background: var(--v4-teaching-tint);
+    color: var(--v4-teaching-ink);
+    vertical-align: middle;
+}
+.mc-workspace--v4 :deep(.teaching-tool-card h3) { font-weight: 600; }
+.mc-workspace--v4 :deep(.teaching-tool-card h3.mt-4) { margin-top: 10px !important; }
+.mc-workspace--v4 :deep(.teaching-tool-card .v-card-text) { padding: 14px 14px 8px; }
+.mc-workspace--v4 :deep(.teaching-tool-card .v-card-actions) { min-height: 44px; padding: 0 6px 6px !important; }
+.mc-workspace--v4 :deep(.v-card--variant-elevated),
+.mc-workspace--v4 .mc-catalog-empty {
+    border-color: var(--v4-line);
+    border-radius: 12px !important;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+    box-shadow: 0 1px 2px #20362807;
+}
+.mc-workspace--v4 .mc-catalog-empty { padding-block: 34px; }
+.mc-workspace--v4 .mc-catalog-empty h3 { color: inherit; }
+.mc-workspace--v4 :deep(.text-medium-emphasis),
+.mc-workspace--v4 .mc-catalog-empty p,
+.mc-workspace--v4 .mc-steps { color: var(--v4-muted) !important; }
+.mc-workspace--v4 :deep(.v-btn.text-primary),
+.mc-workspace--v4 .mc-steps .is-current { color: var(--v4-teaching-ink) !important; }
+.mc-workspace--v4 .mc-guide,
+.mc-workspace--v4 .mc-monitor {
+    border: 1px solid var(--v4-line);
+    border-radius: 12px;
+    background: var(--v4-card);
+}
+.mc-workspace--v4 .mc-steps .is-current {
+    outline: 1px solid var(--v4-line);
+    outline-offset: 3px;
+    border-radius: 2px;
+    background: var(--v4-teaching-tint);
+}
+.mc-workspace--v4 .mc-monitor span { color: var(--v4-muted); }
+.mc-workspace--v4 .mc-monitor strong,
+.mc-workspace--v4 .mc-control-section h3,
+.mc-workspace--v4 .mc-results-section h3 { color: var(--v4-teaching-ink); }
+.mc-workspace--v4 .mc-table th {
+    background: var(--v4-teaching-tint);
+    color: var(--v4-teaching-ink);
+}
+.mc-workspace--v4 .mc-table :is(td, th) { border-color: var(--v4-line); }
+.mc-workspace--v4 .mc-evaluation { background: var(--v4-hover); }
+
 @media (max-width: 1200px) {
     .mc-form-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3336,6 +3425,7 @@ h3 {
 
 @media (max-width: 520px) {
     .mc-test-create .mc-form-grid { grid-template-columns: 1fr; }
+    .mc-workspace--v4 .mc-catalog-heading__actions { justify-content: space-between; width: 100%; }
 }
 
 @media (max-width: 700px) {

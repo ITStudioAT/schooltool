@@ -77,6 +77,25 @@ function renderAppBar(overrides = {}) {
 }
 
 describe('AdminAppBar', () => {
+    it('offers the same admin design switch in both header layouts', async () => {
+        const { emitted, rerender } = renderAppBar({ canSwitchAdminDesign: true })
+        const control = () => screen.getByRole('switch', { name: 'Admin-Ansicht Version 4' })
+        expect(control()).toHaveAttribute('aria-checked', 'false')
+        await fireEvent.click(control())
+        expect(emitted('update:admin-design')).toEqual([[true]])
+
+        await rerender({ tileNavigation: true, tileDashboard: true, previewTitle: 'Home' })
+        expect(control()).toHaveAttribute('aria-checked', 'true')
+        await fireEvent.click(control())
+        expect(emitted('update:admin-design')).toEqual([[true], [false]])
+
+        await rerender({ adminDesignSaving: true })
+        expect(control()).toBeDisabled()
+
+        await rerender({ canSwitchAdminDesign: false })
+        expect(screen.queryByRole('switch', { name: 'Admin-Ansicht Version 4' })).not.toBeInTheDocument()
+    })
+
     it('shows the installed version in the V4 title bar', async () => {
         const { rerender } = renderAppBar({
             tileNavigation: true,
