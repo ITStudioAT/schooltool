@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.40
+
+- Mahnungs- und Frühwarnungs-PDFs aus der Kurstabelle verwenden beim Öffnen die laufende Lehrkraft-Anmeldung. Die bisherigen Links funktionieren auch aus einem bereits geöffneten Tab.
+
 ## 3.56.39
 
 - Lehrkräfte können die für sie freigegebenen Dateien aus der Schülerkarte direkt mit ihrer laufenden Anmeldung herunterladen.

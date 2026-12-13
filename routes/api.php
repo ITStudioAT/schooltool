@@ -1062,8 +1062,6 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/course_student_entries/{courseStudentEntry}/notifications', [CourseStudentEntryNotificationController::class, 'store']);
         Route::patch('/admin/teaching/course_student_entries/{courseStudentEntry}/notifications/{notification}', [CourseStudentEntryNotificationController::class, 'update']);
         Route::post('/admin/teaching/course_student_entries/{course_student_entry}/transfer', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'transfer']);
-        Route::get('/admin/teaching/course_student_entries/{course_student_entry}/sokrates-pdf', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'downloadSokratesPdf'])
-            ->name('teaching.course-student-entries.sokrates-pdf');
         Route::get('/admin/teaching/course_student_entries/{course_student_entry}/sokrates-pdf/status', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'sokratesPdfStatus'])
             ->name('teaching.course-student-entries.sokrates-pdf-status');
         Route::apiResource('/admin/teaching/course_student_entries', App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class)->only(['index', 'store', 'update', 'destroy']);
@@ -1081,9 +1079,6 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->whereUuid('documentId')->name('teaching.course-student-files.download');
         Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/warnings/{folder}', [CourseStudentFileController::class, 'directWarnings'])
             ->whereIn('folder', TeachingStudentFiles::WarningFolders)->name('teaching.course-student-files.direct-warnings');
-        Route::get('/admin/teaching/courses/{course}/students/{courseStudent}/warnings/{folder}/{filename}', [CourseStudentFileController::class, 'downloadDirectWarning'])
-            ->whereIn('folder', TeachingStudentFiles::WarningFolders)
-            ->where('filename', TeachingStudentFiles::WarningFilename)->name('teaching.course-student-files.direct-warning');
     });
 
     Route::middleware(['auth:sanctum', 'api-allowed:scope:materials_access', 'tool-licensed:Materialientool,auto,scope:materials_access'])->group(function () {

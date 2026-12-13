@@ -2727,7 +2727,7 @@ import CourseStudentPerformance from './CourseStudentPerformance.vue'
 import axios from 'axios'
 import { mapWritableState } from 'pinia'
 import { courseOverviewPdf } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
-import { downloadSokratesPdf, sokratesPdfStatus } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseStudentEntryController'
+import { sokratesPdf, sokratesPdfStatus } from '@/routes/teaching/course-student-entries'
 import { setCurriculumFileVisibility as curriculumFileVisibility } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseDateController'
 import { applicationDate, parseLocalDate, formatViennaDateTime, scheduledWorkIconColor, viennaDateTime, workDeadlineExpired, workDeadlineColor } from '@/helpers/date'
 import { currentAssessmentRecord } from '@/helpers/workAssessmentTimes'
@@ -6159,7 +6159,7 @@ export default {
             return this.canModifyCellEntry(entry) && this.entryDefinition(entry)?.eduflow_info === true
         },
         sokratesPdfUrl(entryId) {
-            return downloadSokratesPdf.url(entryId)
+            return sokratesPdf.url(entryId)
         },
         entryNotificationAllowed(entry) {
             return !this.entryDefinition(entry)?.sokrates_early_warning || (

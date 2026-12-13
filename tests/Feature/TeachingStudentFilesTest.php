@@ -6,6 +6,7 @@ use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
 use App\Models\User;
+use App\Services\TeachingStudentFiles;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -38,8 +39,9 @@ beforeEach(function (): void {
     $this->params = ['course' => $this->course, 'courseStudent' => $this->membership];
 });
 
-test('the student card downloads a file with the teacher session cookie and no referrer', function (): void {
+test('student documents and both old warning PDF links work with the teacher session cookie and no referrer', function (): void {
     Storage::fake('local');
+    $warningDisk = Storage::fake('ovh_submissions');
     $sessionDirectory = storage_path('framework/testing/student-file-session-'.Str::uuid());
     File::ensureDirectoryExists($sessionDirectory);
     config([
@@ -74,25 +76,61 @@ test('the student card downloads a file with the teacher session cookie and no r
         $this->postJson(route('teaching.course-student-files.store', $this->params), [
             'file' => UploadedFile::fake()->createWithContent('Beispiel.txt', $bytes),
         ])->assertCreated();
-        $list = $this->getJson(route('teaching.course-student-files.index', $this->params))->assertOk();
-        carryAdminSessionCookie($this, $list);
-        $url = $list->json('documents.0.url');
-        $this->withoutHeaders(['Origin', 'Referer']);
-        $newRequest();
 
-        $download = $this->get($url, ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Site' => 'same-origin'])
-            ->assertOk()->assertDownload('Beispiel.txt')->assertHeader('Cache-Control', 'no-store, private');
-        expect($download->streamedContent())->toBe($bytes);
+        $attached = $this->course->teachingCourseStudentEntries()->create([
+            'user_id' => $this->student->id, 'type' => 'FW', 'date' => '2026-12-01',
+        ]);
+        $attachedBytes = "%PDF-1.4\n% Synthetic attached warning\n%%EOF\n";
+        $attachedPath = "teaching/sokrates/{$this->course->id}/{$attached->id}/".Str::uuid().'.pdf';
+        Storage::disk('local')->put($attachedPath, $attachedBytes);
+        $attached->forceFill(['sokrates_pdf_path' => $attachedPath])->save();
+
+        $direct = $this->course->teachingCourseStudentEntries()->create([
+            'user_id' => $this->student->id, 'type' => 'FW', 'date' => '2026-12-02',
+        ]);
+        $directBytes = "%PDF-1.4\n% Synthetic warning in OVH\n%%EOF\n";
+        $filename = '2026-12-02-'.hash('sha256', $directBytes).'.pdf';
+        $directory = TeachingStudentFiles::directWarningDirectory($this->school->id, $this->student->id, $this->course->id, 'mahnungen');
+        $warningDisk->put("$directory/$filename", $directBytes);
+
+        $list = $this->getJson(route('teaching.course-student-files.index', $this->params))->assertOk()
+            ->assertJsonPath('notices.0.folder', 'mahnungen');
+        $warningParams = $this->params + ['folder' => 'mahnungen'];
+        $directList = $this->getJson(route('teaching.course-student-files.direct-warnings', $warningParams))
+            ->assertOk()->assertJsonCount(1);
+        carryAdminSessionCookie($this, $directList);
+        $entryUrl = '/api/admin/teaching/course_student_entries/'.$attached->id.'/sokrates-pdf';
+        $links = [
+            [$list->json('documents.0.url'), 'Beispiel.txt', $bytes],
+            [$entryUrl, 'Sokrates-Fruehwarnung.pdf', $attachedBytes],
+            ['/api/admin/teaching/course_student_entries/'.$direct->id.'/sokrates-pdf', 'Sokrates-Fruehwarnung.pdf', $directBytes],
+            [$list->json('notices.0.url'), 'Sokrates-Fruehwarnung.pdf', $attachedBytes],
+            [$directList->json('0.url'), 'Sokrates-Original-2026-12-02.pdf', $directBytes],
+            [route('teaching.course-student-files.direct-warning', $warningParams + ['filename' => $filename]), 'Sokrates-Original-2026-12-02.pdf', $directBytes],
+        ];
+        $this->withoutHeaders(['Origin', 'Referer']);
+        foreach ($links as [$url, $name, $content]) {
+            $newRequest();
+            $download = $this->get($url, ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Site' => 'same-origin'])
+                ->assertOk()->assertDownload($name)->assertHeader('Cache-Control', 'no-store, private');
+            expect($download->streamedContent())->toBe($content);
+        }
 
         $this->travel(31)->minutes();
         $newRequest();
-        $this->get($url)->assertRedirect('/admin/login');
+        $this->getJson($entryUrl)->assertUnauthorized();
 
         $this->unencryptedCookies = [];
         $newRequest();
-        $this->getJson($url)->assertUnauthorized();
-        $newRequest();
-        $this->actingAs(User::factory()->create($this->scope)->assignRole('teacher'), 'web')->getJson($url)->assertForbidden();
+        $this->getJson($entryUrl)->assertUnauthorized();
+        $foreignSchool = School::factory()->create();
+        grantSchoolToolLicenceForTests($foreignSchool, 'Lehrertool');
+        $foreignTeacher = User::factory()->create(['school_id' => $foreignSchool->id])->assignRole('teacher');
+        $otherTeacher = User::factory()->create($this->scope)->assignRole('teacher');
+        foreach ([$this->student, $otherTeacher, $foreignTeacher] as $unauthorized) {
+            $newRequest();
+            $this->actingAs($unauthorized, 'web')->getJson($entryUrl)->assertForbidden();
+        }
     } finally {
         foreach (File::files($sessionDirectory) as $sessionFile) {
             File::delete($sessionFile->getPathname());

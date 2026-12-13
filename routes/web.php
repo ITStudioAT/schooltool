@@ -157,6 +157,17 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
                 ->whereUuid('fileId')->name('work-submissions.download');
         });
 
+    // The course table and already open tabs use these URLs for browser navigations without Referer or Origin.
+    Route::prefix('/api/admin/teaching')->name('teaching.')
+        ->middleware(['auth:sanctum', 'throttle:api', 'api-allowed:scope:teaching_access', 'tool-licensed:Lehrertool,auto,scope:teaching_access'])
+        ->withoutMiddleware('throttle:web')->group(function (): void {
+            Route::get('/course_student_entries/{course_student_entry}/sokrates-pdf', [CourseStudentEntryController::class, 'downloadSokratesPdf'])
+                ->whereNumber('course_student_entry')->name('course-student-entries.sokrates-pdf');
+            Route::get('/courses/{course}/students/{courseStudent}/warnings/{folder}/{filename}', [CourseStudentFileController::class, 'downloadDirectWarning'])
+                ->whereIn('folder', TeachingStudentFiles::WarningFolders)
+                ->where('filename', TeachingStudentFiles::WarningFilename)->name('course-student-files.direct-warning');
+        });
+
     Route::get('/admin/teaching/{any?}', function () {
         return view('spa::admin');
     })->where('any', '.*')->middleware([
