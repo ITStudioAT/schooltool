@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.41
+
+- Sokrates-Originale unter „Zugehörige Dateien → Frühwarnungen“ öffnen direkt in einer PDF-Vorschau. Wenn die Datei nicht abrufbar ist, zeigt der Dialog eine Meldung und bleibt geöffnet.
+
 ## 3.56.40
 
 - Mahnungs- und Frühwarnungs-PDFs aus der Kurstabelle verwenden beim Öffnen die laufende Lehrkraft-Anmeldung. Die bisherigen Links funktionieren auch aus einem bereits geöffneten Tab.

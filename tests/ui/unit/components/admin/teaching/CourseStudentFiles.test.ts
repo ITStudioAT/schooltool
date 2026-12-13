@@ -1,10 +1,15 @@
 import axios from 'axios'
 import { flushPromises, mount } from '@vue/test-utils'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import CourseStudentFiles from '@/pages/admin/teaching/overview/components/CourseStudentFiles.vue'
 
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
+
+afterEach(() => {
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+})
 
 it('lists all early-warning types together and uploads to the explicitly selected type', async () => {
     const url = '/api/admin/teaching/courses/18/students/71/files'
@@ -29,7 +34,7 @@ it('lists all early-warning types together and uploads to the explicitly selecte
             'v-card-subtitle': { template: '<div><slot /></div>' },
             'v-file-input': FileInput,
             'v-select': WarningTypeSelect,
-            'v-list-item': { props: ['href', 'title', 'subtitle'], template: '<div><a :href="href">{{ title }}</a><span>{{ subtitle }}</span></div>' },
+            'v-list-item': { props: ['href', 'title', 'subtitle', 'tag'], template: '<div><component :is="tag || \'a\'" :href="href">{{ title }}</component><span>{{ subtitle }}</span></div>' },
         } },
     })
     await flushPromises()
@@ -49,7 +54,9 @@ it('lists all early-warning types together and uploads to the explicitly selecte
     expect(vi.mocked(axios.get).mock.calls.slice(1).map(([url]) => url)).toEqual(
         ['mahnungen', 'leistungsabfall', 'nichtbeurteilung'].map(folder => `/api/admin/teaching/courses/18/students/71/warnings/${folder}`),
     )
-    expect(wrapper.get('a[href="/api/admin/direct-ovh-original"]').element.parentElement?.textContent).toContain('Mahnung · 2026-12-09')
+    const original = wrapper.findAll('button').find(button => button.text() === 'Sokrates-Original-2026-12-09.pdf')!
+    expect(original.element.parentElement?.textContent).toContain('Mahnung · 2026-12-09')
+    expect(original.attributes('href')).toBeUndefined()
     expect(wrapper.get('a[href="/api/admin/download-fruehwarnung"]').element.parentElement?.textContent).toContain('Leistungsabfall')
     expect(wrapper.get('a[href$="/existing"]').element.parentElement?.textContent).toContain('Nichtbeurteilung')
     expect(wrapper.get('[role="alert"]').text()).toContain('nicht geladen werden (Leistungsabfall)')
@@ -69,6 +76,55 @@ it('lists all early-warning types together and uploads to the explicitly selecte
     expect(wrapper.get('a[href$="/notice"]').text()).toBe('Original.pdf')
     await selectFolder('Dokumente')
     expect(wrapper.find('a[href$="/notice"]').exists()).toBe(false)
-    expect(wrapper.find('a[href="/api/admin/direct-ovh-original"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Sokrates-Original-2026-12-09.pdf')
     wrapper.unmount()
+})
+
+it('opens the actual warning PDF in a preview and handles authentication or HTML responses in the dialog', async () => {
+    const pdfUrl = '/api/admin/direct-ovh-original'
+    const filename = 'Sokrates-Original-2026-12-09.pdf'
+    vi.mocked(axios.get).mockResolvedValueOnce({ data: { documents: [], notices: [], submissions: [] } })
+        .mockResolvedValueOnce({ data: [{ name: filename, date: '2026-12-09', url: pdfUrl }] })
+        .mockResolvedValueOnce({ data: [] })
+        .mockResolvedValueOnce({ data: [] })
+
+    const fetchPdf = vi.fn()
+        .mockResolvedValueOnce({ type: 'opaqueredirect', status: 0 })
+        .mockResolvedValueOnce(new Response(null, { status: 403 }))
+        .mockResolvedValueOnce(new Response('<html>Login</html>', { headers: { 'Content-Type': 'text/html' } }))
+        .mockResolvedValueOnce(new Response('%PDF-1.4\n%%EOF', { headers: { 'Content-Type': 'application/pdf' } }))
+    vi.stubGlobal('fetch', fetchPdf)
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:synthetic-pdf')
+    const wrapper = mount(CourseStudentFiles, {
+        props: { courseId: 18, student: { course_student_id: 71, user_id: 17 } },
+        global: { stubs: {
+            'v-dialog': { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
+            'v-btn': { props: ['href'], template: '<button :href="href"><slot /></button>' },
+            'v-list-item': { props: ['title'], template: '<button>{{ title }}</button>' },
+            'v-card-subtitle': { template: '<div><slot /></div>' },
+        } },
+    })
+    await flushPromises()
+    const buttonNamed = (label: string) => wrapper.findAll('button').find(button => button.text() === label)!
+    await buttonNamed('Frühwarnungen').trigger('click')
+    await flushPromises()
+    for (const message of ['Sitzung muss erneut bestätigt werden', 'keinen Zugriff', 'konnte nicht geöffnet werden']) {
+        await buttonNamed(filename).trigger('click')
+        await flushPromises()
+        expect(wrapper.get('[role="alert"]').text()).toContain(message)
+        expect(createUrl).not.toHaveBeenCalled()
+    }
+    await buttonNamed(filename).trigger('click')
+    await flushPromises()
+    expect(fetchPdf).toHaveBeenLastCalledWith(pdfUrl, expect.objectContaining({
+        credentials: 'same-origin', mode: 'same-origin', redirect: 'manual',
+    }))
+    expect(createUrl).toHaveBeenCalledOnce()
+    expect(wrapper.get(`iframe[title="${filename}"]`).attributes('src')).toBe('blob:synthetic-pdf')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:synthetic-pdf')
+    createUrl.mockRestore()
+    revoke.mockRestore()
 })

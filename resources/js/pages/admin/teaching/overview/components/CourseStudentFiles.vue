@@ -9,6 +9,7 @@
             <v-card-subtitle>{{ student.last_name }}, {{ student.first_name }}</v-card-subtitle>
             <v-card-text>
                 <v-alert v-if="error" type="error" variant="tonal" class="mb-3" role="alert">{{ error }}</v-alert>
+                <v-alert v-if="previewError" type="error" variant="tonal" class="mb-3" role="alert">{{ previewError }}</v-alert>
                 <v-progress-linear v-if="loading" indeterminate aria-label="Dateien werden geladen" />
                 <template v-else-if="loaded">
                     <nav aria-label="Dateiordner" class="d-flex flex-wrap ga-2 mb-4">
@@ -35,20 +36,37 @@
                         </v-btn>
                     </form>
                     <v-list v-if="visibleFiles.length" density="compact">
-                        <v-list-item v-for="entry in visibleFiles" :key="entry.url" :href="entry.url"
-                            :title="entry.name" :subtitle="entry.subtitle" prepend-icon="mdi-download" />
+                        <template v-for="entry in visibleFiles" :key="entry.url">
+                            <v-list-item v-if="entry.originalPdf" tag="button" type="button" class="w-100 text-start"
+                                :title="entry.name" :subtitle="entry.subtitle" prepend-icon="mdi-download"
+                                :disabled="openingPdf" @click="openOriginalPdf(entry)" />
+                            <v-list-item v-else :href="entry.url" :title="entry.name" :subtitle="entry.subtitle"
+                                prepend-icon="mdi-download" />
+                        </template>
                     </v-list>
-                    <p v-else-if="!directLoading && !directError" class="text-body-2">Dieser Ordner ist leer.</p>
+                    <v-progress-linear v-if="openingPdf" indeterminate aria-label="Original-PDF wird geladen" />
+                    <p v-else-if="!visibleFiles.length && !directLoading && !directError" class="text-body-2">Dieser Ordner ist leer.</p>
                 </template>
                 <v-btn v-else variant="tonal" height="44" @click="load">Erneut laden</v-btn>
             </v-card-text>
+        </v-card>
+    </v-dialog>
+    <v-dialog :model-value="Boolean(pdfPreview)" @update:model-value="closePdfPreview" max-width="1000" aria-label="Original-PDF">
+        <v-card v-if="pdfPreview" :title="pdfPreview.name">
+            <template #append>
+                <v-btn icon="mdi-close" aria-label="PDF-Vorschau schließen" variant="text" @click="closePdfPreview" />
+            </template>
+            <iframe :src="pdfPreview.url" :title="pdfPreview.name" class="w-100 border-0" style="height: 68vh" />
+            <v-card-actions>
+                <v-btn :href="pdfPreview.url" :download="pdfPreview.name" prepend-icon="mdi-download">Herunterladen</v-btn>
+            </v-card-actions>
         </v-card>
     </v-dialog>
 </template>
 
 <script setup>
 import axios from 'axios'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { directWarnings, index, store } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseStudentFileController'
 
 const props = defineProps({
@@ -77,6 +95,10 @@ const directFiles = ref([])
 const directError = ref('')
 const directLoading = ref(false)
 let directRequestVersion = 0
+const openingPdf = ref(false)
+const previewError = ref('')
+const pdfPreview = ref(null)
+let pdfRequest = null
 const file = ref(null)
 const loading = ref(false)
 const loaded = ref(false)
@@ -108,6 +130,8 @@ function selectFolder(folder) {
     selectedWarningType.value = null
     file.value = null
     error.value = ''
+    previewError.value = ''
+    pdfRequest?.abort()
     loadDirectWarnings()
 }
 
@@ -125,7 +149,7 @@ async function loadDirectWarnings() {
     directFiles.value = results.flatMap((result, index) => {
         const { key, label } = warningTypes[index]
         if (result.status === 'fulfilled') {
-            return result.value.data.map((entry) => ({ ...entry, folder: key }))
+            return result.value.data.map((entry) => ({ ...entry, folder: key, originalPdf: true }))
         }
         unavailable.push(label)
         return []
@@ -134,6 +158,49 @@ async function loadDirectWarnings() {
         directError.value = `OVH-Originale konnten nicht geladen werden (${unavailable.join(', ')}).`
     }
     directLoading.value = false
+}
+
+function closePdfPreview() {
+    if (!pdfPreview.value) return
+
+    URL.revokeObjectURL(pdfPreview.value.url)
+    pdfPreview.value = null
+}
+
+async function openOriginalPdf(entry) {
+    if (openingPdf.value) return
+
+    previewError.value = ''
+    openingPdf.value = true
+    pdfRequest = new AbortController()
+    const { signal } = pdfRequest
+
+    try {
+        const response = await fetch(entry.url, {
+            mode: 'same-origin', credentials: 'same-origin', redirect: 'manual', cache: 'no-store', signal,
+            headers: { Accept: 'application/json, application/pdf' },
+        })
+        if (response.status === 401 || response.status === 419 || response.type === 'opaqueredirect') {
+            previewError.value = 'Die Sitzung muss erneut bestätigt werden. Melde dich an und öffne die Datei noch einmal.'
+            return
+        }
+        if (response.status === 403) {
+            previewError.value = 'Du hast keinen Zugriff auf diese Original-PDF.'
+            return
+        }
+        if (!response.ok) throw new Error()
+
+        const pdf = await response.blob()
+        if (pdf.type !== 'application/pdf' || await pdf.slice(0, 5).text() !== '%PDF-') throw new Error()
+        if (signal.aborted) return
+
+        pdfPreview.value = { name: entry.name, url: URL.createObjectURL(pdf) }
+    } catch {
+        if (!signal.aborted) previewError.value = 'Die Original-PDF konnte nicht geöffnet werden.'
+    } finally {
+        pdfRequest = null
+        openingPdf.value = false
+    }
 }
 
 async function load() {
@@ -176,4 +243,8 @@ async function upload() {
 }
 
 onMounted(load)
+onBeforeUnmount(() => {
+    pdfRequest?.abort()
+    closePdfPreview()
+})
 </script>

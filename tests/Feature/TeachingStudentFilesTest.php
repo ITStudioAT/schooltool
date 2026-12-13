@@ -100,13 +100,19 @@ test('student documents and both old warning PDF links work with the teacher ses
             ->assertOk()->assertJsonCount(1);
         carryAdminSessionCookie($this, $directList);
         $entryUrl = '/api/admin/teaching/course_student_entries/'.$attached->id.'/sokrates-pdf';
+        $directUrl = route('teaching.course-student-files.direct-warning', $warningParams + ['filename' => $filename], false);
+        $directList->assertJsonPath('0.url', $directUrl);
+        $newRequest();
+        $preview = $this->get($directUrl, ['Accept' => 'application/json, application/pdf', 'Sec-Fetch-Mode' => 'same-origin'])
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertHeader('Cache-Control', 'no-store, private');
+        expect($preview->streamedContent())->toBe($directBytes);
         $links = [
             [$list->json('documents.0.url'), 'Beispiel.txt', $bytes],
             [$entryUrl, 'Sokrates-Fruehwarnung.pdf', $attachedBytes],
             ['/api/admin/teaching/course_student_entries/'.$direct->id.'/sokrates-pdf', 'Sokrates-Fruehwarnung.pdf', $directBytes],
             [$list->json('notices.0.url'), 'Sokrates-Fruehwarnung.pdf', $attachedBytes],
             [$directList->json('0.url'), 'Sokrates-Original-2026-12-02.pdf', $directBytes],
-            [route('teaching.course-student-files.direct-warning', $warningParams + ['filename' => $filename]), 'Sokrates-Original-2026-12-02.pdf', $directBytes],
+            [route('browser.teaching.course-student-files.direct-warning', $warningParams + ['filename' => $filename]), 'Sokrates-Original-2026-12-02.pdf', $directBytes],
         ];
         $this->withoutHeaders(['Origin', 'Referer']);
         foreach ($links as [$url, $name, $content]) {
@@ -119,10 +125,14 @@ test('student documents and both old warning PDF links work with the teacher ses
         $this->travel(31)->minutes();
         $newRequest();
         $this->getJson($entryUrl)->assertUnauthorized();
+        $newRequest();
+        $this->getJson($directUrl)->assertUnauthorized();
 
         $this->unencryptedCookies = [];
         $newRequest();
         $this->getJson($entryUrl)->assertUnauthorized();
+        $newRequest();
+        $this->getJson($directUrl)->assertUnauthorized();
         $foreignSchool = School::factory()->create();
         grantSchoolToolLicenceForTests($foreignSchool, 'Lehrertool');
         $foreignTeacher = User::factory()->create(['school_id' => $foreignSchool->id])->assignRole('teacher');
@@ -130,6 +140,8 @@ test('student documents and both old warning PDF links work with the teacher ses
         foreach ([$this->student, $otherTeacher, $foreignTeacher] as $unauthorized) {
             $newRequest();
             $this->actingAs($unauthorized, 'web')->getJson($entryUrl)->assertForbidden();
+            $newRequest();
+            $this->actingAs($unauthorized, 'web')->getJson($directUrl)->assertForbidden();
         }
     } finally {
         foreach (File::files($sessionDirectory) as $sessionFile) {

@@ -113,9 +113,9 @@ class CourseStudentFileController extends Controller
             $files[] = [
                 'name' => "Sokrates-Original-{$date}.pdf",
                 'date' => $date,
-                'url' => $this->downloadUrl('teaching.course-student-files.direct-warning', [
+                'url' => route('teaching.course-student-files.direct-warning', [
                     'course' => $course, 'courseStudent' => $courseStudent, 'folder' => $folder, 'filename' => $filename,
-                ]),
+                ], false),
             ];
         }
 
