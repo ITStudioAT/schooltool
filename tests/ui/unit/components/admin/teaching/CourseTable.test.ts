@@ -6785,7 +6785,7 @@ describe('CourseTable', () => {
                     expect(writeText).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Verwende den Chat „edu.FLOW“'))
                     expect(writeText.mock.calls[0][0]).toContain('/12/sokrates-pdf')
                     expect(writeText.mock.calls[0][0]).toContain('eltern@example.test')
-                    expect(writeText.mock.calls[0][0]).toContain('nach ausdrücklicher Freigabe')
+                    expect(writeText.mock.calls[0][0]).toContain('warte auf meine ausdrückliche Versandfreigabe')
                 } finally {
                     vi.unstubAllGlobals()
                 }

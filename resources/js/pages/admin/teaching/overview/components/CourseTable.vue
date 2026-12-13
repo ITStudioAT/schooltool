@@ -2398,8 +2398,10 @@
                                                 :recipients="warningEduflowRecipients"
                                                 :warning="sokratesEntryKind"
                                                 :student="studentName(entryDialog.student)"
+                                                :student-account-id="registeredEntryStudentId"
                                                 :student-class="studentClassValue(entryDialog.student)"
                                                 :course="selected_course"
+                                                :school="config?.selected_school"
                                                 :date="warningPdfReadyDate"
                                                 :pdf-url="sokratesPdfUrl(entry.id)"
                                                 :disabled="entrySaving || warningPdfLoading" />
@@ -2593,6 +2595,7 @@
                                 :student-account-id="registeredEntryStudentId"
                                 :student-class="studentClassValue(entryCreationStudent)"
                                 :course="selected_course"
+                                :school="config?.selected_school"
                                 :date="normalizeDateKey(entryCreationDate) || ''"
                                 :disabled="entrySaving" />
 

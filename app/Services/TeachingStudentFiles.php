@@ -23,6 +23,12 @@ class TeachingStudentFiles
 
     public const WarningFilename = self::WarningId.'\.pdf';
 
+    public const EduFlowReceiptSuffix = '-eduflow-versandbestaetigung';
+
+    public const WarningDocumentId = self::WarningId.'(?:'.self::EduFlowReceiptSuffix.')?';
+
+    public const WarningDocumentFilename = self::WarningDocumentId.'\.pdf';
+
     public function __construct(private TeachingCourseStudentActivity $activity) {}
 
     public static function submissionDirectory(int $schoolId, int $studentId, int $workId): string

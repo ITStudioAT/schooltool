@@ -92,16 +92,23 @@ test('student documents and both old warning PDF links work with the teacher ses
         $filename = '2026-12-02-'.hash('sha256', $directBytes).'.pdf';
         $directory = TeachingStudentFiles::directWarningDirectory($this->school->id, $this->student->id, $this->course->id, 'mahnungen');
         $warningDisk->put("$directory/$filename", $directBytes);
+        $receiptBytes = "%PDF-1.4\n% Synthetic edu.FLOW receipt\n%%EOF\n";
+        $receiptFilename = '2026-12-02-'.hash('sha256', $receiptBytes).'-eduflow-versandbestaetigung.pdf';
+        $receiptName = 'edu.FLOW-Versandbestätigung-2026-12-02.pdf';
+        $warningDisk->put("$directory/$receiptFilename", $receiptBytes);
 
         $list = $this->getJson(route('teaching.course-student-files.index', $this->params))->assertOk()
             ->assertJsonPath('notices.0.folder', 'mahnungen');
         $warningParams = $this->params + ['folder' => 'mahnungen'];
         $directList = $this->getJson(route('teaching.course-student-files.direct-warnings', $warningParams))
-            ->assertOk()->assertJsonCount(1);
+            ->assertOk()->assertJsonCount(2);
         carryAdminSessionCookie($this, $directList);
         $entryUrl = '/api/admin/teaching/course_student_entries/'.$attached->id.'/sokrates-pdf';
         $legacyUrl = route('teaching.course-student-files.direct-warning', $warningParams + ['filename' => $filename], false);
-        $directUrl = $directList->json('0.url');
+        $listedUrls = collect($directList->json())->pluck('url', 'name');
+        $directUrl = $listedUrls['Sokrates-Original-2026-12-02.pdf'];
+        $receiptUrl = $listedUrls[$receiptName];
+        $browserReceiptUrl = route('browser.teaching.course-student-files.direct-warning', $warningParams + ['filename' => $receiptFilename], false);
         expect($directUrl)->toStartWith('/api/admin/teaching/')->not->toContain('.pdf');
         $newRequest();
         $preview = $this->get($directUrl, [
@@ -114,7 +121,7 @@ test('student documents and both old warning PDF links work with the teacher ses
         carryAdminSessionCookie($this, $preview);
         $newRequest();
         $this->getJson(route('teaching.course-student-files.direct-warnings', $warningParams))
-            ->assertOk()->assertJsonPath('0.url', $directUrl);
+            ->assertOk()->assertJsonFragment(['url' => $directUrl])->assertJsonFragment(['url' => $receiptUrl]);
         $links = [
             [$list->json('documents.0.url'), 'Beispiel.txt', $bytes],
             [$entryUrl, 'Sokrates-Fruehwarnung.pdf', $attachedBytes],
@@ -130,6 +137,13 @@ test('student documents and both old warning PDF links work with the teacher ses
             $download = $this->get($url, ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Site' => 'same-origin'])
                 ->assertOk()->assertDownload($name)->assertHeader('Cache-Control', 'no-store, private');
             expect($download->streamedContent())->toBe($content);
+        }
+        foreach ([$receiptUrl, $browserReceiptUrl] as $url) {
+            $newRequest();
+            $download = $this->get($url, ['Sec-Fetch-Mode' => 'navigate', 'Sec-Fetch-Site' => 'same-origin'])
+                ->assertOk()->assertDownload()->assertHeader('Cache-Control', 'no-store, private');
+            expect($download->headers->get('Content-Disposition'))->toContain(rawurlencode($receiptName));
+            expect($download->streamedContent())->toBe($receiptBytes);
         }
 
         $this->travel(31)->minutes();
@@ -152,6 +166,10 @@ test('student documents and both old warning PDF links work with the teacher ses
             $this->actingAs($unauthorized, 'web')->getJson($entryUrl)->assertForbidden();
             $newRequest();
             $this->actingAs($unauthorized, 'web')->getJson($directUrl)->assertForbidden();
+            $newRequest();
+            $this->actingAs($unauthorized, 'web')->getJson($receiptUrl)->assertForbidden();
+            $newRequest();
+            $this->actingAs($unauthorized, 'web')->getJson($browserReceiptUrl)->assertForbidden();
         }
     } finally {
         foreach (File::files($sessionDirectory) as $sessionFile) {
@@ -159,6 +177,32 @@ test('student documents and both old warning PDF links work with the teacher ses
         }
         rmdir($sessionDirectory);
     }
+});
+
+test('a direct edu.FLOW receipt must match its checksum and does not satisfy the Sokrates original status', function (): void {
+    $disk = Storage::fake('ovh_submissions');
+    $this->actingAs($this->teacher, 'sanctum');
+    $entry = $this->course->teachingCourseStudentEntries()->create([
+        'user_id' => $this->student->id, 'type' => 'FW', 'date' => '2026-12-09',
+    ]);
+    $bytes = "%PDF-1.7\nSynthetic receipt\n%%EOF\n";
+    $filename = '2026-12-09-'.hash('sha256', $bytes).'-eduflow-versandbestaetigung.pdf';
+    $directory = TeachingStudentFiles::directWarningDirectory($this->school->id, $this->student->id, $this->course->id, 'mahnungen');
+    $disk->put("$directory/$filename", $bytes);
+    $disk->put("$directory/2026-12-09-".hash('sha256', $bytes).'-unbekannt.pdf', $bytes);
+
+    $entryParams = ['course_student_entry' => $entry];
+    $this->getJson(route('teaching.course-student-entries.sokrates-pdf-status', $entryParams))
+        ->assertOk()->assertJsonPath('ready', false);
+    $this->getJson(route('teaching.course-student-entries.sokrates-pdf', $entryParams))->assertNotFound();
+
+    $scope = $this->params + ['folder' => 'mahnungen'];
+    $url = $this->getJson(route('teaching.course-student-files.direct-warnings', $scope))
+        ->assertOk()->assertJsonCount(1)->assertJsonPath('0.name', 'edu.FLOW-Versandbestätigung-2026-12-09.pdf')->json('0.url');
+    expect($this->get($url)->assertOk()->streamedContent())->toBe($bytes);
+
+    $disk->put("$directory/$filename", 'Beschädigt');
+    $this->getJson($url)->assertConflict();
 });
 
 test('staff files are private, byte exact and idempotent through the student card routes', function (): void {

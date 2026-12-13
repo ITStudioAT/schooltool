@@ -80,9 +80,11 @@ it('lists all early-warning types together and uploads to the explicitly selecte
     wrapper.unmount()
 })
 
-it('opens the original with the course session and only offers a verified PDF for download', async () => {
-    const pdfUrl = '/api/admin/teaching/courses/18/students/71/warnings/mahnungen/2026-12-09-' + 'a'.repeat(64)
-    const filename = 'Sokrates-Original-2026-12-09.pdf'
+it.each([
+    ['Sokrates-Original-2026-12-09.pdf', ''],
+    ['edu.FLOW-Versandbestätigung-2026-12-09.pdf', '-eduflow-versandbestaetigung'],
+])('opens %s with the course session and only offers a verified PDF for download', async (filename, suffix) => {
+    const pdfUrl = `/api/admin/teaching/courses/18/students/71/warnings/mahnungen/2026-12-09-${'a'.repeat(64)}${suffix}`
     const { default: client } = await vi.importActual<typeof import('axios')>('axios')
     const api = client.create({ baseURL: window.location.origin, withCredentials: true })
     vi.mocked(axios.get).mockResolvedValueOnce({ data: { documents: [], notices: [], submissions: [] } })

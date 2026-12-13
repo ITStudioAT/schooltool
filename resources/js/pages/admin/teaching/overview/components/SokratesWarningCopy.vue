@@ -6,6 +6,8 @@
 <script setup>
 import { computed } from 'vue'
 import KiAuftragCopyButton from './KiAuftragCopyButton.vue'
+import { earlyWarningFolder, eduFlowWarningReceipt } from './earlyWarningStorage'
+import { eduFlowWarningAudience } from './eduFlowWarningAudience'
 
 const props = defineProps({
     warning: { type: String, required: true },
@@ -13,15 +15,10 @@ const props = defineProps({
     studentAccountId: { type: [Number, String], required: true },
     studentClass: { type: String, required: true },
     course: { type: Object, required: true },
+    school: { type: Object, default: null },
     date: { type: String, default: '' },
     disabled: { type: Boolean, default: false },
 })
-
-const warningFolders = {
-    'Frühwarnung: Mahnung': 'mahnungen',
-    'Frühwarnung: Leistungsabfall': 'leistungsabfall',
-    'Frühwarnung: Nicht beurteilt': 'nichtbeurteilung',
-}
 
 function singleLine(value) {
     return String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -37,14 +34,8 @@ const prompt = computed(() => {
     const subject = courseGroupTitle && classes.map(singleLine).includes(courseGroupTitle[2])
         ? courseGroupTitle[1]
         : title
-    const schoolId = singleLine(props.course.school_id)
-    const studentId = singleLine(props.studentAccountId)
-    const courseId = singleLine(props.course.id)
-    const warningFolder = Object.hasOwn(warningFolders, props.warning) ? warningFolders[props.warning] : null
-    if (!firstName || !lastName || !studentClass || !subject || !warningFolder || !/^\d{4}-\d{2}-\d{2}$/.test(props.date)
-        || ![schoolId, studentId, courseId].every((id) => /^[1-9]\d*$/.test(id))) return ''
-
-    const folder = `teaching/students/${schoolId}/user-${studentId}/documents/${warningFolder}/kurs-${courseId}/`
+    const folder = earlyWarningFolder(props.course, props.studentAccountId, props.warning)
+    if (!firstName || !lastName || !studentClass || !subject || !folder || !/^\d{4}-\d{2}-\d{2}$/.test(props.date)) return ''
 
     return [
         'Verwende für diesen Auftrag den Chat „Sokrates Bund“. Falls er schon existiert, führe den Auftrag in diesem Chat aus. Lege ihn nur an, wenn er noch fehlt.',
@@ -70,9 +61,10 @@ const prompt = computed(() => {
         'Sobald der Sokrates-Eintrag bestätigt und die Ablage in OVH verifiziert ist, bereite die passende edu.FLOW-Mitteilung für dieselbe Person vor.',
         'Lies dafür /AI 2027/10_Arbeitsbereiche/Schule/Skills/edu.FLOW/Mitteilungen erstellen/SKILL.md frisch über die authentifizierte Dropbox-API und verwende die private Vorlage „Frühwarnung“ derselben Schule.',
         'Nutze Fach, Art und Stichtag aus diesem Auftrag und hänge die unveränderte Original-PDF an.',
-        'Wähle ausschließlich die bestätigten Erziehungsberechtigten dieser Person für die verpflichtende Kenntnisnahme. Prüfe die vorgesehenen Kopien oder Benachrichtigungen an die Klassenvorstände und das Kind anhand der Vorlage, des Skills und der tatsächlichen Zuordnung.',
+        ...eduFlowWarningAudience(props.school, props.course),
         'Speichere den Vorgang als Entwurf. Zeige vor dem Versand die tatsächliche Vorschau mit vollständigem Text, Empfängern, Kopien oder Benachrichtigungen, Original-PDF und Kenntnisnahme.',
         'Halte bei der Vorschau an und warte auf meine ausdrückliche Versandfreigabe. Dieser Auftrag gibt keinen Versand frei.',
+        ...eduFlowWarningReceipt(folder, props.date),
     ].join('\n')
 })
 

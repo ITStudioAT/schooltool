@@ -20,7 +20,7 @@
                         </v-btn>
                     </nav>
                     <h3 class="text-subtitle-2 mb-2">{{ folderHeading }}</h3>
-                    <v-progress-linear v-if="directLoading" indeterminate aria-label="OVH-Originale werden geladen" />
+                    <v-progress-linear v-if="directLoading" indeterminate aria-label="Frühwarnungsdateien werden geladen" />
                     <v-alert v-if="directError" type="error" variant="tonal" density="compact" class="mb-3" role="alert">
                         {{ directError }}
                         <v-btn variant="text" @click="loadDirectWarnings">Erneut laden</v-btn>
@@ -37,21 +37,21 @@
                     </form>
                     <v-list v-if="visibleFiles.length" density="compact">
                         <template v-for="entry in visibleFiles" :key="entry.url">
-                            <v-list-item v-if="entry.originalPdf" tag="button" type="button" class="w-100 text-start"
+                            <v-list-item v-if="entry.protectedPdf" tag="button" type="button" class="w-100 text-start"
                                 :title="entry.name" :subtitle="entry.subtitle" prepend-icon="mdi-download"
-                                :disabled="openingPdf" @click="openOriginalPdf(entry)" />
+                                :disabled="openingPdf" @click="openProtectedPdf(entry)" />
                             <v-list-item v-else :href="entry.url" :title="entry.name" :subtitle="entry.subtitle"
                                 prepend-icon="mdi-download" />
                         </template>
                     </v-list>
-                    <v-progress-linear v-if="openingPdf" indeterminate aria-label="Original-PDF wird geladen" />
+                    <v-progress-linear v-if="openingPdf" indeterminate aria-label="PDF wird geladen" />
                     <p v-else-if="!visibleFiles.length && !directLoading && !directError" class="text-body-2">Dieser Ordner ist leer.</p>
                 </template>
                 <v-btn v-else variant="tonal" height="44" @click="load">Erneut laden</v-btn>
             </v-card-text>
         </v-card>
     </v-dialog>
-    <v-dialog :model-value="Boolean(pdfPreview)" @update:model-value="closePdfPreview" max-width="1000" aria-label="Original-PDF">
+    <v-dialog :model-value="Boolean(pdfPreview)" @update:model-value="closePdfPreview" max-width="1000" aria-label="PDF-Vorschau">
         <v-card v-if="pdfPreview" :title="pdfPreview.name">
             <template #append>
                 <v-btn icon="mdi-close" aria-label="PDF-Vorschau schließen" variant="text" @click="closePdfPreview" />
@@ -149,13 +149,13 @@ async function loadDirectWarnings() {
     directFiles.value = results.flatMap((result, index) => {
         const { key, label } = warningTypes[index]
         if (result.status === 'fulfilled') {
-            return result.value.data.map((entry) => ({ ...entry, folder: key, originalPdf: true }))
+            return result.value.data.map((entry) => ({ ...entry, folder: key, protectedPdf: true }))
         }
         unavailable.push(label)
         return []
     })
     if (unavailable.length) {
-        directError.value = `OVH-Originale konnten nicht geladen werden (${unavailable.join(', ')}).`
+        directError.value = `Frühwarnungsdateien konnten nicht geladen werden (${unavailable.join(', ')}).`
     }
     directLoading.value = false
 }
@@ -167,7 +167,7 @@ function closePdfPreview() {
     pdfPreview.value = null
 }
 
-async function openOriginalPdf(entry) {
+async function openProtectedPdf(entry) {
     if (openingPdf.value) return
 
     previewError.value = ''
@@ -196,8 +196,8 @@ async function openOriginalPdf(entry) {
             return
         }
         previewError.value = status === 403
-            ? 'Du hast keinen Zugriff auf diese Original-PDF.'
-            : 'Die Original-PDF konnte nicht geöffnet werden.'
+            ? 'Du hast keinen Zugriff auf diese PDF.'
+            : 'Die PDF konnte nicht geöffnet werden.'
     } finally {
         pdfRequest = null
         openingPdf.value = false

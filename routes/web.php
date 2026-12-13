@@ -150,7 +150,7 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
                 ->whereUuid('documentId')->name('course-student-files.download');
             Route::get('/courses/{course}/students/{courseStudent}/warnings/{folder}/{filename}', [CourseStudentFileController::class, 'downloadDirectWarning'])
                 ->whereIn('folder', TeachingStudentFiles::WarningFolders)
-                ->where('filename', TeachingStudentFiles::WarningFilename)->name('course-student-files.direct-warning');
+                ->where('filename', TeachingStudentFiles::WarningDocumentFilename)->name('course-student-files.direct-warning');
             Route::get('/entries/{course_student_entry}/warning', [CourseStudentEntryController::class, 'downloadSokratesPdf'])
                 ->whereNumber('course_student_entry')->name('course-student-entries.sokrates-pdf');
             Route::get('/works/{course_work}/submissions/{fileId}', [WorkSubmissionController::class, 'download'])
@@ -165,7 +165,7 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
                 ->whereNumber('course_student_entry')->name('course-student-entries.sokrates-pdf');
             Route::get('/courses/{course}/students/{courseStudent}/warnings/{folder}/{filename}', [CourseStudentFileController::class, 'downloadDirectWarning'])
                 ->whereIn('folder', TeachingStudentFiles::WarningFolders)
-                ->where('filename', TeachingStudentFiles::WarningId.'(?:\.pdf)?')->name('course-student-files.direct-warning');
+                ->where('filename', TeachingStudentFiles::WarningDocumentId.'(?:\.pdf)?')->name('course-student-files.direct-warning');
         });
 
     Route::get('/admin/teaching/{any?}', function () {

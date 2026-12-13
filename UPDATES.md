@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.56.44
+
+- Beide KI-Kopieraufträge für Frühwarnungen verlangen die Information der betroffenen Schüler:innen. Am Christian-Doppler-Gymnasium müssen auch beide festgelegten schulischen Infoempfänger in der edu.FLOW-Vorschau erscheinen.
+- Nach freigegebenem und geprüftem edu.FLOW-Versand sieht der KI-Auftrag eine separate Versandbestätigung vor. Sie ist neben dem Sokrates-Original unter „Zugehörige Dateien → Frühwarnungen“ abrufbar.
+
 ## 3.56.43
 
 - „KI-Auftrag kopieren“ ergänzt nach bestätigter Sokrates-Erfassung und geprüfter PDF-Ablage einen edu.FLOW-Entwurf mit Original-PDF, Kenntnisnahme und Vorschau zur Versandfreigabe.

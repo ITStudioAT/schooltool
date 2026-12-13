@@ -17,13 +17,17 @@
 <script setup>
 import { computed } from 'vue'
 import KiAuftragCopyButton from './KiAuftragCopyButton.vue'
+import { earlyWarningFolder, eduFlowWarningReceipt } from './earlyWarningStorage'
+import { eduFlowWarningAudience } from './eduFlowWarningAudience'
 
 const props = defineProps({
     recipients: { type: Array, required: true },
     warning: { type: String, required: true },
     student: { type: String, required: true },
+    studentAccountId: { type: [Number, String], default: null },
     studentClass: { type: String, default: '' },
     course: { type: Object, required: true },
+    school: { type: Object, default: null },
     date: { type: String, required: true },
     pdfUrl: { type: String, required: true },
     disabled: { type: Boolean, default: false },
@@ -67,12 +71,13 @@ const prompt = computed(() => {
         'Verwende den Chat „edu.FLOW“. Lege ihn nur an, wenn er noch fehlt.',
         'Nutze den edu.FLOW-Skill „Mitteilungen erstellen“ in AI 2027 und die gespeicherte private Vorlage „Frühwarnung“ dieser Schule.',
         'Bereite für genau diese Person einen Vorgang vor. Verwende Fach, Stichtag und Art aus den folgenden Angaben und hänge die unveränderte Original-PDF an.',
-        'Die Erziehungsberechtigten erhalten die Frühwarnung mit der verpflichtenden Kenntnisnahme. Informiere die Klassenvorstände und das Kind mit einer Kopie.',
+        ...eduFlowWarningAudience(props.school, props.course),
         '',
         JSON.stringify(details, null, 2),
         '',
-        'Gleiche die vorgesehenen Empfänger mit der Zuordnung in edu.FLOW ab. Melde fehlende oder abweichende Zuordnungen und kläre sie vor dem Versand.',
-        'Zeige den gespeicherten Entwurf mit Empfängern, Anhang und Kenntnisnahme zur Prüfung. Versende den Vorgang nach ausdrücklicher Freigabe und prüfe den Versandstatus.',
+        'Zeige die tatsächliche Vorschau des gespeicherten Entwurfs mit vollständigem Text, Empfängern, Kopien oder Benachrichtigungen, Original-PDF und Kenntnisnahme.',
+        'Halte bei der Vorschau an und warte auf meine ausdrückliche Versandfreigabe. Dieser Auftrag gibt keinen Versand frei.',
+        ...eduFlowWarningReceipt(earlyWarningFolder(props.course, props.studentAccountId, props.warning), props.date),
     ].join('\n')
 })
 </script>

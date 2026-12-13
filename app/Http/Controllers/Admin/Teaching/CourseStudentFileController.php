@@ -99,20 +99,20 @@ class CourseStudentFileController extends Controller
         try {
             $paths = Storage::disk(TeachingWorkSubmissions::OVH_DISK)->files($directory);
         } catch (Throwable) {
-            abort(503, 'Die Originale konnten nicht aus OVH geladen werden.');
+            abort(503, 'Die Frühwarnungsdateien konnten nicht aus OVH geladen werden.');
         }
 
         $files = [];
         foreach (array_reverse($paths) as $path) {
             $filename = basename($path);
-            if (dirname($path) !== $directory || ! preg_match('/\A'.TeachingStudentFiles::WarningFilename.'\z/', $filename)) {
+            if (dirname($path) !== $directory || ! preg_match('/\A'.TeachingStudentFiles::WarningDocumentFilename.'\z/', $filename)) {
                 continue;
             }
 
             $date = substr($filename, 0, 10);
             // Keep the authenticated URL extensionless so proxies do not treat it as a static PDF.
             $files[] = [
-                'name' => "Sokrates-Original-{$date}.pdf",
+                'name' => $this->warningDownloadName($filename),
                 'date' => $date,
                 'url' => route('teaching.course-student-files.direct-warning', [
                     'course' => $course, 'courseStudent' => $courseStudent, 'folder' => $folder,
@@ -128,15 +128,25 @@ class CourseStudentFileController extends Controller
     {
         $directory = $this->warningDirectory($course, $courseStudent, $folder);
         $filename = Str::finish($filename, '.pdf');
+        abort_unless(preg_match('/\A'.TeachingStudentFiles::WarningDocumentFilename.'\z/', $filename) === 1, 404);
         ['stream' => $stream, 'size' => $size] = TeachingWorkSubmissions::verifiedContents(
             ['disk' => TeachingWorkSubmissions::OVH_DISK, 'path' => "{$directory}/{$filename}"],
             ['sha256' => substr($filename, 11, 64)],
-            corruptMessage: 'Die gespeicherte Original-PDF stimmt nicht mit ihrer Prüfsumme überein.',
-            subject: 'Original-PDF',
+            corruptMessage: 'Die gespeicherte PDF stimmt nicht mit ihrer Prüfsumme überein.',
+            subject: 'PDF',
         );
-        $date = substr($filename, 0, 10);
 
-        return TeachingWorkSubmissions::downloadResponse($stream, $size, "Sokrates-Original-{$date}.pdf", 'application/pdf');
+        return TeachingWorkSubmissions::downloadResponse($stream, $size, $this->warningDownloadName($filename), 'application/pdf');
+    }
+
+    private function warningDownloadName(string $filename): string
+    {
+        $date = substr($filename, 0, 10);
+        $label = preg_match('/\A'.TeachingStudentFiles::WarningFilename.'\z/', $filename) === 1
+            ? 'Sokrates-Original'
+            : 'edu.FLOW-Versandbestätigung';
+
+        return "{$label}-{$date}.pdf";
     }
 
     private function warningDirectory(TeachingCourse $course, TeachingCourseStudent $courseStudent, string $folder): string
