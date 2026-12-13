@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.43
+
+- „KI-Auftrag kopieren“ ergänzt nach bestätigter Sokrates-Erfassung und geprüfter PDF-Ablage einen edu.FLOW-Entwurf mit Original-PDF, Kenntnisnahme und Vorschau zur Versandfreigabe.
+
 ## 3.56.42
 
 - Lehrkräfte können Sokrates-Originale unter „Zugehörige Dateien → Frühwarnungen“ mit ihrer laufenden Anmeldung direkt öffnen und herunterladen.
