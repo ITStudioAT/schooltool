@@ -866,10 +866,11 @@ it('copies the grading order for a confirmed assessment once the empty portal cl
 })
 
 it('keeps a saved portal upload accessible via the submission gear after the release is ended', async () => {
+    const fileId = 'c469744d-8be0-4ffc-bd0e-8aa19d426aba'
     const released = { ...work, date_for_all_groups: date, status: {
         submission_method: { channel: 'portal' },
         student_distribution: { published_at: `${date}T08:00:00Z`, student_ids: [12], ended_at: `${date}T12:00:00Z` },
-        portal_submissions: [{ id: 'test-file', student_id: 12, student_name: 'Ada Test', name: 'abgabe.txt', submitted_at: `${date}T10:00:00Z` }],
+        portal_submissions: [{ id: fileId, student_id: 12, student_name: 'Ada Test', name: 'abgabe.txt', submitted_at: `${date}T10:00:00Z` }],
     } }
     const get = vi.fn().mockResolvedValue({ data: connection })
     vi.stubGlobal('axios', { get })
@@ -881,7 +882,9 @@ it('keeps a saved portal upload accessible via the submission gear after the rel
         await action('Abgabeweg verwalten')!.trigger('click')
         await flushPromises()
         expect(wrapper.get('[role="dialog"]').text()).toContain('abgabe.txt')
-        expect(wrapper.get('[role="dialog"] [aria-label="abgabe.txt herunterladen"]').attributes('download')).toBe('abgabe.txt')
+        const download = wrapper.get('[role="dialog"] [aria-label="abgabe.txt herunterladen"]')
+        expect(download.attributes('download')).toBe('abgabe.txt')
+        expect(download.attributes('href')).toBe(`/admin/teaching/student-file-downloads/works/65/submissions/${fileId}`)
     } finally { wrapper.unmount() }
 })
 

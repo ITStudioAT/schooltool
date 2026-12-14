@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.56.47
+
+- Bestehende Konten der Schul-, Super-, Unterrichts-, Materialien- und Schülerstundenplan-Administration ohne eingerichteten Authenticator können sich vorübergehend mit ihrem Kennwort in der Verwaltung anmelden. Bereits eingerichtete Faktoren und zusätzliche Bestätigungen für sensible Aktionen werden weiterhin verlangt.
+- Gespeicherte Schülerabgaben lassen sich nach Ende der Freigabe wieder über „Abgabeweg verwalten“ herunterladen.
+- Predis auf 3.8.1 aktualisiert, um eine Schwachstelle bei der Verarbeitung von Redis-Antworten zu beheben.
+
 ## 3.56.46
 
 - Anmeldetool- und Restaurant-Administrationskonten können sich mit ihrem Kennwort in der Verwaltung anmelden, wenn das Konto keinen eingerichteten zweiten Faktor und keine weitere Rolle mit Authenticator-Pflicht hat.

@@ -450,7 +450,8 @@ it('sends a manual restaurant registration code to the configured email alias ta
     });
 });
 
-it('logs a lunch user in with a restaurant login code and stores login metadata', function () {
+it('logs a lunch user in with a restaurant login code and stores login metadata', function (bool $compatibility) {
+    config(['schooltool.temporary_admin_password_login' => $compatibility]);
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -483,7 +484,7 @@ it('logs a lunch user in with a restaurant login code and stores login metadata'
         ->and($user->login_ip)->toBe('203.0.113.11');
 
     $this->assertAuthenticatedAs($user);
-});
+})->with(['temporary login off' => false, 'temporary login on' => true]);
 
 it('rejects a different account password in restaurant login', function (string $kind) {
     Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
@@ -516,7 +517,8 @@ it('rejects a different account password in restaurant login', function (string 
     'ordinary user' => 'ordinary',
 ]);
 
-it('logs a lunch user in with the restaurant password and stores login metadata', function () {
+it('logs a lunch user in with the restaurant password and stores login metadata', function (bool $compatibility) {
+    config(['schooltool.temporary_admin_password_login' => $compatibility]);
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -545,7 +547,7 @@ it('logs a lunch user in with the restaurant password and stores login metadata'
         ->and($user->login_ip)->toBe('203.0.113.12');
 
     $this->assertAuthenticatedAs($user);
-});
+})->with(['temporary login off' => false, 'temporary login on' => true]);
 
 it('requires the second factor after password verification for a selected restaurant account', function () {
     $user = User::factory()->create([

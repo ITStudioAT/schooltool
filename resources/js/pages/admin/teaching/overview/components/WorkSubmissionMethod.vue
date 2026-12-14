@@ -42,7 +42,8 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { download, update } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkSubmissionController'
+import { update } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkSubmissionController'
+import { download } from '@/routes/browser/teaching/work-submissions'
 import { workForProgressDate } from '@/helpers/workProgress'
 
 import WorkSubmissionFields from './WorkSubmissionFields.vue'

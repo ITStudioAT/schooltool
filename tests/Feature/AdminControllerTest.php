@@ -838,7 +838,63 @@ test('allows an active specialist to sign in with a valid password when no optio
     $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
 })->with(['register_admin', 'lunch_admin']);
 
-test('keeps the enrolled authenticator or legacy email factor for specialist password logins', function (string $role, bool $authenticator) {
+test('temporarily restores password login for designated administrators and ends the session when switched off', function (array $roles) {
+    config(['schooltool.temporary_admin_password_login' => true]);
+    Notification::fake();
+    $account = $this->user->syncRoles(array_map(fn (string $role): Role => Role::findOrCreate($role, 'web'), $roles));
+    $this->withHeader('Origin', config('app.url'));
+    $identity = ['step' => 'LOGIN_ENTER_PASSWORD', 'email' => $account->email, 'school' => ['id' => $this->school->id]];
+
+    $this->postJson('/api/admin/login_step_2', ['data' => $identity + ['password' => 'wrong-password']])->assertUnauthorized();
+    $this->postJson('/api/admin/password_unknown_step_school', ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL', 'email' => $account->email, 'school_id' => $this->school->id,
+    ]])->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN');
+    $this->assertGuest('web');
+    Notification::assertNothingSent();
+
+    $payload = ['data' => $identity + ['password' => 'password123']];
+    $login = $this->postJson('/api/admin/login_step_2', $payload)->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    $this->getJson('/api/admin/navigation/profile_menu')->assertOk();
+    $this->assertAuthenticatedAs($account, 'web');
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'password', 'password' => 'password123'])->assertStatus(428);
+
+    config(['schooltool.temporary_admin_password_login' => false]);
+    Auth::forgetGuards();
+    $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
+    Auth::forgetGuards();
+    $this->postJson('/api/admin/login_step_2', $payload)->assertOk()->assertJsonPath('authenticator_enrollment', true);
+    $this->assertGuest('web');
+})->with([
+    'school administrator' => [['admin']],
+    'super administrator' => [['super_admin']],
+    'teaching administrator' => [['teaching_admin']],
+    'materials administrator' => [['materials_admin']],
+    'timetable administrator' => [['studentstimetables_admin']],
+    'multiple administration roles' => [['admin', 'studentstimetables_admin', 'lunch_user']],
+]);
+
+test('still requires authenticator enrollment for teacher and moderator roles in the Admin entry point', function (array $roles) {
+    config(['schooltool.temporary_admin_password_login' => true]);
+    Notification::fake();
+    $this->user->syncRoles($roles);
+    $this->withHeader('Origin', config('app.url'));
+
+    $this->postJson('/api/admin/login_step_2', ['data' => [
+        'step' => 'LOGIN_ENTER_PASSWORD', 'email' => $this->user->email,
+        'school' => ['id' => $this->school->id], 'password' => 'password123',
+    ]])->assertOk()->assertJsonPath('authenticator_enrollment', true);
+    $this->assertGuest('web');
+})->with([
+    'teacher' => [['teacher']],
+    'teacher with administrator role' => [['teacher', 'admin']],
+    'timetable moderator' => [['studentstimetables_moderator']],
+    'timetable moderator with administrator role' => [['studentstimetables_moderator', 'admin']],
+]);
+
+test('keeps the enrolled authenticator or legacy email factor for admin password logins', function (string $role, bool $authenticator) {
+    config(['schooltool.temporary_admin_password_login' => true]);
     Notification::fake();
     $account = User::factory()->create([
         'email' => 'specialist-factor@example.test',
@@ -869,6 +925,8 @@ test('keeps the enrolled authenticator or legacy email factor for specialist pas
     'restaurant with an authenticator' => ['lunch_admin', true],
     'registration with email MFA' => ['register_admin', false],
     'restaurant with email MFA' => ['lunch_admin', false],
+    'school administrator with an authenticator' => ['admin', true],
+    'school administrator with email MFA' => ['admin', false],
 ]);
 
 test('login allows students timetables admin and moderator roles', function (string $roleName) {

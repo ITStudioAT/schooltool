@@ -96,6 +96,7 @@ class ImpersonationSession
         return hash('sha256', json_encode([
             $user->getAuthPassword(), $user->auth_session_version, $user->school_id, $user->email,
             (bool) $user->is_2fa, $user->email_2fa,
+            $user->getRoleNames()->sort()->values()->all(),
         ], JSON_THROW_ON_ERROR));
     }
 

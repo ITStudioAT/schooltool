@@ -123,7 +123,7 @@ class RecordTeachingWorkAction
             'teaching.work-submissions.reopen' => 'submission.reopen',
             'teaching.work-submissions.copy.prepare' => 'submission.prepare_dropbox_copy',
             'teaching.work-submissions.copy.file' => 'submission.copy_file_to_dropbox',
-            'teaching.work-submissions.download' => 'submission.download',
+            'teaching.work-submissions.download', 'browser.teaching.work-submissions.download' => 'submission.download',
             'teaching.work-student-distribution' => match (true) {
                 $request->input('action') === 'end' => 'release.end',
                 $request->boolean('publish') => 'release.publish',

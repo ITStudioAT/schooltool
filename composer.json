@@ -30,7 +30,7 @@
         "phpoffice/phppresentation": "dev-master",
         "phpoffice/phpspreadsheet": "^5.7",
         "phpoffice/phpword": "^1.4",
-        "predis/predis": ">=3.8.0 <=3.8.0",
+        "predis/predis": ">=3.8.1 <=3.8.1",
         "pusher/pusher-php-server": "^7.2",
         "shipfastlabs/parsel": "^0.0.3",
         "smalot/pdfparser": "^2.12",

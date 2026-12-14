@@ -571,6 +571,24 @@ describe('saveUserData', function () {
 });
 
 describe('loginToken', function () {
+    it('logs an existing registration user into the registration portal with its email code', function (bool $compatibility) {
+        config(['schooltool.temporary_admin_password_login' => $compatibility]);
+        $user = $this->user;
+        $code = registerCodeForTest($this, $this->register, $user->email);
+
+        $this->postJson('/api/homepage/register/login_token', ['data' => [
+            'step' => 'LOGIN_TOKEN',
+            'user_id' => $user->id,
+            'school_id' => $this->school->id,
+            'register_id' => $this->register->id,
+            'email' => $user->email,
+            'token_2fa' => $code,
+        ]])->assertOk()->assertJsonPath('step', 'OK');
+
+        $this->assertAuthenticatedAs($user, 'register');
+        $this->assertGuest('web');
+    })->with(['temporary login off' => false, 'temporary login on' => true]);
+
     it('logs in user with valid token', function () {
         $user = User::factory()->create([
             'school_id' => $this->school->id,
