@@ -283,7 +283,7 @@ test('privileged users enroll a real authenticator before gaining access', funct
     $this->travel(31)->minutes();
     Auth::forgetGuards();
     $this->getJson('/api/admin/two-factor-authentication')->assertUnauthorized();
-})->with(['admin', 'super_admin', 'register_admin', 'teaching_admin', 'materials_admin', 'lunch_admin', 'studentstimetables_admin']);
+})->with(['admin', 'super_admin', 'teacher', 'teaching_admin', 'materials_admin', 'studentstimetables_admin']);
 
 test('unknown password email code still requires the configured authenticator or recovery code', function (string $factor) {
     Notification::fake();
@@ -355,10 +355,10 @@ test('changing an existing profile password requires a fresh dedicated password 
     Notification::assertNothingSent();
 });
 
-test('a same-school admin can invite a passwordless specialist without granting a session before MFA enrollment', function () {
+test('a same-school admin can invite a specialist to set a first password without granting a session', function (string $roleName, bool $requiresEnrollment) {
     Notification::fake();
     $actor = confirmedTwoFactorUser($this->user);
-    $role = Role::findOrCreate('teaching_admin', 'web');
+    $role = Role::findOrCreate($roleName, 'web');
     $specialist = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -405,12 +405,22 @@ test('a same-school admin can invite a passwordless specialist without granting 
         ->and($specialist->fresh()->hasCurrentMailboxProof())->toBeTrue()
         ->and($specialist->fresh()->hasEnabledTwoFactorAuthentication())->toBeFalse();
     $this->postJson('/api/admin/specialist-setup/start', $invitation)->assertUnprocessable();
-    $this->postJson('/api/admin/login_step_2', ['data' => [
+    $login = $this->postJson('/api/admin/login_step_2', ['data' => [
         'step' => 'LOGIN_ENTER_PASSWORD', 'email' => $specialist->email, 'school' => ['id' => $this->school->id],
         'password' => $password,
-    ]])->assertOk()->assertJsonPath('authenticator_enrollment', true);
-    $this->assertGuest('web');
-});
+    ]])->assertOk();
+    if ($requiresEnrollment) {
+        $login->assertJsonPath('authenticator_enrollment', true);
+        $this->assertGuest('web');
+    } else {
+        $login->assertJsonPath('step', 'LOGIN_SUCCESS');
+        $this->assertAuthenticatedAs($specialist, 'web');
+    }
+})->with([
+    'teaching administration' => ['teaching_admin', true],
+    'registration administration' => ['register_admin', false],
+    'restaurant administration' => ['lunch_admin', false],
+]);
 
 test('confirmed users are staged and must provide a valid authenticator code', function () {
     confirmedTwoFactorUser($this->user);

@@ -99,7 +99,9 @@ class AdminService
             ->where('school_id', $data['school']['id'])
             ->first();
 
-        return $this->completeLogin($user, $this->resolveRemember($data));
+        abort_if($user->is_2fa, 423, 'Bitte bestätigen Sie den zweiten Faktor für diese Anmeldung.');
+
+        return $this->completeLogin($user, $this->resolveRemember($data), adminPasswordVerified: true);
     }
 
     public function login2Fa(array $data): User
@@ -114,13 +116,13 @@ class AdminService
             $user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, $data['token_2fa'], session()->getId(),
         ), 423, 'Der Token ist ungültig oder abgelaufen.');
 
-        return $this->completeLogin($user, $this->resolveRemember($data));
+        return $this->completeLogin($user, $this->resolveRemember($data), adminPasswordVerified: true);
     }
 
     public function passwordEmailStep(array $data, PrivilegedAuthenticatorEnrollment $enrollment): array
     {
         $user = $this->findUserByEmailAndSchool($data['email'], $data['school']['id']);
-        if ($user->requiresAuthenticator()) {
+        if ($user->requiresAuthenticator() && ! $user->allowsAdminPasswordSession()) {
             return $enrollment->begin($user, $data['token_2fa']);
         }
 
@@ -278,7 +280,7 @@ class AdminService
             if (app(AdminPasskeys::class)->required($user)) {
                 $data['passkey_required'] = true;
             }
-        } elseif ($user->requiresAuthenticator()) {
+        } elseif ($user->requiresAuthenticator() && ! $user->allowsAdminPasswordSession()) {
             abort_if(Auth::guard('web')->check(), 409, 'Bitte melden Sie sich zuerst ab.');
             $address = app(PrivilegedAuthenticatorEnrollment::class)->verifiedAddress($user);
             $this->sendEmailCode($user, AdminEmailCodePurpose::AuthenticatorEnrollment, $address,
@@ -296,11 +298,12 @@ class AdminService
         return $data;
     }
 
-    public function completeLogin(User $user, bool $remember = false, bool $authenticatorVerified = false): User
+    public function completeLogin(User $user, bool $remember = false, bool $authenticatorVerified = false, bool $adminPasswordVerified = false): User
     {
         $this->validateUserCanLogin($user);
         $privileged = $user->needsAuthenticatorSession();
-        abort_if($privileged && (! $authenticatorVerified || ! $user->hasEnabledTwoFactorAuthentication()), 423,
+        $adminPasswordSession = $adminPasswordVerified && $user->allowsAdminPasswordSession();
+        abort_if($privileged && ! $adminPasswordSession && (! $authenticatorVerified || ! $user->hasEnabledTwoFactorAuthentication()), 423,
             'Bitte melden Sie sich über die Admin-Anmeldung mit Ihrer Authenticator-App an.');
         if (! $user->schoolyear_id) {
             app(SchoolyearService::class)->ensureActualSchoolyearForUser($user);
@@ -317,6 +320,8 @@ class AdminService
         session()->regenerate();
         if ($authenticatorVerified) {
             app(ImpersonationSession::class)->rememberMfa(request()->session(), $user);
+        } elseif ($adminPasswordSession) {
+            app(ImpersonationSession::class)->rememberAdminPasswordSession(request()->session(), $user);
         }
         if (request()->is('api/admin/*')) {
             app(HopperAuthentication::class)->recordDirectLogin(request()->session(), $user);

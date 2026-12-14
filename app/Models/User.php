@@ -172,6 +172,8 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
         'studentstimetables_moderator',
     ];
 
+    private const PASSWORD_LOGIN_ADMIN_ROLES = ['register_admin', 'lunch_admin'];
+
     use TwoFactorAuthenticatable {
         hasEnabledTwoFactorAuthentication as private hasStandaloneAuthenticator;
         recoveryCodes as private standaloneRecoveryCodes;
@@ -569,6 +571,13 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
     public function requiresAuthenticator(): bool
     {
         return $this->hasAnyRole(['admin', 'super_admin', 'teacher', ...self::SPECIALIST_ADMIN_ROLES]);
+    }
+
+    public function allowsAdminPasswordSession(): bool
+    {
+        return $this->hasAnyRole(self::PASSWORD_LOGIN_ADMIN_ROLES)
+            && ! $this->hasAnyRole(['admin', 'super_admin', 'teacher', ...array_diff(self::SPECIALIST_ADMIN_ROLES, self::PASSWORD_LOGIN_ADMIN_ROLES)])
+            && ! $this->hasEnabledTwoFactorAuthentication();
     }
 
     public function needsAuthenticatorSession(): bool

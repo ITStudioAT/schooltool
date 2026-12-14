@@ -802,39 +802,74 @@ test('login step 2 keeps remember token empty when remember is false', function 
     expect($this->user->remember_token)->toBeNull();
 });
 
-test('login step 2 allows lunch admin role', function () {
-    $lunchAdmin = User::factory()->create([
-        'email' => 'lunch-admin@example.com',
+test('allows an active specialist to sign in with a valid password when no optional factor is enabled', function (string $role) {
+    Notification::fake();
+    $account = User::factory()->create([
+        'email' => 'specialist@example.test',
         'password' => Hash::make('password123'),
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'confirmed_at' => now(),
-        'email_verified_at' => now(),
+        'email_verified_at' => null,
         'is_active' => true,
-    ]);
-    $lunchAdmin->assignRole('lunch_admin');
+    ])->assignRole($role);
+    $this->withHeader('Origin', config('app.url'));
 
-    $data = [
-        'data' => [
-            'step' => 'LOGIN_ENTER_PASSWORD',
-            'email' => $lunchAdmin->email,
-            'password' => 'password123',
-            'remember' => false,
-            'school' => [
-                'id' => $this->school->id,
-            ],
-        ],
-    ];
-
-    $response = $this->postJson('/api/admin/login_step_2', $data);
-
-    $response->assertSuccessful()
-        ->assertJson([
-            'step' => 'LOGIN_ENTER_TOKEN',
-            'authenticator_enrollment' => true,
-        ]);
+    $identity = ['step' => 'LOGIN_ENTER_PASSWORD', 'email' => $account->email, 'school' => ['id' => $this->school->id]];
+    $this->postJson('/api/admin/login_step_2', ['data' => $identity])->assertUnprocessable();
+    $this->postJson('/api/admin/login_step_2', ['data' => $identity + ['password' => 'wrong-password']])->assertUnauthorized();
+    $this->postJson('/api/admin/password_unknown_step_school', ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL', 'email' => $account->email, 'school_id' => $this->school->id,
+    ]])->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN');
     $this->assertGuest('web');
-});
+    Notification::assertNothingSent();
+
+    $login = $this->postJson('/api/admin/login_step_2', ['data' => $identity + ['password' => 'password123', 'remember' => true]])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS')->assertJsonMissingPath('password');
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    $this->getJson('/api/admin/navigation/profile_menu')->assertOk();
+    $this->assertAuthenticatedAs($account, 'web');
+    expect($account->fresh()->remember_token)->toBeNull();
+    $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'password', 'password' => 'password123'])->assertStatus(428);
+
+    $account->assignRole('teacher');
+    Auth::forgetGuards();
+    $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
+})->with(['register_admin', 'lunch_admin']);
+
+test('keeps the enrolled authenticator or legacy email factor for specialist password logins', function (string $role, bool $authenticator) {
+    Notification::fake();
+    $account = User::factory()->create([
+        'email' => 'specialist-factor@example.test',
+        'password' => Hash::make('password123'),
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'is_2fa' => ! $authenticator,
+        'email_2fa' => $authenticator ? null : 'factor@example.test',
+    ])->assignRole($role);
+    $secret = $authenticator ? enrollTestAuthenticator($account) : null;
+    $this->withHeader('Origin', config('app.url'));
+
+    $payload = ['email' => $account->email, 'password' => 'password123', 'school' => ['id' => $this->school->id]];
+    $challenge = $this->postJson('/api/admin/login_step_2', ['data' => $payload + ['step' => 'LOGIN_ENTER_PASSWORD']])
+        ->assertOk()->assertJsonPath('step', $authenticator ? 'LOGIN_ENTER_TWO_FACTOR' : 'LOGIN_ENTER_TOKEN')
+        ->assertJsonMissingPath('authenticator_enrollment');
+    carryAdminSessionCookie($this, $challenge);
+    $this->assertGuest('web');
+    $login = $authenticator
+        ? $this->postJson('/api/admin/two-factor-challenge', ['code' => (new Google2FA)->getCurrentOtp($secret)])
+        : $this->postJson('/api/admin/login_step_3', ['data' => $payload + ['step' => 'LOGIN_ENTER_TOKEN', 'token_2fa' => lastAdminEmailCode()]]);
+    carryAdminSessionCookie($this, $login->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS'));
+    Auth::forgetGuards();
+    $this->getJson('/api/admin/navigation/profile_menu')->assertOk();
+    $this->assertAuthenticatedAs($account, 'web');
+})->with([
+    'registration with an authenticator' => ['register_admin', true],
+    'restaurant with an authenticator' => ['lunch_admin', true],
+    'registration with email MFA' => ['register_admin', false],
+    'restaurant with email MFA' => ['lunch_admin', false],
+]);
 
 test('login allows students timetables admin and moderator roles', function (string $roleName) {
     Role::firstOrCreate(['name' => $roleName, 'guard_name' => 'web']);

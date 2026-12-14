@@ -19,6 +19,8 @@ class ImpersonationSession
 
     private const MFA = 'impersonation.verified_mfa';
 
+    private const ADMIN_PASSWORD = 'auth.admin_password_session';
+
     private const MFA_MINUTES = 10;
 
     private const SESSION_MINUTES = 15;
@@ -63,7 +65,44 @@ class ImpersonationSession
             return false;
         }
 
-        $localPersistent = $proofKey === self::MFA && LocalDevelopmentRequest::allowsPersistentSession(request());
+        return $this->refreshBrowserProof($session, $proofKey, $proof, $proofKey === self::MFA);
+    }
+
+    public function rememberAdminPasswordSession(Session $session, User $user): void
+    {
+        $now = now()->timestamp;
+        $session->put(self::ADMIN_PASSWORD, [
+            'actor_id' => $user->id,
+            'credentials' => $this->adminPasswordFingerprint($user),
+            'authenticated_at' => $now,
+            'last_activity_at' => $now,
+            'local_persistent' => LocalDevelopmentRequest::allowsPersistentSession(request()),
+        ]);
+    }
+
+    public function authorizeAdminPasswordSession(Session $session, User $user): bool
+    {
+        $proof = $session->get(self::ADMIN_PASSWORD);
+
+        return ! $session->has(self::STATE) && $user->allowsAdminPasswordSession()
+            && is_array($proof) && ($proof['actor_id'] ?? null) === $user->id
+            && is_string($proof['credentials'] ?? null)
+            && hash_equals($this->adminPasswordFingerprint($user), $proof['credentials'])
+            && $this->refreshBrowserProof($session, self::ADMIN_PASSWORD, $proof, allowLocalPersistence: true);
+    }
+
+    private function adminPasswordFingerprint(User $user): string
+    {
+        return hash('sha256', json_encode([
+            $user->getAuthPassword(), $user->auth_session_version, $user->school_id, $user->email,
+            (bool) $user->is_2fa, $user->email_2fa,
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    private function refreshBrowserProof(Session $session, string $proofKey, array $proof, bool $allowLocalPersistence): bool
+    {
+        $now = now()->timestamp;
+        $localPersistent = $allowLocalPersistence && LocalDevelopmentRequest::allowsPersistentSession(request());
         $expired = ($proof['authenticated_at'] ?? 0) <= $now - 12 * 60 * 60
             || ($proof['last_activity_at'] ?? 0) <= $now - 30 * 60;
         if ($expired && (! $localPersistent || ($proof['local_persistent'] ?? false) !== true)) {
@@ -168,7 +207,7 @@ class ImpersonationSession
     public function clearPreviousMfa(Login $event): void
     {
         if ($event->guard === 'web' && request()->hasSession()) {
-            request()->session()->forget([self::MFA, self::STATE.'.actor_mfa']);
+            request()->session()->forget([self::MFA, self::STATE.'.actor_mfa', self::ADMIN_PASSWORD]);
         }
     }
 

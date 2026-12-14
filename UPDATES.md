@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.46
+
+- Anmeldetool- und Restaurant-Administrationskonten können sich mit ihrem Kennwort in der Verwaltung anmelden, wenn das Konto keinen eingerichteten zweiten Faktor und keine weitere Rolle mit Authenticator-Pflicht hat.
+
 ## 3.56.45
 
 - Die Versionsanzeige in Schooltool entspricht wieder dem veröffentlichten Stand.
