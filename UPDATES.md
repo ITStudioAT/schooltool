@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.52
+
+- Die Versionsanzeige entspricht wieder dem veröffentlichten Stand. Der Patch enthält die korrigierte Belegzuordnung aus 3.56.51.
+
 ## 3.56.51
 
 - Frühwarnungen erkennen Sokrates- und edu.FLOW-Belege aus demselben Kurs auch bei bis zu sieben Tagen Datumsabweichung, sofern die Zuordnung eindeutig ist. Bei unklarer Zuordnung zeigt die Karte das Belegdatum und „Zuordnung offen“.
