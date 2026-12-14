@@ -43,3 +43,83 @@ it('matches Sokrates and edu.FLOW evidence independently by warning type and dat
         get.mockRestore()
     }
 })
+
+it('confirms nearby evidence in the same folder when the warning is unique', async () => {
+    const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: [
+        { date: '2026-12-09', name: 'Sokrates-Original-2026-12-09.pdf' },
+        { date: '2026-12-08', name: 'edu.FLOW-Versandbestätigung-2026-12-08.pdf' },
+    ] })
+    const wrapper = mount(CourseStudentEarlyWarnings, {
+        props: {
+            courseId: 18,
+            membershipId: 71,
+            warnings: [{ entry: { id: 1 }, date: '2026-12-11', label: 'Mahnung', folder: 'mahnungen' }],
+        },
+        global: { stubs: { 'v-icon': true } },
+    })
+
+    try {
+        await flushPromises()
+        const text = wrapper.text()
+        expect(text).toContain('Sokrates · Eingetragen')
+        expect(text).toContain('edu.FLOW · Versand belegt')
+        expect(text).not.toContain('Ohne Beleg')
+    } finally {
+        wrapper.unmount()
+        get.mockRestore()
+    }
+})
+
+it('does not confirm evidence more than seven days away', async () => {
+    const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: [
+        { date: '2026-12-04', name: 'Sokrates-Original-2026-12-04.pdf' },
+        { date: '2026-12-03', name: 'edu.FLOW-Versandbestätigung-2026-12-03.pdf' },
+    ] })
+    const wrapper = mount(CourseStudentEarlyWarnings, {
+        props: {
+            courseId: 18,
+            membershipId: 71,
+            warnings: [{ entry: { id: 1 }, date: '2026-12-11', label: 'Mahnung', folder: 'mahnungen' }],
+        },
+        global: { stubs: { 'v-icon': true } },
+    })
+
+    try {
+        await flushPromises()
+        expect(wrapper.text()).toContain('Sokrates · Eingetragen')
+        expect(wrapper.text()).toContain('edu.FLOW · Beleg vom 03.12.2026 · Zuordnung offen')
+    } finally {
+        wrapper.unmount()
+        get.mockRestore()
+    }
+})
+
+it('keeps earlier evidence unassigned when multiple warnings of the same type could match', async () => {
+    const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: [
+        { date: '2026-12-09', name: 'Sokrates-Original-2026-12-09.pdf' },
+        { date: '2026-12-08', name: 'edu.FLOW-Versandbestätigung-2026-12-08.pdf' },
+    ] })
+    const wrapper = mount(CourseStudentEarlyWarnings, {
+        props: {
+            courseId: 18,
+            membershipId: 71,
+            warnings: [
+                { entry: { id: 1 }, date: '2026-12-11', label: 'Mahnung', folder: 'mahnungen' },
+                { entry: { id: 2 }, date: '2026-12-12', label: 'Mahnung', folder: 'mahnungen' },
+            ],
+        },
+        global: { stubs: { 'v-icon': true } },
+    })
+
+    try {
+        await flushPromises()
+        const text = wrapper.text()
+        expect(text).toContain('Sokrates · Beleg vom 09.12.2026 · Zuordnung offen')
+        expect(text).toContain('edu.FLOW · Beleg vom 08.12.2026 · Zuordnung offen')
+        expect(text).not.toContain('Eingetragen')
+        expect(text).not.toContain('Versand belegt')
+    } finally {
+        wrapper.unmount()
+        get.mockRestore()
+    }
+})

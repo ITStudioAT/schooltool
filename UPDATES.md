@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.51
+
+- Frühwarnungen erkennen Sokrates- und edu.FLOW-Belege aus demselben Kurs auch bei bis zu sieben Tagen Datumsabweichung, sofern die Zuordnung eindeutig ist. Bei unklarer Zuordnung zeigt die Karte das Belegdatum und „Zuordnung offen“.
+
 ## 3.56.50
 
 - Livewire auf 4.4.12 aktualisiert, um eine Schwachstelle in der Zugriffskontrolle zu beheben. Der Patch enthält auch die Änderungen aus 3.56.49.

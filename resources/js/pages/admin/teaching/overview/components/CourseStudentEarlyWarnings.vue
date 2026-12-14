@@ -15,10 +15,10 @@
             </div>
             <div class="student-early-warning-statuses">
                 <span :class="{ 'student-early-warning-confirmed': sokratesConfirmed(warning) }">
-                    Sokrates · {{ sokratesConfirmed(warning) ? 'Eingetragen' : evidenceStatus(warning) }}
+                    Sokrates · {{ sokratesConfirmed(warning) ? 'Eingetragen' : evidenceStatus(warning, 'Sokrates-Original') }}
                 </span>
                 <span :class="{ 'student-early-warning-confirmed': dispatchConfirmed(warning) }">
-                    edu.FLOW · {{ dispatchConfirmed(warning) ? 'Versand belegt' : evidenceStatus(warning) }}
+                    edu.FLOW · {{ dispatchConfirmed(warning) ? 'Versand belegt' : evidenceStatus(warning, 'edu.FLOW-Versandbestätigung') }}
                 </span>
             </div>
         </div>
@@ -38,6 +38,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['open'])
 
+const evidenceDateToleranceMs = 7 * 24 * 60 * 60 * 1000
 const filesByFolder = ref({})
 const folders = computed(() => [...new Set(props.warnings.filter(warning => warning.date).map(warning => warning.folder))]
     .sort().join(','))
@@ -60,8 +61,24 @@ watch([() => props.courseId, () => props.membershipId, folders], ([course, cours
 }, { immediate: true })
 
 function hasDocument(warning, name) {
-    return filesByFolder.value[warning.folder]?.some(file =>
-        file.date === warning.date && file.name === `${name}-${warning.date}.pdf`) ?? false
+    const files = filesByFolder.value[warning.folder]
+    if (!warning.date || !files) return false
+
+    return files.some(file => isEvidenceForSource(file, name) && matchesWarningDate(file, warning))
+}
+
+function isEvidenceForSource(file, name) {
+    return Boolean(file.date) && file.name === `${name}-${file.date}.pdf`
+}
+
+function matchesWarningDate(file, warning) {
+    if (file.date === warning.date) return true
+
+    const fileDate = Date.parse(file.date)
+    const nearbyWarnings = props.warnings.filter(candidate =>
+        candidate.folder === warning.folder && Math.abs(Date.parse(candidate.date) - fileDate) <= evidenceDateToleranceMs)
+
+    return nearbyWarnings.length === 1 && nearbyWarnings[0] === warning
 }
 
 function sokratesConfirmed(warning) {
@@ -72,11 +89,24 @@ function dispatchConfirmed(warning) {
     return hasDocument(warning, 'edu.FLOW-Versandbestätigung')
 }
 
-function evidenceStatus(warning) {
+function evidenceStatus(warning, name) {
     if (!props.membershipId || !warning.date) return 'Ohne Beleg'
     const files = filesByFolder.value[warning.folder]
     if (files === undefined) return 'Wird geprüft'
-    return files === null ? 'Prüfung fehlgeschlagen' : 'Ohne Beleg'
+    if (files === null) return 'Prüfung fehlgeschlagen'
+
+    const sameFolderWarnings = props.warnings.filter(candidate => candidate.folder === warning.folder)
+    const otherDates = [...new Set(files
+        .filter(file => isEvidenceForSource(file, name)
+            && !sameFolderWarnings.some(candidate => matchesWarningDate(file, candidate)))
+        .map(file => file.date))]
+        .sort()
+        .reverse()
+        .map(date => date.split('-').reverse().join('.'))
+
+    if (!otherDates.length) return 'Ohne Beleg'
+    const label = otherDates.length === 1 ? 'Beleg vom' : 'Belege vom'
+    return `${label} ${otherDates.join(', ')} · Zuordnung offen`
 }
 </script>
 
