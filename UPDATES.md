@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.50
+
+- Livewire auf 4.4.12 aktualisiert, um eine Schwachstelle in der Zugriffskontrolle zu beheben. Der Patch enthält auch die Änderungen aus 3.56.49.
+
 ## 3.56.49
 
 - Frühwarnungen stehen direkt beim Namen. In der Kurstabelle genügt eine anklickbare Zeile. Die Schülerübersicht zeigt die getrennten Nachweise für Sokrates und edu.FLOW.
