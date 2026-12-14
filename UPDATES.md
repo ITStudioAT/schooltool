@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.56.49
+
+- Frühwarnungen stehen direkt beim Namen. In der Kurstabelle genügt eine anklickbare Zeile. Die Schülerübersicht zeigt die getrennten Nachweise für Sokrates und edu.FLOW.
+- Die KI-Kopieraufträge nennen die verfügbaren Namen und E-Mail-Adressen. Beide Eltern erhalten die Mitteilung zur Kenntnisnahme. Schüler:innen und alle Klassenvorstände der Klasse sind als Kopie vorgesehen.
+- Die lokale Unterrichtssynchronisation überträgt das Exportprogramm über die SSH-Standardeingabe. Damit funktioniert die Vorschau auch, wenn das Programm die Längengrenze der Windows-Kommandozeile überschreitet.
+
 ## 3.56.48
 
 - Beim Releasewechsel bleiben Frontend-Dateien der vorherigen Version für bereits geöffnete Seiten verfügbar. Wenn Schooltool eine Seite trotzdem nicht laden kann, erscheint ein Hinweis mit einem Link zum Neuladen.

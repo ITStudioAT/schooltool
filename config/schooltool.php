@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '3.56.48',
+    'version' => '3.56.49',
     'temporary_admin_password_login' => filter_var(env(
         'SCHOOLTOOL_TEMPORARY_ADMIN_PASSWORD_LOGIN',
         env('APP_ENV') === 'production' && rtrim((string) env('APP_URL', ''), '/') === 'https://schooltool.at',

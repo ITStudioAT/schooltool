@@ -96,14 +96,20 @@ class CourseStudentFileController extends Controller
     public function directWarnings(TeachingCourse $course, TeachingCourseStudent $courseStudent, string $folder): JsonResponse
     {
         $directory = $this->warningDirectory($course, $courseStudent, $folder);
+        $paths = [];
         try {
-            $paths = Storage::disk(TeachingWorkSubmissions::OVH_DISK)->files($directory);
+            foreach (Storage::disk(TeachingWorkSubmissions::OVH_DISK)->getDriver()->listContents($directory, false) as $file) {
+                if ($file->isFile() && $file->fileSize() > 0) {
+                    $paths[] = $file->path();
+                }
+            }
         } catch (Throwable) {
             abort(503, 'Die Frühwarnungsdateien konnten nicht aus OVH geladen werden.');
         }
 
         $files = [];
-        foreach (array_reverse($paths) as $path) {
+        rsort($paths, SORT_STRING);
+        foreach ($paths as $path) {
             $filename = basename($path);
             if (dirname($path) !== $directory || ! preg_match('/\A'.TeachingStudentFiles::WarningDocumentFilename.'\z/', $filename)) {
                 continue;

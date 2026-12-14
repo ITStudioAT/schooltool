@@ -322,6 +322,53 @@ test('configured recipients can be previewed before an entry is created', functi
     $this->assertDatabaseCount('teaching_course_student_entries', 0);
 });
 
+test('the edu.FLOW preview lists both parents and all class heads before saving', function (): void {
+    Mail::fake();
+    $this->entry->delete();
+    $this->definition->update(['short_name' => 'FW', 'category' => 'Weitere', 'has_notifications' => false]);
+    $this->import->update(['father_email' => 'mother@example.test']);
+    $classHeads = collect(['Anna', 'Bela', 'Clara'])->map(function (string $name): User {
+        $head = User::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'first_name' => $name,
+            'last_name' => 'Beispiel',
+            'email' => strtolower($name).'@example.test',
+            'is_active' => true,
+        ]);
+        $head->assignRole('teacher');
+        TeachingClassHead::query()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'class_name' => '2A',
+            'user_id' => $head->id,
+        ]);
+
+        return $head;
+    });
+    $url = '/api/admin/teaching/course_student_entry_notification_recipients?'.http_build_query([
+        'course_id' => $this->course->id,
+        'user_id' => $this->student->id,
+        'type' => 'FW',
+        'channel' => 'eduflow',
+    ]);
+
+    $response = $this->getJson($url)->assertOk()->assertJsonCount(6, 'data')
+        ->assertJsonPath('data.0.recipient_label', 'Maria Muster')
+        ->assertJsonPath('data.1.recipient_label', 'Max Muster')
+        ->assertJsonPath('data.1.email', 'mother@example.test')
+        ->assertJsonPath('data.5.email', 'student@example.test');
+    expect($response->json('data.0.key'))->not->toBe($response->json('data.1.key'));
+    foreach ($classHeads as $head) {
+        $response->assertJsonFragment(['recipient_type' => 'class_teacher', 'recipient_label' => $head->full_name, 'email' => $head->email]);
+    }
+
+    $this->import->update(['father_email' => null]);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.1.available', false)->assertJsonPath('data.1.recipient_label', 'Max Muster');
+    $this->assertDatabaseCount('teaching_course_student_entries', 0);
+    Mail::assertNothingSent();
+});
+
 test('recipient previews reject students from another school', function () {
     $otherStudent = User::factory()->create([
         'school_id' => School::factory()->create()->id,

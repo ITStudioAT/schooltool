@@ -138,7 +138,7 @@ class TeachingCourseStudentEntryNotificationService
         $import = $this->recipientImport($course, $student);
 
         return $this->resolveRecipients($course, $student, ['parents', 'class_teacher', 'student'], $import,
-            $this->mayAccessParents($course, $actor, $import), includeClassHeadNames: true);
+            $this->mayAccessParents($course, $actor, $import), includeRecipientDetails: true);
     }
 
     /** @param array<int, string> $recipientKeys */
@@ -264,14 +264,14 @@ class TeachingCourseStudentEntryNotificationService
      *     available: bool,
      * }>
      */
-    private function resolveRecipients(TeachingCourse $course, User $student, array $configuredTypes, ?Import116 $import, bool $mayAccessParents, bool $includeClassHeadNames = false): array
+    private function resolveRecipients(TeachingCourse $course, User $student, array $configuredTypes, ?Import116 $import, bool $mayAccessParents, bool $includeRecipientDetails = false): array
     {
         $recipients = [];
 
         foreach ($configuredTypes as $recipientType) {
             $resolvedForType = match ($recipientType) {
-                'class_teacher' => $this->classTeacherRecipients($course, $student, $import, $includeClassHeadNames),
-                'parents' => $mayAccessParents ? $this->parentRecipients($import) : [],
+                'class_teacher' => $this->classTeacherRecipients($course, $student, $import, $includeRecipientDetails),
+                'parents' => $mayAccessParents ? $this->parentRecipients($import, $includeRecipientDetails) : [],
                 'student' => $this->studentRecipients($student, $import),
                 default => [],
             };
@@ -347,16 +347,20 @@ class TeachingCourseStudentEntryNotificationService
                 ->get(['id', 'first_name', 'last_name', 'email'])
                 ->keyBy('id');
 
-            return $assignedIds
-                ->map(fn (int $id): ?User => $teachers->get($id))
-                ->filter(fn (?User $teacher): bool => $teacher !== null && $this->isUsableEmail($teacher->email))
-                ->values()
-                ->map(function (User $teacher, int $index) use ($includeNames): array {
-                    $role = $index === 0 ? 'Klassenvorstand' : 'Klassenvorstand '.($index + 1);
-                    $name = trim("{$teacher->first_name} {$teacher->last_name}");
+            if (! $includeNames) {
+                $assignedIds = $assignedIds->filter(fn (int $id): bool => $this->isUsableEmail($teachers->get($id)?->email))->values();
+            }
 
-                    return $this->availableRecipient('class_teacher', $includeNames && $name !== '' ? $name : $role, $teacher->email);
-                })
+            return $assignedIds->map(function (int $id, int $index) use ($teachers, $includeNames): array {
+                $role = $index === 0 ? 'Klassenvorstand' : 'Klassenvorstand '.($index + 1);
+                $teacher = $teachers->get($id);
+                $label = $includeNames && $teacher ? ($teacher->full_name ?: $role) : $role;
+                if (! $teacher || ! $this->isUsableEmail($teacher->email)) {
+                    return $this->missingRecipient('class_teacher', $label, (string) $id);
+                }
+
+                return $this->availableRecipient('class_teacher', $label, $teacher->email);
+            })
                 ->all();
         }
 
@@ -382,16 +386,30 @@ class TeachingCourseStudentEntryNotificationService
     }
 
     /** @return array<int, array<string, mixed>> */
-    private function parentRecipients(?Import116 $import): array
+    private function parentRecipients(?Import116 $import, bool $includeBothParents = false): array
     {
         if (! $import) {
             return [];
         }
 
-        return collect([
-            ['label' => trim((string) $import->mother_name) ?: 'Mutter', 'email' => $import->mother_email],
-            ['label' => trim((string) $import->father_name) ?: 'Vater', 'email' => $import->father_email],
-        ])
+        $parents = collect([
+            'Mutter' => ['label' => trim((string) $import->mother_name) ?: 'Mutter', 'email' => $import->mother_email],
+            'Vater' => ['label' => trim((string) $import->father_name) ?: 'Vater', 'email' => $import->father_email],
+        ]);
+        if ($includeBothParents) {
+            return $parents->map(function (array $parent, string $role): array {
+                if (! $this->isUsableEmail($parent['email'])) {
+                    return $this->missingRecipient('parents', $parent['label'], $role);
+                }
+
+                $recipient = $this->availableRecipient('parents', $parent['label'], $parent['email']);
+                $recipient['key'] = hash('sha256', $recipient['key']."|{$role}");
+
+                return $recipient;
+            })->values()->all();
+        }
+
+        return $parents
             ->filter(fn (array $parent): bool => $this->isUsableEmail($parent['email']))
             ->map(fn (array $parent): array => $this->availableRecipient('parents', $parent['label'], $parent['email']))
             ->values()
@@ -428,13 +446,13 @@ class TeachingCourseStudentEntryNotificationService
     }
 
     /** @return array{key: string, recipient_type: string, group_label: string, recipient_label: string, email: null, available: bool} */
-    private function missingRecipient(string $recipientType): array
+    private function missingRecipient(string $recipientType, string $label = 'Keine E-Mail-Adresse vorhanden', string $identifier = ''): array
     {
         return [
-            'key' => hash('sha256', "missing|{$recipientType}"),
+            'key' => hash('sha256', "missing|{$recipientType}".($identifier === '' ? '' : "|{$identifier}")),
             'recipient_type' => $recipientType,
             'group_label' => $this->groupLabel($recipientType),
-            'recipient_label' => 'Keine E-Mail-Adresse vorhanden',
+            'recipient_label' => $label,
             'email' => null,
             'available' => false,
         ];

@@ -127,12 +127,25 @@ function Get-SchooltoolRemoteGuard {
 }
 
 function Invoke-SchooltoolRemote {
-    param([object]$Target, [string]$Command)
+    param([object]$Target, [string]$Command, [string]$AsciiInput)
 
     Start-SchooltoolSshAgent
     $executable = Get-SchooltoolSshExecutable 'ssh'
     $options = @($Target.Options)
-    & $executable @options -T -- $Target.Ssh ((Get-SchooltoolRemoteGuard $Target) + $Command)
+    $remoteCommand = (Get-SchooltoolRemoteGuard $Target) + $Command
+    if ($PSBoundParameters.ContainsKey('AsciiInput')) {
+        $OutputEncoding = [System.Text.Encoding]::ASCII
+        $ErrorActionPreference = 'Continue'
+        $inputEncoding = [Console]::InputEncoding
+        try {
+            # Windows PowerShell can prepend the console's input BOM to a redirected native pipe.
+            [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+            $AsciiInput | & $executable @options -T -- $Target.Ssh $remoteCommand
+        }
+        finally { [Console]::InputEncoding = $inputEncoding }
+    } else {
+        & $executable @options -T -- $Target.Ssh $remoteCommand
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "SSH operation for $($Target.Site) failed (exit $LASTEXITCODE). Check the application account, unlocked key and verified host key. A failed deployment may require recovery; no rollback is assumed."
     }

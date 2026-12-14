@@ -229,6 +229,10 @@
                                                     :schoolyear="config.selected_schoolyear"
                                                     @select="$refs.studentNotes.open(student, $event)" />
                                             </div>
+                                            <CourseStudentEarlyWarnings v-if="earlyWarnings.has(String(student.user_id))"
+                                                :course-id="selected_course.id" :membership-id="student.course_student_id"
+                                                :warnings="earlyWarnings.get(String(student.user_id))" editable
+                                                @open="(entry, event) => openPerformanceEntry(student, { source: 'assessment', id: entry.id }, event)" />
                                             <div v-if="studentEmailText(student)" class="student-meta-line text-caption text-medium-emphasis d-flex align-center ga-1">
                                                 {{ studentEmailText(student) }}
                                                 <v-icon
@@ -264,6 +268,7 @@
                                     <CourseStudentPerformance
                                         v-if="!show_bulk_entry && (showPerformances || canCreateEntry(student))"
                                         :show-performances="showPerformances"
+                                        :hide-early-warnings="earlyWarnings.has(String(student.user_id))"
                                         :open-entry="openPerformanceEntry"
                                         :student="student"
                                         :course="selected_course"
@@ -405,7 +410,9 @@ import ItsMenuButton from '@/pages/components/ItsMenuButton.vue'
 import CourseStudentNotes from './CourseStudentNotes.vue'
 import CourseStudentGradesDialog from './CourseStudentGradesDialog.vue'
 import CourseStudentIndicators from './CourseStudentIndicators.vue'
+import CourseStudentEarlyWarnings from './CourseStudentEarlyWarnings.vue'
 import CourseStudentPerformance from './CourseStudentPerformance.vue'
+import { earlyWarningsByStudent } from './earlyWarningStorage'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCourseStudentCategoryEvaluationStore } from '@/stores/admin/teaching/CourseStudentCategoryEvaluationStore'
 
@@ -429,7 +436,7 @@ export default {
         return useValidationRulesSetup()
     },
 
-    components: { ItsGridBox, ItsMenuButton, CourseStudentNotes, CourseStudentGradesDialog, CourseStudentIndicators, CourseStudentPerformance, CourseTable },
+    components: { ItsGridBox, ItsMenuButton, CourseStudentNotes, CourseStudentGradesDialog, CourseStudentIndicators, CourseStudentEarlyWarnings, CourseStudentPerformance, CourseTable },
 
     props: {
         showPerformances: { type: Boolean, default: true },
@@ -824,6 +831,10 @@ export default {
         },
         selectedCourseDateKey() {
             return this.normalizeDateKey(this.selectedCourseDateForCourse?.date)
+        },
+        earlyWarnings() {
+            return earlyWarningsByStudent(this.performanceData.entries, this.selected_course,
+                this.semesterCount === 1 ? 3 : this.activeSemester, this.countSem2StartDate, this.config?.selected_schoolyear)
         },
         dayOverviewStudents() {
             if (!teachingCourseMatchesSchoolyear(this.selected_course, this.config?.selected_schoolyear)) return []

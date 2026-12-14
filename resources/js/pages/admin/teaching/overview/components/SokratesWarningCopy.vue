@@ -1,24 +1,55 @@
 <template>
-    <KiAuftragCopyButton class="mb-3" chat="Sokrates Bund" :prompt="prompt" :disabled="disabled"
-        empty-message="Für den KI-Auftrag müssen Person, Kurs, Art und Datum eindeutig feststehen." />
+    <div class="d-flex flex-column ga-2 mb-3">
+        <p v-if="loadingRecipients" role="status" class="text-body-2">Empfänger werden geladen …</p>
+        <EduflowWarningRecipients v-else :recipients="recipients" />
+        <KiAuftragCopyButton chat="Sokrates Bund" :prompt="prompt" :disabled="disabled || loadingRecipients"
+            empty-message="Für den KI-Auftrag müssen Person, Kurs, Art und Datum eindeutig feststehen." />
+    </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import axios from 'axios'
+import { computed, ref, watch } from 'vue'
+import { preview } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseStudentEntryNotificationController'
 import KiAuftragCopyButton from './KiAuftragCopyButton.vue'
+import EduflowWarningRecipients from './EduflowWarningRecipients.vue'
 import { earlyWarningFolder, eduFlowWarningReceipt } from './earlyWarningStorage'
 import { eduFlowWarningAudience } from './eduFlowWarningAudience'
 
 const props = defineProps({
     warning: { type: String, required: true },
+    entryType: { type: String, default: '' },
     student: { type: Object, required: true },
     studentAccountId: { type: [Number, String], required: true },
     studentClass: { type: String, required: true },
     course: { type: Object, required: true },
-    school: { type: Object, default: null },
     date: { type: String, default: '' },
     disabled: { type: Boolean, default: false },
 })
+
+const recipients = ref([])
+const loadingRecipients = ref(false)
+
+watch([() => props.course.id, () => props.studentAccountId, () => props.entryType], async (
+    [courseId, studentId, entryType], previous, onCleanup,
+) => {
+    recipients.value = []
+    loadingRecipients.value = Boolean(courseId && studentId && entryType)
+    if (!loadingRecipients.value) return
+
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    try {
+        const { data } = await axios.get(preview.url({
+            query: { course_id: courseId, user_id: studentId, type: entryType, channel: 'eduflow' },
+        }), { signal: controller.signal })
+        if (!controller.signal.aborted && Array.isArray(data?.data)) recipients.value = data.data
+    } catch {
+        // The recipient list shows which contacts still need to be identified.
+    } finally {
+        if (!controller.signal.aborted) loadingRecipients.value = false
+    }
+}, { immediate: true })
 
 function singleLine(value) {
     return String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -61,7 +92,7 @@ const prompt = computed(() => {
         'Sobald der Sokrates-Eintrag bestätigt und die Ablage in OVH verifiziert ist, bereite die passende edu.FLOW-Mitteilung für dieselbe Person vor.',
         'Lies dafür /AI 2027/10_Arbeitsbereiche/Schule/Skills/edu.FLOW/Mitteilungen erstellen/SKILL.md frisch über die authentifizierte Dropbox-API und verwende die private Vorlage „Frühwarnung“ derselben Schule.',
         'Nutze Fach, Art und Stichtag aus diesem Auftrag und hänge die unveränderte Original-PDF an.',
-        ...eduFlowWarningAudience(props.school, props.course),
+        ...eduFlowWarningAudience(recipients.value),
         'Speichere den Vorgang als Entwurf. Zeige vor dem Versand die tatsächliche Vorschau mit vollständigem Text, Empfängern, Kopien oder Benachrichtigungen, Original-PDF und Kenntnisnahme.',
         'Halte bei der Vorschau an und warte auf meine ausdrückliche Versandfreigabe. Dieser Auftrag gibt keinen Versand frei.',
         ...eduFlowWarningReceipt(folder, props.date),

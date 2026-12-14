@@ -1,16 +1,31 @@
-export function eduFlowWarningAudience(school, course) {
-    const isCdgym = school?.id && String(school.id) === String(course.school_id)
-        && ['Christian-Doppler-Gymnasium', 'Christian-Doppler-Gymnasium Salzburg'].includes(school.long_name?.trim())
+export function eduFlowWarningGroups(recipients) {
     return [
-        'Wähle die bestätigten Erziehungsberechtigten dieser Person für die verpflichtende Kenntnisnahme.',
-        'Informiere außerdem bei jeder Frühwarnung die betroffene Schülerin oder den betroffenen Schüler und hinterlege die Kopie unter „Adressaten & Kopien“, sofern dort verfügbar.',
-        ...(isCdgym ? [
-            'Informiere Gerhild Ungeringer und Günther Kron bei jeder Frühwarnung. Wähle beide anhand ihrer im edu.FLOW-Skill bestätigten Schuladressen einzeln im Benachrichtigungsdialog aus.',
-            'Wenn der Dialog keine Entwurfsfunktion hat, zeige die ausgewählten Personen im Dialog. Löse „Personen benachrichtigen“ erst nach ausdrücklicher Versandfreigabe aus.',
-        ] : [
-            'Informiere bei jeder Frühwarnung auch die für diese Schule bestätigten Klassenvorstände.',
+        { type: 'parents', label: 'Beide Eltern · Kenntnisnahme' },
+        { type: 'student', label: 'Schüler:in · Kopie' },
+        { type: 'class_teacher', label: 'Alle Klassenvorstände der Klasse · Kopie' },
+    ].map(group => ({
+        ...group,
+        contacts: recipients.filter(recipient => recipient.recipient_type === group.type),
+    }))
+}
+
+export function eduFlowWarningContact(recipient) {
+    if (recipient.available !== false && recipient.email) return `${recipient.recipient_label} <${recipient.email}>`
+    if (recipient.recipient_label === 'Keine E-Mail-Adresse vorhanden') return recipient.recipient_label
+    return `${recipient.recipient_label} · Keine E-Mail-Adresse vorhanden`
+}
+
+export function eduFlowWarningAudience(recipients) {
+    return [
+        'Trage bei jeder Frühwarnung beide Eltern als Adressaten für die verpflichtende Kenntnisnahme ein.',
+        'Trage die betroffene Schülerin oder den betroffenen Schüler und alle Klassenvorstände dieser Klasse unter „Adressaten & Kopien“ als Kopie ein.',
+        'Prüfe jede Person und Adresse in edu.FLOW. Ergänze fehlende Kontakte nur nach eindeutiger Zuordnung und zeige sie in der Vorschau.',
+        'Falls ein Kontakt fehlt oder eine Kopie technisch nicht möglich ist, zeige die konkrete Lücke vor der Versandfreigabe. Stelle eine mögliche separate edu.FLOW-Benachrichtigung zur Freigabe vor.',
+        '',
+        'Empfänger laut Schooltool',
+        ...eduFlowWarningGroups(recipients).flatMap(({ label, contacts }) => [
+            label,
+            ...(contacts.length ? contacts.map(eduFlowWarningContact) : ['Keine Kontakte verfügbar']),
         ]),
-        'Prüfe für alle Infoempfänger die persönliche Zuordnung. Wenn keine direkte Kopie möglich ist, richte für jede Person eine separate edu.FLOW-Benachrichtigung ein.',
-        'Zeige alle Empfänger und ihre Rollen in der Vorschau. Melde jede fehlende Zuordnung oder technisch nicht einstellbare Benachrichtigung und halte vor der Freigabe an.',
     ]
 }

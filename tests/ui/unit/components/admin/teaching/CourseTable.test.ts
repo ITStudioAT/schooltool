@@ -311,6 +311,14 @@ describe('CourseTable manual work completion', () => {
             await flushPromises()
             const cell = wrapper.get('.course-table-entry-cell--interactive')
             expect(cell.text()).toContain('FW')
+            const warningBadges = wrapper.findAll('th[scope="row"] button[aria-label="Frühwarnung"]')
+            expect(warningBadges).toHaveLength(1)
+            await warningBadges[0].trigger('click')
+            const warnings = wrapper.get('[data-testid="course-table-cell-entry-list"]')
+            expect(warnings.findAll('[data-testid^="course-table-cell-entry-card-"]').map(card => card.attributes('data-testid'))).toEqual([
+                'course-table-cell-entry-card-assessment-1', 'course-table-cell-entry-card-assessment-2',
+            ])
+            await wrapper.findAll('button').find(button => button.text() === 'Schließen')!.trigger('click')
             await cell.trigger('click')
             expect(wrapper.get('[data-testid="course-table-cell-entry-card-assessment-1"]').find('[aria-label="Eintrag bearbeiten"]').exists()).toBe(false)
             await wrapper.findAll('button').find(button => button.text() === 'Schließen')!.trigger('click')
@@ -328,6 +336,9 @@ describe('CourseTable manual work completion', () => {
 
             await wrapper.setProps({ activeSemester: 2 })
             expect(wrapper.find('[data-testid="course-table-cell-entry-list"]').exists()).toBe(false)
+            await wrapper.get('th[scope="row"] button[aria-label="Frühwarnung"]').trigger('click')
+            expect(wrapper.get('[data-testid="course-table-cell-entry-card-assessment-4"]').exists()).toBe(true)
+            await wrapper.findAll('button').find(button => button.text() === 'Schließen')!.trigger('click')
             await wrapper.get('.course-table-entries-without-column').trigger('click')
             expect(wrapper.get('[data-testid="course-table-cell-entry-list"]').text()).toContain('01.02.2027')
         } finally {
@@ -6712,7 +6723,9 @@ describe('CourseTable', () => {
         const form = () => wrapper.get('[data-testid="course-table-cell-entry-form"]')
         const findButton = (text: string) => wrapper.findAll('button').find(button => button.text() === text)!
         const createdBeforePdf = { created_at: '2026-10-19T13:05:00Z' }
-        const pdfStatus = sokrates ? vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: { ready: false, ...createdBeforePdf } }) : null
+        const pdfStatus = sokrates ? vi.spyOn(axios, 'get')
+            .mockResolvedValueOnce({ data: { data: [] } })
+            .mockResolvedValueOnce({ data: { ready: false, ...createdBeforePdf } }) : null
 
         try {
             await flushPromises()
@@ -6769,7 +6782,7 @@ describe('CourseTable', () => {
             expect(entries.sendNotifications).not.toHaveBeenCalled()
 
             if (sokrates) {
-                expect(notifications().text()).toContain('Erziehungsberechtigte · Kenntnisnahme')
+                expect(notifications().text()).toContain('Beide Eltern · Kenntnisnahme')
                 expect(notifications().text()).toContain('eltern@example.test')
                 expect(notifications().text()).toContain('kv@example.test')
                 expect(notifications().text()).toContain('ada@example.test')

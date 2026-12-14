@@ -524,6 +524,13 @@
                                             {{ studentClassValue(student) }}
                                         </span>
                                     </div>
+                                    <button v-if="earlyWarnings.has(String(registeredStudentUserId(student)))"
+                                        type="button" class="course-table-early-warning" aria-label="Frühwarnung" aria-haspopup="dialog"
+                                        :disabled="tableView !== 'entries' || Boolean(entryTransfer)"
+                                        @click.stop="openStudentEarlyWarnings(student, $event.currentTarget)">
+                                        <v-icon size="14" aria-hidden="true">mdi-alert</v-icon>
+                                        Frühwarnung
+                                    </button>
                                     <CourseStudentIndicators :student="student" :course-id="selected_course.id"
                                         @select="$refs.studentNotes.open(student, $event)" />
                                     <v-tooltip
@@ -1910,7 +1917,7 @@
             <v-card>
                 <v-card-title class="text-subtitle-1 font-weight-bold d-flex align-center ga-2">
                     <v-icon size="20">mdi-format-list-bulleted</v-icon>
-                    {{ entryDialog.standaloneEntry ? 'Eintrag' : entryDialog.withoutColumn ? 'Einträge ohne Unterrichtsspalte' : 'Einträge' }}
+                    {{ entryDialog.earlyWarnings ? 'Frühwarnungen' : entryDialog.standaloneEntry ? 'Eintrag' : entryDialog.withoutColumn ? 'Einträge ohne Unterrichtsspalte' : 'Einträge' }}
                     <v-chip v-if="!entryCreationStudent" size="x-small" color="primary" variant="tonal">{{ cellEntries.length }}</v-chip>
                 </v-card-title>
                 <v-divider />
@@ -2401,7 +2408,6 @@
                                                 :student-account-id="registeredEntryStudentId"
                                                 :student-class="studentClassValue(entryDialog.student)"
                                                 :course="selected_course"
-                                                :school="config?.selected_school"
                                                 :date="warningPdfReadyDate"
                                                 :pdf-url="sokratesPdfUrl(entry.id)"
                                                 :disabled="entrySaving || warningPdfLoading" />
@@ -2513,8 +2519,8 @@
 
                                     <div class="d-flex align-center ga-2">
                                         <v-spacer />
-                                        <v-btn variant="text" :disabled="entrySaving" @click="entryCreationStudent ? closeEntryDialog() : toggleCellEntry(entry)">
-                                            {{ entryCreationStudent ? 'Schließen' : 'Abbrechen' }}
+                                        <v-btn variant="text" :disabled="entrySaving" @click="entryDialog.standaloneEntry ? closeEntryDialog() : toggleCellEntry(entry)">
+                                            {{ entryDialog.standaloneEntry ? 'Schließen' : 'Abbrechen' }}
                                         </v-btn>
                                         <v-btn
                                             color="success"
@@ -2591,11 +2597,11 @@
                             <SokratesWarningCopy
                                 v-if="isSokratesEarlyWarningCreation"
                                 :warning="sokratesEntryKind"
+                                :entry-type="entryForm.type"
                                 :student="entryCreationStudent"
                                 :student-account-id="registeredEntryStudentId"
                                 :student-class="studentClassValue(entryCreationStudent)"
                                 :course="selected_course"
-                                :school="config?.selected_school"
                                 :date="normalizeDateKey(entryCreationDate) || ''"
                                 :disabled="entrySaving" />
 
@@ -2726,6 +2732,7 @@ import { downloadEvaluation, update as updateCourseWork } from '@/actions/App/Ht
 import CourseStudentNotes from './CourseStudentNotes.vue'
 import CourseGamesRow from './CourseGamesRow.vue'
 import CourseStudentIndicators from './CourseStudentIndicators.vue'
+import { earlyWarningsByStudent } from './earlyWarningStorage'
 import CourseStudentPerformance from './CourseStudentPerformance.vue'
 import axios from 'axios'
 import { mapWritableState } from 'pinia'
@@ -3408,6 +3415,13 @@ export default {
         tableColumnCount() {
             return this.sortedCourseDates.length + 1
         },
+        earlyWarnings() {
+            const course = this.selected_course
+            if (String(this.courseTableDataCourseId) !== String(course?.id)) return new Map()
+            const semester = !this.v4Layout && Number(course?.semester_count) === 1 ? 3 : this.activeSemester
+            return earlyWarningsByStudent(this.entryStore?.courseEntries || [], course, semester,
+                this.semesterTwoStartDate, this.config?.selected_schoolyear)
+        },
         entriesWithoutColumnByStudent() {
             const groups = new Map()
             const course = this.selected_course
@@ -3455,6 +3469,10 @@ export default {
                 : ''
         },
         cellEntries() {
+            if (this.entryDialog.earlyWarnings) {
+                const userId = String(this.registeredStudentUserId(this.entryDialog.student))
+                return (this.earlyWarnings.get(userId) || []).map(({ entry }) => courseTableEntry(entry, 'assessment'))
+            }
             if (this.entryDialog.standaloneEntry) {
                 const { source, entry } = this.entryDialog.standaloneEntry
                 if (source === 'evaluation') return []
@@ -4433,6 +4451,17 @@ export default {
                 this.selectCellEntry(courseTableEntry(entry, source))
                 if (courseDate && entry.source === 'course_work') this.loadAssessmentQuestionsForCell(this.entryDialog.student, courseDate)
             }
+        },
+        openStudentEarlyWarnings(student, trigger) {
+            const warnings = this.earlyWarnings.get(String(this.registeredStudentUserId(student)))
+            if (!warnings?.length || this.tableView !== 'entries' || this.entryTransfer) return
+
+            this.openEntryDialog(student, null, trigger)
+            if (warnings.length === 1) {
+                this.openStandaloneCellEntry({ entry: warnings[0].entry, source: 'assessment' })
+                return
+            }
+            this.entryDialog.earlyWarnings = true
         },
         closeEntryDialog() {
             if (this.entrySaving || this.courseWorkEntrySavingUid) return
@@ -7053,8 +7082,10 @@ export default {
 
                 this.cancelNewCellEntry()
                 this.selectedCellEntryUid = null
-                if (this.entryCreationStudent) {
+                if (this.entryCreationStudent || this.entryDialog.standaloneEntry) {
                     this.entryDialog.open = false
+                }
+                if (this.entryCreationStudent) {
                     this.$emit('entry-created')
                 }
             } finally {
@@ -7096,6 +7127,7 @@ export default {
                         entry: null,
                         open: false,
                     }
+                    if (this.entryDialog?.standaloneEntry) this.closeEntryDialog()
                 }
             } finally {
                 this.entryDeleting = false
@@ -9160,6 +9192,26 @@ export default {
 .course-table-student-name {
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+.course-table-early-warning {
+    align-items: center;
+    background: #fff3e0;
+    border-radius: 4px;
+    color: #713509;
+    display: flex;
+    font-size: 0.75rem;
+    font-weight: 700;
+    gap: 4px;
+    line-height: 1.25;
+    margin-block: 3px;
+    padding: 2px 5px;
+    width: fit-content;
+}
+
+.course-table-early-warning:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
 }
 
 .course-table-entries-without-column {

@@ -120,6 +120,7 @@ import { computed, mergeProps } from 'vue'
 import { percentageGradeBand, percentageProgressGradient, standardPercentageGrades } from '@/helpers/gradeCalculation'
 import CourseStudentHoverDetails from './CourseStudentHoverDetails.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
+import { earlyWarningKind } from './earlyWarningStorage'
 import { teachingCourseMatchesSchoolyear, teachingDateKey, teachingPerformanceDateScope, teachingStarDateScope } from '@/helpers/teachingSemester'
 
 const props = defineProps({
@@ -140,6 +141,7 @@ const props = defineProps({
     loading: { type: Boolean, default: false },
     loadFailed: { type: Boolean, default: false },
     showPerformances: { type: Boolean, default: true },
+    hideEarlyWarnings: { type: Boolean, default: false },
     openEntry: { type: Function, default: null },
     compactAssignments: { type: Boolean, default: false },
 })
@@ -428,6 +430,7 @@ const summaryData = computed(() => {
         ...props.behaviourEntries.filter(belongsToStudent).map((entry) => ({ entry, legacy: true })),
     ]
     for (const [index, { entry, legacy }] of entries.entries()) {
+        if (props.hideEarlyWarnings && !legacy && earlyWarningKind(entry, props.course)) continue
         const work = props.works.find((item) => sameId(item.teaching_course_id, props.course.id) && sameId(item.id, entry.teaching_course_work_id))
         const finishDate = teachingDateKey(work?.finish_until_date)
         const displayDate = !legacy && entry.source === 'course_work' && finishDate ? finishDate : entry.date

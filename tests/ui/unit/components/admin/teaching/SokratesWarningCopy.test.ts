@@ -1,3 +1,4 @@
+import axios from 'axios'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import EduflowWarningDispatch from '@/pages/admin/teaching/overview/components/EduflowWarningDispatch.vue'
@@ -40,7 +41,7 @@ it.each([
     expect(order).toMatch(/put-pdf aus dem OVH-Skill[\s\S]+Sobald der Sokrates-Eintrag bestätigt und die Ablage in OVH verifiziert ist/)
     expect(order).toContain('edu.FLOW/Mitteilungen erstellen/SKILL.md')
     expect(order).toContain('private Vorlage „Frühwarnung“')
-    expect(order).toContain('bei jeder Frühwarnung die betroffene Schülerin oder den betroffenen Schüler')
+    expect(order).toContain('beide Eltern als Adressaten für die verpflichtende Kenntnisnahme')
     expect(order).toContain('tatsächliche Vorschau')
     expect(order).toContain('warte auf meine ausdrückliche Versandfreigabe')
     expect(order).toContain('Erst nach separater ausdrücklicher Versandfreigabe und geprüftem Versand')
@@ -49,52 +50,63 @@ it.each([
     wrapper.unmount()
 })
 
+const recipients = [
+    { key: 'p1', recipient_type: 'parents', recipient_label: 'Mara Beispiel', email: 'mara@example.test' },
+    { key: 'p2', recipient_type: 'parents', recipient_label: 'Max Beispiel', email: 'max@example.test' },
+    { key: 's', recipient_type: 'student', recipient_label: 'Beispiel Person', email: 'kind@example.test' },
+    { key: 'kv1', recipient_type: 'class_teacher', recipient_label: 'Alex Beispiel', email: 'alex@example.test' },
+    { key: 'kv2', recipient_type: 'class_teacher', recipient_label: 'Sascha Beispiel', email: 'sascha@example.test' },
+    { key: 'kv3', recipient_type: 'class_teacher', recipient_label: 'Robin Beispiel', available: false, email: null },
+]
+
 it.each([
     {
         component: SokratesWarningCopy,
-        entry: { student: { first_name: 'Beispiel', last_name: 'Person' }, studentAccountId: 71 },
+        entry: { student: { first_name: 'Beispiel', last_name: 'Person' }, studentAccountId: 71, entryType: 'FW' },
     },
     {
         component: EduflowWarningDispatch,
-        entry: { student: 'Beispiel Person', studentAccountId: 71, recipients: [], pdfUrl: '/original.pdf' },
+        entry: { student: 'Beispiel Person', studentAccountId: 71, recipients, pdfUrl: '/original.pdf' },
     },
-])('requires the three CDGym information recipients in the copied preview workflow', async ({ component, entry }) => {
+])('names both parents and all copy recipients in the preview and clipboard', async ({ component, entry }) => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: { data: recipients } })
     const wrapper = mount(component, {
         props: {
             ...entry,
             warning: 'Frühwarnung: Mahnung',
             studentClass: '3Z',
             course: { title: 'DGB - 3Z - 1', classes: ['3Z'], school_id: 3, id: 18 },
-            school: { id: 3, long_name: 'Christian-Doppler-Gymnasium Salzburg' },
             date: '2026-12-09',
         },
         global: { stubs: { 'v-btn': { template: '<button><slot /></button>' } } },
     })
 
-    await wrapper.get('button').trigger('click')
     await flushPromises()
-
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(
-        'bei jeder Frühwarnung die betroffene Schülerin oder den betroffenen Schüler',
-    ))
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(
-        'Informiere Gerhild Ungeringer und Günther Kron bei jeder Frühwarnung.',
-    ))
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('zeige die ausgewählten Personen im Dialog'))
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('separate edu.FLOW-Benachrichtigung'))
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('warte auf meine ausdrückliche Versandfreigabe'))
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining(
-        'Zielordner teaching/students/3/user-71/documents/mahnungen/kurs-18/',
-    ))
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('put-receipt aus dem OVH-Skill'))
-
-    await wrapper.setProps({ school: { id: 4, long_name: 'Christian-Doppler-Gymnasium Salzburg' } })
-    await wrapper.get('button').trigger('click')
-    await flushPromises()
-
-    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('bestätigten Klassenvorstände'))
-    expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining('Gerhild Ungeringer'))
-    wrapper.unmount()
+    try {
+        if (component === SokratesWarningCopy) {
+            const [url] = get.mock.calls[0]
+            const query = new URL(url, window.location.origin).searchParams
+            expect(Object.fromEntries(query)).toEqual({ course_id: '18', user_id: '71', type: 'FW', channel: 'eduflow' })
+        }
+        await wrapper.get('button').trigger('click')
+        await flushPromises()
+        const [order] = writeText.mock.lastCall!
+        for (const recipient of recipients) {
+            const contact = recipient.email
+                ? `${recipient.recipient_label} <${recipient.email}>`
+                : `${recipient.recipient_label} · Keine E-Mail-Adresse vorhanden`
+            expect(wrapper.text()).toContain(contact)
+            expect(order).toContain(contact)
+        }
+        expect(order).toContain('Beide Eltern · Kenntnisnahme')
+        expect(order).toContain('Schüler:in · Kopie')
+        expect(order).toContain('Alle Klassenvorstände der Klasse · Kopie')
+        expect(order).toContain('warte auf meine ausdrückliche Versandfreigabe')
+        expect(order).toContain('Zielordner teaching/students/3/user-71/documents/mahnungen/kurs-18/')
+    } finally {
+        get.mockRestore()
+        wrapper.unmount()
+    }
 })

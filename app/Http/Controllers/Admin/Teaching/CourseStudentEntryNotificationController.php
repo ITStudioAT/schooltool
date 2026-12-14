@@ -9,6 +9,7 @@ use App\Models\TeachingCourseStudentEntry;
 use App\Models\TeachingCourseStudentEntryNotification;
 use App\Models\User;
 use App\Services\TeachingCourseStudentEntryNotificationService;
+use App\Services\TeachingCourseStudentEntryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -17,12 +18,14 @@ class CourseStudentEntryNotificationController extends Controller
     public function preview(
         Request $request,
         TeachingCourseStudentEntryNotificationService $notificationService,
+        TeachingCourseStudentEntryService $entryService,
     ): JsonResponse {
         $authUser = $this->authorizedTeachingUser();
         $validated = $request->validate([
             'course_id' => ['required', 'integer', 'exists:teaching_courses,id'],
             'user_id' => ['required', 'integer', 'exists:users,id'],
             'type' => ['required', 'string', 'max:255'],
+            'channel' => ['sometimes', 'in:eduflow'],
         ]);
 
         $course = TeachingCourse::findOrFail($validated['course_id']);
@@ -30,6 +33,15 @@ class CourseStudentEntryNotificationController extends Controller
 
         $student = User::findOrFail($validated['user_id']);
         $this->authorizeTeachingCourseStudent($course, $student);
+
+        if (($validated['channel'] ?? null) === 'eduflow') {
+            $definition = $entryService->entryDefinitionsForCourse($authUser, $course)->firstWhere('short_name', $validated['type']);
+            abort_unless($definition?->sokratesEarlyWarning(), 422, 'Der Eintrag ist keine Frühwarnung.');
+
+            return response()->json([
+                'data' => $notificationService->eduflowRecipients($course, $student, $authUser),
+            ])->header('Cache-Control', 'private, no-store');
+        }
 
         return response()->json([
             'data' => $notificationService->preview($course, $student, $validated['type'], $authUser),

@@ -190,6 +190,7 @@ test('a direct edu.FLOW receipt must match its checksum and does not satisfy the
     $directory = TeachingStudentFiles::directWarningDirectory($this->school->id, $this->student->id, $this->course->id, 'mahnungen');
     $disk->put("$directory/$filename", $bytes);
     $disk->put("$directory/2026-12-09-".hash('sha256', $bytes).'-unbekannt.pdf', $bytes);
+    $disk->put("$directory/2026-12-09-".str_repeat('0', 64).'.pdf', '');
 
     $entryParams = ['course_student_entry' => $entry];
     $this->getJson(route('teaching.course-student-entries.sokrates-pdf-status', $entryParams))

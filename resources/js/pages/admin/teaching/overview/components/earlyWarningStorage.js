@@ -1,7 +1,46 @@
+import { isInTeachingSemester, teachingCourseMatchesSchoolyear, teachingDateKey, teachingPerformanceDateScope } from '@/helpers/teachingSemester'
+
 const warningFolders = {
     'Frühwarnung: Mahnung': 'mahnungen',
     'Frühwarnung: Leistungsabfall': 'leistungsabfall',
     'Frühwarnung: Nicht beurteilt': 'nichtbeurteilung',
+}
+
+const warningKinds = {
+    FW: 'Frühwarnung: Mahnung',
+    LA: 'Frühwarnung: Leistungsabfall',
+    NB: 'Frühwarnung: Nicht beurteilt',
+}
+
+export function earlyWarningKind(entry, course) {
+    if (entry.source === 'course_work' || !Object.hasOwn(warningKinds, entry.type)) return null
+    const definition = course?.teaching_entry_area?.entry_definitions?.find(item => item.short_name === entry.type)
+    if (definition?.category && definition.category !== 'Weitere') return null
+    return warningKinds[entry.type]
+}
+
+export function earlyWarningsByStudent(entries, course, semester, semesterTwoStart, schoolyear) {
+    const warnings = new Map()
+    if (!course?.id) return warnings
+    const courseSchoolyear = teachingCourseMatchesSchoolyear(course, schoolyear) ? schoolyear : null
+
+    for (const entry of entries) {
+        if (!entry.user_id || String(entry.teaching_course_id) !== String(course.id)) continue
+        const kind = earlyWarningKind(entry, course)
+        const date = teachingDateKey(entry.date)
+        if (!kind || !isInTeachingSemester(date, semester, semesterTwoStart)
+            || teachingPerformanceDateScope(date, 3, null, courseSchoolyear) === 'excluded') continue
+
+        const userId = String(entry.user_id)
+        const studentWarnings = warnings.get(userId) || []
+        studentWarnings.push({ entry, date, label: kind.slice('Frühwarnung: '.length), folder: warningFolders[kind] })
+        warnings.set(userId, studentWarnings)
+    }
+
+    for (const studentWarnings of warnings.values()) {
+        studentWarnings.sort((first, second) => second.date.localeCompare(first.date))
+    }
+    return warnings
 }
 
 export function earlyWarningFolder(course, studentAccountId, warning) {
@@ -16,7 +55,7 @@ export function earlyWarningFolder(course, studentAccountId, warning) {
 
 export function eduFlowWarningReceipt(folder, date) {
     return [
-        'Erst nach separater ausdrücklicher Versandfreigabe und geprüftem Versand erstelle eine PDF „edu.FLOW-Versandbestätigung“. Belege darin den tatsächlichen Status des Elternversands, der Schülerkopie und der einzelnen Erwachsenenbenachrichtigungen. Weise fehlende Bestätigungen ausdrücklich aus.',
+        'Erst nach separater ausdrücklicher Versandfreigabe und geprüftem Versand erstelle eine PDF „edu.FLOW-Versandbestätigung“. Belege den Versand an beide Eltern und die Kopien an Schüler:in und alle Klassenvorstände einzeln. Falls ein erforderlicher Versand noch ausständig ist, melde den offenen Status und lege noch keine Versandbestätigung ab.',
         folder
             ? `Lege die Versandbestätigung mit put-receipt aus dem OVH-Skill im privaten Bucket schooltool-prod-eu-par neben dem Sokrates-Original ab. Zielordner ${folder} und eigener Dateiname ${date}-<sha256>-eduflow-versandbestaetigung.pdf. Vergleiche die aufgezeichneten Bytes mit dem frischen Rückabruf.`
             : 'Ermittle den eindeutigen privaten OVH-Ordner des Sokrates-Originals. Melde einen fehlenden Zielnachweis und halte vor der Ablage an.',
