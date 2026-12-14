@@ -9,5 +9,7 @@
     <title>00-Manager · Schooltool</title>
     @vite('resources/js/apps/matura.js')
 </head>
-<body><div id="app"></div></body>
+<body>
+    @include('partials.frontend-startup')
+</body>
 </html>

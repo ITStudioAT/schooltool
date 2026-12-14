@@ -311,6 +311,10 @@ install_frontend_artifact() {
         return 1
     fi
 
+    if [ -d public/build ] && [ ! -L public/build ]; then
+        php scripts/frontend-release.php retain-previous public/build "$frontend_artifact_directory"
+    fi
+
     rm -f -- public/hot
 
     if [ -d public/build ]; then

@@ -505,6 +505,49 @@ it('keeps the frontend release script executable after loading its helpers', fun
         ->and($process->getErrorOutput())->toContain('Usage: php scripts/frontend-release.php');
 });
 
+it('keeps the previous release assets without replacing the new build or accumulating older files', function (): void {
+    $filesystem = new Filesystem;
+    $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'schooltool-frontend-retention-'.bin2hex(random_bytes(6));
+    $previous = $directory.'/previous';
+    $next = $directory.'/next';
+
+    try {
+        $filesystem->ensureDirectoryExists($previous.'/assets');
+        $filesystem->ensureDirectoryExists($next.'/assets');
+        $previousManifest = [
+            'admin.js' => [
+                'file' => 'assets/admin-previous.js',
+                'css' => ['assets/admin-previous.css'],
+                'assets' => ['assets/icon-previous.svg'],
+                'dynamicImports' => ['route.js'],
+            ],
+            'route.js' => ['file' => 'assets/route-previous.js'],
+            'shared.js' => ['file' => 'assets/shared-previous.js'],
+            'unsafe.js' => ['file' => 'assets/../private-previous.js'],
+        ];
+        file_put_contents($previous.'/manifest.json', json_encode($previousManifest, JSON_THROW_ON_ERROR));
+        file_put_contents($next.'/manifest.json', '{"new":true}');
+        file_put_contents($previous.'/private-previous.js', 'private');
+        foreach (['admin-previous.js', 'admin-previous.css', 'icon-previous.svg', 'route-previous.js', 'shared-previous.js', 'retired-olderone.js'] as $name) {
+            file_put_contents($previous.'/assets/'.$name, 'content of '.$name);
+        }
+        file_put_contents($next.'/assets/shared-previous.js', 'already in the verified build');
+
+        $process = runDeploymentScript(['scripts/frontend-release.php', 'retain-previous', $previous, $next]);
+
+        expect($process->isSuccessful())->toBeTrue();
+        foreach (['admin-previous.js', 'admin-previous.css', 'icon-previous.svg', 'route-previous.js'] as $name) {
+            expect(file_get_contents($next.'/assets/'.$name))->toBe('content of '.$name);
+        }
+        expect(file_get_contents($next.'/assets/shared-previous.js'))->toBe('already in the verified build')
+            ->and(file_get_contents($next.'/manifest.json'))->toBe('{"new":true}')
+            ->and(file_exists($next.'/assets/retired-olderone.js'))->toBeFalse()
+            ->and(file_exists($next.'/private-previous.js'))->toBeFalse();
+    } finally {
+        $filesystem->deleteDirectory($directory);
+    }
+});
+
 it('runs Windows command wrappers without proc open warnings', function (): void {
     if (PHP_OS_FAMILY !== 'Windows') {
         $this->markTestSkipped('This regression test covers Windows command wrappers.');

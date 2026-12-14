@@ -25,19 +25,6 @@
 
     {!! CookieConsent::styles() !!}
     <style>
-        #app-preloader {
-            position: fixed;
-            inset: 0;
-            background: #fafafa;
-        }
-        #app-preloader::before {
-            display: block;
-            width: min(24vw, 120px);
-            height: 3px;
-            background: #3949ab;
-            content: '';
-        }
-
         .cookie-consent-root {
             --cc-button-bg-color-rgb: 34, 137, 121;
             --cc-button-text-color: #ffffff;
@@ -71,9 +58,7 @@
 
 <body class="antialiased">
 
-    <div id="app">
-        <div id="app-preloader" role="progressbar" aria-label="Seite wird geladen"></div>
-    </div>
+    @include('partials.frontend-startup')
 
     {!! str_replace('<script ', '<script nonce="'.e(Illuminate\Support\Facades\Vite::cspNonce()).'" ', (string) CookieConsent::scripts(options: [
         'cookie_lifetime' => config('laravel-cookie-consent.cookie_lifetime', 7),

@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.56.48
+
+- Beim Releasewechsel bleiben Frontend-Dateien der vorherigen Version für bereits geöffnete Seiten verfügbar. Wenn Schooltool eine Seite trotzdem nicht laden kann, erscheint ein Hinweis mit einem Link zum Neuladen.
+
 ## 3.56.47
 
 - Bestehende Konten der Schul-, Super-, Unterrichts-, Materialien- und Schülerstundenplan-Administration ohne eingerichteten Authenticator können sich vorübergehend mit ihrem Kennwort in der Verwaltung anmelden. Bereits eingerichtete Faktoren und zusätzliche Bestätigungen für sensible Aktionen werden weiterhin verlangt.

@@ -56,11 +56,7 @@
 
 <body class="antialiased">
 
-    <div id="app">
-        @if (request()->is('/'))
-            @include('homepage.startup')
-        @endif
-    </div>
+    @include('partials.frontend-startup')
 
     {!! str_replace('<script ', '<script nonce="'.e(Illuminate\Support\Facades\Vite::cspNonce()).'" ', (string) CookieConsent::scripts(options: [
     'cookie_lifetime' => config('laravel-cookie-consent.cookie_lifetime', 7),

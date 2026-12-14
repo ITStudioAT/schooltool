@@ -31,6 +31,10 @@ it('sends an enforced nonce policy and HSTS on Schooltool application shells', f
         expect($tag)->toContain('nonce="'.$match[1].'"');
     }
 
+    $response->assertSee('Schooltool wird geladen')
+        ->assertSee('Schooltool konnte diese Seite nicht vollständig laden.')
+        ->assertSee('Seite neu laden');
+
     expect($response->getCookie(config('session.cookie'), false)->getDomain())->toBeNull();
 })->with(['/', '/admin/login', '/admin/unknown_password', '/homepage/restaurant', '/student', '/students-timetables', '/multiple-choice']);
 

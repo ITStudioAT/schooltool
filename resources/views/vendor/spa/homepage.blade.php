@@ -23,9 +23,7 @@
 
 <body class="antialiased">
 
-    <div id="app">
-        @include('homepage.startup')
-    </div>
+    @include('partials.frontend-startup')
 
 </body>
 

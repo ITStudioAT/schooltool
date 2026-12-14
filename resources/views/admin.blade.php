@@ -58,9 +58,7 @@
 
 <body class="antialiased">
 
-    <div id="app">
-
-    </div>
+    @include('partials.frontend-startup')
 
     {!! CookieConsent::scripts(options: [
         'cookie_lifetime' => config('laravel-cookie-consent.cookie_lifetime', 7),

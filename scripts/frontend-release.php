@@ -390,6 +390,57 @@ function verifyFrontendRelease(?string $expectedSourceCommit = null): int
     return 0;
 }
 
+function retainPreviousFrontendAssets(string $previousBuild, string $nextBuild): int
+{
+    $previousManifest = $previousBuild.'/manifest.json';
+    $previousAssets = $previousBuild.'/assets';
+    $nextAssets = $nextBuild.'/assets';
+
+    if (! is_file($previousManifest) || is_link($previousManifest) || ! is_dir($previousAssets) || is_link($previousAssets)) {
+        return 0;
+    }
+
+    if (! is_dir($nextAssets) || is_link($nextAssets)) {
+        throw new RuntimeException('The verified frontend release has no assets directory.');
+    }
+
+    $manifest = json_decode((string) file_get_contents($previousManifest), true);
+    if (! is_array($manifest)) {
+        fwrite(STDERR, "Skipping asset retention: the previous frontend manifest could not be read.\n");
+
+        return 0;
+    }
+
+    $retained = 0;
+    foreach ($manifest as $entry) {
+        if (! is_array($entry)) {
+            continue;
+        }
+
+        $paths = [$entry['file'] ?? null, ...(array) ($entry['css'] ?? []), ...(array) ($entry['assets'] ?? [])];
+        foreach ($paths as $path) {
+            if (! is_string($path) || ! preg_match('~\Aassets/[a-zA-Z0-9._-]+-[a-zA-Z0-9_-]{8,}\.(?:js|mjs|css|woff2?|ttf|svg|png|jpe?g|gif|webp|avif|ico|wasm|webm|mp4|pdf)\z~', $path)) {
+                continue;
+            }
+
+            $source = $previousBuild.'/'.$path;
+            $destination = $nextBuild.'/'.$path;
+            if (! is_file($source) || is_link($source) || file_exists($destination) || is_link($destination)) {
+                continue;
+            }
+
+            if (! copy($source, $destination) || ! chmod($destination, 0644)) {
+                throw new RuntimeException("Could not retain previous frontend asset: {$path}");
+            }
+            $retained++;
+        }
+    }
+
+    fwrite(STDOUT, "Retained {$retained} assets from the previous frontend manifest.\n");
+
+    return 0;
+}
+
 function installFrontendRelease(): int
 {
     if (runReleaseCommand([
@@ -441,7 +492,7 @@ function installFrontendRelease(): int
 
 function frontendReleaseUsage(): int
 {
-    fwrite(STDERR, "Usage: php scripts/frontend-release.php <create SOURCE|verify [SOURCE]|install>\n");
+    fwrite(STDERR, "Usage: php scripts/frontend-release.php <create SOURCE|verify [SOURCE]|install|retain-previous PREVIOUS_BUILD NEXT_BUILD>\n");
 
     return 2;
 }
@@ -455,6 +506,9 @@ function runFrontendRelease(array $arguments): int
         'create' => isset($arguments[1]) ? createFrontendRelease($arguments[1]) : frontendReleaseUsage(),
         'verify' => verifyFrontendRelease($arguments[1] ?? null),
         'install' => installFrontendRelease(),
+        'retain-previous' => isset($arguments[1], $arguments[2])
+            ? retainPreviousFrontendAssets($arguments[1], $arguments[2])
+            : frontendReleaseUsage(),
         default => frontendReleaseUsage(),
     };
 }
