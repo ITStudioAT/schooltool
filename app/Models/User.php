@@ -71,6 +71,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property string|null $register_started_at
  * @property string|null $register_as
  * @property string|null $confirmed_at
+ * @property Carbon|null $restaurant_requested_at
  * @property Carbon|null $restaurant_confirmed_at
  * @property string|null $uuid
  * @property string|null $uuid_at
@@ -224,6 +225,7 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
      * @var list<string>
      */
     protected $hidden = [
+        'restaurant_requested_at',
         'password',
         'remember_token',
         'auth_session_version',
@@ -252,6 +254,7 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
             }
             if ($user->exists && $user->isDirty('school_id')) {
                 $user->sepa_at = null;
+                $user->restaurant_requested_at = null;
             }
         });
 
@@ -306,6 +309,7 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
             'email_verified_at' => 'datetime',
             'two_factor_confirmed_at' => 'datetime',
             'login_second_factor_enabled' => 'boolean',
+            'restaurant_requested_at' => 'datetime',
             'restaurant_confirmed_at' => 'datetime',
             'token_2fa_expires_at' => 'datetime',
             'sepa_at' => 'datetime',

@@ -162,6 +162,20 @@ describe('Restaurant users component', () => {
         expect(store.index).toHaveBeenCalledWith()
     })
 
+    it('shows the request date or the missing-date label on pending cards only', () => {
+        const { wrapper } = mountUsers({
+            users: [
+                { id: 1, roles: ['lunch_candidate'], restaurant_request_date: '30.11.2026' },
+                { id: 2, roles: ['lunch_candidate'], restaurant_request_date: null },
+                { id: 3, roles: ['lunch_user'], restaurant_request_date: null },
+            ],
+        })
+        const cards = wrapper.findAll('.restaurant-users-card')
+        expect(cards[0].text()).toContain('Angefragt am 30.11.2026')
+        expect(cards[1].text()).toContain('Anfragedatum unbekannt')
+        expect(cards[2].text()).not.toMatch(/Angefragt am|Anfragedatum/)
+    })
+
     it('applies a search and reloads the first page', async () => {
         const { wrapper, store } = mountUsers()
         ;(wrapper.vm as any).restaurantUserStore = store

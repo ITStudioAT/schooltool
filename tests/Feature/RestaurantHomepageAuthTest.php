@@ -981,6 +981,8 @@ it('keeps an existing lunch candidate pending when email confirmation is still r
         'email_verified_at' => null,
         'confirmed_at' => null,
         'restaurant_confirmed_at' => null,
+        'created_at' => now()->subYears(2),
+        'restaurant_requested_at' => now()->subMonths(2),
     ]);
     $user->assignRole('lunch_candidate');
 
@@ -997,7 +999,8 @@ it('keeps an existing lunch candidate pending when email confirmation is still r
 
     expect($user->fresh()->hasRole('lunch_candidate'))->toBeTrue()
         ->and($user->fresh()->hasRole('lunch_user'))->toBeFalse()
-        ->and($user->fresh()->restaurant_confirmed_at)->toBeNull();
+        ->and($user->fresh()->restaurant_confirmed_at)->toBeNull()
+        ->and($user->fresh()->restaurant_requested_at->isToday())->toBeTrue();
 
     Notification::assertSentOnDemand(StandardEmail::class);
 });
@@ -1435,7 +1438,8 @@ it('creates a lunch candidate for an unknown email only after email confirmation
         ->and((int) $user->schoolyear_id)->toBe($this->schoolyear->id)
         ->and($user->email_verified_at)->not->toBeNull()
         ->and($user->confirmed_at)->toBeNull()
-        ->and($user->restaurant_confirmed_at)->toBeNull();
+        ->and($user->restaurant_confirmed_at)->toBeNull()
+        ->and($user->restaurant_requested_at->isToday())->toBeTrue();
 
     expect(Auth::check())->toBeFalse();
 });

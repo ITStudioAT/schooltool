@@ -263,7 +263,14 @@ test('restaurant users endpoint can filter only users that must be confirmed', f
         ->assertJsonPath('meta.total', 1)
         ->assertJsonPath('meta.pending_confirmation_total', 1)
         ->assertJsonPath('meta.only_pending_confirmation', true)
-        ->assertJsonPath('data.0.email', 'offen@example.test');
+        ->assertJsonPath('data.0.email', 'offen@example.test')
+        ->assertJsonStructure(['data' => [['restaurant_request_date']]])
+        ->assertJsonPath('data.0.restaurant_request_date', null);
+
+    $pendingUser->restaurant_requested_at = '2026-11-30 23:45:00';
+    $pendingUser->save();
+    $this->getJson('/api/admin/restaurant/users?only_pending_confirmation=1')->assertOk()
+        ->assertJsonPath('data.0.restaurant_request_date', '30.11.2026');
 });
 
 test('restaurant users endpoint can filter only users without sepa', function () {

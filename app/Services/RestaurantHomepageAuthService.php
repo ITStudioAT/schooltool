@@ -833,12 +833,7 @@ class RestaurantHomepageAuthService
     {
         $user->verifyCurrentMailbox($user->email);
         if ($this->newUsersMustConfirmEmail($schoolId)) {
-            $user->confirmed_at = null;
-            $user->restaurant_confirmed_at = null;
-            $user->is_active = 1;
-            $user->save();
-
-            $this->assignPendingRestaurantRole($user);
+            $this->preparePendingRestaurantUser($user);
             $this->notifyPendingRestaurantConfirmation($user);
 
             return false;
@@ -876,6 +871,7 @@ class RestaurantHomepageAuthService
 
     private function preparePendingRestaurantUser(User $user): void
     {
+        $user->restaurant_requested_at = now();
         $user->confirmed_at = null;
         $user->restaurant_confirmed_at = null;
         $user->is_active = 1;

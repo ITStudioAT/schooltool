@@ -104,6 +104,9 @@
                                 <div class="restaurant-users-card__mail">
                                     {{ user.email }}
                                 </div>
+                                <div v-if="user.roles?.includes('lunch_candidate')" class="text-body-2 mt-1">
+                                    {{ user.restaurant_request_date ? `Angefragt am ${user.restaurant_request_date}` : 'Anfragedatum unbekannt' }}
+                                </div>
                             </div>
 
                             <div class="restaurant-users-card__controls">

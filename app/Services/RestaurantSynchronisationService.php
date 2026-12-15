@@ -39,7 +39,7 @@ class RestaurantSynchronisationService
     ];
 
     public const array USER_FIELDS = ['id', 'email', 'first_name', 'last_name', 'phone', 'sex', 'schoolclass',
-        'is_active', 'import116_id', 'restaurant_confirmed_at', 'sepa_at', 'restaurant_booking_defaults', 'restaurant_foods_pagination_number'];
+        'is_active', 'import116_id', 'restaurant_requested_at', 'restaurant_confirmed_at', 'sepa_at', 'restaurant_booking_defaults', 'restaurant_foods_pagination_number'];
 
     public const array IMPORT_FIELDS = ['id', 'schoolyear_id', 'student_code', 'first_name', 'last_name', 'email', 'class',
         'school_level', 'attendance_year', 'religion', 'sex', 'birth_date', 'phone_1', 'phone_2',

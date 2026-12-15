@@ -27,6 +27,7 @@ class RestaurantUserListResource extends JsonResource
             'is_active' => (bool) $this->is_active,
             'is_confirmed' => (bool) $this->confirmed_at,
             'is_restaurant_confirmed' => (bool) $this->restaurant_confirmed_at,
+            'restaurant_request_date' => $this->when($this->roles->contains('name', 'lunch_candidate'), fn () => $this->restaurant_requested_at?->format('d.m.Y')),
             'is_verified' => (bool) $this->email_verified_at,
             'roles' => $this->roles->whereIn('name', ['lunch_candidate', 'lunch_user'])->sortBy('name')->pluck('name')->values(),
         ];
