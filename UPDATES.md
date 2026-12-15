@@ -1,5 +1,16 @@
 # UPDATES
 
+## 3.57.1
+
+### Restaurant
+
+- Für die Abrechnung können Sie einen Zeitraum mit „Datum von“ und „Datum bis“ wählen. Beide Tage zählen mit. Offene Teile einer Kalenderwoche lassen sich einzeln abrechnen. Die Auswahl mehrerer Kalenderwochen mit Abstand bleibt möglich.
+- Bei offenen Restaurant-Anmeldungen steht das Anfragedatum unter der E-Mail-Adresse. Fehlt bei einer früheren Anfrage das Datum, erscheint „Anfragedatum unbekannt“.
+
+### Unterricht
+
+- Unter „Auswertungen → Mahnungen“ sehen Sie die Leistungen und Prozentwerte sowie den berechneten Notenwert, die voraussichtliche und die eingetragene Note. Kurse ohne passende Einträge werden ausgeblendet. Nach der Vorschau können Sie ausgewählte Mahnungen gemeinsam eintragen und den zugehörigen Auftrag kopieren.
+
 ## 3.57.0
 
 - Für bestehende und neue Konten genügt bei der regulären Anmeldung ein Faktor. Im Profil können Sie die Anmeldeabfrage für einen zweiten Faktor persönlich einschalten. Gespeicherte Authenticator-Apps, Passkeys und Wiederherstellungscodes bleiben erhalten.
