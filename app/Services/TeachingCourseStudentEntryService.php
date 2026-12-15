@@ -65,6 +65,12 @@ class TeachingCourseStudentEntryService
         return $entryArea?->entryDefinitions()->orderBy('short_name')->get() ?? collect();
     }
 
+    public function isEarlyWarningForCourse(User $user, TeachingCourse $course, string $type): bool
+    {
+        return TeachingEntryDefinition::sokratesEarlyWarningFor('Weitere', $type) !== null
+            && $this->entryDefinitionsForCourse($user, $course)->firstWhere('short_name', $type)?->sokratesEarlyWarning() !== null;
+    }
+
     /** @return string[] */
     public function allowedTypesForCourse(User $user, TeachingCourse $course): array
     {

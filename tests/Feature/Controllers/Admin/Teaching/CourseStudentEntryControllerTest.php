@@ -897,6 +897,36 @@ describe('transfer saved entries', function () {
         $this->assertDatabaseCount('teaching_course_student_entry_notifications', 1);
     });
 
+    test('creates updates and copies all warning types on the student without taking a lesson date or linking a work', function (string $type) {
+        $this->actingAs($this->admin, 'sanctum');
+        $this->schoolyear->update(['name' => '2026/27', 'concerns' => '2026/27']);
+        $scope = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->admin->id];
+        $area = TeachingEntryArea::factory()->create($scope);
+        TeachingEntryDefinition::factory()->create([...$scope, 'teaching_entry_area_id' => $area->id, 'short_name' => $type, 'category' => 'Weitere']);
+        $this->course->update(['teaching_entry_area_id' => $area->id]);
+        $work = TeachingCourseWork::factory()->create(['teaching_course_id' => $this->course->id]);
+        $url = '/api/admin/teaching/course_student_entries';
+        $id = $this->postJson($url, ['teaching_course_id' => $this->course->id, 'user_id' => $this->student->id,
+            'type' => $type, 'date' => '2026-10-19', 'teaching_course_work_id' => $work->id,
+            'course_date_id' => $this->courseDate->id])->assertCreated()
+            ->assertJsonPath('data.teaching_course_work_id', null)->json('data.id');
+        $entry = TeachingCourseStudentEntry::findOrFail($id);
+        expect($entry->date->toDateString())->toBe('2026-10-19');
+
+        $entry->update(['teaching_course_work_id' => $work->id, 'status' => ['warning_report_order' => 'batch-marker']]);
+        $this->putJson("$url/$id", ['type' => $type, 'description' => 'Synthetische Änderung', 'date' => '2026-10-20'])
+            ->assertOk()->assertJsonPath('data.teaching_course_work_id', null);
+        expect($entry->fresh()->date->toDateString())->toBe('2026-10-20');
+
+        $copied = $this->postJson("$url/$id/transfer", ['user_ids' => [$this->target->id]])->assertCreated()
+            ->assertJsonPath('data.0.user_id', $this->target->id)
+            ->assertJsonPath('data.0.teaching_course_id', $this->course->id)
+            ->assertJsonPath('data.0.teaching_course_work_id', null)
+            ->assertJsonMissingPath('data.0.status.warning_report_order');
+        expect(TeachingCourseStudentEntry::findOrFail($copied->json('data.0.id'))->date->toDateString())->toBe('2026-10-20');
+        $this->postJson("$url/$id/transfer", ['user_ids' => [$this->otherStudent->id]])->assertUnprocessable();
+    })->with(['FW', 'LA', 'NB']);
+
     test('rejects invalid targets without any partial copy', function (string $case) {
         $this->actingAs($this->admin, 'sanctum');
         $invalid = User::factory()->create(['school_id' => $this->school->id]);

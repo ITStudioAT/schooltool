@@ -124,6 +124,10 @@ class CourseStudentEntryController extends Controller
 
         $actor = $this->teachingCourseActor($auth_user, $course);
         $this->validateEduflowInfo($validated, $course, $actor, $entryService, $pdfs);
+        if ($entryService->isEarlyWarningForCourse($actor, $course, $validated['type'])) {
+            $validated['teaching_course_work_id'] = null;
+            $validated['date'] ??= today()->toDateString();
+        }
         $this->validateLinkedWorkMaximumPlus($validated, $course, $actor, $entryService);
         $entry = $this->saveEntry(new TeachingCourseStudentEntry, $validated, $student, $course, $actor, $entryService, $pdfs);
         $this->loadPendingNotificationConfirmationState($entry);
@@ -145,8 +149,9 @@ class CourseStudentEntryController extends Controller
             $this->authorizeTeachingCourseAccess($course, $authUser);
             abort_if(($source->source ?? 'manual') !== 'manual', 409, 'Dieser Eintrag wird aus einer Arbeit abgeleitet und kann nicht übertragen werden.');
 
-            $userIds = $transferService->targetUserIds($request, $course, $source->user_id, $source->date);
             $actor = $this->teachingCourseActor($authUser, $course);
+            $earlyWarning = $entryService->isEarlyWarningForCourse($actor, $course, (string) $source->type);
+            $userIds = $transferService->targetUserIds($request, $course, $source->user_id, $source->date, $earlyWarning);
             $payload = Validator::make($source->only(['type', 'grade', 'description', 'status', 'teaching_course_work_id']), [
                 'type' => ['required', 'string', 'max:255', Rule::in($entryService->allowedTypesForCourse($actor, $course))],
                 'grade' => $entryService->gradeRulesForCourse($actor, $course, $source->type),
@@ -154,6 +159,10 @@ class CourseStudentEntryController extends Controller
                 'status' => ['nullable', 'array'],
                 'teaching_course_work_id' => ['nullable', 'integer', 'exists:teaching_course_works,id'],
             ])->validate();
+            if ($earlyWarning) {
+                $payload['teaching_course_work_id'] = null;
+                unset($payload['status']['warning_report_order']);
+            }
             $this->validateLinkedWorkMaximumPlus($payload, $course, $actor, $entryService);
             $defaults = $this->defaultGradesByType($course, $authUser);
 
@@ -225,6 +234,9 @@ class CourseStudentEntryController extends Controller
             $validated['eduflow_info'] = null;
         }
 
+        if ($entryService->isEarlyWarningForCourse($actor, $course, $validated['type'])) {
+            $validated['teaching_course_work_id'] = null;
+        }
         $this->validateLinkedWorkMaximumPlus([
             'teaching_course_work_id' => $course_student_entry->teaching_course_work_id,
             'grade' => $course_student_entry->grade,

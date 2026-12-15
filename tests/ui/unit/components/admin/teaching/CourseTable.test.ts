@@ -281,28 +281,29 @@ describe('CourseTable manual work completion', () => {
         return { wrapper, works, courses, date, first, second }
     }
 
-    it('lists editable entries without a usable lesson cell for the selected student and semester', async () => {
-        const { wrapper, courses, date } = mountCompletionTable(false, true)
+    it('shows all warning types only in the student row and keeps other lesson and undated entries accessible', async () => {
+        const { wrapper, courses, date } = mountCompletionTable(false, true, true)
         const student = { id: 21, user_id: 51, last_name: 'Beispiel' }
         courses.selected_course = {
             ...courses.selected_course,
             schoolyear_id: 3,
             semester_count: 2,
-            students_info: [student],
+            students_info: [student, { id: 22, user_id: 53, last_name: 'Zielperson' }],
             course_dates: [date, { id: 2, date: '2026-10-13', status: ['free'] }],
         } as never
         useAdminStore().config = { selected_schoolyear: { id: 3, from: '2026-09-01', until: '2027-08-31' } } as never
         const entries = useCourseStudentEntryStore()
-        const entry = { user_id: 51, teaching_course_id: 18, type: 'FW' }
+        const entry = { user_id: 51, teaching_course_id: 18 }
         vi.mocked(entries.indexTableData).mockResolvedValue({ data: [
-            { ...entry, id: 1, date: date.date },
-            { ...entry, id: 2, date: '2026-10-11' },
+            { ...entry, id: 1, date: date.date, type: 'FW' },
+            { ...entry, id: 2, date: '2026-10-11', type: 'LA' },
             { ...entry, id: 3, date: '2026-10-13', type: 'LV' },
-            { ...entry, id: 4, date: '2027-02-01' },
-            { ...entry, id: 5, date: '2026-10-14', source: 'course_work' },
-            { ...entry, id: 6, date: '2026-10-14', teaching_course_id: 99 },
-            { ...entry, id: 7, date: '2026-10-14', user_id: 52 },
-            { ...entry, id: 8, date: '2025-11-18' },
+            { ...entry, id: 4, date: '2027-02-01', type: 'NB' },
+            { ...entry, id: 5, date: '2026-10-14', type: 'FW', source: 'course_work' },
+            { ...entry, id: 6, date: '2026-10-14', type: 'FW', teaching_course_id: 99 },
+            { ...entry, id: 7, date: '2026-10-14', type: 'FW', user_id: 52 },
+            { ...entry, id: 8, date: '2025-11-18', type: 'FW' },
+            { ...entry, id: 9, date: date.date, type: 'M' },
         ] } as never)
 
         try {
@@ -310,37 +311,41 @@ describe('CourseTable manual work completion', () => {
             await (wrapper.vm as any).loadCourseTableData(18, true)
             await flushPromises()
             const cell = wrapper.get('.course-table-entry-cell--interactive')
-            expect(cell.text()).toContain('FW')
-            const warningBadges = wrapper.findAll('th[scope="row"] button[aria-label="Frühwarnung"]')
-            expect(warningBadges).toHaveLength(1)
-            await warningBadges[0].trigger('click')
-            const warnings = wrapper.get('[data-testid="course-table-cell-entry-list"]')
-            expect(warnings.findAll('[data-testid^="course-table-cell-entry-card-"]').map(card => card.attributes('data-testid'))).toEqual([
-                'course-table-cell-entry-card-assessment-1', 'course-table-cell-entry-card-assessment-2',
+            expect(cell.text()).toContain('M')
+            expect(cell.text()).not.toContain('FW')
+            const badge = wrapper.get('th[scope="row"] button.course-table-early-warning')
+            expect(badge.text()).toContain('Frühwarnungen (3)')
+            await badge.trigger('click')
+            const cards = () => wrapper.get('[data-testid="course-table-cell-entry-list"]').findAll('[data-testid^="course-table-cell-entry-card-"]')
+            expect(cards().map(card => card.attributes('data-testid'))).toEqual([
+                'course-table-cell-entry-card-assessment-4', 'course-table-cell-entry-card-assessment-1', 'course-table-cell-entry-card-assessment-2',
+            ])
+            expect(cards().map(card => card.text())).toEqual([
+                expect.stringContaining('01.02.2027'), expect.stringContaining('12.10.2026'), expect.stringContaining('11.10.2026'),
             ])
             await wrapper.findAll('button').find(button => button.text() === 'Schließen')!.trigger('click')
             await cell.trigger('click')
-            expect(wrapper.get('[data-testid="course-table-cell-entry-card-assessment-1"]').find('[aria-label="Eintrag bearbeiten"]').exists()).toBe(false)
+            expect(cards().map(card => card.attributes('data-testid'))).toEqual(['course-table-cell-entry-card-assessment-9'])
             await wrapper.findAll('button').find(button => button.text() === 'Schließen')!.trigger('click')
-            const badge = wrapper.get('.course-table-entries-without-column')
-            expect(badge.text()).toBe('FW +1')
-            await badge.trigger('click')
-            const cards = wrapper.get('[data-testid="course-table-cell-entry-list"]').findAll('[data-testid^="course-table-cell-entry-card-"]')
-            expect(cards.map(card => card.attributes('data-testid'))).toEqual([
-                'course-table-cell-entry-card-assessment-3',
-                'course-table-cell-entry-card-assessment-2',
-            ])
-            expect(cards[0].text()).toContain('13.10.2026')
-            expect(cards[1].text()).toContain('11.10.2026')
-            expect(cards[1].get('[aria-label="Eintrag bearbeiten"]').exists()).toBe(true)
-
+            const entriesBadge = wrapper.get('.course-table-entries-without-column')
+            expect(entriesBadge.text()).toBe('Einträge')
+            await entriesBadge.trigger('click')
+            expect(cards().map(card => card.attributes('data-testid'))).toEqual(['course-table-cell-entry-card-assessment-3'])
+            expect(cards()[0].text()).toContain('13.10.2026')
             await wrapper.setProps({ activeSemester: 2 })
-            expect(wrapper.find('[data-testid="course-table-cell-entry-list"]').exists()).toBe(false)
-            await wrapper.get('th[scope="row"] button[aria-label="Frühwarnung"]').trigger('click')
-            expect(wrapper.get('[data-testid="course-table-cell-entry-card-assessment-4"]').exists()).toBe(true)
-            await wrapper.findAll('button').find(button => button.text() === 'Schließen')!.trigger('click')
-            await wrapper.get('.course-table-entries-without-column').trigger('click')
-            expect(wrapper.get('[data-testid="course-table-cell-entry-list"]').text()).toContain('01.02.2027')
+            expect(badge.text()).toContain('Frühwarnungen (3)')
+            await badge.trigger('click')
+            await wrapper.get('[data-testid="course-table-transfer-entry-assessment-4"]').trigger('click')
+            expect(wrapper.get('[data-testid="course-table-transfer-bar"]').text()).toContain('Schüler:innen am Anfang ihrer Zeilen')
+            await wrapper.get('th input[aria-label="Frühwarnung für Zielperson übernehmen"]').setValue(true)
+            vi.mocked(entries.transfer).mockResolvedValue({ data: [{ ...entry, user_id: 53, id: 10, type: 'NB', date: '2027-02-01' }] } as never)
+            await wrapper.get('[data-testid="course-table-transfer-confirm"]').trigger('click')
+            await flushPromises()
+            expect(entries.transfer).toHaveBeenCalledExactlyOnceWith(4, { user_ids: ['53'] }, 'assessment')
+            expect(wrapper.findAll('th[scope="row"] button.course-table-early-warning')).toHaveLength(2)
+            await wrapper.setProps({ view: 'attendance' })
+            await badge.trigger('click')
+            expect(wrapper.get('[data-testid="course-table-cell-entry-card-assessment-4"]').text()).toContain('01.02.2027')
         } finally {
             wrapper.unmount()
         }
@@ -6699,6 +6704,37 @@ describe('CourseTable', () => {
         } finally {
             wrapper.unmount()
         }
+    })
+
+    it('opens the row workflow from a lesson and saves the chosen warning date for that course and student', async () => {
+        const { wrapper, entries, student, courseDate } = mountStudentEntryDialog([
+            { category: 'Weitere', short_name: 'LA', name: 'Leistungsabfall', sokrates_early_warning: 'Frühwarnung: Leistungsabfall' },
+            { category: 'Benotung', short_name: 'M', name: 'Mitarbeit' },
+        ], null, false)
+        const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: { data: [] } })
+        vi.mocked(entries.store).mockResolvedValue({ data: { id: 45 } } as never)
+        const button = (text: string) => wrapper.findAll('button').find(candidate => candidate.text() === text)!
+        const form = () => wrapper.get('[data-testid="course-table-cell-entry-form"]')
+
+        try {
+            await flushPromises()
+            ;(wrapper.vm as any).openEntryDialog(student, courseDate)
+            await flushPromises()
+            await wrapper.get('[data-testid="course-table-cell-add-entry"]').trigger('click')
+            expect(form().text()).toContain('M - Mitarbeit')
+            expect(form().text()).not.toContain('Leistungsabfall')
+            await button('Frühwarnungen in der Schülerzeile öffnen').trigger('click')
+            expect(wrapper.get('[data-testid="course-table-entry-dialog-meta"]').text()).not.toContain('Termin')
+            expect(form().text()).not.toContain('Mitarbeit')
+            await button('LA - Leistungsabfall').trigger('click')
+            await form().get('input[type="date"]').setValue('2026-10-20')
+            await button('Speichern').trigger('click')
+            await flushPromises()
+
+            expect(entries.store).toHaveBeenCalledExactlyOnceWith({
+                teaching_course_id: 18, user_id: 38, type: 'LA', date: '2026-10-20', grade: null, description: null,
+            })
+        } finally { get.mockRestore(); wrapper.unmount() }
     })
 
     it.each([

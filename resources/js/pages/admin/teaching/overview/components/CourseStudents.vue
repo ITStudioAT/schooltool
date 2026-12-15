@@ -343,9 +343,12 @@
                                             :active-semester="activeSemester" :semester-two-start-date="countSem2StartDate"
                                             :schoolyear="config.selected_schoolyear"
                                             @select="$refs.studentNotes.open(item.student, $event)" />
-                                        <v-chip size="x-small" variant="tonal" color="secondary">{{ item.entries.length }} Eintrag{{ item.entries.length === 1 ? '' : 'e' }}</v-chip>
+                                        <v-chip v-if="item.entries.length" size="x-small" variant="tonal" color="secondary">{{ item.entries.length }} Eintrag{{ item.entries.length === 1 ? '' : 'e' }}</v-chip>
                                     </div>
-                                    <div class="d-flex flex-wrap ga-1">
+                                    <CourseStudentEarlyWarnings v-if="item.warnings.length"
+                                        :course-id="selected_course.id" :membership-id="item.student.course_student_id"
+                                        :warnings="item.warnings" />
+                                    <div v-if="item.entries.length" class="d-flex flex-wrap ga-1">
                                         <v-chip
                                             v-for="entry in item.entries"
                                             :key="entry.uid"
@@ -412,7 +415,7 @@ import CourseStudentGradesDialog from './CourseStudentGradesDialog.vue'
 import CourseStudentIndicators from './CourseStudentIndicators.vue'
 import CourseStudentEarlyWarnings from './CourseStudentEarlyWarnings.vue'
 import CourseStudentPerformance from './CourseStudentPerformance.vue'
-import { earlyWarningsByStudent } from './earlyWarningStorage'
+import { earlyWarningKind, earlyWarningsByStudent } from './earlyWarningStorage'
 import { useCourseWorkStore } from '@/stores/admin/teaching/CourseWorkStore'
 import { useCourseStudentCategoryEvaluationStore } from '@/stores/admin/teaching/CourseStudentCategoryEvaluationStore'
 
@@ -834,7 +837,7 @@ export default {
         },
         earlyWarnings() {
             return earlyWarningsByStudent(this.performanceData.entries, this.selected_course,
-                this.semesterCount === 1 ? 3 : this.activeSemester, this.countSem2StartDate, this.config?.selected_schoolyear)
+                3, null, this.config?.selected_schoolyear)
         },
         dayOverviewStudents() {
             if (!teachingCourseMatchesSchoolyear(this.selected_course, this.config?.selected_schoolyear)) return []
@@ -845,9 +848,10 @@ export default {
             const entriesByStudent = {}
             const studentEntries = this.entryStore?.courseEntries || []
             const behaviourEntries = this.behaviourEntryStore?.courseEntries || []
+            const dayWarnings = earlyWarningsByStudent(studentEntries, this.selected_course, 3, null, this.config?.selected_schoolyear)
 
             studentEntries.forEach((entry) => {
-                if (!entry?.user_id || this.normalizeDateKey(entry.date) !== dateKey) return
+                if (!entry?.user_id || this.normalizeDateKey(entry.date) !== dateKey || earlyWarningKind(entry, this.selected_course)) return
                 if (!entriesByStudent[entry.user_id]) entriesByStudent[entry.user_id] = []
                 entriesByStudent[entry.user_id].push({
                     uid: `se-${entry.id}`,
@@ -876,6 +880,7 @@ export default {
             return this.sortedSelectedStudents
                 .map((student) => ({
                     student,
+                    warnings: (dayWarnings.get(String(student.user_id ?? student.resolved_user_id)) || []).filter(warning => warning.date === dateKey),
                     entries: (entriesByStudent[student.id] || []).sort((a, b) => {
                         const kindA = a.kind || ''
                         const kindB = b.kind || ''
@@ -885,7 +890,7 @@ export default {
                         return typeA.localeCompare(typeB, 'de', { sensitivity: 'base' })
                     }),
                 }))
-                .filter((item) => item.entries.length > 0)
+                .filter((item) => item.entries.length || item.warnings.length)
         },
         sortedCourseDates() {
             const dates = Array.isArray(this.selected_course?.course_dates) ? [...this.selected_course.course_dates] : []

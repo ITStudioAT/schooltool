@@ -5,6 +5,30 @@ import { computed, reactive } from 'vue'
 
 vi.mock('axios', () => ({ default: { get: vi.fn() } }))
 
+it('keeps dated warnings with the student identity in the day view and retains ordinary entries', () => {
+    const { computed: courseComputed, methods } = CourseStudents as any
+    const date = '2026-10-19'
+    const course = { id: 8, schoolyear_id: 2, teaching_entry_area: { entry_definitions: [{ short_name: 'FW', category: 'Weitere' }] } }
+    const schoolyear = { id: 2, from: '2026-09-01', until: '2027-08-31' }
+    const student = { id: 21, user_id: 21 }
+    const entry = { user_id: student.user_id, teaching_course_id: course.id, date }
+    const state = {
+        selected_course: course, config: { selected_schoolyear: schoolyear }, selectedCourseDateKey: date, semesterCount: 1,
+        sortedSelectedStudents: [student],
+        normalizeDateKey: methods.normalizeDateKey,
+        entryStore: { courseEntries: [
+            { ...entry, id: 1, type: 'FW' }, { ...entry, id: 2, type: 'M', grade: '2' },
+            { ...entry, id: 3, type: 'FW', teaching_course_id: 99 },
+        ] },
+        behaviourEntryStore: { courseEntries: [{ ...entry, id: 4, type: 'V', kind: 'behaviour' }] },
+    }
+
+    const [row] = courseComputed.dayOverviewStudents.call(state)
+    expect(row.student).toBe(student)
+    expect(row.warnings.map(warning => [warning.entry.id, warning.date])).toEqual([[1, date]])
+    expect(row.entries.map(entry => entry.type)).toEqual(['V', 'M'])
+})
+
 describe('CourseStudents stored entry links', () => {
     it('opens only the selected record from the matching course, account and entry source', () => {
         const { openEntryCreation, openPerformanceEntry } = (CourseStudents as any).methods
