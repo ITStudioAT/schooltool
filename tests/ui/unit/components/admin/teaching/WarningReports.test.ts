@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
-import { individualResults, pointsProgress } from '@/pages/admin/teaching/reports/warningPerformance'
+import { individualResults, pointsProgress, semesterGradeDetails } from '@/pages/admin/teaching/reports/warningPerformance'
 import WarningReports from '@/pages/admin/teaching/reports/WarningReports.vue'
 
 it('shows negative cases, their semester results and evidence, and hides empty courses', async () => {
@@ -23,8 +23,8 @@ it('shows negative cases, their semester results and evidence, and hides empty c
     const emptyCourse = { ...scope, id: 22, title: 'Informatik', classes: ['3B'], semester_count: 1, students: [] }
     const failedCourse = { ...scope, id: 24, title: 'Auswertung fehlt', students: [] }
     const foreignCourse = { ...scope, schoolyear_id: 3, id: 23, title: 'Anderes Schuljahr' }
-    const result = (courseStudentId: number, value: number, status = 'complete') => ({
-        course_student_id: courseStudentId, semesters: [{ semester: 2, result: value, status, result_exact: '9/2',
+    const result = (courseStudentId: number, value: number, status = 'complete', exact = String(value)) => ({
+        course_student_id: courseStudentId, semesters: [{ semester: 2, result: value, status, result_exact: exact,
             parts: [{ name: 'Übungen', status: 'complete', trace: { method: 'overall_points', sum: 3, maximum: 10, points_adjustment: { status: 'complete', adjusted: 4 } },
                 config: { overall_points_grade_thresholds: { 4: 6 } }, types: [{ name: 'Test', config: { properties_mode: 'points', maximum_points: 10 },
                     entries: [{ id: 101, date: '2027-03-10', status: 'included', numeric_value: 3, raw_value: '3' },
@@ -41,7 +41,7 @@ it('shows negative cases, their semester results and evidence, and hides empty c
             case `${api}/courses/21`: return { data: { data: course } }
             case `${api}/courses/22`: return { data: { data: emptyCourse } }
             case `${api}/courses/21/evaluations?semester=2`:
-                return { data: { data: { ...scope, course_id: 21, students: [result(2, 4.5), result(3, 5), result(5, 5, 'incomplete')] } } }
+                return { data: { data: { ...scope, course_id: 21, students: [result(2, 4.5, 'complete', '9/2'), result(3, 5), result(5, 5, 'incomplete'), result(6, 4.499999)] } } }
             case `${api}/courses/22/evaluations?semester=2`:
                 return { data: { data: { ...scope, course_id: 22, students: [] } } }
             case `${api}/course_student_entries?course_id=21&include_work_labels=1`:
@@ -83,11 +83,9 @@ it('shows negative cases, their semester results and evidence, and hides empty c
         expect(recorded).toContain('40 %')
         expect(recorded).toContain('Synthetische Rechenaufgabe · 3 / 10 Punkte · 30 %')
         expect(recorded).toContain('Bewertung offen')
-        expect(recorded).toContain('Rechenwert 4,5')
-        expect(recorded).toContain('Keine eigenständige Prognose')
-        expect(recorded).toContain('EingetragenOffen')
-        expect(sent).toContain('BerechnetNicht berechenbar')
-        expect(sent).toContain('Eingetragen5')
+        expect(rows[0].findAll('.grade-list dd').map(value => value.text())).toEqual(['4,5', '5 nach aktuellem Stand', 'Offen'])
+        expect(rows[1].findAll('.grade-list dd').map(value => value.text())).toEqual(['Unter 4,5', '4 nach aktuellem Stand', 'Nicht genügend'])
+        expect(rows[2].findAll('.grade-list dd').map(value => value.text())).toEqual(['Nicht berechenbar', 'Offen', '5', 'Nicht berechenbar'])
         expect(rows[0].get('input').element.disabled).toBe(true)
         expect(noEvidence).toContain('Kein Eintrag')
         expect(noEvidence).toContain('Ohne Beleg')
@@ -115,4 +113,17 @@ it('keeps individual points and their semester thresholds separate from a grade 
     const year = { from: '2026-09-01', until: '2027-08-31', sem_2_start: '2027-02-01' }
     expect(individualResults(student, course, [entry, { ...entry, date: '2027-04-04' }, { ...entry, user_id: 4 }], 1, year))
         .toEqual([{ id: 10, date: '2026-11-15', name: 'Schularbeit', result: '4' }])
+})
+
+it('keeps the exact result separate from the grade supplied by a structured assessment', () => {
+    const trace = { rounding: 'half_up' }
+    expect(semesterGradeDetails({ result: 5, result_exact: '47/10', trace }, 5)).toEqual({
+        calculated: '4,7', sameGrade: false, gap: 'Rechenwert muss unter 4,5 liegen',
+    })
+    expect(semesterGradeDetails({ result: 5, result_exact: '5', trace }, 5)).toMatchObject({
+        calculated: '5', sameGrade: true,
+    })
+    expect(semesterGradeDetails({ result: 5, trace }, 5)).toEqual({
+        calculated: null, sameGrade: false, gap: null,
+    })
 })

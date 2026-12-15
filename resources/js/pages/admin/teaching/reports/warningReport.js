@@ -3,6 +3,12 @@ import { teachingDateKey, teachingPerformanceDateScope } from '@/helpers/teachin
 
 const enteredGrades = new Map(standardPercentageGrades.flatMap(({ grade, label }) => [[String(grade), grade], [label.toLowerCase(), grade]]))
 
+function projectedSemesterGrade(evaluation) {
+    if (evaluation?.status !== 'complete' || !Number.isFinite(evaluation.result)) return null
+    // Structured assessments already supply the grade; the course overview rounds ordinary results.
+    return Math.round(evaluation.result)
+}
+
 export function warningReportStudents(course, report, semester) {
     const singleSemester = Number(course.semester_count) === 1
     const gradeField = singleSemester ? 'sem_grade' : semester === 2 ? 'sem_2_grade' : 'sem_1_grade'
@@ -14,13 +20,14 @@ export function warningReportStudents(course, report, semester) {
         if (student.canceled_at) continue
 
         const manual = String(student[gradeField] ?? '').trim().toLowerCase().replace(/^([1-5])[.,]0+$/, '$1')
-        const calculated = resultsByStudent.get(String(student.course_student_id))
-        const result = { ...student, entered: student[gradeField], evaluation: calculated }
+        const evaluation = resultsByStudent.get(String(student.course_student_id))
+        const projected = projectedSemesterGrade(evaluation)
+        const result = { ...student, entered: student[gradeField], evaluation, projected }
         if (manual) {
             if (enteredGrades.get(manual) === 5) students.push(result)
             else if (!enteredGrades.has(manual)) unrated++
-        } else if (calculated?.status === 'complete' && Number.isFinite(calculated.result)) {
-            if (Math.round(calculated.result) === 5) students.push(result)
+        } else if (projected != null) {
+            if (projected === 5) students.push(result)
         } else {
             unrated++
         }
