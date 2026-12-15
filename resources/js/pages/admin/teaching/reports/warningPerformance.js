@@ -6,6 +6,23 @@ export const formatNumber = value => number.format(value)
 
 export const formatGap = value => value > 0 && value < 0.01 ? 'Unter 0,01' : formatNumber(value)
 
+const gradeNumber = new Intl.NumberFormat('de-AT', { maximumFractionDigits: 4 })
+
+export function semesterGradeDetails(evaluation, projected) {
+    if (projected == null) return { calculated: null, sameGrade: false, gap: null }
+    const exact = evaluation.result_exact ?? (evaluation.trace?.rounding === 'half_up' ? null : evaluation.result)
+    const [numerator, denominator = 1] = String(exact ?? '').split('/').map(Number)
+    const value = exact == null ? NaN : numerator / denominator
+    const gap = projected < 5 ? 'Positiver Bereich erreicht'
+        : value >= 4.5 ? 'Rechenwert muss unter 4,5 liegen' : null
+    if (!Number.isFinite(value)) return { calculated: null, sameGrade: false, gap }
+
+    const formatted = gradeNumber.format(value)
+    const displayedValue = Number(formatted.replace(',', '.'))
+    const calculated = Math.round(displayedValue) > projected ? `Unter ${formatted}` : formatted
+    return { calculated, sameGrade: value === projected, gap }
+}
+
 export function pointsProgress(semester) {
     return (semester?.parts || []).flatMap(part => {
         const { method, maximum, sum, points_adjustment: adjustment } = part.trace ?? {}

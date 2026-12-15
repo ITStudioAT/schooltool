@@ -55,12 +55,17 @@
                                     <span v-else>{{ course.result.warnings === null ? 'Einträge nicht prüfbar' : 'Keine Einzelleistungen verfügbar' }}</span>
                                 </td>
                                 <td><dl class="grade-list">
-                                    <dt>Berechnet</dt><dd>{{ student.calculated ?? 'Nicht berechenbar' }}<small v-if="student.average" class="d-block">Rechenwert {{ student.average }}</small></dd>
-                                    <template v-if="!student.progress.some(part => part.missing != null)">
-                                        <dt>Abstand zu positiv</dt><dd>{{ student.gradeGap }}</dd>
+                                    <template v-if="student.grade.sameGrade">
+                                        <dt>Berechnet und voraussichtlich</dt><dd>{{ student.projected }} <small>nach aktuellem Stand</small></dd>
                                     </template>
-                                    <dt>Voraussichtlich</dt><dd>Keine eigenständige Prognose</dd>
+                                    <template v-else>
+                                        <dt>Berechnet</dt><dd>{{ student.grade.calculated ?? 'Nicht berechenbar' }}</dd>
+                                        <dt>Voraussichtlich</dt><dd>{{ student.projected ?? 'Offen' }} <small v-if="student.projected != null">nach aktuellem Stand</small></dd>
+                                    </template>
                                     <dt>Eingetragen</dt><dd>{{ student.entered || 'Offen' }}</dd>
+                                    <template v-if="!student.progress.some(part => part.missing != null)">
+                                        <dt>Abstand zu positiv</dt><dd>{{ student.grade.gap ?? 'Nicht berechenbar' }}</dd>
+                                    </template>
                                 </dl></td>
                                 <td>{{ student.warningStatus?.recorded ? 'Eintragsdatum ' + dateLabel(student.warningStatus.recorded) : student.warningStatus?.entryLabel ?? 'Wird geprüft' }}</td>
                                 <td>{{ student.warningStatus?.registered ? 'Original zur Mahnung vom ' + dateLabel(student.warningStatus.registered) : student.warningStatus?.evidenceLabel ?? 'Wird geprüft' }}</td>
@@ -91,7 +96,7 @@ import { earlyWarningsByStudent } from '../overview/components/earlyWarningStora
 import { warningReportStatus, warningReportStudents } from './warningReport'
 
 import WarningOrder from './WarningOrder.vue'
-import { formatGap, formatNumber, individualResults, pointsProgress } from './warningPerformance'
+import { formatGap, formatNumber, individualResults, pointsProgress, semesterGradeDetails } from './warningPerformance'
 
 const props = defineProps({
     schoolId: { type: [Number, String], default: null },
@@ -197,18 +202,7 @@ async function loadGrades(summary, schoolId, schoolyear, semester, signal) {
         result.supportsWarning = course.teaching_entry_area?.entry_definitions?.some(item => item.short_name === 'FW' && item.sokrates_early_warning === 'Frühwarnung: Mahnung')
         for (const student of result.students) {
             const evaluation = student.evaluation
-            student.calculated = evaluation?.status === 'complete' && Number.isFinite(evaluation.result) ? Math.round(evaluation.result) : null
-            student.gradeGap = 'Nicht berechenbar'
-            const exact = evaluation?.result_exact ?? (evaluation?.trace?.rounding === 'half_up' ? null : evaluation?.result)
-            if (student.calculated != null && exact != null) {
-                const [numerator, denominator = 1] = String(exact).split('/').map(Number)
-                const value = numerator / denominator
-                if (Number.isFinite(value)) {
-                    student.average = formatNumber(value)
-                    student.gradeGap = student.calculated < 5 ? 'Positiver Bereich erreicht'
-                        : value >= 4.5 ? 'Rechenwert muss unter 4,5 liegen' : 'Nicht berechenbar'
-                }
-            }
+            student.grade = semesterGradeDetails(evaluation, student.projected)
             student.progress = pointsProgress(evaluation)
         }
         result.students.sort((left, right) => courseSort.compare(`${left.last_name} ${left.first_name}`, `${right.last_name} ${right.first_name}`))

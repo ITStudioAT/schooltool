@@ -9,6 +9,7 @@
     </div>
     <section v-if="order" class="order-preview border rounded-lg pa-4" aria-label="Auftragsvorschau">
         <h2 class="text-subtitle-1 font-weight-bold">{{ saved ? 'Gespeicherter Auftrag' : 'Auftragsvorschau' }} · {{ order.cases.length }} {{ order.cases.length === 1 ? 'Fall' : 'Fälle' }}</h2>
+        <p v-if="!saved" class="text-body-2 mt-1">Die Mahnungen werden erst mit der Schaltfläche unten eingetragen. Der Auftrag ist für die Übergabe nach erfolgreicher Erfassung in Schooltool bestimmt.</p>
         <pre tabindex="0" aria-label="Vollständiger Auftrag">{{ order.text }}</pre>
         <v-btn v-if="!saved" class="order-save text-none" color="primary" :loading="busy" :disabled="busy" @click="save">Mahnungen eintragen und Auftrag kopieren</v-btn>
         <template v-else>
@@ -71,7 +72,7 @@ async function prepare() {
         })
         order.value = { payload, confirmation: data.confirmation, cases: data.cases, text: [
             'Bearbeite alle folgenden Fälle in diesem einen neuen ChatGPT-Chat.',
-            'Die ausgewählten Mahnungen wurden vor der Übergabe dieses Auftrags in Schooltool erfasst. Prüfe je Fall Schule, Schuljahr, Person, Klasse, Fach und Stichtag erneut. Vermeide doppelte Einträge und Mitteilungen.',
+            'Verwende diesen Auftrag nach der bestätigten Erfassung der ausgewählten Mahnungen in Schooltool. Prüfe je Fall Schule, Schuljahr, Person, Klasse, Fach und Stichtag erneut. Vermeide doppelte Einträge und Mitteilungen.',
             'Bereite für jeden Fall einen eigenen edu.FLOW-Entwurf vor. Zeige alle vollständigen Nachrichten mit Empfängern, Kopien, Anhängen und gesonderten Benachrichtigungen. Warte vor jedem Versand auf meine gesonderte ausdrückliche Freigabe.',
             ...blocks,
         ].join('\n\n') }
