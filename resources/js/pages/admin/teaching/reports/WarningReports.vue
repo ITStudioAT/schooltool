@@ -47,7 +47,6 @@
                                 <td>
                                     <div v-for="part in student.progress" :key="part.name" class="mb-1">
                                         <strong>{{ part.name }}</strong> · {{ part.percent == null ? 'Prozentwert offen' : formatNumber(part.percent) + ' %' }}
-                                        <small v-if="part.missing != null" class="d-block">{{ part.missing ? formatGap(part.missing) + ' Prozentpunkte bis positiv' : 'Positiver Bereich erreicht' }} (ab {{ formatNumber(part.minimum) }} %)</small>
                                     </div>
                                     <details v-if="student.details?.length"><summary>{{ student.details.length }} {{ student.details.length === 1 ? 'Einzelleistung' : 'Einzelleistungen' }}</summary>
                                         <ul class="results-list"><li v-for="entry in student.details" :key="entry.id"><strong>{{ entry.name }}</strong> · {{ entry.result }} <small>{{ dateLabel(entry.date) }}</small></li></ul>
@@ -63,9 +62,6 @@
                                         <dt>Voraussichtlich</dt><dd>{{ student.projected ?? 'Offen' }} <small v-if="student.projected != null">nach aktuellem Stand</small></dd>
                                     </template>
                                     <dt>Eingetragen</dt><dd>{{ student.entered || 'Offen' }}</dd>
-                                    <template v-if="!student.progress.some(part => part.missing != null)">
-                                        <dt>Abstand zu positiv</dt><dd>{{ student.grade.gap ?? 'Nicht berechenbar' }}</dd>
-                                    </template>
                                 </dl></td>
                                 <td>{{ student.warningStatus?.recorded ? 'Eintragsdatum ' + dateLabel(student.warningStatus.recorded) : student.warningStatus?.entryLabel ?? 'Wird geprüft' }}</td>
                                 <td>{{ student.warningStatus?.registered ? 'Original zur Mahnung vom ' + dateLabel(student.warningStatus.registered) : student.warningStatus?.evidenceLabel ?? 'Wird geprüft' }}</td>
@@ -96,7 +92,7 @@ import { earlyWarningsByStudent } from '../overview/components/earlyWarningStora
 import { warningReportStatus, warningReportStudents } from './warningReport'
 
 import WarningOrder from './WarningOrder.vue'
-import { formatGap, formatNumber, individualResults, pointsProgress, semesterGradeDetails } from './warningPerformance'
+import { formatNumber, individualResults, pointsProgress, semesterGradeDetails } from './warningPerformance'
 
 const props = defineProps({
     schoolId: { type: [Number, String], default: null },

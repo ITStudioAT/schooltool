@@ -79,13 +79,13 @@ it('shows negative cases, their semester results and evidence, and hides empty c
         expect(recorded).toContain('Eintragsdatum 01.12.2026')
         expect(recorded).toContain('Original zur Mahnung vom 01.12.2026')
         expect(recorded).toContain('Nicht prüfbar')
-        expect(recorded).toContain('20 Prozentpunkte bis positiv (ab 60 %)')
+        expect(wrapper.text()).not.toMatch(/Prozentpunkte bis positiv|Abstand zu positiv|Positiver Bereich erreicht/)
         expect(recorded).toContain('40 %')
         expect(recorded).toContain('Synthetische Rechenaufgabe · 3 / 10 Punkte · 30 %')
         expect(recorded).toContain('Bewertung offen')
         expect(rows[0].findAll('.grade-list dd').map(value => value.text())).toEqual(['4,5', '5 nach aktuellem Stand', 'Offen'])
         expect(rows[1].findAll('.grade-list dd').map(value => value.text())).toEqual(['Unter 4,5', '4 nach aktuellem Stand', 'Nicht genügend'])
-        expect(rows[2].findAll('.grade-list dd').map(value => value.text())).toEqual(['Nicht berechenbar', 'Offen', '5', 'Nicht berechenbar'])
+        expect(rows[2].findAll('.grade-list dd').map(value => value.text())).toEqual(['Nicht berechenbar', 'Offen', '5'])
         expect(rows[0].get('input').element.disabled).toBe(true)
         expect(noEvidence).toContain('Kein Eintrag')
         expect(noEvidence).toContain('Ohne Beleg')
@@ -99,14 +99,14 @@ it('shows negative cases, their semester results and evidence, and hides empty c
     }
 })
 
-it('keeps individual points and their semester thresholds separate from a grade or an incomplete aggregate', () => {
+it('keeps individual points and earned percentages separate from a grade or an incomplete aggregate', () => {
     const part = (method: string, sum: number, maximum: number, other = {}) =>
         ({ name: method, status: 'complete', trace: { method, sum, maximum }, ...other })
     const progress = pointsProgress({ parts: [
         part('sum_percent', 0, 20), part('sum_percent', 10, 20), part('overall_points', 3, 10),
         part('sum_percent', 2, 0), part('sum_percent', 3, 10, { status: 'incomplete' }), part('standard_grade_mean', 2, 5),
     ] })
-    expect(progress.map(row => [row.percent, row.missing])).toEqual([[0, 50], [50, 0], [30, null], [null, undefined], [null, undefined]])
+    expect(progress.map(row => row.percent)).toEqual([0, 50, 30, null, null])
     const student = { user_id: 3 }
     const course = { id: 8, semester_count: 2, teacher_teaching_schema: { works: [{ short_name: 'SA', name: 'Schularbeit' }] } }
     const entry = { id: 10, user_id: 3, teaching_course_id: 8, type: 'SA', date: '2026-11-15', grade: '4' }
@@ -118,12 +118,12 @@ it('keeps individual points and their semester thresholds separate from a grade 
 it('keeps the exact result separate from the grade supplied by a structured assessment', () => {
     const trace = { rounding: 'half_up' }
     expect(semesterGradeDetails({ result: 5, result_exact: '47/10', trace }, 5)).toEqual({
-        calculated: '4,7', sameGrade: false, gap: 'Rechenwert muss unter 4,5 liegen',
+        calculated: '4,7', sameGrade: false,
     })
     expect(semesterGradeDetails({ result: 5, result_exact: '5', trace }, 5)).toMatchObject({
         calculated: '5', sameGrade: true,
     })
     expect(semesterGradeDetails({ result: 5, trace }, 5)).toEqual({
-        calculated: null, sameGrade: false, gap: null,
+        calculated: null, sameGrade: false,
     })
 })

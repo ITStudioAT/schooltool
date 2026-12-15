@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.57.2
+
+- Die Mahnungsübersicht zeigt die erreichten Prozentwerte, Einzelleistungen und Noten. Die Zusatzzeile zum Abstand zur positiven Note entfällt.
+
 ## 3.57.1
 
 ### Restaurant
