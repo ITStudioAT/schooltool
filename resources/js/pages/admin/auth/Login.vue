@@ -93,7 +93,7 @@
                     <div class="card-body" v-if="step == 'LOGIN_ENTER_PASSWORD'">
                         <h2 class="step-title">Kennwort eingeben</h2>
                         <v-alert v-if="setupCompleted" type="success" class="mb-3">
-                            Kennwort gesetzt. Melden Sie sich an, um Ihre Authenticator-App einzurichten.
+                            Kennwort gesetzt. Sie können sich jetzt anmelden.
                         </v-alert>
                         <p class="step-hint school-name">{{ data?.school?.long_name }}</p>
                         <p v-if="hopperLogin" class="step-hint mb-3">Hopp-Konto · {{ data.email }}</p>
@@ -247,7 +247,10 @@
                             <v-otp-input autofocus v-model="data.token" class="mb-3" />
                             <v-text-field v-model="teacherActivationCode" label="Freigabecode der Schuladministration"
                                 type="password" autocomplete="off" :maxlength="32" />
-                            <v-btn block color="success" flat size="large" type="submit">Weiter zur Authenticator-Einrichtung</v-btn>
+                            <v-checkbox v-model="teacherUsesAuthenticator" label="Authenticator-App für meine Anmeldung aktivieren" />
+                            <v-text-field v-if="!teacherUsesAuthenticator" v-model="teacherPassword" label="Eigenes Kennwort"
+                                type="password" autocomplete="new-password" />
+                            <v-btn block color="success" flat size="large" type="submit">Konto einrichten</v-btn>
                         </v-form>
                         <v-btn block variant="text" color="warning" @click="restartLogin" class="mt-3">Zurück</v-btn>
                     </div>
@@ -320,6 +323,8 @@ export default {
             emailConfirmationPassword: null,
             enrollment: null,
             teacherActivationCode: '',
+            teacherPassword: '',
+            teacherUsesAuthenticator: false,
             recoveryCode: '',
             manualSchoolId: '',
             setupInvitation: null,
@@ -379,10 +384,17 @@ export default {
 
             const activation_code = this.teacherActivationCode.trim().toLowerCase()
             if (!/^[a-f0-9]{32}$/.test(activation_code)) return
+            if (!this.teacherUsesAuthenticator && !this.teacherPassword) return
             if (!(await this.adminStore.newTeacherStepCode({
                 step: 'NEW_TEACHER_INPUT_CODE', school_id: this.data.school_id, email: this.data.email, token, activation_code,
+                ...(!this.teacherUsesAuthenticator ? { password: this.teacherPassword } : {}),
             }))) return
 
+            this.teacherPassword = ''
+            if (this.data.step === 'LOGIN_SUCCESS') {
+                window.location.replace('/admin')
+                return
+            }
             if (this.data.step === 'LOGIN_ENROLL_AUTHENTICATOR') {
                 this.teacherActivationCode = ''
                 this.enrollment = { qrCode: this.data.qr_code_svg, manualKey: this.data.manual_key, teacherEnrollment: true }
@@ -411,6 +423,8 @@ export default {
             this.data.token_2fa = null
             this.emailConfirmationPassword = null
             this.teacherActivationCode = ''
+            this.teacherPassword = ''
+            this.teacherUsesAuthenticator = false
             this.data.token = null
             this.twoFactorCode = ''
             this.enrollment = null

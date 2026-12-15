@@ -8,6 +8,7 @@ use App\Http\Requests\Admin\ConfirmTwoFactorAuthenticationRequest;
 use App\Models\User;
 use App\Services\ProfileSecurityConfirmation;
 use App\Services\UserAuthenticator;
+use App\Services\UserService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +34,21 @@ class TwoFactorAuthenticationController extends Controller
         $this->ensureNotImpersonating();
 
         return $this->secureJson($this->statusPayload($this->user($request)));
+    }
+
+    public function updateLoginPreference(Request $request): JsonResponse
+    {
+        $this->ensureNotImpersonating();
+        $request->validate(['enabled' => ['required', 'boolean']]);
+        $user = $this->user($request);
+        DB::transaction(function () use ($request, $user): void {
+            $account = User::query()->lockForUpdate()->findOrFail($user->id);
+            abort_unless($account->hasEnabledTwoFactorAuthentication() || $account->is_2fa, 403);
+            $this->profileSecurity->assertConfirmed($request, $account, ProfileSecurityConfirmation::TWO_FACTOR, consume: true);
+            app(UserService::class)->saveLoginSecondFactorChoice($account, $request->boolean('enabled'));
+        });
+
+        return $this->secureJson($this->statusPayload($user->fresh()));
     }
 
     public function confirmPassword(ConfirmCurrentPasswordRequest $request): JsonResponse
@@ -161,7 +177,7 @@ class TwoFactorAuthenticationController extends Controller
         $this->ensureNotImpersonating();
         $user = $this->user($request);
         abort_if($user->shared_authenticator_id !== null, 409, 'Richten Sie vor dem Deaktivieren einen eigenen Authenticator für dieses Konto ein.');
-        abort_if($user->requiresAuthenticator(), 403, 'Für Admin-Konten ist die Authenticator-App verpflichtend.');
+        abort_if($user->requiresAuthenticator(), 403, 'Die gespeicherte App dient auch zur Bestätigung geschützter Aktionen. Die Anmeldeabfrage können Sie im Profil ändern.');
 
         if ($user->two_factor_secret !== null && $user->two_factor_confirmed_at === null) {
             abort(409, 'Brechen Sie die unvollständige Einrichtung stattdessen ab.');
@@ -170,9 +186,12 @@ class TwoFactorAuthenticationController extends Controller
         if ($user->two_factor_confirmed_at !== null) {
             DB::transaction(function () use ($request, $user, $disable): void {
                 $lockedUser = User::query()->lockForUpdate()->findOrFail($user->id);
-                abort_if($lockedUser->needsAuthenticatorSession(), 409);
+                abort_if($lockedUser->shared_authenticator_id !== null || $lockedUser->requiresAuthenticator() || $lockedUser->hasPasskeysEnabled(), 409);
                 $this->profileSecurity->assertConfirmed($request, $lockedUser, ProfileSecurityConfirmation::TWO_FACTOR);
                 $disable($lockedUser);
+                if (! $lockedUser->is_2fa) {
+                    app(UserService::class)->saveLoginSecondFactorChoice($lockedUser, false);
+                }
             });
         }
 
@@ -208,7 +227,9 @@ class TwoFactorAuthenticationController extends Controller
         return [
             'enabled' => $user->hasEnabledTwoFactorAuthentication(),
             'pending' => $user->two_factor_secret !== null && $user->two_factor_confirmed_at === null,
-            'required' => $user->needsAuthenticatorSession(),
+            'required' => $user->shared_authenticator_id !== null || $user->requiresAuthenticator() || $user->hasPasskeysEnabled(),
+            'login_choice_available' => $user->hasEnabledTwoFactorAuthentication() || (bool) $user->is_2fa,
+            'login_factor_enabled' => (bool) $user->login_second_factor_enabled,
             'confirmed_at' => $user->authenticator()->two_factor_confirmed_at?->toIso8601String(),
         ];
     }

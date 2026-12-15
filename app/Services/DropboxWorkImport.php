@@ -94,7 +94,8 @@ class DropboxWorkImport
         $this->requireReady();
         $data = $this->token(['grant_type' => 'authorization_code', 'code' => $code,
             'redirect_uri' => config('services.dropbox.redirect_uri')]);
-        if (! is_string($data['refresh_token'] ?? null) || ! is_string($data['account_id'] ?? null)) {
+        if (! is_string($data['refresh_token'] ?? null) || blank($data['refresh_token'])
+            || ! is_string($data['account_id'] ?? null) || blank($data['account_id'])) {
             $this->fail('Dropbox hat keine dauerhafte Benutzerfreigabe geliefert. Bitte erneut verbinden.');
         }
         $scopes = preg_split('/\s+/', trim((string) ($data['scope'] ?? '')));
@@ -103,13 +104,14 @@ class DropboxWorkImport
             $this->fail('Die Dropbox-Freigabe enthält nicht die für diesen Vorgang benötigten Dateirechte.');
         }
         DB::transaction(function () use ($user, $data, $scopes): void {
-            $connection = DropboxConnection::query()->where('user_id', $user->id)->lockForUpdate()->first();
-            if ($connection && $connection->account_id !== $data['account_id']) {
-                TeachingWorkDropboxFolder::query()->where('dropbox_connection_id', $connection->id)->delete();
-            }
-            DropboxConnection::query()->updateOrCreate(['user_id' => $user->id], [
+            // Serialize initial grants too, when there is no connection row to lock yet.
+            User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail(['id']);
+            $connection = DropboxConnection::query()->lockForUpdate()->firstOrNew(['user_id' => $user->id]);
+            abort_if($connection->exists && $connection->account_id !== $data['account_id'], 403,
+                'Für dieses Schooltool-Konto ist ein anderer Dropbox-Arbeitsbereich verknüpft. Bitte bei Dropbox den bereits verknüpften Arbeitsbereich wählen.');
+            $connection->fill([
                 'account_id' => $data['account_id'], 'credentials' => ['refresh_token' => $data['refresh_token'], 'scopes' => $scopes], 'revoked_at' => null,
-            ]);
+            ])->save();
         });
     }
 

@@ -78,7 +78,7 @@ beforeEach(function () {
     $this->user->assignRole('admin');
 });
 
-test('new teachers enter the administration only after mailbox and authenticator enrollment', function () {
+test('new teachers choose their login method after mailbox and school approval', function (bool $useAuthenticator) {
     Notification::fake();
     $teacher = Teacher::create([
         'school_id' => $this->school->id,
@@ -114,6 +114,18 @@ test('new teachers enter the administration only after mailbox and authenticator
     $setup = $this->postJson('/api/admin/new_teacher_step_code', $payload)
         ->assertOk()->assertJsonPath('step', 'NEW_TEACHER_TOKEN_WRONG');
     carryAdminSessionCookie($this, $setup);
+    if (! $useAuthenticator) {
+        $password = 'New-teacher-example-password-2026!';
+        $this->postJson('/api/admin/new_teacher_step_code', $payload + ['activation_code' => $activation, 'password' => $password])
+            ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS')->assertJsonMissingPath('password');
+        $account = User::where('school_id', $teacher->school_id)->where('email', $teacher->email)->firstOrFail();
+        $this->assertAuthenticatedAs($account, 'web');
+        expect($account->hasRole('teacher'))->toBeTrue()
+            ->and(Hash::check($password, $account->getAuthPassword()))->toBeTrue()
+            ->and($account->login_second_factor_enabled)->toBeFalse();
+
+        return;
+    }
     $setup = $this->postJson('/api/admin/new_teacher_step_code', $payload + ['activation_code' => $activation])
         ->assertOk()->assertJsonPath('step', 'LOGIN_ENROLL_AUTHENTICATOR')->assertJsonMissingPath('token');
     $this->assertDatabaseMissing('users', ['email' => $teacher->email]);
@@ -127,7 +139,7 @@ test('new teachers enter the administration only after mailbox and authenticator
         ->and($user->hasCurrentMailboxProof())->toBeTrue()
         ->and($user->hasEnabledTwoFactorAuthentication())->toBeTrue();
     $this->assertAuthenticatedAs($user, 'web');
-});
+})->with(['password' => false, 'authenticator' => true]);
 
 test('only a same-school administrator with recent MFA can issue a teacher activation code', function () {
     $teacher = Teacher::create(['school_id' => $this->school->id, 'short' => 'T2',
@@ -720,7 +732,7 @@ test('login step 2 rejects a same-school super admin password for a different ac
     $superAdmin->assignRole('super_admin');
 
     $this->user->forceFill([
-        'is_2fa' => true,
+        'login_second_factor_enabled' => true, 'is_2fa' => true,
         'email_2fa' => 'target-second-factor@example.com',
         'token_2fa' => null,
     ])->save();
@@ -838,8 +850,7 @@ test('allows an active specialist to sign in with a valid password when no optio
     $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
 })->with(['register_admin', 'lunch_admin']);
 
-test('temporarily restores password login for designated administrators and ends the session when switched off', function (array $roles) {
-    config(['schooltool.temporary_admin_password_login' => true]);
+test('accepts the own password for administrative roles including mixed roles', function (array $roles) {
     Notification::fake();
     $account = $this->user->syncRoles(array_map(fn (string $role): Role => Role::findOrCreate($role, 'web'), $roles));
     $this->withHeader('Origin', config('app.url'));
@@ -860,47 +871,43 @@ test('temporarily restores password login for designated administrators and ends
     $this->assertAuthenticatedAs($account, 'web');
     $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'password', 'password' => 'password123'])->assertStatus(428);
 
-    config(['schooltool.temporary_admin_password_login' => false]);
-    Auth::forgetGuards();
-    $this->getJson('/api/admin/navigation/profile_menu')->assertUnauthorized();
-    Auth::forgetGuards();
-    $this->postJson('/api/admin/login_step_2', $payload)->assertOk()->assertJsonPath('authenticator_enrollment', true);
-    $this->assertGuest('web');
+    Notification::assertNothingSent();
 })->with([
     'school administrator' => [['admin']],
     'super administrator' => [['super_admin']],
     'teaching administrator' => [['teaching_admin']],
     'materials administrator' => [['materials_admin']],
     'timetable administrator' => [['studentstimetables_admin']],
+    'teacher with administrator role' => [['teacher', 'admin']],
+    'timetable moderator with administrator role' => [['studentstimetables_moderator', 'admin']],
     'multiple administration roles' => [['admin', 'studentstimetables_admin', 'lunch_user']],
 ]);
 
-test('still requires authenticator enrollment for teacher and moderator roles in the Admin entry point', function (array $roles) {
-    config(['schooltool.temporary_admin_password_login' => true]);
+test('accepts the own password for teacher and moderator roles in the Admin entry point', function (array $roles) {
     Notification::fake();
-    $this->user->syncRoles($roles);
+    $this->user->syncRoles(array_map(fn (string $role): Role => Role::findOrCreate($role, 'web'), $roles));
     $this->withHeader('Origin', config('app.url'));
 
     $this->postJson('/api/admin/login_step_2', ['data' => [
         'step' => 'LOGIN_ENTER_PASSWORD', 'email' => $this->user->email,
         'school' => ['id' => $this->school->id], 'password' => 'password123',
-    ]])->assertOk()->assertJsonPath('authenticator_enrollment', true);
-    $this->assertGuest('web');
+    ]])->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    $this->assertAuthenticatedAs($this->user, 'web');
 })->with([
     'teacher' => [['teacher']],
-    'teacher with administrator role' => [['teacher', 'admin']],
+    'tutoring administrator' => [['tutoring_admin']],
+    'materials moderator' => [['materials_moderator']],
     'timetable moderator' => [['studentstimetables_moderator']],
-    'timetable moderator with administrator role' => [['studentstimetables_moderator', 'admin']],
 ]);
 
 test('keeps the enrolled authenticator or legacy email factor for admin password logins', function (string $role, bool $authenticator) {
-    config(['schooltool.temporary_admin_password_login' => true]);
     Notification::fake();
     $account = User::factory()->create([
         'email' => 'specialist-factor@example.test',
         'password' => Hash::make('password123'),
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
+        'login_second_factor_enabled' => true,
         'is_2fa' => ! $authenticator,
         'email_2fa' => $authenticator ? null : 'factor@example.test',
     ])->assignRole($role);
@@ -967,8 +974,7 @@ test('login allows students timetables admin and moderator roles', function (str
     ])
         ->assertSuccessful()
         ->assertJson([
-            'step' => 'LOGIN_ENTER_TOKEN',
-            'authenticator_enrollment' => true,
+            'step' => 'LOGIN_SUCCESS',
         ]);
 })->with([
     'studentstimetables_admin',
@@ -1204,7 +1210,7 @@ test('unknown password code requires the legacy second email factor and the mode
     $this->withHeader('Origin', config('app.url'));
     Notification::fake();
     $password = $this->user->password;
-    $this->user->forceFill(['is_2fa' => true, 'email_2fa' => 'second@example.test'])->save();
+    $this->user->forceFill(['login_second_factor_enabled' => true, 'is_2fa' => true, 'email_2fa' => 'second@example.test'])->save();
     $account = ['email' => $this->user->email, 'school_id' => $this->school->id];
     $start = $this->postJson('/api/admin/password_unknown_step_token', ['data' => $account + [
         'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',

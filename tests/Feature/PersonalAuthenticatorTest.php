@@ -63,6 +63,7 @@ function personalAuthenticatorAccount(string $secret, string $email, string $pas
         'confirmed_at' => now(),
     ])->assignRole(Role::findOrCreate($role, 'web'));
     $user->forceFill([
+        'login_second_factor_enabled' => true,
         'two_factor_secret' => Fortify::currentEncrypter()->encrypt($secret),
         'two_factor_recovery_codes' => UserAuthenticator::newRecoveryCodes(),
         'two_factor_confirmed_at' => now(),

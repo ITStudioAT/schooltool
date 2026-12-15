@@ -2,9 +2,9 @@
     <v-dialog :model-value="Boolean(impersonationMfa)" :persistent="submitting" max-width="460"
         aria-labelledby="impersonation-mfa-title" @update:model-value="close">
         <v-card v-if="impersonationMfa">
-            <v-card-title id="impersonation-mfa-title">Zwei-Faktor-Bestätigung</v-card-title>
+            <v-card-title id="impersonation-mfa-title">{{ requiresLogin ? 'Anmeldung bestätigen' : 'Zwei-Faktor-Bestätigung' }}</v-card-title>
             <v-card-text>
-                <p v-if="requiresLogin">Für diese Sitzung fehlt eine bestätigte Zwei-Faktor-Anmeldung. Melde dich erneut bei Schooltool an.</p>
+                <p v-if="requiresLogin">Melde dich für die Benutzer-Übernahme erneut mit deinem eigenen Konto an.</p>
                 <template v-else>
                     <p>Gib den sechsstelligen Code aus deiner Authenticator-App ein.</p>
                     <v-otp-input :key="attempt" autofocus :length="6" variant="outlined" color="primary"

@@ -346,7 +346,7 @@ it('rejects legacy email MFA for timetable password and primary mailbox code log
         'password' => Hash::make('secret123'),
         'import116_id' => $import116->id,
         'last_name' => 'Unchanged legacy account name',
-        'is_2fa' => true,
+        'login_second_factor_enabled' => true, 'is_2fa' => true,
         'email_2fa' => 'timetable-secondary@example.test',
         'email_2fa_verified_at' => now(),
     ]);

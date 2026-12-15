@@ -117,12 +117,13 @@ describe('Two-factor profile component', () => {
             'utf8',
         )
 
-        expect(source).toContain('Two-factor authentication')
+        expect(source).toContain('Zwei-Faktor-Authentifizierung')
         expect(source).toContain('qrCodeSvg')
         expect(source).toContain('manualKey')
         expect(source).toContain('Wiederherstellungscodes anzeigen')
         expect(source).toContain('Codes neu erzeugen')
-        expect(source).toContain('2FA deaktivieren')
+        expect(source).toContain('Authenticator-App entfernen')
+        expect(source).toContain('Anmeldeabfrage einschalten')
         expect(source).toContain('Einrichtung abbrechen')
         expect(source).not.toContain('localStorage')
         expect(source).not.toContain('sessionStorage')
@@ -132,6 +133,8 @@ describe('Two-factor profile component', () => {
         const emit = vi.fn()
         const confirmTwoFactorAuthentication = vi.fn().mockResolvedValue({
             enabled: true,
+            login_choice_available: true,
+            login_factor_enabled: false,
             pending: false,
             confirmed_at: '2026-07-21T10:00:00+00:00',
             recovery_codes: ['one', 'two'],
@@ -161,6 +164,8 @@ describe('Two-factor profile component', () => {
             enabled: true,
             pending: false,
             required: false,
+            loginChoiceAvailable: true,
+            loginFactorEnabled: false,
             confirmed_at: '2026-07-21T10:00:00+00:00',
         })
     })

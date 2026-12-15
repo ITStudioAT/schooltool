@@ -15,6 +15,7 @@ use App\Http\Resources\Homepage\RegisterResource;
 use App\Http\Resources\Homepage\SchoolResource;
 use App\Models\Register;
 use App\Models\User;
+use App\Services\ImpersonationSession;
 use App\Services\RegisterDateBookingService;
 use App\Services\RegisterService;
 use Carbon\Carbon;
@@ -22,6 +23,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Lab404\Impersonate\Services\ImpersonateManager;
 
 class RegisterController extends Controller
 {
@@ -121,6 +123,7 @@ class RegisterController extends Controller
         if (isset($data['user_id'])) {
             $user = User::whereKey($data['user_id'])->where('school_id', $data['school_id'])->where('email', $data['email'])->first();
             abort_unless($user && $registerService->checkToken($user, $data, AdminEmailCodePurpose::SchoolRegistration), 401, 'Das Token ist falsch oder abgelaufen');
+            $this->requireSelectedLoginFactor($user);
             $user->forceFill([
                 'last_name' => $data['last_name'],
                 'first_name' => $data['first_name'] ?? null,
@@ -162,6 +165,7 @@ class RegisterController extends Controller
             abort(401, 'Das Token ist falsch oder abgelaufen');
         }
 
+        $this->requireSelectedLoginFactor($user);
         $registerService->setToUser($user, (int) $data['register_id']);
         $user->assignRole('register_user');
         Auth::guard('register')->login($user);
@@ -170,6 +174,20 @@ class RegisterController extends Controller
         unset($data['token_2fa']);
 
         return response()->json($data, 200)->header('Cache-Control', 'no-store');
+    }
+
+    private function requireSelectedLoginFactor(User $user): void
+    {
+        if (! $user->login_second_factor_enabled) {
+            return;
+        }
+
+        $session = request()->session();
+        $security = app(ImpersonationSession::class);
+        abort_unless(Auth::guard('web')->id() === $user->id && ! Auth::guard('web')->viaRemember()
+            && ! app(ImpersonateManager::class)->isImpersonating() && $user->matchesAuthSession($session, 'web')
+            && ($security->authorizePrivilegedSession($session, $user) || $security->authorizeAdminPasswordSession($session, $user)),
+            423, 'Melden Sie sich zuerst auf der Startseite oder in der Administration mit Ihrem zweiten Faktor an.');
     }
 
     public function loadRegisterAndUser(RegisterService $service)

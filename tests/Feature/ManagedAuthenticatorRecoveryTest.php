@@ -56,6 +56,7 @@ function authenticatorRecoveryAccount(School $school, string $role, string $secr
         'schoolyear_id' => $year->id,
         'password' => Hash::make($password),
         'is_2fa' => false,
+        'login_second_factor_enabled' => true,
         'is_active' => true,
         'auth_session_version' => (string) Str::uuid(),
         'two_factor_secret' => Fortify::currentEncrypter()->encrypt($secret),

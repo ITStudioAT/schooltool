@@ -465,22 +465,18 @@ class AdminController extends Controller
         $adminService = new AdminService;
         $validated = $request->validated();
 
-        $data = $adminService->check2Fa($adminService->checkLogin($validated['data']));
-
-        if ($data['step'] === 'LOGIN_SUCCESS') {
-            $adminService->login($data);
-        }
+        $data = $adminService->check2Fa($validated['data']);
 
         unset($data['password']);
 
-        return response()->json($data, 200);
+        return response()->json($data, 200)->header('Cache-Control', 'private, no-store');
     }
 
-    public function loginStep3(LoginStep3Request $request, AdminService $adminService, PrivilegedAuthenticatorEnrollment $enrollment): JsonResponse
+    public function loginStep3(LoginStep3Request $request, AdminService $adminService): JsonResponse
     {
-        $data = $adminService->checkLogin($request->validated('data'));
+        $data = $request->validated('data');
 
-        return response()->json($adminService->passwordEmailStep($data, $enrollment))
+        return response()->json($adminService->passwordEmailStep($data))
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -575,10 +571,10 @@ class AdminController extends Controller
     public function newTeacherStepCode(AdminNewTeacherStepCodeRequest $request, TeacherListService $service, TwoFactorAuthenticationProvider $provider): JsonResponse
     {
         $validated = $request->validated();
-        $setup = $service->beginEnrollment((int) $validated['school_id'], $validated['email'], $validated['token'], $validated['activation_code'] ?? null, $provider);
+        $setup = $service->beginEnrollment((int) $validated['school_id'], $validated['email'], $validated['token'], $validated['activation_code'] ?? null, $provider, $validated['password'] ?? null);
 
         return response()->json([
-            'step' => $setup ? 'LOGIN_ENROLL_AUTHENTICATOR' : 'NEW_TEACHER_TOKEN_WRONG',
+            'step' => $setup['step'] ?? ($setup ? 'LOGIN_ENROLL_AUTHENTICATOR' : 'NEW_TEACHER_TOKEN_WRONG'),
             'email' => $validated['email'],
             'school_id' => (int) $validated['school_id'],
         ] + ($setup ?? []))->header('Cache-Control', 'no-store');

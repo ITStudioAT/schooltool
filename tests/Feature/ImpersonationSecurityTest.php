@@ -29,6 +29,7 @@ beforeEach(function () {
         'password' => Hash::make($this->password),
         'confirmed_at' => now(),
         'is_active' => true,
+        'login_second_factor_enabled' => true,
         'two_factor_secret' => encrypt(Str::random(32)),
         'two_factor_confirmed_at' => now(),
         'two_factor_recovery_codes' => encrypt(json_encode([$this->factor], JSON_THROW_ON_ERROR)),
@@ -92,6 +93,29 @@ it('allows the super admin to use their own password and MFA before the separate
         ->assertJsonPath('code', 'impersonation_mfa_required')
         ->assertJsonPath('requires_password', false);
     $this->assertAuthenticatedAs($this->actor, 'web');
+});
+
+it('uses a fresh own password for a marked takeover when login MFA is off', function () {
+    $this->actor->forceFill(['login_second_factor_enabled' => false])->save();
+    $this->target->assignRole(Role::findOrCreate('teacher', 'web'));
+    $credentials = [
+        'email' => $this->actor->email, 'school' => ['id' => $this->actor->school_id],
+        'step' => 'LOGIN_ENTER_PASSWORD', 'password' => $this->password,
+    ];
+    $this->postJson('/api/admin/login_step_2', ['data' => ['email' => $this->target->email] + $credentials])->assertUnauthorized();
+    $this->assertGuest('web');
+    $login = $this->postJson('/api/admin/login_step_2', ['data' => $credentials])->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    $payload = ['user_id' => $this->target->id];
+    carryAdminSessionCookie($this, $this->postJson('/api/admin/impersonation/start', $payload)->assertOk());
+    Auth::forgetGuards();
+    $this->getJson('/api/admin/impersonation/status')->assertOk()->assertJsonPath('is_impersonating', true)
+        ->assertJsonPath('impersonator.id', $this->actor->id)->assertJsonPath('current_user.id', $this->target->id);
+    carryAdminSessionCookie($this, $this->postJson('/api/admin/impersonation/stop')->assertOk());
+    Auth::forgetGuards();
+    $this->travel(10)->minutes();
+    $this->postJson('/api/admin/impersonation/start', $payload)->assertStatus(428)->assertJsonPath('requires_password', true);
 });
 
 it('requires a current MFA proof for the actor for either takeover entry point', function () {

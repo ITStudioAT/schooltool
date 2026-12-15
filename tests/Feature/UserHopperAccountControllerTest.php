@@ -4,6 +4,7 @@ use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\HopperAuthentication;
+use App\Services\ImpersonationSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -163,11 +164,17 @@ test('links two accounts after genuine same-browser login and allows fast hops i
     $this->assertGuest('web');
 });
 
-test('links a protected Hopp account only after email and authenticator enrollment', function () {
+test('links a single-factor target only after its own password is verified', function (bool $optIn) {
     Notification::fake();
-    $this->targetUser->syncRoles(['admin']);
+    $this->targetUser->syncRoles([Role::findOrCreate('teacher', 'web')]);
     $this->targetUser->forceFill(['email_verified_at' => now()])->save();
-    signInHopperAccount($this, $this->currentUser, 'main-password');
+    $this->currentUser->syncRoles(['super_admin']);
+    if ($optIn) {
+        signInHopperAccount($this, $this->currentUser, 'main-password');
+    } else {
+        carryHopperBrowserSession($this, hopperPasswordLogin($this, $this->currentUser, 'main-password')
+            ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS'));
+    }
     $this->getJson('/api/admin/config')->assertOk()->assertJsonMissing(['title' => 'Hopp']);
 
     $pending = $this->postJson('/api/admin/hopper_accounts', [
@@ -176,35 +183,12 @@ test('links a protected Hopp account only after email and authenticator enrollme
     ])->assertAccepted();
     carryHopperBrowserSession($this, $pending);
 
-    $passwordStep = hopperPasswordLogin($this, $this->targetUser, 'target-password')
-        ->assertOk()
-        ->assertJsonPath('step', 'LOGIN_ENTER_TOKEN')
-        ->assertJsonPath('authenticator_enrollment', true)
-        ->assertJsonMissingPath('password');
-    carryHopperBrowserSession($this, $passwordStep);
-    $this->assertGuest('web');
-
-    $data = [
-        'step' => 'LOGIN_ENTER_TOKEN',
-        'email' => $passwordStep->json('email'),
-        'school' => $passwordStep->json('school'),
-        'token_2fa' => lastAdminEmailCode(),
-    ];
-    $this->postJson('/api/admin/login_step_3', ['data' => $data])
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors('data.password');
-
-    $emailStep = $this->postJson('/api/admin/login_step_3', ['data' => $data + ['password' => 'target-password']])
-        ->assertOk()
-        ->assertJsonPath('step', 'LOGIN_ENROLL_AUTHENTICATOR');
-    carryHopperBrowserSession($this, $emailStep);
-    $this->assertGuest('web');
+    hopperPasswordLogin($this, $this->targetUser, 'main-password')->assertUnauthorized();
     $this->assertDatabaseCount('hopper_verified_links', 0);
-
-    $enrollment = $this->postJson('/api/admin/authenticator-enrollment', [
-        'code' => (new Google2FA)->getCurrentOtp($emailStep->json('manual_key')),
-    ])->assertOk()->assertJsonCount(8, 'recovery_codes');
-    carryHopperBrowserSession($this, $enrollment);
+    $passwordStep = hopperPasswordLogin($this, $this->targetUser, 'target-password')
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS')->assertJsonMissingPath('password');
+    carryHopperBrowserSession($this, $passwordStep);
+    Notification::assertNothingSent();
     $this->assertAuthenticatedAs($this->targetUser, 'web');
     $this->assertDatabaseCount('hopper_verified_links', 1);
     $this->getJson('/api/admin/config')
@@ -220,7 +204,13 @@ test('links a protected Hopp account only after email and authenticator enrollme
         ->assertOk()
         ->assertJsonFragment(['title' => 'Hopp'])
         ->assertJsonFragment(['target_user_id' => $this->targetUser->id]);
-});
+
+    carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
+        'target_user_id' => $this->targetUser->id,
+    ])->assertNoContent());
+    $this->getJson('/api/admin/config')->assertOk();
+    $this->assertAuthenticatedAs($this->targetUser, 'web');
+})->with(['password' => false, 'chosen authenticator' => true]);
 
 test('starting to link requires genuine direct login to the source browser account', function () {
     $this->actingAs($this->currentUser, 'web')->withHeader('Origin', config('app.url'));
@@ -417,6 +407,7 @@ test('production never records the local Hopp proof even if the switch is set', 
     $session = app('session.store');
     try {
         app()->instance('env', 'production');
+        app(ImpersonationSession::class)->rememberAdminPasswordSession($session, $this->currentUser);
         app(HopperAuthentication::class)->recordDirectLogin($session, $this->currentUser);
     } finally {
         app()->instance('env', $environment);

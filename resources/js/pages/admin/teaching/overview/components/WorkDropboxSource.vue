@@ -27,10 +27,11 @@
                     <v-btn v-if="portalDate && boundFolder" min-height="44" variant="tonal" :disabled="busy || loading"
                         @click="assignFolder(boundFolder)">Verknüpften Ordner prüfen</v-btn>
                     <v-btn size="small" variant="text" :disabled="busy || loading" @click="browseSuggested">{{ state.folder ? 'Dropbox-Ordner ändern' : 'Ordner manuell wählen' }}</v-btn>
-                    <details v-if="!selectionOnly" class="text-caption"><summary>Verbindung verwalten</summary>
-                        <v-btn size="small" variant="text" :disabled="busy || loading" @click="disconnectDropbox">Verbindung in Schooltool entfernen</v-btn>
-                    </details>
                 </template>
+                <details v-if="!selectionOnly && (state.connected || state.revoked)" class="text-caption"><summary>Verbindung verwalten</summary>
+                    <p>Beim Entfernen werden die Ordner- und Modulverknüpfungen dieses Dropbox-Zugangs in Schooltool getrennt.</p>
+                    <v-btn size="small" variant="text" :disabled="busy || loading" @click="disconnectDropbox">Verbindung in Schooltool entfernen</v-btn>
+                </details>
             </div>
             <v-alert v-if="error" type="error" variant="tonal" class="mt-2">{{ error }}</v-alert>
             <v-btn v-if="!state && error" size="small" variant="text" @click="initializeSource">Erneut prüfen</v-btn>

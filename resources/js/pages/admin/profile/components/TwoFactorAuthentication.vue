@@ -6,11 +6,11 @@
                     <v-icon icon="mdi-shield-key-outline" />
                 </v-avatar>
                 <div>
-                    <div class="text-h6 font-weight-bold">Two-factor authentication</div>
+                    <div class="text-h6 font-weight-bold">Zwei-Faktor-Authentifizierung</div>
                     <div class="text-body-2 text-medium-emphasis">Zusätzlicher Schutz für Ihr Benutzerkonto</div>
                 </div>
                 <v-chip :color="status.enabled ? 'success' : status.pending ? 'warning' : 'default'" class="ml-auto" size="small">
-                    {{ status.enabled ? 'Aktiviert' : status.pending ? 'Einrichtung offen' : 'Deaktiviert' }}
+                    {{ status.enabled ? 'App eingerichtet' : status.pending ? 'Einrichtung offen' : 'Keine App eingerichtet' }}
                 </v-chip>
             </div>
 
@@ -20,6 +20,14 @@
             <v-alert v-if="successMessage" type="success" variant="tonal" rounded="lg" class="mb-4" role="status">
                 {{ successMessage }}
             </v-alert>
+
+            <div v-if="status.loginChoiceAvailable" class="mb-4">
+                <p class="mb-2">Zweiter Faktor bei der Anmeldung: {{ status.loginFactorEnabled ? 'aktiviert' : 'deaktiviert' }}.</p>
+                <v-btn variant="tonal" min-height="44" @click="requestPassword('loginPreference')">
+                    {{ status.loginFactorEnabled ? 'Anmeldeabfrage ausschalten' : 'Anmeldeabfrage einschalten' }}
+                </v-btn>
+                <p class="text-caption mt-2">Ihre eingerichteten Faktoren bleiben gespeichert. Nach der Änderung melden Sie sich erneut an.</p>
+            </div>
 
             <template v-if="setup.qrCodeSvg">
                 <p class="text-body-1 mb-4">
@@ -80,13 +88,13 @@
 
             <template v-else-if="status.enabled">
                 <v-alert type="success" variant="tonal" rounded="lg" class="mb-4">
-                    Die Zwei-Faktor-Authentifizierung ist für Ihr Benutzerkonto aktiviert.
+                    Die Authenticator-App ist für Ihr Benutzerkonto eingerichtet.
                     <span v-if="formattedConfirmedAt"> Aktiviert am {{ formattedConfirmedAt }}.</span>
                 </v-alert>
                 <div class="d-flex flex-wrap ga-2">
                     <v-btn color="primary" variant="tonal" @click="requestPassword('viewRecovery')">Wiederherstellungscodes anzeigen</v-btn>
                     <v-btn color="primary" variant="text" @click="requestPassword('regenerate')">Codes neu erzeugen</v-btn>
-                    <v-btn v-if="!status.required" color="error" variant="text" @click="requestPassword('disable')">2FA deaktivieren</v-btn>
+                    <v-btn v-if="!status.required" color="error" variant="text" @click="requestPassword('disable')">Authenticator-App entfernen</v-btn>
                 </div>
                 <PersonalAuthenticatorAccounts />
                 <AdminPasskeys />
@@ -94,7 +102,7 @@
 
             <template v-else>
                 <p class="text-body-1 mb-3">
-                    Schützen Sie Ihr Benutzerkonto mit einem Code aus einer Authenticator-App. Nach dem Kennwort geben Sie zusätzlich einen sechsstelligen Code ein.
+                    Richten Sie eine Authenticator-App ein. Anschließend können Sie den App-Code auch für die Anmeldung einschalten.
                 </p>
                 <p class="text-body-2 text-medium-emphasis mb-2">
                     Sie können zum Beispiel eine der folgenden Authenticator-Apps verwenden:
@@ -108,7 +116,7 @@
                     Auch andere Apps für zeitbasierte Einmalcodes (TOTP) sind kompatibel. SMS wird nicht verwendet.
                 </p>
                 <v-btn color="success" variant="flat" prepend-icon="mdi-shield-plus-outline" @click="requestPassword('enable')">
-                    Zwei-Faktor-Authentifizierung aktivieren
+                    Authenticator-App einrichten
                 </v-btn>
             </template>
         </v-card-text>
@@ -195,7 +203,10 @@ export default {
             this.errorMessage = ''
             this.successMessage = ''
 
-            if (action === 'enable') {
+            if (action === 'loginPreference') {
+                this.applyStatus(await this.userStore.updateLoginFactorPreference(!this.status.loginFactorEnabled))
+                window.location.replace('/admin/login')
+            } else if (action === 'enable') {
                 const response = await this.userStore.enableTwoFactorAuthentication()
                 this.applyStatus(response)
                 this.setup = { qrCodeSvg: response.qr_code_svg, manualKey: response.manual_key }
@@ -236,7 +247,7 @@ export default {
                 this.setup = { qrCodeSvg: '', manualKey: '' }
                 this.confirmationCode = ''
                 this.recoveryCodes = response.recovery_codes || []
-                this.successMessage = 'Die Zwei-Faktor-Authentifizierung wurde aktiviert.'
+                this.successMessage = 'Die App ist eingerichtet. Die Anmeldeabfrage können Sie hier einschalten.'
             } catch (error) {
                 if ([423, 428].includes(error.response?.status)) {
                     this.requestPassword('confirmSetup')
@@ -272,6 +283,8 @@ export default {
             this.status = {
                 enabled: Boolean(response.enabled),
                 required: Boolean(response.required),
+                loginChoiceAvailable: Boolean(response.login_choice_available),
+                loginFactorEnabled: Boolean(response.login_factor_enabled),
                 pending: Boolean(response.pending),
                 confirmed_at: response.confirmed_at || null,
             }

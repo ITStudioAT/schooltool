@@ -404,8 +404,8 @@
                         <!-- Sub-step: Enter 2FA Token -->
                         <div class="login-card-body" v-if="loginStep === 'TOKEN'">
                             <h2 class="login-step-title">Zwei-Faktor-Code</h2>
-                            <v-alert closable color="success" type="info" density="compact" text="Bitte prüfen Sie Ihre E-Mails" class="mb-3" />
-                            <p class="login-step-hint">Bitte den Code laut E-Mail eingeben</p>
+                            <v-alert v-if="!loginAuthenticator" closable color="success" type="info" density="compact" text="Bitte prüfen Sie Ihre E-Mails" class="mb-3" />
+                            <p class="login-step-hint">{{ loginAuthenticator ? 'Geben Sie den Code aus Ihrer Authenticator-App ein.' : 'Bitte den Code laut E-Mail eingeben.' }}</p>
                             <v-form ref="loginForm" v-model="loginFormValid" @submit.prevent="doLoginStep2fa()">
                                 <v-otp-input autofocus v-model="loginData.token_2fa" class="mb-3" />
                             </v-form>
@@ -566,6 +566,7 @@ export default {
             loginStep: 'EMAIL',
             loginFormValid: false,
             loginPasswordVisible: false,
+            loginAuthenticator: false,
             loginData: {
                 email: '',
                 password: '',
@@ -877,6 +878,8 @@ export default {
                 return
             }
             if (result.step === 'LOGIN_ENTER_TOKEN') {
+                this.loginAuthenticator = Boolean(result.authenticator)
+                this.loginData.token_2fa = ''
                 this.loginStep = 'TOKEN'
                 return
             }

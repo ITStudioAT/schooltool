@@ -191,17 +191,8 @@ test('a superadmin sends recovery to the existing mailbox and an unenrolled targ
         'step' => 'LOGIN_ENTER_PASSWORD', 'email' => $this->target->email, 'password' => $payload['password'],
         'school' => ['id' => $this->other->id],
     ];
-    $candidate = $this->postJson('/api/admin/login_step_2', ['data' => $credentials])
-        ->assertOk()->assertJsonPath('authenticator_enrollment', true);
-    $this->assertGuest('web');
-    carryAdminSessionCookie($this, $candidate);
-    $enrollment = $this->postJson('/api/admin/login_step_3', ['data' => [
-        ...$credentials, 'step' => 'LOGIN_ENTER_TOKEN', 'token_2fa' => lastAdminEmailCode(),
-    ]])->assertOk()->assertJsonPath('step', 'LOGIN_ENROLL_AUTHENTICATOR');
-    $this->assertGuest('web');
-    carryAdminSessionCookie($this, $enrollment);
-    $this->postJson('/api/admin/authenticator-enrollment', ['code' => (new Google2FA)->getCurrentOtp($enrollment->json('manual_key'))])
-        ->assertOk();
+    $this->postJson('/api/admin/login_step_2', ['data' => $credentials])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
     $this->assertAuthenticatedAs($this->target, 'web');
 });
 

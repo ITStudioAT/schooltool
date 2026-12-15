@@ -21,9 +21,9 @@ class RestrictModuleSession
 
     public static function assertLoginAllowed(User $user): void
     {
-        abort_if($user->requiresAuthenticator(), 423, 'Bitte melden Sie sich mit Ihrer Authenticator-App über die Admin-Anmeldung an.');
-        abort_if($user->is_2fa || $user->hasEnabledTwoFactorAuthentication(), 423,
-            'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
+        abort_if($user->requiresAuthenticator(), 423, 'Bitte verwenden Sie für dieses Konto die Admin-Anmeldung.');
+        abort_if($user->login_second_factor_enabled, 423,
+            'Bitte melden Sie sich auf der Startseite mit Ihrem Kennwort und Ihrem zweiten Faktor an.');
     }
 
     public static function login(User $user, string $module): void

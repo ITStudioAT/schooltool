@@ -15,7 +15,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
-use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -78,15 +77,10 @@ it('binds an authenticator confirmation to an exact school, year, account and ro
     Notification::assertNothingSent();
     $this->postJson('/api/admin/users/email_verification', ['token' => $token])->assertOk();
     expect($created->fresh()->email_verified_at)->not->toBeNull();
-    $stepTwo = $this->postJson('/api/admin/login_step_2', ['data' => $login])->assertOk()->assertJsonPath('step', 'LOGIN_ENTER_TOKEN');
-    carryAdminSessionCookie($this, $stepTwo);
-    $login['step'] = 'LOGIN_ENTER_TOKEN';
-    $login['token_2fa'] = lastAdminEmailCode();
-    $stepThree = $this->postJson('/api/admin/login_step_3', ['data' => $login])->assertOk()->assertJsonPath('step', 'LOGIN_ENROLL_AUTHENTICATOR');
-    carryAdminSessionCookie($this, $stepThree);
-    $this->postJson('/api/admin/authenticator-enrollment', ['code' => (new Google2FA)->getCurrentOtp($stepThree->json('manual_key'))])
-        ->assertOk()->assertJsonCount(8, 'recovery_codes');
-    expect($created->fresh()->hasEnabledTwoFactorAuthentication())->toBeTrue();
+    $this->postJson('/api/admin/login_step_2', ['data' => $login])->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    $this->assertAuthenticatedAs($created, 'web');
+    expect($created->fresh()->hasEnabledTwoFactorAuthentication())->toBeFalse();
+    Notification::assertNothingSent();
 });
 
 it('requires fresh confirmation to create a school and gives its bootstrap account a unique password', function () {

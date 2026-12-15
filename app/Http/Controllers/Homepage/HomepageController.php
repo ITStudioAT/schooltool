@@ -36,6 +36,7 @@ use App\Services\RestaurantMenuPlanPdfService;
 use App\Services\RestaurantSepaMandateService;
 use App\Services\RestaurantService;
 use App\Services\SchoolToolModuleStatusService;
+use App\Services\UserAuthenticator;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -183,7 +184,17 @@ class HomepageController extends Controller
         $this->ensureHomepageSupportsFactor($user);
 
         $remember = (bool) ($validated['remember'] ?? false);
-        if ($user->is_2fa) {
+        if ($user->usesLoginAuthenticator()) {
+            $request->session()->regenerate(true);
+            $request->session()->put(self::EMAIL_LOGIN_CHALLENGE, [
+                'user_id' => $user->id, 'remember' => $remember, 'factor' => 'authenticator',
+                'credentials' => app(ImpersonationSession::class)->credentialFingerprint($user),
+                'expires_at' => now()->addMinutes(AdminEmailCodes::LIFETIME_MINUTES)->timestamp, 'attempts' => 0,
+            ]);
+
+            return response()->json(['step' => 'LOGIN_ENTER_TOKEN', 'authenticator' => true]);
+        }
+        if ($user->usesLoginEmailFactor()) {
             abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
             $previousSessionId = $request->session()->getId();
             $request->session()->regenerate(true);
@@ -225,13 +236,22 @@ class HomepageController extends Controller
         $this->ensureHomepageSupportsFactor($user);
 
         $code = $validated['token_2fa'];
-        abort_unless($user->is_2fa && filled($user->email_2fa) && app(AdminEmailCodes::class)->verify(
+        if (($challenge['factor'] ?? null) === 'authenticator') {
+            abort_unless($user->usesLoginAuthenticator() && $challenge['expires_at'] > now()->timestamp && $challenge['attempts'] < 5
+                && hash_equals($challenge['credentials'], app(ImpersonationSession::class)->credentialFingerprint($user)), 423);
+            $request->session()->increment(self::EMAIL_LOGIN_CHALLENGE.'.attempts');
+            abort_unless(app(UserAuthenticator::class)->verify($user, $code), 423, 'Der Authenticator-Code ist ungültig.');
+            $request->session()->forget(self::EMAIL_LOGIN_CHALLENGE);
+
+            return $this->completeHomepageLogin($user, $challenge['remember'], $adminService, authenticatorVerified: true);
+        }
+        abort_unless(! $user->usesLoginAuthenticator() && $user->usesLoginEmailFactor() && filled($user->email_2fa) && app(AdminEmailCodes::class)->verify(
             $user, AdminEmailCodePurpose::HomepageLogin, $user->email_2fa, $code, $request->session()->getId(),
         ), 423, 'Der Token ist ungültig oder abgelaufen.');
 
         $request->session()->forget(self::EMAIL_LOGIN_CHALLENGE);
 
-        return $this->completeHomepageLogin($user, $challenge['remember'], $adminService);
+        return $this->completeHomepageLogin($user, $challenge['remember'], $adminService, emailFactorVerified: true);
     }
 
     private function ensureHomepageLoginEligible(User $user): void
@@ -246,17 +266,17 @@ class HomepageController extends Controller
 
     private function ensureHomepageSupportsFactor(User $user): void
     {
-        abort_if($user->requiresAuthenticator() || $user->hasEnabledTwoFactorAuthentication(), 423,
-            'Dieses Benutzerkonto ist mit Zwei-Faktor-Authentifizierung geschützt. Bitte verwenden Sie die Admin-Anmeldung.');
+        abort_if($user->requiresAuthenticator(), 423,
+            'Bitte verwenden Sie für dieses Konto die Admin-Anmeldung.');
     }
 
-    private function completeHomepageLogin(User $user, bool $remember, AdminService $adminService): JsonResponse
+    private function completeHomepageLogin(User $user, bool $remember, AdminService $adminService, bool $authenticatorVerified = false, bool $emailFactorVerified = false): JsonResponse
     {
         if (! $user->confirmed_at) {
             $user->forceFill(['confirmed_at' => now()])->save();
         }
 
-        $adminService->completeLogin($user, $remember);
+        $adminService->completeLogin($user, $remember, authenticatorVerified: $authenticatorVerified, adminPasswordVerified: true, emailFactorVerified: $emailFactorVerified);
 
         return response()->json(['step' => 'LOGIN_SUCCESS']);
     }

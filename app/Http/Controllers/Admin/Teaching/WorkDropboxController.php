@@ -339,6 +339,7 @@ class WorkDropboxController extends Controller
             ? $dropbox->legacyFolderContext($connection, $folder->folder_id) : null;
 
         return response()->json(['configured' => $configured, 'installed' => $installed, 'connected' => (bool) $connected,
+            'revoked' => $connection?->revoked_at !== null,
             'module_linking_available' => $modules->installed(),
             'link_version' => $connected ? $modules->assignmentVersion($connection, $course_work, $module, $folder) : null,
             'module_link' => $ownModule ? ['module_id' => $module->module_id, 'folder' => ['id' => $module->folder_id,

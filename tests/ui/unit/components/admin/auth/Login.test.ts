@@ -244,6 +244,7 @@ describe('Admin two-factor challenge', () => {
             const context: any = {
                 data: { school_id: 7, email: 'teacher@example.test', token: '123456' },
                 teacherActivationCode: 'a'.repeat(32),
+                teacherUsesAuthenticator: true,
                 adminStore: {
                     newTeacherStepCode: vi.fn(async () => {
                         context.data = { step: outcome, qr_code_svg: '<svg />', manual_key: 'setup-key' }

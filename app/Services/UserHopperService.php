@@ -199,7 +199,7 @@ class UserHopperService
 
     private function requiresTwoFactor(User $target): bool
     {
-        return $target->requiresAuthenticator() || $target->hasEnabledTwoFactorAuthentication() || (bool) $target->is_2fa;
+        return $target->needsAuthenticatorSession();
     }
 
     /**

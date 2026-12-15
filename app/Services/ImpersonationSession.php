@@ -58,6 +58,9 @@ class ImpersonationSession
             }
             $user = $actor;
             $proofKey = self::STATE.'.actor_mfa';
+            if ($this->matchesAdminPassword($impersonation['actor_password'] ?? null, $actor)) {
+                return $this->refreshBrowserProof($session, self::STATE.'.actor_password', $impersonation['actor_password'], false);
+            }
         }
 
         $proof = $session->get($proofKey);
@@ -68,12 +71,13 @@ class ImpersonationSession
         return $this->refreshBrowserProof($session, $proofKey, $proof, $proofKey === self::MFA);
     }
 
-    public function rememberAdminPasswordSession(Session $session, User $user): void
+    public function rememberAdminPasswordSession(Session $session, User $user, bool $passwordVerified = true): void
     {
         $now = now()->timestamp;
         $session->put(self::ADMIN_PASSWORD, [
             'actor_id' => $user->id,
             'credentials' => $this->adminPasswordFingerprint($user),
+            'password_verified' => $passwordVerified,
             'authenticated_at' => $now,
             'last_activity_at' => $now,
             'local_persistent' => LocalDevelopmentRequest::allowsPersistentSession(request()),
@@ -84,11 +88,35 @@ class ImpersonationSession
     {
         $proof = $session->get(self::ADMIN_PASSWORD);
 
-        return ! $session->has(self::STATE) && $user->allowsAdminPasswordSession()
-            && is_array($proof) && ($proof['actor_id'] ?? null) === $user->id
-            && is_string($proof['credentials'] ?? null)
-            && hash_equals($this->adminPasswordFingerprint($user), $proof['credentials'])
+        return ! $session->has(self::STATE) && $this->matchesAdminPassword($proof, $user)
             && $this->refreshBrowserProof($session, self::ADMIN_PASSWORD, $proof, allowLocalPersistence: true);
+    }
+
+    public function adminPasswordProof(Session $session, User $user): ?array
+    {
+        $proof = $session->get(self::ADMIN_PASSWORD);
+
+        return $this->matchesAdminPassword($proof, $user) ? $proof : null;
+    }
+
+    public function matchesAdminPassword(mixed $proof, User $user): bool
+    {
+        return is_array($proof) && ($proof['actor_id'] ?? null) === $user->id
+            && $user->allowsAdminPasswordSession() && is_string($proof['credentials'] ?? null)
+            && hash_equals($this->adminPasswordFingerprint($user), $proof['credentials']);
+    }
+
+    public function hasRecentAdminPassword(Session $session, User $actor): bool
+    {
+        $proof = $this->adminPasswordProof($session, $actor);
+
+        return $proof !== null && ($proof['password_verified'] ?? false) && ($proof['authenticated_at'] ?? 0) > now()->subMinutes(self::MFA_MINUTES)->timestamp;
+    }
+
+    public function restoreAdminPassword(Session $session, User $user, array $proof): void
+    {
+        abort_unless($this->matchesAdminPassword($proof, $user), 403);
+        $session->put(self::ADMIN_PASSWORD, $proof);
     }
 
     private function adminPasswordFingerprint(User $user): string
@@ -97,6 +125,7 @@ class ImpersonationSession
             $user->getAuthPassword(), $user->auth_session_version, $user->school_id, $user->email,
             (bool) $user->is_2fa, $user->email_2fa,
             $user->getRoleNames()->sort()->values()->all(),
+            ...($user->login_second_factor_enabled ? ['login_second_factor_enabled'] : []),
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -194,6 +223,7 @@ class ImpersonationSession
         return hash('sha256', json_encode([
             $actor->getAuthPassword(), $actor->auth_session_version,
             $factor->two_factor_secret, $factor->two_factor_confirmed_at,
+            ...($actor->login_second_factor_enabled ? ['login_second_factor_enabled'] : []),
             ...($actor->shared_authenticator_id === null ? [] : [$actor->shared_authenticator_id, SharedAuthenticator::installation()]),
         ], JSON_THROW_ON_ERROR));
     }
@@ -215,6 +245,7 @@ class ImpersonationSession
     public function started(TakeImpersonation $event): void
     {
         $actorProof = session()->pull(self::MFA);
+        $passwordProof = session()->pull(self::ADMIN_PASSWORD);
         foreach ([$event->impersonator, $event->impersonated] as $user) {
             if ($user instanceof User) {
                 session()->put($user->authSessionKey('web'), $user->auth_session_version);
@@ -228,6 +259,8 @@ class ImpersonationSession
         ];
         if ($event->impersonator instanceof User && $this->matchesMfa($actorProof, $event->impersonator)) {
             $state['actor_mfa'] = $actorProof;
+        } elseif ($event->impersonator instanceof User && $this->matchesAdminPassword($passwordProof, $event->impersonator)) {
+            $state['actor_password'] = $passwordProof;
         }
         session()->put(self::STATE, $state);
         $this->audit('impersonation_started', $state['actor_id'], $state['target_id']);
@@ -242,6 +275,8 @@ class ImpersonationSession
         }
         if ($event->impersonator instanceof User && $this->matchesMfa($state['actor_mfa'] ?? null, $event->impersonator)) {
             session()->put(self::MFA, $state['actor_mfa']);
+        } elseif ($event->impersonator instanceof User && $this->matchesAdminPassword($state['actor_password'] ?? null, $event->impersonator)) {
+            session()->put(self::ADMIN_PASSWORD, $state['actor_password']);
         }
         $this->syncPasswordHash($event->impersonator->getAuthPassword());
         $this->audit(

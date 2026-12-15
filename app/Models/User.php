@@ -172,12 +172,6 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
         'studentstimetables_moderator',
     ];
 
-    private const PASSWORD_LOGIN_ADMIN_ROLES = ['register_admin', 'lunch_admin'];
-
-    private const TEMPORARY_PASSWORD_LOGIN_ADMIN_ROLES = [
-        'admin', 'super_admin', 'teaching_admin', 'materials_admin', 'studentstimetables_admin',
-    ];
-
     private const AUTHENTICATOR_ROLES = ['admin', 'super_admin', 'teacher', ...self::SPECIALIST_ADMIN_ROLES];
 
     use TwoFactorAuthenticatable {
@@ -311,6 +305,7 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
         return [
             'email_verified_at' => 'datetime',
             'two_factor_confirmed_at' => 'datetime',
+            'login_second_factor_enabled' => 'boolean',
             'restaurant_confirmed_at' => 'datetime',
             'token_2fa_expires_at' => 'datetime',
             'sepa_at' => 'datetime',
@@ -579,22 +574,24 @@ class User extends Authenticatable implements MustVerifyEmailContract, PasskeyUs
         return $this->hasAnyRole(self::AUTHENTICATOR_ROLES);
     }
 
+    public function usesLoginAuthenticator(): bool
+    {
+        return $this->login_second_factor_enabled && $this->hasEnabledTwoFactorAuthentication();
+    }
+
+    public function usesLoginEmailFactor(): bool
+    {
+        return $this->login_second_factor_enabled && $this->is_2fa;
+    }
+
     public function allowsAdminPasswordSession(): bool
     {
-        $allowedRoles = self::PASSWORD_LOGIN_ADMIN_ROLES;
-        if (config('schooltool.temporary_admin_password_login') === true) {
-            $allowedRoles = [...$allowedRoles, ...self::TEMPORARY_PASSWORD_LOGIN_ADMIN_ROLES];
-        }
-
-        return $this->hasAnyRole($allowedRoles)
-            && ! $this->hasAnyRole(array_diff(self::AUTHENTICATOR_ROLES, $allowedRoles))
-            && ! $this->hasEnabledTwoFactorAuthentication()
-            && ! $this->hasPasskeysEnabled();
+        return ! $this->login_second_factor_enabled || ($this->usesLoginEmailFactor() && ! $this->hasEnabledTwoFactorAuthentication() && ! $this->hasPasskeysEnabled());
     }
 
     public function needsAuthenticatorSession(): bool
     {
-        return $this->shared_authenticator_id !== null || $this->requiresAuthenticator();
+        return $this->shared_authenticator_id !== null || $this->requiresAuthenticator() || (bool) $this->login_second_factor_enabled;
     }
 
     public function sharedAuthenticator(): BelongsTo

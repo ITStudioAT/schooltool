@@ -30,8 +30,6 @@ class RequireImpersonationMfa
         abort_unless($actor instanceof User && $this->security->authorizedActor($actor)
             && $request->user()?->getAuthIdentifier() === $actor->getAuthIdentifier(), 403, 'Sie haben keine Berechtigung.');
         abort_if($this->manager->isImpersonating(), 409, 'Es läuft bereits eine Benutzer-Übernahme.');
-        abort_unless($actor->hasEnabledTwoFactorAuthentication(), 428,
-            'Richten Sie zuerst unter Profil → 2-Faktor-Auth eine Authenticator-App ein. Melden Sie sich danach mit dem Code aus dieser App an.');
         abort_unless($request->hasSession(), 403, 'Sitzung nicht verfügbar.');
 
         $input = $request->isJson() ? $request->json() : $request->request;
@@ -39,6 +37,19 @@ class RequireImpersonationMfa
         $input->remove('password');
         $input->remove('code');
 
+        if ($actor->allowsAdminPasswordSession()) {
+            if ($guard->viaRemember() || ! $this->security->hasRecentAdminPassword($request->session(), $actor)) {
+                return response()->json([
+                    'code' => 'impersonation_mfa_required',
+                    'requires_password' => true,
+                    'message' => 'Melden Sie sich vor der Benutzer-Übernahme erneut mit Ihrem eigenen Konto an.',
+                ], 428)->header('Cache-Control', 'no-store');
+            }
+
+            return $next($request);
+        }
+
+        abort_unless($actor->hasEnabledTwoFactorAuthentication(), 428);
         if ($guard->viaRemember() || ! $this->security->hasRecentMfa($request->session(), $actor)) {
             $requiresPassword = $guard->viaRemember() || ! $this->security->hasSessionMfa($request->session(), $actor);
             if (! array_key_exists('code', $confirmation) || ($requiresPassword && ! array_key_exists('password', $confirmation))) {

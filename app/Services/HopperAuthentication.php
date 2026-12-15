@@ -62,6 +62,13 @@ class HopperAuthentication
     {
         $session->forget(self::ACTIVE_LINK);
         $pending = $session->pull(self::PENDING);
+        $passwordProof = $this->security->adminPasswordProof($session, $user);
+        $mfaProof = $this->security->hopperMfaProof($session, $user);
+        if ($user->needsAuthenticatorSession() && ! ($passwordProof['password_verified'] ?? false) && $mfaProof === null) {
+            $session->forget([self::PRIMARY, self::PROOFS]);
+
+            return;
+        }
         $matchesIntent = is_array($pending)
             && ($pending['expires_at'] ?? 0) > now()->timestamp
             && $this->matchesDirectLogin($pending, $user);
@@ -84,7 +91,8 @@ class HopperAuthentication
                 'verified_at' => now()->timestamp,
                 'expires_at' => now()->addSeconds($localPreview ? self::LOCAL_PROTECTED_SWITCH_SECONDS : self::PROOF_MINUTES * 60)->timestamp,
                 'local_preview' => $localPreview,
-                'authenticator' => $this->security->hopperMfaProof($session, $user),
+                'admin_password' => $passwordProof,
+                'authenticator' => $mfaProof,
             ];
             $session->put(self::PROOFS, array_slice($proofs, -10, null, true));
         }
@@ -126,12 +134,14 @@ class HopperAuthentication
         $linked = $this->verifiedLink($source, $target);
         $primary = (int) $session->get(self::PRIMARY);
         $primaryCanReachTarget = $primary === $source->id || $primary === $target->id;
-        $targetProtected = $target->requiresAuthenticator() || $target->hasEnabledTwoFactorAuthentication() || $target->is_2fa;
+        $targetProtected = $target->needsAuthenticatorSession();
         $targetProof = $targetProtected ? $this->recentProtectedSwitchProof($request, $target) : null;
         if ($linked && $primaryCanReachTarget && (! $targetProtected || $targetProof)) {
             $this->resetBrowser($session);
             Auth::guard('web')->login($target, false);
-            if ($target->needsAuthenticatorSession()) {
+            if ($this->security->matchesAdminPassword($targetProof['admin_password'] ?? null, $target)) {
+                $this->security->restoreAdminPassword($session, $target, $targetProof['admin_password']);
+            } elseif ($target->needsAuthenticatorSession()) {
                 $this->security->restoreHopperMfa($session, $target, $targetProof['authenticator'] ?? null,
                     $targetProof['maximum_age'] ?? self::PROTECTED_SWITCH_SECONDS);
             }
@@ -269,7 +279,9 @@ class HopperAuthentication
         if (! $this->eligible($user) || ! is_array($proof) || $proof['expires_at'] <= $now
             || ! is_int($verifiedAt) || $verifiedAt > $now || $verifiedAt <= $now - $maximumAge
             || $proof['credentials'] !== $this->fingerprint($user)
-            || ($user->needsAuthenticatorSession() && ! $this->security->validHopperMfa($user, $proof['authenticator'] ?? null, $maximumAge))) {
+            || ($user->needsAuthenticatorSession() && (! ($proof['admin_password']['password_verified'] ?? false)
+                || ! $this->security->matchesAdminPassword($proof['admin_password'] ?? null, $user))
+                && ! $this->security->validHopperMfa($user, $proof['authenticator'] ?? null, $maximumAge))) {
             return null;
         }
 

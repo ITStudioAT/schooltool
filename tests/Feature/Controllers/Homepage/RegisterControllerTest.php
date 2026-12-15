@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -571,8 +572,7 @@ describe('saveUserData', function () {
 });
 
 describe('loginToken', function () {
-    it('logs an existing registration user into the registration portal with its email code', function (bool $compatibility) {
-        config(['schooltool.temporary_admin_password_login' => $compatibility]);
+    it('logs an existing registration user into the registration portal with its email code', function () {
         $user = $this->user;
         $code = registerCodeForTest($this, $this->register, $user->email);
 
@@ -587,7 +587,31 @@ describe('loginToken', function () {
 
         $this->assertAuthenticatedAs($user, 'register');
         $this->assertGuest('web');
-    })->with(['temporary login off' => false, 'temporary login on' => true]);
+    });
+
+    it('requires the chosen factor in the same browser for a protected registration account', function () {
+        $user = $this->user;
+        $secret = enrollTestAuthenticator($user);
+        $data = ['step' => 'LOGIN_TOKEN', 'user_id' => $user->id, 'school_id' => $user->school_id,
+            'register_id' => $this->register->id, 'email' => $user->email];
+        $url = '/api/homepage/register/login_token';
+        $code = registerCodeForTest($this, $this->register, $user->email);
+        $this->postJson($url, ['data' => $data + ['token_2fa' => $code]])->assertStatus(423);
+        $this->assertGuest('register');
+
+        $identity = ['school_id' => $user->school_id, 'email' => $user->email];
+        $start = $this->postJson('/api/homepage/login_step_password', $identity + ['password' => 'password'])
+            ->assertOk()->assertJsonPath('authenticator', true);
+        carryAdminSessionCookie($this, $start);
+        $verified = $this->postJson('/api/homepage/login_step_2fa', $identity + [
+            'token_2fa' => (new Google2FA)->getCurrentOtp($secret),
+        ])->assertOk();
+        carryAdminSessionCookie($this, $verified);
+        $this->travel(2)->minutes();
+        $code = registerCodeForTest($this, $this->register, $user->email);
+        $this->postJson($url, ['data' => $data + ['token_2fa' => $code]])->assertOk();
+        $this->assertAuthenticatedAs($user, 'register');
+    });
 
     it('logs in user with valid token', function () {
         $user = User::factory()->create([

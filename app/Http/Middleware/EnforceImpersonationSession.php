@@ -33,12 +33,14 @@ class EnforceImpersonationSession
         $actor = $matches ? User::query()->find($actorId) : null;
         $canReturn = $this->security->authorizedActor($actor) && $actor->matchesAuthSession($session, 'web');
 
-        $mfaEnabled = $actor?->hasEnabledTwoFactorAuthentication();
-        if ($canReturn && $mfaEnabled && ($state['expires_at'] ?? 0) > now()->timestamp) {
+        $proofValid = isset($state['actor_password'])
+            ? $actor && $this->security->matchesAdminPassword($state['actor_password'], $actor)
+            : $actor?->hasEnabledTwoFactorAuthentication();
+        if ($canReturn && $proofValid && ($state['expires_at'] ?? 0) > now()->timestamp) {
             return $next($request);
         }
 
-        $this->security->audit($canReturn && $mfaEnabled ? 'impersonation_expired' : 'impersonation_revoked', $actorId, $targetId === null ? null : (int) $targetId);
+        $this->security->audit($canReturn && $proofValid ? 'impersonation_expired' : 'impersonation_revoked', $actorId, $targetId === null ? null : (int) $targetId);
         $returned = $canReturn && $this->manager->leave();
         if ($returned) {
             $session->forget([

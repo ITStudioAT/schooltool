@@ -683,19 +683,79 @@ test('OAuth requests only read scopes and rejects wrong expired replayed and for
     Http::assertNothingSent();
 })->with(['wrong', 'expired', 'foreign-user']);
 
-test('OAuth stores encrypted refresh credentials and reconnecting a different account clears folder mappings', function (): void {
-    $connection = dropboxConnectionForWork($this);
-    Http::fake(['api.dropboxapi.com/oauth2/token' => Http::response(['access_token' => 'test-access', 'refresh_token' => 'new-refresh',
-        'account_id' => 'dbid:new-account', 'scope' => implode(' ', DropboxWorkImport::SCOPES)])]);
+test('OAuth keeps an existing folder and renews only the grant for its Dropbox account', function (string $accountId, string $email, bool $sameAccount): void {
+    $original = ['access_token' => 'test-access', 'refresh_token' => 'first-refresh', 'scope' => implode(' ', DropboxWorkImport::SCOPES),
+        'account_id' => 'dbid:first', 'email' => 'shared@example.test'];
+    Http::fake(['api.dropboxapi.com/oauth2/token' => Http::sequence()->push($original)
+        ->push(array_replace($original, ['refresh_token' => 'new-refresh', 'account_id' => $accountId, 'email' => $email]))]);
+    $dropbox = app(DropboxWorkImport::class);
+    $dropbox->connect($this->user, 'first-code');
+    $connection = $dropbox->connection($this->user);
+    $folder = TeachingWorkDropboxFolder::factory()->create(['teaching_course_work_id' => $this->work->id, 'dropbox_connection_id' => $connection->id]);
     $url = $this->postJson($this->url.'/connect')->assertOk()->json('url');
     parse_str(parse_url($url, PHP_URL_QUERY), $parameters);
     $callback = '/admin/teaching/dropbox/callback?'.http_build_query(['state' => $parameters['state'], 'code' => 'test-code']);
-    $this->get($callback)->assertRedirectContains('dropbox=connected');
-    expect($connection->fresh()->credentials)->toBe(['refresh_token' => 'new-refresh', 'scopes' => DropboxWorkImport::SCOPES])
-        ->and(DB::table('dropbox_connections')->value('credentials'))->not->toContain('new-refresh')
+    $response = $this->get($callback);
+    if ($sameAccount) {
+        $response->assertRedirectContains('dropbox=connected');
+    } else {
+        $response->assertForbidden()->assertSee('bereits verknüpften Arbeitsbereich');
+    }
+    $expectedRefresh = $sameAccount ? 'new-refresh' : 'first-refresh';
+    expect($connection->fresh()->account_id)->toBe('dbid:first')
+        ->and($connection->fresh()->credentials)->toBe(['refresh_token' => $expectedRefresh, 'scopes' => DropboxWorkImport::SCOPES])
+        ->and(DB::table('dropbox_connections')->value('credentials'))->not->toContain($expectedRefresh)
         ->and($connection->fresh()->toArray())->not->toHaveKey('credentials');
-    $this->assertDatabaseCount('teaching_work_dropbox_folders', 0);
+    $this->assertDatabaseCount('dropbox_connections', 1);
+    $this->getJson($this->url)->assertOk()->assertJsonPath('folder.id', $folder->folder_id);
     $this->get($callback)->assertForbidden();
+})->with([
+    'same email on another workspace' => ['dbid:second', 'shared@example.test', false],
+    'changed email on the same workspace' => ['dbid:first', 'renamed@example.test', true],
+]);
+
+test('the folder picker uses each Schooltool user’s grant when Dropbox workspaces share an email', function (): void {
+    $other = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id])->assignRole('admin');
+    $dropbox = app(DropboxWorkImport::class);
+    Http::fake([
+        'api.dropboxapi.com/oauth2/token' => function (Request $request) {
+            if ($request['grant_type'] === 'refresh_token') {
+                return Http::response(['access_token' => 'access-'.$request['refresh_token']]);
+            }
+
+            return Http::response(['access_token' => 'initial', 'account_id' => 'dbid:'.$request['code'],
+                'refresh_token' => $request['code'], 'scope' => implode(' ', DropboxWorkImport::SCOPES), 'email' => 'shared@example.test']);
+        },
+        'api.dropboxapi.com/2/files/list_folder' => function (Request $request) {
+            $workspace = match ($request->header('Authorization')[0]) {
+                'Bearer access-first' => 'first',
+                'Bearer access-second' => 'second',
+            };
+
+            return Http::response(['entries' => [['.tag' => 'folder', 'id' => 'id:'.$workspace, 'name' => $workspace]], 'has_more' => false]);
+        },
+    ]);
+    $dropbox->connect($this->user, 'first');
+    $dropbox->connect($other, 'second');
+    $this->getJson($this->url.'/folders')->assertOk()->assertJsonCount(1, 'folders')->assertJsonPath('folders.0.id', 'id:first');
+    $this->actingAs($other, 'sanctum');
+    $this->getJson($this->url.'/folders')->assertOk()->assertJsonCount(1, 'folders')->assertJsonPath('folders.0.id', 'id:second');
+});
+
+test('a different Dropbox workspace can be connected after explicitly disconnecting the old one', function (): void {
+    $old = dropboxConnectionForWork($this);
+    $old->update(['revoked_at' => now()]);
+    $this->getJson($this->url)->assertOk()->assertJsonPath('revoked', true);
+    $this->deleteJson($this->url.'/connection')->assertOk()->assertJsonPath('revoked', false);
+    Http::fake(['api.dropboxapi.com/oauth2/token' => Http::response(['access_token' => 'test-access', 'refresh_token' => 'new-refresh',
+        'account_id' => 'dbid:new-workspace', 'scope' => implode(' ', DropboxWorkImport::SCOPES)])]);
+    $dropbox = app(DropboxWorkImport::class);
+    $dropbox->connect($this->user, 'new-code');
+    $new = $dropbox->connection($this->user);
+    expect($new->id)->not->toBe($old->id)->and($new->account_id)->toBe('dbid:new-workspace');
+    $this->getJson($this->url)->assertOk()->assertJsonPath('connected', true)->assertJsonPath('folder', null);
+    $this->postJson($this->url.'/import')->assertUnprocessable()->assertJsonValidationErrors('dropbox');
+    Http::assertSentCount(1);
 });
 
 test('redirect misconfiguration and cancelled OAuth cannot connect', function (): void {

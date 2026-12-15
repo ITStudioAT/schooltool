@@ -52,6 +52,7 @@ function enrollTestAuthenticator(User $actor): string
 {
     $secret = app(TwoFactorAuthenticationProvider::class)->generateSecretKey();
     $actor->forceFill([
+        'login_second_factor_enabled' => true,
         'two_factor_secret' => Fortify::currentEncrypter()->encrypt($secret),
         'two_factor_confirmed_at' => now(),
     ])->save();
@@ -145,6 +146,7 @@ function confirmImpersonationMfaForTests(User $actor): void
 {
     $actor->forceFill([
         'is_active' => true,
+        'login_second_factor_enabled' => true,
         'two_factor_secret' => encrypt(Str::random(32)),
         'two_factor_confirmed_at' => now(),
     ])->save();

@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.57.0
+
+- Für bestehende und neue Konten genügt bei der regulären Anmeldung ein Faktor. Im Profil können Sie die Anmeldeabfrage für einen zweiten Faktor persönlich einschalten. Gespeicherte Authenticator-Apps, Passkeys und Wiederherstellungscodes bleiben erhalten.
+- Beim Schul- und Kontowechsel gilt die persönliche Anmeldewahl. Der Schnellwechsel setzt bestätigte Kontoverknüpfungen voraus. Eine gekennzeichnete Kontoübernahme verlangt weiterhin die Berechtigung und eine aktuelle Bestätigung des eigenen Kontos.
+- Dropbox Quick Import erkennt das verbundene Konto an der Dropbox-Konto-ID. Bei einem anderen Konto bleiben Verbindung und Importordner erhalten, auch wenn die E-Mail-Adresse übereinstimmt. Eine geänderte E-Mail-Adresse desselben Kontos unterbricht die Verknüpfung nicht. Die Verbindung kann ausdrücklich entfernt werden.
+
 ## 3.56.54
 
 - Die Sicherheitsupdates für amphp/websocket 2.0.5 und Laravel Pulse 1.12.0 beheben die beim Deployment gemeldeten Schwachstellen.

@@ -189,8 +189,8 @@ it('provisions a timetable moderator through an invitation without granting emai
         'email' => $user->email,
         'school' => ['id' => $school->id],
         'password' => $password,
-    ]])->assertOk()->assertJsonPath('authenticator_enrollment', true);
-    $this->assertGuest('web');
+    ]])->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    $this->assertAuthenticatedAs($user, 'web');
 });
 
 it('changes only the authenticated school account password from the profile', function () {

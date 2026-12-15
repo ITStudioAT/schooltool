@@ -205,11 +205,11 @@ class TeacherListService
         return $code;
     }
 
-    public function beginEnrollment(int $schoolId, string $email, string $code, ?string $activationCode, TwoFactorAuthenticationProvider $provider): ?array
+    public function beginEnrollment(int $schoolId, string $email, string $code, ?string $activationCode, TwoFactorAuthenticationProvider $provider, ?string $password = null): ?array
     {
         abort_if(Auth::guard('web')->check(), 409);
 
-        return app(Timebox::class)->call(function (Timebox $timebox) use ($schoolId, $email, $code, $activationCode, $provider): ?array {
+        return app(Timebox::class)->call(function (Timebox $timebox) use ($schoolId, $email, $code, $activationCode, $provider, $password): ?array {
             try {
                 $teacher = Teacher::where('school_id', $schoolId)->where('email', $email)->where('is_active', true)->first();
                 if (! $teacher || $activationCode === null || User::where('school_id', $schoolId)->where('email', $email)->exists()) {
@@ -226,6 +226,16 @@ class TeacherListService
                 }
 
                 throw $exception;
+            }
+
+            if ($password !== null) {
+                $user = $this->activateTeacher([
+                    'teacher_id' => $teacher->id, 'school_id' => $schoolId, 'email' => $teacher->email, 'activation' => $activation,
+                ], $password);
+                app(AdminService::class)->completeLogin($user, adminPasswordVerified: true);
+                $timebox->returnEarly();
+
+                return ['step' => 'LOGIN_SUCCESS'];
             }
 
             $secret = $provider->generateSecretKey((int) config('fortify-options.two-factor-authentication.secret-length', 16));
@@ -257,10 +267,18 @@ class TeacherListService
             throw ValidationException::withMessages(['code' => 'Der Authenticator-Code ist ungültig.']);
         }
 
+        $account = $this->activateTeacher($pending);
+        session()->forget(self::ENROLLMENT_SESSION);
+
+        return $account;
+    }
+
+    private function activateTeacher(array $pending, #[\SensitiveParameter] ?string $password = null): User
+    {
         $cache = Cache::store('database');
         $key = $this->activationKey($pending['teacher_id']);
-        $account = $cache->lock($key.':lock', 10)->get(function () use ($pending, $key, $cache): User {
-            return DB::transaction(function () use ($pending, $key, $cache): User {
+        $account = $cache->lock($key.':lock', 10)->get(function () use ($pending, $key, $cache, $password): User {
+            return DB::transaction(function () use ($pending, $key, $cache, $password): User {
                 abort_unless(isset($pending['activation']) && $this->activationIsValid($pending['teacher_id'],
                     $pending['school_id'], $pending['activation'], lockIssuer: true),
                     401, 'Die Freigabe ist abgelaufen oder wurde widerrufen.');
@@ -272,19 +290,22 @@ class TeacherListService
                 $account = $this->createUserFromTeacher(['school_id' => $teacher->school_id, 'email' => $teacher->email]);
                 $account->verifyCurrentMailbox($teacher->email);
                 $account->assignRole('teacher');
-                $account->forceFill([
-                    'two_factor_secret' => $pending['secret'],
-                    'two_factor_confirmed_at' => now(),
-                    'two_factor_recovery_codes' => UserAuthenticator::newRecoveryCodes(),
-                ])->save();
+                if ($password !== null) {
+                    $account->setPassword($password);
+                } else {
+                    $account->forceFill([
+                        'two_factor_secret' => $pending['secret'],
+                        'two_factor_confirmed_at' => now(),
+                        'two_factor_recovery_codes' => UserAuthenticator::newRecoveryCodes(),
+                        'login_second_factor_enabled' => true,
+                    ])->save();
+                }
                 abort_unless($cache->forget($key), 409, 'Die Freigabe ist abgelaufen.');
 
                 return $account;
             });
         });
         abort_if($account === false, 429, 'Die Freigabe wird bereits verarbeitet.');
-
-        session()->forget(self::ENROLLMENT_SESSION);
 
         return $account;
     }

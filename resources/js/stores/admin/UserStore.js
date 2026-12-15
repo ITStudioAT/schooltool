@@ -187,6 +187,10 @@ export const useUserStore = defineStore('AdminUserStore', {
             return this.twoFactorRequest('post', '/api/admin/two-factor-authentication/recovery-codes')
         },
 
+        updateLoginFactorPreference(enabled) {
+            return this.twoFactorRequest('put', '/api/admin/two-factor-authentication/login-preference', { enabled })
+        },
+
         disableTwoFactorAuthentication() {
             return this.twoFactorRequest('delete', '/api/admin/two-factor-authentication')
         },

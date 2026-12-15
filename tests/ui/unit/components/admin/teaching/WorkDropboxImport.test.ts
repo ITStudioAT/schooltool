@@ -739,6 +739,20 @@ describe('Dropbox Quick-Import', () => {
         } finally { wrapper.unmount() }
     })
 
+    it('can remove a revoked workspace before authorizing a different one', async () => {
+        const unlinked = { ...connected, connected: false, folder: null, revoked: false }
+        const disconnect = vi.fn().mockResolvedValue({ data: unlinked })
+        vi.stubGlobal('axios', { get: vi.fn().mockResolvedValue({ data: { ...unlinked, revoked: true } }), delete: disconnect })
+        const wrapper = mountComponent(WorkDropboxSource, { work, active: true })
+        try {
+            await flushPromises()
+            await wrapper.findAll('button').find(button => button.text() === 'Verbindung in Schooltool entfernen')!.trigger('click')
+            await flushPromises()
+            expect(disconnect).toHaveBeenCalledOnce()
+            expect(wrapper.text()).toContain('Dropbox verbinden').not.toContain('Verbindung verwalten')
+        } finally { wrapper.unmount() }
+    })
+
     it('removes the prepared proposal when its Dropbox connection is disconnected', async () => {
         const target = { id: 'id:found', name: 'Alter Vorschlag', path: '/Alter/Dropbox/Pfad' }
         const get = vi.fn().mockResolvedValueOnce({ data: { ...connected, folder: null } })

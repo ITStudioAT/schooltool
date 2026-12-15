@@ -516,7 +516,7 @@ test('a teaching code cannot establish a second session for a privileged account
 test('teaching module logins reject accounts protected by legacy email MFA', function (): void {
     Notification::fake();
     $this->student->forceFill([
-        'is_2fa' => true,
+        'login_second_factor_enabled' => true, 'is_2fa' => true,
         'email_2fa' => 'student-secondary@example.test',
         'email_2fa_verified_at' => now(),
     ])->save();
@@ -549,8 +549,7 @@ test('teaching module logins reject accounts protected by legacy email MFA', fun
     $this->assertGuest('web');
 });
 
-test('login step password authenticates with valid password', function (bool $compatibility) {
-    config(['schooltool.temporary_admin_password_login' => $compatibility]);
+test('login step password authenticates with valid password', function () {
     $response = $this->postJson('/api/homepage/student/login_step_password', [
         'type' => 'login_with_password',
         'school_id' => $this->school->id,
@@ -564,7 +563,7 @@ test('login step password authenticates with valid password', function (bool $co
         ->assertJsonPath('user.email', $this->student->email);
 
     $this->assertAuthenticatedAs($this->student);
-})->with(['temporary login off' => false, 'temporary login on' => true]);
+});
 
 test('login step password returns password_not_valid for wrong password', function () {
     $response = $this->postJson('/api/homepage/student/login_step_password', [

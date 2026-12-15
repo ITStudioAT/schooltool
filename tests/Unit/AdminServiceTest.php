@@ -20,6 +20,7 @@ use Tests\TestCase;
 uses(TestCase::class, RefreshDatabase::class);
 
 beforeEach(function () {
+    request()->setLaravelSession(app('session.store'));
     $this->service = new AdminService;
     Notification::fake();
 });
@@ -62,11 +63,12 @@ describe('login', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-        ]);
+        ])->assignRole(Role::findOrCreate('admin', 'web'));
 
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
+            'password' => 'password',
         ];
 
         $result = $this->service->login($data);
@@ -81,11 +83,12 @@ describe('login', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
-        ]);
+        ])->assignRole(Role::findOrCreate('admin', 'web'));
 
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
+            'password' => 'password',
         ];
 
         $result = $this->service->login($data);
@@ -104,8 +107,9 @@ describe('login', function () {
         $this->service->login([
             'email' => 'inactive@example.com',
             'school' => ['id' => $school->id],
+            'password' => 'password',
         ]);
-    })->throws(HttpException::class, 'Benutzer ist gesperrt.');
+    })->throws(HttpException::class, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
     it('sets the teacher schoolyear after password and authenticator verification', function () {
         $school = School::factory()->create();
@@ -128,12 +132,13 @@ describe('login', function () {
         $data = [
             'email' => 'teacher@example.com',
             'school' => ['id' => $school->id],
+            'password' => 'password',
         ];
 
+        $secret = enrollTestAuthenticator($user);
         expect(fn () => $this->service->login($data))->toThrow(HttpException::class, 'Bitte melden Sie sich über die Admin-Anmeldung mit Ihrer Authenticator-App an.');
         expect($user->fresh()->schoolyear_id)->toBeNull();
 
-        $secret = enrollTestAuthenticator($user);
         $response = $this->withHeader('Origin', config('app.url'))->postJson('/api/admin/login_step_2', ['data' => $data + [
             'step' => 'LOGIN_ENTER_PASSWORD',
             'password' => 'password',
@@ -155,14 +160,16 @@ describe('login2Fa', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
+            'login_second_factor_enabled' => true,
             'is_2fa' => true,
             'email_2fa' => 'second-factor@example.test',
-        ]);
+        ])->assignRole(Role::findOrCreate('admin', 'web'));
 
         $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, session()->getId());
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
+            'password' => 'password',
             'token_2fa' => $code,
         ];
 
@@ -177,14 +184,16 @@ describe('login2Fa', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
+            'login_second_factor_enabled' => true,
             'is_2fa' => true,
             'email_2fa' => 'second-factor@example.test',
-        ]);
+        ])->assignRole(Role::findOrCreate('admin', 'web'));
 
         $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, session()->getId());
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
+            'password' => 'password',
             'token_2fa' => $code,
         ];
 
@@ -201,14 +210,16 @@ describe('login2Fa', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
+            'login_second_factor_enabled' => true,
             'is_2fa' => true,
             'email_2fa' => 'second-factor@example.test',
-        ]);
+        ])->assignRole(Role::findOrCreate('admin', 'web'));
 
         $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, session()->getId());
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
+            'password' => 'password',
             'token_2fa' => 'wrongtoken',
         ];
 
@@ -220,14 +231,16 @@ describe('login2Fa', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
+            'login_second_factor_enabled' => true,
             'is_2fa' => true,
             'email_2fa' => 'second-factor@example.test',
-        ]);
+        ])->assignRole(Role::findOrCreate('admin', 'web'));
 
         $code = app(AdminEmailCodes::class)->issue($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, session()->getId());
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
+            'password' => 'password',
             'token_2fa' => $code,
         ];
 
@@ -235,7 +248,7 @@ describe('login2Fa', function () {
         $this->service->login2Fa($data);
     })->throws(HttpException::class, 'Der Token ist ungültig oder abgelaufen.');
 
-    it('rejects a teacher email factor without starting a session or assigning the schoolyear', function () {
+    it('accepts a teacher’s chosen email factor after the own password', function () {
         $school = School::factory()->create();
         $schoolyear = Schoolyear::factory()->create([
             'school_id' => $school->id,
@@ -250,6 +263,7 @@ describe('login2Fa', function () {
             'email' => 'teacher2fa@example.com',
             'school_id' => $school->id,
             'schoolyear_id' => null,
+            'login_second_factor_enabled' => true,
             'is_2fa' => true,
             'email_2fa' => 'second-factor@example.test',
         ]);
@@ -259,12 +273,13 @@ describe('login2Fa', function () {
         $data = [
             'email' => 'teacher2fa@example.com',
             'school' => ['id' => $school->id],
+            'password' => 'password',
             'token_2fa' => $code,
         ];
 
-        expect(fn () => $this->service->login2Fa($data))->toThrow(HttpException::class, 'Bitte melden Sie sich über die Admin-Anmeldung mit Ihrer Authenticator-App an.');
-        expect($user->fresh()->schoolyear_id)->toBeNull();
-        $this->assertGuest('web');
+        $this->service->login2Fa($data);
+        $this->assertAuthenticatedAs($user, 'web');
+        expect($user->fresh()->schoolyear_id)->toBe($schoolyear->id);
     });
 });
 
@@ -509,16 +524,17 @@ describe('check2Fa', function () {
         $user = User::factory()->create([
             'email' => 'test@example.com',
             'school_id' => $school->id,
+            'login_second_factor_enabled' => true,
             'is_2fa' => true,
             'email_2fa' => 'test2fa@example.com',
-        ]);
+        ])->assignRole(Role::findOrCreate('admin', 'web'));
 
         config(['schooltool.token_expire_time' => 10]);
 
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id, 'long_name' => 'Test School', 'logo' => 'logo.png'],
-            'password' => 'somepassword',
+            'password' => 'password',
         ];
 
         $result = $this->service->check2Fa($data);
@@ -534,12 +550,12 @@ describe('check2Fa', function () {
             'email' => 'test@example.com',
             'school_id' => $school->id,
             'is_2fa' => false,
-        ]);
+        ])->assignRole(Role::findOrCreate('admin', 'web'));
 
         $data = [
             'email' => 'test@example.com',
             'school' => ['id' => $school->id],
-            'password' => 'somepassword',
+            'password' => 'password',
         ];
 
         $result = $this->service->check2Fa($data);

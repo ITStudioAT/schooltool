@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Sleep;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
@@ -186,13 +187,28 @@ test('the homepage requires an eligible account even with a correct password', f
     'unconfirmed' => [true, false],
 ]);
 
+test('the homepage verifies a personally selected app after the own password', function () {
+    Notification::fake();
+    $user = User::factory()->create(['school_id' => $this->school->id, 'confirmed_at' => now(), 'is_active' => true]);
+    $secret = enrollTestAuthenticator($user);
+    $login = ['school_id' => $user->school_id, 'email' => $user->email];
+    $start = $this->postJson('/api/homepage/login_step_password', $login + ['password' => 'password'])
+        ->assertOk()->assertJsonPath('authenticator', true);
+    $this->assertGuest('web');
+    carryAdminSessionCookie($this, $start);
+    $this->postJson('/api/homepage/login_step_2fa', $login + ['token_2fa' => (new Google2FA)->getCurrentOtp($secret)])
+        ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
+    $this->assertAuthenticatedAs($user, 'web');
+    Notification::assertNothingSent();
+});
+
 test('the homepage email challenge completes a password-verified session with a single-use code', function () {
     Notification::fake();
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'confirmed_at' => now(),
         'is_active' => true,
-        'is_2fa' => true,
+        'login_second_factor_enabled' => true, 'is_2fa' => true,
         'email_2fa' => 'second-factor@example.test',
     ]);
     $login = ['school_id' => $this->school->id, 'email' => $user->email];
@@ -214,7 +230,7 @@ test('the homepage email challenge is refused without a verified password sessio
         'school_id' => $this->school->id,
         'confirmed_at' => now(),
         'is_active' => true,
-        'is_2fa' => true,
+        'login_second_factor_enabled' => true, 'is_2fa' => true,
     ]);
 
     $this->postJson('/api/homepage/login_step_2fa', [
@@ -232,7 +248,7 @@ test('the homepage rejects a challenge whose account, session or code has change
         'school_id' => $this->school->id,
         'confirmed_at' => now(),
         'is_active' => true,
-        'is_2fa' => true,
+        'login_second_factor_enabled' => true, 'is_2fa' => true,
         'email_2fa' => 'second-factor@example.test',
     ]);
     $login = ['school_id' => $this->school->id, 'email' => $user->email];

@@ -1,11 +1,7 @@
 <?php
 
 return [
-    'version' => '3.56.54',
-    'temporary_admin_password_login' => filter_var(env(
-        'SCHOOLTOOL_TEMPORARY_ADMIN_PASSWORD_LOGIN',
-        env('APP_ENV') === 'production' && rtrim((string) env('APP_URL', ''), '/') === 'https://schooltool.at',
-    ), FILTER_VALIDATE_BOOLEAN),
+    'version' => '3.57.0',
     'windows_explorer_msix_sha256' => null,
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),

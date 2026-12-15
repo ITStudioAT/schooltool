@@ -4,6 +4,7 @@ namespace App\Http\Requests\Admin;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rules\Password;
 
 class AdminNewTeacherStepCodeRequest extends FormRequest
 {
@@ -27,6 +28,7 @@ class AdminNewTeacherStepCodeRequest extends FormRequest
             'step' => 'required|string|in:NEW_TEACHER_INPUT_CODE',
             'school_id' => 'required|integer|min:1',
             'token' => 'required|digits:6',
+            'password' => ['nullable', 'string', Password::default(), 'max:255'],
             'activation_code' => ['nullable', 'string', 'regex:/\A[a-f0-9]{32}\z/'],
         ];
     }

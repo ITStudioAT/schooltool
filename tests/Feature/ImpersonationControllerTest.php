@@ -194,19 +194,14 @@ beforeEach(function () {
 
 test('distinguishes a missing authenticator setup from an expired confirmation before opening another account', function (bool $configured) {
     if (! $configured) {
-        $this->superAdmin->forceFill(['two_factor_secret' => null, 'two_factor_confirmed_at' => null])->save();
+        $this->superAdmin->forceFill(['login_second_factor_enabled' => false, 'two_factor_secret' => null, 'two_factor_confirmed_at' => null])->save();
     }
 
     $response = $this->actingAs($this->superAdmin)->withSession(['impersonation.verified_mfa' => []])
         ->postJson('/api/admin/impersonation/start', ['user_id' => $this->targetUser->id])
         ->assertStatus(428)
         ->assertSessionMissing('impersonation.authorization');
-    if ($configured) {
-        $response->assertJsonPath('code', 'impersonation_mfa_required')->assertJsonPath('requires_password', true);
-    } else {
-        $response->assertJsonPath('message', 'Richten Sie zuerst unter Profil → 2-Faktor-Auth eine Authenticator-App ein. Melden Sie sich danach mit dem Code aus dieser App an.')
-            ->assertJsonMissingPath('code');
-    }
+    $response->assertJsonPath('code', 'impersonation_mfa_required')->assertJsonPath('requires_password', true);
 
     $this->assertAuthenticatedAs($this->superAdmin, 'web');
 })->with([true, false]);

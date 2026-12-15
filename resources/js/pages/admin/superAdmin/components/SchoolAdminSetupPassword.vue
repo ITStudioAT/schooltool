@@ -3,7 +3,7 @@
         <v-card rounded="xl">
             <v-card-title>Neues Schuladmin-Konto</v-card-title>
             <v-card-text>
-                <p class="mb-3">{{ details?.email }} muss die eigene E-Mail-Adresse bestätigen und bei der Anmeldung eine Authenticator-App einrichten.</p>
+                <p class="mb-3">{{ details?.email }} muss die eigene E-Mail-Adresse bestätigen.</p>
                 <v-text-field :model-value="details?.password" label="Startkennwort" readonly hide-details autocomplete="off" />
                 <p class="mt-3">Geben Sie das einmal angezeigte Kennwort über einen sicheren, separaten Kanal weiter. Das Konto kann es anschließend im Profil ändern.</p>
             </v-card-text>

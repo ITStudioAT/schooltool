@@ -95,7 +95,7 @@ class TwoFactorChallengeController extends Controller
             && $user->is_active
             && $user->confirmed_at
             && $user->hasAdminShellAccess()
-            && $user->hasEnabledTwoFactorAuthentication()
+            && $user->usesLoginAuthenticator()
             && hash_equals(
                 app(ImpersonationSession::class)->credentialFingerprint($user),
                 (string) $request->session()->get('login.two_factor_credentials', ''),

@@ -57,7 +57,7 @@
                     <v-icon size="18" icon="mdi-two-factor-authentication" class="mr-2" />
                     <span class="profile-nav__button-copy">
                         <span class="profile-nav__button-title">2-Faktor-Auth</span>
-                        <span class="profile-nav__button-meta">{{ data.two_factor_enabled ? 'Aktiviert' : data.two_factor_pending ? 'Einrichtung offen' : 'Deaktiviert' }}</span>
+                        <span class="profile-nav__button-meta">{{ data.login_second_factor_enabled ? 'Bei Anmeldung aktiv' : 'Bei Anmeldung aus' }}</span>
                     </span>
                 </v-btn>
 
@@ -123,8 +123,8 @@
 
                             <v-switch
                                 true-icon="mdi-check"
-                                :model-value="data.two_factor_enabled"
-                                label="Zwei-Faktor-Authentifizierung"
+                                :model-value="data.login_second_factor_enabled"
+                                label="Zweiten Faktor bei der Anmeldung verlangen"
                                 hide-details
                                 color="success"
                                 disabled
@@ -502,6 +502,7 @@ export default {
 
         updateTwoFactorStatus(status) {
             this.data.two_factor_enabled = status.enabled
+            this.data.login_second_factor_enabled = status.loginFactorEnabled
             this.data.two_factor_pending = status.pending
             this.data.two_factor_confirmed_at = status.confirmed_at
         },

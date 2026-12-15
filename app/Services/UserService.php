@@ -567,17 +567,27 @@ class UserService
         return TwoFaResult::TWO_FA_EMAIL_IS_NEW;
     }
 
+    public function saveLoginSecondFactorChoice(User $user, bool $enabled): void
+    {
+        $previous = (bool) $user->login_second_factor_enabled;
+        $user->login_second_factor_enabled = $enabled;
+        if ($previous !== $enabled) {
+            $user->forceFill(['auth_session_version' => (string) Str::uuid(), 'remember_token' => null]);
+        }
+        $user->save();
+        if ($previous !== $enabled) {
+            $user->tokens()->delete();
+            $this->recordSecurityEvent($user, 'login_second_factor_changed', $user->id, ['enabled' => $previous], ['enabled' => $enabled]);
+        }
+    }
+
     public function check2FaStep2(TwoFaResult $result, User $user, ?string $email2fa): void
     {
         match ($result) {
-            TwoFaResult::TWO_FA_DELETE => $user->forceFill([
-                'is_2fa' => false,
-                'email_2fa' => null,
-                'email_2fa_verified_at' => null,
-            ])->save(),
-            TwoFaResult::TWO_FA_OK => $user->forceFill([
-                'is_2fa' => true,
-            ])->save(),
+            TwoFaResult::TWO_FA_DELETE => $this->saveLoginSecondFactorChoice($user->forceFill([
+                'is_2fa' => false, 'email_2fa' => null, 'email_2fa_verified_at' => null,
+            ]), $user->usesLoginAuthenticator()),
+            TwoFaResult::TWO_FA_OK => $this->saveLoginSecondFactorChoice($user->forceFill(['is_2fa' => true]), true),
             TwoFaResult::TWO_FA_EMAIL_MUST_BE_VERIFIED,
             TwoFaResult::TWO_FA_EMAIL_IS_NEW => $this->send2FaCode($user, $email2fa),
             default => null,
@@ -586,11 +596,9 @@ class UserService
 
     public function update2Fa(User $user, string $email2fa): TwoFaResult
     {
-        $user->forceFill([
-            'is_2fa' => true,
-            'email_2fa' => $email2fa,
-            'email_2fa_verified_at' => now(),
-        ])->save();
+        $this->saveLoginSecondFactorChoice($user->forceFill([
+            'is_2fa' => true, 'email_2fa' => $email2fa, 'email_2fa_verified_at' => now(),
+        ]), true);
 
         return TwoFaResult::TWO_FA_SET;
     }

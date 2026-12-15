@@ -660,6 +660,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
                 ->middleware('throttle:password-confirmation');
 
             Route::middleware(['password.confirm', 'throttle:two-factor-management'])->group(function () {
+                Route::put('/admin/two-factor-authentication/login-preference', [TwoFactorAuthenticationController::class, 'updateLoginPreference']);
                 Route::post('/admin/two-factor-authentication', [TwoFactorAuthenticationController::class, 'store']);
                 Route::delete('/admin/two-factor-authentication/setup', [TwoFactorAuthenticationController::class, 'cancel']);
                 Route::get('/admin/two-factor-authentication/recovery-codes', [TwoFactorAuthenticationController::class, 'recoveryCodes']);

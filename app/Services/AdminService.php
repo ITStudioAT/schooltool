@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Enums\AdminEmailCodePurpose;
 use App\Http\Resources\Admin\SchoolResource;
+use App\Models\AdminUserChangeAudit;
 use App\Models\School;
 use App\Models\User;
 use App\Notifications\StandardEmail;
@@ -95,37 +96,28 @@ class AdminService
 
     public function login(array $data): User
     {
-        $user = User::where('email', $data['email'])
-            ->where('school_id', $data['school']['id'])
-            ->first();
+        $user = $this->verifiedPasswordAccount($data);
 
-        abort_if($user->is_2fa, 423, 'Bitte bestätigen Sie den zweiten Faktor für diese Anmeldung.');
+        abort_if($user->usesLoginEmailFactor(), 423, 'Bitte bestätigen Sie den zweiten Faktor für diese Anmeldung.');
 
         return $this->completeLogin($user, $this->resolveRemember($data), adminPasswordVerified: true);
     }
 
     public function login2Fa(array $data): User
     {
-        $user = User::where('email', $data['email'])
-            ->where('school_id', $data['school']['id'])
-            ->first();
+        $user = $this->verifiedPasswordAccount($data);
 
-        abort_if($user->hasEnabledTwoFactorAuthentication(), 423, 'Bitte verwenden Sie die Zwei-Faktor-App für diese Anmeldung.');
+        abort_if($user->usesLoginAuthenticator(), 423, 'Bitte verwenden Sie die Zwei-Faktor-App für diese Anmeldung.');
 
-        abort_unless($user->is_2fa && filled($user->email_2fa) && app(AdminEmailCodes::class)->verify(
+        abort_unless($user->usesLoginEmailFactor() && filled($user->email_2fa) && app(AdminEmailCodes::class)->verify(
             $user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, $data['token_2fa'], session()->getId(),
         ), 423, 'Der Token ist ungültig oder abgelaufen.');
 
-        return $this->completeLogin($user, $this->resolveRemember($data), adminPasswordVerified: true);
+        return $this->completeLogin($user, $this->resolveRemember($data), adminPasswordVerified: true, emailFactorVerified: true);
     }
 
-    public function passwordEmailStep(array $data, PrivilegedAuthenticatorEnrollment $enrollment): array
+    public function passwordEmailStep(array $data): array
     {
-        $user = $this->findUserByEmailAndSchool($data['email'], $data['school']['id']);
-        if ($user->requiresAuthenticator() && ! $user->allowsAdminPasswordSession()) {
-            return $enrollment->begin($user, $data['token_2fa']);
-        }
-
         return ['step' => 'LOGIN_SUCCESS', 'auth' => true, 'user' => $this->login2Fa($data)];
     }
 
@@ -171,7 +163,7 @@ class AdminService
         }, 400_000);
         abort_unless($user, 401, 'Token falsch oder abgelaufen');
 
-        if (! $secondFactor && $user->is_2fa) {
+        if (! $secondFactor && $user->usesLoginEmailFactor()) {
             abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
             $this->sendEmailCode($user, AdminEmailCodePurpose::EmailLoginSecondFactor, $user->email_2fa, 'Code für Login', $sessionId);
 
@@ -183,14 +175,14 @@ class AdminService
             ];
         }
 
-        if ($user->hasEnabledTwoFactorAuthentication()) {
+        if ($user->usesLoginAuthenticator()) {
             $this->startTwoFactorChallenge($user);
 
             return ['step' => 'LOGIN_ENTER_TWO_FACTOR', 'auth' => false]
                 + (app(AdminPasskeys::class)->required($user) ? ['passkey_required' => true] : []);
         }
 
-        $this->completeLogin($user);
+        $this->completeLogin($user, mailboxVerified: true, emailFactorVerified: $secondFactor);
 
         return ['step' => 'LOGIN_SUCCESS', 'auth' => true, 'redirect_url' => '/admin'];
     }
@@ -257,7 +249,7 @@ class AdminService
 
     public function finishPasswordChange(User $user): void
     {
-        if ($user->requiresAuthenticator()) {
+        if ($user->needsAuthenticatorSession()) {
             Auth::guard('web')->logout();
             session()->invalidate();
             session()->regenerateToken();
@@ -270,39 +262,32 @@ class AdminService
 
     public function check2Fa(array $data): array
     {
-        $user = User::where('email', $data['email'])
-            ->where('school_id', $data['school']['id'])
-            ->first();
+        $user = $this->verifiedPasswordAccount($data);
 
-        if ($user->hasEnabledTwoFactorAuthentication()) {
+        if ($user->usesLoginAuthenticator()) {
             $this->startTwoFactorChallenge($user, $this->resolveRemember($data));
             $data['step'] = 'LOGIN_ENTER_TWO_FACTOR';
             if (app(AdminPasskeys::class)->required($user)) {
                 $data['passkey_required'] = true;
             }
-        } elseif ($user->requiresAuthenticator() && ! $user->allowsAdminPasswordSession()) {
-            abort_if(Auth::guard('web')->check(), 409, 'Bitte melden Sie sich zuerst ab.');
-            $address = app(PrivilegedAuthenticatorEnrollment::class)->verifiedAddress($user);
-            $this->sendEmailCode($user, AdminEmailCodePurpose::AuthenticatorEnrollment, $address,
-                'Code für die Einrichtung der Authenticator-App', session()->getId());
-            $data['step'] = 'LOGIN_ENTER_TOKEN';
-            $data['authenticator_enrollment'] = true;
-        } elseif ($user->is_2fa) {
+        } elseif ($user->usesLoginEmailFactor()) {
             abort_unless(filled($user->email_2fa), 423, 'Für das Konto ist keine Zwei-Faktor-Adresse hinterlegt.');
             $this->sendEmailCode($user, AdminEmailCodePurpose::PasswordLogin, $user->email_2fa, 'Code für Login', session()->getId());
             $data['step'] = 'LOGIN_ENTER_TOKEN';
         } else {
+            $this->completeLogin($user, $this->resolveRemember($data), adminPasswordVerified: true);
             $data['step'] = 'LOGIN_SUCCESS';
         }
 
         return $data;
     }
 
-    public function completeLogin(User $user, bool $remember = false, bool $authenticatorVerified = false, bool $adminPasswordVerified = false): User
+    public function completeLogin(User $user, bool $remember = false, bool $authenticatorVerified = false, bool $adminPasswordVerified = false, bool $mailboxVerified = false, bool $emailFactorVerified = false): User
     {
         $this->validateUserCanLogin($user);
         $privileged = $user->needsAuthenticatorSession();
-        $adminPasswordSession = $adminPasswordVerified && $user->allowsAdminPasswordSession();
+        $adminPasswordSession = $privileged && ($adminPasswordVerified || $mailboxVerified) && $user->allowsAdminPasswordSession()
+            && (! $user->usesLoginEmailFactor() || $emailFactorVerified);
         abort_if($privileged && ! $adminPasswordSession && (! $authenticatorVerified || ! $user->hasEnabledTwoFactorAuthentication()), 423,
             'Bitte melden Sie sich über die Admin-Anmeldung mit Ihrer Authenticator-App an.');
         if (! $user->schoolyear_id) {
@@ -321,7 +306,7 @@ class AdminService
         if ($authenticatorVerified) {
             app(ImpersonationSession::class)->rememberMfa(request()->session(), $user);
         } elseif ($adminPasswordSession) {
-            app(ImpersonationSession::class)->rememberAdminPasswordSession(request()->session(), $user);
+            app(ImpersonationSession::class)->rememberAdminPasswordSession(request()->session(), $user, $adminPasswordVerified);
         }
         if (request()->is('api/admin/*')) {
             app(HopperAuthentication::class)->recordDirectLogin(request()->session(), $user);
@@ -395,19 +380,27 @@ class AdminService
 
     public function checkLogin(array $data): array
     {
-        $valid = app(Timebox::class)->call(function (Timebox $timebox) use ($data): bool {
-            $user = $this->adminLoginCandidate($data['email'], $data['school']['id']);
-            if (! $user || ! $user->getAuthPassword() || ! Hash::check($data['password'], $user->getAuthPassword())) {
-                return false;
+        $this->verifiedPasswordAccount($data);
+
+        return $data;
+    }
+
+    private function verifiedPasswordAccount(array $data): User
+    {
+        $user = app(Timebox::class)->call(function (Timebox $timebox) use ($data): ?User {
+            $candidate = $this->adminLoginCandidate($data['email'], $data['school']['id'], passwordLogin: true);
+            if (! $candidate || ! $candidate->hasAdminShellAccess() || ! $candidate->getAuthPassword() || ! isset($data['password'])
+                || ! Hash::check($data['password'], $candidate->getAuthPassword())) {
+                return null;
             }
 
             $timebox->returnEarly();
 
-            return true;
+            return $candidate;
         }, 400_000);
-        abort_unless($valid, 401, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
+        abort_unless($user, 401, 'Anmeldung fehlgeschlagen. Prüfen Sie Schule, E-Mail und Kennwort.');
 
-        return $data;
+        return $user;
     }
 
     public function checkUserLogin(array $data): User
@@ -454,13 +447,13 @@ class AdminService
         event(new TwoFactorAuthenticationChallenged($user));
     }
 
-    private function adminLoginCandidate(string $email, int $schoolId, bool $lock = false): ?User
+    private function adminLoginCandidate(string $email, int $schoolId, bool $lock = false, bool $passwordLogin = false): ?User
     {
         return User::where('email', $email)
             ->where('school_id', $schoolId)
             ->where('is_active', true)
             ->whereNotNull('confirmed_at')
-            ->whereHas('roles', fn ($query) => $query->whereIn('name', self::ADMIN_LOGIN_ROLES))
+            ->unless($passwordLogin, fn ($query) => $query->whereHas('roles', fn ($roles) => $roles->whereIn('name', self::ADMIN_LOGIN_ROLES)))
             ->when($lock, fn ($query) => $query->lockForUpdate())
             ->first();
     }
@@ -469,6 +462,11 @@ class AdminService
     {
         if (! $user->confirmed_at) {
             abort(423, 'Benutzer ist noch nicht bestätigt.');
+        }
+
+        if (! $user->email_verified_at && AdminUserChangeAudit::query()
+            ->where('target_id', $user->id)->where('school_id', $user->school_id)->where('event', 'school_admin_created')->exists()) {
+            abort(423, 'Bitte bestätigen Sie zuerst die E-Mail-Adresse Ihres neuen Schulkontos.');
         }
 
         if (! $user->is_active) {

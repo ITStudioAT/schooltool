@@ -190,7 +190,7 @@ it('verifies a lunch user password before requesting the configured second facto
         'schoolyear_id' => $this->schoolyear->id,
         'password' => Hash::make('restaurant-secret'),
         'is_active' => true,
-        'is_2fa' => ! $authenticator,
+        'login_second_factor_enabled' => true, 'is_2fa' => ! $authenticator,
         'email_2fa' => 'second-factor@example.test',
         'two_factor_secret' => $secret ? encrypt($secret) : null,
         'two_factor_confirmed_at' => $secret ? now() : null,
@@ -247,7 +247,7 @@ it('verifies a lunch user password before requesting the configured second facto
     'privileged authenticator MFA' => [true, true],
 ]);
 
-it('enrolls a privileged lunch user and finishes login entirely in the restaurant', function (bool $legacyMfa) {
+it('uses the own password for a privileged lunch user with no new second-factor selection', function (bool $legacyMfa) {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -257,41 +257,13 @@ it('enrolls a privileged lunch user and finishes login entirely in the restauran
         'email_2fa' => $legacyMfa ? 'restaurant-factor@example.test' : null,
         'email_2fa_verified_at' => $legacyMfa ? now() : null,
     ]);
-    $user->assignRole(['lunch_user', Role::findOrCreate('admin', 'web')]);
+    $user->assignRole(['lunch_user', Role::findOrCreate('teacher', 'web')]);
     $data = ['school_id' => $this->school->id, 'email' => $user->email];
-    $codeUrl = '/api/homepage/restaurant/verify_password_code';
     $this->withHeader('Origin', config('app.url'));
-
-    $response = $this->postJson('/api/homepage/restaurant/login_with_password', [
+    $login = $this->postJson('/api/homepage/restaurant/login_with_password', [
         'data' => $data + ['password' => 'restaurant-secret'],
-    ])->assertOk()->assertJsonPath('status', 'VERIFY_PASSWORD_CODE')
-        ->assertJsonPath('enrollment', true)->assertJsonMissingPath('manual_key');
-    carryAdminSessionCookie($this, $response);
-    $expectedMail = $legacyMfa ? $user->email_2fa : $user->email;
-    Notification::assertCount(1);
-    Notification::assertSentOnDemand(StandardEmail::class, fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === $expectedMail);
-    $this->assertGuest('web');
-
-    $emailCode = lastAdminEmailCode();
-    $setup = $this->postJson($codeUrl, ['data' => $data + ['token_2fa' => $emailCode]])
-        ->assertOk()->assertJsonPath('status', 'ENROLL_PASSWORD_AUTHENTICATOR')
-        ->assertJsonMissingPath('recovery_codes');
-    carryAdminSessionCookie($this, $setup);
-    $this->assertGuest('web');
-    expect($user->fresh()->two_factor_confirmed_at)->toBeNull();
-
-    $code = (new Google2FA)->getCurrentOtp($setup->json('manual_key'));
-    $wrongCode = $code === '000000' ? '000001' : '000000';
-    $this->postJson($codeUrl, ['data' => $data + ['token_2fa' => $wrongCode]])->assertUnprocessable();
-    $this->postJson('/api/admin/authenticator-enrollment', ['code' => $code])->assertUnauthorized();
-    $this->assertGuest('web');
-
-    $login = $this->postJson($codeUrl, ['data' => $data + ['token_2fa' => $code]])
-        ->assertOk()->assertJsonPath('status', 'LOGGED_IN')
-        ->assertJsonCount(8, 'recovery_codes')
-        ->assertJsonMissingPath('manual_key')
-        ->assertSessionHas('auth.module', 'restaurant');
-    expect($user->fresh()->hasEnabledTwoFactorAuthentication())->toBeTrue();
+    ])->assertOk()->assertJsonPath('status', 'LOGGED_IN')->assertSessionHas('auth.module', 'restaurant');
+    Notification::assertNothingSent();
     carryAdminSessionCookie($this, $login);
     Auth::forgetGuards();
     $this->getJson('/api/homepage/restaurant/bookings')->assertOk();
@@ -304,7 +276,7 @@ it('requires a new password check when the credentials change before the second 
         'schoolyear_id' => $this->schoolyear->id,
         'password' => Hash::make('restaurant-secret'),
         'is_active' => true,
-        'is_2fa' => true,
+        'login_second_factor_enabled' => true, 'is_2fa' => true,
         'email_2fa' => 'second-factor@example.test',
     ]);
     $user->assignRole('lunch_user');
@@ -450,8 +422,7 @@ it('sends a manual restaurant registration code to the configured email alias ta
     });
 });
 
-it('logs a lunch user in with a restaurant login code and stores login metadata', function (bool $compatibility) {
-    config(['schooltool.temporary_admin_password_login' => $compatibility]);
+it('logs a lunch user in with a restaurant login code and stores login metadata', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -484,7 +455,7 @@ it('logs a lunch user in with a restaurant login code and stores login metadata'
         ->and($user->login_ip)->toBe('203.0.113.11');
 
     $this->assertAuthenticatedAs($user);
-})->with(['temporary login off' => false, 'temporary login on' => true]);
+});
 
 it('rejects a different account password in restaurant login', function (string $kind) {
     Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']);
@@ -517,8 +488,7 @@ it('rejects a different account password in restaurant login', function (string 
     'ordinary user' => 'ordinary',
 ]);
 
-it('logs a lunch user in with the restaurant password and stores login metadata', function (bool $compatibility) {
-    config(['schooltool.temporary_admin_password_login' => $compatibility]);
+it('logs a lunch user in with the restaurant password and stores login metadata', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
@@ -547,7 +517,7 @@ it('logs a lunch user in with the restaurant password and stores login metadata'
         ->and($user->login_ip)->toBe('203.0.113.12');
 
     $this->assertAuthenticatedAs($user);
-})->with(['temporary login off' => false, 'temporary login on' => true]);
+});
 
 it('requires the second factor after password verification for a selected restaurant account', function () {
     $user = User::factory()->create([
@@ -556,7 +526,7 @@ it('requires the second factor after password verification for a selected restau
         'email' => 'restaurant-mfa@test.local',
         'password' => Hash::make('secretpass123'),
         'is_active' => true,
-        'is_2fa' => true,
+        'login_second_factor_enabled' => true, 'is_2fa' => true,
         'email_2fa' => 'restaurant-secondary@test.local',
         'email_2fa_verified_at' => now(),
     ]);

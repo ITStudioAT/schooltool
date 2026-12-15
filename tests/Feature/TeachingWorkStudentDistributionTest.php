@@ -179,7 +179,7 @@ test('a student can see and download their own group on a visible group work', f
         ['name' => 'Team Beta', 'student_ids' => [$other->id]],
     ]]);
     $url = route('student.course-work.groups-pdf', ['courseId' => $this->course->id, 'course_work' => $this->work]);
-    $this->actingAs($this->teacher, 'web')->get($url)->assertNotFound();
+    $this->actingAs($this->teacher, 'web')->get($url)->assertForbidden();
 
     $this->actingAs($this->student, 'web')->getJson($this->tasksUrl)->assertOk()
         ->assertJsonPath('tasks.0.is_group_work', true)
