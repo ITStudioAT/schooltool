@@ -97,8 +97,10 @@ class CourseStudentFileController extends Controller
     {
         $directory = $this->warningDirectory($course, $courseStudent, $folder);
         $paths = [];
+        $hasFiles = false;
         try {
             foreach (Storage::disk(TeachingWorkSubmissions::OVH_DISK)->getDriver()->listContents($directory, false) as $file) {
+                $hasFiles = $hasFiles || $file->isFile();
                 if ($file->isFile() && $file->fileSize() > 0) {
                     $paths[] = $file->path();
                 }
@@ -127,7 +129,7 @@ class CourseStudentFileController extends Controller
             ];
         }
 
-        return response()->json($files)->header('Cache-Control', 'private, no-store');
+        return response()->json($files)->header('Cache-Control', 'private, no-store')->header('X-Warning-Folder-Occupied', $hasFiles ? '1' : '0');
     }
 
     public function downloadDirectWarning(TeachingCourse $course, TeachingCourseStudent $courseStudent, string $folder, string $filename): StreamedResponse

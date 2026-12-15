@@ -19,6 +19,7 @@ const props = defineProps({
     prompt: { type: String, required: true },
     label: { type: String, default: 'KI-Auftrag kopieren' },
     emptyMessage: { type: String, default: '' },
+    newChat: Boolean,
     disabled: { type: Boolean, default: false },
 })
 
@@ -41,7 +42,7 @@ async function copyPrompt() {
     manualCopy.value = false
     try {
         await navigator.clipboard.writeText(text)
-        if (props.prompt === text) message.value = `Kopiert. Füge den KI-Auftrag im Chat „${props.chat}“ ein.`
+        if (props.prompt === text) message.value = props.newChat ? 'Kopiert. Füge den Auftrag in einen neuen ChatGPT-Chat ein.' : `Kopiert. Füge den KI-Auftrag im Chat „${props.chat}“ ein.`
     } catch {
         if (props.prompt !== text) return
         manualCopy.value = true
@@ -53,4 +54,5 @@ async function copyPrompt() {
         copying.value = false
     }
 }
+defineExpose({ copyPrompt })
 </script>

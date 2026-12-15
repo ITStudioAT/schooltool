@@ -34,6 +34,7 @@ class CourseStudentEntryController extends Controller
             'course_id' => 'required|integer|exists:teaching_courses,id',
             'user_id' => 'nullable|integer|exists:users,id',
             'include_table_data' => 'nullable|boolean',
+            'include_work_labels' => 'sometimes|boolean',
         ]);
 
         $course = TeachingCourse::findOrFail($validated['course_id']);
@@ -47,6 +48,11 @@ class CourseStudentEntryController extends Controller
                 abort(403, 'Sie haben keine Berechtigung');
             }
             $query->where('user_id', $student->id);
+        }
+
+        if ($validated['include_work_labels'] ?? false) {
+            $query->with(['teachingCourseWork' => fn ($work) => $work->where('teaching_course_id', $course->id)
+                ->select('id', 'teaching_course_id', 'title', 'finish_until_date', 'maximum_plus')]);
         }
 
         $entries = $query

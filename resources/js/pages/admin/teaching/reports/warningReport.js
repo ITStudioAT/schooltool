@@ -6,7 +6,7 @@ const enteredGrades = new Map(standardPercentageGrades.flatMap(({ grade, label }
 export function warningReportStudents(course, report, semester) {
     const singleSemester = Number(course.semester_count) === 1
     const gradeField = singleSemester ? 'sem_grade' : semester === 2 ? 'sem_2_grade' : 'sem_1_grade'
-    const resultsByStudent = new Map((report?.students ?? []).map(student => [String(student.course_student_id), student.semesters?.[0]]))
+    const resultsByStudent = new Map((report?.students ?? []).map(student => [String(student.course_student_id), student.semesters?.find(value => Number(value.semester) === (singleSemester ? 1 : Number(semester)))]))
     const students = []
     let unrated = 0
 
@@ -15,11 +15,12 @@ export function warningReportStudents(course, report, semester) {
 
         const manual = String(student[gradeField] ?? '').trim().toLowerCase().replace(/^([1-5])[.,]0+$/, '$1')
         const calculated = resultsByStudent.get(String(student.course_student_id))
+        const result = { ...student, entered: student[gradeField], evaluation: calculated }
         if (manual) {
-            if (enteredGrades.get(manual) === 5) students.push(student)
+            if (enteredGrades.get(manual) === 5) students.push(result)
             else if (!enteredGrades.has(manual)) unrated++
         } else if (calculated?.status === 'complete' && Number.isFinite(calculated.result)) {
-            if (Math.round(calculated.result) === 5) students.push(student)
+            if (Math.round(calculated.result) === 5) students.push(result)
         } else {
             unrated++
         }
