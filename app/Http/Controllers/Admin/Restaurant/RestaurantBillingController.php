@@ -20,9 +20,11 @@ class RestaurantBillingController extends Controller
             abort(403, 'Sie haben keine Berechtigung.');
         }
 
+        $billings = $service->billingsForUser($authUser);
+
         return response()->json([
-            'data' => RestaurantBillingResource::collection($service->billingsForUser($authUser)),
-            'weeks' => $service->weeksForUser($authUser),
+            'data' => RestaurantBillingResource::collection($billings),
+            'weeks' => $service->weeksForUser($authUser, $billings),
         ]);
     }
 
@@ -35,7 +37,7 @@ class RestaurantBillingController extends Controller
         $billing = $service->createForUser($authUser, $request->validated());
 
         return response()->json([
-            'message' => 'Abrechnung wurde erstellt.',
+            'message' => 'Abrechnung erstellt: '.$billing->selectedDatesLabel().'.',
             'data' => RestaurantBillingResource::make($billing),
         ], 201);
     }

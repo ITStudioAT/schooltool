@@ -22,7 +22,7 @@ class RestaurantBillingResource extends JsonResource
             'total_amount' => $this->total_amount !== null ? number_format((float) $this->total_amount, 2, '.', '') : '0.00',
             'period_label' => $this->resource->selectedWeeksLabel() ?? $this->periodLabel($startDate, $endDate),
             'week_starts' => $this->resource->coveredWeekStarts(),
-            'date_range_label' => $this->resource->selectedDatesLabel() ?? $startDate->format('d.m.Y').' - '.$endDate->format('d.m.Y'),
+            'date_range_label' => $this->resource->selectedDatesLabel(),
             'created_at' => $this->created_at?->format('d.m.Y H:i'),
         ];
     }

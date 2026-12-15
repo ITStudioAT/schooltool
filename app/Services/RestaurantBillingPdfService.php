@@ -21,7 +21,7 @@ class RestaurantBillingPdfService
                 'title' => $billing->exists ? 'Abrechnung' : 'Abrechnungsvorschau',
                 'is_preview' => ! $billing->exists,
                 'period_label' => $billing->selectedWeeksLabel() ?? $this->periodLabel($billing->start_date, $billing->end_date),
-                'range_label' => $billing->selectedDatesLabel() ?? $this->dateRangeLabel($billing->start_date, $billing->end_date),
+                'range_label' => $billing->selectedDatesLabel(),
                 'school_name' => (string) ($billing->school?->long_name ?: $billing->school?->short_name ?: ''),
                 'created_at' => $billing->created_at?->format('d.m.Y H:i') ?? now()->format('d.m.Y H:i'),
                 'bookings_count' => (int) $billing->bookings_count,
@@ -64,14 +64,6 @@ class RestaurantBillingPdfService
 
         return 'KW '.str_pad((string) $startWeek, 2, '0', STR_PAD_LEFT).'/'.$startYear
             .' - KW '.str_pad((string) $endWeek, 2, '0', STR_PAD_LEFT).'/'.$endYear;
-    }
-
-    private function dateRangeLabel(?Carbon $startDate, ?Carbon $endDate): string
-    {
-        return trim(implode(' - ', array_filter([
-            $startDate?->format('d.m.Y'),
-            $endDate?->format('d.m.Y'),
-        ])));
     }
 
     private function formatPrice(mixed $price): string

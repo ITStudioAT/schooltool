@@ -220,3 +220,35 @@ it('toggles independent weeks on and off including all deselected without select
     expect(wrapper.findAll('button').find(button => button.text().includes('Abrechnung drucken')).attributes('disabled')).toBeDefined()
     wrapper.unmount()
 })
+
+it('uses the exact dates for preview and confirmation and keeps split periods independently selectable', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const wrapper = mountBillingReportsCard()
+    const store = useRestaurantBillingStore()
+    store.weeks = [{
+        week_start: '2026-11-30', week_end: '2026-12-06', label: 'KW 49', is_billed: false,
+        open_ranges: [{ from: '2026-11-30', to: '2026-11-30' }, { from: '2026-12-04', to: '2026-12-06' }],
+    }]
+    store.create = vi.fn().mockResolvedValue({ id: 8 })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="restaurant-billing-week-2026-11-30"]').trigger('click')
+    const [from, to] = wrapper.findAll('input[type=date]')
+    expect((from.element as HTMLInputElement).value).toBe('2026-11-30')
+    expect((to.element as HTMLInputElement).value).toBe('2026-11-30')
+    await to.setValue('2026-12-06')
+    expect(wrapper.text()).toContain('bereits abgerechnete Tage')
+    expect(wrapper.findAll('button').find(button => button.text() === 'Abrechnung drucken')?.attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[data-testid="restaurant-billing-week-2026-12-04"]').trigger('click')
+    await to.setValue('2026-12-05')
+    const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label)!
+    await button('Abrechnung ansehen').trigger('click')
+    expect(open).toHaveBeenCalledWith('/api/admin/restaurant/billings/preview?date_from=2026-12-04&date_to=2026-12-05', '_blank', 'noopener')
+    await button('Abrechnung drucken').trigger('click')
+    expect(wrapper.get('.dialog-stub').text()).toContain('04.12.2026 – 05.12.2026')
+    await button('Jetzt abrechnen').trigger('click')
+    expect(store.create).toHaveBeenCalledWith({ date_from: '2026-12-04', date_to: '2026-12-05' })
+    open.mockRestore()
+    wrapper.unmount()
+})

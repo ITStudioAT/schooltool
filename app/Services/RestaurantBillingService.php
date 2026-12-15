@@ -22,9 +22,9 @@ class RestaurantBillingService
             ->get();
     }
 
-    public function weeksForUser(User $authUser): array
+    public function weeksForUser(User $authUser, ?Collection $billings = null): array
     {
-        return $this->buildWeeksForSchool($authUser->school_id, $this->billingsForUser($authUser));
+        return $this->buildWeeksForSchool($authUser->school_id, $billings ?? $this->billingsForUser($authUser));
     }
 
     public function findForUser(User $authUser, int $id): ?RestaurantBilling
@@ -48,16 +48,40 @@ class RestaurantBillingService
 
     public function previewForUser(User $authUser, array $validated): RestaurantBilling
     {
-        $selectedWeeks = $this->resolveSelectedWeeks($authUser, $validated);
-        $firstWeek = $selectedWeeks->first();
-        $lastWeek = $selectedWeeks->last();
-        $snapshot = $this->buildSnapshot($authUser, $selectedWeeks->pluck('week_start')->all());
+        $billings = $this->billingsForUser($authUser);
+        $weekStarts = null;
+        if (isset($validated['date_from'], $validated['date_to'])) {
+            $start = $validated['date_from'];
+            $end = $validated['date_to'];
+            $ranges = [[$start, $end]];
+            $firstMonday = Carbon::parse($start)->startOfWeek(Carbon::MONDAY);
+            $lastMonday = Carbon::parse($end)->startOfWeek(Carbon::MONDAY);
+            $weeksCount = 1 + (int) $firstMonday->diffInWeeks($lastMonday);
+            if ($weeksCount > 65535) {
+                throw ValidationException::withMessages(['date_to' => 'Der Zeitraum überschreitet die speicherbare Wochenanzahl.']);
+            }
+        } else {
+            $selectedWeeks = $this->resolveSelectedWeeks($authUser, $validated, $billings);
+            $weekStarts = $selectedWeeks->pluck('week_start')->all();
+            $ranges = $selectedWeeks->map(fn (array $week): array => [$week['week_start'], $week['week_end']])->all();
+            $start = $selectedWeeks->first()['week_start'];
+            $end = $selectedWeeks->last()['week_end'];
+            $weeksCount = count($weekStarts);
+        }
+
+        $this->ensureRangesAreOpen($billings, $ranges);
+        $snapshot = $this->buildSnapshot($authUser, $ranges);
+        if ($weekStarts !== null) {
+            $snapshot['week_starts'] = $weekStarts;
+        } else {
+            $snapshot['selection_type'] = 'date_range';
+        }
         $billing = new RestaurantBilling([
             'school_id' => $authUser->school_id,
             'created_by_user_id' => $authUser->id,
-            'start_date' => $firstWeek['week_start'],
-            'end_date' => $lastWeek['week_end'],
-            'weeks_count' => $selectedWeeks->count(),
+            'start_date' => $start,
+            'end_date' => $end,
+            'weeks_count' => $weeksCount,
             'bookings_count' => (int) $snapshot['overall_total_quantity'],
             'total_amount' => $snapshot['overall_total_amount'],
             'snapshot' => $snapshot,
@@ -67,11 +91,28 @@ class RestaurantBillingService
         return $billing;
     }
 
+    /** @param  list<array{0: string, 1: string}>  $ranges */
+    private function ensureRangesAreOpen(Collection $billings, array $ranges): void
+    {
+        foreach ($billings as $existing) {
+            foreach ($existing->coveredRanges() as [$closedStart, $closedEnd]) {
+                foreach ($ranges as [$from, $to]) {
+                    if ($from > $closedEnd || $to < $closedStart) {
+                        continue;
+                    }
+                    $overlapStart = Carbon::parse(max($from, $closedStart))->format('d.m.Y');
+                    $overlapEnd = Carbon::parse(min($to, $closedEnd))->format('d.m.Y');
+                    throw new ConflictHttpException("Bereits abgerechnet: {$overlapStart} – {$overlapEnd}. Bitte wählen Sie offene Tage aus.");
+                }
+            }
+        }
+    }
+
     /**
      * @param  array<string, mixed>  $validated
      * @return Collection<int, array<string, mixed>>
      */
-    private function resolveSelectedWeeks(User $authUser, array $validated): Collection
+    private function resolveSelectedWeeks(User $authUser, array $validated, Collection $billings): Collection
     {
         $requestedWeekStarts = collect($validated['weeks'] ?? [])
             ->map(fn (mixed $weekStart): string => trim((string) $weekStart))
@@ -86,7 +127,7 @@ class RestaurantBillingService
             ]);
         }
 
-        $weeks = collect($this->weeksForUser($authUser))->keyBy('week_start');
+        $weeks = collect($this->buildWeeksForSchool($authUser->school_id, $billings))->keyBy('week_start');
         $selectedWeeks = $requestedWeekStarts
             ->map(fn (string $weekStart): ?array => $weeks->get($weekStart))
             ->filter()
@@ -96,10 +137,6 @@ class RestaurantBillingService
             throw ValidationException::withMessages([
                 'weeks' => 'Mindestens eine Kalenderwoche ist nicht verfügbar.',
             ]);
-        }
-
-        if ($selectedWeeks->contains(fn (array $week): bool => (bool) ($week['is_billed'] ?? false))) {
-            throw new ConflictHttpException('Mindestens eine Kalenderwoche wurde bereits abgerechnet.');
         }
 
         return $selectedWeeks;
@@ -121,6 +158,7 @@ class RestaurantBillingService
                 'restaurant_menu_plan_bookings.restaurant_menu_plan_entry_id'
             )
             ->where('restaurant_menu_plan_bookings.school_id', $schoolId)
+            ->distinct()
             ->orderBy('restaurant_menu_plan_entries.plan_date')
             ->pluck('restaurant_menu_plan_entries.plan_date');
 
@@ -136,17 +174,44 @@ class RestaurantBillingService
             $weeks[$weekKey] = $this->weekPayload($weekStart);
         }
 
+        $coverage = [];
         foreach ($billings as $billing) {
-            foreach ($billing->coveredWeekStarts() as $weekKey) {
-                $weeks[$weekKey] = [
-                    ...($weeks[$weekKey] ?? $this->weekPayload(Carbon::parse($weekKey))),
-                    'is_billed' => true,
-                    'billing_id' => $billing->id,
-                ];
+            if (($billing->snapshot['selection_type'] ?? null) !== 'date_range') {
+                foreach ($billing->coveredWeekStarts() as $key) {
+                    $weeks[$key] ??= $this->weekPayload(Carbon::parse($key));
+                }
+            }
+            foreach ($billing->coveredRanges() as [$from, $to]) {
+                $coverage[] = [$from, $to, $billing->id];
             }
         }
 
         ksort($weeks);
+        sort($coverage);
+        $index = 0;
+        foreach ($weeks as $key => $week) {
+            $ranges = [];
+            $billingIds = [];
+            $from = null;
+            $day = Carbon::parse($key);
+            for ($offset = 0; $offset < 7; $offset++, $day->addDay()) {
+                $date = $day->toDateString();
+                while (isset($coverage[$index]) && $coverage[$index][1] < $date) {
+                    $index++;
+                }
+                if (isset($coverage[$index]) && $coverage[$index][0] <= $date) {
+                    $billingIds[$coverage[$index][2]] = true;
+                    $from = null;
+
+                    continue;
+                }
+                $from ??= $date;
+                $ranges[$from] = ['from' => $from, 'to' => $date];
+            }
+            $weeks[$key]['open_ranges'] = array_values($ranges);
+            $weeks[$key]['is_billed'] = $ranges === [];
+            $weeks[$key]['billing_id'] = $ranges === [] && count($billingIds) === 1 ? array_key_first($billingIds) : null;
+        }
 
         return array_values($weeks);
     }
@@ -189,16 +254,15 @@ class RestaurantBillingService
      *     overall_total_quantity: int
      * }
      */
-    private function buildSnapshot(User $authUser, array $weekStarts): array
+    private function buildSnapshot(User $authUser, array $ranges): array
     {
         $bookings = RestaurantMenuPlanBooking::query()
             ->with(['user:id,first_name,last_name,email'])
             ->where('school_id', $authUser->school_id)
-            ->whereHas('menuPlanEntry', function ($query) use ($weekStarts): void {
-                $query->where(function ($dates) use ($weekStarts): void {
-                    foreach ($weekStarts as $week) {
-                        $start = Carbon::parse($week);
-                        $dates->orWhereBetween('plan_date', [$start->toDateString(), $start->copy()->addDays(6)->toDateString()]);
+            ->whereHas('menuPlanEntry', function ($query) use ($ranges): void {
+                $query->where(function ($dates) use ($ranges): void {
+                    foreach ($ranges as $range) {
+                        $dates->orWhereBetween('plan_date', $range);
                     }
                 });
             })
@@ -261,7 +325,6 @@ class RestaurantBillingService
         $overallQuantity = array_reduce($rows, fn (int $sum, array $row): int => $sum + (int) $row['total_quantity'], 0);
 
         return [
-            'week_starts' => $weekStarts,
             'rows' => $rows,
             'overall_total_amount' => number_format($overallTotal, 2, '.', ''),
             'overall_total_amount_label' => $this->formatPrice($overallTotal),

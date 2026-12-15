@@ -45,25 +45,34 @@
                     Es stehen noch keine abrechenbaren Kalenderwochen zur Verfügung.
                 </v-alert>
 
-                <p v-if="sortedWeeks.length" class="text-body-2 mb-3">Kalenderwochen einzeln anklicken und erneut anklicken, um sie abzuwählen. Auch Wochen mit Abstand sind möglich.</p>
+                <div class="billing-reports-dates">
+                    <label>Datum von
+                        <input type="date" v-model="dateFrom" :disabled="isCreating" @input="selectDateMode">
+                    </label>
+                    <label>Datum bis
+                        <input type="date" v-model="dateTo" :min="dateFrom || undefined" :disabled="isCreating" @input="selectDateMode">
+                    </label>
+                </div>
+                <p v-if="dateIssue" role="status" class="text-body-2 mb-3">{{ dateIssue }}</p>
+                <p v-if="sortedWeeks.length" class="text-body-2 mb-3">Datum von und bis eingeben oder offene Wochen auswählen. Auch Wochen mit Abstand sind möglich. Ein Klick auf einen Teilzeitraum übernimmt beide Daten.</p>
                 <div v-if="sortedWeeks.length" class="billing-reports-weeks">
                     <button
                         v-for="week in visibleWeeks"
-                        :key="week.week_start"
+                        :key="week.from"
                         type="button"
                         class="billing-reports-week"
                         :class="{
-                            'is-selected': isWeekSelected(week.week_start),
+                            'is-selected': isRangeSelected(week),
                         }"
-                        :aria-pressed="isWeekSelected(week.week_start)"
+                        :aria-pressed="isRangeSelected(week)"
                         :disabled="isLoading || isCreating"
-                        :data-testid="`restaurant-billing-week-${week.week_start}`"
+                        :data-testid="`restaurant-billing-week-${week.from}`"
                         @click="toggleWeek(week)">
                         <div class="billing-reports-week__title">
                             {{ week.label }}
                         </div>
                         <div class="billing-reports-week__range">
-                            {{ week.date_range_label }}
+                            {{ formatRange(week.from, week.to) }}
                         </div>
                         <div class="billing-reports-week__state">
                             <span
@@ -78,7 +87,7 @@
 
             <div class="billing-reports-footer">
                 <div class="billing-reports-footer__selection">
-                    <span class="billing-reports-footer__label">Ausgewählte Kalenderwochen</span>
+                    <span class="billing-reports-footer__label">{{ dateMode ? 'Ausgewählter Zeitraum' : 'Ausgewählte Kalenderwochen' }}</span>
                     <strong class="billing-reports-footer__value">
                         {{ selectedPeriodLabel }}
                     </strong>
@@ -103,7 +112,7 @@
                         variant="tonal"
                         rounded="xl"
                         prepend-icon="mdi-receipt-text-plus-outline"
-                        :disabled="!selectedWeeks.length"
+                        :disabled="!selectionPayload || isCreating"
                         @click="confirmDialog = true">
                         Abrechnung drucken
                     </v-btn>
@@ -195,11 +204,11 @@
         <v-dialog v-model="confirmDialog" max-width="520" persistent>
             <v-card rounded="xl">
                 <v-card-title class="text-h6 pt-5 px-5">
-                    Ausgewählte Wochen abrechnen
+                    Auswahl abrechnen
                 </v-card-title>
                 <v-card-text class="px-5 pb-2">
                     <div class="billing-reports-dialog__copy">
-                        Sollen die ausgewählten Kalenderwochen <strong>{{ selectedPeriodLabel }}</strong> wirklich abgerechnet werden?
+                        {{ dateMode ? 'Soll der Zeitraum' : 'Sollen die ausgewählten Kalenderwochen' }} <strong>{{ selectedPeriodLabel }}</strong> wirklich abgerechnet werden?
                     </div>
                     <div v-if="selectedRangeLabel" class="billing-reports-dialog__meta">
                         {{ selectedRangeLabel }}
@@ -261,6 +270,8 @@ export default {
             billingsWindowStart: 0,
             weeksWindowStart: 0,
             selectedWeekStarts: [],
+            dateFrom: '',
+            dateTo: '',
         }
     },
 
@@ -296,8 +307,10 @@ export default {
         sortedWeeks() {
             return [...(this.weeks || [])]
                 .filter((week) => week.is_billed !== true)
+                .flatMap(week => (week.open_ranges ?? [{ from: week.week_start, to: week.week_end }])
+                    .map(range => ({ ...week, ...range })))
                 .sort((left, right) => {
-                    return String(left?.week_start || '').localeCompare(String(right?.week_start || ''))
+                    return String(left?.from || '').localeCompare(String(right?.from || ''))
                 })
         },
         visibleWeeks() {
@@ -323,18 +336,44 @@ export default {
             return `${start}-${end} von ${this.sortedWeeks.length}`
         },
         selectedWeeks() {
-            return this.sortedWeeks.filter(week => this.selectedWeekStarts.includes(week.week_start))
+            return this.sortedWeeks.filter(week => week.from === week.week_start && week.to === week.week_end && this.selectedWeekStarts.includes(week.week_start))
+        },
+        dateMode() {
+            return Boolean(this.dateFrom || this.dateTo)
+        },
+        dateIssue() {
+            if (!this.dateMode) return ''
+            if (!this.dateFrom || !this.dateTo) return 'Bitte geben Sie beide Daten an.'
+            if (this.dateTo < this.dateFrom) return 'Das Enddatum liegt vor dem Anfangsdatum.'
+            for (const week of this.weeks) {
+                const from = this.dateFrom > week.week_start ? this.dateFrom : week.week_start
+                const to = this.dateTo < week.week_end ? this.dateTo : week.week_end
+                if (from > to) continue
+                if (week.is_billed || (week.open_ranges && !week.open_ranges.some(range => range.from <= from && range.to >= to))) {
+                    return `Der Zeitraum enthält bereits abgerechnete Tage in ${week.label}. Bitte wählen Sie offene Tage aus.`
+                }
+            }
+            return ''
+        },
+        selectionPayload() {
+            if (this.dateMode) {
+                return this.dateIssue ? null : { date_from: this.dateFrom, date_to: this.dateTo }
+            }
+
+            return this.selectedWeeks.length ? { weeks: this.selectedWeeks.map(week => week.week_start) } : null
         },
         selectedPeriodLabel() {
+            if (this.dateMode) return this.formatRange(this.dateFrom, this.dateTo) || 'Zeitraum unvollständig'
             return this.selectedWeeks.length
                 ? this.selectedWeeks.map(week => `${week.label}/${this.weekYearLabel(new Date(`${week.week_start}T00:00:00`))}`).join(' · ')
                 : 'Keine Kalenderwoche ausgewählt'
         },
         selectedRangeLabel() {
-            return this.selectedWeeks.map(week => `${this.formatDate(week.week_start)} – ${this.formatDate(week.week_end)}`).join(' · ')
+            if (this.dateMode) return ''
+            return this.selectedWeeks.map(week => this.formatRange(week.from, week.to)).join(' · ')
         },
         canPreviewSelectedWeeks() {
-            return this.selectedWeeks.length > 0 && !this.previewActionHidden
+            return Boolean(this.selectionPayload) && !this.previewActionHidden
         },
     },
 
@@ -393,23 +432,41 @@ export default {
 
             this.weeksWindowStart = Math.min(this.weeksMaxWindowStart, this.weeksWindowStart + 8)
         },
+        formatRange(from, to) {
+            if (!from || !to) return ''
+            return from === to ? this.formatDate(from) : `${this.formatDate(from)} – ${this.formatDate(to)}`
+        },
+        selectDateMode() {
+            this.selectedWeekStarts = []
+            this.previewActionHidden = false
+        },
         toggleWeek(week) {
             if (!week || week.is_billed || this.isLoading || this.isCreating) return
             this.previewActionHidden = false
+            if (week.from !== week.week_start || week.to !== week.week_end) {
+                const selected = this.dateFrom === week.from && this.dateTo === week.to
+                this.selectDateMode()
+                this.dateFrom = selected ? '' : week.from
+                this.dateTo = selected ? '' : week.to
+                return
+            }
+            this.dateFrom = ''
+            this.dateTo = ''
             this.selectedWeekStarts = this.selectedWeekStarts.includes(week.week_start)
                 ? this.selectedWeekStarts.filter(value => value !== week.week_start)
                 : [...this.selectedWeekStarts, week.week_start]
         },
-        isWeekSelected(weekStart) {
-            return this.selectedWeeks.some(week => week.week_start === weekStart)
+        isRangeSelected(week) {
+            if (this.dateMode) return !this.dateIssue && this.dateFrom <= week.from && this.dateTo >= week.to
+            return this.selectedWeeks.includes(week)
         },
         weekStatePillClass(week) {
-            return this.isWeekSelected(week.week_start)
+            return this.isRangeSelected(week)
                 ? 'billing-reports-pill--selected'
                 : 'billing-reports-pill--active'
         },
         weekStateLabel(week) {
-            return this.isWeekSelected(week.week_start) ? 'Ausgewählt' : 'Offen'
+            return this.isRangeSelected(week) ? 'Ausgewählt' : 'Offen'
         },
         formatDate(isoString) {
             if (!isoString) {
@@ -474,20 +531,23 @@ export default {
             window.open(`/api/admin/restaurant/billings/${billingId}/print`, '_blank', 'noopener')
         },
         previewBilling() {
-            if (!this.selectedWeeks.length) {
+            if (!this.selectionPayload || this.isCreating) {
                 return
             }
 
             const params = new URLSearchParams()
 
-            this.selectedWeeks.forEach((week) => {
-                params.append('weeks[]', week.week_start)
-            })
+            if (this.dateMode) {
+                params.set('date_from', this.dateFrom)
+                params.set('date_to', this.dateTo)
+            } else {
+                this.selectionPayload.weeks.forEach(week => params.append('weeks[]', week))
+            }
 
             window.open(`/api/admin/restaurant/billings/preview?${params.toString()}`, '_blank', 'noopener')
         },
         async createBilling() {
-            if (!this.selectedWeeks.length) {
+            if (!this.selectionPayload || this.isCreating) {
                 return
             }
 
@@ -496,14 +556,21 @@ export default {
             this.isCreating = true
 
             try {
-                const createdBilling = await billingStore.create({
-                    weeks: this.selectedWeeks.map((week) => week.week_start),
-                })
+                const createdBilling = await billingStore.create(this.selectionPayload)
 
                 if (!createdBilling?.id) {
+                    if (billingStore.error?.response?.status === 409) {
+                        this.confirmDialog = false
+                        await billingStore.load()
+                        this.selectedWeekStarts = []
+                        this.initializeWindows()
+                    }
                     return
                 }
 
+                this.dateFrom = ''
+                this.dateTo = ''
+                this.selectedWeekStarts = []
                 this.previewActionHidden = true
                 this.confirmDialog = false
                 this.initializeWindows()
@@ -517,6 +584,28 @@ export default {
 </script>
 
 <style scoped>
+.billing-reports-dates {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.billing-reports-dates label {
+    display: grid;
+    gap: 4px;
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+.billing-reports-dates input {
+    min-width: 0;
+    padding: 8px 12px;
+    color: inherit;
+    border: 1px solid rgba(100, 116, 139, 0.45);
+    border-radius: 8px;
+}
+
 .billing-reports-section + .billing-reports-section {
     margin-top: 18px;
     padding-top: 18px;

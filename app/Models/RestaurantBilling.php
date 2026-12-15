@@ -55,32 +55,32 @@ class RestaurantBilling extends Model
         return $weeks;
     }
 
-    public function coversDate(DateTimeInterface|string $date): bool
+    /** @return list<array{0: string, 1: string}> */
+    public function coveredRanges(): array
     {
-        $day = Carbon::parse($date);
-        if (! empty($this->snapshot['week_starts'])) {
-            return in_array($day->startOfWeek(Carbon::MONDAY)->toDateString(), $this->coveredWeekStarts(), true);
+        if (empty($this->snapshot['week_starts'])) {
+            return [[$this->start_date->toDateString(), $this->end_date->toDateString()]];
         }
 
-        return $day->betweenIncluded($this->start_date->copy()->startOfDay(), $this->end_date->copy()->endOfDay());
+        return array_map(fn (string $week): array => [$week, Carbon::parse($week)->addDays(6)->toDateString()], $this->coveredWeekStarts());
+    }
+
+    public function coversDate(DateTimeInterface|string $date): bool
+    {
+        return $this->coversPeriod($date, $date);
     }
 
     public function coversPeriod(DateTimeInterface|string $start, DateTimeInterface|string $end): bool
     {
-        $from = Carbon::parse($start)->startOfDay();
-        $until = Carbon::parse($end)->endOfDay();
-        if (! empty($this->snapshot['week_starts'])) {
-            foreach ($this->coveredWeekStarts() as $week) {
-                $weekStart = Carbon::parse($week)->startOfDay();
-                if ($weekStart->lte($until) && $weekStart->copy()->addDays(6)->endOfDay()->gte($from)) {
-                    return true;
-                }
+        $from = Carbon::parse($start)->toDateString();
+        $until = Carbon::parse($end)->toDateString();
+        foreach ($this->coveredRanges() as [$rangeStart, $rangeEnd]) {
+            if ($rangeStart <= $until && $rangeEnd >= $from) {
+                return true;
             }
-
-            return false;
         }
 
-        return $this->start_date->lte($until) && $this->end_date->copy()->endOfDay()->gte($from);
+        return false;
     }
 
     public function scopeCoveringDate(Builder $query, DateTimeInterface|string $date): void
@@ -102,17 +102,15 @@ class RestaurantBilling extends Model
         return collect($this->coveredWeekStarts())->map(fn (string $week): string => 'KW '.Carbon::parse($week)->format('W/o'))->implode(' · ');
     }
 
-    public function selectedDatesLabel(): ?string
+    public function selectedDatesLabel(): string
     {
         if (empty($this->snapshot['week_starts'])) {
-            return null;
+            return $this->start_date->isSameDay($this->end_date)
+                ? $this->start_date->format('d.m.Y')
+                : $this->start_date->format('d.m.Y').' - '.$this->end_date->format('d.m.Y');
         }
 
-        return collect($this->coveredWeekStarts())->map(function (string $week): string {
-            $start = Carbon::parse($week);
-
-            return $start->format('d.m.Y').' – '.$start->addDays(6)->format('d.m.Y');
-        })->implode(' · ');
+        return collect($this->coveredRanges())->map(fn (array $range): string => Carbon::parse($range[0])->format('d.m.Y').' – '.Carbon::parse($range[1])->format('d.m.Y'))->implode(' · ');
     }
 
     public function school(): BelongsTo
