@@ -291,7 +291,7 @@ class TeachingCourseStudentEntryNotificationService
             ->all();
     }
 
-    private function recipientImport(TeachingCourse $course, User $student): ?Import116
+    public function recipientImport(TeachingCourse $course, User $student): ?Import116
     {
         $imports = Import116::query()->where('school_id', $course->school_id)->where('schoolyear_id', $course->schoolyear_id)
             ->whereNotNull('exists_date')

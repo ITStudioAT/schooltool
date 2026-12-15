@@ -14,14 +14,63 @@ use App\Models\TeachingEntryArea;
 use App\Models\TeachingEntryDefinition;
 use App\Models\TeachingSchema;
 use App\Models\User;
+use App\Services\TeachingStudentFiles;
+use App\Services\TeachingWorkSubmissions;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
+
+test('warning report orders bind a reviewed mixed-course selection and record it exactly once', function () {
+    Storage::fake(TeachingWorkSubmissions::OVH_DISK);
+    $this->schoolyear->update(['name' => '2026/27', 'concerns' => '2026/27', 'from' => '2026-09-01', 'until' => '2027-08-31']);
+    $scope = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->admin->id];
+    $area = TeachingEntryArea::factory()->create([...$scope, 'semester_count' => 2]);
+    TeachingEntryDefinition::factory()->create([...$scope, 'teaching_entry_area_id' => $area->id, 'category' => 'Weitere', 'short_name' => 'FW']);
+    $this->student->update(['schoolclass' => '1A']);
+    $this->course->update(['teaching_entry_area_id' => $area->id]);
+    $second = TeachingCourse::factory()->create([...$scope, 'teaching_entry_area_id' => $area->id]);
+    $first = $this->course->teachingCourseStudents()->firstOrFail();
+    $first->update(['sem_1_grade' => '5']);
+    $other = $second->teachingCourseStudents()->create(['user_id' => $this->student->id, 'sem_1_grade' => 'Nicht genügend']);
+    $cases = [$first, $other];
+    $payload = ['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'semester' => 1,
+        'date' => '2026-12-15', 'request_id' => (string) Str::uuid(), 'cases' => array_map(fn ($member) => [
+            'course_id' => $member->teaching_course_id, 'membership_id' => $member->id, 'user_id' => $this->student->id,
+        ], $cases)];
+    $url = '/api/admin/teaching/warning-orders';
+    $this->actingAs($this->teacher, 'sanctum')->postJson("$url/preview", $payload)->assertForbidden();
+    $this->actingAs($this->admin, 'sanctum');
+    $preview = $this->postJson("$url/preview", $payload)->assertOk()->assertJsonCount(2, 'cases');
+    $confirmed = [...$payload, 'confirmation' => $preview->json('confirmation')];
+    $next = [...$payload, 'request_id' => (string) Str::uuid()];
+    $otherPreview = $this->postJson("$url/preview", $next)->assertOk();
+    $this->assertDatabaseCount('teaching_course_student_entries', 0);
+    $this->postJson($url, [...$confirmed, 'date' => '2026-12-16'])->assertConflict();
+    $other->update(['sem_1_grade' => '4']);
+    $this->postJson($url, $confirmed)->assertConflict();
+    $other->update(['sem_1_grade' => 'Nicht genügend']);
+    $disk = Storage::disk(TeachingWorkSubmissions::OVH_DISK);
+    $path = TeachingStudentFiles::directWarningDirectory($this->school->id, $this->student->id, $second->id, 'mahnungen').'/synthetic.pdf';
+    $disk->put($path, 'synthetic');
+    $this->postJson($url, $confirmed)->assertConflict();
+    $this->assertDatabaseCount('teaching_course_student_entries', 0);
+    $disk->delete($path);
+    $this->postJson($url, $confirmed)->assertOk();
+    $this->postJson($url, $confirmed)->assertOk();
+    $this->postJson($url, [...$next, 'confirmation' => $otherPreview->json('confirmation')])->assertConflict();
+    $this->assertDatabaseCount('teaching_course_student_entries', 2);
+    foreach ($cases as $member) {
+        $this->assertDatabaseHas('teaching_course_student_entries', ['teaching_course_id' => $member->teaching_course_id,
+            'user_id' => $this->student->id, 'type' => 'FW', 'source' => 'manual', 'eduflow_info' => null]);
+    }
+    $this->assertDatabaseCount('teaching_course_student_entry_notifications', 0);
+});
 
 test('stores a private original PDF only for the selected Sokrates entry', function (string $diskName) {
     Storage::fake($diskName);

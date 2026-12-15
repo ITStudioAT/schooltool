@@ -120,6 +120,7 @@ use App\Http\Controllers\Admin\Teaching\TeachingEntryGradingPartController;
 use App\Http\Controllers\Admin\Teaching\TeachingEntryGradingPartEntryController;
 use App\Http\Controllers\Admin\Teaching\TeachingReminderController;
 use App\Http\Controllers\Admin\Teaching\TeachingSynchronisationController;
+use App\Http\Controllers\Admin\Teaching\WarningReportOrderController;
 use App\Http\Controllers\Admin\Teaching\WorkAssignmentMailController;
 use App\Http\Controllers\Admin\Teaching\WorkDropboxController;
 use App\Http\Controllers\Admin\Teaching\WorkGradeVisibilityController;
@@ -1062,6 +1063,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/teaching/course_student_entries/{courseStudentEntry}/notifications', [CourseStudentEntryNotificationController::class, 'index']);
         Route::post('/admin/teaching/course_student_entries/{courseStudentEntry}/notifications', [CourseStudentEntryNotificationController::class, 'store']);
         Route::patch('/admin/teaching/course_student_entries/{courseStudentEntry}/notifications/{notification}', [CourseStudentEntryNotificationController::class, 'update']);
+        Route::post('/admin/teaching/warning-orders/preview', [WarningReportOrderController::class, 'preview']);
+        Route::post('/admin/teaching/warning-orders', [WarningReportOrderController::class, 'store']);
         Route::post('/admin/teaching/course_student_entries/{course_student_entry}/transfer', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'transfer']);
         Route::get('/admin/teaching/course_student_entries/{course_student_entry}/sokrates-pdf/status', [App\Http\Controllers\Admin\Teaching\CourseStudentEntryController::class, 'sokratesPdfStatus'])
             ->name('teaching.course-student-entries.sokrates-pdf-status');
