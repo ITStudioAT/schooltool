@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.56.54
+
+- Die Sicherheitsupdates für amphp/websocket 2.0.5 und Laravel Pulse 1.12.0 beheben die beim Deployment gemeldeten Schwachstellen.
+- Der Patch enthält die Frühwarnungsübersicht, die Änderungen an der Unterrichtssynchronisation und die Absicherung des App-Starts aus 3.56.53.
+
 ## 3.56.53
 
 - Die Unterrichtsverwaltung erhält eine Übersicht für Frühwarnungen.
