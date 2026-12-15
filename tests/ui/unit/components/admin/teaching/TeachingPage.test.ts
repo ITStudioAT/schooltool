@@ -181,6 +181,7 @@ describe('Teaching page navigation', () => {
             'overview',
             'search',
             'curricula',
+            'reports',
             'settings',
         ])
         expect(items.slice(0, 2).map((item: { label: string }) => item.label)).toEqual(['Unterricht', 'Suche'])
@@ -210,6 +211,7 @@ describe('Teaching page navigation', () => {
             'overview',
             'search',
             'curricula',
+            'reports',
             'settings',
             'administration',
         ])
@@ -514,25 +516,28 @@ describe('Teaching page navigation', () => {
         expect(routerReplace).not.toHaveBeenCalled()
     })
 
-    it('switches to non-settings target section when unlocked', () => {
+    it.each([
+        ['search', { panel: 'basic' }, { panel: 'basic' }],
+        ['reports', { panel: 'basic' }, {}],
+    ])('switches to %s when unlocked', (section, fromQuery, expectedQuery) => {
         const routerReplace = vi.fn()
         const ctx = {
             isNavigationLocked: false,
-            main_action: 'overview',
+            main_action: 'settings',
             settings_view_key: 0,
             $router: { replace: routerReplace },
-            $route: { query: {} },
+            $route: { query: fromQuery },
             navigateTo(section: string) {
                 return (Teaching as any).methods.navigateTo.call(this, section)
             },
             openSettings: (Teaching as any).methods.openSettings,
         }
 
-        ;(Teaching as any).methods.handleNavigation.call(ctx, 'search')
+        ;(Teaching as any).methods.handleNavigation.call(ctx, section)
 
-        expect(ctx.main_action).toBe('search')
+        expect(ctx.main_action).toBe(section)
         expect(ctx.settings_view_key).toBe(0)
-        expect(routerReplace).toHaveBeenCalledWith({ path: '/admin/teaching/search', query: {} })
+        expect(routerReplace).toHaveBeenCalledWith({ path: `/admin/teaching/${section}`, query: expectedQuery })
     })
 
     it('opens the clean teaching route on the overview instead of a previously selected course', () => {

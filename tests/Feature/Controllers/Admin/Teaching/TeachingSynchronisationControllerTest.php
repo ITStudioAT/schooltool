@@ -75,7 +75,14 @@ beforeEach(function () {
     $this->snapshot['files'] = [];
     $this->snapshot['external'] = [];
     $source = Mockery::mock(TeachingLiveSource::class);
-    $source->shouldReceive('snapshot')->andReturnUsing(fn (): array => $this->snapshot);
+    $source->shouldReceive('snapshot')->andReturnUsing(function (School $school, bool $includeFileContents = true, array $reusedFileHashes = []): array {
+        $snapshot = $this->snapshot;
+        $this->latestReusedFileHashes = $reusedFileHashes;
+        $snapshot['files'] = array_map(fn (array $file): array => ! $includeFileContents || in_array($file['sha256'] ?? null, $reusedFileHashes, true)
+            ? array_diff_key($file, ['content' => true]) : $file, $snapshot['files']);
+
+        return $snapshot;
+    });
     app()->instance(TeachingLiveSource::class, $source);
 });
 
@@ -1177,17 +1184,45 @@ test('cross school course groups cannot be deleted through the school sync scope
     expect(DB::table('user_groups')->where('id', $group)->exists())->toBeTrue();
 });
 
-test('file failure rolls back replacements and leaves old files and the encrypted safety backup', function () {
+test('a late file collision requires a fresh preview and the confirmed retry preserves both versions', function (): void {
     $bytes = 'Cloud attachment';
+    $sha256 = hash('sha256', $bytes);
+    $path = 'teaching/cloud.pdf';
+    $work = TeachingCourseWork::factory()->create(['teaching_course_id' => $this->course->id, 'status' => []]);
+    $this->snapshot = array_replace($this->snapshot, app(TeachingSynchronisationGraph::class)->capture(DB::connection(), $this->school->id));
+    $this->snapshot['tables']['teaching_course_works'][0]['status'] = json_encode([
+        'evaluation_pdfs' => [['file_path' => $path, 'storage_disk' => 's3', 'sha256' => $sha256]],
+    ], JSON_THROW_ON_ERROR);
     $this->snapshot['files'] = [['disk' => 's3', 'path' => 'teaching/cloud.pdf', 'size' => strlen($bytes),
-        'sha256' => hash('sha256', $bytes), 'content' => base64_encode($bytes)]];
+        'sha256' => $sha256, 'content' => base64_encode($bytes)]];
     $this->snapshot['tables']['teaching_courses'][0]['title'] = 'Cloud';
     $this->actingAs($this->actor, 'sanctum');
     $token = $this->postJson('/api/admin/teaching/synchronisation/preview')->assertSuccessful()->json('data.token');
-    Storage::disk('local')->put('teaching/synchronisation/'.$this->school->id.'/'.hash('sha256', $bytes).'.pdf', 'Conflicting file');
-    $this->postJson('/api/admin/teaching/synchronisation/apply', teachingSyncApplyPayload($token))->assertUnprocessable();
+    $destination = 'teaching/synchronisation/'.$this->school->id.'/'.$sha256;
+    $disk = Storage::disk('local');
+    $disk->put($destination.'.pdf', 'Conflicting file');
+    $this->postJson('/api/admin/teaching/synchronisation/apply', teachingSyncApplyPayload($token))
+        ->assertUnprocessable()->assertJsonPath('message', 'Lokale Dateiziele wurden seit der Vorschau geändert. Bitte erneut prüfen.');
     expect($this->course->fresh()->title)->toBe('Local')
-        ->and(Storage::disk('local')->allFiles('teaching/synchronisation-backups'))->toHaveCount(1);
+        ->and($disk->allFiles('teaching/synchronisation-backups'))->toBe([]);
+
+    $token = $this->postJson('/api/admin/teaching/synchronisation/preview')
+        ->assertSuccessful()->assertJsonPath('data.relocated_files', 1)->json('data.token');
+    $this->postJson('/api/admin/teaching/synchronisation/apply', teachingSyncApplyPayload($token))->assertSuccessful();
+
+    $cloudPath = $work->fresh()->status['evaluation_pdfs'][0]['file_path'];
+    expect($cloudPath)->toBe($destination.'-sync-1.pdf')
+        ->and($disk->get($cloudPath))->toBe($bytes)
+        ->and($disk->get($destination.'.pdf'))->toBe('Conflicting file')
+        ->and($this->course->fresh()->title)->toBe('Cloud')
+        ->and($disk->allFiles('teaching/synchronisation-backups'))->toHaveCount(1);
+
+    $token = $this->postJson('/api/admin/teaching/synchronisation/preview')->assertSuccessful()
+        ->assertJsonPath('data.reused_files', 1)->assertJsonPath('data.conflicts', [])->json('data.token');
+    $this->postJson('/api/admin/teaching/synchronisation/apply', teachingSyncApplyPayload($token))->assertSuccessful();
+    expect($this->latestReusedFileHashes)->toBe([$sha256])
+        ->and($disk->get($cloudPath))->toBe($bytes)
+        ->and($disk->get($destination.'.pdf'))->toBe('Conflicting file');
 });
 
 test('synchronisation remaps provision people and privately copies their unchanged original evidence', function () {

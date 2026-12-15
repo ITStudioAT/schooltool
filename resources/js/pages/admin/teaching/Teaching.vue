@@ -310,6 +310,21 @@
                     v-if="main_action === 'overview'"
                     :v4-teaching-table="v4TeachingTable"
                     :v4-course-layout="v4TeachingCourse" />
+                <template v-if="main_action === 'reports'">
+                    <v-col cols="12" class="pb-1">
+                        <section class="teaching-section-nav" aria-label="Auswertungen">
+                            <v-btn-toggle model-value="warnings" mandatory color="primary" class="teaching-section-nav__group">
+                                <v-btn value="warnings" prepend-icon="mdi-alert-outline" class="teaching-section-nav__button" aria-pressed="true">
+                                    <span class="teaching-section-nav__label">Mahnungen</span>
+                                </v-btn>
+                            </v-btn-toggle>
+                        </section>
+                    </v-col>
+                    <WarningReports
+                        :school-id="config?.selected_school?.id"
+                        :schoolyear="config?.selected_schoolyear"
+                        :semester="currentSemesterStats?.semester ?? 1" />
+                </template>
                 <Settings v-if="main_action === 'settings'" :key="`settings-${settings_view_key}`" />
                 <Admin v-if="main_action === 'admin'" />
                 <Search v-if="main_action === 'search'" :v4-layout="v4TeachingWorkspace" />
@@ -346,25 +361,27 @@ const teachingWorkspaceSurfaces = [
     'teaching-course',
     'teaching-search',
     'teaching-curricula',
+    'teaching-reports',
     'teaching-settings',
     'teaching-administration',
 ]
 
 const Overview = defineAsyncComponent(() => import('./overview/Overview.vue'))
+const WarningReports = defineAsyncComponent(() => import('./reports/WarningReports.vue'))
 const Settings = defineAsyncComponent(() => import('./settings/Settings.vue'))
 const Admin = defineAsyncComponent(() => import('./admin/Admin.vue'))
 const TeacherAdministration = defineAsyncComponent(() => import('./admin/TeacherAdministration.vue'))
 const Search = defineAsyncComponent(() => import('./search/Search.vue'))
 const Schoolyear = defineAsyncComponent(() => import('./schoolyear/Schoolyear.vue'))
 const Curricula = defineAsyncComponent(() => import('./curricula/Curricula.vue'))
-const teachingSections = ['overview', 'settings', 'admin', 'administration', 'search', 'schoolyear', 'curricula']
+const teachingSections = ['overview', 'reports', 'settings', 'admin', 'administration', 'search', 'schoolyear', 'curricula']
 
 function normalizeTeachingSection(section) {
     return teachingSections.includes(section) ? section : 'overview'
 }
 
 export default {
-    components: { AdminPageHeader, TeachingDueReminders, Overview, Settings, Admin, TeacherAdministration, Search, Schoolyear, Curricula },
+    components: { AdminPageHeader, TeachingDueReminders, Overview, WarningReports, Settings, Admin, TeacherAdministration, Search, Schoolyear, Curricula },
 
     created() {
         this.syncSection(this.$route.params.section)
@@ -782,6 +799,11 @@ export default {
                     note: overviewNote,
                     progress: progressValue,
                 },
+                reports: {
+                    label: 'Auswertungen',
+                    icon: 'mdi-chart-box-outline',
+                    note: '',
+                },
                 settings: {
                     label: 'Einstellungen',
                     icon: 'mdi-cog-outline',
@@ -834,6 +856,12 @@ export default {
                     label: 'Curricula',
                     icon: 'mdi-book-education-outline',
                     visible: this.curriculaEnabled !== false && this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
+                },
+                {
+                    key: 'reports',
+                    label: 'Auswertungen',
+                    icon: 'mdi-chart-box-outline',
+                    visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
                 },
                 {
                     key: 'settings',
@@ -1022,7 +1050,7 @@ export default {
 
             if (!this.v4TeachingWorkspace && !this.v4TeachingSection) this.main_action = section
             const path = section === 'overview' ? '/admin/teaching' : `/admin/teaching/${section}`
-            this.$router.replace({ path, query: { ...this.$route.query } })
+            this.$router.replace({ path, query: section === 'reports' ? {} : { ...this.$route.query } })
         },
         openSettings() {
             this.settings_view_key++

@@ -9,7 +9,8 @@
                 Zahlensystem-Spielrunden, Spielstände, Teams und Teilnahmen.
                 Die Cloud wird ausschließlich gelesen. Persönliche Backups und Wiederherstellungshistorien bleiben eigenständig.
             </v-alert>
-            <v-alert v-if="!available && !loadingStatus" type="warning" variant="tonal" class="mb-3">
+            <p v-if="loadingStatus" class="mb-3" role="status">Verfügbarkeit der Synchronisation wird geprüft …</p>
+            <v-alert v-else-if="!available && !errorMessage" type="warning" variant="tonal" class="mb-3">
                 Diese Funktion ist nur für Superadmins in der lokalen Windows-Installation mit lokaler Datenbank und lokalem Dateispeicher verfügbar.
             </v-alert>
             <v-alert v-if="errorMessage" type="error" class="mb-3">{{ errorMessage }}</v-alert>
@@ -24,6 +25,7 @@
             </v-alert>
             <v-btn color="primary" prepend-icon="mdi-cloud-search-outline" :loading="previewing"
                 :disabled="!available || busy" @click="loadPreview">1. Umfang und Konflikte prüfen</v-btn>
+            <p v-if="previewing" class="mt-3" role="status">Cloud-Daten und Dateien werden geprüft. Das kann einige Minuten dauern.</p>
 
             <template v-if="preview">
                 <p class="my-3">Geprüfter Stand: {{ formatDate(preview.captured_at) }} · Vorschau gültig für {{ preview.expires_in_minutes }} Minuten.</p>
@@ -34,6 +36,7 @@
                     {{ preview.new_teachers }} neue deaktivierte Lehrerlisteneinträge · {{ preview.updated_teachers }} aktualisierte Lehrerstammdaten.
                     {{ preview.shared.users }} Benutzerzuordnungen · {{ preview.shared.import116 }} Import-116-Datensätze · {{ preview.shared.settings }} Schuleinstellungen / {{ formatBytes(preview.shared.bytes) }}.
                 </p>
+                <p v-if="preview.reused_files" class="mb-3">Dateien mit bereits geprüftem lokalem Gegenstück: {{ preview.reused_files }}.</p>
                 <v-table density="compact" class="mb-3">
                     <thead><tr><th>Unterrichtsbereich</th><th>LIVE</th><th>Lokal ersetzt</th><th>Datenmenge</th></tr></thead>
                     <tbody><tr v-for="row in preview.summary" :key="row.table">
@@ -48,6 +51,9 @@
                     Ältere Importhistorien enthalten Dateinamen, deren ursprüngliche Quelldatei bereits in LIVE nicht verfügbar ist.
                     Diese Historieneinträge bleiben erhalten; für sie kann keine Datei kopiert werden.
                     <ul class="ml-5"><li v-for="warning in preview.file_warnings" :key="warning">{{ warning }}</li></ul>
+                </v-alert>
+                <v-alert v-if="preview.relocated_files" type="info" variant="tonal" class="mb-3">
+                    Cloud-Dateien mit neuem lokalem Dateinamen: {{ preview.relocated_files }}. Die vorhandenen lokalen Dateien bleiben erhalten.
                 </v-alert>
                 <v-alert v-if="preview.skipped_notification_reads" type="warning" variant="tonal" class="mb-3">
                     Gelesen-Bestätigungen ohne passende Nachricht im LIVE-Stand werden ausgelassen ({{ preview.skipped_notification_reads }}).
@@ -104,6 +110,7 @@
                     :disabled="!preview.token || !replaceConfirmed || !contactsConfirmed || busy" @click="applyPreview">
                     2. Sicherheitsbackup erstellen und lokal übernehmen
                 </v-btn>
+                <p v-if="applying" class="mt-3" role="status">Cloud-Dateien werden geladen und geprüft. Danach erstellt Schooltool das Sicherheitsbackup und übernimmt die Daten.</p>
             </template>
         </ItsGridBox>
     </v-col>
@@ -177,7 +184,7 @@ function conflictLabel(conflict) {
 
 onMounted(async () => {
     try {
-        available.value = (await axios.get(statusRoute.url())).data.available
+        available.value = (await axios.get(statusRoute.url(), { timeout: 15000 })).data.available
     } catch (error) {
         errorMessage.value = error.response?.data?.message || 'Verfügbarkeit konnte nicht geprüft werden.'
     } finally {
@@ -198,7 +205,7 @@ function reload() {
 }
 
 async function loadPreview() {
-    if (busy.value) {
+    if (!available.value || busy.value) {
         return
     }
     previewing.value = true
@@ -211,7 +218,10 @@ async function loadPreview() {
     try {
         preview.value = (await axios.post(previewRoute.url(), {}, { timeout: 660000 })).data.data
     } catch (error) {
-        errorMessage.value = error.response?.data?.message || 'Cloud-Unterrichtsstand konnte nicht geprüft werden.'
+        errorMessage.value = error.response?.data?.message
+            || (error.code === 'ECONNABORTED'
+                ? 'Die Vorschau hat zu lange gedauert. Es wurden keine Unterrichtsdaten übernommen.'
+                : 'Cloud-Unterrichtsstand konnte nicht geprüft werden.')
     } finally {
         adminStore.action = ''
         previewing.value = false

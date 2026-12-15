@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Ramsey\Uuid\Uuid;
 use RuntimeException;
 
 class TeachingSynchronisationService
@@ -46,13 +47,13 @@ class TeachingSynchronisationService
     {
         $this->authorize($actor);
         $school = School::query()->findOrFail($actor->school_id);
-        $source = $this->source->snapshot($school);
+        $source = $this->source->snapshot($school, includeFileContents: false);
         if (($source['school'] ?? null) !== ['id' => $school->id, 'short_name' => $school->short_name, 'long_name' => $school->long_name]
             || array_keys($source['tables'] ?? []) !== array_keys(TeachingSynchronisationGraph::TABLES)) {
             throw new RuntimeException('Schulidentität oder Unterrichtsumfang stimmt nicht überein.');
         }
         $local = DB::transaction(fn (): array => $this->localState((int) $actor->school_id));
-        $plan = $this->checkedPlan($source, $local, (int) $actor->school_id);
+        $plan = $this->checkedPlan($source, $local, (int) $actor->school_id, preview: true);
         $summary = [];
         foreach (TeachingSynchronisationGraph::TABLES as $table => $scope) {
             $summary[] = ['table' => $table, 'live' => count($source['tables'][$table]),
@@ -64,7 +65,10 @@ class TeachingSynchronisationService
             $token = Str::random(64);
             Cache::store('file')->put('teaching-sync:'.$token, Crypt::encryptString(json_encode([
                 'actor' => $actor->id, 'school' => $actor->school_id, 'local_hash' => $this->fingerprint($local),
-                'source_hash' => $this->fingerprint($this->sourceContent($source)),
+                'source_hash' => $this->fingerprint($this->sourceContent($source, metadataOnly: true)),
+                'source_files_metadata_only' => true,
+                'file_targets_hash' => $this->fingerprint($plan['file_targets']),
+                'reused_file_hashes' => $plan['reused_file_hashes'],
             ], JSON_THROW_ON_ERROR)), now()->addMinutes(15));
         }
 
@@ -72,6 +76,8 @@ class TeachingSynchronisationService
             'expires_in_minutes' => 15, 'summary' => $summary, 'schoolyears' => array_map(fn (array $year): array => array_intersect_key($year, array_flip(['name', 'from', 'until'])), $source['schoolyears']),
             'files' => count(array_filter($source['files'], fn (array $file): bool => ! isset($file['warning']))),
             'file_warnings' => array_values(array_column($source['files'], 'warning')),
+            'relocated_files' => $plan['relocated_files'],
+            'reused_files' => $plan['reused_files'],
             'file_bytes' => array_sum(array_column($source['files'], 'size')),
             'local_files' => count(array_filter($local['files'], fn (array $file): bool => ! isset($file['warning']))),
             'new_schoolyears' => count($plan['new_years']),
@@ -109,9 +115,11 @@ class TeachingSynchronisationService
             if ($preview['actor'] !== $actor->id || $preview['school'] !== $actor->school_id) {
                 throw new RuntimeException('Vorschau gehört nicht zu diesem Benutzer und Schulkontext.');
             }
-            $currentSource = $this->source->snapshot(School::query()->findOrFail($actor->school_id));
+            $reusedFileHashes = $preview['reused_file_hashes'] ?? [];
+            $currentSource = $this->source->snapshot(School::query()->findOrFail($actor->school_id), reusedFileHashes: $reusedFileHashes);
+            $metadataOnly = isset($preview['source_hash']) && ($preview['source_files_metadata_only'] ?? false) === true;
             $sourceHash = $preview['source_hash'] ?? $this->fingerprint($this->sourceContent($preview['source']));
-            if (! hash_equals($sourceHash, $this->fingerprint($this->sourceContent($currentSource)))) {
+            if (! hash_equals($sourceHash, $this->fingerprint($this->sourceContent($currentSource, $metadataOnly)))) {
                 Cache::store('file')->forget('teaching-sync:'.$token);
                 throw new RuntimeException('Der Cloud-Unterrichtsstand oder seine Dateien wurden seit der Vorschau geändert. Bitte den aktuellen Umfang erneut prüfen.');
             }
@@ -121,14 +129,17 @@ class TeachingSynchronisationService
             $backup = null;
             $dropboxWarnings = [];
             try {
-                DB::transaction(function () use ($actor, $preview, &$created, &$backup, &$dropboxWarnings): void {
+                DB::transaction(function () use ($actor, $preview, $reusedFileHashes, &$created, &$backup, &$dropboxWarnings): void {
                     $local = $this->localState((int) $actor->school_id, true);
                     if (! hash_equals($preview['local_hash'], $this->fingerprint($local))) {
                         throw new RuntimeException('Lokale Daten oder Dateien wurden seit der Vorschau geändert. Bitte erneut prüfen.');
                     }
-                    $plan = $this->checkedPlan($preview['source'], $local, (int) $actor->school_id);
+                    $plan = $this->checkedPlan($preview['source'], $local, (int) $actor->school_id, reusedFileHashes: $reusedFileHashes);
                     if ($plan['conflicts'] !== []) {
                         throw ValidationException::withMessages(['synchronisation' => $plan['conflicts']]);
+                    }
+                    if (isset($preview['file_targets_hash']) && ! hash_equals($preview['file_targets_hash'], $this->fingerprint($plan['file_targets']))) {
+                        throw new RuntimeException('Lokale Dateiziele wurden seit der Vorschau geändert. Bitte erneut prüfen.');
                     }
                     $dropboxWarnings = $plan['dropbox_warnings'];
                     // The complete encrypted, private recovery copy must be persisted and verified before any replacement.
@@ -303,7 +314,8 @@ class TeachingSynchronisationService
         return $state;
     }
 
-    private function checkedPlan(array $source, array $local, int $schoolId): array
+    /** @param  list<string>  $reusedFileHashes */
+    private function checkedPlan(array $source, array $local, int $schoolId, bool $preview = false, array $reusedFileHashes = []): array
     {
         $plan = $this->graph->plan($source, $local, $schoolId);
         $plan['conflicts'] = [...$plan['conflicts'], ...($local['conflicts'] ?? [])];
@@ -434,14 +446,40 @@ class TeachingSynchronisationService
                 }
             }
         }
+        $relocated = [];
+        $existing = [];
+        $missingHashes = [];
+        $reusedHashes = [];
+        $plan['file_targets'] = [];
         try {
-            $rewritten = $this->files->rewrite($plan['tables'], $source['files'], $schoolId);
+            $rewritten = $this->files->rewrite($plan['tables'], $source['files'], $schoolId, allowMetadataOnly: $preview || $reusedFileHashes !== [],
+                resolveTarget: function (string $target, string $sha256, int $size) use (&$relocated, &$existing, &$missingHashes, &$reusedHashes): string {
+                    ['path' => $path, 'existing' => $matches] = $this->availableFileTarget($target, $sha256, $size);
+                    if ($path !== $target) {
+                        $relocated[$path] = true;
+                    }
+                    if ($matches) {
+                        $existing[$path] = true;
+                        $reusedHashes[$sha256] = true;
+                    } else {
+                        $missingHashes[$sha256] = true;
+                    }
+
+                    return $path;
+                });
             $plan['tables'] = $rewritten['tables'];
             $plan['files'] = $rewritten['files'];
+            $plan['file_targets'] = array_column($plan['files'], 'sha256', 'path');
+            if (! $preview && collect($plan['files'])->contains(fn (array $file): bool => $file['content'] === null && ! isset($existing[$file['path']]))) {
+                $plan['conflicts'][] = 'Eine bereits geprüfte lokale Datei fehlt oder wurde geändert. Bitte erneut prüfen.';
+            }
         } catch (RuntimeException $exception) {
             $plan['conflicts'][] = $exception->getMessage();
             $plan['files'] = [];
         }
+        $plan['relocated_files'] = count($relocated);
+        $plan['reused_files'] = count($existing);
+        $plan['reused_file_hashes'] = array_keys(array_diff_key($reusedHashes, $missingHashes));
         $plan['conflicts'] = array_values(array_unique($plan['conflicts']));
 
         return $plan;
@@ -515,14 +553,52 @@ class TeachingSynchronisationService
         ], JSON_THROW_ON_ERROR);
     }
 
-    private function sourceContent(array $source): array
+    private function sourceContent(array $source, bool $metadataOnly = false): array
     {
+        if ($metadataOnly) {
+            $source['files'] = array_map(fn (array $file): array => array_diff_key($file, ['content' => true]), $source['files']);
+        }
+
         return array_diff_key($source, array_flip(['captured_at', 'max_ids']));
     }
 
     private function fingerprint(array $state): string
     {
         return $this->backups->fingerprint($state);
+    }
+
+    /** @return array{path: string, existing: bool} */
+    private function availableFileTarget(string $target, string $sha256, int $size): array
+    {
+        $disk = Storage::disk('local');
+        $root = config('filesystems.disks.local.root');
+        $absolute = $disk->path($target);
+        $this->assertTargetParents($absolute);
+        $extension = pathinfo($target, PATHINFO_EXTENSION);
+        $name = pathinfo($target, PATHINFO_FILENAME);
+        $path = $target;
+
+        for ($number = 1; $number <= 20; $number++) {
+            $absolute = $disk->path($path);
+            if (is_link($absolute) || (file_exists($absolute) && ! is_file($absolute))) {
+                throw new RuntimeException('Unsicheres lokales Dateiziel.');
+            }
+            if (! file_exists($absolute)) {
+                return ['path' => $path, 'existing' => false];
+            }
+
+            $this->files->assertCanonicalFile($absolute, $root);
+            if (filesize($absolute) === $size && hash_file('sha256', $absolute) === $sha256) {
+                return ['path' => $path, 'existing' => true];
+            }
+
+            $replacement = Str::isUuid($name)
+                ? (string) Uuid::uuid5(Uuid::NAMESPACE_URL, "{$target}/synchronisation/{$number}")
+                : "{$name}-sync-{$number}";
+            $path = dirname($target).'/'.$replacement.($extension === '' ? '' : '.'.$extension);
+        }
+
+        throw new RuntimeException('Kein freies lokales Dateiziel für eine Unterrichtsdatei gefunden.');
     }
 
     private function writeFile(array $file, array &$created): void
@@ -542,6 +618,10 @@ class TeachingSynchronisationService
 
             return;
         }
+        $bytes = is_string($file['content'] ?? null) ? base64_decode($file['content'], true) : false;
+        if ($bytes === false) {
+            throw new RuntimeException('Eine bereits geprüfte lokale Datei fehlt. Bitte erneut prüfen.');
+        }
         if (! is_dir($directory) && ! mkdir($directory, 0700, true) && ! is_dir($directory)) {
             throw new RuntimeException('Lokales Dateiverzeichnis konnte nicht erstellt werden.');
         }
@@ -551,8 +631,7 @@ class TeachingSynchronisationService
         }
         $created[] = $path;
         try {
-            $bytes = base64_decode($file['content'], true);
-            if ($bytes === false || fwrite($stream, $bytes) !== strlen($bytes) || ! fflush($stream) || ! fsync($stream)) {
+            if (fwrite($stream, $bytes) !== strlen($bytes) || ! fflush($stream) || ! fsync($stream)) {
                 throw new RuntimeException('Datei konnte nicht vollständig gespeichert werden.');
             }
         } finally {

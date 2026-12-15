@@ -126,6 +126,14 @@ function Get-SchooltoolRemoteGuard {
     "set -eu; test `"`$(id -un)`" = '$($Target.User)'; cd '$($Target.Path)'; test `"`$(pwd -P)`" = '$($Target.Path)'; test -f artisan; test -f composer.json; "
 }
 
+function ConvertTo-SchooltoolWindowsArguments {
+    param([string[]]$Arguments)
+
+    ($Arguments | ForEach-Object {
+        '"' + [regex]::Replace([regex]::Replace($_, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
+    }) -join ' '
+}
+
 function Invoke-SchooltoolRemote {
     param([object]$Target, [string]$Command, [string]$AsciiInput)
 
@@ -134,20 +142,45 @@ function Invoke-SchooltoolRemote {
     $options = @($Target.Options)
     $remoteCommand = (Get-SchooltoolRemoteGuard $Target) + $Command
     if ($PSBoundParameters.ContainsKey('AsciiInput')) {
-        $OutputEncoding = [System.Text.Encoding]::ASCII
-        $ErrorActionPreference = 'Continue'
+        $process = New-Object System.Diagnostics.Process
+        $process.StartInfo.FileName = $executable
+        $process.StartInfo.Arguments = ConvertTo-SchooltoolWindowsArguments ($options + @('-T', '--', $Target.Ssh, $remoteCommand))
+        $process.StartInfo.UseShellExecute = $false
+        $process.StartInfo.CreateNoWindow = $true
+        $process.StartInfo.RedirectStandardInput = $true
+        $process.StartInfo.RedirectStandardOutput = $true
+        $process.StartInfo.RedirectStandardError = $true
+        $started = $false
         $inputEncoding = [Console]::InputEncoding
         try {
-            # Windows PowerShell can prepend the console's input BOM to a redirected native pipe.
-            [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
-            $AsciiInput | & $executable @options -T -- $Target.Ssh $remoteCommand
+            try {
+                # Windows PowerShell can prepend the console's input BOM to a redirected native pipe.
+                [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+                $started = $process.Start()
+            } finally { [Console]::InputEncoding = $inputEncoding }
+            if (-not $started) { throw 'Cannot start the SSH reader.' }
+
+            # The export is one large JSON value. Forward both streams without PowerShell line buffering.
+            $stdout = $process.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput())
+            $stderr = $process.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError())
+            $bytes = [System.Text.Encoding]::ASCII.GetBytes($AsciiInput)
+            $inputStream = $process.StandardInput.BaseStream
+            $inputStream.Write($bytes, 0, $bytes.Length)
+            $inputStream.Close()
+            if (-not $process.WaitForExit(580000)) { throw 'SSH read timed out.' }
+            $null = $stdout.GetAwaiter().GetResult()
+            $null = $stderr.GetAwaiter().GetResult()
+            $exitCode = $process.ExitCode
+        } finally {
+            if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+            $process.Dispose()
         }
-        finally { [Console]::InputEncoding = $inputEncoding }
     } else {
         & $executable @options -T -- $Target.Ssh $remoteCommand
+        $exitCode = $LASTEXITCODE
     }
-    if ($LASTEXITCODE -ne 0) {
-        throw "SSH operation for $($Target.Site) failed (exit $LASTEXITCODE). Check the application account, unlocked key and verified host key. A failed deployment may require recovery; no rollback is assumed."
+    if ($exitCode -ne 0) {
+        throw "SSH operation for $($Target.Site) failed (exit $exitCode). Check the application account, unlocked key and verified host key. A failed deployment may require recovery; no rollback is assumed."
     }
 }
 
@@ -233,9 +266,7 @@ exit($complete ? 0 : 25);
         $arguments = @($Target.Options) + @('-T', '--', $Target.Ssh, $command)
         $process.StartInfo.FileName = Get-SchooltoolSshExecutable 'ssh'
         # ProcessStartInfo.ArgumentList is unavailable in Windows PowerShell 5.1.
-        $process.StartInfo.Arguments = ($arguments | ForEach-Object {
-            '"' + [regex]::Replace([regex]::Replace([string]$_, '(\\*)"', '$1$1\"'), '(\\+)$', '$1$1') + '"'
-        }) -join ' '
+        $process.StartInfo.Arguments = ConvertTo-SchooltoolWindowsArguments $arguments
         $process.StartInfo.UseShellExecute = $false
         $process.StartInfo.CreateNoWindow = $true
         $process.StartInfo.RedirectStandardInput = $true

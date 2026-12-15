@@ -118,6 +118,24 @@ describe('Teaching synchronisation', () => {
         expect(wrapper.get('button').attributes('disabled')).toBeDefined()
     })
 
+    it('shows pending preview and timeout feedback and allows a retry', async () => {
+        const { post } = await mountSynchronisation()
+        const pending = Promise.withResolvers()
+        post.mockReturnValueOnce(pending.promise)
+
+        await wrapper.get('button').trigger('click')
+        expect(wrapper.get('[role="status"]').text()).toContain('Cloud-Daten und Dateien werden geprüft')
+        expect(wrapper.get('button').attributes('disabled')).toBeDefined()
+
+        pending.reject({ code: 'ECONNABORTED' })
+        await flushPromises()
+
+        expect(wrapper.text()).toContain('Die Vorschau hat zu lange gedauert')
+        expect(wrapper.find('[role="status"]').exists()).toBe(false)
+        expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
+        expect(adminStore.action).toBe('')
+    })
+
     it('requires both confirmations and displays understandable scope and shared contact changes', async () => {
         const { post } = await mountSynchronisation()
         post.mockResolvedValueOnce(reviewedPreview())

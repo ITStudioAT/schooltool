@@ -123,7 +123,9 @@ try {
             }
         }
         $stage = 'files';
-        $data['files'] = (new TeachingSynchronisationFiles)->capture($data['tables'], $configuration['filesystems'], true, true);
+        $data['files'] = (new TeachingSynchronisationFiles)->capture($data['tables'], $configuration['filesystems'], true, true,
+            includeContents: ($request['include_file_contents'] ?? true) === true,
+            reusedFileHashes: $request['reused_file_hashes'] ?? []);
 
         return $data;
     });
@@ -132,7 +134,11 @@ try {
     if (strlen($json) > 384 * 1024 * 1024) {
         throw new RuntimeException('Teaching snapshot exceeds bounded transfer size.');
     }
-    echo $json;
+    $compressed = gzencode($json, 1);
+    if ($compressed === false) {
+        throw new RuntimeException('Teaching snapshot could not be compressed.');
+    }
+    echo $compressed;
 } catch (Throwable $exception) {
     fwrite(STDERR, "Teaching read-only export failed at {$stage}; no data was imported.\n");
     if ($exception::class === RuntimeException::class) {

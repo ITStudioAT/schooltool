@@ -67,7 +67,10 @@ test('live export reads the OVH bucket without R2 endpoint or credentials in its
     $tables = ['teaching_curriculum_documents' => [['file_path' => $key, 'storage_disk' => 's3']]];
     $config = ['default' => 'local', 'disks' => ['s3' => ['driver' => OvhProductionStorage::DRIVER]]];
 
-    expect($service->capture($tables, $config, true)['s3:'.$key]['sha256'])->toBe(hash('sha256', 'PDF'));
+    $files = $service->capture($tables, $config, true, includeContents: false);
+
+    expect($files['s3:'.$key])->toMatchArray(['sha256' => hash('sha256', 'PDF'), 'size' => 3])
+        ->not->toHaveKey('content');
 });
 
 test('import source downloads retain their authorized year directory after remapping', function () {
@@ -83,6 +86,19 @@ test('file tampering and conflicting disk paths block the transfer', function ()
     $service = new TeachingSynchronisationFiles;
     $file = ['disk' => 's3', 'path' => 'teaching/file.pdf', 'size' => 3, 'sha256' => hash('sha256', 'PDF'), 'content' => base64_encode('BAD')];
     expect(fn () => $service->rewrite([], [$file], 1))->toThrow(RuntimeException::class, 'Dateiprüfsumme');
+});
+
+test('a preview can check file destinations using metadata while the transfer requires bytes', function (): void {
+    $service = new TeachingSynchronisationFiles;
+    $path = 'teaching/worksheet.pdf';
+    $metadata = ['disk' => 's3', 'path' => $path, 'size' => 3, 'sha256' => hash('sha256', 'PDF')];
+    $tables = ['teaching_curriculum_documents' => [['file_path' => $path, 'storage_disk' => 's3']]];
+    $preview = $service->rewrite($tables, [$metadata], 1, allowMetadataOnly: true);
+    $apply = $service->rewrite($tables, [$metadata + ['content' => base64_encode('PDF')]], 1);
+
+    expect($preview['tables'])->toBe($apply['tables'])
+        ->and($preview['files'][0]['path'])->toBe($apply['files'][0]['path'])
+        ->and(fn () => $service->rewrite($tables, [$metadata], 1))->toThrow(RuntimeException::class, 'Dateiprüfsumme');
 });
 
 test('a live Sokrates original is stored under the remapped local student and entry', function (): void {

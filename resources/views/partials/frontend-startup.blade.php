@@ -29,13 +29,13 @@
 </style>
 <script nonce="{{ Illuminate\Support\Facades\Vite::cspNonce() }}">
     (() => {
+        const preloader = document.getElementById('app-preloader');
         const errorNotice = document.getElementById('frontend-load-error');
+        let startupObserver;
 
         function showLoadError() {
-            const preloader = document.getElementById('app-preloader');
-
-            if (preloader) preloader.hidden = true;
-
+            if (startupObserver) startupObserver.disconnect();
+            preloader.hidden = true;
             errorNotice.hidden = false;
         }
 
@@ -49,7 +49,16 @@
         window.addEventListener('vite:preloadError', showLoadError);
 
         window.setTimeout(() => {
-            if (document.getElementById('app-preloader')) showLoadError();
+            if (!preloader.isConnected || !errorNotice.hidden) return;
+
+            showLoadError();
+            startupObserver = new MutationObserver(() => {
+                if (preloader.isConnected) return;
+
+                errorNotice.hidden = true;
+                startupObserver.disconnect();
+            });
+            startupObserver.observe(preloader.parentElement, { childList: true });
         }, 15000);
     })();
 </script>

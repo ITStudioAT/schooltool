@@ -108,7 +108,7 @@ POWERSHELL);
         ->and($process->getOutput())->toContain('NATIVE_OPENSSH');
 });
 
-it('sends a large encoded reader through SSH input while retaining the guarded command', function (): void {
+it('sends a large reader and preserves its large newline-free UTF-8 output', function (): void {
     $process = deploymentSshProcess(<<<'POWERSHELL'
 function Get-Service { [pscustomobject]@{ Status = 'Running' } }
 function Get-SchooltoolSshExecutable { $env:SCHOOLTOOL_SSH_TEST_PHP }
@@ -119,10 +119,10 @@ $remoteCommand = implode(' ', array_slice($argv, 1));
 if (!str_contains($remoteCommand, 'pwd -P') || !str_contains($remoteCommand, 'base64 --decode') || strlen($remoteCommand) > 1000) {
     exit(1);
 }
-if (rtrim(stream_get_contents(STDIN), "\r\n") !== str_repeat('QUJD', 10000)) {
+if (stream_get_contents(STDIN) !== str_repeat('QUJD', 10000)) {
     exit(2);
 }
-echo 'LARGE_READER_RECEIVED';
+echo str_repeat("\xC3\xBC", 4 * 1024 * 1024);
 '@ | Set-Content -LiteralPath $receiver -Encoding ASCII
 $target = Get-SchooltoolDeploymentTarget 'MAIN'
 $target.Options = @('-f', $receiver, '--')
@@ -130,7 +130,8 @@ Invoke-SchooltoolRemote -Target $target -Command 'base64 --decode' -AsciiInput (
 POWERSHELL);
 
     expect($process->isSuccessful())->toBeTrue($process->getErrorOutput())
-        ->and($process->getOutput())->toContain('LARGE_READER_RECEIVED');
+        ->and(strlen($process->getOutput()))->toBe(8 * 1024 * 1024)
+        ->and(hash('sha256', $process->getOutput()))->toBe(hash('sha256', str_repeat("\xC3\xBC", 4 * 1024 * 1024)));
 });
 
 it('rejects unsafe or incomplete deployment configuration before connecting', function (string $assignment): void {

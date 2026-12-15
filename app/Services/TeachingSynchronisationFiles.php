@@ -5,6 +5,7 @@ namespace App\Services;
 use Aws\S3\Exception\S3Exception;
 use Aws\S3\S3Client;
 use Aws\S3\S3ClientInterface;
+use Closure;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Filesystem\FilesystemManager;
 use Ramsey\Uuid\Uuid;
@@ -24,10 +25,16 @@ class TeachingSynchronisationFiles
         }
     }
 
-    /** Snapshot only referenced files, including imported curriculum material and import reports. */
-    public function capture(array $tables, array $configuration, bool $live = false, bool $collectConflicts = false): array
+    /**
+     * Snapshot only referenced files, including imported curriculum material and import reports.
+     *
+     * @param  list<string>  $reusedFileHashes
+     */
+    public function capture(array $tables, array $configuration, bool $live = false, bool $collectConflicts = false,
+        bool $includeContents = true, array $reusedFileHashes = []): array
     {
         $references = [];
+        $reusedFileHashes = array_fill_keys($reusedFileHashes, true);
         $walk = function (array $row, ?string $preferred = null) use (&$walk, &$references): void {
             $preferred = $row['storage_disk'] ?? $row['sokrates_pdf_disk'] ?? $preferred;
             foreach ($row as $key => $value) {
@@ -56,6 +63,7 @@ class TeachingSynchronisationFiles
             }
         }
         $files = [];
+        $clients = [];
         $total = 0;
         foreach ($references as $key => $reference) {
             try {
@@ -72,12 +80,13 @@ class TeachingSynchronisationFiles
                     $config = $configuration['disks'][$disk] ?? [];
                     if (($config['driver'] ?? null) === 'local') {
                         $path = $reference['path'];
+                        $diskRoot = rtrim($config['root'], '/\\');
                         // Legacy import source paths are relative to storage/, not the configured disk.
-                        $absolute = str_starts_with($path, 'app/') ? dirname($configuration['disks']['local']['root'], 2).'/'.$path : $config['root'].'/'.$path;
+                        $absolute = str_starts_with($path, 'app/') ? dirname($configuration['disks']['local']['root'], 2).'/'.$path : $diskRoot.'/'.$path;
                         if (! is_file($absolute)) {
                             continue;
                         }
-                        $root = str_starts_with($path, 'app/') ? dirname($configuration['disks']['local']['root'], 2).'/app' : $config['root'];
+                        $root = str_starts_with($path, 'app/') ? dirname($configuration['disks']['local']['root'], 2).'/app' : $diskRoot;
                         $this->assertCanonicalFile($absolute, $root);
                         if (filesize($absolute) > self::MAX_BYTES - $total) {
                             throw new RuntimeException('Unterrichtsdateien überschreiten die sichere Übertragungsgrenze von 256 MiB.');
@@ -92,7 +101,7 @@ class TeachingSynchronisationFiles
                         }
                     } elseif ($live && (($disk === 's3' && ($config['driver'] ?? null) === 's3')
                         || ($config['driver'] ?? null) === OvhProductionStorage::DRIVER)) {
-                        $contents = $this->readS3($reference['path'], $config, self::MAX_BYTES - $total);
+                        $contents = $this->readS3($reference['path'], $config, self::MAX_BYTES - $total, $clients[$disk]);
                         if ($contents === null) {
                             continue;
                         }
@@ -106,8 +115,11 @@ class TeachingSynchronisationFiles
                     throw new RuntimeException('Eine referenzierte Unterrichtsdatei fehlt oder ist nicht lesbar: '.$reference['path']);
                 }
                 $total += strlen($contents);
-                $files[$key] = ['disk' => $selected, 'path' => $reference['path'], 'size' => strlen($contents),
-                    'sha256' => hash('sha256', $contents), 'content' => base64_encode($contents)];
+                $sha256 = hash('sha256', $contents);
+                $files[$key] = ['disk' => $selected, 'path' => $reference['path'], 'size' => strlen($contents), 'sha256' => $sha256];
+                if ($includeContents && ! isset($reusedFileHashes[$sha256])) {
+                    $files[$key]['content'] = base64_encode($contents);
+                }
             } catch (\Throwable $exception) {
                 if (! $collectConflicts) {
                     throw $exception;
@@ -140,7 +152,7 @@ class TeachingSynchronisationFiles
         }
     }
 
-    private function readS3(string $path, array $configuration, int $remaining): ?string
+    private function readS3(string $path, array $configuration, int $remaining, ?S3ClientInterface &$client): ?string
     {
         if (($configuration['scheme'] ?? 'https') !== 'https'
             || ! empty($configuration['options'])
@@ -150,10 +162,10 @@ class TeachingSynchronisationFiles
         }
         if (($configuration['driver'] ?? null) === OvhProductionStorage::DRIVER) {
             $bucket = OvhProductionStorage::BUCKET;
-            $client = $this->sourceClient ?? $this->ovhClient($configuration);
+            $client ??= $this->sourceClient ?? $this->ovhClient($configuration);
         } else {
             $bucket = $configuration['bucket'];
-            $client = $this->sourceClient ?? new S3Client(array_filter([
+            $client ??= $this->sourceClient ?? new S3Client(array_filter([
                 'version' => 'latest', 'region' => $configuration['region'], 'endpoint' => $configuration['endpoint'] ?? null,
                 'use_path_style_endpoint' => $configuration['use_path_style_endpoint'] ?? false,
                 'credentials' => ['key' => $configuration['key'], 'secret' => $configuration['secret']],
@@ -211,7 +223,8 @@ class TeachingSynchronisationFiles
         return $disk->getClient();
     }
 
-    public function rewrite(array $tables, array $files, int $schoolId): array
+    /** @param  (Closure(string, string, int): string)|null  $resolveTarget */
+    public function rewrite(array $tables, array $files, int $schoolId, bool $allowMetadataOnly = false, ?Closure $resolveTarget = null): array
     {
         $paths = [];
         $targets = [];
@@ -234,9 +247,15 @@ class TeachingSynchronisationFiles
             if (isset($file['error'])) {
                 throw new RuntimeException($file['error']);
             }
-            $bytes = base64_decode($file['content'], true);
-            if ($bytes === false || hash('sha256', $bytes) !== $file['sha256'] || strlen($bytes) !== $file['size']) {
-                throw new RuntimeException('Dateiprüfsumme oder Dateigröße stimmt nicht.');
+            if ($allowMetadataOnly && ! array_key_exists('content', $file)) {
+                if (! preg_match('/\A[a-f0-9]{64}\z/', (string) ($file['sha256'] ?? '')) || ! is_int($file['size'] ?? null) || $file['size'] < 0) {
+                    throw new RuntimeException('Dateiprüfsumme oder Dateigröße stimmt nicht.');
+                }
+            } else {
+                $bytes = is_string($file['content'] ?? null) ? base64_decode($file['content'], true) : false;
+                if ($bytes === false || hash('sha256', $bytes) !== $file['sha256'] || strlen($bytes) !== $file['size']) {
+                    throw new RuntimeException('Dateiprüfsumme oder Dateigröße stimmt nicht.');
+                }
             }
             $extension = strtolower(pathinfo($file['path'], PATHINFO_EXTENSION));
             if (! preg_match('/\A[a-z0-9]{0,12}\z/', $extension)) {
@@ -249,12 +268,15 @@ class TeachingSynchronisationFiles
             if (isset($sokratesPaths[$file['path']])) {
                 $target = $sokratesPaths[$file['path']].'/'.Uuid::uuid5(Uuid::NAMESPACE_URL, $file['sha256']).'.pdf';
             }
+            if ($resolveTarget !== null) {
+                $target = $resolveTarget($target, $file['sha256'], $file['size']);
+            }
             $rewrittenPath = isset($sourcePaths[$file['path']]) ? 'app/private/'.$target : $target;
             if (isset($paths[$file['path']]) && $paths[$file['path']] !== $rewrittenPath) {
                 throw new RuntimeException('Gleichnamige Unterrichtsdateien haben unterschiedliche Inhalte.');
             }
             $paths[$file['path']] = $rewrittenPath;
-            $targets[$target] = ['path' => $target, 'content' => $file['content'], 'sha256' => $file['sha256']];
+            $targets[$target] = ['path' => $target, 'content' => $file['content'] ?? null, 'sha256' => $file['sha256']];
         }
         $walk = function (mixed $value, ?string $context = null) use (&$walk, $paths): mixed {
             if (is_string($value) && isset($paths[$value])) {

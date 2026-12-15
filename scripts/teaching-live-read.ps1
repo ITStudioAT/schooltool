@@ -1,5 +1,6 @@
-param([Parameter(Mandatory = $true)][string]$Request)
+param([string]$Request)
 $ErrorActionPreference = 'Stop'
+if (-not $Request) { $Request = [Console]::In.ReadToEnd() }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $Request -cnotmatch '^[A-Za-z0-9+/]+={0,2}$') {
     throw 'Teaching live reads require Windows and an encoded request.'
 }

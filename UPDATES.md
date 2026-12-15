@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.56.53
+
+- Die Unterrichtsverwaltung erhält eine Übersicht für Frühwarnungen.
+- Die lokale Unterrichtssynchronisation lädt große Exporte zuverlässiger und schützt vor Änderungen zwischen Vorschau und Übernahme.
+- Die Startseite meldet Ladefehler auch dann, wenn das Frontend bereits teilweise gestartet ist.
+
 ## 3.56.52
 
 - Die Versionsanzeige entspricht wieder dem veröffentlichten Stand. Der Patch enthält die korrigierte Belegzuordnung aus 3.56.51.

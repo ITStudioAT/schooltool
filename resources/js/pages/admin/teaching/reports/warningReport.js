@@ -1,0 +1,49 @@
+import { standardPercentageGrades } from '@/helpers/gradeCalculation'
+import { teachingDateKey, teachingPerformanceDateScope } from '@/helpers/teachingSemester'
+
+const enteredGrades = new Map(standardPercentageGrades.flatMap(({ grade, label }) => [[String(grade), grade], [label.toLowerCase(), grade]]))
+
+export function warningReportStudents(course, report, semester) {
+    const singleSemester = Number(course.semester_count) === 1
+    const gradeField = singleSemester ? 'sem_grade' : semester === 2 ? 'sem_2_grade' : 'sem_1_grade'
+    const resultsByStudent = new Map((report?.students ?? []).map(student => [String(student.course_student_id), student.semesters?.[0]]))
+    const students = []
+    let unrated = 0
+
+    for (const student of course.students ?? []) {
+        if (student.canceled_at) continue
+
+        const manual = String(student[gradeField] ?? '').trim().toLowerCase().replace(/^([1-5])[.,]0+$/, '$1')
+        const calculated = resultsByStudent.get(String(student.course_student_id))
+        if (manual) {
+            if (enteredGrades.get(manual) === 5) students.push(student)
+            else if (!enteredGrades.has(manual)) unrated++
+        } else if (calculated?.status === 'complete' && Number.isFinite(calculated.result)) {
+            if (Math.round(calculated.result) === 5) students.push(student)
+        } else {
+            unrated++
+        }
+    }
+
+    return { students, unrated }
+}
+
+export function warningReportStatus(warnings, files, schoolyear) {
+    const recorded = (warnings ?? []).map(warning => warning.date)
+    const registered = (warnings ?? []).filter(warning => warning.entry.has_sokrates_pdf === true).map(warning => warning.date)
+    const sent = []
+
+    for (const file of files ?? []) {
+        const date = teachingDateKey(file.date)
+        if (teachingPerformanceDateScope(date, 3, null, schoolyear) !== 'included') continue
+
+        if (file.name === `Sokrates-Original-${date}.pdf`) registered.push(date)
+        if (file.name === `edu.FLOW-Versandbestätigung-${date}.pdf`) sent.push(date)
+    }
+
+    return {
+        recorded: recorded.filter(Boolean).sort().at(-1),
+        registered: registered.filter(Boolean).sort().at(-1),
+        sent: sent.sort().at(-1),
+    }
+}

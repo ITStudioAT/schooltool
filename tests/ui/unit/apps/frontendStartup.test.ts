@@ -79,4 +79,29 @@ describe('frontend startup recovery', () => {
         expect(page.preloader.hidden).toBe(true);
         expect(page.notice.hidden).toBe(false);
     });
+
+    it('dismisses the timeout notice when a slow page finishes starting', async () => {
+        vi.useFakeTimers();
+        const page = startPage();
+        listeners = page.listeners;
+        vi.advanceTimersByTime(15_000);
+
+        page.app.replaceChildren(document.createTextNode('Anmeldung'));
+        await Promise.resolve();
+
+        expect(page.notice.hidden).toBe(true);
+    });
+
+    it('keeps an asset error visible if it follows a startup timeout', async () => {
+        vi.useFakeTimers();
+        const page = startPage();
+        listeners = page.listeners;
+        vi.advanceTimersByTime(15_000);
+
+        window.dispatchEvent(new Event('vite:preloadError'));
+        page.app.replaceChildren(document.createTextNode('Anmeldung'));
+        await Promise.resolve();
+
+        expect(page.notice.hidden).toBe(false);
+    });
 });
