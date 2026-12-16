@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.57.4
+
+- Die Frühwarnungsanzeige in der Schülerzeile wird mit einer Sicherheitsaktualisierung für die PHP-Konfiguration ausgeliefert.
+
 ## 3.57.3
 
 - Mahnungen, Leistungsabfälle und Nichtbeurteilungen erscheinen in der Schülerzeile der Kurstabelle. Beim Überfahren des Namens sehen Sie auch frühere Warnungen mit ihrem jeweiligen Datum, die neueste zuerst.
