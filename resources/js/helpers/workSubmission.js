@@ -60,17 +60,14 @@ export function workCollectionEvidence(work, studentIds) {
         && check.participants?.some(person => person.participant_id === receipt.participant_id)) ? 'checked' : null
 }
 
-export function workSubmissionStatus(work, studentId, now = Date.now()) {
-    const unknown = { state: 'unknown', color: 'orange-darken-2',
-        label: 'Abgabestatus ungeklärt: kein bestätigter personenbezogener Abgabenachweis.' }
-    if (!work?.id || !studentId) return unknown
+export function portalSubmissionFiles(work, studentId) {
     const id = String(studentId)
     let portalStudents = [id]
     let groupKey = null
     if (work.is_group_work) {
         const groups = (work.groups || []).map(group => (group.student_ids || []).map(String))
         const assigned = groups.filter(members => members.includes(id))
-        if (!assigned.length) return unknown
+        if (!assigned.length) return null
         if (assigned.length === 1) {
             portalStudents = assigned[0].filter(member => groups.filter(members => members.includes(member)).length === 1)
             groupKey = [...new Set(assigned[0].map(Number))].sort((a, b) => a - b).join(',')
@@ -78,8 +75,17 @@ export function workSubmissionStatus(work, studentId, now = Date.now()) {
     }
     const belongsToStudent = file => groupKey !== null && Object.hasOwn(file, 'group_key')
         ? file.group_key === groupKey : portalStudents.includes(String(file.student_id))
-    const portalFiles = (work.status?.portal_submissions || []).filter(file => belongsToStudent(file)
-        && !file.withdrawn_at && file.id && /^[a-f0-9]{64}$/.test(file.sha256 || '') && Number.isFinite(Date.parse(file.submitted_at)))
+    return (work.status?.portal_submissions || []).filter(belongsToStudent)
+}
+
+export function workSubmissionStatus(work, studentId, now = Date.now()) {
+    const unknown = { state: 'unknown', color: 'orange-darken-2',
+        label: 'Abgabestatus ungeklärt: kein bestätigter personenbezogener Abgabenachweis.' }
+    if (!work?.id || !studentId) return unknown
+    const assignedPortalFiles = portalSubmissionFiles(work, studentId)
+    if (!assignedPortalFiles) return unknown
+    const portalFiles = assignedPortalFiles.filter(file =>
+        !file.withdrawn_at && file.id && /^[a-f0-9]{64}$/.test(file.sha256 || '') && Number.isFinite(Date.parse(file.submitted_at)))
     if (portalFiles.length) {
         const latest = portalFiles.reduce((last, item) => Date.parse(item.submitted_at) > Date.parse(last.submitted_at) ? item : last)
         return { state: 'received', color: 'success', label: 'Im Schülerbereich abgegeben · '

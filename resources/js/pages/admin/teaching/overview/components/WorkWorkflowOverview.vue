@@ -213,6 +213,7 @@
                                 <WorkSubmissionReopening v-if="portalClosureNotice" :work="work" :date="date" :now="now"
                                     :disabled="mutationDisabled" @saved="emit('saved', $event)" />
                                 <WorkSubmissionMethod :work="work" :date="date" :portal-closure-notice="portalClosureNotice"
+                                    :students="course?.students_info"
                                     :disabled="mutationDisabled" @saved="emit('saved', $event)" />
                             </div>
                             <div v-else-if="phase.key === 'assessment'" class="work-phase__heading-action">

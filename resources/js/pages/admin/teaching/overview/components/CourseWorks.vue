@@ -189,6 +189,7 @@
                                 :disabled="assessmentLocked || is_saving || is_deleting_work || isEditingExistingDetails"
                                 @click="focusWorkSection('workGrading')">Beurteilungen erfassen</v-btn>
                             <WorkSubmissionMethod standalone :work="savedWorkForTitle" :date="workflowDate"
+                                :students="selected_course?.students_info"
                                 :disabled="is_saving || is_deleting_work || workExerciseBusy || workChecking || isEditingExistingDetails"
                                 @saved="workflowWorkSaved" />
                             <WorkGradeVisibility mode="visibility" :work="savedWorkForTitle"

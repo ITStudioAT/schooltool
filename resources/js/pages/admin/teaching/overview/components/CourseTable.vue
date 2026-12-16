@@ -1368,6 +1368,7 @@
                                                 :disabled="assessmentLocked || workSaving || workDeleting || workDialogTypeEditing || workDialogModeEditing"
                                                 @click="openDateWorkGrading">Beurteilungen erfassen</v-btn>
                                             <WorkSubmissionMethod standalone :work="savedWorkDialogWork" :date="workDialog.courseDate?.date || ''"
+                                                :students="selected_course?.students_info"
                                                 :disabled="workSaving || workDeleting || workExerciseBusy || workDialogTypeEditing || workDialogModeEditing"
                                                 @saved="applySavedCourseWork({ data: $event })" />
                                             <WorkGradeVisibility mode="visibility" :work="savedWorkDialogWork"

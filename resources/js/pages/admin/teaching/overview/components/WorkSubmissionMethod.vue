@@ -13,18 +13,23 @@
                 <WorkSubmissionFields v-model:channel="channel" v-model:email="email"
                     :disabled="saving || disabled" :lock-reason="lockReason" :portal-closure-notice="portalClosureNotice" />
                 <p v-if="!standalone && !releaseEnded" class="text-body-2 mt-4">Abgaben können erst nach „Freigabe beenden“ eingesammelt werden.</p>
-                <div v-if="(standalone || releaseEnded) && submissions.length" class="mt-5">
+                <div v-if="submissionRows.length" class="mt-5">
                     <h3 class="text-subtitle-1 font-weight-bold">Abgaben im Schülerbereich</h3>
                     <ul class="submission-files">
-                        <li v-for="file in submissions" :key="file.id">
-                            <div>
-                                <strong>{{ file.student_name }}</strong>
-                                <span>{{ file.name }}</span>
-                                <small>{{ file.withdrawn_at ? 'Zurückgezogen' : 'Abgegeben' }} · {{ dateTime(file.withdrawn_at || file.submitted_at) }}</small>
+                        <li v-for="row in submissionRows" :key="row.id">
+                            <strong>{{ [row.student.last_name, row.student.first_name].filter(Boolean).join(', ') }}</strong>
+                            <small v-if="!row.files.some(file => !file.withdrawn_at)">
+                                {{ row.groupSubmitted ? 'Gruppenabgabe vorhanden' : 'keine Abgabe' }}
+                            </small>
+                            <div v-for="file in row.files" :key="file.id" class="submission-file">
+                                <div>
+                                    <span>{{ file.name }}</span>
+                                    <small>{{ file.withdrawn_at ? 'Zurückgezogen' : 'Abgegeben' }} · {{ dateTime(file.withdrawn_at || file.submitted_at) }}</small>
+                                </div>
+                                <v-btn v-if="!file.withdrawn_at" variant="text" icon="mdi-download-outline" size="small"
+                                    :href="download.url({ course_work: work.id, fileId: file.id })"
+                                    :download="file.name" :aria-label="file.name + ' herunterladen'" />
                             </div>
-                            <v-btn v-if="!file.withdrawn_at" variant="text" icon="mdi-download-outline" size="small"
-                                :href="download.url({ course_work: work.id, fileId: file.id })"
-                                :download="file.name" :aria-label="file.name + ' herunterladen'" />
                         </li>
                     </ul>
                 </div>
@@ -44,19 +49,55 @@
 import { computed, ref, watch } from 'vue'
 import { update } from '@/actions/App/Http/Controllers/Admin/Teaching/WorkSubmissionController'
 import { download } from '@/routes/browser/teaching/work-submissions'
+import { comparePersonNames } from '@/helpers/personNames'
+import { activeStudentIds, workParticipantIds, workStudentAccountId } from '@/helpers/workCellStatus'
 import { workForProgressDate } from '@/helpers/workProgress'
+import { portalSubmissionFiles } from '@/helpers/workSubmission'
 
 import WorkSubmissionFields from './WorkSubmissionFields.vue'
 
 const props = defineProps({
     work: { type: Object, required: true }, date: String, disabled: Boolean, portalClosureNotice: String, standalone: Boolean,
+    students: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['saved'])
+const dialog = ref(false)
 const releaseEnded = computed(() => Boolean(props.work.status?.student_distribution?.ended_at))
 const method = computed(() => props.work.status?.submission_method || null)
 const actionLabel = computed(() => method.value || releaseEnded.value ? 'Abgabeweg verwalten' : 'Abgabeweg festlegen')
-const submissions = computed(() => [...(workForProgressDate(props.work, props.date).status?.portal_submissions || [])].reverse())
-const dialog = ref(false)
+const submissionRows = computed(() => {
+    if (!dialog.value || (!props.standalone && !releaseEnded.value)) return []
+
+    const scopedWork = workForProgressDate(props.work, props.date)
+    const files = scopedWork.status?.portal_submissions || []
+    const students = new Map()
+    for (const student of props.students) {
+        const accountId = workStudentAccountId(student)
+        if (accountId) students.set(String(accountId), student)
+    }
+
+    const rows = new Map()
+    if (method.value?.channel === 'portal' || (!method.value && files.length)) {
+        const participantIds = props.work.groups?.length
+            ? workParticipantIds(scopedWork, props.students)
+            : activeStudentIds(props.students)
+        for (const id of participantIds) {
+            const groupSubmitted = scopedWork.is_group_work
+                && portalSubmissionFiles(scopedWork, id)?.some(file => !file.withdrawn_at)
+            rows.set(id, { id, student: students.get(id), files: [], groupSubmitted })
+        }
+    }
+
+    for (const file of [...files].reverse()) {
+        const id = file.student_id != null ? String(file.student_id) : `file:${file.id}`
+        if (!rows.has(id)) {
+            rows.set(id, { id, student: students.get(id) || { last_name: file.student_name }, files: [] })
+        }
+        rows.get(id).files.push(file)
+    }
+
+    return [...rows.values()].sort((first, second) => comparePersonNames(first.student, second.student))
+})
 const channel = ref(null)
 const email = ref('')
 const expected = ref(null)
@@ -114,7 +155,8 @@ watch(() => props.work.id, () => { dialog.value = false })
 
 <style scoped>
 .submission-files { list-style: none; padding: 0; margin: .25rem 0 0; }
-.submission-files li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; border-top: 1px solid rgba(var(--v-theme-on-surface), .15); padding: .5rem 0; }
-.submission-files li > div { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.submission-files li { display: grid; border-top: 1px solid rgba(var(--v-theme-on-surface), .15); padding: .5rem 0; overflow-wrap: anywhere; }
+.submission-file { display: flex; justify-content: space-between; align-items: center; gap: .75rem; }
+.submission-file > div { display: grid; min-width: 0; }
 .submission-files small { color: rgba(var(--v-theme-on-surface), .72); }
 </style>
