@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.57.9
+
+- Die Versionsanzeige entspricht wieder dem veröffentlichten Stand. Die Änderungen aus 3.57.8 sind enthalten.
+
 ## 3.57.8
 
 - Unter „Auswertungen → Mahnungen“ startet die Prüfung per Schaltfläche und zeigt den Fortschritt je Kurs. Erfasste Mahnungen bleiben auch bei verbesserter Note sichtbar und sind unter dem Namen mit „GEMAHNT“ gekennzeichnet.
