@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.57.3
+
+- Mahnungen, Leistungsabfälle und Nichtbeurteilungen erscheinen in der Schülerzeile der Kurstabelle. Beim Überfahren des Namens sehen Sie auch frühere Warnungen mit ihrem jeweiligen Datum, die neueste zuerst.
+
 ## 3.57.2
 
 - Die Mahnungsübersicht zeigt die erreichten Prozentwerte, Einzelleistungen und Noten. Die Zusatzzeile zum Abstand zur positiven Note entfällt.
