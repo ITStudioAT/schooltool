@@ -62,14 +62,14 @@ function activeStudents(students) {
         && student.is_active !== false && student.is_active !== 0 && student.is_active !== '0')
 }
 
-function accountId(student) {
+export function workStudentAccountId(student) {
     return student.user_id ?? student.resolved_user_id
         ?? (Object.prototype.hasOwnProperty.call(student, 'user_id') ? null : student.id)
 }
 
 export function activeStudentIds(students = []) {
     return [...new Set(activeStudents(students)
-        .map(accountId)
+        .map(workStudentAccountId)
         .filter(Boolean).map(String))]
 }
 
@@ -77,7 +77,7 @@ export function workParticipantIds(work, students = []) {
     const assigned = new Set((work?.groups || []).flatMap(group => group.student_ids || []).map(String))
     const aliases = new Map()
     for (const student of students) {
-        const id = accountId(student)
+        const id = workStudentAccountId(student)
         if (!id) continue
         for (const alias of [id, ...(student.resolved_user_id ? [student.id] : [])]) {
             const key = String(alias)
