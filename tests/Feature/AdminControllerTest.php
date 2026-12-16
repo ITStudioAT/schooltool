@@ -23,6 +23,7 @@ use App\Notifications\StandardEmail;
 use App\Services\AdminEmailCodes;
 use App\Services\HopperAuthentication;
 use App\Services\TeacherListService;
+use App\Support\HomeVersionLabel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -272,7 +273,7 @@ test('home version follows the configured release even when helpers are availabl
         ->assertOk()
         ->assertJsonPath('capabilities.helpers', true)
         ->assertJsonPath('version', '3.54.4')
-        ->assertJsonPath('home_version', 'v3.54.4');
+        ->assertJsonPath('home_version', HomeVersionLabel::forProject(base_path(), '3.54.4'));
 });
 
 test('authenticated config returns the schoolwide active schoolyear separately from the selected schoolyear', function () {
