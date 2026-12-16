@@ -164,6 +164,7 @@ class AdminNavigationService
                     'to' => '/admin/students-timetables',
                     'active_paths' => ['/admin/students-timetables'],
                     'is_active' => ($studentsTimetablesLicenceStatus === 'active'),
+                    'visible_in_v4' => $moduleStatusService->versionFourFeatures()['sepp'],
                 ] + $this->dashboardStatusMeta($studentsTimetablesLicenceStatus, $studentsTimetablesModuleStatus, 'SEPP');
             }
         }

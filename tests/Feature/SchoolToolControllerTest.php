@@ -271,6 +271,52 @@ describe('loadConfig', function () {
 });
 
 describe('saveModuleStatuses', function () {
+    test('a super admin can toggle the app-wide SEPP tile without changing classic navigation or access', function (): void {
+        $loadUrl = '/api/admin/school_tools/load_config';
+        $saveUrl = '/api/admin/school_tools/save_module_statuses';
+        $licence = Licence::firstOrCreate(['name' => 'StudentsTimetables'], ['long_name' => 'SEPP']);
+        $this->school->licences()->attach($licence->id, ['valid_until' => now()->addYear()->toDateString()]);
+        $this->schoolTool->update([
+            'students_timetables_visible_admin' => true,
+            'students_timetables_admin_version' => 'v3',
+            'version_four_features' => ['admin_design' => true, 'matura' => false],
+        ]);
+        $otherSchoolTool = SchoolTool::factory()->create(['school_id' => School::factory()->create()->id]);
+        $superAdmin = User::factory()->create(['school_id' => $otherSchoolTool->school_id, 'is_active' => true]);
+        $superAdmin->assignRole('super_admin');
+        $payload = ['data' => ['id' => $otherSchoolTool->id, 'version_four_features' => ['sepp' => false]]];
+
+        $this->actingAs($this->admin)->getJson($loadUrl)->assertJsonMissingPath('version_four_features');
+        $this->postJson($saveUrl, ['data' => [...$payload['data'], 'id' => $this->schoolTool->id]])->assertForbidden();
+
+        $this->actingAs($superAdmin)->getJson($loadUrl)->assertOk()->assertJsonPath('version_four_features.sepp', true);
+        $this->postJson($saveUrl, $payload)->assertOk()
+            ->assertJsonPath('version_four_features.sepp', false)
+            ->assertJsonPath('version_four_features.matura', false);
+        $this->getJson($loadUrl)->assertOk()->assertJsonPath('version_four_features.sepp', false);
+        expect($this->schoolTool->fresh()->version_four_features['sepp'])->toBeFalse();
+
+        $v4 = $this->actingAs($this->admin)->getJson('/api/admin/config')->assertOk()
+            ->assertJsonPath('admin_tile_navigation_enabled', true)
+            ->assertJsonPath('capabilities.students_timetables', true)
+            ->assertJsonPath('students_timetables.admin_version', 'v3');
+        expect(collect($v4->json('menu'))->firstWhere('to', '/admin/students-timetables')['visible_in_v4'])->toBeFalse();
+        $this->getJson('/api/admin/students-timetables')->assertOk();
+
+        $payload['data']['version_four_features'] = ['admin_design' => false];
+        $this->actingAs($superAdmin)->postJson($saveUrl, $payload)->assertOk();
+        $classic = $this->actingAs($this->admin)->getJson('/api/admin/config')->assertOk()
+            ->assertJsonPath('admin_tile_navigation_enabled', false)
+            ->assertJsonPath('capabilities.students_timetables', true);
+        expect(collect($classic->json('menu'))->firstWhere('to', '/admin/students-timetables')['is_active'])->toBeTrue();
+
+        $payload['data']['version_four_features'] = ['admin_design' => true, 'sepp' => true];
+        $this->actingAs($superAdmin)->postJson($saveUrl, $payload)->assertOk()->assertJsonPath('version_four_features.sepp', true);
+        $enabled = $this->actingAs($this->admin)->getJson('/api/admin/config')->assertOk()
+            ->assertJsonPath('admin_tile_navigation_enabled', true);
+        expect(collect($enabled->json('menu'))->firstWhere('to', '/admin/students-timetables')['visible_in_v4'])->toBeTrue();
+    });
+
     test('only a super admin can release version four and its routes', function () {
         $classesUrl = "/api/admin/helpers/classes?schoolyear_id={$this->schoolyear->id}";
         $saveUrl = '/api/admin/school_tools/save_module_statuses';

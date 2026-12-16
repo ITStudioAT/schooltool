@@ -30,6 +30,7 @@ import { applicationDate } from '@/helpers/date'
 import { teachingDateKey as dateKey } from '@/helpers/teachingSemester'
 import KiAuftragCopyButton from '../overview/components/KiAuftragCopyButton.vue'
 import { sokratesWarningPrompt } from '../overview/components/sokratesWarningPrompt'
+import { classTeacherSchoolMailInstruction } from '../overview/components/eduFlowWarningAudience'
 
 const props = defineProps({ cases: { type: Array, required: true }, schoolId: [String, Number], schoolyear: Object, semester: Number })
 const emit = defineEmits(['saved', 'busy'])
@@ -73,7 +74,8 @@ async function prepare() {
         order.value = { payload, confirmation: data.confirmation, cases: data.cases, text: [
             'Bearbeite alle folgenden Fälle in diesem einen neuen ChatGPT-Chat.',
             'Verwende diesen Auftrag nach der bestätigten Erfassung der ausgewählten Mahnungen in Schooltool. Prüfe je Fall Schule, Schuljahr, Person, Klasse, Fach und Stichtag erneut. Vermeide doppelte Einträge und Mitteilungen.',
-            'Bereite für jeden Fall einen eigenen edu.FLOW-Entwurf vor. Zeige alle vollständigen Nachrichten mit Empfängern, Kopien, Anhängen und gesonderten Benachrichtigungen. Warte vor jedem Versand auf meine gesonderte ausdrückliche Freigabe.',
+            'Bereite für jeden Fall einen eigenen edu.FLOW-Entwurf für die Eltern und die Schülerkopie vor. Zeige die vollständigen Vorschauen mit Empfängern, Kenntnisnahme und Original-PDF. Warte vor jedem Versand auf meine gesonderte ausdrückliche Freigabe.',
+            classTeacherSchoolMailInstruction,
             ...blocks,
         ].join('\n\n') }
     } catch (failure) {

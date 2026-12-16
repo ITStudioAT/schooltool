@@ -6,11 +6,12 @@ use App\Models\StudentTimetableV3State;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class StudentTimetableV3StateService
 {
     /** @return array<string, mixed>|null */
-    public function stateForUser(User $authUser, array $context = []): ?array
+    public function stateForUser(User $authUser, array $context = [], bool $versionFour = false): ?array
     {
         $storedState = StudentTimetableV3State::query()
             ->where('school_id', $authUser->school_id)
@@ -40,9 +41,30 @@ class StudentTimetableV3StateService
         $contextKey = $requestedContext === null
             ? trim((string) ($storedState['latest_context_key'] ?? ''))
             : $this->contextKey($requestedContext);
-        $contextState = $storedState['contexts'][$contextKey]['state'] ?? null;
+        if ($versionFour && $requestedContext !== null) {
+            $versionFourContext = $storedState['contexts']['v4:'.$contextKey] ?? null;
+            if (is_array($versionFourContext['state'] ?? null)) {
+                if ($requestedContext['planning_mode'] !== '' && ! $this->samePlanningContext($versionFourContext, $requestedContext)) {
+                    throw ValidationException::withMessages(['planning_mode' => 'Der Planungsstand gehört zu einer anderen Planung.']);
+                }
 
-        return is_array($contextState) ? $contextState : null;
+                return $versionFourContext['state'];
+            }
+            if ($requestedContext['planning_mode'] !== ''
+                && ! $this->samePlanningContext($storedState['contexts'][$contextKey] ?? [], $requestedContext)) {
+                return null;
+            }
+        }
+
+        $contextState = $storedState['contexts'][$contextKey]['state'] ?? null;
+        if (! is_array($contextState)) {
+            return null;
+        }
+        if ($versionFour) {
+            unset($contextState['weeklyAvailability']);
+        }
+
+        return $contextState;
     }
 
     /**
@@ -50,7 +72,7 @@ class StudentTimetableV3StateService
      * @param  array<string, mixed>  $state
      * @return array<string, mixed>
      */
-    public function updateForUser(User $authUser, array $context, array $state): array
+    public function updateForUser(User $authUser, array $context, array $state, bool $versionFour = false): array
     {
         $schoolyearId = $this->schoolyearIdForUser($authUser);
         $normalizedContext = $this->normalizedContext($context);
@@ -67,39 +89,68 @@ class StudentTimetableV3StateService
             abort(422, 'Der V3-Arbeitsstand stimmt nicht mit seinem Planungskontext überein.');
         }
 
-        return Cache::lock($this->stateLockKey($authUser, $schoolyearId), 10)
-            ->block(5, function () use (
-                $authUser,
-                $schoolyearId,
-                $normalizedContext,
-                $contextKey,
-                $state,
-            ): array {
-                $record = StudentTimetableV3State::query()
-                    ->where('school_id', $authUser->school_id)
-                    ->where('schoolyear_id', $schoolyearId)
-                    ->where('user_id', $authUser->id)
-                    ->first();
-                $stateEnvelope = $this->stateEnvelope($record?->state);
+        return $this->withStateLock($authUser, function () use (
+            $authUser,
+            $schoolyearId,
+            $normalizedContext,
+            $contextKey,
+            $state,
+            $versionFour,
+        ): array {
+            $record = StudentTimetableV3State::query()
+                ->where('school_id', $authUser->school_id)
+                ->where('schoolyear_id', $schoolyearId)
+                ->where('user_id', $authUser->id)
+                ->first();
+            $stateEnvelope = $this->stateEnvelope($record?->state);
+            if ($versionFour) {
+                $legacyContext = $stateEnvelope['contexts'][$contextKey] ?? [];
+                $legacy = $this->samePlanningContext($legacyContext, $normalizedContext) ? ($legacyContext['state'] ?? null) : null;
+                unset($legacy['weeklyAvailability']);
+                $contextKey = 'v4:'.$contextKey;
+                $versionFourContext = $stateEnvelope['contexts'][$contextKey] ?? null;
+                abort_if($versionFourContext !== null && ! $this->samePlanningContext($versionFourContext, $normalizedContext),
+                    409, 'Der Planungsstand gehört zu einer anderen Planung.');
+                $previous = $versionFourContext['state'] ?? $legacy;
+                $availability = app(StudentTimetableV4Availability::class);
+                $settings = $state['weeklyAvailability'] ?? $availability->settings($previous);
+                if (! is_array($settings)) {
+                    abort(422, 'Die freien Zeiten haben ein ungültiges Format.');
+                }
+                $state['weeklyAvailability'] = $availability->normalizedSettings($settings);
+                $availability->validateNewDraftCourses($authUser, $state, $previous);
+            } else {
                 $stateEnvelope['latest_context_key'] = $contextKey;
-                $stateEnvelope['contexts'][$contextKey] = [
-                    'workspace_id' => $normalizedContext['workspace_id'],
-                    'planning_mode' => $normalizedContext['planning_mode'],
-                    'student_code' => $normalizedContext['student_code'],
-                    'state' => $state,
-                ];
+            }
+            $stateEnvelope['contexts'][$contextKey] = [
+                'workspace_id' => $normalizedContext['workspace_id'],
+                'planning_mode' => $normalizedContext['planning_mode'],
+                'student_code' => $normalizedContext['student_code'],
+                'state' => $state,
+            ];
 
-                StudentTimetableV3State::query()->updateOrCreate(
-                    [
-                        'school_id' => $authUser->school_id,
-                        'schoolyear_id' => $schoolyearId,
-                        'user_id' => $authUser->id,
-                    ],
-                    ['state' => $stateEnvelope],
-                );
+            StudentTimetableV3State::query()->updateOrCreate(
+                [
+                    'school_id' => $authUser->school_id,
+                    'schoolyear_id' => $schoolyearId,
+                    'user_id' => $authUser->id,
+                ],
+                ['state' => $stateEnvelope],
+            );
 
-                return $state;
-            });
+            return $state;
+        });
+    }
+
+    public function withStateLock(User $user, callable $callback): mixed
+    {
+        return Cache::lock($this->stateLockKey($user, $this->schoolyearIdForUser($user)), 10)->block(5, $callback);
+    }
+
+    private function samePlanningContext(array $stored, array $requested): bool
+    {
+        return ($stored['planning_mode'] ?? null) === $requested['planning_mode']
+            && ($stored['student_code'] ?? null) === $requested['student_code'];
     }
 
     /**

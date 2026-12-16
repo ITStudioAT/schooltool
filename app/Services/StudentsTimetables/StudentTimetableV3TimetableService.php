@@ -70,11 +70,12 @@ class StudentTimetableV3TimetableService
         $workspaceId = $this->workspaceId($parameters);
         $studentCode = $this->studentCode($parameters);
         $planningMode = $this->planningMode($parameters, $studentCode);
+        $versionFour = ($parameters['sepp_v4'] ?? false) === true;
         $sessionIdHash = $this->sessionScope->currentHash();
         $timetable = $this->timetableForContext(
             $authUser,
             $schoolyearId,
-            $this->contextKey($planningMode, $studentCode, $workspaceId),
+            $this->contextKey($planningMode, $studentCode, $workspaceId, $versionFour),
             $sessionIdHash,
         );
 
@@ -276,6 +277,7 @@ class StudentTimetableV3TimetableService
                         $progressCallback(95, $combinationCount, 'persisting', $combinationCount);
                     }
 
+                    $this->ensureCurrentAvailability($authUser, $generationContext['canonical_parameters']);
                     $existingTimetable->update($updates);
 
                     $result = $this->result(
@@ -331,6 +333,9 @@ class StudentTimetableV3TimetableService
             ];
 
             if ($summary['timetable_count'] === 0) {
+                if (! empty($generationContext['settings']['constraints']['unavailableCourseGroupKeys'])) {
+                    $summary['availability_message'] = 'Mit den eingestellten freien Zeiten bleibt keine zulässige Kombination.';
+                }
                 $summary['solution_plan'] = $this->solutionPlan(
                     $generationContext['module_payload'],
                     is_array($calculation['one_course_removal_counts'] ?? null)
@@ -347,6 +352,7 @@ class StudentTimetableV3TimetableService
                     $summary['timetable_variation_count'],
                 );
             }
+            $this->ensureCurrentAvailability($authUser, $generationContext['canonical_parameters']);
             $timetable = StudentTimetableV3Timetable::query()->updateOrCreate(
                 [
                     'school_id' => $authUser->school_id,
@@ -433,10 +439,10 @@ class StudentTimetableV3TimetableService
             ...$this->parameterCourseKeys($parameters),
         ], 'selected_course_keys', 500, 255);
         $resolvedCourses = $this->resolvedCourseSelection($selectedModules, $selectedCourseKeys);
-        $activeCourseGroups = $this->rememberedTtEntryService->activeCourseGroupsForUser(
-            $authUser,
-            $this->overviewService->courseGroupsForUser($authUser),
-        );
+        $versionFour = ($parameters['sepp_v4'] ?? false) === true;
+        $availability = $versionFour ? app(StudentTimetableV4Availability::class) : null;
+        $activeCourseGroups = $availability?->courseGroups($authUser)
+            ?? $this->rememberedTtEntryService->activeCourseGroupsForUser($authUser, $this->overviewService->courseGroupsForUser($authUser));
         $selectedCourseGroups = $this->selectedCourseGroups($activeCourseGroups, $resolvedCourses['keys']);
 
         if ($progressCallback !== null) {
@@ -452,6 +458,20 @@ class StudentTimetableV3TimetableService
             $parameters,
             $this->calculationSettingsService->availableTimes($activeCourseGroups),
         );
+        $availabilitySettings = null;
+        if ($availability !== null) {
+            $availabilitySettings = $this->currentAvailability($authUser, $parameters);
+            $constraints['unavailableCourseGroupKeys'] = $availability->blockedGroupKeys(
+                $selectedCourseGroups,
+                $availabilitySettings,
+                $availability->grid($authUser, $activeCourseGroups),
+            );
+            $selectedCourseGroups = array_map(function (array $group): array {
+                unset($group['meeting_times']);
+
+                return $group;
+            }, $selectedCourseGroups);
+        }
         $selection = $this->resolvedSelection($information, $selectionOverride);
         $modulePayload = $this->modulePayload($selectedModules, $resolvedCourses['keys_by_module']);
         $requiredCourseGroupsByModule = collect($modulePayload)
@@ -461,6 +481,7 @@ class StudentTimetableV3TimetableService
             ->all();
         $canonicalParameters = [
             ...($workspaceId !== null ? ['workspace_id' => $workspaceId] : []),
+            ...($versionFour ? ['sepp_v4' => true, 'weekly_availability' => $availabilitySettings] : []),
             'planning_mode' => $planningMode,
             'student_code' => $studentCode,
             'study_program' => $studyProgram->value,
@@ -474,7 +495,7 @@ class StudentTimetableV3TimetableService
             $selection,
             $constraints,
         );
-        $contextKey = $this->contextKey($planningMode, $studentCode, $workspaceId);
+        $contextKey = $this->contextKey($planningMode, $studentCode, $workspaceId, $versionFour);
         $fingerprint = $this->fingerprint([
             'algorithm_version' => self::ALGORITHM_VERSION,
             'scope' => [
@@ -1138,15 +1159,33 @@ class StudentTimetableV3TimetableService
         return $normalizedSelection;
     }
 
-    private function contextKey(string $planningMode, ?string $studentCode, ?string $workspaceId = null): string
+    private function contextKey(string $planningMode, ?string $studentCode, ?string $workspaceId = null, bool $versionFour = false): string
     {
         if ($workspaceId !== null) {
-            return 'workspace:'.hash('sha256', $workspaceId);
+            return ($versionFour ? 'v4:workspace:' : 'workspace:').hash('sha256', $workspaceId);
         }
 
         return $planningMode === 'without_student'
             ? 'without-student'
             : 'student:'.hash('sha256', (string) $studentCode);
+    }
+
+    private function currentAvailability(User $user, array $parameters): array
+    {
+        $state = app(StudentTimetableV3StateService::class)->stateForUser($user, [
+            'workspace_id' => $parameters['workspace_id'] ?? null,
+            'planning_mode' => $parameters['planning_mode'] ?? '',
+            'student_code' => $parameters['student_code'] ?? null,
+        ], versionFour: true);
+
+        return app(StudentTimetableV4Availability::class)->settings($state);
+    }
+
+    private function ensureCurrentAvailability(User $user, array $parameters): void
+    {
+        if (($parameters['sepp_v4'] ?? false) === true && $this->currentAvailability($user, $parameters) !== $parameters['weekly_availability']) {
+            $this->invalid('availability', 'Die freien Zeiten haben sich geändert. Bitte berechnen Sie den Stundenplan erneut.');
+        }
     }
 
     private function generationLockKey(

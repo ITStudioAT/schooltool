@@ -127,7 +127,7 @@ function menuKey(item) {
 
 const sections = computed(() => {
     const remaining = new Map(props.menu
-        .filter((item) => menuKey(item) !== 'Hopp' && (item.to || item.href || item.click || item.children?.length))
+        .filter((item) => item.visible_in_v4 !== false && menuKey(item) !== 'Hopp' && (item.to || item.href || item.click || item.children?.length))
         .map((item) => [
             menuKey(item),
             item.to === '/admin' ? { ...item, title: 'Übersicht', icon: 'mdi-view-dashboard-outline' } : item,

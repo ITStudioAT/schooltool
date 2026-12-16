@@ -24,6 +24,8 @@ use App\Services\StudentsTimetables\StudentTimetablePublishedTimetableService;
 use App\Services\StudentsTimetables\StudentTimetableRememberedTtEntryService;
 use App\Services\StudentsTimetables\StudentTimetablesStudentOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableV2StateService;
+use App\Services\StudentsTimetables\StudentTimetableV3StateService;
+use App\Services\StudentsTimetables\StudentTimetableV4Availability;
 use App\Services\StudentsTimetablesStudentService;
 use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\Eloquent\Builder;
@@ -665,11 +667,21 @@ class StudentsTimetablesController extends Controller
     public function publishStudentTimetable(
         Request $request,
         StudentTimetablePublishedTimetableService $publishedTimetableService,
+        StudentTimetableV3StateService $stateService,
+        StudentTimetableV4Availability $availability,
     ): JsonResponse {
         $authUser = $this->studentsTimetablesUser();
+        $versionFourEnabled = $availability->enabled();
+        abort_if(! $versionFourEnabled && $request->has('workspace_id'), 409, 'Bitte laden Sie SEPP neu.');
+        $versionFour = $versionFourEnabled && (
+            $request->input('state.source') === 'timetable-v3'
+            || $request->boolean('timetable.manual_cover')
+            || $request->has('workspace_id')
+        );
 
         $validated = $request->validate([
             'student_code' => ['required', 'string', 'max:255'],
+            ...($versionFour ? ['workspace_id' => ['required', 'uuid']] : []),
             'state' => ['nullable', 'array'],
             'timetable' => ['required', 'array'],
             ...$this->timetableOverviewPayloadRules('timetable'),
@@ -687,12 +699,24 @@ class StudentsTimetablesController extends Controller
         }
 
         $timetable = $this->normalizeTimetableOverviewPdfLabels($validated['timetable']);
-        $publishedTimetable = $publishedTimetableService->publish(
+        $publish = fn () => $publishedTimetableService->publish(
             $authUser,
             $student,
             $timetable,
             $validated['state'] ?? null,
         );
+        $publishedTimetable = $versionFour
+            ? $stateService->withStateLock($authUser, function () use ($authUser, $stateService, $availability, $timetable, $validated, $publish) {
+                $state = $stateService->stateForUser($authUser, ['workspace_id' => $validated['workspace_id']], versionFour: true);
+                $student = $state['entrySelection']['student'] ?? [];
+                if (($student['studentCode'] ?? $student['student_code'] ?? null) !== $validated['student_code']) {
+                    abort(422, 'Der Stundenplan gehört nicht zum gewählten Planungsstand.');
+                }
+                $availability->validatePublication($authUser, $timetable, $state);
+
+                return $publish();
+            })
+            : $publish();
 
         return response()->json([
             'message' => "Stundenplan für {$publishedTimetable->student_label} wurde gespeichert.",
@@ -768,6 +792,7 @@ class StudentsTimetablesController extends Controller
             $key('semesters.*.weeks.*.hours.*.cells.*.courses.*.overlap_dates.*') => ['string', 'max:20'],
             $key('semesters.*.weeks.*.hours.*.cells.*.courses.*.time_from') => ['nullable', 'string', 'max:20'],
             $key('semesters.*.weeks.*.hours.*.cells.*.courses.*.time_until') => ['nullable', 'string', 'max:20'],
+            $key('semesters.*.weeks.*.hours.*.cells.*.courses.*.course_group_key') => ['nullable', 'string', 'max:255'],
             $key('semesters.*.weeks.*.hours.*.cells.*.courses.*.is_fu') => ['nullable', 'boolean'],
             $key('semesters.*.weeks.*.hours.*.cells.*.courses.*.is_kompaktunterricht') => ['nullable', 'boolean'],
             $key('semesters.*.weeks.*.hours.*.cells.*.courses.*.is_block') => ['nullable', 'boolean'],

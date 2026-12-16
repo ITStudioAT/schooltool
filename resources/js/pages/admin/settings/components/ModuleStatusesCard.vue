@@ -158,6 +158,13 @@ export default {
             if (!features) return []
 
             return [
+                {
+                    key: 'sepp',
+                    label: 'Sepp – Version 4',
+                    meta: 'Kachel im Admin-Dashboard für SEPP-Berechtigte',
+                    audience: 'SEPP-Berechtigte',
+                    accessibleLabel: 'für SEPP-Berechtigte im V4-Dashboard sichtbar',
+                },
                 { key: 'elections', label: 'Helpers – Klassensprecherwahl' },
                 { key: 'matura', label: 'Helpers – Matura (00-Manager)' },
                 { key: 'homepage', label: 'Homepage – neues Design' },

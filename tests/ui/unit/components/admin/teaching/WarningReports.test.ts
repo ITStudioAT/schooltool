@@ -4,7 +4,25 @@ import { expect, it, vi } from 'vitest'
 import { individualResults, pointsProgress, semesterGradeDetails } from '@/pages/admin/teaching/reports/warningPerformance'
 import WarningReports from '@/pages/admin/teaching/reports/WarningReports.vue'
 
-it('shows negative cases, their semester results and evidence, and hides empty courses', async () => {
+function mountReport() {
+    return mount(WarningReports, {
+        props: {
+            schoolId: 1,
+            schoolyear: { id: 2, name: '2026/27', from: '2026-09-01', until: '2027-08-31', sem_2_start: '2027-02-15' },
+            semester: 2,
+        },
+        global: {
+            stubs: {
+                'v-card': { template: '<article><slot /></article>' }, 'v-card-item': { template: '<div><slot /></div>' },
+                'v-card-text': { template: '<div><slot /></div>' }, 'v-col': { template: '<div><slot /></div>' },
+                'v-btn': { template: '<button><slot /></button>' }, 'v-chip': { template: '<span><slot /></span>' },
+                'v-alert': true, 'v-progress-linear': true,
+            },
+        },
+    })
+}
+
+it('runs on demand and shows each negative or previously warned student once, with their evidence', async () => {
     const scope = { school_id: 1, schoolyear_id: 2 }
     const student = (id: number, lastName: string, grade: string | null, extra = {}) => ({
         course_student_id: id, user_id: id + 20, last_name: lastName, first_name: 'Test', schoolclass: '3B', sem_2_grade: grade, ...extra,
@@ -18,11 +36,15 @@ it('shows negative cases, their semester results and evidence, and hides empty c
             student(4, 'Abgemeldet', '5', { canceled_at: '2027-03-01' }),
             student(5, 'Ohne Beurteilung', null),
             student(6, 'Ohne Beleg', 'Nicht genügend'),
+            student(7, 'Verbessert', '3', { user_id: null, resolved_user_id: 27 }),
+            student(8, 'Neu', null),
+            student(9, 'Vorjahr', '3'),
         ],
     }
     const emptyCourse = { ...scope, id: 22, title: 'Informatik', classes: ['3B'], semester_count: 1, students: [] }
     const failedCourse = { ...scope, id: 24, title: 'Auswertung fehlt', students: [] }
     const foreignCourse = { ...scope, schoolyear_id: 3, id: 23, title: 'Anderes Schuljahr' }
+    const warningOnlyCourse = { ...course, id: 25, title: 'Physik', students: [student(10, 'Vorhanden', '2')] }
     const result = (courseStudentId: number, value: number, status = 'complete', exact = String(value)) => ({
         course_student_id: courseStudentId, semesters: [{ semester: 2, result: value, status, result_exact: exact,
             parts: [{ name: 'Übungen', status: 'complete', trace: { method: 'overall_points', sum: 3, maximum: 10, points_adjustment: { status: 'complete', adjusted: 4 } },
@@ -34,48 +56,69 @@ it('shows negative cases, their semester results and evidence, and hides empty c
         user_id: userId, teaching_course_id: course.id, type, date, has_sokrates_pdf: true,
     })
     const api = '/api/admin/teaching'
+    let newlyRecorded = false
     const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => {
         switch (url) {
-            case `${api}/courses`: return { data: { data: [course, emptyCourse, foreignCourse, failedCourse] } }
+            case `${api}/courses`: return { data: { data: [course, emptyCourse, foreignCourse, failedCourse, warningOnlyCourse] } }
             case `${api}/courses/24`: return { data: { data: failedCourse } }
             case `${api}/courses/21`: return { data: { data: course } }
             case `${api}/courses/22`: return { data: { data: emptyCourse } }
+            case `${api}/courses/25`: return { data: { data: warningOnlyCourse } }
             case `${api}/courses/21/evaluations?semester=2`:
-                return { data: { data: { ...scope, course_id: 21, students: [result(2, 4.5, 'complete', '9/2'), result(3, 5), result(5, 5, 'incomplete'), result(6, 4.499999)] } } }
+                return { data: { data: { ...scope, course_id: 21, students: [
+                    result(2, 4.5, 'complete', '9/2'), result(3, 5), result(5, 5, 'incomplete'),
+                    result(6, 4.499999), result(7, 3), result(8, 5), result(9, 3),
+                ] } } }
             case `${api}/courses/22/evaluations?semester=2`:
                 return { data: { data: { ...scope, course_id: 22, students: [] } } }
+            case `${api}/courses/25/evaluations?semester=2`:
+                return { data: { data: { ...scope, course_id: 25, students: [result(10, 2)] } } }
+            case `${api}/course_student_entries?course_id=25&include_work_labels=1`:
+                return { data: { data: [{ ...warning(30, 'FW', '2027-03-01'), teaching_course_id: 25 }] } }
             case `${api}/course_student_entries?course_id=21&include_work_labels=1`:
-                return { data: { data: [warning(21, 'FW', '2027-03-01'), warning(22, 'FW', '2026-12-01'), warning(26, 'LA', '2027-03-15'),
+                return { data: { data: [warning(21, 'FW', '2027-03-01'), warning(22, 'FW', '2026-12-01'),
+                    warning(24, 'FW', '2027-03-01'), warning(26, 'LA', '2027-03-15'), warning(27, 'FW', '2026-11-15'),
+                    warning(29, 'FW', '2026-04-04'), ...(newlyRecorded ? [warning(28, 'FW', '2027-03-20')] : []),
                     { ...warning(22, 'T', '2027-03-10'), id: 101, grade: '3', teaching_course_work: { title: 'Synthetische Rechenaufgabe' } },
                     { ...warning(22, 'T', '2027-03-11'), id: 102, grade: null }] } }
             case `${api}/courses/21/students/1/warnings/mahnungen`:
                 return { data: [{ date: '2027-03-01', name: 'edu.FLOW-Versandbestätigung-2027-03-01.pdf' }] }
             case `${api}/courses/21/students/2/warnings/mahnungen`: throw new Error('Nicht verfügbar')
+            case `${api}/courses/21/students/3/warnings/mahnungen`:
+            case `${api}/courses/21/students/7/warnings/mahnungen`:
+            case `${api}/courses/25/students/10/warnings/mahnungen`:
+            case `${api}/courses/21/students/8/warnings/mahnungen`: return { data: [] }
             case `${api}/courses/21/students/6/warnings/mahnungen`:
                 return { data: [{ date: '2026-04-04', name: 'edu.FLOW-Versandbestätigung-2026-04-04.pdf' }] }
             default: throw new Error(`Unexpected request ${url}`)
         }
     })
-    const wrapper = mount(WarningReports, {
-        props: {
-            schoolId: 1,
-            schoolyear: { id: 2, name: '2026/27', from: '2026-09-01', until: '2027-08-31', sem_2_start: '2027-02-15' },
-            semester: 2,
-        },
-        global: {
-            stubs: {
-                'v-card': { template: '<article><slot /></article>' }, 'v-card-item': { template: '<div><slot /></div>' },
-                'v-card-text': { template: '<div><slot /></div>' }, 'v-col': { template: '<div><slot /></div>' },
-                'v-table': { template: '<table><slot /></table>' }, 'v-btn': true, 'v-alert': true, 'v-progress-linear': true,
-            },
-        },
-    })
+    const wrapper = mountReport()
 
     try {
+        const runButton = () => wrapper.findAll('button').find(button => button.text().includes('Mahnungslauf'))!
+        await flushPromises()
+        expect(runButton().text()).toBe('Mahnungslauf starten')
+        expect(wrapper.find('table').exists()).toBe(false)
+        expect(get).not.toHaveBeenCalled()
+
+        await runButton().trigger('click')
         await flushPromises()
         const rows = wrapper.findAll('tbody tr')
-        expect(rows).toHaveLength(3)
-        const [recorded, noEvidence, sent] = rows.map(row => row.text())
+        expect(rows.map(row => row.get('th').text().split(' ')[0])).toEqual([
+            'Bestanden', 'Erfasst', 'Neu', 'Ohne', 'Verbessert', 'Versandt', 'Vorhanden',
+        ])
+        const [projectedWithEnteredGrade, recordedRow, newRow, noEvidenceRow, improvedRow, sentRow] = rows
+        const recorded = recordedRow.text()
+        const noEvidence = noEvidenceRow.text()
+        expect(projectedWithEnteredGrade.get('input').element.disabled).toBe(true)
+        expect(newRow.get('input').element.disabled).toBe(false)
+        expect(newRow.get('th').text()).not.toContain('GEMAHNT')
+        expect(recordedRow.get('th').text()).toContain('GEMAHNT')
+        expect(improvedRow.get('th').text()).toContain('GEMAHNT')
+        expect(improvedRow.text()).toContain('Eintragsdatum 15.11.2026')
+        expect(improvedRow.get('input').element.disabled).toBe(true)
+        expect(rows[6].get('th').text()).toContain('GEMAHNT')
         expect(recorded).toContain('Eintragsdatum 01.12.2026')
         expect(recorded).toContain('Original zur Mahnung vom 01.12.2026')
         expect(recorded).toContain('Nicht prüfbar')
@@ -83,16 +126,115 @@ it('shows negative cases, their semester results and evidence, and hides empty c
         expect(recorded).toContain('40 %')
         expect(recorded).toContain('Synthetische Rechenaufgabe · 3 / 10 Punkte · 30 %')
         expect(recorded).toContain('Bewertung offen')
-        expect(rows[0].findAll('.grade-list dd').map(value => value.text())).toEqual(['4,5', '5 nach aktuellem Stand', 'Offen'])
-        expect(rows[1].findAll('.grade-list dd').map(value => value.text())).toEqual(['Unter 4,5', '4 nach aktuellem Stand', 'Nicht genügend'])
-        expect(rows[2].findAll('.grade-list dd').map(value => value.text())).toEqual(['Nicht berechenbar', 'Offen', '5'])
-        expect(rows[0].get('input').element.disabled).toBe(true)
+        expect(recordedRow.findAll('.grade-list dd').map(value => value.text())).toEqual(['4,5', '5 nach aktuellem Stand', 'Offen'])
+        expect(noEvidenceRow.findAll('.grade-list dd').map(value => value.text())).toEqual(['Unter 4,5', '4 nach aktuellem Stand', 'Nicht genügend'])
+        expect(sentRow.findAll('.grade-list dd').map(value => value.text())).toEqual(['Nicht berechenbar', 'Offen', '5'])
+        expect(recordedRow.get('input').element.disabled).toBe(true)
         expect(noEvidence).toContain('Kein Eintrag')
         expect(noEvidence).toContain('Ohne Beleg')
-        expect(sent).toContain('Versandbeleg zur Mahnung vom 01.03.2027')
+        expect(sentRow.text()).toContain('Versandbeleg zur Mahnung vom 01.03.2027')
         expect(wrapper.text()).toContain('Ohne auswertbare Beurteilung: 1')
-        expect(wrapper.findAll('h2').map(title => title.text())).toEqual(['Auswertung fehlt', 'Mathematik'])
+        expect(wrapper.findAll('h2').map(title => title.text())).toEqual(['Auswertung fehlt', 'Mathematik', 'Physik'])
         expect(wrapper.text()).toContain('Semesterauswertung nicht verfügbar.')
+
+        newlyRecorded = true
+        expect(runButton().text()).toBe('Mahnungslauf erneut starten')
+        await runButton().trigger('click')
+        await flushPromises()
+        const refreshedRow = wrapper.findAll('tbody tr').find(row => row.get('th').text().startsWith('Neu'))!
+        expect(refreshedRow.get('th').text()).toContain('GEMAHNT')
+        expect(refreshedRow.text()).toContain('Eintragsdatum 20.03.2027')
+
+        let finishPreviousRun!: () => void
+        get.mockImplementationOnce(() => new Promise(resolve => {
+            finishPreviousRun = () => resolve({ data: { data: [course] } })
+        }))
+        await runButton().trigger('click')
+        const signal = get.mock.calls.at(-1)?.[1]?.signal
+        const requestsBeforeFilterChange = get.mock.calls.length
+        await wrapper.setProps({ semester: 1 })
+        expect(signal?.aborted).toBe(true)
+        finishPreviousRun()
+        await flushPromises()
+        expect(get).toHaveBeenCalledTimes(requestsBeforeFilterChange)
+        expect(wrapper.find('table').exists()).toBe(false)
+        expect(runButton().text()).toBe('Mahnungslauf starten')
+    } finally {
+        wrapper.unmount()
+        get.mockRestore()
+    }
+})
+
+it('shows which courses are finished while another course is still checking evidence', async () => {
+    const api = '/api/admin/teaching'
+    function course(id: number, title: string, schoolclass: string) {
+        return {
+            id, title, classes: [schoolclass], school_id: 1, schoolyear_id: 2, semester_count: 2,
+            students: [{ course_student_id: id, user_id: id, last_name: title, first_name: 'Test', schoolclass, sem_2_grade: '5' }],
+        }
+    }
+
+    const first = course(21, 'Informatik', '2A')
+    const last = course(22, 'Mathematik', '3B')
+    const slowEvaluation = `${api}/courses/22/evaluations?semester=2`
+    const slowEvidence = `${api}/courses/22/students/22/warnings/mahnungen`
+    const receipt = { date: '2027-03-01', name: 'edu.FLOW-Versandbestätigung-2027-03-01.pdf' }
+    let finishEvaluation!: () => void
+    let finishEvidence!: () => void
+    const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => {
+        switch (url) {
+            case `${api}/courses`: return { data: { data: [last, first] } }
+            case `${api}/courses/21`: return { data: { data: first } }
+            case `${api}/courses/22`: return { data: { data: last } }
+            case `${api}/courses/21/evaluations?semester=2`:
+                return { data: { data: { course_id: 21, schoolyear_id: 2, students: [] } } }
+            case slowEvaluation:
+                return new Promise(resolve => {
+                    finishEvaluation = () => resolve({ data: { data: { course_id: 22, schoolyear_id: 2, students: [] } } })
+                })
+            case `${api}/course_student_entries?course_id=21&include_work_labels=1`:
+            case `${api}/course_student_entries?course_id=22&include_work_labels=1`:
+                return { data: { data: [] } }
+            case `${api}/courses/21/students/21/warnings/mahnungen`: return { data: [] }
+            case slowEvidence:
+                return new Promise(resolve => {
+                    finishEvidence = () => resolve({ data: [receipt] })
+                })
+            default: throw new Error(`Unexpected request ${url}`)
+        }
+    })
+    const wrapper = mountReport()
+
+    try {
+        const progress = () => wrapper.get('ul[aria-label="Fortschritt je Kurs"]').findAll('li').map(item => item.text())
+        await wrapper.get('button').trigger('click')
+        await flushPromises()
+
+        expect(wrapper.get('[role="status"]').text()).toBe('0 von 2 Kursen bearbeitet')
+        expect(progress()).toEqual([
+            expect.stringMatching(/Informatik.*2A.*Wartet auf Belegprüfung/),
+            expect.stringMatching(/Mathematik.*3B.*Noten und Einträge werden geprüft/),
+        ])
+        expect(get.mock.calls.map(([url]) => url)).not.toContain(slowEvidence)
+
+        finishEvaluation()
+        await flushPromises()
+
+        expect(wrapper.get('[role="status"]').text()).toBe('1 von 2 Kursen bearbeitet')
+        expect(progress()).toEqual([
+            expect.stringMatching(/Informatik.*2A.*Bearbeitet/),
+            expect.stringMatching(/Mathematik.*3B.*Belege werden geprüft/),
+        ])
+        expect(wrapper.find('table').exists()).toBe(false)
+
+        finishEvidence()
+        await flushPromises()
+
+        expect(wrapper.find('[role="status"]').exists()).toBe(false)
+        expect(wrapper.findAll('h2').map(title => title.text())).toEqual(['Informatik', 'Mathematik'])
+        expect(wrapper.text()).toContain('Versandbeleg zur Mahnung vom 01.03.2027')
+        const urls = get.mock.calls.map(([url]) => url)
+        expect(new Set(urls).size).toBe(urls.length)
     } finally {
         wrapper.unmount()
         get.mockRestore()

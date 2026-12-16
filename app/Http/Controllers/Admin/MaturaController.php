@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\MaturaSetupRequest;
 use App\Http\Requests\MaturaActionRequest;
+use App\Models\MaturaRoom;
 use App\Models\MaturaSession;
 use App\Models\Schoolyear;
 use App\Models\User;
@@ -13,6 +14,7 @@ use App\Services\Matura\MaturaAdditionalRoster;
 use App\Services\Matura\MaturaReportService;
 use App\Services\Matura\MaturaSetupService;
 use App\Services\Matura\MaturaWorkflowService;
+use App\Services\SchoolToolModuleStatusService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -205,33 +207,52 @@ class MaturaController extends Controller
         ]);
     }
 
-    public function rooms(Request $request, MaturaSession $matura): JsonResponse
+    public function rooms(Request $request, MaturaSession $matura, SchoolToolModuleStatusService $modules): JsonResponse
     {
         $this->access->manager($request, $matura);
 
-        return response()->json($this->setup->roomSelection($matura))->header('Cache-Control', 'no-store');
+        return response()->json($this->setup->roomSelection($matura, $modules->versionFourFeatures()['admin_design']))
+            ->header('Cache-Control', 'no-store');
     }
 
-    public function storeRoom(Request $request, MaturaSession $matura): JsonResponse
+    public function storeRoom(Request $request, MaturaSession $matura, SchoolToolModuleStatusService $modules): JsonResponse
     {
         $manager = $this->access->manager($request, $matura);
-        $data = $request->validate(['name' => ['required', 'string', 'max:80']]);
+        $showCapacity = $modules->versionFourFeatures()['admin_design'];
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:80'],
+            'capacity' => $this->roomCapacityRules($showCapacity),
+        ]);
 
-        return response()->json($this->setup->saveRoom($matura, $manager, $data['name']), 201);
+        return response()->json($this->setup->saveRoom(
+            $matura, $manager, $data['name'],
+            capacity: array_intersect_key($data, ['capacity' => true]),
+            showCapacity: $showCapacity,
+        ), 201);
     }
 
-    public function updateRoom(Request $request, MaturaSession $matura, int $room): JsonResponse
+    public function updateRoom(Request $request, MaturaSession $matura, int $room, SchoolToolModuleStatusService $modules): JsonResponse
     {
         $manager = $this->access->manager($request, $matura);
+        $showCapacity = $modules->versionFourFeatures()['admin_design'];
         $data = $request->validate([
             'name' => ['required_without:manual_student_id', 'string', 'max:80'],
             'manual_student_id' => ['required_without:name', 'integer', 'min:1'],
+            'capacity' => $this->roomCapacityRules($showCapacity),
         ]);
 
         return response()->json($this->setup->saveRoom(
             $matura, $manager, $data['name'] ?? null, $room,
             isset($data['manual_student_id']) ? (int) $data['manual_student_id'] : null,
+            capacity: array_intersect_key($data, ['capacity' => true]),
+            showCapacity: $showCapacity,
         ));
+    }
+
+    /** @return list<string> */
+    private function roomCapacityRules(bool $showCapacity): array
+    {
+        return $showCapacity ? ['sometimes', 'nullable', 'integer:strict', 'between:1,'.MaturaRoom::MAX_CAPACITY] : ['missing'];
     }
 
     public function show(Request $request, MaturaSession $matura): JsonResponse

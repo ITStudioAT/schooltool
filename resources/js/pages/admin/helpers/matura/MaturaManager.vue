@@ -382,7 +382,9 @@ async function saveSetup(data) {
         data = savedSetupData()
         data.rooms = editedRooms.map((room) => {
             const savedRoom = state.value.rooms.find((item) => item.id === room.room_id)
-            return savedRoom ? { ...savedSetupData([savedRoom]).rooms[0], name: room.name } : { name: room.name, student_ids: [], manual_students: [] }
+            return savedRoom
+                ? { ...savedSetupData([savedRoom]).rooms[0], room_id: savedRoom.id, name: room.name }
+                : { room_id: null, name: room.name, student_ids: [], manual_students: [] }
         })
     }
     if (savingClasses) {

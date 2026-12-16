@@ -60,7 +60,7 @@ class SchoolToolModuleStatusService
 
     private ?SchoolTool $globalSchoolToolCache = null;
 
-    /** @return array{elections: bool, matura: bool, homepage: bool, tutoring_dashboard: bool, admin_design: bool} */
+    /** @return array{elections: bool, matura: bool, homepage: bool, tutoring_dashboard: bool, admin_design: bool, sepp: bool} */
     public function versionFourFeatures(): array
     {
         $stored = $this->globalSchoolTool()?->version_four_features ?? [];
@@ -71,6 +71,7 @@ class SchoolToolModuleStatusService
             'homepage' => (bool) ($stored['homepage'] ?? true),
             'tutoring_dashboard' => (bool) ($stored['tutoring_dashboard'] ?? false),
             'admin_design' => (bool) ($stored['admin_design'] ?? false),
+            'sepp' => (bool) ($stored['sepp'] ?? true),
         ];
     }
 

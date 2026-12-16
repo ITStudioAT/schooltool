@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\MaturaRoom;
 use App\Services\Matura\MaturaAccessService;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -32,9 +33,10 @@ class MaturaSetupRequest extends FormRequest
                 ? [$basicsOnly ? 'sometimes' : 'required', 'array', 'min:1', 'max:40']
                 : ['present', 'array', 'max:40'],
             'rooms.*.name' => ['required', 'string', 'max:80', 'distinct'],
-            'rooms.*.student_ids' => ['present', 'array', 'max:500'],
+            'rooms.*.room_id' => $creating ? ['missing'] : ['sometimes', 'nullable', 'integer', 'min:1'],
+            'rooms.*.student_ids' => ['present', 'array', 'max:'.MaturaRoom::MAX_IMPORTED_STUDENTS],
             'rooms.*.student_ids.*' => ['integer', 'distinct'],
-            'rooms.*.manual_students' => ['present', 'array', 'max:200'],
+            'rooms.*.manual_students' => ['present', 'array', 'max:'.MaturaRoom::MAX_MANUAL_STUDENTS],
             'rooms.*.manual_students.*.name' => ['required', 'string', 'max:180'],
             'rooms.*.manual_students.*.class_name' => ['nullable', 'string', 'max:80'],
         ];

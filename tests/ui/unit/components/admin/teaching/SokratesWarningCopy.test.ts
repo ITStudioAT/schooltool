@@ -40,7 +40,7 @@ it.each([
     expect(order).toContain('Ablagedatum für put-pdf: 2026-12-09')
     expect(order).toMatch(/put-pdf aus dem OVH-Skill[\s\S]+Sobald der Sokrates-Eintrag bestätigt und die Ablage in OVH verifiziert ist/)
     expect(order).toContain('edu.FLOW/Mitteilungen erstellen/SKILL.md')
-    expect(order).toContain('private Vorlage „Frühwarnung“')
+    expect(order).toContain('private Vorlage „Frühwarnung – formell“ (A26-1982)')
     expect(order).toContain('beide Eltern als Adressaten für die verpflichtende Kenntnisnahme')
     expect(order).toContain('tatsächliche Vorschau')
     expect(order).toContain('warte auf meine ausdrückliche Versandfreigabe')
@@ -102,7 +102,10 @@ it.each([
         }
         expect(order).toContain('Beide Eltern · Kenntnisnahme')
         expect(order).toContain('Schüler:in · Kopie')
-        expect(order).toContain('Alle Klassenvorstände der Klasse · Kopie')
+        expect(order).toContain('Alle Klassenvorstände der Klasse · Separate Schul-E-Mail')
+        expect(order).toContain('über das zugeordnete Schulpostfach')
+        expect(order).toContain('in genau einer Sammelmail')
+        expect(order).not.toContain('separate edu.FLOW-Benachrichtigung zur Freigabe')
         expect(order).toContain('warte auf meine ausdrückliche Versandfreigabe')
         expect(order).toContain('Zielordner teaching/students/3/user-71/documents/mahnungen/kurs-18/')
     } finally {

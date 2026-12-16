@@ -886,7 +886,14 @@
                                 <span id="timetable-v3-module-options-title" class="timetable-v3__schedule-mode-title">Optionen</span>
                             </span>
                             <div class="timetable-v3__filter-options">
-                                <div class="timetable-v3__filter-option">
+                                <v-btn
+                                    v-if="seppV4"
+                                    prepend-icon="mdi-calendar-clock"
+                                    min-height="44"
+                                    variant="outlined"
+                                    :disabled="availabilityControlDisabled"
+                                    @click="openAvailabilityDialog">Freie Zeiten</v-btn>
+                                <div v-else class="timetable-v3__filter-option">
                                     <span id="timetable-v3-module-saturday-label" class="timetable-v3__filter-option-label">Sa:</span>
                                     <v-btn-toggle
                                         :model-value="moduleOptionsIncludeSaturday"
@@ -1213,6 +1220,9 @@
                                     <span v-else-if="filteredOutAllTimetables">
                                         Keine Varianten entsprechen den gewählten Optionen
                                     </span>
+                                    <span v-else-if="seppV4 && timetableCalculationSummary.availability_message">
+                                        {{ timetableCalculationSummary.availability_message }}
+                                    </span>
                                     <span v-else>Keine möglichen Varianten gefunden</span>
                                 </div>
                             </div>
@@ -1225,7 +1235,7 @@
                                 <span>
                                     Insgesamt wurden <strong>{{ unfilteredMaterializedTimetableCountLabel }}</strong> von
                                     <strong>{{ totalPossibleTimetableCountLabel }}</strong> möglichen Stundenplänen
-                                    gespeichert. Die Optionen verändern diesen Bestand nicht.
+                                    gespeichert. <template v-if="!seppV4">Die Optionen verändern diesen Bestand nicht.</template>
                                 </span>
                             </div>
 
@@ -1294,7 +1304,14 @@
                         <span id="timetable-v3-options-title" class="timetable-v3__schedule-mode-title">Optionen</span>
                     </span>
                     <div class="timetable-v3__filter-options">
-                        <div class="timetable-v3__filter-option">
+                        <v-btn
+                            v-if="seppV4"
+                            prepend-icon="mdi-calendar-clock"
+                            min-height="44"
+                            variant="outlined"
+                            :disabled="availabilityControlDisabled"
+                            @click="openAvailabilityDialog">Freie Zeiten</v-btn>
+                        <div v-else class="timetable-v3__filter-option">
                             <span id="timetable-v3-saturday-filter-label" class="timetable-v3__filter-option-label">
                                 Samstag
                             </span>
@@ -2010,16 +2027,16 @@
                                 'timetable-v3__module-course--selected': displayedModuleCourseSelected(course),
                             }"
                             :disabled="moduleCoursesDialogInteractive
-                                ? moduleCourseAlreadyPlanned(course) || moduleCourseSaturdayDisabled(course)
+                                ? moduleCourseAlreadyPlanned(course) || moduleCourseUnavailable(course)
                                 : null"
                             :role="moduleCoursesDialogInteractive ? 'checkbox' : null"
                             :aria-checked="moduleCoursesDialogInteractive
                                 ? moduleCourseAlreadyPlanned(course) || displayedModuleCourseSelected(course)
                                 : null"
-                            :aria-disabled="moduleCourseAlreadyPlanned(course) || moduleCourseSaturdayDisabled(course) ? 'true' : null"
+                            :aria-disabled="moduleCourseAlreadyPlanned(course) || moduleCourseUnavailable(course) ? 'true' : null"
                             @click="moduleCoursesDialogInteractive
                                 && !moduleCourseAlreadyPlanned(course)
-                                && !moduleCourseSaturdayDisabled(course)
+                                && !moduleCourseUnavailable(course)
                                 && toggleDisplayedModuleCourse(course)">
                             <span v-if="moduleCoursesDialogInteractive" class="timetable-v3__module-course-check">
                                 <v-icon
@@ -2033,9 +2050,9 @@
                             <span class="timetable-v3__module-course-copy">
                                 <span class="timetable-v3__module-course-title">{{ moduleCourseTitle(course) }}</span>
                                 <span
-                                    v-if="moduleCourseSaturdayDisabled(course)"
+                                    v-if="moduleCourseUnavailable(course)"
                                     class="timetable-v3__module-course-subtitle timetable-v3__module-course-unavailable">
-                                    Nicht auswählbar: Sa ist auf Nein gesetzt.
+                                    {{ seppV4 ? 'Gesperrtes Zeitfenster' : 'Nicht auswählbar: Sa ist auf Nein gesetzt.' }}
                                 </span>
                                 <span
                                     v-if="moduleCourseAlreadyPlanned(course)"
@@ -2413,6 +2430,13 @@
                 </v-card-actions>
             </v-card>
         </v-dialog>
+        <TimetableV4AvailabilityDialog
+            v-if="seppV4 && availability"
+            v-model="availabilityDialogOpen"
+            :availability="availability"
+            :saving="isSavingState"
+            :error="availabilityError"
+            @save="saveWeeklyAvailability" />
     </v-sheet>
 </template>
 
@@ -2424,6 +2448,7 @@ import {
     sortTimetableModuleCourses,
 } from './courseLabels'
 import TimetableV3PossibleTimetables from './TimetableV3PossibleTimetables.vue'
+import TimetableV4AvailabilityDialog from './TimetableV4AvailabilityDialog.vue'
 import {
     overviewPdf as downloadStudentTimetableOverviewPdf,
     impersonateStudent as openStudentTimetableView,
@@ -3391,7 +3416,7 @@ function xsrfTokenFromCookie() {
     }
 }
 
-async function fetchTimetableCalculation(payload) {
+async function fetchTimetableCalculation(payload, versionFour = false) {
     if (typeof window.ensureCsrfCookie === 'function') {
         await window.ensureCsrfCookie()
     }
@@ -3406,6 +3431,7 @@ async function fetchTimetableCalculation(payload) {
                 Accept: 'application/json, application/x-ndjson',
                 'Content-Type': 'application/json',
                 'X-Timetable-Progress': 'stream',
+                ...(versionFour ? { 'X-SEPP-Planning-Version': '4' } : {}),
                 ...(xsrfToken ? { 'X-XSRF-TOKEN': xsrfToken } : {}),
             },
             body: JSON.stringify(payload),
@@ -3525,6 +3551,7 @@ export default {
 
     components: {
         TimetableV3PossibleTimetables,
+        TimetableV4AvailabilityDialog,
     },
 
     data() {
@@ -3536,6 +3563,10 @@ export default {
             stateLoadFailed: false,
             stateSaveFailed: false,
             storedState: null,
+            availability: null,
+            availabilityDialogOpen: false,
+            availabilityError: '',
+            stateSaveError: '',
             workspaceId: '',
             planningMode: null,
             selectedStudent: null,
@@ -3622,6 +3653,16 @@ export default {
 
     computed: {
         ...mapWritableState(useAdminStore, ['config']),
+        seppV4() {
+            return this.config?.admin_tile_navigation_enabled === true
+        },
+        availabilityControlDisabled() {
+            return !this.availability || this.isLoadingState || this.isSavingState
+                || this.timetablePageLoading || this.timetableCalculationStatus === 'calculating'
+        },
+        blockedCourseKeys() {
+            return new Set(this.availability?.blocked_course_keys ?? [])
+        },
         selectedSchoolyear() {
             return this.config?.selected_schoolyear || {}
         },
@@ -4510,12 +4551,13 @@ export default {
 
             return {
                 label: title || identifier || code || 'UNTERRICHT',
+                ...(this.seppV4 && courseGroup.key ? { course_group_key: courseGroup.key } : {}),
                 identifier: identifier || code,
                 details,
                 dates: this.manualTimetablePdfLessonDates(entry).slice(0, 120),
                 overlap_dates: this.manualTimetablePdfExactOverlapDatesForEntry(entry, entries).slice(0, 120),
-                time_from: String(courseGroup.starts_at || courseGroup.time_from || '').trim().slice(0, 5),
-                time_until: String(courseGroup.ends_at || courseGroup.time_until || '').trim().slice(0, 5),
+                time_from: String(courseGroup.starts_at || courseGroup.time_from || '').trim().slice(0, this.seppV4 ? 8 : 5),
+                time_until: String(courseGroup.ends_at || courseGroup.time_until || '').trim().slice(0, this.seppV4 ? 8 : 5),
                 is_fu: entry?.isDistanceLearningCourse === true,
                 is_kompaktunterricht: courseGroup.is_kompaktunterricht === true,
                 is_block: courseGroup.is_block === true,
@@ -4631,10 +4673,18 @@ export default {
             this.clearPublishedTimetableReport()
 
             try {
+                if (this.seppV4 && !await this.saveState()) {
+                    this.publishedTimetableReport = {
+                        type: 'error',
+                        message: this.stateSaveError || 'Der Planungsstand konnte nicht gespeichert werden.',
+                    }
+                    return
+                }
                 const response = await axios.post(
                     publishStudentTimetable.url(),
                     {
                         student_code: this.selectedStudentCode,
+                        ...(this.seppV4 ? { workspace_id: this.workspaceId } : {}),
                         timetable: this.manualTimetablePdfPayload(),
                         state: {
                             ...(this.storedState && typeof this.storedState === 'object'
@@ -5674,7 +5724,7 @@ export default {
             }
 
             try {
-                const response = await fetchTimetableCalculation(this.timetableCalculationPayload())
+                const response = await fetchTimetableCalculation(this.timetableCalculationPayload(), this.seppV4)
                 const calculationResult = await consumeTimetableCalculationStream(response, (event) => {
                     if (requestId !== this.timetableCalculationRequestId) return
 
@@ -5829,8 +5879,10 @@ export default {
                     query: { workspace_id: this.workspaceId },
                 }))
                 this.storedState = response.data?.data?.state ?? null
+                this.availability = response.data?.data?.availability ?? null
             } catch {
                 this.storedState = null
+                this.availability = null
                 this.stateLoadFailed = true
             }
 
@@ -5855,6 +5907,7 @@ export default {
             const storedFilters = storedCreationOptions?.filters
 
             this.timetableFilters = normalizedTimetableFilters(storedFilters)
+            if (this.seppV4) this.timetableFilters.include_saturday = true
         },
         restoreAdoptionReturnStep() {
             this.timetableAdoptionReturnStep = normalizedTimetableAdoptionReturnStep(
@@ -6019,6 +6072,7 @@ export default {
             void this.loadStudents()
         },
         async chooseWithoutStudent() {
+            if (this.seppV4 && this.planningMode === WITH_STUDENT) this.startNewV4Workspace()
             this.planningMode = WITHOUT_STUDENT
             this.selectedStudent = null
             this.publishedTimetableName = ''
@@ -6051,7 +6105,8 @@ export default {
             this.timetableAdoptionReturnStep = TIMETABLE_CREATION_STEP
             this.timetableFilters = { ...DEFAULT_TIMETABLE_FILTERS }
             this.resetTimetableCalculation()
-            await this.saveState(planningContext)
+            if (this.seppV4) this.startNewV4Workspace()
+            else await this.saveState(planningContext)
             await this.$router.replace(timetableV3RouteLocation(
                 TIMETABLE_V3_SELECTION_PATH,
                 null,
@@ -6413,7 +6468,7 @@ export default {
             const storedModuleOptions = storedContextCode === selectionContextCode && storedValuesMatch
                 ? storedSelection?.options
                 : null
-            this.moduleOptionsIncludeSaturday = typeof storedModuleOptions?.includeSaturday === 'boolean'
+            this.moduleOptionsIncludeSaturday = !this.seppV4 && typeof storedModuleOptions?.includeSaturday === 'boolean'
                 ? storedModuleOptions.includeSaturday
                 : true
             this.saturdayDeselectedCourseKeys = Array.isArray(storedModuleOptions?.saturdayDeselectedCourseKeys)
@@ -6740,6 +6795,7 @@ export default {
             const courseKeys = normalizedCourseSelectionKeys(course)
             if (!courseKeys.length || !normalizedCourseTimetableEntries(course).length) return
             if (courseUsesSelectedKey(course, this.adoptionPlacedCourseKeys)) return
+            if (this.seppV4 && this.moduleCourseUnavailable(course)) return
 
             this.manualPendingCourseKeys = this.manualPendingCourseSelected(course)
                 ? this.manualPendingCourseKeys.filter(courseKey => !courseKeys.includes(courseKey))
@@ -6755,6 +6811,7 @@ export default {
                 ? this.moduleCourseDialogModule.courses
                 : [])
                 .filter(course => !courseUsesSelectedKey(course, this.adoptionPlacedCourseKeys))
+                .filter(course => !this.seppV4 || !this.moduleCourseUnavailable(course))
                 .filter(course => normalizedCourseTimetableEntries(course).length > 0)
                 .filter((course) => {
                     const courseKeys = normalizedCourseSelectionKeys(course)
@@ -6764,13 +6821,15 @@ export default {
                 .flatMap(course => normalizedCourseSelectionKeys(course))
             if (!plannedCourseKeys.length) return
 
+            const previousCourseKeys = this.manualSelectedCourseKeys
             this.manualSelectedCourseKeys = [...new Set([
                 ...this.manualSelectedCourseKeys,
                 ...plannedCourseKeys,
             ])]
             this.manualPendingCourseKeys = []
             this.moduleCoursesDialogOpen = false
-            await this.saveState()
+            const saved = await this.saveState()
+            if (this.seppV4 && !saved) this.manualSelectedCourseKeys = previousCourseKeys
         },
         async removeAdoptionModule(module) {
             const courseKeys = (Array.isArray(module?.courses) ? module.courses : [])
@@ -7101,6 +7160,10 @@ export default {
             if (student) void this.selectStudent(student)
         },
         async selectStudent(student) {
+            if (this.seppV4 && this.planningMode
+                && (this.planningMode !== WITH_STUDENT || this.selectedStudentCode !== String(student.student_code || ''))) {
+                this.startNewV4Workspace()
+            }
             this.planningMode = WITH_STUDENT
             this.publishedTimetableName = ''
             this.publishedStudentTimetable = null
@@ -7172,11 +7235,43 @@ export default {
                 this.emailCopyStatus = 'failed'
             }
         },
-        async saveState(planningContext = null) {
+        openAvailabilityDialog() {
+            this.availabilityError = ''
+            this.availabilityDialogOpen = true
+        },
+        startNewV4Workspace() {
+            this.workspaceId = createWorkspaceId()
+            this.storedState = null
+            this.availability = null
+            this.timetableFilters = { ...DEFAULT_TIMETABLE_FILTERS }
+            this.resetTimetableCalculation()
+        },
+        async saveWeeklyAvailability(settings) {
+            if (this.isSavingState) return
+
+            this.availabilityError = ''
+            if (!await this.saveState(null, settings)) {
+                this.availabilityError = this.stateSaveError || 'Die freien Zeiten konnten nicht gespeichert werden.'
+                return
+            }
+
+            this.availabilityDialogOpen = false
+            this.resetTimetableCalculation()
+            if (this.currentStep === TIMETABLE_CREATION_STEP) await this.calculatePossibleTimetables()
+        },
+        moduleCourseUnavailable(course) {
+            if (!this.seppV4) return this.moduleCourseSaturdayDisabled(course)
+
+            return this.moduleCoursesDialogReadOnly
+                && (!this.availability || normalizedCourseSelectionKeys(course).some(key => this.blockedCourseKeys.has(key)))
+        },
+        async saveState(planningContext = null, weeklyAvailability = null) {
             const stateContext = planningContext
                 || normalizedPlanningContext(this.planningMode, this.selectedStudentCode)
 
-            if (!stateContext || !this.workspaceId) return
+            const workspaceId = this.workspaceId
+            const versionFour = this.seppV4
+            if (!stateContext || !workspaceId) return false
 
             const currentState = this.storedState && typeof this.storedState === 'object'
                 ? this.storedState
@@ -7222,6 +7317,10 @@ export default {
                     publishedTimetable: this.publishedTimetableAdoption,
                 }),
             }
+            if (versionFour) {
+                if (weeklyAvailability === null) delete state.weeklyAvailability
+                else state.weeklyAvailability = weeklyAvailability
+            }
 
             this.pendingStateSaveCount = Number(this.pendingStateSaveCount || 0) + 1
             this.isSavingState = true
@@ -7229,26 +7328,34 @@ export default {
             const queuedSave = precedingSave
                 .catch(() => undefined)
                 .then(async () => {
+                    if (workspaceId !== this.workspaceId || versionFour !== this.seppV4) return false
+
                     this.stateSaveFailed = false
+                    this.stateSaveError = ''
 
                     try {
                         const response = await axios.put(updateTimetableV3State.url(), {
                             context: {
-                                workspace_id: this.workspaceId,
+                                workspace_id: workspaceId,
                                 ...stateContext,
                             },
                             state,
-                        })
+                        }, ...(versionFour ? [{ headers: { 'X-SEPP-Planning-Version': '4' } }] : []))
+                        if (workspaceId !== this.workspaceId || versionFour !== this.seppV4) return false
                         this.storedState = response.data?.data?.state ?? state
-                    } catch {
+                        this.availability = response.data?.data?.availability ?? null
+                        return true
+                    } catch (error) {
                         this.stateSaveFailed = true
+                        this.stateSaveError = error?.response?.data?.errors?.availability?.[0] || ''
+                        return false
                     }
                 })
 
             this.stateSaveQueue = queuedSave
 
             try {
-                await queuedSave
+                return await queuedSave
             } finally {
                 this.pendingStateSaveCount = Math.max(0, Number(this.pendingStateSaveCount || 0) - 1)
                 this.isSavingState = this.pendingStateSaveCount > 0

@@ -6,6 +6,7 @@ use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
+use App\Services\StudentsTimetables\StudentTimetableOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableV3TimetableService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
@@ -487,6 +488,67 @@ it('rejects calculation requests that exclude Saturday', function () {
         ->putJson('/api/admin/students-timetables/timetable-v3/timetable', $payload)
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['options.allow_saturday_lessons']);
+});
+
+it('seeds each V4 availability from its own classic Saturday choice and keeps the classic draft', function (): void {
+    [$user] = v3TimetableControllerUser();
+    $url = '/api/admin/students-timetables/timetable-v3-state';
+    $first = ['workspace_id' => V3_WORKSPACE_ID, 'planning_mode' => 'without_student'];
+    $second = ['workspace_id' => '44444444-4444-4444-8444-444444444444', 'planning_mode' => 'without_student'];
+    $legacy = ['entrySelection' => ['mode' => 'without_student'], 'moduleSelection' => ['options' => ['includeSaturday' => false]]];
+    $this->actingAs($user)->putJson($url, ['context' => $first, 'state' => $legacy])->assertOk();
+    $this->putJson($url, ['context' => $second, 'state' => array_replace($legacy, [
+        'moduleSelection' => ['options' => ['includeSaturday' => true]],
+    ])])->assertOk();
+
+    $schoolTool = SchoolTool::query()->where('school_id', $user->school_id)->firstOrFail();
+    $schoolTool->update(['version_four_features' => ['admin_design' => true]]);
+    $this->getJson($url.'?workspace_id='.$first['workspace_id'])->assertOk()
+        ->assertJsonPath('data.availability.settings.closed_days', [6]);
+    $this->getJson($url.'?workspace_id='.$second['workspace_id'])->assertOk()
+        ->assertJsonPath('data.availability.settings.closed_days', []);
+
+    $settings = ['closed_days' => [1], 'closed_slots' => ['6-2']];
+    $this->putJson($url, ['context' => $first, 'state' => [...$legacy, 'weeklyAvailability' => $settings]])
+        ->assertOk()->assertJsonPath('data.availability.settings', $settings);
+    $this->getJson($url.'?workspace_id='.$first['workspace_id'])->assertOk()
+        ->assertJsonPath('data.availability.settings', $settings);
+    $this->getJson($url.'?workspace_id='.$second['workspace_id'])->assertOk()
+        ->assertJsonPath('data.availability.settings.closed_slots', []);
+
+    $schoolTool->update(['version_four_features' => ['admin_design' => false]]);
+    $this->getJson($url.'?workspace_id='.$first['workspace_id'])->assertOk()
+        ->assertJsonMissingPath('data.availability')
+        ->assertJsonPath('data.state', $legacy);
+    $this->putJson($url, ['context' => $first, 'state' => $legacy], ['X-SEPP-Planning-Version' => '4'])->assertConflict();
+});
+
+it('rejects adding a blocked course to the V4 manual draft and preserves existing placements when the day is closed', function (): void {
+    [$user] = v3TimetableControllerUser();
+    SchoolTool::query()->where('school_id', $user->school_id)->firstOrFail()
+        ->update(['version_four_features' => ['admin_design' => true]]);
+    mock(StudentTimetableOverviewService::class)
+        ->shouldReceive('courseGroupsForUser')->with(Mockery::type(User::class), true)->andReturn([
+            ['key' => 'monday-course', 'weekday' => 1, 'hour' => 1, 'starts_at' => '08:00', 'ends_at' => '08:45'],
+            ['key' => 'saturday-course', 'weekday' => 6, 'hour' => 1, 'starts_at' => '08:00', 'ends_at' => '08:45'],
+        ]);
+    $url = '/api/admin/students-timetables/timetable-v3-state';
+    $context = ['workspace_id' => V3_WORKSPACE_ID, 'planning_mode' => 'without_student'];
+    $state = [
+        'entrySelection' => ['mode' => 'without_student'],
+        'weeklyAvailability' => ['closed_days' => [6], 'closed_slots' => []],
+        'manualTimetableDraft' => ['selectedCourseKeys' => ['monday-course']],
+    ];
+
+    $this->actingAs($user)->putJson($url, ['context' => $context, 'state' => $state])->assertOk();
+    $state['weeklyAvailability']['closed_days'] = [1, 6];
+    $this->putJson($url, ['context' => $context, 'state' => $state])->assertOk()
+        ->assertJsonPath('data.state.manualTimetableDraft.selectedCourseKeys', ['monday-course']);
+    $state['manualTimetableDraft']['selectedCourseKeys'][] = 'saturday-course';
+    $this->putJson($url, ['context' => $context, 'state' => $state])->assertUnprocessable()
+        ->assertJsonValidationErrors(['availability']);
+    $this->getJson($url.'?workspace_id='.V3_WORKSPACE_ID)->assertOk()
+        ->assertJsonPath('data.state.manualTimetableDraft.selectedCourseKeys', ['monday-course']);
 });
 
 it('requires authentication for v3 timetable calculation', function () {

@@ -12,7 +12,7 @@ import { computed } from 'vue'
 import KiAuftragCopyButton from './KiAuftragCopyButton.vue'
 import EduflowWarningRecipients from './EduflowWarningRecipients.vue'
 import { earlyWarningFolder, eduFlowWarningReceipt } from './earlyWarningStorage'
-import { eduFlowWarningAudience } from './eduFlowWarningAudience'
+import { classTeacherSchoolMailInstruction, eduFlowWarningAudience } from './eduFlowWarningAudience'
 
 const props = defineProps({
     recipients: { type: Array, required: true },
@@ -45,13 +45,14 @@ const prompt = computed(() => {
 
     return [
         'Verwende den Chat „edu.FLOW“. Lege ihn nur an, wenn er noch fehlt.',
-        'Nutze den edu.FLOW-Skill „Mitteilungen erstellen“ in AI 2027 und die gespeicherte private Vorlage „Frühwarnung“ dieser Schule.',
+        'Lies /AI 2027/10_Arbeitsbereiche/Schule/Skills/edu.FLOW/Mitteilungen erstellen/SKILL.md frisch online und verwende die dort festgelegte private Vorlage „Frühwarnung – formell“ (A26-1982) dieser Schule.',
         'Bereite für genau diese Person einen Vorgang vor. Verwende Fach, Stichtag und Art aus den folgenden Angaben und hänge die unveränderte Original-PDF an.',
         ...eduFlowWarningAudience(props.recipients),
+        classTeacherSchoolMailInstruction,
         '',
         JSON.stringify(details, null, 2),
         '',
-        'Zeige die tatsächliche Vorschau des gespeicherten Entwurfs mit vollständigem Text, Empfängern, Kopien oder Benachrichtigungen, Original-PDF und Kenntnisnahme.',
+        'Zeige die tatsächliche Vorschau des gespeicherten edu.FLOW-Entwurfs mit vollständigem Text, Elternempfängern, Schülerkopie, Original-PDF und Kenntnisnahme.',
         'Halte bei der Vorschau an und warte auf meine ausdrückliche Versandfreigabe. Dieser Auftrag gibt keinen Versand frei.',
         ...eduFlowWarningReceipt(earlyWarningFolder(props.course, props.studentAccountId, props.warning), props.date),
     ].join('\n')

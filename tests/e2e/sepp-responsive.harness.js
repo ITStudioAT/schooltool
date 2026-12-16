@@ -138,6 +138,24 @@ if (scenario === 'admin-teaching-semesters') {
         planningSelectionFields: selectionFields, schoolHoursLoaded: true,
         scheduleCreationMode: 'automatic', activeModuleGroupKey: 'german',
     })
+    if (scenario === 'admin-availability') {
+        window.axios = axios
+        route.path = '/admin/students-timetables/timetable-v3/modules'
+        route.params.subsection = 'modules'
+        useAdminStore(pinia).config.admin_tile_navigation_enabled = true
+        const grid = Object.fromEntries([1, 2, 3, 4, 5, 6].map(day => [day, {
+            1: [{ from: '09:00:00', until: '09:45:00' }],
+            2: [{ from: '10:00:00', until: '10:45:00' }],
+        }]))
+        Object.assign(state, {
+            workspaceId: '66666666-6666-4666-8666-666666666666',
+            availability: {
+                grid,
+                settings: JSON.parse(sessionStorage.getItem('sepp-fixture-availability') || '{"closed_days":[6],"closed_slots":[]}'),
+                blocked_course_keys: [],
+            },
+        })
+    }
 } else if (['student-create', 'student-results', 'student-adoption'].includes(scenario)) {
     component = (await import('@/pages/homepage/studentsTimetables/overviewV2/OverviewV2.vue')).default
     route.path = scenario === 'student-create' ? '/students-timetables/create'

@@ -7,7 +7,10 @@ import vuetify from 'vite-plugin-vuetify'
 const server = await createServer({
     configFile: false,
     cacheDir: 'node_modules/.vite-sepp-responsive',
-    optimizeDeps: { entries: ['tests/e2e/sepp-responsive.harness.js'] },
+    optimizeDeps: {
+        entries: ['tests/e2e/sepp-responsive.harness.js'],
+        include: ['vuetify/components/!(VOverflowBtn)', 'vuetify/labs/VDateInput'],
+    },
     root: process.cwd(),
     plugins: [vue(), vuetify({ autoImport: true }), {
         name: 'sepp-responsive-fixture',

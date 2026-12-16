@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\SchoolyearService;
 use App\Services\StudentsTimetables\StudentTimetableV3TimetableFilterService;
 use App\Services\StudentsTimetables\StudentTimetableV3TimetableService;
+use App\Services\StudentsTimetables\StudentTimetableV4Availability;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -22,6 +23,7 @@ class StudentTimetableV3TimetableController extends Controller
     public function show(
         Request $request,
         StudentTimetableV3TimetableService $service,
+        StudentTimetableV4Availability $availability,
     ): JsonResponse {
         $authUser = $this->studentsTimetablesUser();
         $validated = $request->validate([
@@ -65,6 +67,7 @@ class StudentTimetableV3TimetableController extends Controller
                     'workspace_id' => $validated['workspace_id'],
                     'planning_mode' => $validated['planning_mode'],
                     'student_code' => $validated['student_code'] ?? null,
+                    ...($availability->enabled() ? ['sepp_v4' => true] : []),
                 ],
                 (int) ($validated['page'] ?? 1),
                 $validated['fingerprint'] ?? null,
@@ -81,10 +84,16 @@ class StudentTimetableV3TimetableController extends Controller
     public function update(
         UpdateStudentTimetableV3TimetableRequest $request,
         StudentTimetableV3TimetableService $service,
+        StudentTimetableV4Availability $availability,
     ): JsonResponse|StreamedResponse {
         $authUser = $this->studentsTimetablesUser();
         $validated = $request->validated();
         $parameters = $validated['parameters'];
+        $versionFour = $availability->enabled();
+        abort_if(! $versionFour && $request->header('X-SEPP-Planning-Version') === '4', 409, 'Bitte laden Sie SEPP neu.');
+        if ($versionFour) {
+            $parameters['sepp_v4'] = true;
+        }
         $parameters['constraints'] = [
             'availableWeekdays' => StudentTimetableV3TimetableService::CALCULATION_WEEKDAYS,
         ];

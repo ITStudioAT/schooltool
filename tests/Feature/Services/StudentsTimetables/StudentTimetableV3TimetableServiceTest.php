@@ -7,6 +7,7 @@ use App\Models\Schoolyear;
 use App\Models\StudentTimetableSubjectMapping;
 use App\Models\StudentTimetableSubjectRow;
 use App\Models\StudentTimetableV3Timetable;
+use App\Models\TeachingSchoolHour;
 use App\Models\User;
 use App\Services\StudentsTimetables\RobotTimetableBackendSetupService;
 use App\Services\StudentsTimetables\StudentTimetableCalculationSettingsService;
@@ -14,6 +15,7 @@ use App\Services\StudentsTimetables\StudentTimetableOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableRememberedTtEntryService;
 use App\Services\StudentsTimetables\StudentTimetablesStudentOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableV3SessionScope;
+use App\Services\StudentsTimetables\StudentTimetableV3StateService;
 use App\Services\StudentsTimetables\StudentTimetableV3StudentInformationService;
 use App\Services\StudentsTimetables\StudentTimetableV3TimetableFilterService;
 use App\Services\StudentsTimetables\StudentTimetableV3TimetableService;
@@ -23,6 +25,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+
+use function Pest\Laravel\mock;
 
 uses(RefreshDatabase::class);
 
@@ -763,6 +767,61 @@ it('creates, updates, and reuses all possible v3 timetables for a planning conte
         ->reused->toBeTrue()
         ->fingerprint->toBe($updated['fingerprint'])
         ->timetables->toEqual($updated['timetables']);
+});
+
+it('excludes complete overlapping alternatives from V4 results while keeping the V3 calculation', function (): void {
+    [$user, $schoolyear] = v3TimetableServiceUser();
+    v3TimetableServiceSubjectRow($user, $schoolyear, 'D1', 'D', 'Deutsch 1', 1);
+    TeachingSchoolHour::factory()->create([
+        'school_id' => $user->school_id, 'schoolyear_id' => $schoolyear->id,
+        'hour' => 2, 'from' => '09:00', 'until' => '09:45',
+    ]);
+
+    $courseGroups = [
+        [
+            ...v3TimetableServiceCourseGroup('d1-a', 'D1-A', 'D1', 1, 1),
+            'starts_at' => '08:15', 'ends_at' => '09:00',
+        ],
+        [
+            ...v3TimetableServiceCourseGroup('d1-b', 'D1-B', 'D1', 1, 3),
+            'starts_at' => '09:45', 'ends_at' => '10:30',
+            'dates' => ['2026-09-14', '2026-09-21'],
+            'meeting_times' => [
+                ['date' => '2026-09-14', 'from' => '09:45', 'until' => '10:30'],
+                ['date' => '2026-09-21', 'from' => '9:44', 'until' => '10:30'],
+            ],
+        ],
+    ];
+    mock(StudentTimetableOverviewService::class)
+        ->shouldReceive('courseGroupsForUser')->with($user, true)->andReturn($courseGroups);
+
+    $service = v3TimetableService($user, v3TimetableServiceInformation(includeMathematics: false), $courseGroups);
+    $context = ['workspace_id' => '44444444-4444-4444-8444-444444444443', 'planning_mode' => 'without_student'];
+    $parameters = [...$context, 'selected_course_keys' => ['d1-a', 'd1-b']];
+    $modules = ['additional:D1'];
+    $classic = $service->createOrUpdateForUser($user, $modules, $parameters);
+    expect($classic['summary']['timetable_count'])->toBe(2);
+
+    $state = app(StudentTimetableV3StateService::class);
+    $state->updateForUser($user, $context, [
+        'weeklyAvailability' => ['closed_days' => [], 'closed_slots' => ['1-2']],
+    ], versionFour: true);
+    $versionFour = [...$parameters, 'sepp_v4' => true];
+    $filtered = $service->createOrUpdateForUser($user, $modules, $versionFour);
+    expect($filtered['summary']['timetable_count'])->toBe(1)
+        ->and($filtered['timetables'][0]['slots']['1-1']['courseGroup']['key'])->toBe('d1-a')
+        ->and($filtered['id'])->not->toBe($classic['id']);
+    expect($service->resultForUser($user, $versionFour)['id'])->toBe($filtered['id']);
+
+    $state->updateForUser($user, $context, [
+        'weeklyAvailability' => ['closed_days' => [1], 'closed_slots' => []],
+    ], versionFour: true);
+    expect($service->resultForUser($user, $versionFour))->toBeNull();
+    $excluded = $service->createOrUpdateForUser($user, $modules, $versionFour);
+    expect($excluded['summary']['timetable_count'])->toBe(0)
+        ->and($excluded['summary']['availability_message'])->not->toBeEmpty()
+        ->and($excluded['timetables'])->toBe([])
+        ->and($service->resultForUser($user, $parameters)['fingerprint'])->toBe($classic['fingerprint']);
 });
 
 it('keeps different workspace calculations for the same student isolated', function () {
@@ -2046,6 +2105,10 @@ function v3TimetableService(
     $informationService
         ->shouldReceive('informationForStudent')
         ->with($user, $studentCode, [], false, true)
+        ->andReturn($information);
+    $informationService
+        ->shouldReceive('informationForStudent')
+        ->with($user, $studentCode, ['religion' => 'ETH', 'language' => 'L', 'branch' => null, 'arts_subject' => 'ME'], false, true)
         ->andReturn($information);
     $overviewService = Mockery::mock(StudentTimetableOverviewService::class);
     $overviewService

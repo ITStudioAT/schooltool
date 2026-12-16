@@ -641,6 +641,7 @@ describe('Helpers navigation', () => {
         expect(rooms.getAllByRole('listitem')[0]).toHaveTextContent('Raum A · 7 Schüler')
 
         await fireEvent.click(dialog.getByRole('button', { name: 'Raum anlegen' }))
+        expect(dialog.queryByLabelText('Maximale Belegung')).not.toBeInTheDocument()
         await fireEvent.update(dialog.getByLabelText('Raumname'), 'Raum C')
         await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
         expect(await rooms.findByText('Raum C')).toBeVisible()
@@ -660,6 +661,41 @@ describe('Helpers navigation', () => {
         expect(rename).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms/8', { name: 'Prüfungsraum' })
         await fireEvent.click(dialog.getByRole('button', { name: 'Schließen' }))
         expect(screen.getByRole('button', { name: 'Räume für Deutsch' })).toHaveFocus()
+    })
+
+    it('saves the V4 room capacity as a number and restores it when reopening the dialog', async () => {
+        const rooms = [{ id: 8, name: 'Raum A', students_count: 7, capacity: null as number | null }]
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/rooms')
+            ? { data: { rooms: [...rooms], editable: true, max_room_capacity: 700 } }
+            : { data: { ready: true, sessions: [matura] } })
+        const add = vi.spyOn(axios, 'post').mockImplementation(async (_url, data) => {
+            const room = { id: 9, name: data.name, students_count: 0, capacity: data.capacity }
+            rooms.push(room)
+            return { data: { room, rooms_count: 2, students_count: 7 } }
+        })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        const open = await screen.findByRole('button', { name: 'Räume für Deutsch' })
+        await fireEvent.click(open)
+        const dialog = within(await screen.findByRole('dialog', { name: 'Räume · Deutsch' }))
+        expect(await dialog.findByText(/Maximale Belegung: nicht erfasst/)).toBeVisible()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Raum anlegen' }))
+        await fireEvent.update(dialog.getByLabelText('Raumname'), 'Raum B')
+        const capacity = dialog.getByLabelText('Maximale Belegung')
+        const save = dialog.getByRole('button', { name: 'Speichern' })
+        await fireEvent.update(capacity, '2.5')
+        expect(save).toBeDisabled()
+        await fireEvent.update(capacity, '701')
+        expect(save).toBeDisabled()
+        await fireEvent.update(capacity, '24')
+        await fireEvent.click(save)
+        expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms', { name: 'Raum B', capacity: 24 })
+        expect(await dialog.findByText(/Maximale Belegung: 24/)).toBeVisible()
+
+        await fireEvent.click(dialog.getByRole('button', { name: 'Schließen' }))
+        await fireEvent.click(open)
+        const reopened = within(await screen.findByRole('dialog', { name: 'Räume · Deutsch' }))
+        await fireEvent.click(await reopened.findByRole('button', { name: 'Raum B bearbeiten' }))
+        expect(reopened.getByLabelText('Maximale Belegung')).toHaveValue(24)
     })
 
     it('assigns a saved manual student without renaming the room and updates its occupancy', async () => {

@@ -549,6 +549,54 @@ test('lists and adds rooms and renames a room in place with all student assignme
     expect($room->students()->orderBy('id')->pluck('id')->all())->toBe($assignedStudents);
 });
 
+test('stores and rereads a V4 room capacity while preserving rooms without capacity', function (): void {
+    [$owner, $session] = maturaFixture(active: false);
+    $tool = SchoolTool::query()->where('school_id', $owner->school_id)->firstOrFail();
+    $tool->update(['version_four_features' => ['admin_design' => true]]);
+    $list = route('admin.matura.rooms', $session);
+    $create = route('admin.matura.store_room', $session);
+
+    $this->actingAs($owner)->getJson($list)->assertOk()
+        ->assertJsonPath('max_room_capacity', 700)
+        ->assertJsonStructure(['rooms' => [['capacity']]])
+        ->assertJsonPath('rooms.0.capacity', null);
+
+    foreach ([0, -1, 23.5, '24', 701] as $invalid) {
+        $this->postJson($create, ['name' => 'Raum C', 'capacity' => $invalid])
+            ->assertUnprocessable()->assertJsonValidationErrors(['capacity']);
+    }
+
+    $room = $this->postJson($create, ['name' => 'Raum C', 'capacity' => 24])->assertCreated()
+        ->assertJsonPath('room.capacity', 24)->json('room.id');
+    $this->getJson($list)->assertOk()->assertJsonPath('rooms.2.capacity', 24);
+    $this->patchJson(route('admin.matura.update_room', [$session, $room]), ['name' => 'Raum C', 'capacity' => 30])
+        ->assertOk()->assertJsonPath('room.capacity', 30);
+
+    $tool->update(['version_four_features' => ['admin_design' => false]]);
+    $this->getJson($list)->assertOk()->assertJsonMissingPath('rooms.2.capacity');
+    $this->patchJson(route('admin.matura.update_room', [$session, $room]), ['name' => 'Raum C neu'])->assertOk();
+    $this->patchJson(route('admin.matura.update_room', [$session, $room]), ['name' => 'Raum C neu', 'capacity' => 31])
+        ->assertUnprocessable()->assertJsonValidationErrors(['capacity']);
+    $this->assertDatabaseHas('matura_rooms', ['id' => $room, 'name' => 'Raum C neu', 'capacity' => 30]);
+
+    $rooms = $session->rooms()->with('students')->orderBy('id')->get()->map(fn ($existing): array => [
+        'room_id' => $existing->id,
+        'name' => $existing->id === $room ? 'Raum C umbenannt' : $existing->name,
+        'student_ids' => [],
+        'manual_students' => $existing->students->map(fn ($student): array => $student->only(['name', 'class_name']))->all(),
+    ])->all();
+    $this->putJson(route('admin.matura.update', $session), [
+        'name' => $session->name,
+        'schoolyear_id' => $session->schoolyear_id,
+        'exam_date' => $session->exam_date->toDateString(),
+        'waiting_places' => $session->waiting_places,
+        'rooms' => $rooms,
+    ])->assertOk();
+    $this->assertDatabaseHas('matura_rooms', [
+        'matura_session_id' => $session->id, 'name' => 'Raum C umbenannt', 'capacity' => 30,
+    ]);
+});
+
 test('rejects duplicate room names and room edits outside the authorized matura', function () {
     [$owner, $session, $year] = maturaFixture(active: false);
     [$foreignOwner] = maturaFixture();

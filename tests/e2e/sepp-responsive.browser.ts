@@ -44,6 +44,47 @@ for (const viewport of viewports) {
         })
 
         if ([390, 1280].includes(viewport.width)) {
+            test('Freie Zeiten saves day and individual lesson changes and restores them on reload', async ({ page }) => {
+                test.setTimeout(60_000)
+                const errors: string[] = []
+                page.on('pageerror', error => errors.push(error.message))
+                await page.route('https://**', route => route.abort())
+                await page.route('**/api/admin/students-timetables/timetable-v3-state', async route => {
+                    const { state, context } = route.request().postDataJSON()
+                    expect(context.workspace_id).toBe('66666666-6666-4666-8666-666666666666')
+                    const settings = state.weeklyAvailability
+                    await page.evaluate(value => sessionStorage.setItem('sepp-fixture-availability', JSON.stringify(value)), settings)
+                    await route.fulfill({ json: { data: {
+                        state,
+                        availability: { settings, grid: {}, blocked_course_keys: [] },
+                    } } })
+                })
+                await page.goto('/?scenario=admin-availability', { waitUntil: 'domcontentloaded' })
+                await page.getByRole('button', { name: 'Freie Zeiten', exact: true }).click()
+                const dialog = page.getByRole('dialog', { name: 'Freie Zeiten' })
+                const firstSaturday = dialog.getByRole('button', { name: 'Samstag, 1. Stunde, 09:00–09:45' })
+                const secondSaturday = dialog.getByRole('button', { name: 'Samstag, 2. Stunde, 10:00–10:45' })
+                await expect(firstSaturday).toHaveText(/Gesperrt/)
+                await dialog.getByRole('button', { name: 'Samstag: ganzen Tag freigeben' }).click()
+                await expect(firstSaturday).toHaveText(/Buchbar/)
+                await expect(secondSaturday).toHaveText(/Buchbar/)
+                await dialog.getByRole('button', { name: 'Samstag: ganzen Tag sperren' }).click()
+                await secondSaturday.click()
+                await expect(firstSaturday).toHaveAttribute('aria-pressed', 'false')
+                await expect(secondSaturday).toHaveAttribute('aria-pressed', 'true')
+
+                const bounds = await dialog.boundingBox()
+                expect(bounds?.x).toBeGreaterThanOrEqual(0)
+                expect((bounds?.x ?? 0) + (bounds?.width ?? 0)).toBeLessThanOrEqual(viewport.width)
+                await dialog.getByRole('button', { name: 'Speichern' }).click()
+                await expect(dialog).toBeHidden()
+                await page.reload({ waitUntil: 'domcontentloaded' })
+                await page.getByRole('button', { name: 'Freie Zeiten', exact: true }).click()
+                await expect(firstSaturday).toHaveText(/Gesperrt/)
+                await expect(secondSaturday).toHaveText(/Buchbar/)
+                expect(errors).toEqual([])
+            })
+
             test('timetable replacement preview lists removed appointments before confirmation', async ({ page }, testInfo) => {
                 test.setTimeout(60_000)
                 const errors: string[] = []

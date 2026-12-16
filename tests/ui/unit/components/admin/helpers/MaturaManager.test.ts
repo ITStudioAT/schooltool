@@ -136,9 +136,9 @@ describe('00-Manager selected schoolyear', () => {
         expect(axios.put).toHaveBeenCalledWith('/admin/helpers/00-manager/1', {
             schoolyear_id: 10, name: 'Matura 10', exam_date: '2026-10-04', waiting_places: 1,
             rooms: [
-                { name: 'Prüfungsraum', student_ids: [99], manual_students: [] },
-                { name: 'Raum B', student_ids: [1], manual_students: [{ name: 'Gast B', class_name: 'Extern' }] },
-                { name: 'Raum C', student_ids: [], manual_students: [] },
+                { room_id: 4, name: 'Prüfungsraum', student_ids: [99], manual_students: [] },
+                { room_id: 5, name: 'Raum B', student_ids: [1], manual_students: [{ name: 'Gast B', class_name: 'Extern' }] },
+                { room_id: null, name: 'Raum C', student_ids: [], manual_students: [] },
             ],
         })
         expect(readSetupDraft(setupDraftKey(scope, 1))).toEqual(independentDraft)
@@ -418,7 +418,7 @@ describe('00-Manager selected schoolyear', () => {
         expect(screen.queryByRole('heading', { name: 'Raum B', level: 4 })).not.toBeInTheDocument()
         expect(axios.put).toHaveBeenCalledWith('/admin/helpers/00-manager/1', {
             schoolyear_id: 10, name: 'Matura 10', exam_date: '2026-10-04', waiting_places: 1,
-            rooms: [{ name: 'Raum A', student_ids: [99], manual_students: [] }],
+            rooms: [{ room_id: 4, name: 'Raum A', student_ids: [99], manual_students: [] }],
         })
         await waitFor(() => expect(screen.getByRole('button', { name: 'Räume bearbeiten' })).toBeEnabled())
         await fireEvent.click(screen.getByRole('button', { name: 'Räume bearbeiten' }))

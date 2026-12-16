@@ -27,7 +27,7 @@ class StudentTimetableOverviewService
     /**
      * @return list<array<string, mixed>>
      */
-    public function courseGroupsForUser(User $authUser): array
+    public function courseGroupsForUser(User $authUser, bool $includeMeetingTimes = false): array
     {
         $schoolyearId = $this->resolveSchoolyearIdForUser($authUser);
         $schoolyear = Schoolyear::query()
@@ -35,15 +35,16 @@ class StudentTimetableOverviewService
             ->findOrFail($schoolyearId);
 
         return Cache::flexible(
-            self::cacheKey((int) $authUser->school_id, $schoolyearId),
+            self::cacheKey((int) $authUser->school_id, $schoolyearId).($includeMeetingTimes ? ':meeting-times' : ''),
             [self::CACHE_FRESH_SECONDS, self::CACHE_STALE_SECONDS],
-            fn (): array => $this->buildCourseGroups((int) $authUser->school_id, $schoolyearId, $schoolyear),
+            fn (): array => $this->buildCourseGroups((int) $authUser->school_id, $schoolyearId, $schoolyear, $includeMeetingTimes),
         );
     }
 
     public static function forgetCacheFor(int $schoolId, int $schoolyearId): void
     {
         Cache::forget(self::cacheKey($schoolId, $schoolyearId));
+        Cache::forget(self::cacheKey($schoolId, $schoolyearId).':meeting-times');
     }
 
     /**
@@ -142,7 +143,7 @@ class StudentTimetableOverviewService
     /**
      * @return list<array<string, mixed>>
      */
-    private function buildCourseGroups(int $schoolId, int $schoolyearId, Schoolyear $schoolyear): array
+    private function buildCourseGroups(int $schoolId, int $schoolyearId, Schoolyear $schoolyear, bool $includeMeetingTimes): array
     {
         $subjectMappings = $this->activeSubjectMappings($schoolId, $schoolyearId);
 
@@ -171,7 +172,7 @@ class StudentTimetableOverviewService
             ->filter()
             ->reject(fn (array $entry): bool => $this->isHiddenCourse($entry))
             ->groupBy(fn (array $entry): string => $this->groupKey($entry))
-            ->map(fn (Collection $entries): array => $this->groupPayload($entries, $schoolyear, $subjectMappings))
+            ->map(fn (Collection $entries): array => $this->groupPayload($entries, $schoolyear, $subjectMappings, $includeMeetingTimes))
             ->values()
             ->sortBy([
                 ['semester', 'asc'],
@@ -256,7 +257,7 @@ class StudentTimetableOverviewService
      * @param  Collection<int, array<string, mixed>>  $entries
      * @return array<string, mixed>
      */
-    private function groupPayload(Collection $entries, Schoolyear $schoolyear, array $subjectMappings): array
+    private function groupPayload(Collection $entries, Schoolyear $schoolyear, array $subjectMappings, bool $includeMeetingTimes): array
     {
         $firstEntry = $entries->first();
         $dates = $entries
@@ -288,6 +289,11 @@ class StudentTimetableOverviewService
             'hour' => (int) $firstEntry['hour'],
             'starts_at' => $firstEntry['starts_at'],
             'ends_at' => $firstEntry['ends_at'],
+            ...($includeMeetingTimes ? ['meeting_times' => $entries->map(fn (array $entry): array => [
+                'date' => $entry['date'],
+                'from' => $entry['starts_at'],
+                'until' => $entry['ends_at'],
+            ])->values()->all()] : []),
             'title' => $this->courseTitle($firstEntry, $subjectMappings),
             'display_label' => $this->displayLabel($firstEntry, $subjectMappings),
             'subject' => $firstEntry['subject'],

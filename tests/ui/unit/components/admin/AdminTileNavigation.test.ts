@@ -17,6 +17,21 @@ const menu = [
 ]
 
 describe('AdminTileNavigation', () => {
+    it('applies SEPP tile visibility to the authorized dashboard menu', async () => {
+        const sepp = { title: 'SEPP', to: '/admin/students-timetables', is_active: true }
+        const { rerender } = render(AdminTileNavigation, { props: { menu: [...menu, sepp] } })
+        const schoolOperations = within(screen.getByRole('region', { name: 'Schulbetrieb' }))
+
+        expect(schoolOperations.getByRole('button', { name: 'SEPP' })).toBeVisible()
+
+        await rerender({ menu: [...menu, { ...sepp, visible_in_v4: false }] })
+        expect(screen.queryByRole('button', { name: 'SEPP' })).not.toBeInTheDocument()
+        expect(schoolOperations.getByRole('button', { name: /Restaurant/ })).toBeVisible()
+
+        await rerender({ menu: [...menu, { ...sepp, visible_in_v4: true }] })
+        expect(schoolOperations.getByRole('button', { name: 'SEPP' })).toBeVisible()
+    })
+
     it('shows the signed-in account name and full email address in the profile shortcut', async () => {
         const firstEmail = 'Anna-Maria.Groß+schule@beispiel.test'
         const nextEmail = 'MAX_MUSTER@andere-schule.test'

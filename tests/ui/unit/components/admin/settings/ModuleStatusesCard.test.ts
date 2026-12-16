@@ -72,6 +72,7 @@ async function clickAndSave(button) {
 
 describe('ModuleStatusesCard', () => {
     it.each([
+        ['sepp', 'Sepp – Version 4', 'für SEPP-Berechtigte im V4-Dashboard sichtbar'],
         ['elections', 'Helpers – Klassensprecherwahl', 'für Superadmin sichtbar'],
         ['matura', 'Helpers – Matura (00-Manager)', 'für Superadmin sichtbar'],
         ['homepage', 'Homepage – neues Design', 'für Superadmin sichtbar'],
@@ -81,9 +82,11 @@ describe('ModuleStatusesCard', () => {
         const button = screen.getByRole('button', { name: `${label}: ${audience}` })
 
         expect(button).toHaveAttribute('aria-pressed', 'false')
+        expect(button).toHaveTextContent('Aus')
         await clickAndSave(button)
         expect(store.saveModuleStatuses).toHaveBeenLastCalledWith({ id: 7, version_four_features: { [key]: true } })
         expect(button).toHaveAttribute('aria-pressed', 'true')
+        expect(button).toHaveTextContent('Angezeigt')
         await clickAndSave(button)
         expect(store.saveModuleStatuses).toHaveBeenLastCalledWith({ id: 7, version_four_features: { [key]: false } })
     })
@@ -92,6 +95,7 @@ describe('ModuleStatusesCard', () => {
         renderPanel()
         expect(screen.queryByRole('button', { name: /für Superadmin sichtbar/ })).not.toBeInTheDocument()
         expect(screen.queryByRole('button', { name: /Nachhilfe-Tool/ })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /Sepp – Version 4/ })).not.toBeInTheDocument()
     })
 
     it('does not render a visibility switch for a retired game', () => {

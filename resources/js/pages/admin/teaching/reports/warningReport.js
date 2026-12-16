@@ -9,7 +9,7 @@ function projectedSemesterGrade(evaluation) {
     return Math.round(evaluation.result)
 }
 
-export function warningReportStudents(course, report, semester) {
+export function warningReportStudents(course, report, semester, warnings) {
     const singleSemester = Number(course.semester_count) === 1
     const gradeField = singleSemester ? 'sem_grade' : semester === 2 ? 'sem_2_grade' : 'sem_1_grade'
     const resultsByStudent = new Map((report?.students ?? []).map(student => [String(student.course_student_id), student.semesters?.find(value => Number(value.semester) === (singleSemester ? 1 : Number(semester)))]))
@@ -22,13 +22,12 @@ export function warningReportStudents(course, report, semester) {
         const manual = String(student[gradeField] ?? '').trim().toLowerCase().replace(/^([1-5])[.,]0+$/, '$1')
         const evaluation = resultsByStudent.get(String(student.course_student_id))
         const projected = projectedSemesterGrade(evaluation)
-        const result = { ...student, entered: student[gradeField], evaluation, projected }
-        if (manual) {
-            if (enteredGrades.get(manual) === 5) students.push(result)
-            else if (!enteredGrades.has(manual)) unrated++
-        } else if (projected != null) {
-            if (projected === 5) students.push(result)
-        } else {
+        const warningCandidate = (manual ? enteredGrades.get(manual) : projected) === 5
+        const studentWarnings = warnings?.get(String(student.user_id ?? student.resolved_user_id))
+            ?.filter(warning => warning.folder === 'mahnungen') ?? []
+        if (warningCandidate || projected === 5 || studentWarnings.length) {
+            students.push({ ...student, entered: student[gradeField], evaluation, projected, warningCandidate, studentWarnings })
+        } else if (manual ? !enteredGrades.has(manual) : projected == null) {
             unrated++
         }
     }

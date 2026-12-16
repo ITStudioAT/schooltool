@@ -1,5 +1,5 @@
 import { earlyWarningFolder, eduFlowWarningReceipt } from './earlyWarningStorage'
-import { eduFlowWarningAudience } from './eduFlowWarningAudience'
+import { classTeacherSchoolMailInstruction, eduFlowWarningAudience } from './eduFlowWarningAudience'
 
 function singleLine(value) {
     return String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -40,11 +40,11 @@ export function sokratesWarningPrompt(props, recipients, { batch = false } = {})
         'Falls die Zuordnung nicht eindeutig ist oder die Ablage fehlschlägt, melde den konkreten Grund. Verwende keinen anderen Ablageort.',
         '',
         'Sobald der Sokrates-Eintrag bestätigt und die Ablage in OVH verifiziert ist, bereite die passende edu.FLOW-Mitteilung für dieselbe Person vor.',
-        'Lies dafür /AI 2027/10_Arbeitsbereiche/Schule/Skills/edu.FLOW/Mitteilungen erstellen/SKILL.md frisch über die authentifizierte Dropbox-API und verwende die private Vorlage „Frühwarnung“ derselben Schule.',
+        'Lies dafür /AI 2027/10_Arbeitsbereiche/Schule/Skills/edu.FLOW/Mitteilungen erstellen/SKILL.md frisch über die authentifizierte Dropbox-API und verwende die dort festgelegte private Vorlage „Frühwarnung – formell“ (A26-1982) derselben Schule.',
         'Nutze Fach, Art und Stichtag aus diesem Auftrag und hänge die unveränderte Original-PDF an.',
-        'Beachte die schulbezogenen Empfängervorgaben des aktuellen Skills. Prüfe auch separate Benachrichtigungen einzeln und zeige sie vor der Freigabe.',
         ...eduFlowWarningAudience(recipients),
-        'Speichere den Vorgang als Entwurf. Zeige vor dem Versand die tatsächliche Vorschau mit vollständigem Text, Empfängern, Kopien oder Benachrichtigungen, Original-PDF und Kenntnisnahme.',
+        ...(batch ? [] : [classTeacherSchoolMailInstruction]),
+        'Speichere den edu.FLOW-Vorgang als Entwurf. Zeige vor dem Versand die tatsächliche Vorschau mit vollständigem Text, Elternempfängern, Schülerkopie, Original-PDF und Kenntnisnahme.',
         'Halte bei der Vorschau an und warte auf meine ausdrückliche Versandfreigabe. Dieser Auftrag gibt keinen Versand frei.',
         ...eduFlowWarningReceipt(folder, props.date),
     ].join('\n')

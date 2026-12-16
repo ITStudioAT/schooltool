@@ -76,7 +76,7 @@
 
                 <Timetable v-if="main_action === 'timetable'" />
                 <v-col v-if="main_action === 'timetable-v3'" cols="12">
-                    <TimetableV3 />
+                    <TimetableV3 :key="config?.admin_tile_navigation_enabled === true ? 'planning-v4' : 'planning-v3'" />
                 </v-col>
                 <v-col v-if="main_action === 'tt-entries'" cols="12">
                     <TtEntries />

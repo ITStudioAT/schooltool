@@ -19,9 +19,14 @@
                         <p v-if="!data.rooms.length" class="text-medium-emphasis">Für diese Matura sind noch keine Räume angelegt.</p>
                         <ul v-else class="matura-room-list" role="list" aria-label="Räume">
                             <li v-for="room in data.rooms" :key="room.id" class="d-flex flex-wrap align-center justify-space-between ga-2 py-2">
-                                <span><strong>{{ room.name }}</strong> · {{ room.students_count }} Schüler</span>
+                                <span>
+                                    <strong>{{ room.name }}</strong> · {{ room.students_count }} Schüler
+                                    <template v-if="maxRoomCapacity"> · Maximale Belegung: {{ room.capacity ?? 'nicht erfasst' }}</template>
+                                </span>
                                 <v-btn v-if="data.editable" type="button" variant="text" color="primary"
-                                    :disabled="Boolean(draft)" :aria-label="`${room.name} umbenennen`" @click="editRoom(room)">Umbenennen</v-btn>
+                                    :disabled="Boolean(draft)"
+                                    :aria-label="`${room.name} ${maxRoomCapacity ? 'bearbeiten' : 'umbenennen'}`"
+                                    @click="editRoom(room)">{{ maxRoomCapacity ? 'Bearbeiten' : 'Umbenennen' }}</v-btn>
                             </li>
                         </ul>
                         <section v-if="data.unassigned_manual_students?.length" class="mt-4"
@@ -44,15 +49,20 @@
                                 </li>
                             </ul>
                         </section>
-                        <v-text-field v-if="draft" v-model="draft.name" label="Raumname" variant="outlined" density="compact"
-                            required maxlength="80" autofocus hide-details class="mt-4" :disabled="saving" />
+                        <div v-if="draft" class="matura-room-fields mt-4" :class="{ 'matura-room-fields--capacity': maxRoomCapacity }">
+                            <v-text-field v-model="draft.name" label="Raumname" variant="outlined" density="compact"
+                                required maxlength="80" autofocus hide-details :disabled="saving" />
+                            <v-text-field v-if="maxRoomCapacity" v-model="draft.capacity" label="Maximale Belegung"
+                                type="number" inputmode="numeric" min="1" :max="maxRoomCapacity" step="1"
+                                suffix="Schüler:innen" variant="outlined" density="compact" hide-details :disabled="saving" />
+                        </div>
                     </template>
                 </v-card-text>
                 <v-card-actions class="pa-4 pt-0 justify-end flex-wrap ga-2">
                     <template v-if="draft">
                         <v-btn type="button" variant="text" :disabled="saving" @click="cancelEdit">Abbrechen</v-btn>
                         <v-btn type="submit" color="primary" variant="flat" prepend-icon="mdi-content-save-outline"
-                            :disabled="saving || !draft.name.trim() || draft.name.trim() === draft.originalName" :loading="saving">Speichern</v-btn>
+                            :disabled="!canSaveRoom" :loading="saving">Speichern</v-btn>
                     </template>
                     <v-btn v-else type="button" variant="text" @click="$emit('close')">Schließen</v-btn>
                 </v-card-actions>
@@ -62,7 +72,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
 import { rooms, storeRoom, updateRoom } from '@/actions/App/Http/Controllers/Admin/MaturaController'
 import { errorMessage } from './maturaFormat'
@@ -76,6 +86,24 @@ const saving = ref(false)
 const manualTargets = ref({})
 const error = ref('')
 let destroyed = false
+
+const maxRoomCapacity = computed(() => data.value?.max_room_capacity ?? null)
+const roomCapacity = computed(() => {
+    const value = draft.value?.capacity
+
+    return value == null || value === '' ? null : Number(value)
+})
+const canSaveRoom = computed(() => {
+    if (saving.value || !draft.value || !draft.value.name.trim()) return false
+
+    const nameChanged = draft.value.name.trim() !== draft.value.originalName
+    if (!maxRoomCapacity.value) return nameChanged
+
+    const capacity = roomCapacity.value
+    const valid = capacity === null || (Number.isInteger(capacity) && capacity >= 1 && capacity <= maxRoomCapacity.value)
+
+    return valid && (nameChanged || capacity !== draft.value.originalCapacity)
+})
 
 async function loadRooms() {
     if (loading.value) return
@@ -93,7 +121,8 @@ async function loadRooms() {
 
 function editRoom(room = null) {
     const name = room?.name ?? ''
-    draft.value = { id: room?.id ?? null, name, originalName: name }
+    const capacity = room?.capacity ?? null
+    draft.value = { id: room?.id ?? null, name, originalName: name, capacity, originalCapacity: capacity }
     error.value = ''
 }
 
@@ -103,17 +132,18 @@ function cancelEdit() {
 }
 
 async function saveRoom() {
-    if (saving.value || !data.value?.editable || !draft.value) return
-    const { id, originalName } = draft.value
+    if (!data.value?.editable || !canSaveRoom.value) return
+    const { id, originalCapacity } = draft.value
     const name = draft.value.name.trim()
-    if (!name || name === originalName) return
+    const payload = { name }
+    if (maxRoomCapacity.value && roomCapacity.value !== originalCapacity) payload.capacity = roomCapacity.value
 
     saving.value = true
     error.value = ''
     try {
         const { data: result } = id === null
-            ? await axios.post(storeRoom.url(props.session.id), { name })
-            : await axios.patch(updateRoom.url({ matura: props.session.id, room: id }), { name })
+            ? await axios.post(storeRoom.url(props.session.id), payload)
+            : await axios.patch(updateRoom.url({ matura: props.session.id, room: id }), payload)
         if (destroyed) return
         data.value.rooms = id === null ? [...data.value.rooms, result.room]
             : data.value.rooms.map((room) => room.id === id ? result.room : room)
@@ -155,4 +185,9 @@ onBeforeUnmount(() => { destroyed = true })
 .matura-room-list { padding: 0; list-style: none; overflow-wrap: anywhere; }
 .matura-room-list li + li { border-top: 1px solid var(--admin-page-border, #e7e9ef); }
 .matura-room-select { max-width: 100%; min-height: 44px; padding: 4px 8px; border: 1px solid currentColor; border-radius: 4px; appearance: auto; }
+.matura-room-fields--capacity {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 12px;
+}
 </style>

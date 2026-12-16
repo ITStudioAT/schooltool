@@ -55,7 +55,7 @@ export function earlyWarningFolder(course, studentAccountId, warning) {
 
 export function eduFlowWarningReceipt(folder, date) {
     return [
-        'Erst nach separater ausdrücklicher Versandfreigabe und geprüftem Versand erstelle eine PDF „edu.FLOW-Versandbestätigung“. Belege den Versand an beide Eltern und die Kopien an Schüler:in und alle Klassenvorstände einzeln. Falls ein erforderlicher Versand noch ausständig ist, melde den offenen Status und lege noch keine Versandbestätigung ab.',
+        'Erst nach separater ausdrücklicher Versandfreigabe und geprüftem Versand erstelle eine PDF „edu.FLOW-Versandbestätigung“. Belege den edu.FLOW-Versand an beide Eltern und die Schülerkopie im Teilnehmerprotokoll. Belege die separaten Schul-E-Mails an die Klassenvorstände aus „Gesendete Elemente“. Dokumentiere eine Eltern-Kenntnisnahme nur anhand der edu.FLOW-Bestätigung mit Person und Zeitpunkt. Falls ein erforderlicher Versand noch ausständig ist, melde den offenen Status und lege noch keine Versandbestätigung ab.',
         folder
             ? `Lege die Versandbestätigung mit put-receipt aus dem OVH-Skill im privaten Bucket schooltool-prod-eu-par neben dem Sokrates-Original ab. Zielordner ${folder} und eigener Dateiname ${date}-<sha256>-eduflow-versandbestaetigung.pdf. Vergleiche die aufgezeichneten Bytes mit dem frischen Rückabruf.`
             : 'Ermittle den eindeutigen privaten OVH-Ordner des Sokrates-Originals. Melde einen fehlenden Zielnachweis und halte vor der Ablage an.',

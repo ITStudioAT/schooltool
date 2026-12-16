@@ -11,6 +11,7 @@ use App\Models\StudentTimetablePersonalTimetable;
 use App\Models\StudentTimetablePublishedTimetable;
 use App\Models\StudentTimetableSubjectRow;
 use App\Models\StudentTimetableV2State;
+use App\Models\TeachingSchoolHour;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -64,6 +65,46 @@ it('publishes a manual timetable for exactly one selected student', function () 
         ->toBe(2)
         ->and($publishedTimetable->state['activeCourseGroupFilterKeys'])
         ->toBe(['d-1']);
+});
+
+it('rejects storing an overlapping V4 timetable without replacing the saved timetable', function (): void {
+    [$user, $student] = createPublishedTimetableAdminUser();
+    fakePublishedTimetableNameSuffixes(['ABC']);
+    $url = '/api/admin/students-timetables/overview/student-timetable';
+    $this->actingAs($user)->postJson($url, [
+        'student_code' => $student->student_code,
+        'timetable' => publishedTimetablePayload('D1'),
+    ])->assertOk();
+    $original = StudentTimetablePublishedTimetable::query()->sole();
+
+    SchoolTool::query()->where('school_id', $user->school_id)->firstOrFail()
+        ->update(['version_four_features' => ['admin_design' => true]]);
+    TeachingSchoolHour::factory()->create([
+        'school_id' => $user->school_id, 'schoolyear_id' => $user->schoolyear_id,
+        'hour' => 2, 'from' => '09:00', 'until' => '09:45',
+    ]);
+    $workspaceId = '55555555-5555-4555-8555-555555555555';
+    $this->putJson('/api/admin/students-timetables/timetable-v3-state', [
+        'context' => ['workspace_id' => $workspaceId, 'planning_mode' => 'with_student', 'student_code' => $student->student_code],
+        'state' => [
+            'entrySelection' => ['mode' => 'with_student', 'student' => ['studentCode' => $student->student_code]],
+            'weeklyAvailability' => ['closed_days' => [], 'closed_slots' => ['1-2']],
+        ],
+    ])->assertOk();
+    $timetable = publishedTimetablePayload('M1');
+    $course = &$timetable['semesters'][0]['weeks'][0]['hours'][0]['cells'][0]['courses'][0];
+    $course['time_from'] = '08:55';
+    $course['time_until'] = '09:01';
+    $payload = [
+        'workspace_id' => $workspaceId, 'student_code' => $student->student_code,
+        'timetable' => $timetable, 'state' => ['source' => 'timetable-v3'],
+    ];
+
+    $this->postJson($url, $payload)->assertUnprocessable()->assertJsonValidationErrors(['availability']);
+    expect($original->fresh()->timetable)->toEqual($original->timetable);
+
+    $payload['timetable']['semesters'][0]['weeks'][0]['hours'][0]['cells'][0]['courses'][0]['time_until'] = '09:00';
+    $this->postJson($url, $payload)->assertOk();
 });
 
 it('replaces an existing published timetable for the same student', function () {

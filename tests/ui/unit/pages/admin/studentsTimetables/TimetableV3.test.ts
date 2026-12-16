@@ -1322,7 +1322,7 @@ describe('TimetableV3', () => {
 
     it('blocks Saturday courses individually and in bulk until Ja is selected', async () => {
         const source = readFileSync('resources/js/pages/admin/studentsTimetables/timetableV3/TimetableV3.vue', 'utf8')
-        expect(source).toMatch(/v-if="moduleCourseSaturdayDisabled\(course\)"\s+class="[^"]+">\s+Nicht auswählbar: Sa ist auf Nein gesetzt\./)
+        expect(source).toContain('Nicht auswählbar: Sa ist auf Nein gesetzt.')
         const component = (TimetableV3 as any)
         const saturday = { keys: ['sat', 'weekday-part'], timetable_entries: [{ weekday: 6 }, { weekday: 2 }] }
         const weekday = { key: 'weekday', timetable_entries: [{ weekday: 1 }] }
@@ -4106,7 +4106,7 @@ describe('TimetableV3', () => {
         expect(computed.timetablesTruncated.call(summaryContext)).toBe(true)
         expect(source).toContain('Insgesamt wurden <strong>{{ unfilteredMaterializedTimetableCountLabel }}</strong> von')
         expect(source).toContain('{{ totalPossibleTimetableCountLabel }}</strong> möglichen Stundenplänen')
-        expect(source).toContain('gespeichert. Die Optionen verändern diesen Bestand nicht.')
+        expect(source).toContain('v-if="!seppV4">Die Optionen verändern diesen Bestand nicht.')
     })
 
     it('keeps backend calculation module details out of the static manual creation card', () => {
@@ -5389,8 +5389,8 @@ describe('TimetableV3', () => {
         expect(source).toContain(':role="moduleCoursesDialogInteractive ? \'checkbox\' : null"')
         expect(source).toContain("'timetable-v3__module-course--planned': moduleCourseAlreadyPlanned(course)")
         expect(source).toContain(':disabled="moduleCoursesDialogInteractive')
-        expect(source).toContain('? moduleCourseAlreadyPlanned(course) || moduleCourseSaturdayDisabled(course)')
-        expect(source).toContain(':aria-disabled="moduleCourseAlreadyPlanned(course) || moduleCourseSaturdayDisabled(course) ? \'true\' : null"')
+        expect(source).toContain('? moduleCourseAlreadyPlanned(course) || moduleCourseUnavailable(course)')
+        expect(source).toContain(':aria-disabled="moduleCourseAlreadyPlanned(course) || moduleCourseUnavailable(course) ? \'true\' : null"')
         expect(source).toContain('v-if="moduleCoursesDialogInteractive" class="timetable-v3__module-course-check"')
         expect(source).toContain('v-if="moduleCourseAlreadyPlanned(course)"')
         expect(source).toContain('class="timetable-v3__module-course-planned"')

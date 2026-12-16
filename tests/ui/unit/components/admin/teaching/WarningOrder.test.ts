@@ -33,6 +33,10 @@ it('previews all selected cases, records once, and preserves the exact text if c
     expect(preview).toContain('Testperson 1')
     expect(preview).toContain('Testperson 2')
     expect(preview).toContain('gesonderte ausdrückliche Freigabe')
+    expect(preview).toContain('über das zugeordnete Schulpostfach')
+    expect(preview).toContain('in genau einer Sammelmail')
+    expect(preview).toContain('samt ihren jeweiligen geprüften Original-PDFs')
+    expect(preview.match(/Bündle im gesamten Auftrag/g)).toHaveLength(1)
     expect(clipboard).not.toHaveBeenCalled()
     const save = wrapper.findAll('button').find(button => button.text().includes('Mahnungen eintragen'))!
     await Promise.all([save.trigger('click'), save.trigger('click')])

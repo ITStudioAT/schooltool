@@ -5230,7 +5230,8 @@ class RobotTimetableBackendSetupService
 
         return $this->constraintValueSelected($settings, 'availableWeekdays', $weekday)
             && $this->constraintValueSelected($settings, 'availableTimes', $hour)
-            && ! $this->constraintValueSelected($settings, 'excludedWeekdayTimes', "{$weekday}-{$hour}");
+            && ! $this->constraintValueSelected($settings, 'excludedWeekdayTimes', "{$weekday}-{$hour}")
+            && ! in_array((string) ($courseGroup['key'] ?? ''), $settings['constraints']['unavailableCourseGroupKeys'] ?? [], true);
     }
 
     /**
