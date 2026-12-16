@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.57.10
+
+- In SEPP V4 wählt „Ein-Klick Klassenunterricht“ die passenden Unterrichte der hinterlegten Klasse im aktuellen Schulhalbjahr.
+- Leere Stundenplanfelder zeigen passende Angebote ohne Terminüberschneidung an.
+- Superadmins und TT-Admins legen unter „Wochen“ die A- oder B-Zuordnung für die erste Schulwoche fest.
+- Vite wurde auf die Sicherheitsversion 7.3.8 aktualisiert.
+
 ## 3.57.9
 
 - Die Versionsanzeige entspricht wieder dem veröffentlichten Stand. Die Änderungen aus 3.57.8 sind enthalten.

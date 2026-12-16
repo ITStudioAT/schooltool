@@ -973,7 +973,32 @@
                         <span class="timetable-v3__module-group-card-description">{{ group.description }}</span>
                         <span class="timetable-v3__module-group-card-active-mark" aria-hidden="true" />
                     </button>
+                    <button
+                        v-if="showClassSelectionAction"
+                        type="button"
+                        class="timetable-v3__module-group-card timetable-v3__module-group-card--class-selection"
+                        :aria-busy="classSelectionLoading"
+                        :disabled="classSelectionUnavailable"
+                        aria-label="Ein-Klick Klassenunterricht"
+                        aria-describedby="timetable-v3-class-selection-description"
+                        @click="selectClassCourses">
+                        <span class="timetable-v3__module-group-card-topline">
+                            <span class="timetable-v3__module-group-card-icon">
+                                <v-icon icon="mdi-account-group-outline" size="19" />
+                            </span>
+                        </span>
+                        <span class="timetable-v3__module-group-card-title">Ein-Klick Klassenunterricht</span>
+                        <span
+                            id="timetable-v3-class-selection-description"
+                            class="timetable-v3__module-group-card-description">
+                            Ersetzt die bisherige Auswahl
+                        </span>
+                    </button>
                 </div>
+
+                <p v-if="showClassSelectionAction && classSelectionNotice" class="mt-2 mb-0" role="status">
+                    {{ classSelectionNotice }}
+                </p>
 
                 <transition
                     v-if="scheduleCreationMode === 'automatic'"
@@ -988,6 +1013,18 @@
                             ? 'timetable-v3__module-group-panel--main'
                             : `timetable-v3__module-group-panel--${activeModuleSelectionGroup.key}`">
                         <div class="timetable-v3__module-group-panel-actions">
+                            <v-btn
+                                v-if="showClassSelectionAction && activeModuleSelectionGroup.key === 'current'"
+                                class="timetable-v3__class-selection-button text-none"
+                                color="primary"
+                                variant="flat"
+                                min-height="44"
+                                prepend-icon="mdi-account-group-outline"
+                                :loading="classSelectionLoading"
+                                :disabled="classSelectionUnavailable"
+                                @click="selectClassCourses">
+                                Unterricht der Klasse auswählen
+                            </v-btn>
                             <v-btn
                                 size="small"
                                 variant="tonal"
@@ -1431,10 +1468,12 @@
                     :error="timetablePageError"
                     :loading="timetablePageLoading"
                     :loading-direction="timetablePageLoadingDirection"
+                    :open-slot-previews="calculatedOpenSlotPreviews"
                     :page-offset="timetablePageMeta.offset"
                     :selected-index="timetableSelectedIndex"
                     :timetables="timetableCalculationResult?.timetables || []"
                     :total-count="timetablePageMeta.total"
+                    :week-settings-path="weekSettingsPath"
                     @navigate="selectTimetable" />
 
                 <section
@@ -1873,12 +1912,14 @@
                     highlight-multiple-entries
                     :manual-timetable="adoptionDisplayedTimetable"
                     :navigation-visible="false"
+                    :open-slot-previews="adoptionOpenSlotPreviews"
                     :page-offset="timetablePageMeta.offset"
                     :position-visible="false"
                     show-all-hours
                     :selected-index="timetableSelectedIndex"
                     :timetables="adoptionTimetables"
-                    :total-count="timetablePageMeta.total" />
+                    :total-count="timetablePageMeta.total"
+                    :week-settings-path="weekSettingsPath" />
 
                 <div class="timetable-v3__page-actions timetable-v3__page-actions--split">
                     <v-btn
@@ -2049,6 +2090,12 @@
                             </span>
                             <span class="timetable-v3__module-course-copy">
                                 <span class="timetable-v3__module-course-title">{{ moduleCourseTitle(course) }}</span>
+                                <span
+                                    v-if="course.timetable_semester && moduleCourseDialogCourses.some(other => other.title === course.title
+                                        && other.timetable_semester !== course.timetable_semester)"
+                                    class="timetable-v3__module-course-subtitle">
+                                    {{ course.timetable_semester }}. Schulhalbjahr
+                                </span>
                                 <span
                                     v-if="moduleCourseUnavailable(course)"
                                     class="timetable-v3__module-course-subtitle timetable-v3__module-course-unavailable">
@@ -2448,6 +2495,7 @@ import {
     sortTimetableModuleCourses,
 } from './courseLabels'
 import TimetableV3PossibleTimetables from './TimetableV3PossibleTimetables.vue'
+import { canAccessSeppWeeks, SEPP_WEEKS_PATH } from '../weeks/seppWeeksAccess'
 import TimetableV4AvailabilityDialog from './TimetableV4AvailabilityDialog.vue'
 import {
     overviewPdf as downloadStudentTimetableOverviewPdf,
@@ -2506,6 +2554,7 @@ const TIMETABLE_PAGE_LABELS = Object.freeze({
     [TIMETABLE_CREATION_STEP]: '2B',
 })
 const TIMETABLE_RESULT_STEPS = [TIMETABLE_CREATION_STEP, TIMETABLE_ADOPTION_STEP]
+const OPEN_SLOT_MODULE_GROUPS = new Set(['negative', 'previous', 'current', 'additional'])
 const TIMETABLE_ADOPTION_RETURN_STEPS = [MODULE_SELECTION_STEP, TIMETABLE_CREATION_STEP]
 const TIMETABLE_V3_SELECTION_PATH = '/admin/students-timetables/timetable-v3/overview'
 const TIMETABLE_V3_MODULE_SELECTION_PATH = '/admin/students-timetables/timetable-v3/modules'
@@ -2754,6 +2803,39 @@ function timetableEntryDates(entry) {
     return [...new Set((Array.isArray(entry?.dates) ? entry.dates : [])
         .map(date => String(date || '').trim())
         .filter(Boolean))]
+}
+
+function timetableEntryCalendarDates(entry) {
+    const dates = timetableEntryDates(entry).map((date) => {
+        if (/^\d{4}-\d{2}-\d{2}$/u.test(date)) return date
+
+        const parts = date.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/u)
+        if (!parts) return null
+
+        const [, day, month, year] = parts
+
+        return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`
+    })
+
+    return dates.includes(null) ? [] : [...new Set(dates)]
+}
+
+function timetableEntryMeetings(entry) {
+    const dates = timetableEntryCalendarDates(entry)
+    if (!entry.meeting_times?.length || !dates.length) return [{ ...entry, dates }]
+
+    return dates.flatMap((date) => {
+        const meetings = entry.meeting_times.filter(meeting => meeting.date === date)
+
+        return meetings.length ? meetings.map(({ from, until }) => ({
+            ...entry,
+            dates: [date],
+            starts_at: from,
+            ends_at: until,
+            time_from: from,
+            time_until: until,
+        })) : [{ ...entry, dates: [date] }]
+    })
 }
 
 function timetableEntriesOverlap(firstEntry, secondEntry) {
@@ -3034,6 +3116,7 @@ function savedTimetableForManualEditor(timetable, source) {
                         const entryKey = `saved-${source}-${entryIndex}`
                         const courseGroup = {
                             key: entryKey,
+                            source_course_group_key: String(course?.course_group_key || '').trim(),
                             dates,
                             display_label: identifier || label,
                             ends_at: endsAt,
@@ -3041,6 +3124,10 @@ function savedTimetableForManualEditor(timetable, source) {
                             module_code: code,
                             recurrence_interval: Number(course?.recurrence_interval || 0) || null,
                             recurrence_label: String(course?.recurrence_label || course?.details || '').trim(),
+                            ...(Object.hasOwn(course || {}, 'sepp_week') ? {
+                                sepp_week: course.sepp_week,
+                                sepp_week_problem: course.sepp_week_problem,
+                            } : {}),
                             starts_at: startsAt,
                             subject: code,
                             weekday,
@@ -3077,13 +3164,17 @@ function timetableEntryCourseKey(entry) {
     return String(entry?.courseGroup?.key || entry?.key || '').trim()
 }
 
+function timetableSlotEntries(slot) {
+    return [
+        slot,
+        ...(Array.isArray(slot?.sameSlotEntries) ? slot.sameSlotEntries : []),
+        ...(Array.isArray(slot?.conflicts) ? slot.conflicts : []),
+    ].filter(entry => entry && typeof entry === 'object' && !Array.isArray(entry))
+}
+
 function timetableCourseKeys(timetable) {
     return [...new Set(Object.values(timetable?.slots || {})
-        .flatMap((slot) => [
-            slot,
-            ...(Array.isArray(slot?.sameSlotEntries) ? slot.sameSlotEntries : []),
-            ...(Array.isArray(slot?.conflicts) ? slot.conflicts : []),
-        ])
+        .flatMap(timetableSlotEntries)
         .map(entry => timetableEntryCourseKey(entry))
         .filter(Boolean))]
 }
@@ -3213,6 +3304,17 @@ function normalizedTimetableCalculationProgressPhase(value) {
     const phase = String(value || '').trim()
 
     return TIMETABLE_CALCULATION_PROGRESS_PHASES.includes(phase) ? phase : 'checking'
+}
+
+function exactStringListMatches(firstValues, secondValues) {
+    if (!Array.isArray(firstValues) || !Array.isArray(secondValues)) return false
+
+    const first = firstValues.map(value => String(value || '').trim()).filter(Boolean).sort()
+    const second = secondValues.map(value => String(value || '').trim()).filter(Boolean).sort()
+
+    return first.length === firstValues.length && second.length === secondValues.length
+        && new Set(first).size === first.length && new Set(second).size === second.length
+        && first.length === second.length && first.every((value, index) => value === second[index])
 }
 
 function planningSelectionValuesMatch(storedValues, currentValues) {
@@ -3596,6 +3698,8 @@ export default {
             manualModuleCatalogView: MANUAL_STUDENT_MODULE_CATALOG,
             selectedModuleKeys: [],
             selectedCourseKeys: [],
+            classSelectionLoading: false,
+            classSelectionNotice: '',
             manualSelectedCourseKeys: [],
             manualPendingCourseKeys: [],
             adoptionRemovedCourseKeys: [],
@@ -3656,12 +3760,52 @@ export default {
         seppV4() {
             return this.config?.admin_tile_navigation_enabled === true
         },
+        showClassSelectionAction() {
+            return this.seppV4 && this.planningMode === WITH_STUDENT && this.scheduleCreationMode === AUTOMATIC_TIMETABLE
+        },
+        currentClassModuleGroup() {
+            return this.moduleSelectionGroups.find(group => group.key === 'current')
+        },
+        classSelectionUnavailable() {
+            return !this.selectedStudentCode || !this.currentClassModuleGroup || this.classSelectionLoading
+                || this.isSavingState || this.isLoadingState || this.studentSelectionDetailsLoading
+        },
+        weekSettingsPath() {
+            return canAccessSeppWeeks(this.config) ? SEPP_WEEKS_PATH : ''
+        },
         availabilityControlDisabled() {
             return !this.availability || this.isLoadingState || this.isSavingState
                 || this.timetablePageLoading || this.timetableCalculationStatus === 'calculating'
         },
         blockedCourseKeys() {
             return new Set(this.availability?.blocked_course_keys ?? [])
+        },
+        openSlotPreviewReady() {
+            return this.seppV4 && this.planningMode === WITH_STUDENT && this.selectedStudentCode
+                && this.studentSelectionDetailsCode === this.selectedStudentCode && !this.studentSelectionDetailsLoading
+                && !this.studentSelectionDetailsError && !this.isLoadingState && Boolean(this.availability)
+        },
+        openSlotCandidateCourses() {
+            const adjustments = this.availability?.course_schedule_adjustments || {}
+
+            return this.moduleSelectionGroups
+                .filter(group => OPEN_SLOT_MODULE_GROUPS.has(group.key))
+                .flatMap(group => group.modules.flatMap(module => module.courses.map(course => ({
+                    group: group.label,
+                    course,
+                    module,
+                    keys: normalizedCourseSelectionKeys(course),
+                    entries: normalizedCourseTimetableEntries(course)
+                        .filter(entry => adjustments[entry.key] !== null)
+                        .map(entry => ({ ...entry, ...adjustments[entry.key] })),
+                }))))
+                .filter(({ keys, entries }) => keys.length > 0 && keys.every(key => entries.some(entry => entry.key === key)))
+        },
+        calculatedOpenSlotPreviews() {
+            return this.timetablePageLoading ? null : this.openSlotPreviews(this.selectedTimetableResult)
+        },
+        adoptionOpenSlotPreviews() {
+            return this.openSlotPreviews(this.adoptionDisplayedTimetable, this.adoptionPlacedCourseKeys)
         },
         selectedSchoolyear() {
             return this.config?.selected_schoolyear || {}
@@ -4396,6 +4540,79 @@ export default {
 
     methods: {
         timetableVariantCountLabel,
+        openSlotPreviews(timetable, placedCourseKeys = []) {
+            if (!timetable || !this.openSlotPreviewReady) return null
+
+            const previews = new Map()
+            for (const [weekday, hours] of Object.entries(this.availability.grid || {})) {
+                for (const hour of Object.keys(hours)) previews.set(`${weekday}-${hour}`, [])
+            }
+
+            const occupiedEntries = Object.entries(timetable.slots || {}).flatMap(([slotKey, slot]) => {
+                const [weekday, hour] = slotKey.split('-').map(Number)
+
+                return timetableSlotEntries(slot).map((entry) => {
+                    const key = entry.courseGroup?.source_course_group_key || timetableEntryCourseKey(entry)
+                    const adjustment = this.availability.course_schedule_adjustments?.[key]
+
+                    return { weekday, hour, ...entry.courseGroup, key, meeting_times: adjustment?.meeting_times }
+                })
+            })
+            const placedKeys = new Set([...placedCourseKeys, ...occupiedEntries.map(entry => entry.key)])
+            const occupiedMeetings = occupiedEntries.flatMap(timetableEntryMeetings)
+            const secondTermStart = String(this.selectedSchoolyear.sem_2_start || '').slice(0, 10)
+            const timetableTerms = new Set(occupiedEntries.flatMap((entry) => {
+                const semester = Number(entry.semester)
+                if (semester === 1 || semester === 2) return [semester]
+
+                return secondTermStart
+                    ? timetableEntryCalendarDates(entry).map(date => date < secondTermStart ? 1 : 2)
+                    : []
+            }))
+            const seenOffers = new Set()
+            for (const { group, course, module, keys, entries } of this.openSlotCandidateCourses) {
+                const offerKey = [...keys].sort().join('|')
+                if (seenOffers.has(offerKey)
+                    || keys.some(key => this.blockedCourseKeys.has(key) || placedKeys.has(key))) continue
+
+                const semester = Number(course.timetable_semester)
+                if (timetableTerms.size && (semester === 1 || semester === 2) && !timetableTerms.has(semester)) continue
+                const meetings = entries.flatMap(timetableEntryMeetings)
+                if (meetings.some((meeting, index) => (
+                    occupiedMeetings.some(occupied => timetableEntriesOverlap(meeting, occupied))
+                    || meetings.slice(index + 1).some(other => timetableEntriesOverlap(meeting, other))
+                ))) continue
+
+                seenOffers.add(offerKey)
+                const matchingSlots = new Map()
+                for (const entry of meetings) {
+                    const slotKey = `${entry.weekday}-${entry.hour}`
+                    const times = [entry.starts_at || entry.time_from, entry.ends_at || entry.time_until]
+                        .map(time => String(time || '').slice(0, 5))
+                        .filter(Boolean)
+                        .join('–')
+                    const details = [times, entry.recurrence_label].filter(Boolean).join(' · ')
+                    if (!matchingSlots.has(slotKey)) matchingSlots.set(slotKey, new Set())
+                    if (details) matchingSlots.get(slotKey).add(details)
+                }
+
+                const title = canonicalTimetableCourseLabel(course.title, module.code)
+                const name = this.moduleDisplayName(module)
+                for (const [slotKey, details] of matchingSlots) {
+                    if (!previews.has(slotKey)) previews.set(slotKey, [])
+                    previews.get(slotKey).push({
+                        key: offerKey,
+                        title,
+                        name: name === title || name === this.moduleDisplayCode(module) ? '' : name,
+                        group,
+                        semester,
+                        details: [...details],
+                    })
+                }
+            }
+
+            return previews
+        },
         manualTimetablePdfHours(timetable) {
             const bookedHours = new Set()
 
@@ -4413,16 +4630,9 @@ export default {
             const slot = timetable?.slots?.[`${weekday}-${hour}`]
             if (!slot || typeof slot !== 'object' || Array.isArray(slot)) return []
 
-            const entries = [
-                slot,
-                ...(Array.isArray(slot.sameSlotEntries) ? slot.sameSlotEntries : []),
-                ...(Array.isArray(slot.conflicts) ? slot.conflicts : []),
-            ]
             const seenEntryKeys = new Set()
 
-            return entries.filter((entry, index) => {
-                if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
-
+            return timetableSlotEntries(slot).filter((entry, index) => {
                 const entryKey = String(entry.courseGroup?.key || entry.key || `entry-${index}`).trim()
                 if (seenEntryKeys.has(entryKey)) return false
 
@@ -5227,25 +5437,6 @@ export default {
                 || (parameters.student_code ?? null) !== expectedStudentCode
             ) return false
 
-            const exactStringListMatches = (firstValues, secondValues) => {
-                if (!Array.isArray(firstValues) || !Array.isArray(secondValues)) return false
-
-                const normalizedFirstValues = firstValues
-                    .map(value => String(value || '').trim())
-                    .filter(Boolean)
-                    .sort()
-                const normalizedSecondValues = secondValues
-                    .map(value => String(value || '').trim())
-                    .filter(Boolean)
-                    .sort()
-
-                return normalizedFirstValues.length === firstValues.length
-                    && normalizedSecondValues.length === secondValues.length
-                    && new Set(normalizedFirstValues).size === normalizedFirstValues.length
-                    && new Set(normalizedSecondValues).size === normalizedSecondValues.length
-                    && normalizedFirstValues.length === normalizedSecondValues.length
-                    && normalizedFirstValues.every((value, index) => value === normalizedSecondValues[index])
-            }
             const persistedModuleKeys = modules.map(module => module?.selection_key)
             const persistedModuleCourseKeys = modules
                 .flatMap(module => Array.isArray(module?.selected_course_keys) ? module.selected_course_keys : [])
@@ -6255,6 +6446,7 @@ export default {
             this.saturdayDeselectedCourseKeys = []
             this.moduleOptionsIncludeSaturday = true
             this.selectedCourseKeys = []
+            this.classSelectionNotice = ''
             this.manualSelectedCourseKeys = []
             this.manualPendingCourseKeys = []
             this.adoptionRemovedCourseKeys = []
@@ -6283,6 +6475,7 @@ export default {
                 .map(([key, value]) => [key, value ?? '']))
         },
         applySelectedStudentInformation(studentInformation, selectionContextCode) {
+            this.classSelectionNotice = ''
             const studentCode = this.selectedStudentCode
 
             if (studentCode) {
@@ -7006,6 +7199,87 @@ export default {
             this.moduleSelectionLimitMessage = ''
             await this.saveState()
         },
+        async selectClassCourses() {
+            if (!this.showClassSelectionAction || this.classSelectionUnavailable) return
+
+            const studentCode = this.selectedStudentCode
+            const group = this.currentClassModuleGroup
+
+            const workspace = this.workspaceId
+            const schoolyear = this.selectedSchoolyear.id
+            const selection = this.planningSelectionForRequest(studentCode)
+            const previousModules = this.selectedModuleKeys
+            const previousCourses = this.selectedCourseKeys
+            const samePlanning = () => this.showClassSelectionAction && this.currentStep === MODULE_SELECTION_STEP
+                && this.workspaceId === workspace && this.selectedStudentCode === studentCode
+                && this.selectedSchoolyear.id === schoolyear && this.currentClassModuleGroup === group
+                && planningSelectionValuesMatch(selection, this.planningSelectionForRequest(studentCode))
+
+            this.classSelectionLoading = true
+            this.classSelectionNotice = ''
+            try {
+                const url = loadV3StudentInformation.url({ query: { student_code: studentCode, class_selection: 1 } })
+                const { data } = await axios.get(url, { params: { selection } })
+                if (!samePlanning() || this.selectedModuleKeys !== previousModules || this.selectedCourseKeys !== previousCourses) return
+
+                const result = data.data
+                if (result.message) {
+                    this.classSelectionNotice = result.message
+                    return
+                }
+
+                const groups = new Map(result.modules.map(item => [item.module_key, new Set(item.course_keys)]))
+                const blockedKeys = this.blockedCourseKeys
+                const moduleKeys = []
+                const courseKeys = new Set()
+                for (const module of group.modules) {
+                    const allowedKeys = groups.get(module.selection_key)
+                    if (!allowedKeys) continue
+
+                    const availableKeys = module.courses.flatMap(course => {
+                        const keys = normalizedCourseSelectionKeys(course)
+                        return keys.length && keys.every(key => allowedKeys.has(key) && !blockedKeys.has(key)) ? keys : []
+                    })
+                    if (!availableKeys.length) continue
+
+                    moduleKeys.push(module.selection_key)
+                    availableKeys.forEach(key => courseKeys.add(key))
+                }
+
+                if (!this.availability || !moduleKeys.length) {
+                    this.classSelectionNotice = this.availability
+                        ? 'Mit den gespeicherten freien Zeiten stehen keine vollständigen passenden Angebote zur Verfügung.'
+                        : 'Die freien Zeiten konnten für diese Planung nicht geprüft werden.'
+                    return
+                }
+
+                const nextCourses = [...courseKeys]
+                const changed = !exactStringListMatches(moduleKeys, previousModules) || !exactStringListMatches(nextCourses, previousCourses)
+                if (changed) {
+                    this.selectedModuleKeys = moduleKeys
+                    this.selectedCourseKeys = nextCourses
+                    this.moduleSelectionLimitMessage = ''
+                    const selectedModules = this.selectedModuleKeys
+                    const selectedCourses = this.selectedCourseKeys
+                    if (!await this.saveState()) {
+                        if (samePlanning() && this.selectedModuleKeys === selectedModules && this.selectedCourseKeys === selectedCourses) {
+                            this.selectedModuleKeys = previousModules
+                            this.selectedCourseKeys = previousCourses
+                            this.classSelectionNotice = 'Die Klassenauswahl konnte nicht gespeichert werden.'
+                        }
+                        return
+                    }
+                    if (!samePlanning()) return
+
+                    this.resetTimetableCalculation()
+                }
+                this.classSelectionNotice = `${moduleKeys.length} ${moduleKeys.length === 1 ? 'Modul' : 'Module'} für ${result.class} im ${result.term}. Schulhalbjahr ausgewählt.`
+            } catch {
+                if (samePlanning()) this.classSelectionNotice = 'Der Unterricht der Klasse konnte nicht geladen werden.'
+            } finally {
+                this.classSelectionLoading = false
+            }
+        },
         async deselectAllModulesInGroup(group) {
             const moduleSelectionKeys = this.moduleSelectionKeysForGroup(group)
             const courseSelectionKeys = this.courseSelectionKeysForGroup(group)
@@ -7366,6 +7640,17 @@ export default {
 </script>
 
 <style scoped>
+.timetable-v3__class-selection-button {
+    min-width: 0;
+    max-width: 100%;
+    letter-spacing: 0;
+}
+
+.timetable-v3__class-selection-button :deep(.v-btn__content) {
+    min-width: 0;
+    white-space: normal;
+}
+
 .timetable-v3 {
     display: flex;
     min-width: 0;
@@ -9012,10 +9297,27 @@ button.timetable-v3__student-data-field:focus-visible {
 }
 
 .timetable-v3__module-group-card--main,
+.timetable-v3__module-group-card--class-selection,
 .timetable-v3__module-group-panel--main {
     --module-group-accent: #2563eb;
     --module-group-accent-rgb: 37, 99, 235;
     --module-group-soft: #eff6ff;
+}
+
+.timetable-v3__module-group-card--class-selection {
+    background: var(--module-group-soft);
+}
+
+.timetable-v3__module-group-card--class-selection .timetable-v3__module-group-card-title {
+    white-space: normal;
+}
+
+.timetable-v3__module-group-card--class-selection:disabled {
+    opacity: 0.62;
+    cursor: default;
+    border-color: rgba(203, 213, 225, 0.9);
+    box-shadow: none;
+    transform: none;
 }
 
 .timetable-v3__module-group-card-topline {

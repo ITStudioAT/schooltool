@@ -44,6 +44,204 @@ for (const viewport of viewports) {
         })
 
         if ([390, 1280].includes(viewport.width)) {
+            test('both class selection actions choose the same allowed offers without duplicate saves', async ({ page }, testInfo) => {
+                test.setTimeout(60_000)
+                await page.route('https://**', route => route.abort())
+                let saves = 0
+                let noOffers = false
+                await page.route('**/api/admin/students-timetables/timetable-v3/student-information?**', route => {
+                    const query = new URL(route.request().url()).searchParams
+                    expect(query.get('student_code')).toBe('test-2c')
+                    expect(query.get('class_selection')).toBe('1')
+                    return route.fulfill({ json: { data: noOffers
+                        ? { class: '2C', term: 1, modules: [], message: 'Für 2C gibt es keine zugeordneten Angebote in den aktuellen Modulen.' }
+                        : { class: '2C', term: 1, message: null, modules: [
+                            { module_key: 'current:E2', course_keys: ['e2-class', 'e2-class-alt', 'e2-blocked'] },
+                            { module_key: 'current:D2', course_keys: ['d2-shared'] },
+                        ] } } })
+                })
+                await page.route('**/api/admin/students-timetables/timetable-v3-state', route => {
+                    const { state } = route.request().postDataJSON()
+                    expect(state.moduleSelection.selectedKeys).toEqual(['current:E2', 'current:D2'])
+                    expect(state.moduleSelection.selectedCourseKeys).toEqual(['e2-class', 'e2-class-alt', 'd2-shared'])
+                    saves += 1
+                    return route.fulfill({ json: { data: { state, availability: {
+                        grid: {}, settings: { closed_days: [], closed_slots: ['2-10'] }, blocked_course_keys: ['e2-blocked'],
+                    } } } })
+                })
+                await page.goto('/?scenario=admin-class-selection', { waitUntil: 'domcontentloaded' })
+                await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                const cards = page.locator('.timetable-v3__module-group-cards')
+                const tile = cards.getByRole('button', { name: 'Ein-Klick Klassenunterricht', exact: true })
+                for (const [index, title] of ['Abgeschlossene', 'Negative', 'Fehlende', 'Aktuelle', 'Vorziehen', 'Ein-Klick Klassenunterricht'].entries()) {
+                    await expect(cards.getByRole('button').nth(index)).toContainText(title)
+                }
+                expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width)
+
+                const action = page.getByRole('button', { name: 'Unterricht der Klasse auswählen' })
+                const message = page.getByText('2 Module für 2C im 1. Schulhalbjahr ausgewählt.')
+                const advance = cards.getByRole('button', { name: /Vorziehen/ })
+                await advance.click()
+                await expect(action).toHaveCount(0)
+                await tile.press('Enter')
+                await expect(message).toBeVisible()
+                await expect(advance).toHaveAttribute('aria-pressed', 'true')
+                expect(saves).toBe(1)
+
+                await cards.getByRole('button', { name: /Aktuelle/ }).click()
+                const group = page.locator('#timetable-v3-module-group-panel')
+                await expect(group.getByRole('button', { name: /Englisch/ })).toHaveAttribute('aria-pressed', 'true')
+                await expect(group.getByRole('button', { name: /Deutsch/ })).toHaveAttribute('aria-pressed', 'true')
+                await cards.screenshot({ path: testInfo.outputPath('sepp-ein-klick-klassenunterricht.png'), animations: 'disabled' })
+                await action.click()
+                await expect(message).toBeVisible()
+                expect(saves).toBe(1)
+
+                await page.reload({ waitUntil: 'domcontentloaded' })
+                await action.click()
+                await expect(message).toBeVisible()
+                expect(saves).toBe(2)
+                await tile.press('Space')
+                await expect(message).toBeVisible()
+                expect(saves).toBe(2)
+
+                noOffers = true
+                await tile.click()
+                await expect(page.getByText('Für 2C gibt es keine zugeordneten Angebote in den aktuellen Modulen.')).toBeVisible()
+                await expect(group.getByRole('button', { name: /Englisch/ })).toHaveAttribute('aria-pressed', 'true')
+                expect(saves).toBe(2)
+
+                await page.goto('/?scenario=admin-class-selection&classic', { waitUntil: 'domcontentloaded' })
+                await expect(group.getByRole('button', { name: 'Alle auswählen', exact: true })).toBeVisible()
+                await expect(action).toHaveCount(0)
+                await expect(tile).toHaveCount(0)
+            })
+        }
+
+        if (viewport.width === 1280) {
+            test('shows and opens Weeks only for Superadmin and TT-Admin', async ({ page }) => {
+                test.setTimeout(60_000)
+                await page.route('https://**', route => route.abort())
+                let weekRequests = 0
+                await page.route('**/api/admin/**', async route => {
+                    if (!route.request().url().endsWith('/students-timetables/weeks')) {
+                        await route.abort()
+                        return
+                    }
+                    weekRequests++
+                    await route.fulfill({ json: { data: {
+                        schoolyear: '2026/27', schoolyear_id: 1, monday: '2026-09-07', first_week: 'A',
+                        earliest_monday: '2026-09-07', latest_monday: '2027-06-28',
+                    } } })
+                })
+                for (const role of ['super_admin', 'studentstimetables_admin']) {
+                    await page.goto(`/?scenario=admin-week-menu&role=${role}`, { waitUntil: 'domcontentloaded' })
+                    await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                    await expect(page.getByRole('heading', { name: 'Erste Schulwoche' })).toBeVisible()
+                    const tabs = page.locator('.st-nav__buttons').getByRole('button')
+                    await expect(tabs.nth(5)).toHaveText('Lehrer:innen')
+                    await expect(tabs.nth(6)).toHaveText('Wochen')
+                }
+                expect(weekRequests).toBe(2)
+                for (const context of ['role=admin', 'role=studentstimetables_moderator', 'role=studentstimetables_admin&classic']) {
+                    await page.goto(`/?scenario=admin-week-menu&${context}`, { waitUntil: 'domcontentloaded' })
+                    await expect(page).toHaveURL(/\/admin\/students-timetables\/timetable-v3\/overview$/)
+                    await expect(page.getByText('Wochen', { exact: true })).toHaveCount(0)
+                    await expect(page.getByRole('heading', { name: 'Erste Schulwoche' })).toHaveCount(0)
+                }
+                expect(weekRequests).toBe(2)
+            })
+
+            test('updates free-slot offerings after a manual lesson is removed', async ({ page }) => {
+                test.setTimeout(60_000)
+                await page.route('https://**', route => route.abort())
+                let saves = 0
+                await page.route('**/api/admin/**', async route => {
+                    if (route.request().method() !== 'PUT' || !route.request().url().endsWith('/timetable-v3-state')) {
+                        await route.abort()
+                        return
+                    }
+                    saves++
+                    const { state } = route.request().postDataJSON()
+                    const availability = await page.evaluate(() => JSON.parse(
+                        sessionStorage.getItem('sepp-fixture-open-slot-availability') || '{}',
+                    ))
+                    await route.fulfill({ json: { data: { state, availability } } })
+                })
+                await page.goto('/?scenario=admin-creation&open-slots&manual', { waitUntil: 'domcontentloaded' })
+                const slot = page.getByRole('button', { name: 'Mögliche Unterrichte: Montag, 11. Stunde' })
+                const preview = page.getByRole('tooltip')
+                await slot.hover()
+                await expect(preview.getByText('E2 – Wechselgruppe')).toBeVisible()
+                await expect(preview.getByText('M2 – Konflikt am zweiten Termin')).toHaveCount(0)
+                expect(saves).toBe(0)
+
+                await page.getByRole('button', { name: 'D1 aus dem manuellen Stundenplan entfernen' }).click()
+                await expect(page.getByRole('button', { name: 'Mögliche Unterrichte: Dienstag, 10. Stunde' })).toBeVisible()
+                await slot.hover()
+                await expect(preview.getByText('M2 – Konflikt am zweiten Termin')).toBeVisible()
+                expect(saves).toBe(1)
+            })
+        }
+
+        if ([390, 1280].includes(viewport.width)) {
+            test('previews only conflict-free student offerings in empty V4 slots', async ({ page }, testInfo) => {
+                test.setTimeout(60_000)
+                await page.route('https://**', route => route.abort())
+                const requests: string[] = []
+                await page.route('**/api/admin/**', async route => {
+                    requests.push(route.request().method())
+                    await route.abort()
+                })
+                const scenario = '/?scenario=admin-creation&open-slots'
+                await page.goto(scenario, { waitUntil: 'domcontentloaded' })
+                await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                await page.evaluate(async () => { await document.fonts.ready })
+                const emptySlot = page.getByRole('button', { name: 'Mögliche Unterrichte: Montag, 11. Stunde' })
+                const occupiedSlot = page.getByRole('button', { name: 'Mögliche Unterrichte: Dienstag, 10. Stunde' })
+                await expect(occupiedSlot).toHaveCount(0)
+                await page.getByRole('table').evaluate(table => table.scrollIntoView({ block: 'start', behavior: 'instant' }))
+                await emptySlot.hover()
+                const preview = page.getByRole('tooltip')
+                await expect(preview).toBeVisible()
+                await expect(preview.getByText('GW2 – Montag')).toBeInViewport()
+                await expect(preview.getByText('Fehlende · 1. Schulhalbjahr')).toBeVisible()
+                await expect(preview.getByText('E2 – Wechselgruppe')).toBeVisible()
+                await expect(preview.getByText('2-wöchig · B-Woche')).toBeVisible()
+                await expect(preview.getByText('GSK3 – Montag')).toBeInViewport()
+                await expect(preview.getByRole('listitem')).toHaveCount(3)
+                await expectContainedLayout(page)
+                await page.screenshot({ path: testInfo.outputPath('sepp-freie-stunde-vorschau.png'), animations: 'disabled' })
+
+                await page.keyboard.press('Escape')
+                await expect(preview).toBeHidden()
+                await page.getByRole('button', { name: 'Mögliche Unterrichte: Donnerstag, 11. Stunde' }).focus()
+                await expect(preview.getByText('Keine passenden Unterrichte für diese Stunde.')).toBeVisible()
+                const friday = page.getByRole('button', { name: 'Mögliche Unterrichte: Freitag, 11. Stunde' })
+                await page.keyboard.press('Escape')
+                await friday.hover()
+                await expect(preview.getByText('GW2 – Ohne abgesagten Termin')).toBeVisible()
+                await expect(preview.getByText('GW2 – Verschobene Uhrzeit')).toHaveCount(0)
+                await page.getByRole('button', { name: 'Nächster Stundenplan' }).click()
+                await expect(page.getByText('2 von 2', { exact: true })).toBeVisible()
+                await page.getByRole('table').evaluate(table => table.scrollIntoView({ block: 'start', behavior: 'instant' }))
+                await emptySlot.hover()
+                await expect(preview.getByText('M2 – Konflikt am zweiten Termin')).toBeVisible()
+                await expect(preview.getByText('Negative · 1. Schulhalbjahr')).toBeVisible()
+                await expect(preview.getByRole('listitem')).toHaveCount(5)
+                await expect(preview.getByText(/Gesperrter Zusatztermin|Nur im Sommer|Schon bestanden|Nicht mehr aktiv/)).toHaveCount(0)
+                await friday.hover()
+                await expect(preview.getByText('GW2 – Verschobene Uhrzeit')).toBeVisible()
+                expect(requests).toEqual([])
+
+                await page.goto(`${scenario}&classic`, { waitUntil: 'domcontentloaded' })
+                await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true')
+                await expect(page.getByRole('table', { name: 'Stundenplan 1 von 2' })).toBeVisible()
+                await expect(emptySlot).toHaveCount(0)
+            })
+        }
+
+        if ([390, 1280].includes(viewport.width)) {
             test('Freie Zeiten saves day and individual lesson changes and restores them on reload', async ({ page }) => {
                 test.setTimeout(60_000)
                 const errors: string[] = []

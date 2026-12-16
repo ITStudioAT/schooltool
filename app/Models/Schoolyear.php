@@ -14,6 +14,8 @@ use Illuminate\Support\Facades\Schema;
  * @property string|null $from
  * @property string|null $until
  * @property string|null $sem_2_start
+ * @property string|null $sepp_first_week_monday
+ * @property string|null $sepp_first_week
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  *

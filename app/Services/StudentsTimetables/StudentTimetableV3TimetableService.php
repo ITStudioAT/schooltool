@@ -417,12 +417,16 @@ class StudentTimetableV3TimetableService
         $studentCode = $this->studentCode($parameters);
         $planningMode = $this->planningMode($parameters, $studentCode);
         $selectionOverride = $this->selectionOverride($parameters);
+        $versionFour = ($parameters['sepp_v4'] ?? false) === true;
         $information = $this->studentInformationService->informationForStudent(
             $authUser,
             $studentCode,
             $selectionOverride,
             $seedCompactSubjectPlanIfMissing,
-            includeAllSelectableModules: true,
+            ...[
+                'includeAllSelectableModules' => true,
+                ...($versionFour && $studentCode !== null ? ['separateTimetableTerms' => true] : []),
+            ],
         );
 
         if ($progressCallback !== null) {
@@ -439,7 +443,6 @@ class StudentTimetableV3TimetableService
             ...$this->parameterCourseKeys($parameters),
         ], 'selected_course_keys', 500, 255);
         $resolvedCourses = $this->resolvedCourseSelection($selectedModules, $selectedCourseKeys);
-        $versionFour = ($parameters['sepp_v4'] ?? false) === true;
         $availability = $versionFour ? app(StudentTimetableV4Availability::class) : null;
         $activeCourseGroups = $availability?->courseGroups($authUser)
             ?? $this->rememberedTtEntryService->activeCourseGroupsForUser($authUser, $this->overviewService->courseGroupsForUser($authUser));
@@ -1242,6 +1245,11 @@ class StudentTimetableV3TimetableService
         $parameters = $timetable->parameters ?? [];
         $normalizedFilters = $this->timetableFilterService->normalize($filters);
         $unfilteredTotal ??= $timetablePage['total'];
+        $items = $timetablePage['items'];
+        if (($parameters['sepp_v4'] ?? false) === true) {
+            $year = Schoolyear::query()->where('school_id', $timetable->school_id)->find($timetable->schoolyear_id);
+            $items = (new StudentTimetableV4WeekCycle($year))->present($items);
+        }
 
         return [
             'id' => (int) $timetable->id,
@@ -1256,7 +1264,7 @@ class StudentTimetableV3TimetableService
             'modules' => $timetable->modules ?? [],
             'parameters' => $parameters,
             'summary' => $timetable->summary ?? [],
-            'timetables' => $timetablePage['items'],
+            'timetables' => $items,
             'timetables_meta' => $this->timetablePageMeta(
                 $timetablePage['total'],
                 $unfilteredTotal,

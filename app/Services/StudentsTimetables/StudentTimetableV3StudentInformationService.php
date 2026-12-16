@@ -5,8 +5,10 @@ namespace App\Services\StudentsTimetables;
 use App\Enums\StudentTimetableModuleSelectionGroup;
 use App\Enums\StudentTimetableStudyProgram;
 use App\Models\Import116;
+use App\Models\Schoolyear;
 use App\Models\StudentTimetableSubjectRow;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -85,6 +87,7 @@ class StudentTimetableV3StudentInformationService
         array $selectionOverride = [],
         bool $seedCompactSubjectPlanIfMissing = false,
         bool $includeAllSelectableModules = false,
+        bool $separateTimetableTerms = false,
     ): array {
         $calculation = $this->studentSelectionCalculation(
             $user,
@@ -92,6 +95,7 @@ class StudentTimetableV3StudentInformationService
             $selectionOverride,
             $seedCompactSubjectPlanIfMissing,
             $includeAllSelectableModules,
+            separateTimetableTerms: $separateTimetableTerms,
         );
         $studyInformation = $calculation['study_information'];
         $studyProgram = $calculation['study_program'];
@@ -167,6 +171,7 @@ class StudentTimetableV3StudentInformationService
         bool $includeAllSelectableModules,
         ?StudentTimetableStudyProgram $precalculatedStudyProgram = null,
         bool $includeModuleCourses = true,
+        bool $separateTimetableTerms = false,
     ): array {
         $hasCompleteSelectionOverride = $selectionOverride !== []
             && collect(self::INFORMATION_KEYS)
@@ -205,6 +210,7 @@ class StudentTimetableV3StudentInformationService
         );
         $moduleSelectionGroups = $this->moduleSelectionGroups(
             (array) ($selectionSummary['module_selection_groups'] ?? []),
+            $separateTimetableTerms,
         );
 
         return [
@@ -221,6 +227,7 @@ class StudentTimetableV3StudentInformationService
         string $studentCode,
         string $schoolLevel,
         array $selectionOverride = [],
+        bool $separateTimetableTerms = false,
     ): array {
         $schoolyearId = (int) $user->schoolyear_id;
         $student = Import116::query()
@@ -264,7 +271,94 @@ class StudentTimetableV3StudentInformationService
             'attendance_year' => $restoresOriginalSchoolLevel ? $originalAttendanceYear : null,
         ])->save();
 
-        return $this->informationForStudent($user, $studentCode, $selectionOverride);
+        return $this->informationForStudent($user, $studentCode, $selectionOverride, separateTimetableTerms: $separateTimetableTerms);
+    }
+
+    /**
+     * @return array{class: ?string, term: ?int, modules: list<array{module_key: string, course_keys: list<string>}>, message: ?string}
+     */
+    public function classSelectionForStudent(User $user, string $studentCode, array $selection): array
+    {
+        $student = Import116::query()
+            ->where('school_id', $user->school_id)
+            ->where('schoolyear_id', $user->schoolyear_id)
+            ->whereNotNull('exists_date')
+            ->where('student_code', $studentCode)
+            ->first(['class']);
+        $class = mb_strtoupper(trim((string) $student?->class));
+        if (! preg_match('/\A\d+\p{L}+\d*\z/u', $class)) {
+            return ['class' => null, 'term' => null, 'modules' => [], 'message' => 'Für diese Person ist keine eindeutige Klasse im gewählten Schuljahr hinterlegt.'];
+        }
+
+        $calculation = $this->studentSelectionCalculation($user, $studentCode, $selection, false, false, separateTimetableTerms: true);
+        $current = collect($calculation['module_selection_groups'])->firstWhere('key', StudentTimetableModuleSelectionGroup::Current->value);
+        $coursesByModule = collect($current['modules'] ?? [])
+            ->filter(fn (array $module): bool => $module['is_intended_for_selection'] && (float) $module['hours'] > 0)
+            ->mapWithKeys(fn (array $module): array => [$module['selection_key'] => collect($module['courses'])
+                ->filter(fn (array $course): bool => in_array($course['timetable_semester'], [1, 2], true)
+                    && $course['timetable_entries'] !== []
+                    && collect($course['timetable_entries'])->every(fn (array $entry): bool => $this->courseBelongsToClass($entry, $class)))
+                ->values()
+                ->all()])
+            ->filter();
+
+        $term = $this->classSelectionTerm($user, $coursesByModule->flatten(1)->pluck('timetable_semester')->unique()->all());
+        $modules = $coursesByModule
+            ->map(fn (array $courses, string $moduleKey): array => [
+                'module_key' => $moduleKey,
+                'course_keys' => collect($courses)
+                    ->whereStrict('timetable_semester', $term)
+                    ->flatMap(fn (array $course): array => $course['keys'])
+                    ->unique()->values()->all(),
+            ])
+            ->filter(fn (array $module): bool => $module['course_keys'] !== [])
+            ->values()
+            ->all();
+
+        return [
+            'class' => $class,
+            'term' => $term,
+            'modules' => $modules,
+            'message' => match (true) {
+                $coursesByModule->isEmpty() => "Für {$class} gibt es keine zugeordneten Angebote in den aktuellen Modulen.",
+                $term === null => 'Das Schulhalbjahr für diese Planung ist nicht eindeutig.',
+                $modules === [] => "Für {$class} gibt es in diesem Schulhalbjahr keine passenden aktuellen Angebote.",
+                default => null,
+            },
+        ];
+    }
+
+    private function classSelectionTerm(User $user, array $importedTerms): ?int
+    {
+        $year = Schoolyear::query()->where('school_id', $user->school_id)->find($user->schoolyear_id);
+        $today = Carbon::today()->toDateString();
+        if ($year?->from && $year->until && $year->sem_2_start
+            && $year->from <= $today && $today <= $year->until
+            && $year->from < $year->sem_2_start && $year->sem_2_start <= $year->until) {
+            return $today < $year->sem_2_start ? 1 : 2;
+        }
+
+        return count($importedTerms) === 1 ? reset($importedTerms) : null;
+    }
+
+    private function courseBelongsToClass(array $entry, string $class): bool
+    {
+        $rawClass = mb_strtoupper(trim((string) $entry['class_name']));
+        if ($rawClass === $class) {
+            return true;
+        }
+
+        // The TT import places the class or class list between the module and teacher fields.
+        $parts = preg_split('/\s*-\s*/u', $rawClass, 3) ?: [];
+        $module = mb_strtoupper(trim((string) ($entry['module_code'] ?: $entry['course'] ?: $entry['subject'])));
+        if ($module === '' || ($parts[0] ?? null) !== $module || ! isset($parts[1])) {
+            return false;
+        }
+
+        $classes = preg_split('/\s*[,\/;+]\s*/u', $parts[1]) ?: [];
+
+        return in_array($class, $classes, true)
+            && collect($classes)->every(fn (string $code): bool => (bool) preg_match('/\A\d+\p{L}+\d*\z/u', $code));
     }
 
     /**
@@ -361,14 +455,14 @@ class StudentTimetableV3StudentInformationService
      * @param  list<array<string, mixed>>  $groups
      * @return list<array<string, mixed>>
      */
-    private function moduleSelectionGroups(array $groups): array
+    private function moduleSelectionGroups(array $groups, bool $separateTimetableTerms = false): array
     {
         return collect($groups)
-            ->map(function (array $group): array {
+            ->map(function (array $group) use ($separateTimetableTerms): array {
                 $groupKey = (string) ($group['key'] ?? '');
                 $selectionGroup = StudentTimetableModuleSelectionGroup::tryFrom($groupKey);
                 $modules = collect($group['modules'] ?? [])
-                    ->map(function (array $module) use ($groupKey): array {
+                    ->map(function (array $module) use ($groupKey, $separateTimetableTerms): array {
                         $grade = mb_strtoupper(trim((string) ($module['grade'] ?? '')), 'UTF-8');
                         $semester = is_numeric($module['semester'] ?? null) ? (int) $module['semester'] : null;
                         $hours = $this->moduleRegularHours($module) ?? $this->moduleHours($module);
@@ -390,7 +484,7 @@ class StudentTimetableV3StudentInformationService
                                 default => null,
                             },
                             'grades' => $this->moduleGradeValues($module),
-                            'courses' => $this->moduleCourses($module),
+                            'courses' => $this->moduleCourses($module, $separateTimetableTerms),
                             'selected_by_default' => (bool) ($module['selected_by_default'] ?? false),
                             'is_intended_for_selection' => (bool) ($module['is_intended_for_selection'] ?? true),
                         ];
@@ -540,12 +634,13 @@ class StudentTimetableV3StudentInformationService
      * @param  array<string, mixed>  $module
      * @return list<array<string, mixed>>
      */
-    private function moduleCourses(array $module): array
+    private function moduleCourses(array $module, bool $separateTimetableTerms = false): array
     {
         return collect($module['course_groups'] ?? [])
             ->filter(fn (array $course): bool => $this->courseKey($course) !== '' && $this->courseTitle($course) !== '')
-            ->groupBy(fn (array $course): string => Str::of($this->courseTitle($course))->lower()->toString())
-            ->map(function (Collection $courseGroups) use ($module): array {
+            ->groupBy(fn (array $course): string => Str::of($this->courseTitle($course))->lower()->toString()
+                .($separateTimetableTerms ? '|'.(int) ($course['semester'] ?? 0) : ''))
+            ->map(function (Collection $courseGroups) use ($module, $separateTimetableTerms): array {
                 $course = $courseGroups->first();
                 $scheduleLabels = $courseGroups
                     ->map(fn (array $courseGroup): string => $this->courseScheduleLabel($courseGroup))
@@ -578,6 +673,7 @@ class StudentTimetableV3StudentInformationService
                         ->all(),
                     'title' => $this->courseTitle($course),
                     'course_title' => trim((string) ($course['title'] ?? '')),
+                    ...($separateTimetableTerms ? ['timetable_semester' => (int) ($course['semester'] ?? 0)] : []),
                     'schedule_label' => $scheduleLabels[0] ?? '',
                     'schedule_labels' => $scheduleLabels,
                     'display_schedule_labels' => collect($displayScheduleRows)->pluck('label')->all(),

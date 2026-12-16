@@ -5,6 +5,7 @@ use App\Models\School;
 use App\Models\SchoolLicence;
 use App\Models\SchoolTool;
 use App\Models\Schoolyear;
+use App\Models\StudentTimetableRememberedTtEntry;
 use App\Models\User;
 use App\Services\StudentsTimetables\StudentTimetableOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableV3TimetableService;
@@ -521,6 +522,60 @@ it('seeds each V4 availability from its own classic Saturday choice and keeps th
         ->assertJsonMissingPath('data.availability')
         ->assertJsonPath('data.state', $legacy);
     $this->putJson($url, ['context' => $first, 'state' => $legacy], ['X-SEPP-Planning-Version' => '4'])->assertConflict();
+});
+
+it('provides actual-date exceptions for the V4 free-slot preview', function (): void {
+    [$user, $schoolyear] = v3TimetableControllerUser();
+    SchoolTool::query()->where('school_id', $user->school_id)->firstOrFail()
+        ->update(['version_four_features' => ['admin_design' => true]]);
+    $normalMeeting = ['date' => '2026-09-07', 'from' => '08:00', 'until' => '08:45'];
+    $shiftedMeeting = ['date' => '2026-09-14', 'from' => '08:15', 'until' => '09:00'];
+    $defaultGroup = [
+        'weekday' => 1,
+        'hour' => 1,
+        'starts_at' => '08:00',
+        'ends_at' => '08:45',
+        'dates' => ['2026-09-07'],
+        'recurrence_label' => '1-wöchig',
+        'meeting_times' => [$normalMeeting],
+    ];
+    mock(StudentTimetableOverviewService::class)
+        ->shouldReceive('courseGroupsForUser')->with(Mockery::type(User::class), true)->andReturn([
+            [...$defaultGroup, 'key' => 'deactivated'],
+            [...$defaultGroup, 'key' => 'ordinary'],
+            [
+                ...$defaultGroup,
+                'key' => 'partly-active',
+                'dates' => ['2026-09-07', '2026-09-14'],
+                'meeting_times' => [$normalMeeting, $shiftedMeeting],
+            ],
+        ]);
+    foreach (['deactivated', 'partly-active'] as $name) {
+        $entryKey = "{$name}|2026-09-07|1";
+        StudentTimetableRememberedTtEntry::query()->create([
+            'school_id' => $user->school_id,
+            'schoolyear_id' => $schoolyear->id,
+            'user_id' => $user->id,
+            'offer_key_hash' => hash('sha256', $name),
+            'entry_key_hash' => hash('sha256', $entryKey),
+            'offer_key' => $name,
+            'entry_key' => $entryKey,
+            'offer_name' => $name,
+            'entry_date' => '2026-09-07',
+            'is_active' => false,
+        ]);
+    }
+
+    $url = '/api/admin/students-timetables/timetable-v3-state?workspace_id='.V3_WORKSPACE_ID;
+    $this->actingAs($user)->getJson($url)
+        ->assertOk()
+        ->assertJsonStructure(['data' => ['availability' => ['course_schedule_adjustments' => ['deactivated']]]])
+        ->assertJsonPath('data.availability.course_schedule_adjustments.deactivated', null)
+        ->assertJsonPath('data.availability.course_schedule_adjustments.partly-active.dates', ['2026-09-14'])
+        ->assertJsonPath('data.availability.course_schedule_adjustments.partly-active.meeting_times', [
+            $normalMeeting, $shiftedMeeting,
+        ])
+        ->assertJsonMissingPath('data.availability.course_schedule_adjustments.ordinary');
 });
 
 it('rejects adding a blocked course to the V4 manual draft and preserves existing placements when the day is closed', function (): void {

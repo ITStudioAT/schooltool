@@ -85,6 +85,7 @@
                 <Import v-if="main_action === 'import'" />
                 <SubjectsOverview v-if="main_action === 'subjects-overview'" />
                 <StudentsTimetablesTeachers v-if="main_action === 'teachers'" />
+                <SeppWeeks v-if="main_action === 'weeks' && canAccessWeeks" :key="config?.selected_schoolyear?.id" />
             </v-row>
 
             <v-dialog
@@ -145,6 +146,7 @@ import {
     carryForwardSubjectPlan as carryForwardSubjectPlanRoute,
     settings as subjectSettingsRoute,
 } from '@/actions/App/Http/Controllers/Admin/StudentsTimetables/SubjectOverviewJsonUploadController'
+import { canAccessSeppWeeks, SEPP_WEEKS_PATH, SEPP_WEEKS_ROLES } from './weeks/seppWeeksAccess'
 
 const Timetable = defineAsyncComponent(() => import('./timetable/Timetable.vue'))
 const TimetableV3 = defineAsyncComponent(() => import('./timetableV3/TimetableV3.vue'))
@@ -152,6 +154,7 @@ const TestsV3 = defineAsyncComponent(() => import('./testsV3/TestsV3.vue'))
 const TtEntries = defineAsyncComponent(() => import('./ttEntries/TtEntries.vue'))
 const Import = defineAsyncComponent(() => import('./import/Import.vue'))
 const SubjectsOverview = defineAsyncComponent(() => import('./subjectsOverview/SubjectsOverview.vue'))
+const SeppWeeks = defineAsyncComponent(() => import('./weeks/SeppWeeks.vue'))
 const StudentsTimetablesTeachers = defineAsyncComponent(
     () => import('@/pages/admin/settings/components/StudentsTimetablesTeachers.vue'),
 )
@@ -170,6 +173,7 @@ const mainSectionKeys = [
     'tests-v3',
     'subjects-overview',
     'teachers',
+    'weeks',
     'import',
 ]
 
@@ -183,6 +187,7 @@ export default {
         Import,
         SubjectsOverview,
         StudentsTimetablesTeachers,
+        SeppWeeks,
     },
     data() {
         return {
@@ -261,6 +266,12 @@ export default {
                     icon: 'mdi-account-tie-outline',
                     roles: ['super_admin', 'admin', 'studentstimetables_admin'],
                 },
+                ...(this.canAccessWeeks ? [{
+                    key: 'weeks',
+                    label: 'Wochen',
+                    icon: 'mdi-calendar-week',
+                    roles: SEPP_WEEKS_ROLES,
+                }] : []),
             ]
         },
         activeNavigationKey() {
@@ -288,6 +299,9 @@ export default {
         },
         canManageStudentsTimetables() {
             return this.hasAnyRole(['super_admin', 'admin', 'studentstimetables_admin'])
+        },
+        canAccessWeeks() {
+            return canAccessSeppWeeks(this.config)
         },
         personalSchoolyearLabel() {
             return this.config?.selected_schoolyear?.concerns
@@ -369,6 +383,9 @@ export default {
         this.loadSubjectPlanCarryForwardStatus()
     },
     watch: {
+        canAccessWeeks() {
+            this.redirectUnauthorizedSection()
+        },
         'config.selected_schoolyear.id'() {
             this.resetSubjectPlanCarryForwardPrompt()
             this.loadSubjectPlanCarryForwardStatus()
@@ -485,8 +502,9 @@ export default {
             return true
         },
         redirectUnauthorizedSection() {
+            const section = this.$route.params.section
             if (
-                (
+                (section === 'weeks' && !this.canAccessWeeks) || (
                     (
                         this.$route.params.section === 'timetable'
                         && this.$route.params.subsection === 'imports'
@@ -494,8 +512,7 @@ export default {
                     || this.$route.params.section === 'tt-entries'
                     || this.$route.params.section === 'tests-v3'
                     || this.$route.params.section === 'teachers'
-                )
-                && !this.canManageStudentsTimetables
+                ) && !this.canManageStudentsTimetables
             ) {
                 this.main_action = this.activeTimetableKey
                 this.$router.replace({ path: this.activeTimetablePath })
@@ -533,6 +550,7 @@ export default {
                 'tt-entries': TT_ENTRIES_OVERVIEW_PATH,
                 'tests-v3': TESTS_V3_STUDENTS_PATH,
                 teachers: TEACHERS_OVERVIEW_PATH,
+                weeks: SEPP_WEEKS_PATH,
                 'automatic-timetable': AUTOMATIC_TIMETABLE_OVERVIEW_PATH,
                 imports: '/admin/students-timetables/timetable/imports',
                 import: '/admin/students-timetables/import/overview',

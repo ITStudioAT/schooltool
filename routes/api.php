@@ -70,6 +70,7 @@ use App\Http\Controllers\Admin\SchoolyearController;
 use App\Http\Controllers\Admin\SpaRoleController;
 use App\Http\Controllers\Admin\StudentsTimetables\AdminUserController as StudentsTimetablesAdminUserController;
 use App\Http\Controllers\Admin\StudentsTimetables\RecognitionCsvUploadController;
+use App\Http\Controllers\Admin\StudentsTimetables\SeppWeekController;
 use App\Http\Controllers\Admin\StudentsTimetables\StudentsTimetablesController;
 use App\Http\Controllers\Admin\StudentsTimetables\StudentTimetableDataRefreshController;
 use App\Http\Controllers\Admin\StudentsTimetables\StudentTimetableV3StateController;
@@ -460,6 +461,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/students-timetables/moderator-users/toggle-active', [StudentsTimetablesAdminUserController::class, 'setActive'])
             ->defaults('managedRole', 'studentstimetables_moderator')->middleware(StartSession::class)
             ->name('admin.students-timetables.moderator-users.set-active');
+        Route::get('/admin/students-timetables/weeks', [SeppWeekController::class, 'show'])
+            ->middleware('api-allowed:scope:students_timetables_weeks_access');
+        Route::put('/admin/students-timetables/weeks', [SeppWeekController::class, 'update'])
+            ->middleware('api-allowed:scope:students_timetables_weeks_access');
         Route::get('/admin/students-timetables/school-hours', [StudentsTimetablesController::class, 'schoolHours']);
         Route::get('/admin/students-timetables/course-groups', [StudentsTimetablesController::class, 'courseGroups']);
         Route::get('/admin/students-timetables/robot/students', [StudentsTimetablesController::class, 'robotStudents']);

@@ -75,14 +75,57 @@ class StudentTimetableV4Availability
     public function view(User $user, ?array $state): array
     {
         $settings = $this->settings($state);
-        $groups = $this->courseGroups($user);
+        $importedGroups = $this->overview->courseGroupsForUser($user, includeMeetingTimes: true);
+        $groups = $this->remembered->activeCourseGroupsForUser($user, $importedGroups);
         $grid = $this->grid($user, $groups);
 
         return [
             'settings' => $settings,
             'grid' => $grid,
             'blocked_course_keys' => $this->blockedGroupKeys($groups, $settings, $grid),
+            'course_schedule_adjustments' => (object) $this->courseScheduleAdjustments($user, $importedGroups, $groups),
         ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $importedGroups
+     * @param  list<array<string, mixed>>  $activeGroups
+     * @return array<string, array<string, mixed>|null>
+     */
+    private function courseScheduleAdjustments(User $user, array $importedGroups, array $activeGroups): array
+    {
+        $activeGroupsByKey = array_column($activeGroups, null, 'key');
+        $adjustments = [];
+        $weekCycle = null;
+
+        foreach ($importedGroups as $group) {
+            $key = $group['key'];
+            $active = $activeGroupsByKey[$key] ?? null;
+            if ($active === null) {
+                $adjustments[$key] = null;
+
+                continue;
+            }
+
+            if (($group['dates'] ?? []) !== ($active['dates'] ?? [])) {
+                $weekCycle ??= StudentTimetableV4WeekCycle::forUser($user);
+                $details = $weekCycle->present($active);
+                $adjustments[$key] = [
+                    'dates' => $details['dates'],
+                    'recurrence_label' => $details['recurrence_label'],
+                ];
+            }
+
+            foreach ($group['meeting_times'] ?? [] as $meeting) {
+                if ($meeting['from'] !== $group['starts_at'] || $meeting['until'] !== $group['ends_at']) {
+                    $adjustments[$key]['meeting_times'] = $group['meeting_times'];
+
+                    break;
+                }
+            }
+        }
+
+        return $adjustments;
     }
 
     public function normalizedSettings(array $settings): array

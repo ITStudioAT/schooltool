@@ -42,6 +42,15 @@
         </p>
 
         <div v-if="selectedTimetable" class="timetable-v3-results__selected">
+            <div v-if="weekProblems.size" class="timetable-v3-results__week-notice" role="status">
+                <p v-if="weekProblems.has('start_week_missing')">
+                    Für die A/B-Zuordnung fehlt die Startwoche des Schuljahres.
+                    <router-link v-if="weekSettingsPath" :to="weekSettingsPath">Zu „Wochen“</router-link>
+                </p>
+                <p v-if="weekProblems.has('unclear_dates')">
+                    Bei den als „A/B unklar“ gekennzeichneten Unterrichten erlauben die Termine keine eindeutige Zuordnung.
+                </p>
+            </div>
             <div class="timetable-v3-results__table-scroll" tabindex="0" aria-label="Stundenplantabelle">
                 <table
                     :key="selectedTimetableKey"
@@ -77,7 +86,8 @@
                             </th>
                             <td
                                 v-for="weekday in visibleWeekdays"
-                                :key="`${weekday.value}-${hourRow.hour}`">
+                                :key="`${weekday.value}-${hourRow.hour}`"
+                                :class="{ 'timetable-v3-results__open-slot': openSlotPreviews }">
                                 <div
                                     v-if="timetableEntriesForCell(weekday.value, hourRow.hour).length"
                                     class="timetable-v3-results__cell-entries">
@@ -115,7 +125,12 @@
                                         <span
                                             v-if="lessonPrimaryDetailsLabel(entry)"
                                             class="timetable-v3-results__lesson-detail">
-                                            {{ lessonPrimaryDetailsLabel(entry) }}
+                                            <template v-if="entry.courseGroup?.sepp_week">
+                                                <template v-if="lessonScheduleLabel(entry)">{{ lessonScheduleLabel(entry) }} · </template>
+                                                <span class="timetable-v3-results__lesson-week">{{ entry.courseGroup.recurrence_label }}</span>
+                                                <template v-if="lessonAppointmentLabel(entry)"> · {{ lessonAppointmentLabel(entry) }}</template>
+                                            </template>
+                                            <template v-else>{{ lessonPrimaryDetailsLabel(entry) }}</template>
                                         </span>
                                         <span
                                             v-if="lessonSpecialDetailsLabel(entry, weekday.value, hourRow.hour)"
@@ -124,6 +139,48 @@
                                         </span>
                                     </article>
                                 </div>
+                                <v-tooltip
+                                    v-else-if="openSlotPreviews?.has(`${weekday.value}-${hourRow.hour}`)"
+                                    location="bottom"
+                                    :open-delay="180"
+                                    :close-delay="160"
+                                    :eager="false"
+                                    :max-width="340"
+                                    :max-height="310"
+                                    content-class="timetable-v3-results__open-slot-preview"
+                                    open-on-focus
+                                    open-on-click
+                                    interactive>
+                                    <template #activator="{ props: activatorProps }">
+                                        <button
+                                            v-bind="activatorProps"
+                                            type="button"
+                                            class="timetable-v3-results__open-slot-trigger"
+                                            :aria-label="`Mögliche Unterrichte: ${weekday.title}, ${hourRow.hour}. Stunde`">
+                                            <span aria-hidden="true">⋯</span>
+                                        </button>
+                                    </template>
+                                    <div class="timetable-v3-results__open-slot-content">
+                                        <strong>Mögliche Unterrichte</strong>
+                                        <p v-if="!openSlotPreviews.get(`${weekday.value}-${hourRow.hour}`).length">
+                                            Keine passenden Unterrichte für diese Stunde.
+                                        </p>
+                                        <ul v-else>
+                                            <li
+                                                v-for="offer in openSlotPreviews.get(`${weekday.value}-${hourRow.hour}`)"
+                                                :key="offer.key">
+                                                <strong>{{ offer.title }}</strong>
+                                                <span v-if="offer.name">{{ offer.name }}</span>
+                                                <span>
+                                                    {{ offer.group }}<template v-if="offer.semester">
+                                                        · {{ offer.semester }}. Schulhalbjahr
+                                                    </template>
+                                                </span>
+                                                <span v-for="detail in offer.details" :key="detail">{{ detail }}</span>
+                                            </li>
+                                        </ul>
+                                    </div>
+                                </v-tooltip>
                             </td>
                         </tr>
                     </tbody>
@@ -244,6 +301,10 @@ export default {
             type: Boolean,
             default: true,
         },
+        openSlotPreviews: {
+            type: Map,
+            default: null,
+        },
         pageOffset: {
             type: Number,
             default: 0,
@@ -255,6 +316,10 @@ export default {
         showAllHours: {
             type: Boolean,
             default: false,
+        },
+        weekSettingsPath: {
+            type: String,
+            default: '',
         },
         selectedIndex: {
             type: Number,
@@ -346,6 +411,12 @@ export default {
                     return { hour, slot, slotKey, weekday }
                 })
                 .filter(Boolean)
+        },
+        weekProblems() {
+            return new Set(this.selectedSlotEntries
+                .flatMap(({ weekday, hour }) => this.timetableEntriesForCell(weekday, hour))
+                .map(entry => entry.courseGroup?.sepp_week_problem)
+                .filter(Boolean))
         },
         visibleWeekdays() {
             const hasSaturday = this.allowSaturdayLessons
@@ -647,13 +718,17 @@ export default {
         },
         lessonDateLabel(entry) {
             const recurrenceLabel = String(entry.courseGroup?.recurrence_label || '').trim()
+
+            return [recurrenceLabel, this.lessonAppointmentLabel(entry)].filter(Boolean).join(' · ')
+        },
+        lessonAppointmentLabel(entry) {
             const dateRangeLabel = entry.courseGroup?.is_full_semester === true
                 ? ''
                 : String(entry.dateRangeLabel || '').trim()
             const dates = Array.isArray(entry.courseGroup?.dates) ? entry.courseGroup.dates : []
             const singleDate = dates.length === 1 ? this.localizedDate(dates[0]) : ''
 
-            return [recurrenceLabel, singleDate || dateRangeLabel].filter(Boolean).join(' · ')
+            return singleDate || dateRangeLabel
         },
         lessonSourceLabel(entry) {
             const code = String(entry.code || '').trim()
@@ -897,6 +972,74 @@ export default {
     gap: 4px;
 }
 
+.timetable-v3-results__table td.timetable-v3-results__open-slot {
+    position: relative;
+}
+
+.timetable-v3-results__open-slot-trigger {
+    position: absolute;
+    inset: 3px;
+    width: calc(100% - 6px);
+    border-radius: 4px;
+    color: #155e75;
+}
+
+.timetable-v3-results__open-slot-trigger span {
+    opacity: 0;
+}
+
+.timetable-v3-results__open-slot-trigger:hover,
+.timetable-v3-results__open-slot-trigger:focus-visible {
+    background: #e6f4f6;
+}
+
+.timetable-v3-results__open-slot-trigger:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.timetable-v3-results__open-slot-trigger:hover span,
+.timetable-v3-results__open-slot-trigger:focus-visible span {
+    opacity: 1;
+}
+
+@media (hover: none) {
+    .timetable-v3-results__open-slot-trigger span {
+        opacity: 1;
+    }
+}
+
+:global(.v-tooltip > .v-overlay__content.timetable-v3-results__open-slot-preview) {
+    background: #fff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 8px 24px #0f172a26;
+    line-height: 1.4;
+}
+
+.timetable-v3-results__open-slot-content {
+    max-height: min(284px, 55dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.timetable-v3-results__open-slot-content ul {
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.timetable-v3-results__open-slot-content li {
+    display: grid;
+    padding: 6px 0;
+    border-top: 1px solid #e2e8f0;
+}
+
+.timetable-v3-results__open-slot-content li span {
+    color: #475569;
+    font-size: 0.8rem;
+}
+
 .timetable-v3-results__lesson {
     display: grid;
     gap: 2px;
@@ -961,6 +1104,28 @@ export default {
 .timetable-v3-results__lesson-heading span,
 .timetable-v3-results__lesson-detail {
     color: #475569;
+}
+
+.timetable-v3-results__lesson-week {
+    display: inline-block;
+    white-space: nowrap;
+}
+
+.timetable-v3-results__week-notice {
+    display: grid;
+    gap: 4px;
+    margin-bottom: 8px;
+    padding: 8px 12px;
+    border: 1px solid #e8c98c;
+    border-radius: 6px;
+    background: #fff8e9;
+    color: #69430f;
+    font-size: 0.84rem;
+}
+
+.timetable-v3-results__week-notice a {
+    color: inherit;
+    font-weight: 650;
 }
 
 .timetable-v3-results__lesson-source {

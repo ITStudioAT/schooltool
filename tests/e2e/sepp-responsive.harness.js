@@ -91,6 +91,15 @@ if (scenario === 'admin-teaching-semesters') {
             ] : [],
         })),
     })
+} else if (scenario === 'admin-week-menu') {
+    component = (await import('@/pages/admin/studentsTimetables/StudentsTimetables.vue')).default
+    window.axios = axios
+    route.path = '/admin/students-timetables/weeks'
+    route.params = { section: 'weeks' }
+    Object.assign(useAdminStore(pinia).config, {
+        admin_tile_navigation_enabled: !parameters.has('classic'),
+        roles: [parameters.get('role') || 'studentstimetables_admin'],
+    })
 } else if (scenario === 'admin-subjects') {
     component = (await import('@/pages/admin/studentsTimetables/subjectsOverview/SubjectsOverview.vue')).default
     route.params = { subsection: 'subject-plan-v2' }
@@ -154,6 +163,50 @@ if (scenario === 'admin-teaching-semesters') {
                 settings: JSON.parse(sessionStorage.getItem('sepp-fixture-availability') || '{"closed_days":[6],"closed_slots":[]}'),
                 blocked_course_keys: [],
             },
+        })
+    }
+    if (scenario === 'admin-class-selection') {
+        window.axios = axios
+        route.params.subsection = 'modules'
+        route.path = '/admin/students-timetables/timetable-v3/modules'
+        useAdminStore(pinia).config.admin_tile_navigation_enabled = !parameters.has('classic')
+        useAdminStore(pinia).config.selected_schoolyear.id = 42
+        const demoCourse = (key, title) => ({
+            key, keys: [key], title, schedule_labels: ['Dienstag · 17:05–17:50'],
+            timetable_entries: [{ key, weekday: 2, hour: 10, starts_at: '17:05', ends_at: '17:50' }],
+        })
+        const english = {
+            selection_key: 'current:E2', code: 'E2', name: 'Englisch', hours: 2,
+            courses: [
+                demoCourse('e2-class', 'E2 – 2C – Angebot 1'),
+                demoCourse('e2-class-alt', 'E2 – 2C – Angebot 2'),
+                demoCourse('e2-blocked', 'E2 – 2C – Gesperrtes Angebot'),
+                demoCourse('e2-other', 'E2 – 2A'),
+                demoCourse('e2-prefix', 'E2 – 2C1'),
+            ],
+        }
+        const german = {
+            selection_key: 'current:D2', code: 'D2', name: 'Deutsch', hours: 2,
+            courses: [demoCourse('d2-shared', 'D2 – 2C/2D')],
+        }
+        const previous = {
+            selection_key: 'negative:E1', code: 'E1', name: 'Englisch', hours: 2,
+            courses: [demoCourse('past-course', 'E1 – Früheres Modul')],
+        }
+        Object.assign(state, {
+            selectedStudent: { studentCode: 'test-2c', className: '2C', firstName: 'Testperson', semester: 2 },
+            workspaceId: '66666666-6666-4666-8666-666666666666',
+            availability: { grid: {}, settings: { closed_days: [], closed_slots: ['2-10'] }, blocked_course_keys: ['e2-blocked'] },
+            moduleSelectionGroups: [
+                { key: 'finished', label: 'Abgeschlossene', count: 0, modules: [] },
+                { key: 'negative', label: 'Negative', count: 1, modules: [previous] },
+                { key: 'previous', label: 'Fehlende', count: 0, modules: [] },
+                { key: 'current', label: 'Aktuelle', description: 'Für das aktuelle Semester', count: 2, modules: [english, german] },
+                { key: 'additional', label: 'Vorziehen', count: 0, modules: [] },
+            ],
+            activeModuleGroupKey: 'current',
+            selectedModuleKeys: ['negative:E1'],
+            selectedCourseKeys: ['past-course'],
         })
     }
 } else if (['student-create', 'student-results', 'student-adoption'].includes(scenario)) {
@@ -221,6 +274,158 @@ if (['student-results', 'admin-creation'].includes(scenario)) {
     })
 }
 
+if (scenario === 'admin-creation' && parameters.has('open-slots')) {
+    window.axios = axios
+    useAdminStore(pinia).config.admin_tile_navigation_enabled = !parameters.has('classic')
+    const workspaceId = '66666666-6666-4666-8666-666666666666'
+    const context = { workspace_id: workspaceId, planning_mode: 'without_student', student_code: null }
+    const lastHour = 16
+    const timeLabel = minutes => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+    const hours = Object.fromEntries(Array.from({ length: lastHour }, (_, index) => {
+        const start = 480 + index * 50
+        return [index + 1, [{ from: timeLabel(start), until: timeLabel(start + 45) }]]
+    }))
+    const grid = Object.fromEntries([1, 2, 3, 4, 5, 6].map(day => [day, hours]))
+    const filters = { include_saturday: true, free_days: null }
+    const result = state.timetableCalculationResult
+    Object.assign(state, {
+        workspaceId,
+        planningMode: 'without_student',
+        selectedStudent: null,
+        availability: { grid, settings: { closed_days: [], closed_slots: ['2-11'] }, blocked_course_keys: [] },
+    })
+    Object.assign(result, {
+        context,
+        parameters: {
+            ...context, selection: {}, selected_course_keys: state.selectedCourseKeys,
+            constraints: { availableWeekdays: [1, 2, 3, 4, 5, 6] },
+        },
+        modules: [{ selection_key: 'module-d1', selected_course_keys: state.selectedCourseKeys }],
+        timetables_meta: {
+            current_page: 1, per_page: 100, last_page: 1, total: 2, unfiltered_total: 2, offset: 0, from: 1, to: 2, filters,
+            option_counts: { include_saturday: 2, exclude_saturday: 2, free_days: { any: 2, maximum: 0, values: [] } },
+        },
+    })
+    for (const [index, timetable] of result.timetables.entries()) {
+        const original = timetable.slots['1-1']
+        const firstHour = 10 + index
+        const secondHour = firstHour + 2
+        const entry = (weekday, hour) => ({
+            ...original,
+            key: `lesson-${weekday}-${hour}`,
+            courseGroup: {
+                ...original.courseGroup, weekday, hour, starts_at: hours[hour][0].from, ends_at: hours[hour][0].until,
+                recurrence_label: '2-wöchig · B-Woche', sepp_week: 'B',
+            },
+        })
+        timetable.slots = {
+            [`2-${firstHour}`]: entry(2, firstHour),
+            [`3-${secondHour}`]: entry(3, secondHour),
+        }
+    }
+
+    if (parameters.has('open-slots')) {
+        const meeting = (key, weekday, hour, dates, week = '') => ({
+            key, weekday, hour, dates, semester: 1,
+            starts_at: hours[hour][0].from, ends_at: hours[hour][0].until,
+            recurrence_label: week ? `2-wöchig · ${week}-Woche` : '1-wöchig',
+            ...(week ? { sepp_week: week, recurrence_interval: 2 } : {}),
+        })
+        const option = (title, timetable_entries, semester = 1) => ({
+            key: timetable_entries[0].key, keys: timetable_entries.map(entry => entry.key),
+            title, timetable_semester: semester, timetable_entries,
+        })
+        const monday = key => meeting(key, 1, 11, ['2026-12-28', '2027-01-11'])
+        const secondMeeting = (key, dates, week = '') => meeting(key, 2, 10, dates, week)
+        const expectedGroups = [
+            ['negative', 'Negative', 'M2', 'Mathematik', [
+                option('M2 – Konflikt am zweiten Termin', [
+                    monday('m2-first'), secondMeeting('m2-second', ['2026-12-29']),
+                ]),
+            ]],
+            ['previous', 'Fehlende', 'GW2', 'Geografie', [
+                option('GW2 – Montag', [monday('geo')]),
+                option('GW2 – Nicht mehr aktiv', [monday('inactive')]),
+                option('GW2 – Ohne abgesagten Termin', [
+                    meeting('partial-first', 5, 11, ['2027-01-08']),
+                    secondMeeting('partial-second', ['2026-12-29', '2027-01-05']),
+                ]),
+                option('GW2 – Verschobene Uhrzeit', [
+                    meeting('shift-first', 5, 11, ['2027-01-08']),
+                    meeting('shift-second', 2, 9, ['2026-12-29', '2027-01-05']),
+                ]),
+            ]],
+            ['current', 'Aktuelle', 'E2', 'Englisch', [
+                option('E2 – Wechselgruppe', [
+                    meeting('eng-first', 1, 11, ['2027-01-04'], 'B'),
+                    secondMeeting('eng-second', ['2027-01-05'], 'B'),
+                ]),
+                option('E2 – Gesperrter Zusatztermin', [
+                    monday('blocked-first'), meeting('blocked-second', 5, 14, ['2027-01-15']),
+                ]),
+                option('E2 – Nur im Sommer', [
+                    meeting('summer', 1, 11, ['2027-03-01']),
+                ], 2),
+                option('E2 – Bereits im Plan', [
+                    monday('duplicate-first'), secondMeeting('course-0', ['2026-12-29'], 'A'),
+                ]),
+            ]],
+            ['additional', 'Vorziehen', 'GSK3', 'Geschichte', [
+                option('GSK3 – Montag', [monday('history')]),
+            ]],
+            ['finished', 'Abgeschlossene', 'D2', 'Deutsch', [
+                option('D2 – Schon bestanden', [monday('completed')]),
+            ]],
+        ].map(([key, label, code, name, courses]) => ({
+            key, label, modules: [{ code, name, selection_key: `${key}:${code}`, hours: 2, courses }],
+        }))
+        expectedGroups[2].modules.push(module)
+        Object.assign(state, {
+            planningMode: 'with_student',
+            selectedStudent: student,
+            studentSelectionDetailsCode: student.student_code,
+            moduleSelectionGroups: expectedGroups,
+            timetableFilters: filters,
+        })
+        Object.assign(state.availability, {
+            settings: { closed_days: [], closed_slots: ['5-14'] },
+            blocked_course_keys: ['blocked-second'],
+            course_schedule_adjustments: {
+                inactive: null,
+                'partial-second': { dates: ['2027-01-05'], recurrence_label: '1-wöchig' },
+                'shift-second': { meeting_times: [
+                    { date: '2026-12-29', from: '15:20', until: '15:40' },
+                    { date: '2027-01-05', from: hours[9][0].from, until: hours[9][0].until },
+                ] },
+            },
+        })
+        Object.assign(result.context, { planning_mode: 'with_student', student_code: student.student_code })
+        Object.assign(result.parameters, result.context)
+        const occupied = result.timetables[0].slots['2-10']
+        occupied.courseGroup = secondMeeting('course-0', ['29.12.2026', '12.1.2027'], 'A')
+        occupied.name = 'Deutsch'
+        occupied.sourceLabel = 'D1 – A-Gruppe'
+        result.timetables[0].slots['3-12'].courseGroup.semester = 1
+        result.timetables[1].slots['2-11'].courseGroup.semester = 1
+        result.timetables[1].slots['3-13'].courseGroup.semester = 1
+
+        if (parameters.has('manual')) {
+            route.params.subsection = 'adoption'
+            route.path = '/admin/students-timetables/timetable-v3/adoption'
+            expectedGroups[2].modules[1] = {
+                ...module, courses: [option('D1 – A-Gruppe', [occupied.courseGroup])],
+            }
+            Object.assign(state, {
+                timetableAdoptionReturnStep: 'modules',
+                timetableCalculationResult: null,
+                scheduleCreationMode: 'manual',
+                manualSelectedCourseKeys: ['course-0'],
+            })
+            sessionStorage.setItem('sepp-fixture-open-slot-availability', JSON.stringify(state.availability))
+        }
+    }
+}
+
 if (dialog === 'module') Object.assign(state, { moduleCoursesDialogOpen: true, moduleCourseDialogModule: module })
 if (dialog === 'info') state.studentInfoDialogOpen = true
 if (dialog === 'study') state.studyInfoDialogOpen = true
@@ -230,7 +435,8 @@ if (dialog === 'drawer') state.showDrawer = true
 // network initialization and persistence; fixtures must never access live records.
 const fixture = {
     ...component,
-    created: undefined, beforeMount: undefined, mounted: undefined, beforeRouteUpdate: undefined,
+    created: scenario === 'admin-week-menu' ? component.created : undefined,
+    beforeMount: undefined, mounted: undefined, beforeRouteUpdate: undefined,
     watch: scenario === 'admin-import-preview' ? {
         'timetablePreview.id': component.watch['timetablePreview.id'],
         timetableComparisonSelection: component.watch.timetableComparisonSelection,
@@ -249,6 +455,11 @@ const app = createApp({
     },
 })
 app.config.globalProperties.$route = route
-app.config.globalProperties.$router = { push() {}, replace() {} }
+app.config.globalProperties.$router = {
+    push() {},
+    replace({ path }) {
+        if (scenario === 'admin-week-menu') history.replaceState({}, '', path)
+    },
+}
 app.use(pinia).use(createVuetify()).mount('#app')
 document.documentElement.dataset.fixtureReady = 'true'

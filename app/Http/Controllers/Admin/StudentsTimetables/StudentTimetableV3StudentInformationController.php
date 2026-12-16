@@ -8,6 +8,8 @@ use App\Services\SchoolyearService;
 use App\Services\StudentsTimetables\StudentTimetablesStudentOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableV3StudentInformationService;
 use App\Services\StudentsTimetables\StudentTimetableV3TestReadinessService;
+use App\Services\StudentsTimetables\StudentTimetableV4Availability;
+use App\Services\StudentsTimetables\StudentTimetableV4WeekCycle;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -51,10 +53,12 @@ class StudentTimetableV3StudentInformationController extends Controller
     public function show(
         Request $request,
         StudentTimetableV3StudentInformationService $service,
+        StudentTimetableV4Availability $availability,
     ): JsonResponse {
         $authUser = $this->studentsTimetablesUser();
         $validated = $request->validate([
             'student_code' => ['nullable', 'string', 'max:255'],
+            'class_selection' => ['sometimes', 'boolean'],
             'selection' => ['nullable', 'array:religion,language,branch,arts_subject'],
             'selection.religion' => ['nullable', 'string', 'max:50'],
             'selection.language' => ['nullable', 'string', 'max:50'],
@@ -62,18 +66,32 @@ class StudentTimetableV3StudentInformationController extends Controller
             'selection.arts_subject' => ['nullable', 'string', 'max:50'],
         ]);
 
-        return response()->json([
-            'data' => $service->informationForStudent(
-                $authUser,
-                isset($validated['student_code']) ? (string) $validated['student_code'] : null,
-                (array) ($validated['selection'] ?? []),
-            ),
-        ]);
+        $studentCode = $validated['student_code'] ?? null;
+        $selection = (array) ($validated['selection'] ?? []);
+        $versionFour = $availability->enabled();
+
+        if ($request->boolean('class_selection')) {
+            abort_unless($versionFour, 404);
+            abort_if(! $studentCode, 422, 'Wählen Sie zuerst eine Schülerin oder einen Schüler aus.');
+
+            return response()->json(['data' => $service->classSelectionForStudent($authUser, $studentCode, $selection)])
+                ->header('Cache-Control', 'private, no-store');
+        }
+
+        $information = $service->informationForStudent(
+            $authUser,
+            $studentCode,
+            $selection,
+            ...($versionFour && $studentCode !== null ? ['separateTimetableTerms' => true] : []),
+        );
+
+        return response()->json(['data' => StudentTimetableV4WeekCycle::presentForUser($authUser, $information)]);
     }
 
     public function updateSchoolLevel(
         Request $request,
         StudentTimetableV3StudentInformationService $service,
+        StudentTimetableV4Availability $availability,
     ): JsonResponse {
         $authUser = $this->studentsTimetablesUser();
         $validated = $request->validate([
@@ -86,14 +104,15 @@ class StudentTimetableV3StudentInformationController extends Controller
             'selection.arts_subject' => ['nullable', 'string', 'max:50'],
         ]);
 
-        return response()->json([
-            'data' => $service->updateSchoolLevelForStudent(
-                $authUser,
-                (string) $validated['student_code'],
-                (string) $validated['school_level'],
-                (array) ($validated['selection'] ?? []),
-            ),
-        ]);
+        $information = $service->updateSchoolLevelForStudent(
+            $authUser,
+            (string) $validated['student_code'],
+            (string) $validated['school_level'],
+            (array) ($validated['selection'] ?? []),
+            ...($availability->enabled() ? ['separateTimetableTerms' => true] : []),
+        );
+
+        return response()->json(['data' => StudentTimetableV4WeekCycle::presentForUser($authUser, $information)]);
     }
 
     private function studentsTimetablesUser(): User
