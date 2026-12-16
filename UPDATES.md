@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.57.6
+
+- Mahnungen, Leistungsabfälle und Nichtbeurteilungen lassen sich direkt aus der Unterrichtsstunde erfassen. Schooltool übernimmt das Datum der ausgewählten Stunde und zeigt die gespeicherte Frühwarnung beim Namen an. Bei Schüler:innen ohne Frühwarnung entfällt die zusätzliche Schaltfläche in der Namensspalte.
+
 ## 3.57.5
 
 - Auf der dafür freigeschalteten lokalen Windows-Testinstallation können Superadmins die Unterrichtssynchronisation mit „Jetzt lokal synchronisieren“ starten. Schooltool liest den LIVE-Stand, prüft Konflikte und sichert die lokalen Daten vor der Übernahme. Fehlende Unterrichtsdateien werden wiederhergestellt, wenn eine Kopie mit passender Prüfsumme vorliegt.

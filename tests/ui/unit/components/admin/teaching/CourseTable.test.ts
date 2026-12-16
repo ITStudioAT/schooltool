@@ -6636,7 +6636,7 @@ describe('CourseTable', () => {
         const courseDate = { id: 1, date: '2026-10-19', hours: [2] }
         courses.uses_entry_areas_for_grading_schema = true
         courses.selected_course = {
-            id: 18, title: 'DGB - 3Z - 1', students_info: [student], course_dates: [courseDate],
+            id: 18, school_id: 3, title: 'DGB - 3Z - 1', classes: ['3Z'], students_info: [student], course_dates: [courseDate],
             teaching_entry_area: { id: 1, entry_definitions: definitions },
             teacher_teaching_behaviour: [{ short_name: 'V', name: 'Verhalten' }],
         } as never
@@ -6706,35 +6706,55 @@ describe('CourseTable', () => {
         }
     })
 
-    it('opens the row workflow from a lesson and saves the chosen warning date for that course and student', async () => {
+    it.each([
+        ['FW', 'Mahnung'],
+        ['LA', 'Leistungsabfall'],
+        ['NB', 'Nicht beurteilt'],
+    ])('records %s for the selected lesson date and displays it only by the student name', async (type, name) => {
         const { wrapper, entries, student, courseDate } = mountStudentEntryDialog([
-            { category: 'Weitere', short_name: 'LA', name: 'Leistungsabfall', sokrates_early_warning: 'Frühwarnung: Leistungsabfall' },
+            { category: 'Weitere', short_name: type, name, sokrates_early_warning: `Frühwarnung: ${name}` },
             { category: 'Benotung', short_name: 'M', name: 'Mitarbeit' },
         ], null, false)
         const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: { data: [] } })
-        vi.mocked(entries.store).mockResolvedValue({ data: { id: 45 } } as never)
+        const writeText = vi.fn().mockResolvedValue(undefined)
+        vi.stubGlobal('navigator', { clipboard: { writeText } })
+        vi.mocked(entries.indexTableData).mockResolvedValue({ data: [] } as never)
+        vi.mocked(entries.store).mockImplementation(async (payload) => {
+            const saved = { id: 45, ...payload }
+            entries.courseEntries = [saved] as never
+            return { data: saved } as never
+        })
         const button = (text: string) => wrapper.findAll('button').find(candidate => candidate.text() === text)!
-        const form = () => wrapper.get('[data-testid="course-table-cell-entry-form"]')
+        const badge = () => wrapper.find('th[scope="row"] button.course-table-early-warning')
 
         try {
+            await (wrapper.vm as any).loadCourseTableData(18, true)
             await flushPromises()
-            ;(wrapper.vm as any).openEntryDialog(student, courseDate)
-            await flushPromises()
+            expect(badge().exists()).toBe(false)
+            const cell = wrapper.get('.course-table-entry-cell--interactive')
+            await cell.trigger('click')
             await wrapper.get('[data-testid="course-table-cell-add-entry"]').trigger('click')
-            expect(form().text()).toContain('M - Mitarbeit')
-            expect(form().text()).not.toContain('Leistungsabfall')
-            await button('Frühwarnungen in der Schülerzeile öffnen').trigger('click')
-            expect(wrapper.get('[data-testid="course-table-entry-dialog-meta"]').text()).not.toContain('Termin')
-            expect(form().text()).not.toContain('Mitarbeit')
-            await button('LA - Leistungsabfall').trigger('click')
-            await form().get('input[type="date"]').setValue('2026-10-20')
+            const form = wrapper.get('[data-testid="course-table-cell-entry-form"]')
+            expect(form.text()).toContain('M - Mitarbeit')
+            expect(wrapper.get('[data-testid="course-table-entry-dialog-meta"]').text()).toContain('Termin')
+            await button(`${type} - ${name}`).trigger('click')
+            await flushPromises()
+            expect(form.find('input[type="date"]').exists()).toBe(false)
+            await button('KI-Auftrag kopieren').trigger('click')
+            await flushPromises()
+            expect(writeText).toHaveBeenCalledWith(expect.stringContaining(`Ablagedatum für put-pdf: ${courseDate.date}`))
             await button('Speichern').trigger('click')
             await flushPromises()
 
             expect(entries.store).toHaveBeenCalledExactlyOnceWith({
-                teaching_course_id: 18, user_id: 38, type: 'LA', date: '2026-10-20', grade: null, description: null,
+                teaching_course_id: 18, user_id: student.user_id, type, date: courseDate.date, grade: null, description: null,
             })
-        } finally { get.mockRestore(); wrapper.unmount() }
+            expect(badge().text()).toContain('Frühwarnungen (1)')
+            expect(cell.text()).not.toContain(type)
+            const details = wrapper.get('[data-testid="course-table-cell-entry-card-assessment-45"]')
+            expect(details.text()).toContain('19.10.2026')
+            expect(wrapper.get('[data-testid="course-table-entry-dialog-meta"]').text()).not.toContain('Termin')
+        } finally { get.mockRestore(); vi.unstubAllGlobals(); wrapper.unmount() }
     })
 
     it.each([

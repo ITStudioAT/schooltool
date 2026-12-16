@@ -533,14 +533,13 @@
                                             @change="toggleEntryTransferTarget(student, null)" />
                                         Auswählen
                                     </label>
-                                    <button v-else-if="studentWarnings(student).length || canAddStudentWarning(student)"
+                                    <button v-else-if="studentWarnings(student).length"
                                         type="button" class="course-table-early-warning"
-                                        :class="{ 'course-table-early-warning--saved': studentWarnings(student).length }"
                                         :aria-label="`Frühwarnungen für ${studentName(student)} öffnen`" aria-haspopup="dialog"
                                         :disabled="Boolean(entryTransfer)"
                                         @click.stop="openStudentEarlyWarnings(student, $event.currentTarget)">
-                                        <v-icon size="14" aria-hidden="true">{{ studentWarnings(student).length ? 'mdi-alert' : 'mdi-plus' }}</v-icon>
-                                        {{ studentWarnings(student).length ? `Frühwarnungen (${studentWarnings(student).length})` : 'Frühwarnung' }}
+                                        <v-icon size="14" aria-hidden="true">mdi-alert</v-icon>
+                                        Frühwarnungen ({{ studentWarnings(student).length }})
                                     </button>
                                     <CourseStudentIndicators :student="student" :course-id="selected_course.id"
                                         @select="$refs.studentNotes.open(student, $event)" />
@@ -2560,10 +2559,6 @@
 
                     <v-divider v-if="!entryCreationStudent && !entryDialog.withoutColumn && !entryForm.id" />
 
-                    <v-btn v-if="entryDialog.courseDate && !entryForm.id && !entryDialog.standaloneEntry && canAddStudentWarning(entryDialog.student)"
-                        class="align-self-start" variant="text" min-height="44" prepend-icon="mdi-alert-outline"
-                        @click="openStudentEarlyWarnings(entryDialog.student)">Frühwarnungen in der Schülerzeile öffnen</v-btn>
-
                     <section v-if="(!entryDialog.withoutColumn || (entryDialog.earlyWarnings && canAddStudentWarning(entryDialog.student)))
                         && !entryForm.id && !entryDialog.standaloneEntry">
                         <div v-if="!entryCreationStudent && !entryDialog.earlyWarnings" class="text-caption font-weight-bold text-medium-emphasis mb-2">Mögliche Aktionen</div>
@@ -2626,7 +2621,7 @@
                                 :student-account-id="registeredEntryStudentId"
                                 :student-class="studentClassValue(entryDialog.student)"
                                 :course="selected_course"
-                                :date="normalizeDateKey(entryCreationDate) || ''"
+                                :date="normalizeDateKey(entryDialog.courseDate?.date ?? entryCreationDate) || ''"
                                 :disabled="entrySaving" />
 
                             <template v-if="selectedEntryTypeCategory === 'Benotung'">
@@ -3545,10 +3540,7 @@ export default {
                     items: definitions
                         .filter((definition) => {
                             if (definition?.category !== category || !definition.short_name) return false
-                            const warning = Boolean(earlyWarningKind({ type: definition.short_name }, this.selected_course))
-                            if (this.entryDialog?.earlyWarnings) return warning
-                            if (!this.entryForm.id && this.entryDialog?.courseDate) return !warning
-                            return true
+                            return !this.entryDialog?.earlyWarnings || Boolean(earlyWarningKind({ type: definition.short_name }, this.selected_course))
                         })
                         .map((definition) => ({
                             title: definition.name
@@ -3563,7 +3555,7 @@ export default {
             return this.entryDefinition(this.entryForm)?.sokrates_early_warning || null
         },
         isSokratesEarlyWarningCreation() {
-            return Boolean((this.entryCreationStudent || this.entryDialog?.earlyWarnings) && !this.entryForm.id && this.sokratesEntryKind)
+            return Boolean(!this.entryForm.id && this.sokratesEntryKind)
         },
         selectedEntryTypeCategory() {
             const selectedGroup = this.availableEntryTypeGroups
@@ -4480,14 +4472,11 @@ export default {
                 && this.uses_entry_areas_for_grading_schema
                 && this.selected_course?.teaching_entry_area?.entry_definitions?.some((definition) => definition.sokrates_early_warning))
         },
-        openStudentEarlyWarnings(student, trigger = this.entryDialogFocus?.trigger) {
-            const warnings = this.studentWarnings(student)
-            const canAdd = this.canAddStudentWarning(student)
-            if ((!warnings.length && !canAdd) || this.entryTransfer) return
+        openStudentEarlyWarnings(student, trigger) {
+            if (!this.studentWarnings(student).length || this.entryTransfer) return
 
             this.openEntryDialog({ ...student, user_id: this.warningStudentUserId(student) }, null, trigger, true)
             this.entryCreationDate = applicationDate()
-            if (!warnings.length && canAdd) this.startNewCellEntry()
         },
         closeEntryDialog() {
             if (this.entrySaving || this.courseWorkEntrySavingUid) return
@@ -7026,7 +7015,7 @@ export default {
             this.selectCellEntry(entry)
         },
         selectCellEntryType(type) {
-            if (this.entryForm.id || (this.entryDialog.courseDate && earlyWarningKind({ type }, this.selected_course))) return
+            if (this.entryForm.id) return
 
             this.entryForm.type = this.entryForm.type === type ? '' : type
             this.entryForm.grade = ''
@@ -7103,10 +7092,11 @@ export default {
 
                 if (isCreatingEntry && response.data.type && this.matchesEntryDialogStudent(response.data)) {
                     const entry = courseTableEntry(response.data, 'assessment')
-                    if (this.entryCanUseEduflow(entry) || this.entryHasNotificationWorkflow(entry)) {
-                        if (this.entryCreationStudent) {
+                    const warningFromLesson = this.entryDialog.courseDate && earlyWarningKind(entry, this.selected_course)
+                    if (warningFromLesson || this.entryCanUseEduflow(entry) || this.entryHasNotificationWorkflow(entry)) {
+                        if (warningFromLesson || this.entryCreationStudent) {
                             this.openStandaloneCellEntry({ entry, source: 'assessment' })
-                            this.$emit('entry-created')
+                            if (this.entryCreationStudent) this.$emit('entry-created')
                         } else {
                             this.selectCellEntry(entry)
                         }
@@ -9230,9 +9220,9 @@ export default {
 
 .course-table-early-warning {
     align-items: center;
-    background: transparent;
+    background: #fff3e0;
     border-radius: 4px;
-    color: #23354d;
+    color: #713509;
     display: flex;
     font-size: 0.75rem;
     font-weight: 700;
@@ -9241,11 +9231,6 @@ export default {
     margin-block: 3px;
     padding: 2px 5px;
     width: fit-content;
-}
-
-.course-table-early-warning--saved {
-    background: #fff3e0;
-    color: #713509;
 }
 
 .course-table-warning-target {
