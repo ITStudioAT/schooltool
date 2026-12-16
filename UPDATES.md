@@ -1,5 +1,13 @@
 # UPDATES
 
+## 3.57.8
+
+- Unter „Auswertungen → Mahnungen“ startet die Prüfung per Schaltfläche und zeigt den Fortschritt je Kurs. Erfasste Mahnungen bleiben auch bei verbesserter Note sichtbar und sind unter dem Namen mit „GEMAHNT“ gekennzeichnet.
+- Der kopierte Mahnungsauftrag bündelt die Hinweise pro Klassenvorstand in einer Sammelmail.
+- Die SEPP-V4-Kachel lässt sich in den Moduleinstellungen ein- und ausblenden. Unter „Freie Zeiten“ pflegen Sie die Verfügbarkeit für die Berechnung und die manuelle Platzierung im Stundenplan.
+- Im V4-Raumdialog unter „Helpers → Matura“ kann je Raum eine maximale Belegung hinterlegt werden.
+- Sicherheitsupdates für PHP- und JavaScript-Abhängigkeiten.
+
 ## 3.57.7
 
 - Die Versionsanzeige entspricht wieder dem veröffentlichten Stand. Die Frühwarnungsänderung aus 3.57.6 ist enthalten.
