@@ -10,9 +10,9 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
-async function mountSynchronisation(available = true) {
+async function mountSynchronisation(available = true, oneStepAvailable = false) {
     const post = vi.fn()
-    const get = vi.fn().mockResolvedValue({ data: { available } })
+    const get = vi.fn().mockResolvedValue({ data: { available, one_step_available: oneStepAvailable } })
     vi.stubGlobal('axios', { get, post })
     wrapper = mount(Synchronisation, {
         global: {
@@ -48,6 +48,35 @@ function reviewedPreview(conflicts: string[] = []) {
 }
 
 describe('Teaching synchronisation', () => {
+    it('starts one local run deliberately and shows its backup without further confirmation', async () => {
+        const { post } = await mountSynchronisation(true, true)
+        const pending = Promise.withResolvers()
+        post.mockReturnValueOnce(pending.promise)
+
+        expect(post).not.toHaveBeenCalled()
+        expect(wrapper.get('button').text()).toBe('Jetzt lokal synchronisieren')
+        await wrapper.get('button').trigger('click')
+        expect(wrapper.get('button').attributes('disabled')).toBeDefined()
+        expect(post).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/run'), {}, expect.any(Object))
+        expect(wrapper.findAll('input')).toHaveLength(0)
+
+        pending.resolve({ data: { message: 'Übernommen', backup: 'saved-backup', repaired_files: 1 } })
+        await flushPromises()
+        expect(wrapper.text()).toContain('Sicherheitsbackup herunterladen')
+        expect(wrapper.text()).toContain('Wiederhergestellte lokale Dateien: 1')
+    })
+
+    it('shows unresolved conflicts from the direct run without presenting a success action', async () => {
+        const { post } = await mountSynchronisation(true, true)
+        post.mockRejectedValueOnce({ response: { data: { message: 'Übernahme gesperrt.', conflicts: ['Cloud-Datei fehlt.'] } } })
+
+        await wrapper.get('button').trigger('click')
+        await flushPromises()
+        expect(wrapper.text()).toContain('Cloud-Datei fehlt.')
+        expect(wrapper.text()).not.toContain('Sicherheitsbackup herunterladen')
+        expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
+    })
+
     it('includes teaching tools in the reviewed replacement scope with readable counts and conflicts', async () => {
         const { post } = await mountSynchronisation()
         const preview = reviewedPreview(['Eindeutiger Wert kollidiert in mc_tests.'])

@@ -863,6 +863,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::get('/admin/teaching/synchronisation/status', [TeachingSynchronisationController::class, 'status'])->name('teaching.synchronisation.status');
         Route::post('/admin/teaching/synchronisation/preview', [TeachingSynchronisationController::class, 'preview'])->name('teaching.synchronisation.preview');
         Route::post('/admin/teaching/synchronisation/apply', [TeachingSynchronisationController::class, 'apply'])->name('teaching.synchronisation.apply');
+        Route::post('/admin/teaching/synchronisation/run', [TeachingSynchronisationController::class, 'run'])->name('teaching.synchronisation.run');
         Route::get('/admin/teaching/synchronisation/backups/{backup}', [TeachingSynchronisationController::class, 'downloadBackup'])->name('teaching.synchronisation.backup');
         Route::get('/admin/teaching/search116', [TeachingController::class, 'search116']);
         Route::get('/admin/teaching/reminders/due', [TeachingReminderController::class, 'index'])->name('teaching.reminders.due');
