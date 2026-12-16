@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.57.7
+
+- Die Versionsanzeige entspricht wieder dem veröffentlichten Stand. Die Frühwarnungsänderung aus 3.57.6 ist enthalten.
+
 ## 3.57.6
 
 - Mahnungen, Leistungsabfälle und Nichtbeurteilungen lassen sich direkt aus der Unterrichtsstunde erfassen. Schooltool übernimmt das Datum der ausgewählten Stunde und zeigt die gespeicherte Frühwarnung beim Namen an. Bei Schüler:innen ohne Frühwarnung entfällt die zusätzliche Schaltfläche in der Namensspalte.
