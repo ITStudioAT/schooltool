@@ -1,8 +1,12 @@
 <template>
     <v-col cols="12">
         <ItsGridBox variant="overview" color="primary" title="Synchronisation" icon="mdi-sync">
-            <p class="mb-3">Cloud LIVE → lokale Windows-Installation · {{ preview?.school || 'ausgewählte Schule' }} · alle Schuljahre</p>
-            <v-alert type="info" variant="tonal" class="mb-3">
+            <p class="mb-3">Cloud LIVE → {{ oneStepAvailable ? 'lokale Testinstallation' : 'lokale Windows-Installation' }} · {{ preview?.school || 'ausgewählte Schule' }} · alle Schuljahre</p>
+            <p v-if="oneStepAvailable" class="mb-3">
+                Ersetzt die lokalen Unterrichtsdaten einschließlich Unterricht Tools und aktualisiert gemeinsame Schulstammdaten.
+                Schooltool prüft Konflikte und erstellt vor der Übernahme ein verschlüsseltes Sicherheitsbackup.
+            </p>
+            <v-alert v-else type="info" variant="tonal" class="mb-3">
                 Zuerst wird der vollständige Unterrichtsumfang geprüft: Kurse, Schülerzuordnungen, Stunden, Bewertungen,
                 Arbeiten, Gruppen, Lehrpläne, Dateien, Einstellungen, Klassenleitungen, Benachrichtigungen und Importhistorie.
                 Unterricht Tools werden ebenfalls übernommen: Multiple-Choice-Kataloge, Tests, Antworten und Ergebnisse sowie
@@ -14,8 +18,15 @@
                 Diese Funktion ist nur für Superadmins in der lokalen Windows-Installation mit lokaler Datenbank und lokalem Dateispeicher verfügbar.
             </v-alert>
             <v-alert v-if="errorMessage" type="error" class="mb-3">{{ errorMessage }}</v-alert>
+            <ul v-if="runConflicts.length" class="ml-5 mb-3">
+                <li v-for="conflict in runConflicts" :key="conflict">{{ conflictLabel(conflict) }}</li>
+            </ul>
             <v-alert v-if="success" type="success" class="mb-3">
                 {{ success.message }}
+                <p v-if="success.repaired_files" class="mt-2">Wiederhergestellte lokale Dateien: {{ success.repaired_files }}.</p>
+                <p v-if="success.file_warning_count" class="mt-2">
+                    Historische Importdateien ohne verfügbare Quelle: {{ success.file_warning_count }}.
+                </p>
                 <a v-if="success.backup" :href="backupRoute.url(success.backup)" class="d-block mt-2">Verschlüsseltes Sicherheitsbackup herunterladen</a>
                 <p class="mt-2">Das Backup benötigt den Schlüssel dieser Installation und bleibt auch lokal im privaten Speicher erhalten.</p>
                 <ul v-if="success.dropbox_warnings?.length" class="ml-5 mt-2">
@@ -23,8 +34,11 @@
                 </ul>
                 <v-btn color="primary" class="mt-2" @click="reload">Unterricht neu laden</v-btn>
             </v-alert>
-            <v-btn color="primary" prepend-icon="mdi-cloud-search-outline" :loading="previewing"
+            <v-btn v-if="oneStepAvailable" color="primary" prepend-icon="mdi-sync" :loading="applying"
+                :disabled="busy" @click="runSynchronisation">Jetzt lokal synchronisieren</v-btn>
+            <v-btn v-else color="primary" prepend-icon="mdi-cloud-search-outline" :loading="previewing"
                 :disabled="!available || busy" @click="loadPreview">1. Umfang und Konflikte prüfen</v-btn>
+            <p v-if="oneStepAvailable && applying" class="mt-3" role="status">Unterrichtsdaten werden geprüft und lokal übernommen …</p>
             <p v-if="previewing" class="mt-3" role="status">Cloud-Daten und Dateien werden geprüft. Das kann einige Minuten dauern.</p>
 
             <template v-if="preview">
@@ -120,10 +134,11 @@
 import { computed, onMounted, ref } from 'vue'
 import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 import { useAdminStore } from '@/stores/admin/AdminStore'
-import { status as statusRoute, preview as previewRoute, apply as applyRoute, backup as backupRoute } from '@/routes/teaching/synchronisation'
+import { status as statusRoute, preview as previewRoute, apply as applyRoute, run as runRoute, backup as backupRoute } from '@/routes/teaching/synchronisation'
 
 const adminStore = useAdminStore()
 const available = ref(false)
+const oneStepAvailable = ref(false)
 const loadingStatus = ref(true)
 const previewing = ref(false)
 const applying = ref(false)
@@ -132,6 +147,7 @@ const preview = ref(null)
 const replaceConfirmed = ref(false)
 const contactsConfirmed = ref(false)
 const errorMessage = ref('')
+const runConflicts = ref([])
 const success = ref(null)
 
 function tableLabel(table) {
@@ -184,7 +200,9 @@ function conflictLabel(conflict) {
 
 onMounted(async () => {
     try {
-        available.value = (await axios.get(statusRoute.url(), { timeout: 15000 })).data.available
+        const { data } = await axios.get(statusRoute.url(), { timeout: 15000 })
+        available.value = data.available
+        oneStepAvailable.value = data.available && data.one_step_available === true
     } catch (error) {
         errorMessage.value = error.response?.data?.message || 'Verfügbarkeit konnte nicht geprüft werden.'
     } finally {
@@ -202,6 +220,27 @@ function formatDate(value) {
 
 function reload() {
     window.location.reload()
+}
+
+async function runSynchronisation() {
+    if (!oneStepAvailable.value || busy.value) {
+        return
+    }
+    applying.value = true
+    adminStore.action = 'teaching_synchronisation'
+    success.value = null
+    errorMessage.value = ''
+    runConflicts.value = []
+    try {
+        success.value = (await axios.post(runRoute.url(), {}, { timeout: 1920000 })).data
+    } catch (error) {
+        runConflicts.value = error.response?.data?.conflicts || []
+        errorMessage.value = error.response?.data?.message
+            || 'Ergebnis der Synchronisation konnte nicht abgerufen werden. Bitte den lokalen Stand prüfen.'
+    } finally {
+        adminStore.action = ''
+        applying.value = false
+    }
 }
 
 async function loadPreview() {

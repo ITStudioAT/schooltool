@@ -17,6 +17,8 @@ use RuntimeException;
 
 class TeachingSynchronisationService
 {
+    private const string APPLY_LOCK = 'teaching-sync-apply';
+
     private const array DROPBOX_BINDINGS = [
         'teaching_work_dropbox_folders' => 'dropbox_folders',
         'teaching_work_module_links' => 'dropbox_module_links',
@@ -37,6 +39,11 @@ class TeachingSynchronisationService
             && empty(DB::connection()->getConfig('prefix'));
     }
 
+    public static function oneStepAvailable(): bool
+    {
+        return static::available() && config('schooltool.teaching_sync_one_step') === true;
+    }
+
     private function authorize(User $actor): void
     {
         abort_unless($actor->hasRole('super_admin'), 403, 'Nur Superadmins dürfen Unterrichtsdaten synchronisieren.');
@@ -44,6 +51,26 @@ class TeachingSynchronisationService
     }
 
     public function preview(User $actor): array
+    {
+        return $this->preparePreview($actor);
+    }
+
+    public function run(User $actor): array
+    {
+        $this->authorize($actor);
+        abort_unless(static::oneStepAvailable(), 403, 'Der Direktstart ist für diese Installation nicht aktiviert.');
+        $preview = $this->preparePreview($actor, repairMissingFiles: true);
+        if ($preview['conflicts'] !== []) {
+            throw ValidationException::withMessages(['synchronisation' => $preview['conflicts']]);
+        }
+
+        return $this->apply($actor, $preview['token']) + [
+            'repaired_files' => $preview['repaired_files'],
+            'file_warning_count' => count($preview['file_warnings']),
+        ];
+    }
+
+    private function preparePreview(User $actor, bool $repairMissingFiles = false): array
     {
         $this->authorize($actor);
         $school = School::query()->findOrFail($actor->school_id);
@@ -53,6 +80,11 @@ class TeachingSynchronisationService
             throw new RuntimeException('Schulidentität oder Unterrichtsumfang stimmt nicht überein.');
         }
         $local = DB::transaction(fn (): array => $this->localState((int) $actor->school_id));
+        $repairedFiles = $repairMissingFiles ? $this->repairMissingFiles($school, $source, $local['files']) : null;
+        if ($repairedFiles !== null) {
+            unset($local);
+            $local = DB::transaction(fn (): array => $this->localState((int) $actor->school_id));
+        }
         $plan = $this->checkedPlan($source, $local, (int) $actor->school_id, preview: true);
         $summary = [];
         foreach (TeachingSynchronisationGraph::TABLES as $table => $scope) {
@@ -78,6 +110,7 @@ class TeachingSynchronisationService
             'file_warnings' => array_values(array_column($source['files'], 'warning')),
             'relocated_files' => $plan['relocated_files'],
             'reused_files' => $plan['reused_files'],
+            'repaired_files' => $repairedFiles ?? 0,
             'file_bytes' => array_sum(array_column($source['files'], 'size')),
             'local_files' => count(array_filter($local['files'], fn (array $file): bool => ! isset($file['warning']))),
             'new_schoolyears' => count($plan['new_years']),
@@ -106,7 +139,7 @@ class TeachingSynchronisationService
     {
         $this->authorize($actor);
 
-        return Cache::store('file')->lock('teaching-sync-apply', 900)->block(3, function () use ($actor, $token): array {
+        return Cache::store('file')->lock(self::APPLY_LOCK, 900)->block(3, function () use ($actor, $token): array {
             $encrypted = Cache::store('file')->get('teaching-sync:'.$token);
             if (! is_string($encrypted)) {
                 throw new RuntimeException('Vorschau abgelaufen oder bereits übernommen; bitte erneut prüfen.');
@@ -204,11 +237,7 @@ class TeachingSynchronisationService
                 });
             } catch (\Throwable $exception) {
                 // Old files were never overwritten or deleted. Remove only files exclusively created by this attempt.
-                foreach ($created as $path) {
-                    $absolute = Storage::disk('local')->path($path);
-                    $this->files->assertCanonicalFile($absolute, config('filesystems.disks.local.root'));
-                    unlink($absolute);
-                }
+                $this->removeCreatedFiles($created);
                 throw $exception;
             }
             Cache::store('file')->forget('teaching-sync:'.$token);
@@ -565,6 +594,70 @@ class TeachingSynchronisationService
     private function fingerprint(array $state): string
     {
         return $this->backups->fingerprint($state);
+    }
+
+    private function repairMissingFiles(School $school, array $source, array $localFiles): ?int
+    {
+        $targets = [];
+        $disk = Storage::disk('local');
+        foreach ($localFiles as $file) {
+            if (! isset($file['error']) || $file['disk'] !== 'local'
+                || ! preg_match("~\\Ateaching/synchronisation/{$school->id}/([a-f0-9]{64})(?:-sync-(?:[1-9]|1[0-9]))?(?:\\.[a-z0-9]{1,12})?\\z~", $file['path'], $match)) {
+                continue;
+            }
+            $absolute = $disk->path($file['path']);
+            if (! file_exists($absolute) && ! is_link($absolute)) {
+                $targets[$file['path']] = $match[1];
+            }
+        }
+        if ($targets === []) {
+            return null;
+        }
+
+        $copies = array_column(array_filter($localFiles, fn (array $file): bool => isset($file['sha256'])), null, 'sha256');
+        $sourceHashes = array_column($source['files'], 'sha256');
+        $fetch = array_intersect(array_diff($targets, array_keys($copies)), $sourceHashes);
+        if ($fetch !== []) {
+            $download = $this->source->snapshot($school, reusedFileHashes: array_values(array_unique(array_diff($sourceHashes, $fetch))));
+            if (! hash_equals($this->fingerprint($this->sourceContent($source, metadataOnly: true)),
+                $this->fingerprint($this->sourceContent($download, metadataOnly: true)))) {
+                throw new RuntimeException('Der Cloud-Stand hat sich während der Dateiwiederherstellung geändert. Bitte erneut starten.');
+            }
+            $copies += array_column(array_filter($download['files'], fn (array $file): bool => isset($file['content'])), null, 'sha256');
+        }
+
+        return Cache::store('file')->lock(self::APPLY_LOCK, 900)->block(3, function () use ($targets, $copies): int {
+            $created = [];
+            try {
+                foreach ($targets as $path => $hash) {
+                    if (! isset($copies[$hash]['content'])) {
+                        continue;
+                    }
+                    $copy = $copies[$hash];
+                    $bytes = base64_decode($copy['content'], true);
+                    if ($bytes === false || strlen($bytes) !== $copy['size'] || ! hash_equals($hash, hash('sha256', $bytes))) {
+                        throw new RuntimeException('Die geprüfte Ersatzdatei hat eine abweichende Prüfsumme.');
+                    }
+                    unset($bytes);
+                    $this->writeFile([...$copy, 'path' => $path], $created);
+                }
+            } catch (\Throwable $exception) {
+                $this->removeCreatedFiles($created);
+                throw $exception;
+            }
+
+            return count($created);
+        });
+    }
+
+    /** @param  list<string>  $paths */
+    private function removeCreatedFiles(array $paths): void
+    {
+        foreach ($paths as $path) {
+            $absolute = Storage::disk('local')->path($path);
+            $this->files->assertCanonicalFile($absolute, config('filesystems.disks.local.root'));
+            unlink($absolute);
+        }
     }
 
     /** @return array{path: string, existing: bool} */

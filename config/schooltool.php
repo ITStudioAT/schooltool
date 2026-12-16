@@ -186,6 +186,7 @@ return [
         ['character' => 'R', 'short_description' => 'Weichtiere'],
     ],
     'teaching_max_schools_shown' => (int) env('TEACHING_MAX_SCHOOLS_SHOWN', 20),
+    'teaching_sync_one_step' => env('SCHOOLTOOL_TEACHING_SYNC_ONE_STEP', false),
     'import116_reset_max_runs' => (int) env('IMPORT116_RESET_MAX_RUNS', 5),
     'import116_runs_history_limit' => (int) env('IMPORT116_RUNS_HISTORY_LIMIT', 10),
     'teaching_backup_retention' => [

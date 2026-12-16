@@ -15,6 +15,7 @@ use App\Models\Schoolyear;
 use App\Models\Teacher;
 use App\Models\TeachingCourse;
 use App\Models\TeachingCourseBehaviourEntry;
+use App\Models\TeachingCourseDateMaterial;
 use App\Models\TeachingCourseWork;
 use App\Models\TeachingExplanationShare;
 use App\Models\TeachingPersonalAppointment;
@@ -90,6 +91,77 @@ function teachingSyncApplyPayload(string $token): array
 {
     return ['token' => $token, 'replace_confirmed' => true, 'contacts_confirmed' => true];
 }
+
+function teachingSyncMissingAttachment(TeachingCourse $course, string $schoolPath): void
+{
+    $date = $course->teachingCourseDates()->create(['date' => '2025-11-03', 'hours' => [3]]);
+    $material = TeachingCourseDateMaterial::query()->create(['teaching_course_date_id' => $date->id, 'title' => 'Fixture material']);
+    $material->attachments()->create(['name' => 'Fixture.pdf', 'file_path' => $schoolPath, 'mime_type' => 'application/pdf']);
+}
+
+test('one-step teaching sync repairs a verified missing attachment and includes it in the safety backup', function (): void {
+    config(['schooltool.teaching_sync_one_step' => true]);
+    $contents = '%PDF-1.7 fixture original';
+    $sha256 = hash('sha256', $contents);
+    $localPath = "teaching/synchronisation/{$this->school->id}/{$sha256}.pdf";
+    $sourcePath = 'teaching/course_date_materials/1/fixture.pdf';
+    teachingSyncMissingAttachment($this->course, $localPath);
+
+    $this->snapshot = array_replace($this->snapshot, app(TeachingSynchronisationGraph::class)->capture(DB::connection(), $this->school->id));
+    $this->snapshot['tables']['teaching_courses'][0]['title'] = 'Live course';
+    $this->snapshot['tables']['teaching_course_date_material_attachments'][0]['file_path'] = $sourcePath;
+    $this->snapshot['files'][] = ['disk' => 'local', 'path' => $sourcePath, 'size' => strlen($contents),
+        'sha256' => $sha256, 'content' => base64_encode($contents)];
+    $this->actingAs($this->actor, 'sanctum');
+
+    $this->getJson('/api/admin/teaching/synchronisation/status')->assertJsonPath('one_step_available', true);
+    $this->postJson('/api/admin/teaching/synchronisation/preview')->assertJsonPath('data.token', null);
+    Storage::disk('local')->assertMissing($localPath);
+
+    $result = $this->postJson('/api/admin/teaching/synchronisation/run')->assertSuccessful()->assertJsonPath('repaired_files', 1);
+    expect($this->course->fresh()->title)->toBe('Live course')
+        ->and(Storage::disk('local')->get($localPath))->toBe($contents);
+    $backup = app(TeachingSynchronisationBackup::class)->read(
+        "teaching/synchronisation-backups/{$this->school->id}/{$result->json('backup')}.enc"
+    );
+    expect($backup['state']['tables']['teaching_courses'][0]['title'])->toBe('Local')
+        ->and($backup['state']['files']['local:'.$localPath]['sha256'])->toBe($sha256);
+});
+
+test('one-step teaching sync blocks an unresolved missing attachment before replacing rows', function (bool $claimsCorrectHash, string $message): void {
+    config(['schooltool.teaching_sync_one_step' => true]);
+    $sha256 = hash('sha256', '%PDF-1.7 fixture original');
+    $localPath = "teaching/synchronisation/{$this->school->id}/{$sha256}.pdf";
+    teachingSyncMissingAttachment($this->course, $localPath);
+    $this->snapshot['tables']['teaching_courses'][0]['title'] = 'Live course';
+    $contents = '%PDF-1.7 different fixture';
+    $this->snapshot['files'][] = ['disk' => 'local', 'path' => 'teaching/other.pdf', 'size' => strlen($contents),
+        'sha256' => $claimsCorrectHash ? $sha256 : hash('sha256', $contents), 'content' => base64_encode($contents)];
+
+    $response = $this->actingAs($this->actor, 'sanctum')->postJson('/api/admin/teaching/synchronisation/run')->assertUnprocessable();
+    expect($response->json($claimsCorrectHash ? 'message' : 'conflicts.0'))->toContain($message);
+    expect($this->course->fresh()->title)->toBe('Local')
+        ->and(Storage::disk('local')->allFiles('teaching/synchronisation-backups'))->toBe([]);
+    Storage::disk('local')->assertMissing($localPath);
+})->with([
+    'no matching source' => [false, 'Eine referenzierte Unterrichtsdatei fehlt'],
+    'corrupt source contents' => [true, 'abweichende Prüfsumme'],
+]);
+
+test('one-step teaching sync requires local opt-in and an authorized superadmin', function (): void {
+    $this->postJson('/api/admin/teaching/synchronisation/run')->assertUnauthorized();
+    $this->actingAs($this->actor, 'sanctum')->getJson('/api/admin/teaching/synchronisation/status')
+        ->assertJsonPath('available', true)->assertJsonPath('one_step_available', false);
+    $this->postJson('/api/admin/teaching/synchronisation/run')->assertForbidden();
+
+    config(['schooltool.teaching_sync_one_step' => true]);
+    $ordinary = User::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id]);
+    $this->actingAs($ordinary, 'sanctum')->postJson('/api/admin/teaching/synchronisation/run')->assertForbidden();
+
+    app()->bind(RestaurantSynchronisationService::class, TeachingSynchronisationLinuxTargetTestService::class);
+    $this->actingAs($this->actor, 'sanctum')->postJson('/api/admin/teaching/synchronisation/run')->assertForbidden();
+    expect(Storage::disk('local')->allFiles('teaching/synchronisation-backups'))->toBe([]);
+});
 
 function teachingSyncModuleLink(TeachingCourseWork $work, DropboxConnection $connection): TeachingWorkModuleLink
 {

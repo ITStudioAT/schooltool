@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\TeachingSynchronisationBackup;
 use App\Services\TeachingSynchronisationService;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class TeachingSynchronisationController extends Controller
 {
@@ -20,7 +22,10 @@ class TeachingSynchronisationController extends Controller
     {
         $actor = $this->userHasRole(['super_admin']);
 
-        return response()->json(['available' => $actor && TeachingSynchronisationService::available()], 200, ['Cache-Control' => 'no-store, private']);
+        return response()->json([
+            'available' => $actor && TeachingSynchronisationService::available(),
+            'one_step_available' => $actor && TeachingSynchronisationService::oneStepAvailable(),
+        ], 200, ['Cache-Control' => 'no-store, private']);
     }
 
     public function preview(TeachingSynchronisationService $service): JsonResponse
@@ -40,6 +45,13 @@ class TeachingSynchronisationController extends Controller
         ]);
 
         return $this->respond(fn (): array => $service->apply($actor, $validated['token']));
+    }
+
+    public function run(TeachingSynchronisationService $service): JsonResponse
+    {
+        $actor = $this->actor();
+
+        return $this->respond(fn (): array => $service->run($actor));
     }
 
     public function downloadBackup(string $backup, TeachingSynchronisationService $service): StreamedResponse
@@ -83,8 +95,12 @@ class TeachingSynchronisationController extends Controller
         } catch (ValidationException $exception) {
             return response()->json(['message' => 'Die Übernahme ist wegen Konflikten gesperrt.',
                 'conflicts' => $exception->errors()['synchronisation'] ?? []], 422, ['Cache-Control' => 'no-store, private']);
+        } catch (LockTimeoutException) {
+            return response()->json(['message' => 'Eine Unterrichtssynchronisation läuft bereits.'], 409, ['Cache-Control' => 'no-store, private']);
         } catch (QueryException) {
             return response()->json(['message' => 'Schema oder Datenbankbeziehung passt nicht. Datenbankänderungen wurden zurückgerollt.'], 422);
+        } catch (HttpExceptionInterface $exception) {
+            throw $exception;
         } catch (RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422, ['Cache-Control' => 'no-store, private']);
         }
