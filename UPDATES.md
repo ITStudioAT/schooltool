@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.57.5
+
+- Auf der dafür freigeschalteten lokalen Windows-Testinstallation können Superadmins die Unterrichtssynchronisation mit „Jetzt lokal synchronisieren“ starten. Schooltool liest den LIVE-Stand, prüft Konflikte und sichert die lokalen Daten vor der Übernahme. Fehlende Unterrichtsdateien werden wiederhergestellt, wenn eine Kopie mit passender Prüfsumme vorliegt.
+
 ## 3.57.4
 
 - Die Frühwarnungsanzeige in der Schülerzeile wird mit einer Sicherheitsaktualisierung für die PHP-Konfiguration ausgeliefert.
