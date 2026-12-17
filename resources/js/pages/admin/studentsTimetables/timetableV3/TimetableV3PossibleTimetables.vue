@@ -13,13 +13,14 @@
 
             <div class="timetable-v3-results__controls">
                 <v-btn
-                    v-if="selectedTimetable && configuredGridTimes.size"
+                    v-if="selectedTimetable && (allowHourToggle || configuredGridTimes.size)"
                     type="button"
                     class="text-none"
                     min-height="44"
                     color="teal-darken-2"
-                    :variant="showConfiguredHours ? 'tonal' : 'text'"
-                    :aria-pressed="showConfiguredHours"
+                    :variant="allHoursPressed ? 'tonal' : 'text'"
+                    :aria-pressed="allHoursPressed"
+                    :disabled="allowHourToggle && !selectedSlotEntries.length"
                     @click="showConfiguredHours = !showConfiguredHours">
                     Alle Stunden anzeigen
                 </v-btn>
@@ -169,7 +170,9 @@
                                     :close-delay="160"
                                     :eager="false"
                                     :max-width="340"
-                                    :max-height="310"
+                                    :max-height="360"
+                                    :offset="6"
+                                    :viewport-margin="16"
                                     content-class="timetable-v3-results__open-slot-preview"
                                     :open-on-click="!openSlotPreviews.get(`${weekday.value}-${hourRow.hour}`).length"
                                     open-on-focus
@@ -286,6 +289,10 @@ export default {
     emits: ['navigate', 'choose-open-slot', 'remove-manual-course'],
 
     props: {
+        allowHourToggle: {
+            type: Boolean,
+            default: false,
+        },
         allowSaturdayLessons: {
             type: Boolean,
             default: false,
@@ -378,7 +385,7 @@ export default {
     },
 
     data() {
-        return { showConfiguredHours: false }
+        return { showConfiguredHours: this.showAllHours || this.emptyTimetable }
     },
 
     computed: {
@@ -509,6 +516,9 @@ export default {
 
             return timesByHour
         },
+        allHoursPressed() {
+            return this.showConfiguredHours || (this.allowHourToggle && !this.selectedSlotEntries.length)
+        },
         visibleHours() {
             const hours = this.selectedSlotEntries.map(entry => entry.hour)
 
@@ -516,7 +526,7 @@ export default {
                 return [...new Set([...this.configuredGridTimes.keys(), ...hours])].sort((first, second) => first - second)
             }
 
-            if (this.showAllHours || this.emptyTimetable) {
+            if ((this.showAllHours || this.emptyTimetable) && (!this.allowHourToggle || this.allHoursPressed)) {
                 const configuredHours = this.normalizedEmptyHourRows
                     .map(row => row.hour)
                     .filter(hour => hour >= EMPTY_TIMETABLE_FIRST_HOUR)
@@ -1094,6 +1104,10 @@ export default {
 }
 
 :global(.v-tooltip > .v-overlay__content.timetable-v3-results__open-slot-preview) {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: clip;
     background: #fff;
     color: #0f172a;
     border: 1px solid #cbd5e1;
@@ -1101,25 +1115,31 @@ export default {
     line-height: 1.4;
 }
 
-.timetable-v3-results__open-slot-content {
-    max-height: min(284px, 55dvh);
-    overflow: auto;
+:global(.timetable-v3-results__open-slot-preview > .timetable-v3-results__open-slot-content) {
+    /* Let Vuetify position the non-scrolling shell, then fit the list to its available height. */
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    padding: 0.5rem 0.875rem;
+    overflow: hidden auto;
+    overflow-wrap: anywhere;
     overscroll-behavior: contain;
+    scrollbar-gutter: stable;
 }
 
-.timetable-v3-results__open-slot-content ul {
+:global(.timetable-v3-results__open-slot-preview .timetable-v3-results__open-slot-content ul) {
     margin: 4px 0 0;
     padding: 0;
     list-style: none;
 }
 
-.timetable-v3-results__open-slot-content li {
+:global(.timetable-v3-results__open-slot-preview .timetable-v3-results__open-slot-content li) {
     display: grid;
     padding: 6px 0;
     border-top: 1px solid #e2e8f0;
 }
 
-.timetable-v3-results__open-slot-content li span {
+:global(.timetable-v3-results__open-slot-preview .timetable-v3-results__open-slot-content li span) {
     color: #475569;
     font-size: 0.8rem;
 }

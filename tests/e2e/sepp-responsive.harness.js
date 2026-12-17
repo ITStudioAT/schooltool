@@ -382,6 +382,15 @@ if (scenario === 'admin-creation' && parameters.has('open-slots')) {
         ].map(([key, label, code, name, courses]) => ({
             key, label, modules: [{ code, name, selection_key: `${key}:${code}`, hours: 2, courses }],
         }))
+        if (parameters.has('long-offers')) {
+            expectedGroups[3].modules[0].courses.push(...Array.from({ length: 8 }, (_, index) => {
+                const number = index + 1
+                return option(`GSK3 – Zusatzangebot ${number}`, [
+                    monday(`history-extra-${number}`),
+                    meeting(`history-extra-saturday-${number}`, 6, 15, ['2027-01-09']),
+                ])
+            }))
+        }
         expectedGroups[2].modules.push(module)
         Object.assign(state, {
             planningMode: 'with_student',
@@ -416,14 +425,19 @@ if (scenario === 'admin-creation' && parameters.has('open-slots')) {
         if (parameters.has('manual')) {
             route.params.subsection = 'adoption'
             route.path = '/admin/students-timetables/timetable-v3/adoption'
+            const manualEntries = [occupied.courseGroup]
+            if (parameters.has('manual-hour-toggle')) {
+                manualEntries.push(meeting('course-0-later', 3, 13, ['2027-01-06']))
+            }
+            const manualCourse = option('D1 – A-Gruppe', manualEntries)
             expectedGroups[2].modules[1] = {
-                ...module, courses: [option('D1 – A-Gruppe', [occupied.courseGroup])],
+                ...module, courses: [manualCourse],
             }
             Object.assign(state, {
                 timetableAdoptionReturnStep: 'modules',
                 timetableCalculationResult: null,
                 scheduleCreationMode: 'manual',
-                manualSelectedCourseKeys: ['course-0'],
+                manualSelectedCourseKeys: parameters.has('blank-plan') ? [] : manualCourse.keys,
             })
         } else if (parameters.has('slot-entry')) {
             state.storedState = { manualTimetableDraft: {

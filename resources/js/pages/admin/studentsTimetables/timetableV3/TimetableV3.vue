@@ -1913,6 +1913,7 @@
                 <TimetableV3PossibleTimetables
                     v-if="isManualTimetableAdoption || selectedTimetableResult"
                     class="timetable-v3__adoption-timetable"
+                    :allow-hour-toggle="seppV4"
                     :allow-saturday-lessons="isManualTimetableAdoption || timetableFilters.include_saturday"
                     :empty-hour-rows="schoolHours"
                     :empty-timetable="isManualTimetableAdoption"
@@ -1985,34 +1986,45 @@
         <v-dialog
             v-model="openSlotOfferDialogOpen"
             aria-labelledby="sepp-open-slot-offer-title"
+            content-class="timetable-v3-offer-dialog"
             max-width="540"
             persistent
             scrollable
             @after-leave="restoreOpenSlotFocus">
             <v-card @keydown.esc.stop.prevent="cancelOpenSlotOfferDialog">
                 <v-card-title id="sepp-open-slot-offer-title">Unterricht eintragen</v-card-title>
-                <v-card-text>
-                    <fieldset v-if="openSlotOfferOptions.length" class="timetable-v3__open-slot-offers">
+                <v-card-text class="timetable-v3-offer-dialog__content">
+                    <fieldset v-if="openSlotOfferOptions.length" class="timetable-v3-offer-dialog__offers">
                         <legend>{{ openSlotOfferTarget?.label }}</legend>
-                        <label v-for="offer in openSlotOfferOptions" :key="offer.key">
+                        <label
+                            v-for="offer in openSlotOfferOptions"
+                            :key="offer.key"
+                            class="timetable-v3-offer-dialog__offer"
+                            :class="{
+                                'timetable-v3-offer-dialog__offer--selected': openSlotSelectedOfferKey === offer.key,
+                            }">
                             <input
                                 v-model="openSlotSelectedOfferKey"
                                 type="radio"
                                 name="sepp-open-slot-offer"
                                 :value="offer.key"
                                 :disabled="openSlotOfferSaving || isSavingState">
-                            <span>
+                            <span class="timetable-v3-offer-dialog__offer-body">
                                 <strong>{{ offer.title }}</strong>
-                                <small>{{ [offer.name, offer.group].filter(Boolean).join(' · ') }}</small>
-                                <small v-for="detail in offer.details" :key="detail">{{ detail }}</small>
+                                <span class="timetable-v3-offer-dialog__category">
+                                    {{ [offer.name, offer.group].filter(Boolean).join(' · ') }}
+                                </span>
+                                <span
+                                    v-for="detail in offer.details"
+                                    :key="detail"
+                                    class="timetable-v3-offer-dialog__meeting">{{ detail }}</span>
                             </span>
                         </label>
                     </fieldset>
                     <p v-else>Für diese Stunde sind keine passenden Unterrichte mehr verfügbar.</p>
                     <p v-if="openSlotOfferError" class="text-error mt-3" role="alert">{{ openSlotOfferError }}</p>
                 </v-card-text>
-                <v-card-actions>
-                    <v-spacer />
+                <v-card-actions class="timetable-v3-offer-dialog__actions">
                     <v-btn
                         min-height="44"
                         :disabled="openSlotOfferSaving || isSavingState"
@@ -7939,45 +7951,82 @@ export default {
 }
 </script>
 
-<style scoped>
-.timetable-v3__open-slot-offers {
-    display: grid;
-    gap: 8px;
+<style>
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__content {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__offers {
     min-width: 0;
+    margin: 0;
     border: 0;
     padding: 0;
 }
 
-.timetable-v3__open-slot-offers legend {
-    margin-bottom: 8px;
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__offers legend {
+    margin-bottom: 0.75rem;
     font-weight: 600;
 }
 
-.timetable-v3__open-slot-offers label {
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__offer {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
-    gap: 10px;
-    padding: 8px;
+    gap: 0.65rem;
+    min-height: 44px;
+    padding: 0.65rem 0.75rem;
     border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-    border-radius: 6px;
+    border-radius: 8px;
     cursor: pointer;
 }
 
-.timetable-v3__open-slot-offers input {
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__offer + .timetable-v3-offer-dialog__offer {
+    margin-top: 0.5rem;
+}
+
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__offer input {
+    width: 1rem;
+    height: 1rem;
     margin-top: 4px;
     accent-color: rgb(var(--v-theme-primary));
 }
 
-.timetable-v3__open-slot-offers label:focus-within {
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__offer--selected {
+    border-color: rgb(var(--v-theme-primary));
+    background: rgba(var(--v-theme-primary), 0.07);
+}
+
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__offer:focus-within {
     outline: 2px solid rgb(var(--v-theme-primary));
     outline-offset: -2px;
 }
 
-.timetable-v3__open-slot-offers small {
-    display: block;
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__offer-body {
+    display: grid;
+    gap: 0.2rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__category,
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__meeting {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+}
+
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__category {
+    opacity: 0.84;
+}
+
+.timetable-v3-offer-dialog .timetable-v3-offer-dialog__actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+</style>
+
+<style scoped>
 .timetable-v3__class-selection-button {
     min-width: 0;
     max-width: 100%;

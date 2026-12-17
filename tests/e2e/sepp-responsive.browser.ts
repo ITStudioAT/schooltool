@@ -279,6 +279,15 @@ for (const viewport of viewports) {
                 await slot.focus()
                 await page.keyboard.press('Enter')
                 await expect(dialog).toBeVisible()
+                const offers = dialog.locator('fieldset label')
+                await expect(offers).toHaveCount(manual ? 3 : 1)
+                await expect(offers.first()).toHaveCSS('display', 'grid')
+                await expect(offers.first().locator('.timetable-v3-offer-dialog__offer-body')).toHaveCSS('display', 'grid')
+                const title = await offers.first().locator('strong').boundingBox()
+                const category = await offers.first().locator('.timetable-v3-offer-dialog__category').boundingBox()
+                const time = await offers.first().locator('.timetable-v3-offer-dialog__meeting').first().boundingBox()
+                expect(title!.y + title!.height).toBeLessThanOrEqual(category!.y)
+                expect(category!.y + category!.height).toBeLessThanOrEqual(time!.y)
                 await expect(save).toBeDisabled()
                 await expect(dialog.getByText(/^Montag, 11\.–12\. Stunde · 18:45–20:15 · 2-wöchig · B-Woche/))
                     .toBeVisible()
@@ -311,6 +320,14 @@ for (const viewport of viewports) {
 
                 const remove = page.getByRole('button', { name: 'E2 – Wechselgruppe aus dem Entwurf entfernen' })
                 await expect(remove).toHaveCount(4)
+                const hourToggle = page.getByRole('button', { name: 'Alle Stunden anzeigen' })
+                await expect(hourToggle).toHaveAttribute('aria-pressed', 'true')
+                await hourToggle.click()
+                await expect(hourToggle).toHaveAttribute('aria-pressed', 'false')
+                await expect(remove).toHaveCount(4)
+                await expect(page.getByRole('article', { name: /A-Gruppe/ })).toBeVisible()
+                expect(drafts).toHaveLength(2)
+                await hourToggle.click()
                 const tableScroll = page.getByLabel('Stundenplantabelle')
                 await tableScroll.evaluate(table => { table.scrollLeft = 0 })
                 const mondayLesson = page.getByRole('article', { name: /Wechselgruppe.*18:45/ })
@@ -332,6 +349,48 @@ for (const viewport of viewports) {
                     await expect(weeklyLesson).toContainText('18:45–19:30')
                     await expect(weeklyLesson).not.toContainText('1-wöchig')
                 }
+            })
+
+            test('toggles the manual V4 grid while keeping booked and free periods usable', async ({ page }) => {
+                test.setTimeout(60_000)
+                await page.route('https://**', route => route.abort())
+                const writes: string[] = []
+                await page.route('**/api/admin/**', async route => {
+                    if (route.request().method() !== 'GET') writes.push(route.request().method())
+                    await route.abort()
+                })
+                const scenario = '/?scenario=admin-creation&open-slots&manual&manual-hour-toggle'
+                await page.goto(scenario, { waitUntil: 'domcontentloaded' })
+                await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                const region = page.getByRole('region', { name: 'Stundenplan', exact: true })
+                const rows = region.getByRole('rowgroup').last().getByRole('row')
+                const toggle = region.getByRole('button', { name: 'Alle Stunden anzeigen' })
+                const freePeriod = region.getByRole('button', { name: 'Mögliche Unterrichte: Montag, 11. Stunde' })
+
+                await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+                await expect(rows.first().getByRole('rowheader')).toHaveText(/^1\./)
+                await toggle.press('Space')
+                await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+                await expect(rows.getByRole('rowheader')).toHaveText([/^10\./, /^11\./, /^12\./, /^13\./])
+                await expect(region.getByRole('article', { name: /A-Gruppe/ })).toHaveCount(2)
+                await freePeriod.click()
+                const dialog = page.getByRole('dialog', { name: 'Unterricht eintragen' })
+                await expect(dialog.getByRole('radio', { name: /Wechselgruppe/ })).toBeVisible()
+                await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+                await toggle.click()
+                await expect(rows.first().getByRole('rowheader')).toHaveText(/^1\./)
+                await expectContainedLayout(page)
+                expect(writes).toEqual([])
+
+                await page.goto(`${scenario}&blank-plan`, { waitUntil: 'domcontentloaded' })
+                await expect(toggle).toBeDisabled()
+                await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+                await expect(rows.first().getByRole('rowheader')).toHaveText(/^1\./)
+                await expect(freePeriod).toBeVisible()
+
+                await page.goto(`${scenario}&classic`, { waitUntil: 'domcontentloaded' })
+                await expect(rows.first().getByRole('rowheader')).toHaveText(/^1\./)
+                await expect(toggle).toHaveCount(0)
             })
 
             test('toggles all school periods without changing or resetting the calculated V4 variant', async ({ page }) => {
@@ -426,6 +485,75 @@ for (const viewport of viewports) {
                 await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true')
                 await expect(page.getByRole('table', { name: 'Stundenplan 1 von 2' })).toBeVisible()
                 await expect(emptySlot).toHaveCount(0)
+            })
+        }
+
+        if ([390, 568, 1280].includes(viewport.width)) {
+            test('keeps long free-slot overlays scrollable and inside the window at the bottom of the grid', async ({ page }, testInfo) => {
+                test.setTimeout(60_000)
+                await page.route('https://**', route => route.abort())
+                const manual = viewport.width === 390
+                const rightEdge = viewport.width === 568
+                const scenario = `/?scenario=admin-creation&open-slots&long-offers${manual ? '&manual' : ''}`
+                await page.goto(scenario, { waitUntil: 'domcontentloaded' })
+                await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                if (rightEdge) await page.getByRole('button', { name: 'Alle Stunden anzeigen' }).click()
+                const slot = page.getByRole('button', {
+                    name: rightEdge ? 'Mögliche Unterrichte: Samstag, 15. Stunde' : 'Mögliche Unterrichte: Montag, 11. Stunde',
+                })
+                await slot.evaluate(target => target.scrollIntoView({ block: 'end', inline: 'end', behavior: 'instant' }))
+                const anchor = await slot.boundingBox()
+                expect(anchor!.y + anchor!.height).toBeGreaterThan(viewport.height * 0.75)
+                if (rightEdge) expect(anchor!.x + anchor!.width).toBeGreaterThan(viewport.width * 0.75)
+                await slot.hover()
+
+                const tooltip = page.getByRole('tooltip')
+                const popup = tooltip.locator('.v-overlay__content')
+                const listScroll = popup.locator('.timetable-v3-results__open-slot-content')
+                await expect(popup).toHaveCSS('overflow-y', 'clip')
+                await expect(listScroll).toHaveCSS('overflow-y', 'auto')
+                await expect(tooltip.getByRole('listitem')).toHaveCount(rightEdge ? 8 : 11)
+                await expect.poll(() => popup.evaluate(element => {
+                    const box = element.getBoundingClientRect()
+                    const { clientWidth, clientHeight } = document.documentElement
+                    return !element.closest('.timetable-v3-results__table-scroll')
+                        && box.top >= 0 && box.bottom <= clientHeight + 1
+                        && box.left >= 0 && box.right <= clientWidth + 1
+                })).toBe(true)
+                await expect.poll(() => listScroll.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+                await listScroll.hover()
+                await page.mouse.wheel(0, 3000)
+                const lastOffer = tooltip.getByRole('listitem').last()
+                await expect(lastOffer.getByText('GSK3 – Zusatzangebot 8')).toBeInViewport()
+                await expect(lastOffer.getByText(/^Samstag, 15\. Stunde/)).toBeInViewport({ ratio: 1 })
+                await popup.screenshot({ path: testInfo.outputPath('sepp-lange-hover-liste.png'), animations: 'disabled' })
+
+                await page.mouse.move(1, 1)
+                await expect(tooltip).toBeHidden()
+                await slot.click()
+                const dialog = page.getByRole('dialog', { name: 'Unterricht eintragen' })
+                const content = dialog.locator('.timetable-v3-offer-dialog__content')
+                const confirm = dialog.getByRole('button', { name: 'Eintragen', exact: true })
+                const cancel = dialog.getByRole('button', { name: 'Abbrechen' })
+                await expect(dialog.getByRole('radio')).toHaveCount(rightEdge ? 8 : 11)
+                await expect(content).toHaveCSS('overflow-y', 'auto')
+                await expect.poll(() => content.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+                await content.hover()
+                await page.mouse.wheel(0, 3500)
+                await expect(dialog.getByText(/^Samstag, 15\. Stunde/).last()).toBeInViewport({ ratio: 1 })
+                const lastRadio = dialog.getByRole('radio', { name: /GSK3 – Zusatzangebot 8/ })
+                await lastRadio.focus()
+                await expect(lastRadio.locator('xpath=..')).toHaveCSS('outline-width', '2px')
+                await page.keyboard.press('Space')
+                await expect(lastRadio).toBeChecked()
+                for (const action of [cancel, confirm]) {
+                    await expect(action).toBeInViewport({ ratio: 1 })
+                    expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+                }
+                await expect(confirm).toBeEnabled()
+                await dialog.screenshot({ path: testInfo.outputPath('sepp-langer-auswahldialog.png'), animations: 'disabled' })
+                await cancel.click()
+                await expect(dialog).toBeHidden()
             })
         }
 

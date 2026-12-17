@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.57.13
+
+- In SEPP V4 sind Unterrichtsangebote und Termine im Auswahldialog klarer gegliedert. Auch lange Vorschauen lassen sich am Fensterrand bis zum letzten Termin scrollen.
+- Auch im manuellen SEPP-V4-Stundenplan schaltet „Alle Stunden anzeigen“ zwischen dem vollen Raster und der kompakten Ansicht um.
+
 ## 3.57.12
 
 - Die Versionsanzeige entspricht dem veröffentlichten Stand. Der Patch enthält die SEPP-V4-Stundenplanänderungen und das Sicherheitsupdate aus 3.57.11.
