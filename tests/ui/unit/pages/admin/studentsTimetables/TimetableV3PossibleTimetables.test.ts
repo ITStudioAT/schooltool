@@ -64,6 +64,48 @@ function rangeTimetables(from: number, to: number) {
 }
 
 describe('TimetableV3PossibleTimetables', () => {
+    it('can expand to configured periods while keeping bookings outside the configured grid', async () => {
+        const wrapper = shallowMount(TimetableV3PossibleTimetables, { props: {
+            timetables: [timetableFixture({
+                key: 'preview', number: 1, type: 'full_green', slots: { '1-11': slotFixture('M2', 1, 11) },
+            })],
+            configuredHourGrid: {
+                1: { 1: [{ from: '08:00:00', until: '08:40:00' }], 6: [] },
+                2: { 1: [{ from: '08:10', until: '08:50' }] },
+            },
+        } })
+
+        const result = wrapper.vm as any
+        expect(result.visibleHours).toEqual([11])
+        result.showConfiguredHours = true
+        await wrapper.vm.$nextTick()
+        expect(result.visibleHourRows).toEqual([
+            { hour: 1, timeRange: '08:00–08:40 / 08:10–08:50' },
+            { hour: 6, timeRange: '' },
+            { hour: 11, timeRange: '17:50–18:35' },
+        ])
+    })
+
+    it('can omit weekly labels without hiding fortnightly weeks or changing the classic grid', async () => {
+        const weekly = slotFixture('M2', 1, 11)
+        const fortnightly = slotFixture('E2', 1, 12)
+        Object.assign(fortnightly.courseGroup, { recurrence_label: '2-wöchig · B-Woche', sepp_week: 'B' })
+        const wrapper = shallowMount(TimetableV3PossibleTimetables, { props: {
+            timetables: [timetableFixture({
+                key: 'lessons', number: 1, type: 'full_green', slots: { '1-11': weekly, '1-12': fortnightly },
+            })],
+            hideWeeklyRecurrence: true,
+        } })
+
+        expect(wrapper.text()).toContain('17:50–18:35')
+        expect(wrapper.text()).not.toContain('1-wöchig')
+        expect(wrapper.text()).toContain('2-wöchig · B-Woche')
+
+        await wrapper.setProps({ hideWeeklyRecurrence: false })
+        expect(wrapper.text()).toContain('17:50–18:35 · 1-wöchig')
+        expect(wrapper.text()).toContain('2-wöchig · B-Woche')
+    })
+
     it('keeps backend order and navigates globally even when per-type numbers repeat', async () => {
         const timetables = [
             timetableFixture({

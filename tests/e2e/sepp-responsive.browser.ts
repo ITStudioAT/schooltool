@@ -173,6 +173,8 @@ for (const viewport of viewports) {
                 const preview = page.getByRole('tooltip')
                 await slot.hover()
                 await expect(preview.getByText('E2 – Wechselgruppe')).toBeVisible()
+                await expect(preview.getByText('Aktuelle', { exact: true })).toBeVisible()
+                await expect(preview.getByText(/Schulhalbjahr/)).toHaveCount(0)
                 await expect(preview.getByText('M2 – Konflikt am zweiten Termin')).toHaveCount(0)
                 expect(saves).toBe(0)
 
@@ -180,11 +182,189 @@ for (const viewport of viewports) {
                 await expect(page.getByRole('button', { name: 'Mögliche Unterrichte: Dienstag, 10. Stunde' })).toBeVisible()
                 await slot.hover()
                 await expect(preview.getByText('M2 – Konflikt am zweiten Termin')).toBeVisible()
+                await expect(preview.getByText('E2 – Nur im Sommer')).toBeVisible()
+                await expect(preview.getByText(/Schulhalbjahr/)).toHaveCount(0)
+                await slot.click()
+                const dialog = page.getByRole('dialog', { name: 'Unterricht eintragen' })
+                await expect(dialog.getByText('E2 – Nur im Sommer')).toBeVisible()
+                await expect(dialog.getByText(/Schulhalbjahr/)).toHaveCount(0)
+                await dialog.getByRole('button', { name: 'Abbrechen' }).click()
                 expect(saves).toBe(1)
             })
         }
 
+        if (viewport.width === 390) {
+            test.describe('touch', () => {
+                test.use({ hasTouch: true })
+
+                test('taps an empty slot to select a full teaching block', async ({ page }, testInfo) => {
+                    test.setTimeout(60_000)
+                    await page.route('https://**', route => route.abort())
+                    const writes: string[] = []
+                    await page.route('**/api/admin/**', async route => {
+                        if (route.request().method() !== 'GET') {
+                            writes.push(route.request().method())
+                            await route.abort()
+                            return
+                        }
+                        const availability = await page.evaluate(() => JSON.parse(
+                            sessionStorage.getItem('sepp-fixture-open-slot-availability') || '{}',
+                        ))
+                        availability.blocked_course_keys.push('eng-next')
+                        await route.fulfill({ json: { data: { state: null, availability } } })
+                    })
+                    await page.goto('/?scenario=admin-creation&open-slots', { waitUntil: 'domcontentloaded' })
+                    await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                    const slot = page.getByRole('button', { name: 'Mögliche Unterrichte: Montag, 11. Stunde' })
+                    await slot.tap()
+                    const dialog = page.getByRole('dialog', { name: 'Unterricht eintragen' })
+                    await expect(dialog.getByRole('radio')).toHaveCount(3)
+                    await expect(dialog.getByText('Englisch · Aktuelle', { exact: true })).toBeVisible()
+                    await expect(dialog.getByText(/Schulhalbjahr/)).toHaveCount(0)
+                    await expect(dialog.getByText(/1-wöchig/)).toHaveCount(0)
+                    await expect(dialog.getByText(/^Montag, 11\.–12\. Stunde · 18:45–20:15 · 2-wöchig · B-Woche/))
+                        .toBeVisible()
+                    await dialog.getByRole('radio', { name: /E2 – Wechselgruppe/ }).tap()
+                    await expect(dialog.getByRole('button', { name: 'Eintragen', exact: true })).toBeEnabled()
+                    await dialog.screenshot({ path: testInfo.outputPath('sepp-auswahl-touch.png'), animations: 'disabled' })
+                    await dialog.getByRole('button', { name: 'Abbrechen' }).tap()
+                    await expect(dialog).toBeHidden()
+
+                    await slot.tap()
+                    await dialog.getByRole('radio', { name: /E2 – Wechselgruppe/ }).tap()
+                    await dialog.getByRole('button', { name: 'Eintragen', exact: true }).tap()
+                    await expect(dialog.getByRole('alert')).toHaveText('Dieses Angebot passt nicht mehr in den Stundenplan.')
+                    await expect(dialog.getByRole('radio', { name: /E2 – Wechselgruppe/ })).toHaveCount(0)
+                    expect(writes).toEqual([])
+                })
+            })
+        }
+
         if ([390, 1280].includes(viewport.width)) {
+            test('chooses, saves and removes every unit of an open-slot offer', async ({ page }, testInfo) => {
+                test.setTimeout(60_000)
+                await page.route('https://**', route => route.abort())
+                const manual = viewport.width === 390
+                const drafts: Array<{ source: string; selectedCourseKeys: string[] }> = []
+                let rejectSave = true
+                await page.route('**/api/admin/**', async route => {
+                    if (!new URL(route.request().url()).pathname.endsWith('/timetable-v3-state')) {
+                        await route.abort()
+                        return
+                    }
+                    const availability = await page.evaluate(() => JSON.parse(
+                        sessionStorage.getItem('sepp-fixture-open-slot-availability') || '{}',
+                    ))
+                    if (route.request().method() === 'GET') {
+                        const state = await page.evaluate(() => JSON.parse(
+                            sessionStorage.getItem('sepp-fixture-open-slot-draft') || 'null',
+                        ))
+                        await route.fulfill({ json: { data: { state, availability } } })
+                        return
+                    }
+                    const { state } = route.request().postDataJSON()
+                    drafts.push(state.manualTimetableDraft)
+                    if (rejectSave) {
+                        await route.fulfill({ status: 422, json: { errors: { availability: ['Dieser Unterricht ist gesperrt.'] } } })
+                        return
+                    }
+                    await route.fulfill({ json: { data: { state, availability } } })
+                })
+                await page.goto(`/?scenario=admin-creation&open-slots&slot-entry${manual ? '&manual' : ''}`)
+                const slot = page.getByRole('button', { name: 'Mögliche Unterrichte: Montag, 11. Stunde' })
+                const dialog = page.getByRole('dialog', { name: 'Unterricht eintragen' })
+                const save = dialog.getByRole('button', { name: 'Eintragen', exact: true })
+                const offer = dialog.getByRole('radio', { name: /E2 – Wechselgruppe/ })
+
+                await slot.focus()
+                await page.keyboard.press('Enter')
+                await expect(dialog).toBeVisible()
+                await expect(save).toBeDisabled()
+                await expect(dialog.getByText(/^Montag, 11\.–12\. Stunde · 18:45–20:15 · 2-wöchig · B-Woche/))
+                    .toBeVisible()
+                await expect(dialog.getByText(/^Montag, 13\. Stunde · 20:15–21:00 · 2-wöchig · A-Woche/))
+                    .toBeVisible()
+                await expect(dialog.getByText(/^Dienstag, 10\. Stunde · 15:30–16:15/)).toBeVisible()
+                await expect(dialog.getByText(/Konflikt am zweiten Termin|Gesperrter Zusatztermin/)).toHaveCount(0)
+                await offer.check()
+                await expectContainedLayout(page)
+                await dialog.screenshot({ path: testInfo.outputPath('sepp-unterricht-eintragen.png'), animations: 'disabled' })
+                await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+                await expect(dialog).toBeHidden()
+                await expect(slot).toBeFocused()
+                expect(drafts).toEqual([])
+
+                await slot.click()
+                await offer.check()
+                await save.dblclick()
+                await expect(dialog.getByRole('alert')).toHaveText('Dieser Unterricht ist gesperrt.')
+                expect(drafts).toHaveLength(1)
+                await expect(offer).toBeChecked()
+                rejectSave = false
+                await save.click()
+                await expect(dialog).toBeHidden()
+                const originalKeys = manual ? ['course-0'] : ['geo']
+                expect(drafts.at(-1)).toMatchObject({
+                    source: manual ? 'blank' : 'automatic',
+                    selectedCourseKeys: [...originalKeys, 'eng-first', 'eng-next', 'eng-other-week', 'eng-second'],
+                })
+
+                const remove = page.getByRole('button', { name: 'E2 – Wechselgruppe aus dem Entwurf entfernen' })
+                await expect(remove).toHaveCount(4)
+                const tableScroll = page.getByLabel('Stundenplantabelle')
+                await tableScroll.evaluate(table => { table.scrollLeft = 0 })
+                const mondayLesson = page.getByRole('article', { name: /Wechselgruppe.*18:45/ })
+                const mondayRemove = mondayLesson.getByRole('button', { name: 'E2 – Wechselgruppe aus dem Entwurf entfernen' })
+                expect(await mondayRemove.evaluate(button => {
+                    const target = button.getBoundingClientRect()
+                    const cell = button.closest('td')!.getBoundingClientRect()
+                    return target.left >= cell.left && target.right <= cell.right
+                })).toBe(true)
+                await mondayRemove.click({ timeout: 8000 })
+                await expect(remove).toHaveCount(0)
+                const freed = page.getByRole('button', { name: 'Mögliche Unterrichte: Montag, 12. Stunde' })
+                await expect(freed).toBeVisible()
+                expect(drafts.at(-1)).toMatchObject({ selectedCourseKeys: originalKeys })
+                const originalLesson = page.getByRole('article', { name: /A-Gruppe/ })
+                await expect(originalLesson).toBeVisible()
+                if (!manual) {
+                    const weeklyLesson = page.getByRole('article', { name: /GW2.*Montag/ })
+                    await expect(weeklyLesson).toContainText('18:45–19:30')
+                    await expect(weeklyLesson).not.toContainText('1-wöchig')
+                }
+            })
+
+            test('toggles all school periods without changing or resetting the calculated V4 variant', async ({ page }) => {
+                test.setTimeout(60_000)
+                await page.route('https://**', route => route.abort())
+                const scenario = '/?scenario=admin-creation&open-slots'
+                await page.goto(scenario, { waitUntil: 'domcontentloaded' })
+                await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                const timetable = page.getByRole('region', { name: /Stundenplan \d von 2/ })
+                const toggle = timetable.getByRole('button', { name: 'Alle Stunden anzeigen' })
+                const rows = timetable.getByRole('rowgroup').last().getByRole('row')
+
+                await expect(rows.first().getByRole('rowheader')).toHaveText(/^10\./)
+                await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+                await toggle.press('Space')
+                await expect(rows).toHaveCount(16)
+                await expect(rows.first().getByRole('rowheader')).toContainText('08:00–08:45')
+                await expect(rows.last().getByRole('rowheader')).toContainText('22:30–23:15')
+                await expect(timetable.getByRole('heading', { name: 'Stundenplan 1 von 2' })).toBeVisible()
+                await expectContainedLayout(page)
+
+                await timetable.getByRole('button', { name: 'Nächster Stundenplan' }).click()
+                await expect(timetable.getByRole('heading', { name: 'Stundenplan 2 von 2' })).toBeVisible()
+                await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+                await expect(rows).toHaveCount(16)
+                await toggle.click()
+                await expect(rows.first().getByRole('rowheader')).toHaveText(/^11\./)
+
+                await page.goto(`${scenario}&classic`, { waitUntil: 'domcontentloaded' })
+                await expect(page.getByRole('table', { name: 'Stundenplan 1 von 2' })).toBeVisible()
+                await expect(toggle).toHaveCount(0)
+            })
+
             test('previews only conflict-free student offerings in empty V4 slots', async ({ page }, testInfo) => {
                 test.setTimeout(60_000)
                 await page.route('https://**', route => route.abort())
@@ -205,13 +385,21 @@ for (const viewport of viewports) {
                 const preview = page.getByRole('tooltip')
                 await expect(preview).toBeVisible()
                 await expect(preview.getByText('GW2 – Montag')).toBeInViewport()
-                await expect(preview.getByText('Fehlende · 1. Schulhalbjahr')).toBeVisible()
+                await expect(preview.getByText('Fehlende', { exact: true })).toBeVisible()
+                await expect(preview.getByText(/Schulhalbjahr/)).toHaveCount(0)
+                await expect(preview.getByText(/1-wöchig/)).toHaveCount(0)
                 await expect(preview.getByText('E2 – Wechselgruppe')).toBeVisible()
-                await expect(preview.getByText('2-wöchig · B-Woche')).toBeVisible()
-                await expect(preview.getByText('GSK3 – Montag')).toBeInViewport()
+                await expect(preview.getByText(/Montag, 11\.–12\. Stunde · 18:45–20:15 · 2-wöchig · B-Woche/))
+                    .toBeVisible()
+                await expect(preview.getByText(/Montag, 13\. Stunde · 20:15–21:00 · 2-wöchig · A-Woche/))
+                    .toBeVisible()
+                await expect(preview.getByText(/Dienstag, 10\. Stunde · 15:30–16:15 · 2-wöchig · B-Woche/)).toBeVisible()
                 await expect(preview.getByRole('listitem')).toHaveCount(3)
                 await expectContainedLayout(page)
                 await page.screenshot({ path: testInfo.outputPath('sepp-freie-stunde-vorschau.png'), animations: 'disabled' })
+                const laterOffer = preview.getByText('GSK3 – Montag')
+                await laterOffer.scrollIntoViewIfNeeded()
+                await expect(laterOffer).toBeInViewport()
 
                 await page.keyboard.press('Escape')
                 await expect(preview).toBeHidden()
@@ -227,7 +415,7 @@ for (const viewport of viewports) {
                 await page.getByRole('table').evaluate(table => table.scrollIntoView({ block: 'start', behavior: 'instant' }))
                 await emptySlot.hover()
                 await expect(preview.getByText('M2 – Konflikt am zweiten Termin')).toBeVisible()
-                await expect(preview.getByText('Negative · 1. Schulhalbjahr')).toBeVisible()
+                await expect(preview.getByText('Negative', { exact: true })).toBeVisible()
                 await expect(preview.getByRole('listitem')).toHaveCount(5)
                 await expect(preview.getByText(/Gesperrter Zusatztermin|Nur im Sommer|Schon bestanden|Nicht mehr aktiv/)).toHaveCount(0)
                 await friday.hover()

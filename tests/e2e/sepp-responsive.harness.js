@@ -1,4 +1,4 @@
-import { createApp, h, ref } from 'vue'
+import { createApp, h, reactive, ref } from 'vue'
 import axios from 'axios'
 import { createPinia } from 'pinia'
 import { createVuetify } from 'vuetify'
@@ -67,7 +67,7 @@ studentStore.$patch({
 })
 useAdminStore(pinia).config = { roles: ['admin'], selected_schoolyear: { name: '2026/2027', concerns: '2026/2027' } }
 
-const route = { path: '/students-timetables/overview', params: {}, query: {} }
+const route = reactive({ path: '/students-timetables/overview', params: {}, query: {} })
 let component
 const state = { pageLoading: false, studentTimetablesStore: studentStore }
 let props = {}
@@ -282,7 +282,7 @@ if (scenario === 'admin-creation' && parameters.has('open-slots')) {
     const lastHour = 16
     const timeLabel = minutes => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
     const hours = Object.fromEntries(Array.from({ length: lastHour }, (_, index) => {
-        const start = 480 + index * 50
+        const start = index < 10 ? 480 + index * 50 : 1125 + (index - 10) * 45
         return [index + 1, [{ from: timeLabel(start), until: timeLabel(start + 45) }]]
     }))
     const grid = Object.fromEntries([1, 2, 3, 4, 5, 6].map(day => [day, hours]))
@@ -296,6 +296,7 @@ if (scenario === 'admin-creation' && parameters.has('open-slots')) {
     })
     Object.assign(result, {
         context,
+        fingerprint: 'a'.repeat(64),
         parameters: {
             ...context, selection: {}, selected_course_keys: state.selectedCourseKeys,
             constraints: { availableWeekdays: [1, 2, 3, 4, 5, 6] },
@@ -358,6 +359,8 @@ if (scenario === 'admin-creation' && parameters.has('open-slots')) {
             ['current', 'Aktuelle', 'E2', 'Englisch', [
                 option('E2 – Wechselgruppe', [
                     meeting('eng-first', 1, 11, ['2027-01-04'], 'B'),
+                    meeting('eng-next', 1, 12, ['2027-01-04'], 'B'),
+                    meeting('eng-other-week', 1, 13, ['2027-01-11'], 'A'),
                     secondMeeting('eng-second', ['2027-01-05'], 'B'),
                 ]),
                 option('E2 – Gesperrter Zusatztermin', [
@@ -401,6 +404,7 @@ if (scenario === 'admin-creation' && parameters.has('open-slots')) {
         })
         Object.assign(result.context, { planning_mode: 'with_student', student_code: student.student_code })
         Object.assign(result.parameters, result.context)
+        sessionStorage.setItem('sepp-fixture-open-slot-availability', JSON.stringify(state.availability))
         const occupied = result.timetables[0].slots['2-10']
         occupied.courseGroup = secondMeeting('course-0', ['29.12.2026', '12.1.2027'], 'A')
         occupied.name = 'Deutsch'
@@ -421,8 +425,14 @@ if (scenario === 'admin-creation' && parameters.has('open-slots')) {
                 scheduleCreationMode: 'manual',
                 manualSelectedCourseKeys: ['course-0'],
             })
-            sessionStorage.setItem('sepp-fixture-open-slot-availability', JSON.stringify(state.availability))
+        } else if (parameters.has('slot-entry')) {
+            state.storedState = { manualTimetableDraft: {
+                source: 'automatic', mode: 'with_student', studentCode: student.student_code, planningValues: {},
+                fingerprint: result.fingerprint, timetableKey: result.timetables[0].key, timetableIndex: 0,
+                selectedCourseKeys: ['geo'], removedCourseKeys: [],
+            } }
         }
+        sessionStorage.setItem('sepp-fixture-open-slot-draft', JSON.stringify(state.storedState || null))
     }
 }
 
@@ -456,7 +466,12 @@ const app = createApp({
 })
 app.config.globalProperties.$route = route
 app.config.globalProperties.$router = {
-    push() {},
+    push({ path, query }) {
+        if (scenario !== 'admin-creation' || !parameters.has('slot-entry')) return
+        route.path = path
+        route.params.subsection = path.split('/').at(-1)
+        route.query = query
+    },
     replace({ path }) {
         if (scenario === 'admin-week-menu') history.replaceState({}, '', path)
     },

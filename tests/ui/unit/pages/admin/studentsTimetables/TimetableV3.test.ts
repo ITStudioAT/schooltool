@@ -1726,7 +1726,7 @@ describe('TimetableV3', () => {
         expect(manualCardSource).toContain('color="#c2410c"')
         expect(manualCardSource).toContain('prepend-icon="mdi-calendar-import"')
         expect(manualCardSource).toContain('Stundenplan übernehmen')
-        expect(manualCardSource).toContain('@click="openTimetableAdoptionPage"')
+        expect(manualCardSource).toContain('@click="openTimetableAdoptionPage()"')
         expect(manualCardSource).not.toContain('href=')
         expect(manualCardSource).not.toContain(':to=')
         expect(manualCardSource).toContain(":disabled=\"timetableCalculationStatus !== 'success'")
@@ -1843,6 +1843,57 @@ describe('TimetableV3', () => {
         expect(source).toMatch(/\.timetable-v3__creation-summary-card:hover,[\s\S]*?transform: none;/)
     })
 
+    it.each([
+        {
+            name: 'includes the scheduled break in a catalog block',
+            linked: true,
+            expected: ['Montag, 11.–12. Stunde · 18:45–20:20'],
+        },
+        {
+            name: 'keeps unlinked periods across a gap separate',
+            linked: false,
+            expected: ['Montag, 11. Stunde · 18:45–19:30', 'Montag, 12. Stunde · 19:35–20:20'],
+        },
+        {
+            name: 'keeps the shifted unit separate after a time change',
+            linked: true,
+            second: { meeting_times: [{ date: '2027-01-04', from: '19:50', until: '20:35' }] },
+            expected: ['Montag, 11. Stunde · 18:45–19:30', 'Montag, 12. Stunde · 19:50–20:35'],
+        },
+        {
+            name: 'keeps different active dates separate even when their times touch',
+            linked: true,
+            second: { starts_at: '19:30', dates: ['2027-01-18'] },
+            expected: ['Montag, 11. Stunde · 18:45–19:30', 'Montag, 12. Stunde · 19:30–20:20'],
+        },
+    ])('$name in the offer preview', ({ linked, second, expected }) => {
+        const methods = (TimetableV3 as any).methods
+        const common = {
+            weekday: 1, dates: ['2027-01-04'], recurrence_interval: 2, recurrence_label: '2-wöchig · B-Woche',
+        }
+        const entries = [
+            { ...common, key: 'first', hour: 11, starts_at: '18:45', ends_at: '19:30' },
+            { ...common, key: 'second', hour: 12, starts_at: '19:35', ends_at: '20:20', ...second },
+        ]
+        const keys = entries.map(entry => entry.key)
+        const previews = methods.openSlotPreviews.call({
+            openSlotPreviewReady: true,
+            availability: { grid: { 1: { 11: [], 12: [] } } },
+            selectedSchoolyear: {},
+            blockedCourseKeys: new Set(),
+            moduleDisplayName: () => 'Mathematik',
+            moduleDisplayCode: () => 'M2',
+            openSlotCandidateCourses: [{
+                group: 'Aktuelle', module: { code: 'M2' }, keys, entries,
+                course: { title: 'M2 – Testgruppe', display_schedule_rows: linked ? [{ entry_keys: keys }] : [] },
+            }],
+        }, { slots: {} })
+
+        const details = previews.get('1-11')[0].details.map((label: string) => label.split(' · ').slice(0, 2).join(' · '))
+        expect(details).toEqual(expected)
+        expect(previews.get('1-12')[0].details).toEqual(previews.get('1-11')[0].details)
+    })
+
     it('opens a dedicated adoption route only for the selected successful timetable', async () => {
         const methods = (TimetableV3 as any).methods
         const push = vi.fn().mockResolvedValue(undefined)
@@ -1856,7 +1907,8 @@ describe('TimetableV3', () => {
             isLoadingState: false,
             isSavingState: false,
             planningMode: 'with_student',
-            saveState: vi.fn().mockResolvedValue(undefined),
+            saveState: vi.fn().mockResolvedValue(true),
+            saveManualCourseKeys: methods.saveManualCourseKeys,
             selectedStudentCode: '1001',
             selectedTimetableResult: timetable,
             stateSaveFailed: false,
@@ -1899,7 +1951,7 @@ describe('TimetableV3', () => {
             { isSavingState: true },
             { timetablePageLoading: true },
             { selectedTimetableResult: null },
-            { stateSaveFailed: true },
+            { saveState: vi.fn().mockResolvedValue(false) },
             { timetableCalculationResult: { fingerprint: 'invalid' } },
         ]) {
             push.mockClear()
@@ -2900,6 +2952,7 @@ describe('TimetableV3', () => {
             adoptionRemovedCourseKeys: [],
             adoptionPlacedCourseKeys: [],
             saveState,
+            saveManualCourseKeys: methods.saveManualCourseKeys,
             isLoadingState: false,
             isManualTimetableAdoption: true,
             currentStep: 'adoption',
@@ -3193,6 +3246,7 @@ describe('TimetableV3', () => {
             publishedTimetableAdoptionModuleKeys: [],
             publishedTimetableEntryKeysForModule: methods.publishedTimetableEntryKeysForModule,
             saveState: vi.fn().mockResolvedValue(undefined),
+            saveManualCourseKeys: methods.saveManualCourseKeys,
         }
         context.manualModuleCourseSelected = course => methods.manualModuleCourseSelected.call(context, course)
         context.manualPendingCourseSelected = course => methods.manualPendingCourseSelected.call(context, course)

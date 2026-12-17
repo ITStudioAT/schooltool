@@ -1320,7 +1320,7 @@
                         size="large"
                         type="button"
                         variant="elevated"
-                        @click="openTimetableAdoptionPage">
+                        @click="openTimetableAdoptionPage()">
                         Stundenplan übernehmen
                     </v-btn>
                 </section>
@@ -1465,15 +1465,19 @@
                     v-if="timetableCalculationStatus === 'success' && possibleTimetableCount > 0"
                     class="timetable-v3__calculation-output"
                     :allow-saturday-lessons="timetableFilters.include_saturday"
+                    :configured-hour-grid="seppV4 ? availability?.grid : null"
                     :error="timetablePageError"
+                    :hide-weekly-recurrence="seppV4"
                     :loading="timetablePageLoading"
                     :loading-direction="timetablePageLoadingDirection"
+                    :open-slot-dialog-active="openSlotOfferDialogOpen"
                     :open-slot-previews="calculatedOpenSlotPreviews"
                     :page-offset="timetablePageMeta.offset"
                     :selected-index="timetableSelectedIndex"
                     :timetables="timetableCalculationResult?.timetables || []"
                     :total-count="timetablePageMeta.total"
                     :week-settings-path="weekSettingsPath"
+                    @choose-open-slot="openSlotOfferDialog"
                     @navigate="selectTimetable" />
 
                 <section
@@ -1903,23 +1907,32 @@
                     </transition>
                 </section>
 
+                <p v-if="seppV4 && openSlotRemovalError" class="text-error" role="alert">
+                    {{ openSlotRemovalError }}
+                </p>
                 <TimetableV3PossibleTimetables
                     v-if="isManualTimetableAdoption || selectedTimetableResult"
                     class="timetable-v3__adoption-timetable"
                     :allow-saturday-lessons="isManualTimetableAdoption || timetableFilters.include_saturday"
                     :empty-hour-rows="schoolHours"
                     :empty-timetable="isManualTimetableAdoption"
+                    :hide-weekly-recurrence="seppV4"
                     highlight-multiple-entries
                     :manual-timetable="adoptionDisplayedTimetable"
                     :navigation-visible="false"
+                    :open-slot-dialog-active="openSlotOfferDialogOpen"
                     :open-slot-previews="adoptionOpenSlotPreviews"
                     :page-offset="timetablePageMeta.offset"
                     :position-visible="false"
+                    :removable-course-keys="seppV4 ? removableManualCourseKeys : null"
                     show-all-hours
                     :selected-index="timetableSelectedIndex"
+                    :slot-editing-disabled="isLoadingState || isSavingState"
                     :timetables="adoptionTimetables"
                     :total-count="timetablePageMeta.total"
-                    :week-settings-path="weekSettingsPath" />
+                    :week-settings-path="weekSettingsPath"
+                    @choose-open-slot="openSlotOfferDialog"
+                    @remove-manual-course="removeManualOpenSlotCourse" />
 
                 <div class="timetable-v3__page-actions timetable-v3__page-actions--split">
                     <v-btn
@@ -1968,6 +1981,52 @@
                 </v-btn>
             </div>
         </div>
+
+        <v-dialog
+            v-model="openSlotOfferDialogOpen"
+            aria-labelledby="sepp-open-slot-offer-title"
+            max-width="540"
+            persistent
+            scrollable
+            @after-leave="restoreOpenSlotFocus">
+            <v-card @keydown.esc.stop.prevent="cancelOpenSlotOfferDialog">
+                <v-card-title id="sepp-open-slot-offer-title">Unterricht eintragen</v-card-title>
+                <v-card-text>
+                    <fieldset v-if="openSlotOfferOptions.length" class="timetable-v3__open-slot-offers">
+                        <legend>{{ openSlotOfferTarget?.label }}</legend>
+                        <label v-for="offer in openSlotOfferOptions" :key="offer.key">
+                            <input
+                                v-model="openSlotSelectedOfferKey"
+                                type="radio"
+                                name="sepp-open-slot-offer"
+                                :value="offer.key"
+                                :disabled="openSlotOfferSaving || isSavingState">
+                            <span>
+                                <strong>{{ offer.title }}</strong>
+                                <small>{{ [offer.name, offer.group].filter(Boolean).join(' · ') }}</small>
+                                <small v-for="detail in offer.details" :key="detail">{{ detail }}</small>
+                            </span>
+                        </label>
+                    </fieldset>
+                    <p v-else>Für diese Stunde sind keine passenden Unterrichte mehr verfügbar.</p>
+                    <p v-if="openSlotOfferError" class="text-error mt-3" role="alert">{{ openSlotOfferError }}</p>
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer />
+                    <v-btn
+                        min-height="44"
+                        :disabled="openSlotOfferSaving || isSavingState"
+                        @click="cancelOpenSlotOfferDialog">Abbrechen</v-btn>
+                    <v-btn
+                        color="primary"
+                        min-height="44"
+                        variant="flat"
+                        :disabled="!openSlotSelectedOffer || openSlotOfferSaving || isSavingState"
+                        :loading="openSlotOfferSaving"
+                        @click="confirmOpenSlotOffer">Eintragen</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
 
         <v-dialog v-model="publishedTimetableDeleteDialogOpen" max-width="540" persistent>
             <v-card rounded="lg" class="timetable-v3__responsive-dialog">
@@ -2897,6 +2956,92 @@ function normalizedCourseTimetableEntries(course) {
         })
 }
 
+function activeCourseTimetableEntries(course, adjustments) {
+    return normalizedCourseTimetableEntries(course)
+        .filter(entry => adjustments[entry.key] !== null)
+        .map(entry => ({ ...entry, ...adjustments[entry.key] }))
+}
+
+function openSlotMeetingLabels(meetings, course, entries) {
+    const plannedEntries = new Map(entries.map(entry => [entry.key, entry]))
+    const plannedNextHours = new Map()
+    for (const row of course.display_schedule_rows || []) {
+        const keys = row.entry_keys || []
+        keys.slice(1).forEach((key, index) => {
+            if (!plannedNextHours.has(keys[index])) plannedNextHours.set(keys[index], new Set())
+            plannedNextHours.get(keys[index]).add(key)
+        })
+    }
+
+    const seriesBySchedule = new Map()
+    for (const meeting of meetings) {
+        const dates = [...meeting.dates].sort()
+        const seriesKey = JSON.stringify([
+            Number(meeting.weekday), meeting.recurrence_interval, meeting.recurrence_label, meeting.sepp_week,
+            dates, meeting.block_label, meeting.is_block, meeting.is_kompaktunterricht,
+        ])
+        const planned = plannedEntries.get(meeting.key)
+        const from = String(meeting.starts_at || meeting.time_from || '').slice(0, 5)
+        const until = String(meeting.ends_at || meeting.time_until || '').slice(0, 5)
+        if (!seriesBySchedule.has(seriesKey)) seriesBySchedule.set(seriesKey, [])
+        seriesBySchedule.get(seriesKey).push({
+            key: meeting.key,
+            weekday: Number(meeting.weekday),
+            hour: Number(meeting.hour),
+            dates,
+            recurrenceLabel: meeting.recurrence_label,
+            from,
+            until,
+            plannedStart: from === String(planned?.starts_at || planned?.time_from || '').slice(0, 5),
+            plannedEnd: until === String(planned?.ends_at || planned?.time_until || '').slice(0, 5),
+        })
+    }
+
+    const blocks = []
+    for (const series of seriesBySchedule.values()) {
+        let currentBlock = null
+        for (const meeting of series.sort((first, second) => first.hour - second.hour
+            || first.from.localeCompare(second.from))) {
+            const last = currentBlock?.last
+            // A school break belongs to the range only when the catalog links the two unshifted units.
+            const scheduledBreak = last?.plannedEnd && meeting.plannedStart
+                && plannedNextHours.get(last.key)?.has(meeting.key)
+            if (last && last.hour + 1 === meeting.hour && meeting.dates.length > 0
+                && last.from && last.from < last.until && meeting.from && meeting.from < meeting.until
+                && (last.until === meeting.from || (last.until < meeting.from && scheduledBreak))) {
+                currentBlock.last = meeting
+                continue
+            }
+
+            currentBlock = { first: meeting, last: meeting }
+            blocks.push(currentBlock)
+        }
+    }
+
+    const labels = blocks.sort(({ first }, { first: second }) => first.weekday - second.weekday
+        || first.hour - second.hour || first.from.localeCompare(second.from))
+        .map(({ first, last }) => {
+            const weekday = MANUAL_TIMETABLE_PDF_WEEKDAYS[first.weekday - 1].label
+            const hours = first.hour === last.hour ? `${first.hour}.` : `${first.hour}.–${last.hour}.`
+            const times = [first.from, last.until].filter(Boolean).join('–')
+            const date = first.dates.length === 1 ? first.dates[0].split('-').reverse().join('.') : ''
+            const recurrence = String(first.recurrenceLabel || '').trim()
+            const visibleRecurrence = recurrence.toLowerCase() === '1-wöchig' ? '' : recurrence
+
+            return [`${weekday}, ${hours} Stunde`, times, visibleRecurrence, date].filter(Boolean).join(' · ')
+        })
+
+    return [...new Set(labels)]
+}
+
+function openSlotDraftSignature(draft) {
+    const selected = normalizedCourseKeyList(draft?.selectedCourseKeys).sort()
+    const removed = normalizedCourseKeyList(draft?.removedCourseKeys).sort()
+    if (!selected.length && !removed.length) return ''
+
+    return JSON.stringify([draft.source, draft.fingerprint, draft.timetableKey, selected, removed])
+}
+
 function normalizedCourseTimetableKeys(course) {
     return [...new Set([
         ...normalizedCourseSelectionKeys(course),
@@ -2981,10 +3126,10 @@ function manualSelectedModulesForKeys(moduleGroups, selectedCourseKeys) {
         ))
 }
 
-function manualTimetableForCourses(courses) {
+function manualTimetableForCourses(courses, adjustments = {}) {
     const slots = {}
     const timetableItems = (Array.isArray(courses) ? courses : [])
-        .flatMap(course => normalizedCourseTimetableEntries(course).map(entry => ({ course, entry })))
+        .flatMap(course => activeCourseTimetableEntries(course, adjustments).map(entry => ({ course, entry })))
 
     timetableItems
         .sort((firstItem, secondItem) => {
@@ -3669,6 +3814,12 @@ export default {
             availabilityDialogOpen: false,
             availabilityError: '',
             stateSaveError: '',
+            openSlotOfferDialogOpen: false,
+            openSlotOfferSaving: false,
+            openSlotOfferTarget: null,
+            openSlotSelectedOfferKey: '',
+            openSlotOfferError: '',
+            openSlotRemovalError: '',
             workspaceId: '',
             planningMode: null,
             selectedStudent: null,
@@ -3795,17 +3946,59 @@ export default {
                     course,
                     module,
                     keys: normalizedCourseSelectionKeys(course),
-                    entries: normalizedCourseTimetableEntries(course)
-                        .filter(entry => adjustments[entry.key] !== null)
-                        .map(entry => ({ ...entry, ...adjustments[entry.key] })),
+                    entries: activeCourseTimetableEntries(course, adjustments),
                 }))))
                 .filter(({ keys, entries }) => keys.length > 0 && keys.every(key => entries.some(entry => entry.key === key)))
         },
+        openSlotVariantDraft() {
+            const draft = this.storedState?.manualTimetableDraft
+            if (draft?.source !== AUTOMATIC_MANUAL_TIMETABLE_DRAFT
+                || draft.mode !== this.planningMode || draft.studentCode !== this.selectedStudentCode
+                || draft.fingerprint !== this.timetableCalculationResult?.fingerprint
+                || draft.timetableKey !== this.selectedTimetableResult?.key
+                || draft.timetableIndex !== this.timetableSelectedIndex
+                || !planningSelectionValuesMatch(draft.planningValues || {}, this.planningSelectionValues || {})) {
+                return null
+            }
+
+            return draft
+        },
         calculatedOpenSlotPreviews() {
-            return this.timetablePageLoading ? null : this.openSlotPreviews(this.selectedTimetableResult)
+            if (this.timetablePageLoading || !this.openSlotPreviewReady) return null
+
+            const draft = this.openSlotVariantDraft
+            if (!draft) return this.openSlotPreviews(this.selectedTimetableResult)
+
+            const courseKeys = normalizedCourseKeyList(draft.selectedCourseKeys)
+            const selectedKeys = new Set(courseKeys)
+            const courses = this.manualCatalogCourses.filter(course =>
+                normalizedCourseSelectionKeys(course).every(key => selectedKeys.has(key)))
+            const manualTimetable = manualTimetableForCourses(courses, this.availability.course_schedule_adjustments)
+            const variant = timetableWithoutCourseKeys(this.selectedTimetableResult, draft.removedCourseKeys)
+
+            return this.openSlotPreviews(timetableWithManualCourses(variant, manualTimetable), courseKeys)
         },
         adoptionOpenSlotPreviews() {
             return this.openSlotPreviews(this.adoptionDisplayedTimetable, this.adoptionPlacedCourseKeys)
+        },
+        currentOpenSlotPreviews() {
+            if (this.currentStep === TIMETABLE_CREATION_STEP) return this.calculatedOpenSlotPreviews
+            if (this.currentStep === TIMETABLE_ADOPTION_STEP) return this.adoptionOpenSlotPreviews
+
+            return null
+        },
+        openSlotOfferOptions() {
+            const target = this.openSlotOfferTarget
+            if (!target || target.step !== this.currentStep || target.workspaceId !== this.workspaceId
+                || target.studentCode !== this.selectedStudentCode
+                || !planningSelectionValuesMatch(target.planningValues, this.planningSelectionValues || {})
+                || target.fingerprint !== this.timetableCalculationResult?.fingerprint
+                || target.timetableKey !== this.selectedTimetableResult?.key) return []
+
+            return this.currentOpenSlotPreviews?.get(target.slotKey) || []
+        },
+        openSlotSelectedOffer() {
+            return this.openSlotOfferOptions.find(offer => offer.key === this.openSlotSelectedOfferKey)
         },
         selectedSchoolyear() {
             return this.config?.selected_schoolyear || {}
@@ -3947,6 +4140,10 @@ export default {
                     && courseKeys.every(courseKey => selectedCourseKeys.has(courseKey))
             })
         },
+        removableManualCourseKeys() {
+            return new Set(this.manualSelectedCourses
+                .flatMap(course => normalizedCourseTimetableEntries(course).map(entry => entry.key)))
+        },
         manualSelectedModules() {
             return manualSelectedModulesForKeys([
                 ...this.moduleSelectionGroups,
@@ -4031,7 +4228,9 @@ export default {
             })
         },
         manualTimetable() {
-            return manualTimetableForCourses(this.manualSelectedCourses)
+            const adjustments = this.seppV4 ? this.availability?.course_schedule_adjustments : undefined
+
+            return manualTimetableForCourses(this.manualSelectedCourses, adjustments)
         },
         adoptionBaseTimetable() {
             return timetableWithoutCourseKeys(this.selectedTimetableResult, this.adoptionRemovedCourseKeys)
@@ -4584,34 +4783,115 @@ export default {
                 ))) continue
 
                 seenOffers.add(offerKey)
-                const matchingSlots = new Map()
-                for (const entry of meetings) {
-                    const slotKey = `${entry.weekday}-${entry.hour}`
-                    const times = [entry.starts_at || entry.time_from, entry.ends_at || entry.time_until]
-                        .map(time => String(time || '').slice(0, 5))
-                        .filter(Boolean)
-                        .join('–')
-                    const details = [times, entry.recurrence_label].filter(Boolean).join(' · ')
-                    if (!matchingSlots.has(slotKey)) matchingSlots.set(slotKey, new Set())
-                    if (details) matchingSlots.get(slotKey).add(details)
-                }
-
                 const title = canonicalTimetableCourseLabel(course.title, module.code)
                 const name = this.moduleDisplayName(module)
-                for (const [slotKey, details] of matchingSlots) {
+                const offer = {
+                    key: offerKey,
+                    courseKeys: keys,
+                    title,
+                    name: name === title || name === this.moduleDisplayCode(module) ? '' : name,
+                    group,
+                    details: openSlotMeetingLabels(meetings, course, entries),
+                }
+                for (const slotKey of new Set(meetings.map(entry => `${entry.weekday}-${entry.hour}`))) {
                     if (!previews.has(slotKey)) previews.set(slotKey, [])
-                    previews.get(slotKey).push({
-                        key: offerKey,
-                        title,
-                        name: name === title || name === this.moduleDisplayCode(module) ? '' : name,
-                        group,
-                        semester,
-                        details: [...details],
-                    })
+                    previews.get(slotKey).push(offer)
                 }
             }
 
             return previews
+        },
+        openSlotOfferDialog(weekday, hour, activator) {
+            const slotKey = `${weekday.value}-${hour}`
+            if (this.openSlotOfferSaving || this.isSavingState || !this.currentOpenSlotPreviews?.get(slotKey)?.length) return
+
+            this.openSlotOfferTarget = {
+                slotKey,
+                label: `${weekday.title}, ${hour}. Stunde`,
+                step: this.currentStep,
+                workspaceId: this.workspaceId,
+                studentCode: this.selectedStudentCode,
+                planningValues: { ...this.planningSelectionValues },
+                fingerprint: this.timetableCalculationResult?.fingerprint,
+                timetableKey: this.selectedTimetableResult?.key,
+                activator,
+            }
+            this.openSlotSelectedOfferKey = ''
+            this.openSlotOfferError = ''
+            this.openSlotOfferDialogOpen = true
+        },
+        restoreOpenSlotFocus() {
+            const activator = this.openSlotOfferTarget?.activator
+            this.openSlotOfferTarget = null
+            if (activator?.isConnected) activator.focus()
+        },
+        cancelOpenSlotOfferDialog() {
+            if (!this.openSlotOfferSaving && !this.isSavingState) this.openSlotOfferDialogOpen = false
+        },
+        async confirmOpenSlotOffer() {
+            const offer = this.openSlotSelectedOffer
+            if (!offer || this.openSlotOfferSaving || this.isSavingState) return
+
+            this.openSlotOfferError = ''
+            const storedDraft = this.storedState?.manualTimetableDraft
+            if (this.currentStep === TIMETABLE_CREATION_STEP && !this.openSlotVariantDraft
+                && (storedDraft?.selectedCourseKeys?.length || storedDraft?.removedCourseKeys?.length)) {
+                this.openSlotOfferError = 'Für diese Planung gibt es schon einen anderen manuellen Entwurf.'
+                return
+            }
+
+            const target = this.openSlotOfferTarget
+            this.openSlotOfferSaving = true
+            try {
+                const { data: response } = await axios.get(showTimetableV3State.url({
+                    query: { workspace_id: target.workspaceId },
+                }))
+                const latest = response?.data
+                if (!latest?.availability || this.openSlotSelectedOffer?.key !== offer.key) {
+                    this.openSlotOfferError = 'Die Planung hat sich geändert. Bitte prüfen Sie die Auswahl erneut.'
+                    return
+                }
+
+                this.availability = latest.availability
+                if (openSlotDraftSignature(latest.state?.manualTimetableDraft) !== openSlotDraftSignature(storedDraft)) {
+                    this.openSlotOfferError = 'Der Entwurf wurde inzwischen geändert. Bitte laden Sie die Planung neu.'
+                    return
+                }
+                const currentOffer = this.openSlotSelectedOffer
+                if (currentOffer?.key !== offer.key) {
+                    this.openSlotOfferError = 'Dieses Angebot passt nicht mehr in den Stundenplan.'
+                    return
+                }
+
+                const saved = this.currentStep === TIMETABLE_CREATION_STEP
+                    ? await this.openTimetableAdoptionPage(currentOffer.courseKeys)
+                    : await this.saveManualCourseKeys([...new Set([
+                        ...this.manualSelectedCourseKeys,
+                        ...currentOffer.courseKeys,
+                    ])])
+                if (saved) this.openSlotOfferDialogOpen = false
+                else this.openSlotOfferError = this.stateSaveError || 'Der Unterricht konnte nicht eingetragen werden.'
+            } catch {
+                this.openSlotOfferError = 'Der Unterricht konnte nicht eingetragen werden.'
+            } finally {
+                this.openSlotOfferSaving = false
+            }
+        },
+        async removeManualOpenSlotCourse(entryKey) {
+            if (!this.seppV4 || this.currentStep !== TIMETABLE_ADOPTION_STEP || this.isSavingState) return
+
+            const course = this.manualSelectedCourses.find(course =>
+                normalizedCourseTimetableEntries(course).some(entry => entry.key === entryKey))
+            if (!course) return
+
+            const removedKeys = new Set(normalizedCourseSelectionKeys(course))
+            this.openSlotRemovalError = ''
+            const saved = await this.saveManualCourseKeys(
+                this.manualSelectedCourseKeys.filter(key => !removedKeys.has(key)),
+            )
+            if (!saved) {
+                this.openSlotRemovalError = this.stateSaveError || 'Der Unterricht konnte nicht entfernt werden.'
+            }
         },
         manualTimetablePdfHours(timetable) {
             const bookedHours = new Set()
@@ -5284,7 +5564,7 @@ export default {
                 this.workspaceId,
             ))
         },
-        async openTimetableAdoptionPage() {
+        async openTimetableAdoptionPage(initialCourseKeys = []) {
             if (
                 !TIMETABLE_ADOPTION_RETURN_STEPS.includes(this.currentStep)
                 || this.timetableCalculationStatus !== 'success'
@@ -5292,38 +5572,49 @@ export default {
                 || this.isSavingState
                 || this.timetablePageLoading
                 || !this.selectedTimetableResult
-            ) return
+            ) return false
 
             const returnStep = this.currentStep
             const planningContext = normalizedPlanningContext(this.planningMode, this.selectedStudentCode)
-            if (!planningContext) return
-
-            this.timetableAdoptionReturnStep = returnStep
-            this.manualSelectedCourseKeys = []
-            this.manualPendingCourseKeys = []
-            this.adoptionRemovedCourseKeys = []
-            await this.saveState()
-
             const fingerprint = String(this.timetableCalculationResult?.fingerprint || '').trim()
             const timetableKey = String(this.selectedTimetableResult?.key || '').trim()
+            if (!planningContext || !/^[a-f0-9]{64}$/.test(fingerprint) || !timetableKey) return false
+
+            const previousReturnStep = this.timetableAdoptionReturnStep
+            const previousPendingKeys = this.manualPendingCourseKeys
+            const previousRemovedKeys = this.adoptionRemovedCourseKeys
+            const workspaceId = this.workspaceId
+            const draft = initialCourseKeys.length ? this.openSlotVariantDraft : null
+            const courseKeys = [...new Set([...normalizedCourseKeyList(draft?.selectedCourseKeys), ...initialCourseKeys])]
+            this.timetableAdoptionReturnStep = returnStep
+            this.manualPendingCourseKeys = []
+            this.adoptionRemovedCourseKeys = normalizedCourseKeyList(draft?.removedCourseKeys)
+            const saved = await this.saveManualCourseKeys(courseKeys)
+
+            if (!saved && workspaceId === this.workspaceId) {
+                this.timetableAdoptionReturnStep = previousReturnStep
+                this.manualPendingCourseKeys = previousPendingKeys
+                this.adoptionRemovedCourseKeys = previousRemovedKeys
+            }
 
             if (
-                this.stateSaveFailed
+                !saved
+                || workspaceId !== this.workspaceId
                 || this.currentStep !== returnStep
                 || this.timetableCalculationStatus !== 'success'
                 || this.timetablePageLoading
-                || !this.selectedTimetableResult
-                || !/^[a-f0-9]{64}$/.test(fingerprint)
-                || !timetableKey
-            ) return
+                || String(this.selectedTimetableResult?.key || '') !== timetableKey
+            ) return false
 
-            await this.$router.push(timetableV3AdoptionRouteLocation(
+            const failure = await this.$router.push(timetableV3AdoptionRouteLocation(
                 planningContext,
                 this.workspaceId,
                 fingerprint,
                 this.timetableSelectedIndex,
                 timetableKey,
             ))
+
+            return !failure
         },
         async replaceInvalidTimetableAdoption() {
             if (this.currentStep !== TIMETABLE_ADOPTION_STEP || !this.$router?.replace) return
@@ -7014,15 +7305,24 @@ export default {
                 .flatMap(course => normalizedCourseSelectionKeys(course))
             if (!plannedCourseKeys.length) return
 
-            const previousCourseKeys = this.manualSelectedCourseKeys
-            this.manualSelectedCourseKeys = [...new Set([
+            const nextCourseKeys = [...new Set([
                 ...this.manualSelectedCourseKeys,
                 ...plannedCourseKeys,
             ])]
             this.manualPendingCourseKeys = []
             this.moduleCoursesDialogOpen = false
+            await this.saveManualCourseKeys(nextCourseKeys)
+        },
+        async saveManualCourseKeys(courseKeys) {
+            const previousCourseKeys = this.manualSelectedCourseKeys
+            const workspaceId = this.workspaceId
+            this.manualSelectedCourseKeys = courseKeys
             const saved = await this.saveState()
-            if (this.seppV4 && !saved) this.manualSelectedCourseKeys = previousCourseKeys
+            if (this.seppV4 && !saved && workspaceId === this.workspaceId) {
+                this.manualSelectedCourseKeys = previousCourseKeys
+            }
+
+            return saved
         },
         async removeAdoptionModule(module) {
             const courseKeys = (Array.isArray(module?.courses) ? module.courses : [])
@@ -7640,6 +7940,44 @@ export default {
 </script>
 
 <style scoped>
+.timetable-v3__open-slot-offers {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+}
+
+.timetable-v3__open-slot-offers legend {
+    margin-bottom: 8px;
+    font-weight: 600;
+}
+
+.timetable-v3__open-slot-offers label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+    padding: 8px;
+    border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.timetable-v3__open-slot-offers input {
+    margin-top: 4px;
+    accent-color: rgb(var(--v-theme-primary));
+}
+
+.timetable-v3__open-slot-offers label:focus-within {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: -2px;
+}
+
+.timetable-v3__open-slot-offers small {
+    display: block;
+}
+
 .timetable-v3__class-selection-button {
     min-width: 0;
     max-width: 100%;

@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.57.11
+
+- In SEPP V4 zeigen freie Stundenplanfelder die gesamte Dauer zusammenhängender Unterrichtsblöcke.
+- Ein Klick auf ein freies Feld öffnet die passenden Angebote. Der gewählte Unterricht wird mit allen Einheiten in den Planungsentwurf übernommen und kann dort wieder entfernt werden.
+- In berechneten SEPP-V4-Stundenplänen blendet „Alle Stunden anzeigen“ auch unbelegte Zeiten aus dem Stundenraster ein.
+- Sicherheitsupdate für Guzzle und die dafür erforderliche PSR-7-Version.
+
 ## 3.57.10
 
 - In SEPP V4 wählt „Ein-Klick Klassenunterricht“ die passenden Unterrichte der hinterlegten Klasse im aktuellen Schulhalbjahr.

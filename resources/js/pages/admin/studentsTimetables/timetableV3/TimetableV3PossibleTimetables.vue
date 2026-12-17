@@ -11,29 +11,42 @@
                 </span>
             </h4>
 
-            <nav
-                v-if="navigationVisible && normalizedTimetables.length"
-                class="timetable-v3-results__navigation"
-                aria-label="Stundenplan auswählen">
+            <div class="timetable-v3-results__controls">
                 <v-btn
+                    v-if="selectedTimetable && configuredGridTimes.size"
                     type="button"
-                    icon="mdi-chevron-left"
-                    size="small"
-                    variant="tonal"
-                    :disabled="loading || !previousTimetableAvailable"
-                    :loading="loading && loadingDirection === 'previous'"
-                    aria-label="Vorheriger Stundenplan"
-                    @click="selectPreviousTimetable" />
-                <v-btn
-                    type="button"
-                    icon="mdi-chevron-right"
-                    size="small"
-                    variant="tonal"
-                    :disabled="loading || !nextTimetableAvailable"
-                    :loading="loading && loadingDirection === 'next'"
-                    aria-label="Nächster Stundenplan"
-                    @click="selectNextTimetable" />
-            </nav>
+                    class="text-none"
+                    min-height="44"
+                    color="teal-darken-2"
+                    :variant="showConfiguredHours ? 'tonal' : 'text'"
+                    :aria-pressed="showConfiguredHours"
+                    @click="showConfiguredHours = !showConfiguredHours">
+                    Alle Stunden anzeigen
+                </v-btn>
+                <nav
+                    v-if="navigationVisible && normalizedTimetables.length"
+                    class="timetable-v3-results__navigation"
+                    aria-label="Stundenplan auswählen">
+                    <v-btn
+                        type="button"
+                        icon="mdi-chevron-left"
+                        size="small"
+                        variant="tonal"
+                        :disabled="loading || !previousTimetableAvailable"
+                        :loading="loading && loadingDirection === 'previous'"
+                        aria-label="Vorheriger Stundenplan"
+                        @click="selectPreviousTimetable" />
+                    <v-btn
+                        type="button"
+                        icon="mdi-chevron-right"
+                        size="small"
+                        variant="tonal"
+                        :disabled="loading || !nextTimetableAvailable"
+                        :loading="loading && loadingDirection === 'next'"
+                        aria-label="Nächster Stundenplan"
+                        @click="selectNextTimetable" />
+                </nav>
+            </div>
         </header>
 
         <p v-if="error" class="timetable-v3-results__page-error" role="alert">
@@ -116,6 +129,15 @@
                                                     aria-hidden="true" />
                                                 <strong>{{ conflictNumberForCell(weekday.value, hourRow.hour) }}</strong>
                                             </span>
+                                            <button
+                                                v-if="removableCourseKeys?.has(entry.courseGroup.key)"
+                                                type="button"
+                                                class="timetable-v3-results__remove-course"
+                                                :aria-label="`${lessonSourceLabel(entry) || entry.code} aus dem Entwurf entfernen`"
+                                                :disabled="slotEditingDisabled"
+                                                @click="$emit('remove-manual-course', entry.courseGroup.key)">
+                                                <v-icon icon="mdi-close" size="16" aria-hidden="true" />
+                                            </button>
                                         </div>
                                         <span
                                             v-if="lessonSourceLabel(entry)"
@@ -125,9 +147,9 @@
                                         <span
                                             v-if="lessonPrimaryDetailsLabel(entry)"
                                             class="timetable-v3-results__lesson-detail">
-                                            <template v-if="entry.courseGroup?.sepp_week">
+                                            <template v-if="entry.courseGroup?.sepp_week && lessonRecurrenceLabel(entry)">
                                                 <template v-if="lessonScheduleLabel(entry)">{{ lessonScheduleLabel(entry) }} · </template>
-                                                <span class="timetable-v3-results__lesson-week">{{ entry.courseGroup.recurrence_label }}</span>
+                                                <span class="timetable-v3-results__lesson-week">{{ lessonRecurrenceLabel(entry) }}</span>
                                                 <template v-if="lessonAppointmentLabel(entry)"> · {{ lessonAppointmentLabel(entry) }}</template>
                                             </template>
                                             <template v-else>{{ lessonPrimaryDetailsLabel(entry) }}</template>
@@ -141,6 +163,7 @@
                                 </div>
                                 <v-tooltip
                                     v-else-if="openSlotPreviews?.has(`${weekday.value}-${hourRow.hour}`)"
+                                    :disabled="openSlotDialogActive"
                                     location="bottom"
                                     :open-delay="180"
                                     :close-delay="160"
@@ -148,15 +171,18 @@
                                     :max-width="340"
                                     :max-height="310"
                                     content-class="timetable-v3-results__open-slot-preview"
+                                    :open-on-click="!openSlotPreviews.get(`${weekday.value}-${hourRow.hour}`).length"
                                     open-on-focus
-                                    open-on-click
                                     interactive>
                                     <template #activator="{ props: activatorProps }">
                                         <button
                                             v-bind="activatorProps"
                                             type="button"
                                             class="timetable-v3-results__open-slot-trigger"
-                                            :aria-label="`Mögliche Unterrichte: ${weekday.title}, ${hourRow.hour}. Stunde`">
+                                            :aria-label="`Mögliche Unterrichte: ${weekday.title}, ${hourRow.hour}. Stunde`"
+                                            :aria-haspopup="openSlotPreviews.get(`${weekday.value}-${hourRow.hour}`).length
+                                                ? 'dialog' : undefined"
+                                            @click="$emit('choose-open-slot', weekday, hourRow.hour, $event.currentTarget)">
                                             <span aria-hidden="true">⋯</span>
                                         </button>
                                     </template>
@@ -171,11 +197,7 @@
                                                 :key="offer.key">
                                                 <strong>{{ offer.title }}</strong>
                                                 <span v-if="offer.name">{{ offer.name }}</span>
-                                                <span>
-                                                    {{ offer.group }}<template v-if="offer.semester">
-                                                        · {{ offer.semester }}. Schulhalbjahr
-                                                    </template>
-                                                </span>
+                                                <span>{{ offer.group }}</span>
                                                 <span v-for="detail in offer.details" :key="detail">{{ detail }}</span>
                                             </li>
                                         </ul>
@@ -261,12 +283,16 @@ const EMPTY_TIMETABLE = Object.freeze({
 export default {
     name: 'TimetableV3PossibleTimetables',
 
-    emits: ['navigate'],
+    emits: ['navigate', 'choose-open-slot', 'remove-manual-course'],
 
     props: {
         allowSaturdayLessons: {
             type: Boolean,
             default: false,
+        },
+        configuredHourGrid: {
+            type: Object,
+            default: null,
         },
         emptyTimetable: {
             type: Boolean,
@@ -277,6 +303,10 @@ export default {
             default: () => [],
         },
         highlightMultipleEntries: {
+            type: Boolean,
+            default: false,
+        },
+        hideWeeklyRecurrence: {
             type: Boolean,
             default: false,
         },
@@ -304,6 +334,18 @@ export default {
         openSlotPreviews: {
             type: Map,
             default: null,
+        },
+        openSlotDialogActive: {
+            type: Boolean,
+            default: false,
+        },
+        removableCourseKeys: {
+            type: Set,
+            default: null,
+        },
+        slotEditingDisabled: {
+            type: Boolean,
+            default: false,
         },
         pageOffset: {
             type: Number,
@@ -333,6 +375,10 @@ export default {
             type: Number,
             default: 0,
         },
+    },
+
+    data() {
+        return { showConfiguredHours: false }
     },
 
     computed: {
@@ -443,8 +489,32 @@ export default {
 
             return [...rowsByHour.values()].sort((firstRow, secondRow) => firstRow.hour - secondRow.hour)
         },
+        configuredGridTimes() {
+            const timesByHour = new Map()
+            if (!this.configuredHourGrid) return timesByHour
+
+            for (const { value: day } of this.visibleWeekdays) {
+                for (const [hourKey, ranges] of Object.entries(this.configuredHourGrid[day] ?? {})) {
+                    const hour = Number(hourKey)
+                    if (!Number.isInteger(hour) || hour < 1) continue
+
+                    const times = timesByHour.get(hour) ?? new Set()
+                    for (const { from, until } of ranges) {
+                        const range = [from, until].map(time => String(time || '').slice(0, 5)).filter(Boolean).join('–')
+                        if (range) times.add(range)
+                    }
+                    timesByHour.set(hour, times)
+                }
+            }
+
+            return timesByHour
+        },
         visibleHours() {
             const hours = this.selectedSlotEntries.map(entry => entry.hour)
+
+            if (this.showConfiguredHours && this.configuredGridTimes.size) {
+                return [...new Set([...this.configuredGridTimes.keys(), ...hours])].sort((first, second) => first - second)
+            }
 
             if (this.showAllHours || this.emptyTimetable) {
                 const configuredHours = this.normalizedEmptyHourRows
@@ -483,7 +553,8 @@ export default {
 
                 return {
                     hour,
-                    timeRange: [...new Set(timeRanges)].join(' / '),
+                    timeRange: [...new Set(timeRanges)].join(' / ')
+                        || (this.showConfiguredHours ? [...(this.configuredGridTimes.get(hour) ?? [])].join(' / ') : ''),
                 }
             })
         },
@@ -716,10 +787,13 @@ export default {
         lessonScheduleLabel(entry) {
             return this.courseGroupTimeRange(entry.courseGroup)
         },
-        lessonDateLabel(entry) {
+        lessonRecurrenceLabel(entry) {
             const recurrenceLabel = String(entry.courseGroup?.recurrence_label || '').trim()
 
-            return [recurrenceLabel, this.lessonAppointmentLabel(entry)].filter(Boolean).join(' · ')
+            return this.hideWeeklyRecurrence && recurrenceLabel.toLowerCase() === '1-wöchig' ? '' : recurrenceLabel
+        },
+        lessonDateLabel(entry) {
+            return [this.lessonRecurrenceLabel(entry), this.lessonAppointmentLabel(entry)].filter(Boolean).join(' · ')
         },
         lessonAppointmentLabel(entry) {
             const dateRangeLabel = entry.courseGroup?.is_full_semester === true
@@ -821,10 +895,20 @@ export default {
 }
 
 .timetable-v3-results__header,
+.timetable-v3-results__controls,
 .timetable-v3-results__navigation {
     display: flex;
     gap: 8px;
     align-items: center;
+}
+
+.timetable-v3-results__controls {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.timetable-v3-results__controls:empty {
+    display: none;
 }
 
 .timetable-v3-results__header {
@@ -1040,8 +1124,25 @@ export default {
     font-size: 0.8rem;
 }
 
+.timetable-v3-results__remove-course {
+    display: grid;
+    place-items: center;
+    flex: 0 0 28px;
+    min-height: 28px;
+    margin-inline-start: auto;
+    color: #475569;
+    border-radius: 4px;
+}
+
+.timetable-v3-results__remove-course:hover:not(:disabled),
+.timetable-v3-results__remove-course:focus-visible {
+    color: #b91c1c;
+    background: #fee2e2;
+}
+
 .timetable-v3-results__lesson {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
     min-width: 0;
     padding: 6px;
@@ -1072,6 +1173,11 @@ export default {
 .timetable-v3-results__lesson-heading strong {
     font-size: 0.84rem;
     line-height: 1.15;
+}
+
+.timetable-v3-results__lesson-heading > strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .timetable-v3-results__lesson-conflict-reference {
@@ -1266,6 +1372,10 @@ export default {
 
     .timetable-v3-results__table {
         min-width: 650px;
+    }
+
+    .timetable-v3-results__lesson-week {
+        white-space: normal;
     }
 
 }
