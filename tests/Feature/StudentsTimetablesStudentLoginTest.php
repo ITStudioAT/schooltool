@@ -65,7 +65,7 @@ it('allows a new timetable account to choose its first password after code login
         ->where('email', $import116->email)
         ->exists())->toBeFalse();
 
-    $this->postJson('/api/homepage/students-timetables/login_step_code', [
+    $login = $this->postJson('/api/homepage/students-timetables/login_step_code', [
         'type' => 'login_without_password',
         'school_id' => $school->id,
         'schoolyear_id' => $schoolyear->id,
@@ -75,6 +75,7 @@ it('allows a new timetable account to choose its first password after code login
         ->assertSuccessful()
         ->assertJsonPath('status', 'login_ok')
         ->assertJsonPath('user.email', $import116->email);
+    carryAdminSessionCookie($this, $login);
 
     $user = User::query()
         ->where('email', $import116->email)
@@ -90,10 +91,11 @@ it('allows a new timetable account to choose its first password after code login
         ->and($import116->refresh()->user_id)->toBe($user->id);
 
     $password = Str::password(24);
-    $this->postJson('/api/homepage/students-timetables/change_password', [
-        'new_password' => $password,
-        'confirm_password' => $password,
-    ])->assertOk();
+    $endpoint = '/api/homepage/students-timetables/change_password';
+    $payload = ['new_password' => $password, 'confirm_password' => $password];
+    $start = $this->postJson($endpoint, $payload)->assertOk()->assertJsonPath('status', 'code_sent');
+    carryAdminSessionCookie($this, $start);
+    $this->postJson($endpoint, $payload + ['code' => lastAdminEmailCode()])->assertOk()->assertJsonPath('status', 'success');
     $this->postJson('/api/homepage/logout')->assertOk();
     $this->assertGuest('web');
 
@@ -566,6 +568,7 @@ it('accepts a code request generically for a missing import without sending mail
 });
 
 it('changes the password for an authenticated students timetables user', function () {
+    Notification::fake();
     [$school, $schoolyear] = studentsTimetablesStudentLoginSetup();
 
     $authSessionVersion = (string) Str::uuid();
@@ -583,18 +586,19 @@ it('changes the password for an authenticated students timetables user', functio
     $user->assignRole('studentstimetables_user');
     $user->createToken('compromised-timetable-client');
 
-    $this->actingAs($user)->postJson('/api/homepage/students-timetables/change_password', [
+    $endpoint = '/api/homepage/students-timetables/change_password';
+    $payload = [
         'new_password' => 'Timetable-New-Password-081',
         'confirm_password' => 'Timetable-New-Password-081',
-    ])->assertUnprocessable()->assertJsonValidationErrors(['current_password']);
+    ];
+    $start = $this->actingAs($user)->postJson($endpoint, $payload)->assertOk()->assertJsonPath('status', 'code_sent');
+    carryAdminSessionCookie($this, $start);
+    $code = lastAdminEmailCode();
+    $this->postJson($endpoint, $payload + ['code' => $code === '111111' ? '222222' : '111111'])
+        ->assertUnprocessable()->assertJsonValidationErrors(['code']);
     expect(Hash::check('oldsecret', $user->fresh()->password))->toBeTrue();
 
-    $this->actingAs($user)
-        ->postJson('/api/homepage/students-timetables/change_password', [
-            'current_password' => 'oldsecret',
-            'new_password' => 'Timetable-New-Password-081',
-            'confirm_password' => 'Timetable-New-Password-081',
-        ])
+    $this->postJson($endpoint, $payload + ['code' => $code])
         ->assertSuccessful()
         ->assertJsonPath('status', 'success');
 

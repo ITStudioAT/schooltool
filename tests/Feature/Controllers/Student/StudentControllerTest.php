@@ -719,6 +719,7 @@ test('student courses use the authenticated school even when a different license
 });
 
 test('change password revokes authentication material for student and blocks other roles', function () {
+    Notification::fake();
     $authSessionVersion = (string) Str::uuid();
     $this->student->forceFill([
         'remember_token' => 'student-remember-token',
@@ -730,12 +731,14 @@ test('change password revokes authentication material for student and blocks oth
     ])->save();
     $this->student->createToken('compromised-student-client');
 
-    $this->actingAs($this->student)
-        ->postJson('/api/homepage/student/change_password', [
-            'current_password' => 'password123',
-            'new_password' => 'new-password-123',
-            'confirm_password' => 'new-password-123',
-        ])
+    $payload = ['new_password' => 'new-password-123', 'confirm_password' => 'new-password-123'];
+    $endpoint = '/api/homepage/student/change_password';
+    $start = $this->actingAs($this->student)->postJson($endpoint, $payload + ['current_password' => 'password123'])
+        ->assertOk()->assertJsonPath('status', 'code_sent');
+    carryAdminSessionCookie($this, $start);
+    expect(Hash::check('password123', $this->student->fresh()->password))->toBeTrue();
+
+    $this->postJson($endpoint, $payload + ['code' => lastAdminEmailCode()])
         ->assertOk()
         ->assertJsonPath('status', 'success');
 

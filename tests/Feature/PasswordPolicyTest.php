@@ -8,8 +8,10 @@ test('new passwords must be long and absent from the local compromised password 
 
     expect($result->passes())->toBe($valid);
 })->with([
-    'legacy length is no longer accepted for a new password' => ['short-example', false],
-    'a breached password meeting the length requirement is rejected' => ['123456789012345', false],
+    'seven characters are too short' => ['E7!hR3?', false],
+    'eight characters meet the length requirement' => ['E7!hR3?w', true],
+    'a breached eight-character password is rejected' => ['12345678', false],
+    'a longer breached password is rejected' => ['123456789012345', false],
     'an independent passphrase meets the policy' => ['PaperWindow-Lake-sample-639', true],
 ]);
 

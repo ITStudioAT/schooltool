@@ -24,7 +24,7 @@ class FortifyServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        Password::defaults(fn (): Password => Password::min(15)->rules([new PasswordHashLength, new NotCommonPassword]));
+        Password::defaults(fn (): Password => Password::min(8)->rules([new PasswordHashLength, new NotCommonPassword]));
 
         Fortify::resetUserPasswordsUsing(ResetUserPassword::class);
     }

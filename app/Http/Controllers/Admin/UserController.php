@@ -583,6 +583,7 @@ class UserController extends Controller
             return response()->json([
                 ...UserResource::make($user)->toArray($request),
                 'has_password' => $user->getAuthPassword() !== null,
+                'password_requires_security_confirmation' => app(AdminService::class)->profilePasswordRequiresConfirmation($user),
             ])->header('Cache-Control', 'no-store');
         }
 
@@ -731,10 +732,12 @@ class UserController extends Controller
             $user = User::whereKey($actor->id)->where('school_id', $actor->school_id)->lockForUpdate()->firstOrFail();
             $this->profileSecurity->ensureBrowserIdentity($request, $user);
 
-            if ($user->getAuthPassword() === null) {
-                abort_if($user->requiresAuthenticator(), 428, 'Wenden Sie sich für die Kontoeinrichtung an die zuständige Administration.');
+            $hasPassword = $user->getAuthPassword() !== null;
+            if (! $hasPassword || ! $adminService->profilePasswordRequiresConfirmation($user)) {
+                abort_if(! $hasPassword && $user->requiresAuthenticator(), 428, 'Wenden Sie sich für die Kontoeinrichtung an die zuständige Administration.');
                 $adminService->sendEmailCode(
-                    $user, AdminEmailCodePurpose::ProfilePassword, $user->email, 'Code für Kennwort-Einrichtung',
+                    $user, $hasPassword ? AdminEmailCodePurpose::ProfilePasswordChange : AdminEmailCodePurpose::ProfilePassword,
+                    $user->email, $hasPassword ? 'Code für Kennwortänderung' : 'Code für Kennwort-Einrichtung',
                     $adminService->passwordSetupContext($request, $password),
                 );
 
@@ -760,7 +763,7 @@ class UserController extends Controller
         $user = $this->authorizedProfileUser();
         abort_unless($user, 403, 'Sie haben keine Berechtigung');
 
-        $adminService->finishPasswordChange($adminService->setInitialPasswordWithCode($request, $user, $request->validated()));
+        $adminService->finishPasswordChange($adminService->setPasswordWithCode($request, $user, $request->validated(), fromProfile: true));
 
         return response()->noContent();
     }

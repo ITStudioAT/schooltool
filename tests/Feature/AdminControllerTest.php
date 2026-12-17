@@ -1392,9 +1392,10 @@ test('authenticated admin config includes backend route capabilities', function 
         ->assertJsonPath('capabilities.aba', false);
 });
 
-test('privileged staff must complete an independent authenticator even on the passwordless sign-in path', function (string $role) {
+test('privileged staff who enable two factors cannot start mailbox login without the required authenticator', function (string $role) {
     Notification::fake();
     $this->user->syncRoles([$role]);
+    $this->user->forceFill(['login_second_factor_enabled' => true])->save();
     $payload = ['data' => ['step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL',
         'email' => $this->user->email, 'school_id' => $this->school->id]];
     $this->postJson('/api/admin/password_unknown_step_school', $payload)
@@ -1403,6 +1404,26 @@ test('privileged staff must complete an independent authenticator even on the pa
     $this->assertGuest('web');
     expect($this->user->requiresAuthenticator())->toBeTrue();
 })->with(['teacher', 'studentstimetables_moderator']);
+
+test('a teacher with two-factor login disabled can sign in with a single mailbox code', function () {
+    Notification::fake();
+    $this->withHeader('Origin', config('app.url'));
+    $this->user->syncRoles(['teacher']);
+    $this->user->forceFill(['login_second_factor_enabled' => false])->save();
+    $password = $this->user->password;
+    $code = startAdminEmailLogin($this, $this->user);
+
+    $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
+        'email' => $this->user->email,
+        'school_id' => $this->school->id,
+        'token_2fa' => $code,
+    ]])->assertOk()
+        ->assertExactJson(['step' => 'LOGIN_SUCCESS', 'auth' => true, 'redirect_url' => '/admin'])
+        ->assertSessionMissing('auth.password_confirmed_at');
+    $this->assertAuthenticatedAs($this->user, 'web');
+    expect($this->user->refresh()->password)->toBe($password);
+});
 
 test('revoking the school administrator role invalidates an outstanding teacher activation', function () {
     Notification::fake();

@@ -396,7 +396,7 @@
                             density="compact"
                             class="mb-3"
                             :disabled="restaurantPasswordLoading"
-                            :rules="[required(), minLength(15), maxLength(255)]" />
+                            :rules="[required(), minLength(8), maxLength(255)]" />
 
                         <v-text-field
                             v-model="restaurantPasswordConfirmation"
@@ -781,7 +781,7 @@
                             variant="outlined"
                             density="compact"
                             class="mb-3"
-                            :rules="[required(), minLength(15), maxLength(255)]" />
+                            :rules="[required(), minLength(8), maxLength(255)]" />
                     </v-form>
 
                     <v-alert
@@ -1769,7 +1769,7 @@ export default {
             }
         },
         canSubmitRestaurantPasswordChange() {
-            return this.restaurantPassword.length >= 15
+            return this.restaurantPassword.length >= 8
                 && this.restaurantPassword === this.restaurantPasswordConfirmation
                 && !this.restaurantPasswordLoading
         },
@@ -1880,7 +1880,7 @@ export default {
             }
 
             if (this.registerShouldAskForPasswordInput) {
-                return this.registerPassword.length >= 15
+                return this.registerPassword.length >= 8
             }
 
             return this.registerFirstName.trim() !== '' && this.registerLastName.trim() !== ''
@@ -1940,7 +1940,7 @@ export default {
                 }
 
                 if (this.registerShouldAskForPasswordInput) {
-                    return 'Bitte vergeben Sie jetzt ein Passwort mit mindestens 15 Zeichen.'
+                    return 'Bitte vergeben Sie jetzt ein Passwort mit mindestens 8 Zeichen.'
                 }
 
                 return this.restaurantNewUsersMustConfirmEmail

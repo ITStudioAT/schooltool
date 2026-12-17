@@ -39,6 +39,34 @@ const vuetifyStubs = {
 }
 
 describe('Admin profile page', () => {
+    it('shows the profile summary and opens the edit form in version 4', async () => {
+        const account = { id: 1, first_name: 'Anna', last_name: 'Teacher', email: 'anna@example.test' }
+        const fieldStub = { props: ['label'], template: '<input :aria-label="label" />' }
+        render(Profile, {
+            global: {
+                plugins: [createTestingPinia({
+                    initialState: {
+                        AdminAdminStore: { config: { user: account, admin_tile_navigation_enabled: true } },
+                        AdminUserStore: { item: account },
+                    },
+                })],
+                stubs: {
+                    ...vuetifyStubs,
+                    AdminPageHeader: { template: '<div>Legacy profile heading</div>' },
+                    'v-text-field': fieldStub,
+                    VTextField: fieldStub,
+                },
+            },
+        })
+
+        expect(screen.getByText(account.email)).toBeInTheDocument()
+        expect(screen.queryByText('Legacy profile heading')).not.toBeInTheDocument()
+        expect(screen.queryByLabelText('Nachname')).not.toBeInTheDocument()
+        await fireEvent.click(screen.getByRole('button', { name: 'Ändern' }))
+        expect(screen.getByLabelText('Nachname')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: /Speichern$/ })).toBeInTheDocument()
+    })
+
     it('styles selected and non-selected profile menu labels differently', () => {
         const source = readFileSync(join(process.cwd(), 'resources/js/pages/admin/profile/Profile.vue'), 'utf8')
 
@@ -101,8 +129,14 @@ describe('Admin profile page', () => {
         })
     })
 
-    it('confirms the current credentials before submitting an existing password change', async () => {
-        const account = { id: 1, last_name: 'Teacher', email: 'anna@example.test', has_password: true }
+    it.each([false, true])('changes an existing password with extra security confirmation set to %s', async (requiresConfirmation) => {
+        const account = {
+            id: 1,
+            last_name: 'Teacher',
+            email: 'anna@example.test',
+            has_password: true,
+            password_requires_security_confirmation: requiresConfirmation,
+        }
         const pinia = createTestingPinia({
             stubActions: true,
             initialState: {
@@ -111,7 +145,7 @@ describe('Admin profile page', () => {
             },
         })
         const userStore = useUserStore(pinia)
-        vi.mocked(userStore.savePassword).mockResolvedValue('PASSWORD_CHANGED')
+        vi.mocked(userStore.savePassword).mockResolvedValue(requiresConfirmation ? 'PASSWORD_CHANGED' : 'PASSWORD_ENTER_TOKEN')
         const formStub = {
             emits: ['update:modelValue'],
             methods: {
@@ -150,9 +184,14 @@ describe('Admin profile page', () => {
         await fireEvent.update(screen.getByLabelText('Neues Kennwort'), 'Local-profile-test-210')
         await fireEvent.update(screen.getByLabelText('Kennwort wiederholen'), 'Local-profile-test-210')
         await fireEvent.click(screen.getByText('Weiter'))
-        expect(userStore.savePassword).not.toHaveBeenCalled()
+        if (requiresConfirmation) {
+            expect(userStore.savePassword).not.toHaveBeenCalled()
+            await fireEvent.click(await screen.findByRole('button', { name: 'Bestätigen: password' }))
+        } else {
+            expect(await screen.findByText('Code aus der E-Mail eingeben')).toBeInTheDocument()
+            expect(screen.queryByRole('button', { name: 'Bestätigen: password' })).not.toBeInTheDocument()
+        }
 
-        await fireEvent.click(await screen.findByRole('button', { name: 'Bestätigen: password' }))
         await waitFor(() => {
             expect(userStore.savePassword).toHaveBeenCalledWith({
                 password: 'Local-profile-test-210',

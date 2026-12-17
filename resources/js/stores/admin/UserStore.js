@@ -104,9 +104,9 @@ export const useUserStore = defineStore('AdminUserStore', {
             adminStore.is_loading++
             this.api_answer = null
             try {
-                const response = await axios.post('/api/admin/users/save_password_with_code', data)
+                await axios.post('/api/admin/users/save_password_with_code', data)
                 notification.notify({
-                    message: 'Das Kennwort wurde erfolreich gespeichert.',
+                    message: 'Das Kennwort wurde gespeichert.',
                     type: 'success',
                     timeout: resourceStore.timeout,
                 })

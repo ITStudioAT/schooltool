@@ -193,6 +193,34 @@ it('provisions a timetable moderator through an invitation without granting emai
     $this->assertAuthenticatedAs($user, 'web');
 });
 
+it('changes an existing profile password with a dedicated mailbox code when two-factor login is off', function () {
+    $school = School::factory()->create();
+    $user = User::factory()->create([
+        'school_id' => $school->id,
+        'password' => Hash::make('forgotten-password'),
+        'is_2fa' => false,
+        'login_second_factor_enabled' => false,
+    ])->assignRole(Role::findOrCreate('teacher', 'web'));
+    $this->withHeader('Origin', config('app.url'));
+    $loginCode = startAdminEmailLogin($this, $user);
+    carryAdminSessionCookie($this, $this->postJson('/api/admin/password_unknown_step_token', ['data' => [
+        'step' => 'PASSWORD_UNKNOWN_ENTER_TOKEN',
+        'email' => $user->email,
+        'school_id' => $school->id,
+        'token_2fa' => $loginCode,
+    ]])->assertOk()->assertJsonPath('auth', true));
+
+    $password = Str::password(24);
+    $payload = ['password' => $password, 'password_repeat' => $password];
+    $endpoint = '/api/admin/users/save_password_with_code';
+    $this->postJson($endpoint, $payload + ['token_2fa' => $loginCode])->assertUnauthorized();
+    carryAdminSessionCookie($this, $this->postJson('/api/admin/users/save_password', $payload)
+        ->assertOk()->assertJsonPath('step', 'PASSWORD_ENTER_TOKEN'));
+    expect(Hash::check('forgotten-password', $user->fresh()->password))->toBeTrue();
+    $this->postJson($endpoint, $payload + ['token_2fa' => lastAdminEmailCode()])->assertNoContent();
+    expect(Hash::check($password, $user->fresh()->password))->toBeTrue();
+});
+
 it('changes only the authenticated school account password from the profile', function () {
     $school = School::factory()->create();
     $role = Role::findOrCreate('studentstimetables_moderator', 'web');

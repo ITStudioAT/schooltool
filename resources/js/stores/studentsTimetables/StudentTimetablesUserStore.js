@@ -241,24 +241,26 @@ export const useStudentTimetablesUserStore = defineStore('StudentTimetablesUserS
             }
         },
 
-        async changePassword(newPassword, confirmPassword, currentPassword) {
+        async changePassword(newPassword, confirmPassword, code) {
             const notification = useNotificationStore()
             const homepageStore = useHomepageStore()
             homepageStore.is_loading++
 
             try {
-                await axios.post('/api/homepage/students-timetables/change_password', {
+                const { data } = await axios.post('/api/homepage/students-timetables/change_password', {
                     new_password: newPassword,
                     confirm_password: confirmPassword,
-                    current_password: currentPassword || null,
+                    code: code || null,
                 })
+                if (data.status === 'code_sent') return data.status
+
                 notification.notify({
                     message: 'Passwort erfolgreich geändert.',
                     type: 'success',
                     timeout: 3000,
                 })
 
-                return true
+                return data.status
             } catch (error) {
                 notification.notify({
                     status: error.response?.status,

@@ -17,6 +17,7 @@ export function resolveAdminTileSurface(route, showTeachingPreview) {
         return ['overview', 'home'].includes(route.query.view) ? 'overview' : 'home'
     }
 
+    if (path === '/admin/profile') return 'profile'
     if (path === '/admin/teaching-tools/multiple-choice') return 'teaching-tools-multiple-choice'
 
     if (route.meta?.teachingWorkspace) {
@@ -36,5 +37,6 @@ export function adminTileSurfaceTitle(surface) {
     if (surface === teachingPreviewView) return 'Lehr-Seite'
     if (surface === 'teaching-table' || surface === 'teaching-course') return 'Unterricht'
     if (surface === 'overview') return 'Übersicht'
+    if (surface === 'profile') return 'Profil'
     return teachingSectionTitles[surface] || ''
 }

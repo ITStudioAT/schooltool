@@ -132,7 +132,6 @@ class StudentController extends Controller
             // Code ist gültig
             $parentAccess->clear();
             $service->performLogin($user);
-            app(ModulePasswordChange::class)->allowInitialPassword($user);
             $data['user'] = new UserResource($user);
             $data['viewer_type'] = 'student';
             $data['status'] = 'login_ok';
@@ -233,17 +232,14 @@ class StudentController extends Controller
             'Ändern Sie das Kennwort nach der regulären Anmeldung im Profil.');
 
         $validated = $request->validate([
-            'current_password' => ['nullable', 'string', 'max:255'],
+            'code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/'],
             'new_password' => ['required', 'string', 'max:255', Password::default()],
             'confirm_password' => 'required|string|max:255|same:new_password',
         ]);
 
-        app(ModulePasswordChange::class)->change($auth_user, $validated['new_password'], $validated['current_password'] ?? null);
+        $status = app(ModulePasswordChange::class)->changeWithEmailCode($request, $auth_user, $validated['new_password'], $validated['code'] ?? null);
 
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Passwort erfolgreich geändert',
-        ], 200);
+        return response()->json(['status' => $status])->header('Cache-Control', 'no-store');
     }
 
     /** @param \Closure(): ?User $check */

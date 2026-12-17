@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Enums\AdminEmailCodePurpose;
 use App\Models\User;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
@@ -38,6 +40,42 @@ class ModulePasswordChange
             $account->setPassword($nextPassword);
         });
         session()->forget(self::SESSION_KEY);
+    }
+
+    public function changeWithEmailCode(Request $request, User $user, string $nextPassword, ?string $code): string
+    {
+        $security = app(ProfileSecurityConfirmation::class);
+        $security->ensureBrowserIdentity($request, $user);
+        $admin = app(AdminService::class);
+        $context = $admin->passwordSetupContext($request, $nextPassword);
+        $purpose = AdminEmailCodePurpose::StudentPasswordChange;
+
+        $status = DB::transaction(function () use ($request, $user, $nextPassword, $code, $security, $admin, $context, $purpose): ?string {
+            $account = User::query()->lockForUpdate()->findOrFail($user->id);
+            $security->ensureBrowserIdentity($request, $account);
+            abort_unless($this->binding($account) === $this->binding($user), 403, 'Bitte melden Sie sich erneut an.');
+
+            if ($code === null) {
+                abort_if(blank($account->email), 422, 'Für das Konto ist keine E-Mail-Adresse hinterlegt.');
+                $admin->sendEmailCode($account, $purpose, $account->email, 'Code für Kennwortänderung', $context, portalMail: true);
+
+                return 'code_sent';
+            }
+
+            if (! app(AdminEmailCodes::class)->verify($account, $purpose, $account->email, $code, $context)) {
+                return null;
+            }
+
+            $account->setPassword($nextPassword);
+
+            return 'success';
+        });
+
+        if ($status === null) {
+            throw ValidationException::withMessages(['code' => 'Der Code ist falsch oder abgelaufen.']);
+        }
+
+        return $status;
     }
 
     private function binding(User $user): array

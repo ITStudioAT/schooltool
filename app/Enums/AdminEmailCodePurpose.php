@@ -23,6 +23,8 @@ enum AdminEmailCodePurpose: string
     case EmailLoginSecondFactor = 'email-login-second-factor';
     case ProfileEmail = 'profile-email';
     case ProfilePassword = 'profile-password';
+    case ProfilePasswordChange = 'profile-password-change';
+    case StudentPasswordChange = 'student-password-change';
     case ProfileTwoFactorEmail = 'profile-two-factor-email';
     case ProfileSecurityConfirmation = 'profile-security-confirmation';
     case PasswordThrottleRecovery = 'password-throttle-recovery';

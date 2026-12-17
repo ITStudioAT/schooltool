@@ -5,9 +5,16 @@ import { mount } from '@vue/test-utils'
 import AdminApp from '@/pages/admin/App.vue'
 import AdminNavigationDrawer from '@/pages/admin/components/AdminNavigationDrawer.vue'
 import { useAdminRouteNavigation } from '@/composables/useAdminRouteNavigation'
+import { adminTileSurfaceTitle, resolveAdminTileSurface } from '@/composables/adminTeachingPreview'
 import { resolveAdminShellColor, resolveAdminShellTextColor } from '@/helpers/adminShellTheme'
 
 describe('Admin app navigation', () => {
+    it('provides the version 4 shell heading on the profile route', () => {
+        const surface = resolveAdminTileSurface({ path: '/admin/profile' }, false)
+
+        expect(adminTileSurfaceTitle(surface)).toBe('Profil')
+    })
+
     it('renders the groups subtitle and separator only with the groups menu entry', async () => {
         const hopper = { title: 'Hopp', to: '/admin/hopp', is_active: true }
         const groups = { title: 'Gruppen', subtitle: 'nur Super-Admins', to: '/admin/groups', is_active: true, divider_before: true }

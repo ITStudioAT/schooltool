@@ -130,8 +130,8 @@ class AdminService
     public function passwordUnkownSendToken(array $data): array
     {
         app(Timebox::class)->call(function () use ($data): void {
-            $user = $this->adminLoginCandidate($data['email'], $data['school_id']);
-            if (! $user || ($user->requiresAuthenticator() && ! $user->hasEnabledTwoFactorAuthentication())) {
+            $user = $this->mailboxLoginCandidate($data['email'], $data['school_id']);
+            if (! $user) {
                 return;
             }
 
@@ -189,8 +189,8 @@ class AdminService
 
     private function confirmMailboxLoginCode(array $data, bool $secondFactor, string $sessionId): ?User
     {
-        $candidate = $this->adminLoginCandidate($data['email'], $data['school_id'], lock: true);
-        if (! $candidate || ($candidate->requiresAuthenticator() && ! $candidate->hasEnabledTwoFactorAuthentication())) {
+        $candidate = $this->mailboxLoginCandidate($data['email'], $data['school_id'], lock: true);
+        if (! $candidate) {
             return null;
         }
 
@@ -211,24 +211,42 @@ class AdminService
         return $candidate;
     }
 
+    private function mailboxLoginCandidate(string $email, int $schoolId, bool $lock = false): ?User
+    {
+        $candidate = $this->adminLoginCandidate($email, $schoolId, lock: $lock);
+        if ($candidate?->requiresAuthenticator() && ! $candidate->hasEnabledTwoFactorAuthentication()
+            && ($candidate->login_second_factor_enabled || blank($candidate->getAuthPassword()))) {
+            return null;
+        }
+
+        return $candidate;
+    }
+
     public function passwordSetupContext(Request $request, string $password): string
     {
         return $request->session()->getId().':'.$password;
     }
 
-    public function setInitialPasswordWithCode(Request $request, User $user, array $data): User
+    public function profilePasswordRequiresConfirmation(User $user): bool
+    {
+        return (bool) $user->login_second_factor_enabled || app(AdminPasskeys::class)->required($user);
+    }
+
+    public function setPasswordWithCode(Request $request, User $user, array $data, bool $fromProfile = false): User
     {
         $security = app(ProfileSecurityConfirmation::class);
         $security->ensureBrowserIdentity($request, $user);
 
-        $account = DB::transaction(function () use ($request, $user, $data): ?User {
+        $account = DB::transaction(function () use ($request, $user, $data, $fromProfile, $security): ?User {
             $account = User::whereKey($user->id)->where('school_id', $user->school_id)->lockForUpdate()->firstOrFail();
+            $security->ensureBrowserIdentity($request, $account);
             $this->validateUserCanLogin($account);
-            abort_if($account->getAuthPassword() !== null || $account->requiresAuthenticator(), 428,
+            $hasPassword = $account->getAuthPassword() !== null;
+            abort_if($hasPassword ? (! $fromProfile || $this->profilePasswordRequiresConfirmation($account)) : $account->requiresAuthenticator(), 428,
                 'Verwenden Sie für die Kennwortänderung die Sicherheitsbestätigung im Profil.');
 
             if (! app(AdminEmailCodes::class)->verify(
-                $account, AdminEmailCodePurpose::ProfilePassword, $account->email,
+                $account, $hasPassword ? AdminEmailCodePurpose::ProfilePasswordChange : AdminEmailCodePurpose::ProfilePassword, $account->email,
                 $data['token_2fa'], $this->passwordSetupContext($request, $data['password']),
             )) {
                 return null;

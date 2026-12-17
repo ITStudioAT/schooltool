@@ -444,7 +444,7 @@ class AdminController extends Controller
         $user = $request->user();
         abort_unless($user && (int) $user->school_id === (int) $data['school_id'] && $user->email === $data['email'], 403);
 
-        $service->finishPasswordChange($service->setInitialPasswordWithCode($request, $user, $data));
+        $service->finishPasswordChange($service->setPasswordWithCode($request, $user, $data));
 
         return response()->json(['step' => 'PASSWORD_UNKNOWN_FINISHED'])
             ->header('Cache-Control', 'no-store, private');

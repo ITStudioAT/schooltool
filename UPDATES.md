@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.57.14
+
+- Das Admin-Profil übernimmt in Version 4 die gemeinsame Kopfzeile, Farbpalette und Seitennavigation. Die Profildaten sind kompakt zusammengefasst.
+- In beiden Schülerportalen und im Admin-Profil ohne aktive Zwei-Faktor-Anmeldung bestätigt ein E-Mail-Code die Kennwortänderung.
+- Bestehende Admin-Konten ohne aktive Zwei-Faktor-Anmeldung können sich bei vergessenem Kennwort mit einem E-Mail-Code anmelden.
+- Neue Kennwörter müssen mindestens acht Zeichen lang sein. Die Prüfung auf bekannte unsichere Kennwörter wurde erweitert.
+
 ## 3.57.13
 
 - In SEPP V4 sind Unterrichtsangebote und Termine im Auswahldialog klarer gegliedert. Auch lange Vorschauen lassen sich am Fensterrand bis zum letzten Termin scrollen.

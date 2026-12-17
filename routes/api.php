@@ -718,8 +718,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
             ->middleware([StartSession::class, 'throttle:password-confirmation'])
             ->name('admin.profile.confirm-security');
         Route::post('/admin/users/update_with_code', [UserController::class, 'updateWithCode'])->middleware(StartSession::class);
-        Route::post('/admin/users/save_password', [UserController::class, 'savePassword'])->middleware(StartSession::class);
-        Route::post('/admin/users/save_password_with_code', [UserController::class, 'savePasswordWithCode'])->middleware(StartSession::class);
+        Route::post('/admin/users/save_password', [UserController::class, 'savePassword'])->middleware([StartSession::class, 'throttle:password-confirmation']);
+        Route::post('/admin/users/save_password_with_code', [UserController::class, 'savePasswordWithCode'])->middleware([StartSession::class, 'throttle:password-confirmation']);
         Route::post('/admin/users/save_2fa', [UserController::class, 'save2Fa'])->middleware(StartSession::class);
         Route::post('/admin/users/save_2fa_with_code', [UserController::class, 'save2FaWithCode'])->middleware(StartSession::class);
         Route::get('/admin/hopper_accounts', [UserHopperAccountController::class, 'index']);
