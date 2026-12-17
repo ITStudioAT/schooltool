@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.57.12
+
+- Die Versionsanzeige entspricht dem veröffentlichten Stand. Der Patch enthält die SEPP-V4-Stundenplanänderungen und das Sicherheitsupdate aus 3.57.11.
+
 ## 3.57.11
 
 - In SEPP V4 zeigen freie Stundenplanfelder die gesamte Dauer zusammenhängender Unterrichtsblöcke.
