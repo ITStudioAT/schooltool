@@ -46,7 +46,8 @@
                         <span class="text-body-2">
                             {{ seatCount }} {{ seatCount === 1 ? 'Sitzplatz' : 'Sitzplätze' }} ·
                             {{ layout.desks.length }} {{ layout.desks.length === 1 ? 'Tisch' : 'Tische' }}
-                            <span class="ms-2">
+                            <span class="ms-2"
+                                :class="capacityShortfall && (colorScheme === 'navy' ? 'text-red-lighten-3' : 'text-red-darken-3')">
                                 <template v-if="capacity !== null">{{ usableSeatCount }} / {{ capacity }} belegbar</template>
                                 <template v-else>{{ usableSeatCount }} belegbar · keine Maximalbelegung festgelegt</template>
                             </span>
@@ -126,6 +127,7 @@ const saved = ref('')
 const changed = computed(() => Boolean(layout.value && snapshot(layout.value) !== saved.value))
 const seatCount = computed(() => layout.value?.desks.reduce((count, desk) => count + desk.seats, 0) ?? 0)
 const usableSeatCount = computed(() => layout.value?.desks.reduce((count, desk) => count + (desk.usable_seats?.length ?? 0), 0) ?? 0)
+const capacityShortfall = computed(() => capacity.value !== null && usableSeatCount.value < capacity.value)
 const preview = computed(() => {
     const source = drag.value?.moved ? drag.value.source : pick.value
     const position = drag.value?.moved ? drag.value.position : cursor.value
