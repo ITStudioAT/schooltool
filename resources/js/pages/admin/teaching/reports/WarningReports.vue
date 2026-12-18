@@ -5,7 +5,7 @@
                 <p class="text-body-2">{{ schoolyear?.name }} · {{ semester }}. Semester · Mahnungen im ganzen Schuljahr</p>
                 <v-btn color="primary" class="text-none" :prepend-icon="hasRun ? 'mdi-refresh' : 'mdi-play'"
                     :disabled="!schoolId || !schoolyear?.id || loading || orderBusy" @click="runReport">
-                    {{ hasRun ? 'Mahnungslauf erneut starten' : 'Mahnungslauf starten' }}
+                    {{ hasRun ? 'Mahnungen erneut auswerten' : 'Mahnungen auswerten' }}
                 </v-btn>
             </header>
 
@@ -16,7 +16,7 @@
                     {{ runningCourses.length ? `${completedCourseCount} von ${runningCourses.length} Kursen bearbeitet` : 'Kurse werden ermittelt …' }}
                 </p>
                 <v-progress-linear :indeterminate="!runningCourses.length" :model-value="progressPercent" color="primary"
-                    aria-label="Fortschritt des Mahnungslaufs" />
+                    aria-label="Fortschritt der Mahnungsauswertung" />
                 <ul v-if="runningCourses.length" aria-label="Fortschritt je Kurs" class="warning-progress-list">
                     <li v-for="course in runningCourses" :key="course.id" class="text-body-2 rounded border pa-2">
                         <strong>{{ course.title }}</strong>

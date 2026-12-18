@@ -96,9 +96,9 @@ it('runs on demand and shows each negative or previously warned student once, wi
     const wrapper = mountReport()
 
     try {
-        const runButton = () => wrapper.findAll('button').find(button => button.text().includes('Mahnungslauf'))!
+        const runButton = () => wrapper.get('header button')
         await flushPromises()
-        expect(runButton().text()).toBe('Mahnungslauf starten')
+        expect(runButton().text()).toBe('Mahnungen auswerten')
         expect(wrapper.find('table').exists()).toBe(false)
         expect(get).not.toHaveBeenCalled()
 
@@ -138,7 +138,7 @@ it('runs on demand and shows each negative or previously warned student once, wi
         expect(wrapper.text()).toContain('Semesterauswertung nicht verfügbar.')
 
         newlyRecorded = true
-        expect(runButton().text()).toBe('Mahnungslauf erneut starten')
+        expect(runButton().text()).toBe('Mahnungen erneut auswerten')
         await runButton().trigger('click')
         await flushPromises()
         const refreshedRow = wrapper.findAll('tbody tr').find(row => row.get('th').text().startsWith('Neu'))!
@@ -158,7 +158,7 @@ it('runs on demand and shows each negative or previously warned student once, wi
         await flushPromises()
         expect(get).toHaveBeenCalledTimes(requestsBeforeFilterChange)
         expect(wrapper.find('table').exists()).toBe(false)
-        expect(runButton().text()).toBe('Mahnungslauf starten')
+        expect(runButton().text()).toBe('Mahnungen auswerten')
     } finally {
         wrapper.unmount()
         get.mockRestore()
@@ -211,6 +211,7 @@ it('shows which courses are finished while another course is still checking evid
         await flushPromises()
 
         expect(wrapper.get('[role="status"]').text()).toBe('0 von 2 Kursen bearbeitet')
+        expect(wrapper.find('[aria-label="Fortschritt der Mahnungsauswertung"]').exists()).toBe(true)
         expect(progress()).toEqual([
             expect.stringMatching(/Informatik.*2A.*Wartet auf Belegprüfung/),
             expect.stringMatching(/Mathematik.*3B.*Noten und Einträge werden geprüft/),

@@ -7925,26 +7925,33 @@ export default {
     position: absolute;
     inset-block-start: 0;
     inset-inline: 0;
-    border-block-end: 1px solid var(--v4-line, #cbd5e1);
+    border-block-end: 1px solid color-mix(in srgb, var(--v4-line, #cbd5e1) 60%, transparent);
     background: var(--v4-card, #fff);
-    color: var(--v4-ink, #172033);
+    color: var(--v4-muted, #475569);
 }
 
 .course-table-date-view-switch button {
     display: grid;
     height: var(--course-table-date-view-switch-height);
     place-items: center;
+    position: relative;
     cursor: pointer;
 }
 
-.course-table-date-view-switch button + button {
-    border-inline-start: 1px solid var(--v4-line, #cbd5e1);
+.course-table-date-view-switch button:hover:not(:disabled) {
+    background: var(--v4-hover, #f8fafc);
 }
 
 .course-table-date-view-switch button[aria-pressed='true'] {
-    background: var(--v4-teaching-tint, #eaf3fa);
     color: var(--v4-teaching-ink, #205576);
-    box-shadow: inset 0 -2px currentColor;
+}
+
+.course-table-date-view-switch button[aria-pressed='true']::after {
+    position: absolute;
+    inset-block-end: 2px;
+    inline-size: 12px;
+    border-block-end: 2px solid currentColor;
+    content: '';
 }
 
 .course-table-date-view-switch button:focus-visible {
@@ -8046,6 +8053,22 @@ export default {
 
 .course-table-date-col--warning :is(.course-table-date-hours, .course-table-date-time, .course-table-date-attendance-summary) {
     color: #172033;
+}
+
+.course-table-panel--v4 .course-table thead th.course-table-date-col--warning {
+    background: #c2410c !important;
+    color: #fff;
+}
+
+.course-table-panel--v4 .course-table-date-col--warning :is(
+    .course-table-date-title, .course-table-date-hours, .course-table-date-time, .course-table-date-attendance-summary
+) {
+    color: inherit;
+}
+
+.course-table-panel--v4 .course-table-date-col--warning .course-table-hour--cancelled {
+    background: transparent;
+    color: inherit;
 }
 
 .course-table-work-label--warning {
