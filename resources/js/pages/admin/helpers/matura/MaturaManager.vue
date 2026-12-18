@@ -329,7 +329,8 @@ function savedSetupData(rooms = state.value.rooms) {
         rooms: rooms.map((room) => {
             const students = detail.students.filter((student) => student.matura_room_id === room.id)
             return { name: room.name, student_ids: students.filter((student) => student.import116_id).map((student) => student.import116_id),
-                manual_students: students.filter((student) => !student.import116_id).map((student) => ({ name: student.name, class_name: student.class_name })) }
+                manual_students: students.filter((student) => !student.import116_id && !student.matura_additional_student_id)
+                    .map((student) => ({ name: student.name, class_name: student.class_name })) }
         }),
     }
 }
@@ -405,7 +406,8 @@ async function saveSetup(data) {
         data = savedSetupData()
         const roomIndex = state.value.rooms.findIndex((room) => room.id === roomId)
         editedRoom.manual_students = editedRoom.manual_students.map((student) => {
-            const existingStudent = state.value.students.find((existing) => existing.matura_room_id === roomId && !existing.import116_id && existing.name === student.name)
+            const existingStudent = state.value.students.find((existing) => existing.matura_room_id === roomId
+                && !existing.import116_id && !existing.matura_additional_student_id && existing.name === student.name)
             return existingStudent?.class_name ? { ...student, class_name: existingStudent.class_name } : student
         })
         data.rooms[roomIndex] = editedRoom

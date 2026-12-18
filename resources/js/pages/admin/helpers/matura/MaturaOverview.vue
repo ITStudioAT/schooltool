@@ -1,7 +1,7 @@
 <template>
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4" role="alert">
         {{ error }}
-        <v-btn v-if="!creating" variant="text" @click="loadSessions">Erneut laden</v-btn>
+        <v-btn v-if="!creating" variant="text" @click="loadSessions()">Erneut laden</v-btn>
     </v-alert>
     <v-alert v-if="!ready" type="info" variant="tonal">Die Freischaltung durch die Administration steht noch aus.</v-alert>
     <template v-else-if="creating">
@@ -12,7 +12,7 @@
         <MaturaSetup :key="draftKey ?? schoolyearId" :schoolyear-id="schoolyearId" :draft="initialDraft" :busy="saving || loading"
             basics-only @draft="persistDraft" @cancel="cancelCreation" @save="saveMatura" />
     </template>
-    <section v-else aria-labelledby="matura-list-heading">
+    <section v-else aria-labelledby="matura-list-heading" :class="{ 'matura-overview--tiles': colorScheme }">
         <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-4">
             <h2 id="matura-list-heading" class="text-h6">Maturen</h2>
             <v-btn v-if="canPlan || !schoolyearId" color="primary" variant="flat" prepend-icon="mdi-plus" :disabled="!schoolyearId || loading || saving" @click="openCreation">Neu anlegen</v-btn>
@@ -22,7 +22,7 @@
             {{ schoolyearId ? 'Für dieses Schuljahr sind noch keine Maturen angelegt.' : 'Bitte zuerst ein Schuljahr auswählen.' }}
         </v-sheet>
         <template v-else-if="sessions.length">
-            <v-sheet border rounded="lg">
+            <v-sheet border rounded="lg" :class="{ 'admin-tile-panel matura-list-panel': colorScheme }">
                 <ul class="matura-list" aria-label="Maturen" role="list">
                     <li v-for="session in visibleSessions" :key="session.id" class="matura-row">
                         <div class="matura-row-name">
@@ -36,11 +36,24 @@
                                 :key="section.mode" class="matura-section">
                                 <v-btn v-if="session.can_manage" :id="`matura-${section.mode}-${session.id}`" type="button"
                                     variant="outlined" color="primary" aria-haspopup="dialog"
-                                    :aria-label="`${section.label} für ${session.name}`"
+                                    :aria-label="`${section.accessibleLabel ?? section.label} für ${session.name}`"
+                                    :aria-describedby="section.mode === 'classes' ? undefined : `matura-summary-${section.mode}-${session.id}`"
                                     @click="openSelection(session, section.mode)">{{ section.label }}</v-btn>
                                 <span v-else class="text-body-2 text-medium-emphasis">{{ section.label }}</span>
-                                <span v-if="section.mode === 'classes'" class="matura-class-names text-body-2">
+                                <span v-if="section.mode === 'classes'" class="matura-section-summary text-body-2">
                                     {{ session.selected_classes?.length ? session.selected_classes.join(', ') : 'Keine Klassen ausgewählt' }}
+                                </span>
+                                <span v-else-if="section.mode === 'students' && session.can_manage"
+                                    :id="`matura-summary-students-${session.id}`" class="matura-section-summary text-body-2">
+                                    Schüler: {{ session.selected_students_count }}/{{ session.available_students_count }}
+                                </span>
+                                <span v-else-if="section.mode === 'rooms' && session.can_manage"
+                                    :id="`matura-summary-rooms-${session.id}`" class="matura-section-summary text-body-2">
+                                    {{ session.roomNames || 'Keine Räume ausgewählt' }}
+                                </span>
+                                <span v-else-if="section.mode === 'assignments' && session.can_manage"
+                                    :id="`matura-summary-assignments-${session.id}`" class="matura-section-summary text-body-2">
+                                    {{ session.students_count }} zugeordnet · {{ session.unassigned_students_count }} ohne Raum
                                 </span>
                             </div>
                         </div>
@@ -55,9 +68,11 @@
         </template>
     </section>
     <MaturaRoomsDialog v-if="selectionTarget?.mode === 'rooms'" :key="selectionTarget.session.id"
-        :session="selectionTarget.session" @close="closeSelection" />
+        :session="selectionTarget.session" :color-scheme="colorScheme" @close="closeSelection" @rooms-changed="loadSessions(false)" />
+    <MaturaRoomAssignmentsDialog v-else-if="selectionTarget?.mode === 'assignments'" :key="selectionTarget.session.id"
+        :session="selectionTarget.session" :color-scheme="colorScheme" @close="closeSelection" @saved="closeSelection" />
     <MaturaSelectionEditor v-else-if="selectionTarget" :key="`${selectionTarget.mode}-${selectionTarget.session.id}`"
-        :session="selectionTarget.session" :mode="selectionTarget.mode" @close="closeSelection" @saved="finishSelection"
+        :session="selectionTarget.session" :mode="selectionTarget.mode" :color-scheme="colorScheme" @close="closeSelection" @saved="closeSelection"
         @class-renamed="updateClassLabel" />
 </template>
 
@@ -67,12 +82,15 @@ import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { index, store } from '@/actions/App/Http/Controllers/Admin/MaturaController'
 import { useAdminStore } from '@/stores/admin/AdminStore'
+import MaturaRoomAssignmentsDialog from './MaturaRoomAssignmentsDialog.vue'
 import MaturaRoomsDialog from './MaturaRoomsDialog.vue'
 import MaturaSelectionEditor from './MaturaSelectionEditor.vue'
 import MaturaSetup from './MaturaSetup.vue'
-import { errorMessage } from './maturaFormat'
+import { compareRoomNames, errorMessage } from './maturaFormat'
 import { readActiveSetup, readSetupDraft, removeSetupDraft, retainTabDraftsForScope, scrubSetupDraftStorage, setupDraftKey, setupDraftScope, writeSetupDraft } from './maturaSetupDraft'
 import '../../../../../css/matura-manager.css'
+
+const props = defineProps({ colorScheme: String })
 
 const adminStore = useAdminStore()
 const route = useRoute()
@@ -95,14 +113,18 @@ const sessionsPerPage = 10
 const pageCount = computed(() => Math.max(1, Math.ceil(sessions.value.length / sessionsPerPage)))
 const visibleSessions = computed(() => {
     const start = (currentPage.value - 1) * sessionsPerPage
-    return sessions.value.slice(start, start + sessionsPerPage)
+    return sessions.value.slice(start, start + sessionsPerPage).map((session) => ({
+        ...session,
+        roomNames: [...(session.room_names ?? [])].sort(compareRoomNames).join(', '),
+    }))
 })
 const dateFormatter = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeZone: 'Europe/Vienna' })
-const sections = [
+const sections = computed(() => [
     { mode: 'classes', label: 'Klassen' },
     { mode: 'students', label: 'Schüler' },
-    { mode: 'rooms', label: 'Räume' },
-]
+    { mode: 'rooms', label: props.colorScheme ? 'Räume zuordnen' : 'Räume' },
+    { mode: 'assignments', label: 'Zuordnen', accessibleLabel: 'Schüler zuordnen' },
+])
 const selectionTarget = ref(null)
 const ready = ref(true)
 const loading = ref(false)
@@ -111,10 +133,10 @@ const error = ref('')
 let contextVersion = 0
 let listRequest = 0
 
-async function loadSessions() {
+async function loadSessions(showLoading = true) {
     const request = ++listRequest
     const year = schoolyearId.value
-    loading.value = Boolean(year)
+    if (showLoading) loading.value = Boolean(year)
     error.value = ''
     if (!year) return
 
@@ -143,14 +165,7 @@ async function closeSelection() {
     selectionTarget.value = null
     await nextTick()
     document.getElementById(`matura-${target.mode}-${target.session.id}`)?.focus()
-}
-
-function finishSelection(data) {
-    if (selectionTarget.value?.mode === 'classes') {
-        const id = selectionTarget.value.session.id
-        sessions.value = sessions.value.map((session) => session.id === id ? { ...session, selected_classes: data.selected_classes } : session)
-    }
-    void closeSelection()
+    if (target.mode !== 'rooms') void loadSessions(false)
 }
 
 function updateClassLabel(previous, next) {
@@ -254,14 +269,25 @@ onBeforeUnmount(() => { contextVersion++; listRequest++ })
 .matura-row { padding: 16px; }
 .matura-row + .matura-row { border-top: 1px solid var(--admin-page-border, #e7e9ef); }
 .matura-row-name { overflow-wrap: anywhere; }
-.matura-sections { display: grid; gap: 8px; }
-.matura-section { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: center; gap: 4px 12px; }
+.matura-sections { --matura-action-width: 7rem; display: grid; gap: 8px; }
+.matura-overview--tiles .matura-sections { --matura-action-width: 9.5rem; }
+.matura-section { display: grid; grid-template-columns: var(--matura-action-width) minmax(0, 1fr); align-items: center; gap: 4px 12px; }
 .matura-section .v-btn { justify-content: flex-start; min-height: 44px; max-width: 100%; font-weight: 650; text-transform: none; letter-spacing: normal; }
 .matura-section .v-btn:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
-.matura-class-names { overflow-wrap: anywhere; }
+.matura-section-summary { overflow-wrap: anywhere; }
+.matura-overview--tiles .matura-row-name {
+    margin: -16px -16px 0;
+    padding: 12px 16px;
+    background: var(--v4-school-tint);
+    color: var(--v4-school-ink);
+}
+.matura-list-panel { overflow: hidden; }
+.matura-overview--tiles .matura-row-name time { color: var(--v4-school-ink); }
+.matura-overview--tiles .matura-section .v-btn { color: var(--v4-emphasis) !important; }
+.matura-overview--tiles .matura-section .v-btn:focus-visible { outline-color: var(--v4-emphasis); }
 @media (max-width: 520px) {
     .matura-section { grid-template-columns: minmax(0, 1fr); }
-    .matura-section .v-btn { width: min(100%, 7rem); }
-    .matura-class-names { padding: 2px 0 4px; }
+    .matura-section .v-btn { width: min(100%, var(--matura-action-width)); }
+    .matura-section-summary { padding: 2px 0 4px; }
 }
 </style>

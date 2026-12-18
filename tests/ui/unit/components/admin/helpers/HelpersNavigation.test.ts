@@ -17,13 +17,16 @@ const textInputStub = {
     props: ['label', 'modelValue', 'type', 'required', 'disabled'],
     template: '<label>{{ label }}<input :value="modelValue" :type="type" :required="required" :disabled="disabled" @input="$emit(\'update:modelValue\', $event.target.value)"></label>',
 }
-const matura = { id: 1, name: 'Deutsch', exam_date: '2030-10-04', status: 'draft', rooms_count: 2, students_count: 10, selected_classes: ['8A'], can_manage: true }
+const matura = {
+    id: 1, name: 'Deutsch', exam_date: '2030-10-04', status: 'draft', rooms_count: 2, students_count: 10,
+    selected_students_count: 4, available_students_count: 18, selected_classes: ['8A'], can_manage: true,
+}
 const maturaFeatures = { elections: true, matura: true }
 const electionPath = '/admin/helpers?panel=klassensprecherwahl'
 
 afterEach(() => vi.restoreAllMocks())
 
-async function renderPage(path = '/admin/helpers', features = maturaFeatures, useRealMaturaOverview = false) {
+async function renderPage(path = '/admin/helpers', features = maturaFeatures, useRealMaturaOverview = false, v4 = false) {
     const getClasses = vi.fn(async () => ({ data: { data: [
         { name: '1A', variants: ['1A'], student_count: 23, announced: false },
         { name: '2B', variants: ['2B'], student_count: 19, announced: false },
@@ -42,7 +45,7 @@ async function renderPage(path = '/admin/helpers', features = maturaFeatures, us
         initialState: {
             AdminAdminStore: {
                 selected_schoolyear: { id: 1, name: '2030/31' },
-                config: { helpers_features: features, user: { id: 7, school_id: 8 } },
+                config: { helpers_features: features, admin_tile_navigation_enabled: v4, roles: ['teaching_admin'], user: { id: 7, school_id: 8 } },
             },
         },
     })
@@ -233,6 +236,164 @@ describe('Helpers navigation', () => {
         expect(screen.getByRole('heading', { name: 'Helpers · Klassensprecherwahl' })).toBeInTheDocument()
     })
 
+    it('shows both V4 Helpers sections without a second page header', async () => {
+        await renderPage('/admin/helpers', maturaFeatures, false, true)
+        expect(screen.queryByRole('heading', { name: /^Helpers/ })).not.toBeInTheDocument()
+        expect(screen.getByText('Koordination der Matura')).toBeVisible()
+        await fireEvent.click(screen.getByRole('button', { name: 'Klassensprecherwahl' }))
+        expect(await screen.findByRole('heading', { name: 'Klassen · 2030/31' })).toBeVisible()
+    })
+
+    it('opens the school room catalog from the V4 Matura submenu and restores it through browser history', async () => {
+        const getCatalog = vi.spyOn(axios, 'get').mockResolvedValue({
+            data: { rooms: [{ id: 1, name: 'EDV 10', capacity: null }, { id: 2, name: 'EDV 2', capacity: 14 }] },
+        })
+        const { router } = await renderPage('/admin/helpers?filter=active', maturaFeatures, false, true)
+        const submenu = within(screen.getByRole('group', { name: 'Matura-Untermenü' }))
+        expect(submenu.getByRole('button', { name: '00-Verwaltung', pressed: true })).toBeVisible()
+        await fireEvent.click(submenu.getByRole('button', { name: 'Räume' }))
+
+        const table = within(await screen.findByRole('table'))
+        expect(table.getAllByRole('rowheader').map((room) => room.textContent)).toEqual(['EDV 2', 'EDV 10'])
+        expect(table.getByRole('cell', { name: '14' })).toBeVisible()
+        expect(getCatalog).toHaveBeenCalledWith('/admin/helpers/00-manager/room-catalog', expect.objectContaining({ timeout: 12000 }))
+        expect(router.currentRoute.value.query).toEqual({ filter: 'active', matura_section: 'rooms' })
+        expect(screen.queryByText('Koordination der Matura')).not.toBeInTheDocument()
+
+        await fireEvent.click(submenu.getByRole('button', { name: '00-Verwaltung' }))
+        expect(await screen.findByText('Koordination der Matura')).toBeVisible()
+        router.back()
+        expect(await screen.findByRole('heading', { name: 'Räume' })).toBeVisible()
+        expect(submenu.getByRole('button', { name: 'Räume', pressed: true })).toBeVisible()
+    })
+
+    it('creates, edits and deletes rooms from the V4 catalog', async () => {
+        vi.spyOn(axios, 'get').mockResolvedValue({
+            data: { rooms: [], can_manage: true, max_room_capacity: 700 },
+        })
+        const create = vi.spyOn(axios, 'post').mockResolvedValue({ data: { room: { id: 7, name: 'EDV 3', capacity: 14 } } })
+        const edit = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { room: { id: 7, name: 'EDV 4', capacity: 18 } } })
+        const remove = vi.spyOn(axios, 'delete').mockResolvedValue({ status: 204 })
+        await renderPage('/admin/helpers?matura_section=rooms', maturaFeatures, false, true)
+
+        await fireEvent.click(await screen.findByRole('button', { name: 'Raum anlegen' }))
+        let dialog = within(screen.getByRole('dialog', { name: 'Raum anlegen' }))
+        await fireEvent.update(dialog.getByLabelText('Raumname'), 'EDV 3')
+        await fireEvent.update(dialog.getByLabelText('Maximale Belegung'), '14')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+        expect(create).toHaveBeenCalledWith('/admin/helpers/00-manager/room-catalog', { name: 'EDV 3', capacity: 14 })
+
+        await fireEvent.click(await screen.findByRole('button', { name: 'EDV 3 bearbeiten' }))
+        dialog = within(screen.getByRole('dialog', { name: 'Raum bearbeiten' }))
+        expect(dialog.getByLabelText('Raumname')).toHaveValue('EDV 3')
+        await fireEvent.update(dialog.getByLabelText('Raumname'), 'EDV 4')
+        await fireEvent.update(dialog.getByLabelText('Maximale Belegung'), '18')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+        expect(edit).toHaveBeenCalledWith('/admin/helpers/00-manager/room-catalog/7', { name: 'EDV 4', capacity: 18 })
+        expect(screen.getByRole('cell', { name: '18' })).toBeVisible()
+
+        await fireEvent.click(await screen.findByRole('button', { name: 'EDV 4 löschen' }))
+        dialog = within(screen.getByRole('dialog', { name: 'Raum ganz löschen?' }))
+        expect(remove).not.toHaveBeenCalled()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Raum ganz löschen' }))
+        expect(remove).toHaveBeenCalledWith('/admin/helpers/00-manager/room-catalog/7')
+        expect(await screen.findByText('Für diese Schule sind noch keine Räume gespeichert.')).toBeVisible()
+    })
+
+    it('places and rotates desks on the grid from the room editor', async () => {
+        const layout = { columns: 10, rows: 8, desks: [] }
+        const plan = { layout, revision: 'original', min_dimension: 4, max_dimension: 24 }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/desk-layout')
+            ? { data: plan }
+            : { data: { rooms: [{ id: 7, name: 'EDV 3', capacity: 14 }], can_manage: true, max_room_capacity: 700 } })
+        const update = vi.spyOn(axios, 'put').mockImplementation(async (_url, payload) => ({
+            data: { ...plan, layout: payload.layout, revision: 'saved' },
+        }))
+        await renderPage('/admin/helpers?matura_section=rooms', maturaFeatures, false, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'EDV 3 bearbeiten' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Tischordnung' }))
+
+        const dialog = within(await screen.findByRole('dialog', { name: 'Tischordnung · EDV 3' }))
+        const raster = await dialog.findByRole('group', { name: 'Tischraster' })
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zweiertisch', exact: true }))
+        await fireEvent.keyDown(raster, { key: 'Enter' })
+        expect(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 1, Spalte 1' })).toBeVisible()
+
+        await fireEvent.click(dialog.getByRole('button', { name: 'Einertisch', exact: true }))
+        await fireEvent.keyDown(raster, { key: 'Enter' })
+        expect(dialog.getByRole('status')).toHaveTextContent('An dieser Stelle passt der Tisch nicht')
+        expect(dialog.getByText('2 Sitzplätze · 1 Tisch')).toBeVisible()
+        for (let column = 0; column < 3; column++) await fireEvent.keyDown(raster, { key: 'ArrowRight' })
+        await fireEvent.keyDown(raster, { key: 'Enter' })
+
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 1, Spalte 1' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Drehen' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Tischordnung speichern' }))
+        expect(update).toHaveBeenCalledWith('/admin/helpers/00-manager/room-catalog/7/desk-layout', {
+            revision: 'original',
+            layout: { columns: 10, rows: 8, desks: [
+                { column: 0, row: 0, seats: 2, orientation: 'vertical' },
+                { column: 3, row: 0, seats: 1, orientation: 'horizontal' },
+            ] },
+        })
+        expect(await dialog.findByText('Tischordnung gespeichert.')).toBeVisible()
+    })
+
+    it('keeps the desk type active after a double-click and ends repeated placement with Escape', async () => {
+        const plan = { layout: { columns: 10, rows: 8, desks: [] }, revision: 'original', min_dimension: 4, max_dimension: 24 }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/desk-layout')
+            ? { data: plan }
+            : { data: { rooms: [{ id: 7, name: 'EDV 3', capacity: 14 }], can_manage: true, max_room_capacity: 700 } })
+        await renderPage('/admin/helpers?matura_section=rooms', maturaFeatures, false, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'EDV 3 bearbeiten' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Tischordnung' }))
+
+        const dialog = within(await screen.findByRole('dialog', { name: 'Tischordnung · EDV 3' }))
+        const raster = await dialog.findByRole('group', { name: 'Tischraster' })
+        const two = dialog.getByRole('button', { name: 'Zweiertisch', exact: true })
+        await fireEvent.dblClick(two)
+        await fireEvent.keyDown(raster, { key: 'Enter' })
+        await fireEvent.keyDown(raster, { key: 'ArrowDown' })
+        await fireEvent.keyDown(raster, { key: 'Enter' })
+        expect(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 1, Spalte 1' })).toBeVisible()
+        expect(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 2, Spalte 1' })).toBeVisible()
+        expect(two).toHaveAttribute('aria-pressed', 'true')
+
+        await fireEvent.keyDown(raster, { key: 'Escape' })
+        expect(two).toHaveAttribute('aria-pressed', 'false')
+        await fireEvent.keyDown(raster, { key: 'ArrowDown' })
+        await fireEvent.keyDown(raster, { key: 'Enter' })
+        expect(dialog.queryByRole('button', { name: 'Zweiertisch, Zeile 3, Spalte 1' })).not.toBeInTheDocument()
+        expect(dialog.getByText('4 Sitzplätze · 2 Tische')).toBeVisible()
+    })
+
+    it('only assigns existing catalog rooms from V4 00-Verwaltung', async () => {
+        const preset = { id: 7, name: 'EDV 3', capacity: 14 }
+        const termRooms = {
+            rooms: [], room_catalog: [preset], editable: true, max_room_capacity: 700, can_delete_room_presets: true,
+            unassigned_manual_students: [{ id: 1, name: 'Testperson' }],
+        }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/rooms')
+            ? { data: termRooms } : { data: { ready: true, sessions: [matura] } })
+        const save = vi.spyOn(axios, 'patch').mockResolvedValue({
+            data: { ...termRooms, rooms: [{ id: 17, name: 'EDV 3', capacity: 14, students_count: 0 }] },
+        })
+        await renderPage('/admin/helpers', maturaFeatures, true, true)
+        const assignRooms = await screen.findByRole('button', { name: 'Räume zuordnen für Deutsch' })
+        expect(assignRooms).toHaveTextContent('Räume zuordnen')
+        await fireEvent.click(assignRooms)
+        const dialog = within(await screen.findByRole('dialog', { name: 'Räume · Deutsch' }))
+        const room = await dialog.findByRole('checkbox', { name: 'EDV 3' })
+        expect(dialog.queryByRole('button', { name: 'Raum anlegen' })).not.toBeInTheDocument()
+        expect(dialog.queryByRole('button', { name: 'EDV 3 löschen' })).not.toBeInTheDocument()
+        expect(dialog.queryByText('Testperson')).not.toBeInTheDocument()
+        await fireEvent.click(room)
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+        expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms', { added_preset_ids: [7], removed_room_ids: [] })
+        await waitFor(() => expect(dialog.getByRole('checkbox', { name: 'EDV 3' })).toBeChecked())
+        expect(dialog.queryByRole('button', { name: 'EDV 3 bearbeiten' })).not.toBeInTheDocument()
+    })
+
     it('opens the paginated overview and compact creation from the Matura panel', async () => {
         const sessions = Array.from({ length: 12 }, (_, index) => ({
             ...matura,
@@ -258,6 +419,7 @@ describe('Helpers navigation', () => {
         const [classesButton, studentsButton, roomsButton] = within(first).getAllByRole('button')
         expect(classesButton).toHaveAccessibleName('Klassen für Prüfung 01')
         expect(studentsButton).toHaveAccessibleName('Schüler für Prüfung 01')
+        expect(studentsButton).toHaveAccessibleDescription('Schüler: 4/18')
         expect(roomsButton).toHaveAccessibleName('Räume für Prüfung 01')
         expect(list.queryByText('Prüfung 11')).not.toBeInTheDocument()
         expect(pagination.getByRole('button', { name: 'Zurück' })).toBeDisabled()
@@ -328,10 +490,14 @@ describe('Helpers navigation', () => {
     })
 
     it('opens class switches from their row, discards staged changes and saves only the final differences', async () => {
+        let current = matura
         vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/classes')
             ? { data: { classes: ['7A', '8A', '8B', '8C'], selected_classes: ['8A'], editable: true } }
-            : { data: { ready: true, sessions: [matura] } })
-        const save = vi.spyOn(axios, 'patch').mockResolvedValue({ data: { id: 1, students_count: 8, selected_classes: ['8C'] } })
+            : { data: { ready: true, sessions: [current] } })
+        const save = vi.spyOn(axios, 'patch').mockImplementation(async () => {
+            current = { ...matura, selected_classes: ['8C'], selected_students_count: 0, available_students_count: 12 }
+            return { data: { id: 1, selected_classes: ['8C'] } }
+        })
         await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
         const open = await screen.findByRole('button', { name: 'Klassen für Deutsch' })
         await fireEvent.click(open)
@@ -356,6 +522,7 @@ describe('Helpers navigation', () => {
         expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/classes', { added_classes: ['8C'], removed_classes: ['8A'] })
         const overview = within(screen.getByRole('list', { name: 'Maturen' }))
         expect(await overview.findByText('8C')).toBeVisible()
+        expect(overview.getByRole('button', { name: 'Schüler für Deutsch' })).toHaveAccessibleDescription('Schüler: 0/12')
         expect(overview.queryByText('8A')).not.toBeInTheDocument()
     })
 
@@ -661,6 +828,108 @@ describe('Helpers navigation', () => {
         expect(rename).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms/8', { name: 'Prüfungsraum' })
         await fireEvent.click(dialog.getByRole('button', { name: 'Schließen' }))
         expect(screen.getByRole('button', { name: 'Räume für Deutsch' })).toHaveFocus()
+    })
+
+    it('sorts the room list, stages changes until saving and confirms catalog deletion separately', async () => {
+        const catalog = [
+            { id: 22, name: 'Raum C', capacity: 14 },
+            { id: 21, name: 'Raum B', capacity: 24 },
+            { id: 20, name: 'Raum A', capacity: 14 },
+        ]
+        const occupied = { id: 8, name: 'Raum A', capacity: 14, students_count: 1 }
+        let current = {
+            rooms: [{ id: 10, name: 'Raum C', capacity: 14, students_count: 0 }, occupied],
+            room_catalog: catalog, can_delete_room_presets: true, editable: true, max_room_capacity: 700,
+        }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/rooms')
+            ? { data: current }
+            : { data: { ready: true, sessions: [{ ...matura, room_names: current.rooms.map(({ name }) => name) }] } })
+        const save = vi.spyOn(axios, 'patch').mockImplementation(async () => ({
+            data: current = { ...current, rooms: [{ id: 9, name: 'Raum B', capacity: 24, students_count: 0 }, occupied] },
+        }))
+        const remove = vi.spyOn(axios, 'delete').mockImplementation(async () => ({
+            data: current = { ...current, room_catalog: catalog.filter(({ id }) => id !== 22) },
+        }))
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        const overview = await screen.findByRole('button', { name: 'Räume für Deutsch' })
+        expect(overview).toHaveAccessibleDescription('Raum A, Raum C')
+        await fireEvent.click(overview)
+        const dialog = within(await screen.findByRole('dialog', { name: 'Räume · Deutsch' }))
+        const choices = await dialog.findAllByRole('checkbox')
+        expect(choices.map((choice) => choice.getAttribute('aria-label'))).toEqual(['Raum A', 'Raum B', 'Raum C'])
+        expect(choices[0]).toBeChecked()
+        expect(choices[0]).toBeDisabled()
+        expect(choices[1]).not.toBeChecked()
+        expect(choices[2]).toBeChecked()
+        await fireEvent.click(choices[1])
+        await fireEvent.click(choices[2])
+        expect(save).not.toHaveBeenCalled()
+        expect(overview).toHaveAccessibleDescription('Raum A, Raum C')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+        expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms', { added_preset_ids: [21], removed_room_ids: [10] })
+        await waitFor(() => expect(overview).toHaveAccessibleDescription('Raum A, Raum B'))
+        expect(dialog.getByRole('checkbox', { name: 'Raum C' })).not.toBeChecked()
+
+        await fireEvent.click(dialog.getByRole('button', { name: 'Raum C löschen' }))
+        let confirm = within(screen.getByRole('dialog', { name: 'Raum ganz löschen?' }))
+        expect(confirm.getByText(/aus dem Raumkatalog und den Maturaterminen/)).toBeVisible()
+        await fireEvent.click(confirm.getByRole('button', { name: 'Abbrechen' }))
+        expect(remove).not.toHaveBeenCalled()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Raum C löschen' }))
+        confirm = within(screen.getByRole('dialog', { name: 'Raum ganz löschen?' }))
+        await fireEvent.click(confirm.getByRole('button', { name: 'Raum ganz löschen', exact: true }))
+        expect(remove).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms/catalog/22')
+        await waitFor(() => expect(dialog.queryByRole('checkbox', { name: 'Raum C' })).not.toBeInTheDocument())
+    })
+
+    it('assigns one pupil directly and several at once from the separate room assignment dialog', async () => {
+        const assignments = {
+            rooms: [{ id: 8, name: 'Raum A', capacity: 14 }, { id: 9, name: 'Raum B', capacity: 24 }],
+            students: [
+                { key: 'import:11', name: 'Muster Alex', class_name: '8A', room_id: null, assignable: true },
+                { key: 'additional:12', name: 'Probe Kim', class_name: '8A', room_id: null, assignable: true },
+                { key: 'manual:13', name: 'Test Robin', class_name: '8B', room_id: 8, assignable: true },
+            ],
+            editable: true,
+        }
+        let studentsCount = 1
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/room-assignments')
+            ? { data: assignments } : { data: { ready: true, sessions: [{
+                ...matura, students_count: studentsCount, unassigned_students_count: assignments.students.length - studentsCount,
+            }] } })
+        const save = vi.spyOn(axios, 'patch').mockImplementation(async () => {
+            studentsCount = 3
+            return { status: 204 }
+        })
+        await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
+        const open = await screen.findByRole('button', { name: 'Schüler zuordnen für Deutsch' })
+        expect(open).toHaveAccessibleDescription('1 zugeordnet · 2 ohne Raum')
+        await fireEvent.click(open)
+        const dialog = within(await screen.findByRole('dialog', { name: 'Schüler zuordnen · Deutsch' }))
+        const filters = within(await dialog.findByRole('group', { name: 'Nach Raum filtern' }))
+        expect(dialog.getByRole('status')).toHaveTextContent('2 ohne Raum')
+        expect(dialog.queryByRole('combobox', { name: 'Raum für markierte Schüler' })).not.toBeInTheDocument()
+        await fireEvent.click(filters.getByRole('button', { name: 'Ohne Raum', exact: true }))
+        expect(dialog.queryByRole('combobox', { name: 'Raum für Test Robin' })).not.toBeInTheDocument()
+        await fireEvent.click(filters.getByRole('button', { name: /Raum A/ }))
+        expect(dialog.queryByRole('combobox', { name: 'Raum für Muster Alex' })).not.toBeInTheDocument()
+        await fireEvent.click(filters.getByRole('button', { name: 'Alle', exact: true }))
+        const robin = await dialog.findByRole('combobox', { name: 'Raum für Test Robin' })
+        await fireEvent.update(robin, '9')
+        await fireEvent.update(dialog.getByLabelText('Name oder Klasse'), '8A')
+        await fireEvent.click(dialog.getByRole('checkbox', { name: 'Alle sichtbaren markieren' }))
+        await fireEvent.update(dialog.getByRole('combobox', { name: 'Raum für markierte Schüler' }), '8')
+        expect(dialog.getByRole('status')).toHaveTextContent('3 von 3 zugeordnet')
+        expect(save).not.toHaveBeenCalled()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+
+        expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/room-assignments', { changes: [
+            { key: 'manual:13', previous_room_id: 8, room_id: 9 },
+            { key: 'import:11', previous_room_id: null, room_id: 8 },
+            { key: 'additional:12', previous_room_id: null, room_id: 8 },
+        ] })
+        await waitFor(() => expect(open).toHaveAccessibleDescription('3 zugeordnet · 0 ohne Raum'))
+        expect(open).toHaveFocus()
     })
 
     it('saves the V4 room capacity as a number and restores it when reopening the dialog', async () => {

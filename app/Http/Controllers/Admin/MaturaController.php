@@ -11,12 +11,14 @@ use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\Matura\MaturaAccessService;
 use App\Services\Matura\MaturaAdditionalRoster;
+use App\Services\Matura\MaturaDeskLayout;
 use App\Services\Matura\MaturaReportService;
 use App\Services\Matura\MaturaSetupService;
 use App\Services\Matura\MaturaWorkflowService;
 use App\Services\SchoolToolModuleStatusService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
@@ -47,13 +49,31 @@ class MaturaController extends Controller
             ->when(! $user->hasAnyRole(['admin', 'super_admin']), fn ($query) => $query->where(fn ($query) => $query
                 ->where('created_by', $user->id)->orWhereHas('accesses', fn ($access) => $access
                 ->where('user_id', $user->id)->whereNull('revoked_at')->where('expires_at', '>', now()))))
-            ->with('latestSetupConfiguration:id,matura_session_id,details')
+            ->with([
+                'latestSetupConfiguration:id,matura_session_id,details',
+                'rooms' => fn ($rooms) => $rooms->select('id', 'matura_session_id', 'name')->orderBy('name'),
+            ])
             ->withCount('rooms', 'assignedStudents as students_count')->orderByDesc('exam_date')->orderByDesc('id')->get();
 
-        return response()->json(['ready' => true, 'can_plan' => $user->hasAnyRole(MaturaAccessService::PLANNER_ROLES), 'sessions' => $sessions->map(fn (MaturaSession $session): array => $session->attributesToArray() + [
-            'can_manage' => $this->access->canManage($session, $user),
-            'selected_classes' => $session->setupConfiguration()['selected_classes'],
-        ])]);
+        $summaries = $sessions->map(function (MaturaSession $session) use ($user): array {
+            $canManage = $this->access->canManage($session, $user);
+            $selectedClasses = $session->setupConfiguration()['selected_classes'];
+            $summary = $session->attributesToArray() + ['can_manage' => $canManage, 'selected_classes' => $selectedClasses];
+            if (! $canManage) {
+                return $summary;
+            }
+
+            $students = $selectedClasses === [] ? [] : $this->setup->studentSelection($session, $user, $selectedClasses);
+
+            return $summary + [
+                'selected_students_count' => count($students['selected_student_ids'] ?? []) + count($students['selected_manual_student_ids'] ?? []),
+                'available_students_count' => $students['available_students_count'] ?? 0,
+                'unassigned_students_count' => $this->setup->countUnassignedRoomStudents($session, $user, $students),
+                'room_names' => $session->rooms->pluck('name')->all(),
+            ];
+        });
+
+        return response()->json(['ready' => true, 'can_plan' => $user->hasAnyRole(MaturaAccessService::PLANNER_ROLES), 'sessions' => $summaries]);
     }
 
     public function roster(Request $request): JsonResponse
@@ -207,11 +227,98 @@ class MaturaController extends Controller
         ]);
     }
 
+    public function roomCatalog(Request $request, SchoolToolModuleStatusService $modules): JsonResponse
+    {
+        $planner = $this->access->planner($request);
+        abort_unless(Schema::hasTable('matura_room_presets'), 503, 'Der Raumkatalog ist noch nicht verfügbar.');
+
+        $showCapacity = $modules->versionFourFeatures()['admin_design'];
+
+        return response()->json([
+            'rooms' => $this->setup->roomCatalog($planner->school_id, $showCapacity),
+            'can_manage' => MaturaAccessService::hasSchoolRosterAccess($planner),
+            ...($showCapacity ? ['max_room_capacity' => MaturaRoom::MAX_CAPACITY] : []),
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    public function storeCatalogRoom(Request $request, SchoolToolModuleStatusService $modules): JsonResponse
+    {
+        return $this->saveCatalogRoom($request, $modules, null);
+    }
+
+    public function updateCatalogRoom(Request $request, int $preset, SchoolToolModuleStatusService $modules): JsonResponse
+    {
+        return $this->saveCatalogRoom($request, $modules, $preset);
+    }
+
+    public function deleteCatalogRoom(Request $request, int $preset): Response
+    {
+        $this->setup->deleteCatalogRoom($this->access->roomCatalogManager($request), $preset);
+
+        return response()->noContent();
+    }
+
+    public function catalogDeskLayout(Request $request, int $preset): JsonResponse
+    {
+        $layout = $this->setup->catalogDeskLayout($this->access->roomCatalogManager($request), $preset);
+
+        return $this->deskLayoutResponse($layout);
+    }
+
+    public function updateCatalogDeskLayout(Request $request, int $preset): JsonResponse
+    {
+        $manager = $this->access->roomCatalogManager($request);
+        $dimension = 'between:'.MaturaDeskLayout::MIN_DIMENSION.','.MaturaDeskLayout::MAX_DIMENSION;
+        $index = 'between:0,'.(MaturaDeskLayout::MAX_DIMENSION - 1);
+        $data = $request->validate([
+            'revision' => ['required', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
+            'layout' => ['required', 'array:columns,rows,desks', 'required_array_keys:columns,rows,desks'],
+            'layout.columns' => ['integer:strict', $dimension],
+            'layout.rows' => ['integer:strict', $dimension],
+            'layout.desks' => ['array', 'list', 'max:'.(MaturaDeskLayout::MAX_DIMENSION ** 2)],
+            'layout.desks.*' => ['required', 'array:column,row,seats,orientation', 'required_array_keys:column,row,seats,orientation'],
+            'layout.desks.*.column' => ['integer:strict', $index],
+            'layout.desks.*.row' => ['integer:strict', $index],
+            'layout.desks.*.seats' => ['integer:strict', 'between:1,2'],
+            'layout.desks.*.orientation' => ['string', Rule::in(['horizontal', 'vertical'])],
+        ]);
+        MaturaDeskLayout::validatePositions($data['layout']);
+        $layout = $this->setup->saveCatalogDeskLayout($manager, $preset, $data['layout'], $data['revision']);
+
+        return $this->deskLayoutResponse($layout);
+    }
+
+    /** @param array<string, mixed> $layout */
+    private function deskLayoutResponse(array $layout): JsonResponse
+    {
+        return response()->json([
+            'layout' => $layout,
+            'revision' => MaturaDeskLayout::revision($layout),
+            'min_dimension' => MaturaDeskLayout::MIN_DIMENSION,
+            'max_dimension' => MaturaDeskLayout::MAX_DIMENSION,
+        ])->header('Cache-Control', 'no-store');
+    }
+
+    private function saveCatalogRoom(Request $request, SchoolToolModuleStatusService $modules, ?int $presetId): JsonResponse
+    {
+        $manager = $this->access->roomCatalogManager($request);
+        $showCapacity = $modules->versionFourFeatures()['admin_design'];
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:80'],
+            'capacity' => $this->roomCapacityRules($showCapacity),
+        ]);
+        $room = $this->setup->saveCatalogRoom($manager, $data['name'], array_intersect_key($data, ['capacity' => true]), $presetId);
+
+        return response()->json([
+            'room' => $room->only($showCapacity ? ['id', 'name', 'capacity'] : ['id', 'name']),
+        ], $presetId === null ? 201 : 200);
+    }
+
     public function rooms(Request $request, MaturaSession $matura, SchoolToolModuleStatusService $modules): JsonResponse
     {
-        $this->access->manager($request, $matura);
+        $manager = $this->access->manager($request, $matura);
 
-        return response()->json($this->setup->roomSelection($matura, $modules->versionFourFeatures()['admin_design']))
+        return response()->json($this->setup->roomSelection($matura, $manager, $modules->versionFourFeatures()['admin_design']))
             ->header('Cache-Control', 'no-store');
     }
 
@@ -249,10 +356,55 @@ class MaturaController extends Controller
         ));
     }
 
+    public function updateRoomSelection(Request $request, MaturaSession $matura, SchoolToolModuleStatusService $modules): JsonResponse
+    {
+        $manager = $this->access->manager($request, $matura);
+        $data = $request->validate([
+            'added_preset_ids' => ['present', 'array', 'list', 'max:40'],
+            'added_preset_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'removed_room_ids' => ['present', 'array', 'list', 'max:40'],
+            'removed_room_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+
+        return response()->json($this->setup->updateRoomSelection(
+            $matura, $manager, array_map('intval', $data['added_preset_ids']), array_map('intval', $data['removed_room_ids']),
+            $modules->versionFourFeatures()['admin_design'],
+        ));
+    }
+
+    public function deleteRoomPreset(Request $request, MaturaSession $matura, int $preset, SchoolToolModuleStatusService $modules): JsonResponse
+    {
+        $manager = $this->access->rosterManager($request, $matura);
+
+        return response()->json($this->setup->deleteRoomPreset($matura, $manager, $preset, $modules->versionFourFeatures()['admin_design']));
+    }
+
     /** @return list<string> */
     private function roomCapacityRules(bool $showCapacity): array
     {
         return $showCapacity ? ['sometimes', 'nullable', 'integer:strict', 'between:1,'.MaturaRoom::MAX_CAPACITY] : ['missing'];
+    }
+
+    public function roomAssignments(Request $request, MaturaSession $matura): JsonResponse
+    {
+        $manager = $this->access->manager($request, $matura);
+
+        return response()->json($this->setup->roomAssignments($matura, $manager))->header('Cache-Control', 'no-store');
+    }
+
+    public function updateRoomAssignments(Request $request, MaturaSession $matura): Response
+    {
+        $manager = $this->access->manager($request, $matura);
+        $data = $request->validate([
+            'changes' => ['required', 'array', 'list', 'max:5000'],
+            'changes.*' => ['required', 'array:key,previous_room_id,room_id'],
+            'changes.*.key' => ['required', 'string', 'regex:/^(import|additional|manual):[1-9][0-9]{0,18}$/D', 'distinct'],
+            'changes.*.previous_room_id' => ['present', 'nullable', 'integer', 'min:1'],
+            'changes.*.room_id' => ['present', 'nullable', 'integer', 'min:1'],
+        ]);
+        $this->setup->updateRoomAssignments($matura, $manager, $data['changes']);
+
+        return response()->noContent();
     }
 
     public function show(Request $request, MaturaSession $matura): JsonResponse

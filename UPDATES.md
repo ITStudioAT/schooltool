@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.57.15
+
+- Matura-Räume mit Tischen ausstatten
+- SEPP-Übersicht: Design-Anpassung
+
 ## 3.57.14
 
 - Das Admin-Profil übernimmt in Version 4 die gemeinsame Kopfzeile, Farbpalette und Seitennavigation. Die Profildaten sind kompakt zusammengefasst.

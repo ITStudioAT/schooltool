@@ -210,7 +210,7 @@ const assignmentNotice = ref(restoredDraft?.removedStudents
 let roomKey = 0
 function blankRoom() { return { key: ++roomKey, name: '', student_ids: [], classFilter: '', search: '', manualText: '' } }
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Vienna' }).format(new Date())
-const form = reactive({ name: props.existing?.session.name || '', exam_date: props.existing?.session.exam_date?.slice(0, 10) || today, waiting_places: props.existing?.session.waiting_places ?? 1, rooms: props.existing?.rooms.length && !props.viewOnly ? props.existing.rooms.map((room) => ({ ...blankRoom(), id: room.id, name: room.name, student_ids: props.existing.students.filter((student) => student.matura_room_id === room.id && student.import116_id).map((student) => student.import116_id), manualText: props.existing.students.filter((student) => student.matura_room_id === room.id && !student.import116_id).map((student) => student.name).join('\n') })) : [blankRoom()] })
+const form = reactive({ name: props.existing?.session.name || '', exam_date: props.existing?.session.exam_date?.slice(0, 10) || today, waiting_places: props.existing?.session.waiting_places ?? 1, rooms: props.existing?.rooms.length && !props.viewOnly ? props.existing.rooms.map((room) => ({ ...blankRoom(), id: room.id, name: room.name, student_ids: props.existing.students.filter((student) => student.matura_room_id === room.id && student.import116_id).map((student) => student.import116_id), manualText: props.existing.students.filter((student) => student.matura_room_id === room.id && !student.import116_id && !student.matura_additional_student_id).map((student) => student.name).join('\n') })) : [blankRoom()] })
 if (restoredDraft) Object.assign(form, restoredDraft.form, { rooms: restoredDraft.form.rooms.map((item) => ({ ...item, key: ++roomKey })) })
 if (props.existing) Object.assign(form, { name: props.existing.session.name, exam_date: props.existing.session.exam_date.slice(0, 10) })
 if (props.basicsOnly) {
@@ -240,7 +240,7 @@ const totalStudents = computed(() => form.rooms.reduce((count, item) => count + 
 const unassignedStudents = computed(() => studentPool.value.filter((student) => !form.rooms.some((item) => item.student_ids.includes(student.id))))
 const formattedDate = computed(() => new Intl.DateTimeFormat('de-AT', { timeZone: 'Europe/Vienna', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(form.exam_date)))
 function manualStudents(item) { return item.manualText.split('\n').map((name) => name.trim()).filter(Boolean).map((name) => {
-    const saved = props.existing?.students?.find((student) => !student.import116_id && student.name === name)
+    const saved = props.existing?.students?.find((student) => !student.import116_id && !student.matura_additional_student_id && student.name === name)
     return saved?.class_name ? { name, class_name: saved.class_name } : { name }
 }) }
 function studentCount(item) { return item.student_ids.length + manualStudents(item).length }

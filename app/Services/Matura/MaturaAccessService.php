@@ -32,6 +32,14 @@ class MaturaAccessService
         return $user->hasAnyRole(['admin', 'super_admin', 'teaching_admin']);
     }
 
+    public function roomCatalogManager(Request $request): User
+    {
+        $user = $this->planner($request);
+        abort_unless(self::hasSchoolRosterAccess($user), 403);
+
+        return $user;
+    }
+
     public function rosterManager(Request $request, MaturaSession $session): User
     {
         $user = $this->manager($request, $session);

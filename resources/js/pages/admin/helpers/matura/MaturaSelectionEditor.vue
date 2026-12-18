@@ -1,9 +1,12 @@
 <template>
     <v-dialog :model-value="true" :persistent="saving || rosterBusy" max-width="800" aria-labelledby="matura-selection-heading"
+        :theme="colorScheme === 'navy' ? 'dark' : undefined"
         @update:model-value="!$event && $emit('close')">
-        <v-card border rounded="lg">
+        <v-card border rounded="lg" :data-admin-color-scheme="colorScheme"
+            :class="{ 'admin-tile-panel admin-tile-panel--green': colorScheme }">
             <form @submit.prevent="saveSelection">
-                <h2 id="matura-selection-heading" class="text-h6 pa-4 pb-0">{{ editor.title }} · {{ session.name }}</h2>
+                <h2 id="matura-selection-heading" class="text-h6 pa-4"
+                    :class="colorScheme ? 'admin-tile-panel__heading' : 'pb-0'">{{ editor.title }} · {{ session.name }}</h2>
                 <v-card-text class="matura-selection-content">
                     <p v-if="loading" role="status">{{ editor.title }} werden geladen …</p>
                     <v-alert v-if="error" type="error" variant="tonal" class="mb-3" role="alert">
@@ -150,7 +153,7 @@ import {
 import MaturaAdditionalStudentForm from './MaturaAdditionalStudentForm.vue'
 import { errorMessage } from './maturaFormat'
 
-const props = defineProps({ session: { type: Object, required: true }, mode: { type: String, required: true } })
+const props = defineProps({ session: { type: Object, required: true }, mode: { type: String, required: true }, colorScheme: String })
 const emit = defineEmits(['close', 'saved', 'class-renamed'])
 const editors = {
     classes: { title: 'Klassen', read: classes, write: updateClasses, selected: 'selected_classes', added: 'added_classes', removed: 'removed_classes' },

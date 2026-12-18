@@ -129,7 +129,7 @@ class MaturaWorkflowService
             'details' => collect($data)->only([
                 'reason', 'from', 'to', 'room_id', 'previous_access_id', 'access_id', 'name',
                 'selected_classes', 'toilet_places', 'exam_start_time', 'exam_end_time', 'selected_student_ids',
-                'selected_manual_student_ids',
+                'selected_manual_student_ids', 'room_assignment_changes', 'capacity', 'deleted_room_id',
             ])->all(),
             'occurred_at' => now(),
         ]);

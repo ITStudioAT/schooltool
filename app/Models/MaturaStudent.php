@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class MaturaStudent extends Model
 {
-    protected $fillable = ['matura_session_id', 'matura_room_id', 'import116_id', 'name', 'class_name'];
+    protected $fillable = ['matura_session_id', 'matura_room_id', 'import116_id', 'matura_additional_student_id', 'name', 'class_name'];
 
     public function room(): BelongsTo
     {

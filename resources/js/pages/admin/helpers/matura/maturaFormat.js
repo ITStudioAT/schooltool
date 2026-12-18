@@ -4,6 +4,8 @@ export const statusLabels = {
     completed: 'Zurück im Raum', cancelled: 'Storniert', voided: 'Fehlbuchung',
 }
 
+export const compareRoomNames = new Intl.Collator('de-AT', { numeric: true, sensitivity: 'base' }).compare
+
 export function time(value, date = false) {
     if (!value) return '—'
     return new Intl.DateTimeFormat('de-AT', {

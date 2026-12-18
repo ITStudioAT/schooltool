@@ -1,14 +1,17 @@
 <template>
-    <v-sheet rounded="lg" class="timetable-v3 pa-5 pa-md-7">
+    <v-sheet rounded="lg" class="timetable-v3"
+        :class="seppV4 && currentStep === 'selection'
+            ? 'sepp-v4-overview admin-tile-panel admin-tile-panel--green'
+            : 'pa-5 pa-md-7'">
         <div v-if="isLoadingState" class="timetable-v3__initializing" aria-live="polite">
             <v-progress-circular indeterminate color="primary" size="36" width="4" />
             <span>Gespeicherte Auswahl wird geladen …</span>
         </div>
 
         <div v-else-if="currentStep === 'selection'" class="timetable-v3__step">
-            <div class="timetable-v3__page-header">
+            <div class="timetable-v3__page-header" :class="{ 'admin-tile-panel__heading': seppV4 }">
                 <div>
-                    <div class="text-overline text-primary">Version 3</div>
+                    <div v-if="!seppV4" class="text-overline text-primary">Version 3</div>
                     <div class="timetable-v3__title-row">
                         <h2 class="text-h5 font-weight-bold mb-0">Stundenplan erstellen</h2>
                         <strong class="timetable-v3__schoolyear text-primary">{{ personalSchoolyearLabel }}</strong>
@@ -32,7 +35,8 @@
                 type="warning"
                 variant="tonal"
                 icon="mdi-alert-outline">
-                Die Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut. Version 2 bleibt davon unberührt.
+                    Die Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut.
+                    <template v-if="!seppV4"> Version 2 bleibt davon unberührt.</template>
             </v-alert>
 
             <div class="timetable-v3__choice-grid mt-6" role="group" aria-label="Planungsart auswählen">
@@ -40,6 +44,7 @@
                     type="button"
                     class="timetable-v3__choice"
                     :class="{ 'timetable-v3__choice--selected': planningMode === 'with_student' }"
+                    :aria-pressed="seppV4 ? planningMode === 'with_student' : undefined"
                     :disabled="isLoadingState || isSavingState"
                     @click="chooseWithStudent">
                     <span class="timetable-v3__choice-icon">
@@ -58,6 +63,7 @@
                     type="button"
                     class="timetable-v3__choice"
                     :class="{ 'timetable-v3__choice--selected': planningMode === 'without_student' }"
+                    :aria-pressed="seppV4 ? planningMode === 'without_student' : undefined"
                     :disabled="isLoadingState || isSavingState"
                     @click="chooseWithoutStudent">
                     <span class="timetable-v3__choice-icon">
@@ -330,6 +336,7 @@
             <v-card
                 v-if="hasPlanningSelectionContext"
                 class="timetable-v3__planning-selection mt-6 mx-auto"
+                :class="{ 'admin-tile-panel': seppV4 }"
                 tag="section"
                 max-width="960"
                 width="100%"
@@ -9903,6 +9910,108 @@ button.timetable-v3__student-data-field:focus-visible {
 .timetable-v3-module-panel-leave-to {
     opacity: 0;
     transform: translateY(-3px);
+}
+
+.timetable-v3.sepp-v4-overview {
+    --overview-inset: clamp(14px, 2.5vw, 24px);
+    min-height: 0;
+    padding: var(--overview-inset) !important;
+    border-color: var(--v4-line);
+    color: var(--v4-ink);
+    background: var(--v4-card);
+}
+
+.sepp-v4-overview .timetable-v3__page-header {
+    margin: calc(-1 * var(--overview-inset)) calc(-1 * var(--overview-inset)) 0;
+    padding-inline: var(--overview-inset);
+    gap: 8px 16px;
+}
+
+.sepp-v4-overview .timetable-v3__schoolyear,
+.sepp-v4-overview .timetable-v3__page-number {
+    color: var(--tile-ink) !important;
+}
+
+.sepp-v4-overview .timetable-v3__choice,
+.sepp-v4-overview .timetable-v3__planning-selection-option {
+    color: var(--v4-ink);
+    background: var(--v4-card);
+    border: 1px solid var(--v4-line);
+    border-radius: 9px;
+    box-shadow: none;
+    transform: none;
+}
+
+.sepp-v4-overview .timetable-v3__choice {
+    min-height: 82px;
+    padding: 12px 16px;
+    gap: 12px;
+}
+
+.sepp-v4-overview button[aria-pressed]:hover:not(:disabled) {
+    border-color: var(--v4-emphasis);
+    background: var(--v4-hover);
+}
+
+.sepp-v4-overview button[aria-pressed]:focus-visible {
+    outline: 2px solid var(--v4-emphasis);
+    outline-offset: 3px;
+}
+
+.sepp-v4-overview button[aria-pressed='true'] {
+    color: var(--tile-ink);
+    border-color: var(--tile-ink);
+    background: var(--tile-tint);
+}
+
+.sepp-v4-overview .timetable-v3__choice-icon,
+.sepp-v4-overview .timetable-v3__selection-icon,
+.sepp-v4-overview .timetable-v3__planning-selection-icon {
+    width: 42px;
+    height: 42px;
+    color: var(--tile-ink);
+    background: var(--tile-tint);
+    border: 0;
+    border-radius: 9px;
+    box-shadow: none;
+}
+
+.sepp-v4-overview .timetable-v3__selection-summary,
+.sepp-v4-overview .timetable-v3__planning-selection-group {
+    background: var(--v4-canvas);
+    border-color: var(--v4-line);
+    border-radius: 10px;
+    box-shadow: none;
+}
+
+.sepp-v4-overview .timetable-v3__selection-summary::before {
+    content: none;
+}
+
+.sepp-v4-overview .timetable-v3__selection-value,
+.sepp-v4-overview .timetable-v3__planning-selection-title,
+.sepp-v4-overview .timetable-v3__planning-selection-label {
+    color: var(--v4-ink);
+}
+
+.sepp-v4-overview .timetable-v3__selection-value {
+    font-size: clamp(1.15rem, 2vw, 1.5rem);
+}
+
+.sepp-v4-overview .timetable-v3__choice-description,
+.sepp-v4-overview .timetable-v3__selection-label,
+.sepp-v4-overview .timetable-v3__selection-religion,
+.sepp-v4-overview .timetable-v3__planning-selection-description {
+    color: var(--v4-muted);
+}
+
+.sepp-v4-overview .timetable-v3__selection-continue-button:not(:disabled) {
+    color: var(--v4-card) !important;
+    background: var(--v4-emphasis) !important;
+}
+
+.sepp-v4-overview .timetable-v3__page-actions {
+    padding-top: var(--overview-inset);
 }
 
 @media (prefers-reduced-motion: reduce) {

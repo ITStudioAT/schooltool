@@ -56,6 +56,7 @@ class MaturaReportService
         $studentFields = ['id', 'matura_room_id', 'name', 'class_name'];
         if ($isManager) {
             $studentFields[] = 'import116_id';
+            $studentFields[] = 'matura_additional_student_id';
         }
 
         return [

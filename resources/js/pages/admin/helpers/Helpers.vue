@@ -1,6 +1,6 @@
 <template>
-    <v-container fluid class="helpers-page ma-0 w-100 pa-2">
-        <AdminPageHeader class="mb-3" location="Helpers" :section="activePanelLabel" />
+    <v-container fluid class="helpers-page ma-0 w-100" :class="tileColorScheme ? 'helpers-page--tiles pa-0' : 'pa-2'">
+        <AdminPageHeader v-if="!tileColorScheme" class="mb-3" location="Helpers" :section="activePanelLabel" />
 
         <v-sheet class="helpers-nav mb-2">
             <div class="helpers-nav__sections" role="group" aria-label="Helpers-Bereiche">
@@ -9,7 +9,7 @@
                     variant="flat"
                     class="helpers-nav__button"
                     :class="{ 'v-btn--active': activePanel === 'matura' }"
-                    :color="activePanel === 'matura' ? 'primary' : undefined"
+                    :color="!tileColorScheme && activePanel === 'matura' ? 'primary' : undefined"
                     :aria-pressed="activePanel === 'matura'"
                     prepend-icon="mdi-school-outline"
                     @click="selectPanel('matura')">
@@ -20,19 +20,32 @@
                     variant="flat"
                     class="helpers-nav__button"
                     :class="{ 'v-btn--active': activePanel === 'klassensprecherwahl' }"
-                    :color="activePanel === 'klassensprecherwahl' ? 'primary' : undefined"
+                    :color="!tileColorScheme && activePanel === 'klassensprecherwahl' ? 'primary' : undefined"
                     :aria-pressed="activePanel === 'klassensprecherwahl'"
                     prepend-icon="mdi-account-group-outline"
                     @click="selectPanel('klassensprecherwahl')">
                     <span class="helpers-nav__button-copy">
                         <span>Klassensprecherwahl</span>
-                        <span class="helpers-nav__button-meta">{{ selectedSchoolyearLabel }}</span>
+                        <span v-if="!tileColorScheme" class="helpers-nav__button-meta">{{ selectedSchoolyearLabel }}</span>
                     </span>
                 </v-btn>
             </div>
         </v-sheet>
 
-        <v-sheet v-if="activePanel === 'klassensprecherwahl'" class="helpers-subnav mb-3">
+        <v-sheet v-if="tileColorScheme && activePanel === 'matura'" class="helpers-subnav mb-2">
+            <div class="helpers-subnav__sections" role="group" aria-label="Matura-Untermenü">
+                <v-btn variant="flat" size="small" class="helpers-subnav__button"
+                    :aria-pressed="activeMaturaSection === 'administration'" @click="selectMaturaSection('administration')">
+                    00-Verwaltung
+                </v-btn>
+                <v-btn v-if="roomCatalogVisible" variant="flat" size="small" class="helpers-subnav__button"
+                    :aria-pressed="activeMaturaSection === 'rooms'" @click="selectMaturaSection('rooms')">
+                    Räume
+                </v-btn>
+            </div>
+        </v-sheet>
+
+        <v-sheet v-else-if="activePanel === 'klassensprecherwahl'" class="helpers-subnav" :class="tileColorScheme ? 'mb-2' : 'mb-3'">
             <div class="helpers-subnav__sections" role="group" :aria-label="`${activePanelLabel}-Auswahl`">
                 <v-btn
                     v-for="selection in 2"
@@ -40,7 +53,7 @@
                     variant="flat"
                     class="helpers-subnav__button"
                     :class="{ 'v-btn--active': activeSelection === selection }"
-                    :color="activeSelection === selection ? 'primary' : undefined"
+                    :color="!tileColorScheme && activeSelection === selection ? 'primary' : undefined"
                     :aria-pressed="activeSelection === selection"
                     @click="selectSelection(selection)">
                     {{ selection === 1 ? 'Überblick' : 'Auswahl 2' }}
@@ -48,9 +61,11 @@
             </div>
         </v-sheet>
 
-        <v-sheet class="helpers-content">
+        <v-sheet class="helpers-content" :class="{ 'admin-tile-panel': tileColorScheme }">
             <p v-if="!activePanel" class="mb-0">Für dieses Konto ist kein Helpers-Bereich eingeblendet.</p>
-            <MaturaOverview v-if="activePanel === 'matura'" />
+            <MaturaRoomCatalog v-if="activePanel === 'matura' && activeMaturaSection === 'rooms'"
+                :key="config?.selected_school?.id" :color-scheme="tileColorScheme" />
+            <MaturaOverview v-else-if="activePanel === 'matura'" :color-scheme="tileColorScheme" />
             <template v-if="activePanel === 'klassensprecherwahl' && activeSelection === 1">
                 <h2 class="text-h6 mb-3">Klassen · {{ selectedSchoolyearLabel }}</h2>
                 <p v-if="!overviewSchoolyearId" class="mb-0">Bitte zuerst ein Schuljahr auswählen.</p>
@@ -66,45 +81,48 @@
                         </div>
                     </div>
                     <p v-if="classes.length === 0" class="mb-0">Der Schülerimport für dieses Schuljahr enthält noch keine Klassen.</p>
-                    <table v-else class="helpers-classes-table">
-                        <thead>
-                            <tr>
-                                <th scope="col" class="helpers-class-select-heading">Auswahl</th>
-                                <th scope="col">Klasse</th>
-                                <th scope="col"><abbr title="Schülerinnen und Schüler">S/S</abbr></th>
-                                <th scope="col">Ausgeschrieben</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="schoolClass in classes" :key="schoolClass.name">
-                                <td>
-                                    <input
-                                        type="checkbox"
-                                        :aria-label="`Klasse ${schoolClass.name} auswählen`"
-                                        :checked="selectedClasses.includes(schoolClass.name)"
-                                        :disabled="schoolClass.announced"
-                                        @change="toggleClass(schoolClass.name)">
-                                </td>
-                                <td>{{ formatClassName(schoolClass) }}</td>
-                                <td>{{ schoolClass.student_count }}</td>
-                                <td>
-                                    <span
-                                        class="helpers-election-status"
-                                        :class="schoolClass.announced ? 'helpers-election-status--announced' : 'helpers-election-status--pending'"
-                                        role="status"
-                                        :aria-label="schoolClass.announced ? `${schoolClass.name}: ausgeschrieben` : `${schoolClass.name}: nicht ausgeschrieben`">
-                                        {{ schoolClass.announced ? '✓ Ausgeschrieben' : '✕ Offen' }}
-                                    </span>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
+                    <div v-else class="helpers-classes-scroll">
+                        <table class="helpers-classes-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col" class="helpers-class-select-heading">Auswahl</th>
+                                    <th scope="col">Klasse</th>
+                                    <th scope="col"><abbr title="Schülerinnen und Schüler">S/S</abbr></th>
+                                    <th scope="col">Ausgeschrieben</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="schoolClass in classes" :key="schoolClass.name">
+                                    <td>
+                                        <input
+                                            type="checkbox"
+                                            :aria-label="`Klasse ${schoolClass.name} auswählen`"
+                                            :checked="selectedClasses.includes(schoolClass.name)"
+                                            :disabled="schoolClass.announced"
+                                            @change="toggleClass(schoolClass.name)">
+                                    </td>
+                                    <td>{{ formatClassName(schoolClass) }}</td>
+                                    <td>{{ schoolClass.student_count }}</td>
+                                    <td>
+                                        <span
+                                            class="helpers-election-status"
+                                            :class="schoolClass.announced ? 'helpers-election-status--announced' : 'helpers-election-status--pending'"
+                                            role="status"
+                                            :aria-label="schoolClass.announced ? `${schoolClass.name}: ausgeschrieben` : `${schoolClass.name}: nicht ausgeschrieben`">
+                                            {{ schoolClass.announced ? '✓ Ausgeschrieben' : '✕ Offen' }}
+                                        </span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </template>
             </template>
         </v-sheet>
 
-        <v-dialog v-if="announcementDialog" v-model="announcementDialog" persistent max-width="800">
-            <v-card>
+        <v-dialog v-if="announcementDialog" v-model="announcementDialog" persistent max-width="800"
+            :theme="tileColorScheme === 'navy' ? 'dark' : undefined">
+            <v-card :data-admin-color-scheme="tileColorScheme" :class="{ 'admin-tile-panel': tileColorScheme }">
                 <v-card-title>Wahlausschreibung · Entwurf</v-card-title>
                 <v-card-text>
                     <p class="mb-3">Der Klassenvorstand bzw. die Klassenvorständin legt den Wahltermin fest. Wahltag, Wahlzeit und Wahlort sind vor einer tatsächlichen Ausschreibung einzutragen.</p>
@@ -135,12 +153,14 @@
 <script>
 import { mapState } from 'pinia'
 import { classes as helperClasses } from '@/actions/App/Http/Controllers/Admin/SchoolyearController'
+import { normalizeAdminTileColorScheme } from '@/helpers/adminTileColorScheme'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
 import MaturaOverview from './matura/MaturaOverview.vue'
+import MaturaRoomCatalog from './matura/MaturaRoomCatalog.vue'
 
 export default {
-    components: { AdminPageHeader, MaturaOverview },
+    components: { AdminPageHeader, MaturaOverview, MaturaRoomCatalog },
 
     data() {
         return {
@@ -157,11 +177,24 @@ export default {
 
     computed: {
         ...mapState(useAdminStore, ['config', 'selected_schoolyear']),
+        tileColorScheme() {
+            return this.config?.admin_tile_navigation_enabled === true
+                ? normalizeAdminTileColorScheme(this.config.user?.admin_tile_color_scheme)
+                : undefined
+        },
         electionsVisible() {
             return this.config?.helpers_features?.elections === true
         },
         maturaVisible() {
             return this.config?.helpers_features?.matura === true
+        },
+        roomCatalogVisible() {
+            return this.config?.roles?.some((role) => ['admin', 'super_admin', 'teaching_admin', 'teacher'].includes(role)) === true
+        },
+        activeMaturaSection() {
+            return this.tileColorScheme && this.roomCatalogVisible && this.$route.query.matura_section === 'rooms'
+                ? 'rooms'
+                : 'administration'
         },
         activePanel() {
             const { panel, selection } = this.$route.query
@@ -294,9 +327,23 @@ export default {
 
             const query = { ...this.$route.query, panel }
             delete query.selection
+            delete query.matura_section
             delete query.matura
             delete query.matura_setup
 
+            this.$router.push({ path: this.$route.path, query })
+        },
+        selectMaturaSection(section) {
+            if (this.activeMaturaSection === section) return
+
+            const query = { ...this.$route.query }
+            delete query.matura
+            delete query.matura_setup
+            if (section === 'rooms') {
+                query.matura_section = 'rooms'
+            } else {
+                delete query.matura_section
+            }
             this.$router.push({ path: this.$route.path, query })
         },
         selectSelection(selection) {
@@ -320,6 +367,59 @@ export default {
     background: var(--admin-page-background, #f7f8fa);
     min-height: 100vh;
 }
+
+.helpers-page--tiles {
+    --admin-page-border: var(--v4-line);
+    --admin-page-surface: var(--v4-card);
+    --admin-page-text: var(--v4-ink);
+    --admin-page-muted: var(--v4-muted);
+    background: transparent;
+    color: var(--v4-ink);
+    min-height: 0;
+}
+
+.helpers-page--tiles .helpers-content { min-height: 0; }
+.helpers-page--tiles .helpers-nav,
+.helpers-page--tiles .helpers-subnav {
+    border-radius: 12px;
+    box-shadow: none;
+}
+.helpers-page--tiles .helpers-nav__button {
+    background: transparent !important;
+    border: 0;
+    border-radius: 0;
+    color: var(--v4-ink) !important;
+}
+.helpers-page--tiles .helpers-nav__button:first-child { border-radius: 4px 0 0 4px; }
+.helpers-page--tiles .helpers-nav__button:last-child { border-radius: 0 4px 4px 0; }
+.helpers-page--tiles .helpers-nav__button:only-child { border-radius: 4px; }
+.helpers-page--tiles .helpers-nav__button + .helpers-nav__button { border-inline-start: 1px solid var(--v4-line); }
+.helpers-page--tiles .helpers-nav__button[aria-pressed='true'] {
+    background: var(--v4-teaching-tint) !important;
+    color: var(--v4-teaching-ink) !important;
+}
+.helpers-page--tiles .helpers-subnav {
+    display: flex;
+    align-items: center;
+    min-height: 58px;
+    padding: 8px 12px;
+}
+.helpers-page--tiles .helpers-subnav__sections { gap: 6px; }
+.helpers-page--tiles .helpers-subnav__button {
+    min-height: 30px !important;
+    background: var(--v4-teaching-tint) !important;
+    border: 1px solid var(--v4-line);
+    border-radius: 4px;
+    color: var(--v4-teaching-ink) !important;
+    font-weight: 600;
+    font-size: 0.75rem;
+}
+.helpers-page--tiles .helpers-subnav__button[aria-pressed='true'] {
+    box-shadow: inset 0 -2px var(--v4-teaching-ink);
+}
+.helpers-page--tiles .v-sheet { color: var(--v4-ink); }
+.helpers-page--tiles .helpers-classes-scroll { overflow-x: auto; }
+.helpers-page--tiles .helpers-classes-table { width: 100%; }
 
 .helpers-nav {
     border-radius: 16px;
@@ -512,5 +612,8 @@ export default {
     .helpers-subnav__button { width: 100%; min-width: 0; }
     .helpers-nav__button:first-child,
     .helpers-subnav__button { border-inline-end: 0; }
+
+    .helpers-page--tiles .helpers-nav__button,
+    .helpers-page--tiles .helpers-subnav__button { width: auto; }
 }
 </style>

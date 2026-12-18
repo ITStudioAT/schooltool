@@ -9,11 +9,14 @@ import { adminTileSurfaceTitle, resolveAdminTileSurface } from '@/composables/ad
 import { resolveAdminShellColor, resolveAdminShellTextColor } from '@/helpers/adminShellTheme'
 
 describe('Admin app navigation', () => {
-    it('provides the version 4 shell heading on the profile route', () => {
-        const surface = resolveAdminTileSurface({ path: '/admin/profile' }, false)
+    it.each([['/admin/profile', 'Profil'], ['/admin/helpers', 'Helpers']])(
+        'provides the version 4 shell heading on %s',
+        (path, title) => {
+            const surface = resolveAdminTileSurface({ path }, false)
 
-        expect(adminTileSurfaceTitle(surface)).toBe('Profil')
-    })
+            expect(adminTileSurfaceTitle(surface)).toBe(title)
+        },
+    )
 
     it('renders the groups subtitle and separator only with the groups menu entry', async () => {
         const hopper = { title: 'Hopp', to: '/admin/hopp', is_active: true }

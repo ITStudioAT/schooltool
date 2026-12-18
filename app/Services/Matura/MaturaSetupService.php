@@ -7,18 +7,25 @@ use App\Models\MaturaAccess;
 use App\Models\MaturaAdditionalStudent;
 use App\Models\MaturaEvent;
 use App\Models\MaturaRoom;
+use App\Models\MaturaRoomPreset;
 use App\Models\MaturaSession;
+use App\Models\MaturaStudent;
 use App\Models\MaturaVisit;
 use App\Models\School;
 use App\Models\Schoolyear;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class MaturaSetupService
 {
-    public function __construct(private MaturaWorkflowService $workflow, private MaturaAdditionalRoster $additionalRoster) {}
+    public function __construct(
+        private MaturaWorkflowService $workflow,
+        private MaturaAdditionalRoster $additionalRoster,
+        private MaturaAccessService $access,
+    ) {}
 
     /** @param array<string, mixed> $data */
     public function save(User $user, array $data, ?MaturaSession $existing = null): MaturaSession
@@ -28,6 +35,7 @@ class MaturaSetupService
             Schoolyear::query()->where('school_id', $user->school_id)->findOrFail($data['schoolyear_id']);
             $rooms = $data['rooms'] ?? [];
             $existingRooms = collect();
+            $linkedStudentsByRoom = collect();
             $attributes = collect($data)->only(['schoolyear_id', 'name', 'exam_date', 'waiting_places'])->all();
             if ($existing) {
                 $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
@@ -39,7 +47,10 @@ class MaturaSetupService
                 $roomIds = collect($rooms)->pluck('room_id')->filter()->map(fn ($id): int => (int) $id);
                 abort_if($roomIds->count() !== $roomIds->unique()->count() || $roomIds->diff($existingRooms->keys())->isNotEmpty(),
                     422, 'Mindestens ein Raum gehört nicht zu dieser Matura.');
-                $session->assignedStudents()->delete();
+                $linkedStudents = $session->assignedStudents()->whereNotNull('matura_additional_student_id');
+                $linkedStudentsByRoom = (clone $linkedStudents)->get(['id', 'matura_room_id'])->groupBy('matura_room_id');
+                $linkedStudents->update(['matura_room_id' => null]);
+                $session->assignedStudents()->whereNull('matura_additional_student_id')->delete();
                 $session->rooms()->delete();
                 $session->update($attributes);
             } else {
@@ -67,6 +78,11 @@ class MaturaSetupService
                     : $roomsByName->get($name);
                 $capacity = $previousRoom?->capacity;
                 $room = $session->rooms()->create(['name' => $name] + ($capacity === null ? [] : ['capacity' => $capacity]));
+                $this->rememberRoom($session, $room);
+                if ($previousRoom !== null && $linkedStudentsByRoom->has($previousRoom->id)) {
+                    $session->students()->whereKey($linkedStudentsByRoom->get($previousRoom->id)->modelKeys())
+                        ->update(['matura_room_id' => $room->id]);
+                }
                 foreach ($roomData['student_ids'] as $id) {
                     $source = $students[$id];
                     $session->students()->create([
@@ -149,10 +165,13 @@ class MaturaSetupService
         }, 3);
     }
 
-    /** @return array<string, mixed> */
-    public function studentSelection(MaturaSession $session, User $viewer): array
+    /**
+     * @param  list<string>|null  $selectedClasses
+     * @return array<string, mixed>
+     */
+    public function studentSelection(MaturaSession $session, User $viewer, ?array $selectedClasses = null): array
     {
-        $selectedClasses = $session->setupConfiguration()['selected_classes'];
+        $selectedClasses ??= $session->setupConfiguration()['selected_classes'];
         $schoolRoster = MaturaAccessService::hasSchoolRosterAccess($viewer);
         $additionalClasses = $schoolRoster
             ? $this->additionalRoster->classes($session->school_id, $session->schoolyear_id)
@@ -212,6 +231,7 @@ class MaturaSetupService
             'can_manage_additional_roster' => $schoolRoster,
             'selected_student_ids' => array_values(array_intersect($saved['selected_student_ids'] ?? $this->roomStudentIds($session), $importIds)),
             'selected_manual_student_ids' => array_values(array_intersect($saved['selected_manual_student_ids'] ?? [], $manualIds)),
+            'available_students_count' => count(array_unique($importIds)) + count(array_unique($manualIds)),
             'editable' => $session->canEditSetup(),
         ];
     }
@@ -247,46 +267,189 @@ class MaturaSetupService
         }, 3);
     }
 
-    /** @return array{rooms: list<array{id: int, name: string, students_count: int, capacity?: ?int}>, unassigned_manual_students: list<array{id: int, name: string, class_name: ?string}>, editable: bool, max_room_capacity?: int} */
-    public function roomSelection(MaturaSession $session, bool $showCapacity): array
+    /** @return array<string, mixed> */
+    public function roomAssignments(MaturaSession $session, User $manager): array
     {
+        $candidates = $this->roomAssignmentStudents($session, $manager);
+
+        return [
+            'rooms' => $session->rooms()->orderBy('name')->get(['id', 'name', 'capacity'])->toArray(),
+            'students' => collect($candidates)->map(fn (array $candidate, string $key): array => [
+                'key' => $key,
+                'name' => $candidate['student']->name,
+                'class_name' => $candidate['student']->class_name,
+                'room_id' => $candidate['student']->matura_room_id,
+                'assignable' => $candidate['assignable'],
+            ])->values()->all(),
+            'editable' => $session->canEditSetup(),
+        ];
+    }
+
+    /** @param array<string, mixed> $selection */
+    public function countUnassignedRoomStudents(MaturaSession $session, User $manager, array $selection): int
+    {
+        return count(array_filter(
+            $this->roomAssignmentStudents($session, $manager, $selection),
+            fn (array $candidate): bool => $candidate['student']->matura_room_id === null,
+        ));
+    }
+
+    /** @param list<array{key: string, previous_room_id: int|string|null, room_id: int|string|null}> $changes */
+    public function updateRoomAssignments(MaturaSession $existing, User $manager, array $changes): void
+    {
+        DB::transaction(function () use ($existing, $manager, $changes): void {
+            $session = $this->lockEditableRoomSetup($existing);
+            $candidates = $this->roomAssignmentStudents($session, $manager);
+            $rooms = $session->rooms()->withCount('students')->get()->keyBy('id');
+            $occupancy = $rooms->pluck('students_count', 'id')->all();
+            $pending = [];
+
+            foreach ($changes as $change) {
+                $candidate = $candidates[$change['key']] ?? null;
+                abort_if($candidate === null, 409, 'Die Schülerauswahl wurde geändert. Bitte öffne die Raumzuordnung erneut.');
+                $student = $candidate['student'];
+                $current = $student->matura_room_id;
+                $target = $change['room_id'] === null ? null : (int) $change['room_id'];
+                $previous = $change['previous_room_id'] === null ? null : (int) $change['previous_room_id'];
+                if ($current === $target) {
+                    continue;
+                }
+                abort_if($current !== $previous, 409, 'Eine Raumzuordnung wurde zwischenzeitlich geändert. Bitte öffne den Dialog erneut.');
+                abort_if($target !== null && (! $rooms->has($target) || ! $candidate['assignable']), 422,
+                    'Bitte wähle einen Raum dieser Matura für einen ausgewählten Schüler.');
+
+                if ($current !== null) {
+                    $occupancy[$current]--;
+                }
+                if ($target !== null) {
+                    $occupancy[$target]++;
+                }
+                $pending[] = [$student, $current, $target];
+            }
+
+            foreach ($rooms as $room) {
+                $count = $occupancy[$room->id];
+                abort_if($room->capacity !== null && $count > $room->capacity && $count > $room->students_count, 422,
+                    "Raum {$room->name} hat höchstens {$room->capacity} Plätze.");
+            }
+
+            if ($pending === []) {
+                return;
+            }
+            $audit = [];
+            foreach ($pending as [$student, $current, $target]) {
+                $student->matura_room_id = $target;
+                $student->save();
+                $audit[] = ['student_id' => $student->id, 'previous_room_id' => $current, 'room_id' => $target];
+            }
+            $this->workflow->record($session, trim($manager->first_name.' '.$manager->last_name), 'room_assignments_changed', [
+                'room_assignment_changes' => $audit,
+            ]);
+        }, 3);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $selection
+     * @return array<string, array{student: MaturaStudent, assignable: bool}>
+     */
+    private function roomAssignmentStudents(MaturaSession $session, User $manager, ?array $selection = null): array
+    {
+        $selection ??= $this->studentSelection($session, $manager);
+        $imports = array_fill_keys($selection['selected_student_ids'] ?? [], true);
+        $additional = array_fill_keys($selection['selected_manual_student_ids'] ?? [], true);
+        $candidates = [];
+        foreach ($selection['groups'] ?? [] as $group) {
+            if (! $group['selection_enabled']) {
+                continue;
+            }
+            foreach ($group['students'] as $source) {
+                $id = $source['id'];
+                $manual = $source['manual'] ?? false;
+                if (! isset(($manual ? $additional : $imports)[$id])) {
+                    continue;
+                }
+                $key = $manual ? "additional:{$id}" : "import:{$id}";
+                $candidates[$key] ??= [
+                    'student' => $session->students()->make([
+                        'matura_room_id' => null,
+                        'import116_id' => $manual ? null : $id,
+                        'matura_additional_student_id' => $manual ? $id : null,
+                        'name' => trim($source['last_name'].' '.$source['first_name']),
+                        'class_name' => $group['class_name'],
+                    ]),
+                    'assignable' => true,
+                ];
+            }
+        }
+
+        foreach ($session->students()->get() as $student) {
+            $legacyManual = $student->import116_id === null && $student->matura_additional_student_id === null;
+            $key = match (true) {
+                $student->import116_id !== null => "import:{$student->import116_id}",
+                $student->matura_additional_student_id !== null => "additional:{$student->matura_additional_student_id}",
+                default => "manual:{$student->id}",
+            };
+            if ($legacyManual || isset($candidates[$key]) || $student->matura_room_id !== null) {
+                $candidates[$key] = [
+                    'student' => $student,
+                    'assignable' => $legacyManual || isset($candidates[$key]),
+                ];
+            }
+        }
+
+        return $candidates;
+    }
+
+    /** @return array<string, mixed> */
+    public function roomSelection(MaturaSession $session, User $manager, bool $showCapacity): array
+    {
+        $editable = $session->canEditSetup();
+
         return [
             'rooms' => $session->rooms()->withCount('students')->orderBy('id')->get()
                 ->map(fn (MaturaRoom $room): array => $this->roomData($room, $showCapacity))->all(),
+            'room_catalog' => $editable ? $this->roomCatalog($session->school_id, $showCapacity) : [],
+            'can_delete_room_presets' => $editable && MaturaAccessService::hasSchoolRosterAccess($manager),
             'unassigned_manual_students' => $session->students()->whereNull('matura_room_id')->whereNull('import116_id')
+                ->whereNull('matura_additional_student_id')
                 ->orderBy('name')->orderBy('id')->get(['id', 'name', 'class_name'])->toArray(),
-            'editable' => $session->canEditSetup(),
+            'editable' => $editable,
             ...($showCapacity ? ['max_room_capacity' => MaturaRoom::MAX_CAPACITY] : []),
         ];
     }
 
     /**
      * @param  array{capacity?: ?int}  $capacity
-     * @return array{room: array{id: int, name: string, students_count: int, capacity?: ?int}, rooms_count: int, students_count: int}
+     * @return array{room: array{id: int, name: string, students_count: int, capacity?: ?int}, room_catalog: list<array{id: int, name: string, capacity?: ?int}>, rooms_count: int, students_count: int}
      */
     public function saveRoom(MaturaSession $existing, User $manager, ?string $name, ?int $roomId = null, ?int $manualStudentId = null, array $capacity = [], bool $showCapacity = false): array
     {
         return DB::transaction(function () use ($existing, $manager, $name, $roomId, $manualStudentId, $capacity, $showCapacity): array {
-            $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
-            abort_unless($session->canEditSetup(), 409, 'Räume können nur vor dem Start und ohne vergebene Zugänge geändert werden.');
+            $session = $this->lockEditableRoomSetup($existing);
 
             $room = $roomId === null ? $session->rooms()->make() : $session->rooms()->findOrFail($roomId);
             abort_if(! $room->exists && $session->rooms()->count() >= 40, 422, 'Pro Matura können bis zu 40 Räume angelegt werden.');
             $name = trim($name ?? $room->name ?? '');
             abort_if($name === '', 422, 'Bitte gib einen Raumnamen an.');
-            $duplicate = $session->rooms()->where('name', $name)
-                ->when($room->exists, fn (Builder $query) => $query->whereKeyNot($room->id))->exists();
-            abort_if($duplicate, 422, 'Dieser Raumname ist in dieser Matura bereits vergeben.');
-
+            $previousName = $room->name;
             $room->name = $name;
             $room->fill($capacity);
             $changed = $room->isDirty(['name', 'capacity']);
+            if ($room->isDirty('name')) {
+                $otherRooms = $session->rooms()->when($room->exists, fn (Builder $query) => $query->whereKeyNot($room->id));
+                $duplicate = (clone $otherRooms)->where('name', $name)->exists()
+                    || $otherRooms->pluck('name')->contains(fn (string $other): bool => $this->sameRoomName($other, $name));
+                abort_if($duplicate, 422, 'Dieser Raumname ist in dieser Matura bereits vergeben.');
+                $this->saveRoomPreset($session, $room, $previousName, $capacity);
+            } elseif ($changed) {
+                $this->rememberRoom($session, $room, updateCapacity: true);
+            }
             if ($changed) {
                 $room->save();
             }
 
             if ($manualStudentId !== null) {
-                $student = $session->students()->whereNull('import116_id')->findOrFail($manualStudentId);
+                $student = $session->students()->whereNull('import116_id')->whereNull('matura_additional_student_id')->findOrFail($manualStudentId);
                 abort_if($student->matura_room_id !== null && $student->matura_room_id !== $room->id, 409, 'Dieser Schüler ist bereits einem anderen Raum zugeordnet.');
                 if ($student->matura_room_id === null) {
                     $student->update(['matura_room_id' => $room->id]);
@@ -303,10 +466,260 @@ class MaturaSetupService
 
             return [
                 'room' => $this->roomData($room->loadCount('students'), $showCapacity),
+                'room_catalog' => $this->roomCatalog($session->school_id, $showCapacity),
                 'rooms_count' => $session->rooms()->count(),
                 'students_count' => $session->assignedStudents()->count(),
             ];
         }, 3);
+    }
+
+    /**
+     * @param  list<int>  $addedPresetIds
+     * @param  list<int>  $removedRoomIds
+     * @return array<string, mixed>
+     */
+    public function updateRoomSelection(MaturaSession $existing, User $manager, array $addedPresetIds, array $removedRoomIds, bool $showCapacity): array
+    {
+        return DB::transaction(function () use ($existing, $manager, $addedPresetIds, $removedRoomIds, $showCapacity): array {
+            $session = $this->lockEditableRoomSetup($existing);
+            $rooms = $session->rooms()->withCount('students')->get()->keyBy('id');
+            $removed = $rooms->only($removedRoomIds);
+            abort_if($removed->count() !== count($removedRoomIds), 409, 'Die Raumauswahl hat sich geändert. Bitte öffne den Dialog erneut.');
+            abort_if($removed->contains(fn (MaturaRoom $room): bool => $room->students_count > 0),
+                409, 'Räume mit zugeordneten Schülern bleiben ausgewählt.');
+            $presets = MaturaRoomPreset::query()->where('school_id', $session->school_id)->whereKey($addedPresetIds)->get();
+            abort_if($presets->count() !== count($addedPresetIds), 422, 'Ein ausgewählter Raum ist im Raumkatalog dieser Schule nicht mehr verfügbar.');
+
+            $remaining = $rooms->except($removedRoomIds);
+            $added = $presets->reject(fn (MaturaRoomPreset $preset): bool => $remaining->contains(
+                fn (MaturaRoom $room): bool => $this->sameRoomName($room->name, $preset->name),
+            ));
+            abort_if($added->unique(fn (MaturaRoomPreset $preset): string => $this->comparableRoomName($preset->name))->count() !== $added->count(),
+                422, 'Bitte wähle pro Raum nur eine Schreibweise aus.');
+            abort_if($remaining->count() + $added->count() > 40, 422, 'Pro Matura können bis zu 40 Räume ausgewählt werden.');
+            $configuration = $session->setupConfiguration();
+            if ($removed->isNotEmpty()) {
+                $session->rooms()->whereKey($removedRoomIds)->delete();
+            }
+            $addedRooms = $session->rooms()->createMany($added->map(
+                fn (MaturaRoomPreset $preset): array => $preset->only(['name', 'capacity']),
+            )->all());
+            if ($removed->isNotEmpty() || $addedRooms->isNotEmpty()) {
+                $this->workflow->record($session, trim($manager->first_name.' '.$manager->last_name), 'configuration_changed', [
+                    'added_room_ids' => $addedRooms->modelKeys(),
+                    'removed_room_ids' => $removedRoomIds,
+                ] + $configuration);
+            }
+
+            return $this->roomSelection($session, $manager, $showCapacity);
+        }, 3);
+    }
+
+    /** @return array<string, mixed> */
+    public function deleteRoomPreset(MaturaSession $existing, User $manager, int $presetId, bool $showCapacity): array
+    {
+        return DB::transaction(function () use ($existing, $manager, $presetId, $showCapacity): array {
+            $session = $this->lockEditableRoomSetup($existing);
+            $preset = MaturaRoomPreset::query()->where('school_id', $session->school_id)->findOrFail($presetId);
+            $this->removeRoomPreset($preset, $manager);
+
+            return $this->roomSelection($session, $manager, $showCapacity);
+        }, 3);
+    }
+
+    /** @param array{capacity?: ?int} $capacity */
+    public function saveCatalogRoom(User $manager, string $name, array $capacity, ?int $presetId): MaturaRoomPreset
+    {
+        return DB::transaction(function () use ($manager, $name, $capacity, $presetId): MaturaRoomPreset {
+            School::query()->lockForUpdate()->findOrFail($manager->school_id);
+            $catalog = MaturaRoomPreset::query()->where('school_id', $manager->school_id);
+            $preset = $presetId === null
+                ? new MaturaRoomPreset(['school_id' => $manager->school_id])
+                : (clone $catalog)->findOrFail($presetId);
+            $name = trim($name);
+            abort_if($name === '', 422, 'Bitte gib einen Raumnamen an.');
+            $otherPresets = $catalog->when($preset->exists, fn (Builder $query) => $query->whereKeyNot($preset->id));
+            abort_if((clone $otherPresets)->where('name', $name)->exists()
+                || $otherPresets->pluck('name')->contains(fn (string $other): bool => $this->sameRoomName($other, $name)),
+                422, 'Dieser Raumname ist im Raumkatalog der Schule bereits vergeben.');
+
+            $fields = ['name' => $name, 'name_key' => MaturaRoomPreset::nameKey($name)] + $capacity;
+            if ($preset->exists && ($preset->name !== $name || (array_key_exists('capacity', $capacity) && $preset->capacity !== $capacity['capacity']))) {
+                $this->updateSelectedCatalogRooms($preset, $manager, $name, $capacity);
+            }
+            $preset->fill($fields)->save();
+
+            return $preset->refresh();
+        }, 3);
+    }
+
+    public function deleteCatalogRoom(User $manager, int $presetId): void
+    {
+        DB::transaction(function () use ($manager, $presetId): void {
+            School::query()->lockForUpdate()->findOrFail($manager->school_id);
+            $preset = MaturaRoomPreset::query()->where('school_id', $manager->school_id)->findOrFail($presetId);
+            $this->removeRoomPreset($preset, $manager);
+        }, 3);
+    }
+
+    /** @return array<string, mixed> */
+    public function catalogDeskLayout(User $manager, int $presetId): array
+    {
+        $preset = MaturaRoomPreset::query()->where('school_id', $manager->school_id)->findOrFail($presetId);
+
+        return MaturaDeskLayout::orderedFields($preset->desk_layout ?? MaturaDeskLayout::DEFAULT_LAYOUT);
+    }
+
+    /**
+     * @param  array<string, mixed>  $layout
+     * @return array<string, mixed>
+     */
+    public function saveCatalogDeskLayout(User $manager, int $presetId, array $layout, string $revision): array
+    {
+        return DB::transaction(function () use ($manager, $presetId, $layout, $revision): array {
+            School::query()->lockForUpdate()->findOrFail($manager->school_id);
+            $preset = MaturaRoomPreset::query()->where('school_id', $manager->school_id)->lockForUpdate()->findOrFail($presetId);
+            $previous = MaturaDeskLayout::orderedFields($preset->desk_layout ?? MaturaDeskLayout::DEFAULT_LAYOUT);
+            $layout = MaturaDeskLayout::orderedFields($layout);
+            if ($previous === $layout) {
+                return $previous;
+            }
+            abort_unless(MaturaDeskLayout::revision($previous) === $revision, 409,
+                'Die Tischordnung wurde inzwischen geändert. Öffne sie erneut, um die aktuelle Fassung zu laden.');
+
+            $preset->update(['desk_layout' => $layout]);
+
+            return $layout;
+        }, 3);
+    }
+
+    /** @param array{capacity?: ?int} $capacity */
+    private function updateSelectedCatalogRooms(MaturaRoomPreset $preset, User $manager, string $name, array $capacity): void
+    {
+        ['rooms' => $rooms, 'terms' => $terms] = $this->lockedCatalogRoomSelections($preset);
+        $actor = trim($manager->first_name.' '.$manager->last_name);
+        foreach ($rooms as $room) {
+            $term = $terms->get($room->matura_session_id);
+            if ($this->catalogTermIsLocked($term)) {
+                continue;
+            }
+            abort_unless($this->access->canManage($term, $manager), 403, 'Der Raum ist auch in einem Termin ausgewählt, den du nicht verwalten kannst.');
+
+            $room->fill(['name' => $name] + $capacity);
+            if ($room->isDirty('name')) {
+                $otherRooms = $term->rooms()->whereKeyNot($room->id);
+                abort_if((clone $otherRooms)->where('name', $name)->exists()
+                    || $otherRooms->pluck('name')->contains(fn (string $other): bool => $this->sameRoomName($other, $name)),
+                    422, 'Dieser Raumname ist in einem betroffenen Termin bereits vergeben.');
+            }
+            if ($room->isDirty('capacity') && $room->capacity !== null) {
+                abort_if($room->students()->count() > $room->capacity, 422,
+                    'Die maximale Belegung liegt unter der Zahl der bereits zugeordneten Schüler.');
+            }
+            if ($room->isDirty()) {
+                $room->save();
+                $this->workflow->record($term, $actor, 'configuration_changed', [
+                    'room_id' => $room->id, 'name' => $room->name,
+                ] + $capacity + $term->setupConfiguration());
+            }
+        }
+    }
+
+    private function removeRoomPreset(MaturaRoomPreset $preset, User $manager): void
+    {
+        ['rooms' => $rooms, 'terms' => $terms] = $this->lockedCatalogRoomSelections($preset);
+        foreach ($rooms as $room) {
+            $term = $terms->get($room->matura_session_id);
+            abort_unless($this->access->canManage($term, $manager), 403, 'Der Raum ist auch in einem Termin ausgewählt, den du nicht verwalten kannst.');
+            abort_if($this->catalogTermIsLocked($term) || $room->students()->lockForUpdate()->first(['id']) !== null, 409,
+                'Der Raum ist in einem gesperrten Termin ausgewählt oder es sind ihm Schüler zugeordnet.');
+        }
+        $actor = trim($manager->first_name.' '.$manager->last_name);
+        foreach ($rooms as $room) {
+            $term = $terms->get($room->matura_session_id);
+            $configuration = $term->setupConfiguration();
+            $room->delete();
+            $this->workflow->record($term, $actor, 'configuration_changed', [
+                'deleted_room_id' => $room->id,
+            ] + $configuration);
+        }
+        $preset->delete();
+    }
+
+    /** @return array{rooms: Collection<int, MaturaRoom>, terms: Collection<int, MaturaSession>} */
+    private function lockedCatalogRoomSelections(MaturaRoomPreset $preset): array
+    {
+        $schoolSessions = MaturaSession::query()->where('school_id', $preset->school_id);
+        $rooms = MaturaRoom::query()->whereIn('matura_session_id', (clone $schoolSessions)->select('id'))
+            ->whereRaw('LOWER(TRIM(name)) = ?', [Str::lower($preset->name)])
+            ->get()->filter(fn (MaturaRoom $room): bool => MaturaRoomPreset::nameKey($room->name) === $preset->name_key);
+        $terms = $schoolSessions->whereKey($rooms->pluck('matura_session_id')->unique()->all())
+            ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+
+        return ['rooms' => $rooms, 'terms' => $terms];
+    }
+
+    private function catalogTermIsLocked(MaturaSession $term): bool
+    {
+        return $term->status !== 'draft' || $term->accesses()->lockForUpdate()->first(['id']) !== null;
+    }
+
+    private function lockEditableRoomSetup(MaturaSession $existing): MaturaSession
+    {
+        School::query()->lockForUpdate()->findOrFail($existing->school_id);
+        $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
+        abort_unless($session->canEditSetup(), 409, 'Räume können nur vor dem Start und ohne vergebene Zugänge geändert werden.');
+
+        return $session;
+    }
+
+    /** @return list<array{id: int, name: string, capacity?: ?int}> */
+    public function roomCatalog(int $schoolId, bool $showCapacity): array
+    {
+        $columns = $showCapacity ? ['id', 'name', 'capacity'] : ['id', 'name'];
+
+        return MaturaRoomPreset::query()->where('school_id', $schoolId)->orderBy('name')
+            ->get($columns)->toArray();
+    }
+
+    /** @param array{capacity?: ?int} $capacity */
+    private function saveRoomPreset(MaturaSession $session, MaturaRoom $room, ?string $previousName, array $capacity): void
+    {
+        $presets = MaturaRoomPreset::query()->where('school_id', $session->school_id)->get();
+        $nameKey = MaturaRoomPreset::nameKey($room->name);
+        $previousPreset = $previousName === null ? null : $presets->firstWhere('name_key', MaturaRoomPreset::nameKey($previousName));
+        $collision = $presets->contains(fn (MaturaRoomPreset $preset): bool => $preset->id !== $previousPreset?->id
+            && ($previousName !== null || $preset->name_key !== $nameKey)
+            && $this->sameRoomName($preset->name, $room->name));
+        abort_if($collision, 422, 'Dieser Raumname ist im Raumkatalog der Schule bereits vergeben.');
+
+        if ($previousPreset) {
+            $previousPreset->update(['name_key' => $nameKey, 'name' => $room->name] + $capacity);
+
+            return;
+        }
+
+        $this->rememberRoom($session, $room, array_key_exists('capacity', $capacity));
+    }
+
+    private function sameRoomName(string $first, string $second): bool
+    {
+        return $this->comparableRoomName($first) === $this->comparableRoomName($second);
+    }
+
+    private function comparableRoomName(string $name): string
+    {
+        return Str::lower(preg_replace('/\s+/u', '', $name) ?? $name);
+    }
+
+    private function rememberRoom(MaturaSession $session, MaturaRoom $room, bool $updateCapacity = false): void
+    {
+        MaturaRoomPreset::query()->upsert([
+            'school_id' => $session->school_id,
+            'name_key' => MaturaRoomPreset::nameKey($room->name),
+            'name' => $room->name,
+            'capacity' => $room->capacity,
+        ], ['school_id', 'name_key'], $updateCapacity ? ['capacity'] : ['name_key']);
     }
 
     /** @return array{id: int, name: string, students_count: int, capacity?: ?int} */

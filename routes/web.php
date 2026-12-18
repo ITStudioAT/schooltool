@@ -52,6 +52,12 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
     Route::prefix('/admin/helpers/00-manager')->middleware(['auth:sanctum', 'web-allowed:scope:admin_shell_access', 'can:use-matura'])->name('admin.matura.')->group(function (): void {
         Route::get('/', [MaturaController::class, 'index'])->name('index');
         Route::get('/roster', [MaturaController::class, 'roster'])->name('roster');
+        Route::get('/room-catalog', [MaturaController::class, 'roomCatalog'])->name('room_catalog');
+        Route::post('/room-catalog', [MaturaController::class, 'storeCatalogRoom'])->name('store_catalog_room');
+        Route::patch('/room-catalog/{preset}', [MaturaController::class, 'updateCatalogRoom'])->whereNumber('preset')->name('update_catalog_room');
+        Route::delete('/room-catalog/{preset}', [MaturaController::class, 'deleteCatalogRoom'])->whereNumber('preset')->name('delete_catalog_room');
+        Route::get('/room-catalog/{preset}/desk-layout', [MaturaController::class, 'catalogDeskLayout'])->whereNumber('preset')->name('catalog_desk_layout');
+        Route::put('/room-catalog/{preset}/desk-layout', [MaturaController::class, 'updateCatalogDeskLayout'])->whereNumber('preset')->name('update_catalog_desk_layout');
         Route::post('/', [MaturaController::class, 'store'])->name('store');
         Route::get('/{matura}', [MaturaController::class, 'show'])->name('show');
         Route::put('/{matura}', [MaturaController::class, 'update'])->name('update');
@@ -68,7 +74,11 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         Route::delete('/{matura}/students/additional/{member}', [MaturaController::class, 'deleteAdditionalStudent'])->whereNumber('member')->name('delete_additional_student');
         Route::get('/{matura}/rooms', [MaturaController::class, 'rooms'])->name('rooms');
         Route::post('/{matura}/rooms', [MaturaController::class, 'storeRoom'])->name('store_room');
+        Route::patch('/{matura}/rooms', [MaturaController::class, 'updateRoomSelection'])->name('update_room_selection');
         Route::patch('/{matura}/rooms/{room}', [MaturaController::class, 'updateRoom'])->whereNumber('room')->name('update_room');
+        Route::delete('/{matura}/rooms/catalog/{preset}', [MaturaController::class, 'deleteRoomPreset'])->whereNumber('preset')->name('delete_room_preset');
+        Route::get('/{matura}/room-assignments', [MaturaController::class, 'roomAssignments'])->name('room_assignments');
+        Route::patch('/{matura}/room-assignments', [MaturaController::class, 'updateRoomAssignments'])->name('update_room_assignments');
         Route::post('/{matura}/action', [MaturaController::class, 'action'])->name('action');
         Route::put('/{matura}/lifecycle', [MaturaController::class, 'lifecycle'])->name('lifecycle');
         Route::post('/{matura}/accesses', [MaturaController::class, 'invite'])->name('invite');
