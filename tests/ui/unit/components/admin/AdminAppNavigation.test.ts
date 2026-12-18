@@ -9,7 +9,12 @@ import { adminTileSurfaceTitle, resolveAdminTileSurface } from '@/composables/ad
 import { resolveAdminShellColor, resolveAdminShellTextColor } from '@/helpers/adminShellTheme'
 
 describe('Admin app navigation', () => {
-    it.each([['/admin/profile', 'Profil'], ['/admin/helpers', 'Helpers']])(
+    it.each([
+        ['/admin/profile', 'Profil'],
+        ['/admin/helpers', 'Helpers'],
+        ['/admin/students-timetables', 'SEPP'],
+        ['/admin/students-timetables/weeks', 'SEPP'],
+    ])(
         'provides the version 4 shell heading on %s',
         (path, title) => {
             const surface = resolveAdminTileSurface({ path }, false)

@@ -167,7 +167,14 @@
                 return null;
             }
         };
-        $courseTwoWeekParitySuffix = function (array $dates) use ($parseCourseWeekParityDate): string {
+        $weekCycle ??= null;
+        $courseTwoWeekParitySuffix = function (array $dates) use ($parseCourseWeekParityDate, $weekCycle): string {
+            if ($weekCycle !== null) {
+                $week = $weekCycle->weekForDates($dates);
+
+                return $week === null ? '' : " {$week}";
+            }
+
             $dateValues = collect($dates)
                 ->map(fn ($date): string => trim((string) $date))
                 ->filter()
@@ -195,8 +202,13 @@
 
             return $parities->first() === 0 ? ' A' : ' B';
         };
-        $dateWeekParityLabel = fn (\Carbon\Carbon $date): string => $date->isoWeek() % 2 === 0 ? 'A' : 'B';
-        $formatDateWithWeekParity = fn (\Carbon\Carbon $date): string => "{$date->format('d.m.')}({$dateWeekParityLabel($date)})";
+        $formatDateWithWeekParity = function (\Carbon\Carbon $date) use ($weekCycle): string {
+            $week = $weekCycle === null
+                ? ($date->isoWeek() % 2 === 0 ? 'A' : 'B')
+                : $weekCycle->weekOf($date->toDateString());
+
+            return $date->format('d.m.').($week === null ? '' : "({$week})");
+        };
         $appendTwoWeekParityToSegment = function (string $segment, array $dates) use ($courseTwoWeekParitySuffix): string {
             $suffix = $courseTwoWeekParitySuffix($dates);
             if ($suffix === '') {
@@ -212,9 +224,13 @@
                 1,
             ) ?? $segment;
         };
-        $courseDetailsWithWeekParity = function (array $course) use ($appendTwoWeekParityToSegment): string {
+        $courseDetailsWithWeekParity = function (array $course) use ($appendTwoWeekParityToSegment, $weekCycle): string {
             $details = (string) ($course['details'] ?? '');
             $dates = array_filter(array_map('trim', (array) ($course['dates'] ?? [])));
+
+            if ($weekCycle !== null) {
+                return $weekCycle->formatDetails($course);
+            }
 
             if (trim($details) === '' || $dates === []) {
                 return $details;
@@ -455,10 +471,14 @@
                 ->unique()
                 ->implode(', ');
         };
-        $subjectOverviewHints = function ($slots) use ($courseTwoWeekParitySuffix, $slotRecurrenceInterval): array {
+        $subjectOverviewHints = function ($slots) use ($courseTwoWeekParitySuffix, $slotRecurrenceInterval, $weekCycle): array {
             $twoWeeklyHints = $slots
                 ->filter(fn (array $slot): bool => $slotRecurrenceInterval($slot) === 2)
-                ->map(function (array $slot) use ($courseTwoWeekParitySuffix): string {
+                ->map(function (array $slot) use ($courseTwoWeekParitySuffix, $weekCycle): string {
+                    if ($weekCycle !== null) {
+                        return $weekCycle->label($weekCycle->weekForDates((array) ($slot['dates'] ?? [])));
+                    }
+
                     $details = (string) ($slot['details'] ?? '');
                     $parity = preg_match('/\b2\s*-?\s*w(?:öchig|öching|ochig)?\s+([AB])\b/iu', $details, $matches) === 1
                         ? mb_strtoupper($matches[1])
@@ -587,7 +607,7 @@
                 ->values()
                 ->implode(', ');
         };
-        $directoryDetails = function ($slots) use ($detailSeparatorPattern, $isHiddenDateRangeDetail): string {
+        $directoryDetails = function ($slots) use ($detailSeparatorPattern, $isHiddenDateRangeDetail, $weekCycle): string {
             $hasCompactCourse = $slots->contains('is_compact', true);
             $segments = $slots
                 ->pluck('details')
@@ -600,6 +620,8 @@
 
             $remainingSegments = $segments
                 ->reject(fn (string $segment): bool => preg_match('/^(\d+)\s*-?\s*w(?:öchig|öching|ochig)?(?:\s+[AB])?$/iu', $segment) === 1)
+                ->reject(fn (string $segment): bool => $weekCycle !== null
+                    && in_array($segment, ['A-Woche', 'B-Woche', 'Startwoche fehlt', 'A/B unklar'], true))
                 ->reject(fn (string $segment): bool => preg_match('/^\d{1,2}\.\d{1,2}\.(\d{2,4})?$/u', $segment) === 1)
                 ->reject($isHiddenDateRangeDetail)
                 ->reject(fn (string $segment): bool => $hasCompactCourse
@@ -613,21 +635,21 @@
                 ->implode(' ');
         };
 
-        $directoryHints = function ($slots) use ($detailSeparatorPattern): array {
+        $directoryHints = function ($slots) use ($detailSeparatorPattern, $slotRecurrenceInterval, $weekCycle): array {
             $recurrenceHints = $slots
                 ->pluck('details')
                 ->filter()
                 ->flatMap(fn (string $details) => preg_split($detailSeparatorPattern, $details) ?: [])
                 ->map(fn (string $segment): string => trim($segment))
                 ->filter()
-                ->map(function (string $segment): ?string {
+                ->map(function (string $segment) use ($weekCycle): ?string {
                     if (preg_match('/^(\d+)\s*-?\s*w(?:öchig|öching|ochig)?(?:\s+([AB]))?$/iu', $segment, $matches) !== 1) {
                         return null;
                     }
 
                     $suffix = isset($matches[2]) && $matches[2] !== '' ? " {$matches[2]}" : '';
 
-                    return "{$matches[1]}-wöchentlich{$suffix}";
+                    return $weekCycle !== null && (int) $matches[1] === 2 ? null : "{$matches[1]}-wöchentlich{$suffix}";
                 })
                 ->filter()
                 ->unique()
@@ -637,6 +659,10 @@
             return collect([
                 $slots->contains('is_compact', true) ? 'Kompaktkurs' : null,
                 ! $slots->contains('is_compact', true) && $slots->contains('is_fu', true) ? 'Fernunterricht' : null,
+                ...($weekCycle === null ? [] : $slots
+                    ->filter(fn (array $slot): bool => $slotRecurrenceInterval($slot) === 2)
+                    ->map(fn (array $slot): string => $weekCycle->label($weekCycle->weekForDates($slot['dates'])))
+                    ->all()),
                 ...$recurrenceHints,
             ])
                 ->filter()
@@ -650,8 +676,8 @@
             bool $hideCompactDateDetails = false,
             bool $hideCourseHintDetails = false,
             bool $stripCompactMarkers = false,
-        ) use ($isHiddenDateRangeDetail, $stripCompactMarkerText): string {
-            $formatSegment = function (string $segment) use ($hideCompactDateDetails, $hideCourseHintDetails, $isHiddenDateRangeDetail, $stripCompactMarkerText, $stripCompactMarkers): string {
+        ) use ($isHiddenDateRangeDetail, $stripCompactMarkerText, $weekCycle): string {
+            $formatSegment = function (string $segment) use ($hideCompactDateDetails, $hideCourseHintDetails, $isHiddenDateRangeDetail, $stripCompactMarkerText, $stripCompactMarkers, $weekCycle): string {
                 if ($stripCompactMarkers) {
                     $segment = $stripCompactMarkerText($segment);
                 }
@@ -672,7 +698,8 @@
                     return e($stripCompactMarkerText($segment));
                 }
 
-                if ($hideCourseHintDetails && preg_match('/^(\d+\s*-?\s*w[^\s]*(?:\s+[AB])?)([:\s].*)?$/iu', $segment, $matches) === 1) {
+                if ($hideCourseHintDetails && preg_match('/^(\d+\s*-?\s*w[^\s]*(?:\s+[AB])?)([:\s].*)?$/iu', $segment, $matches) === 1
+                    && ($weekCycle === null || ! str_starts_with($matches[1], '2-'))) {
                     $remainingText = preg_replace('/^\s*:\s*/u', '', (string) ($matches[2] ?? '')) ?: '';
 
                     return e(trim($remainingText));
@@ -967,10 +994,14 @@
             return $normalizedOffset + 1;
         };
 
-        $courseMatchesRecurrenceWeek = function (array $course, array $semester, int $targetWeek) use ($courseRecurrenceInterval, $courseRecurrenceWeek): bool {
+        $courseMatchesRecurrenceWeek = function (array $course, array $semester, int $targetWeek) use ($courseRecurrenceInterval, $courseRecurrenceWeek, $weekCycle): bool {
             $interval = $courseRecurrenceInterval($course);
             if ($interval <= 1) {
                 return true;
+            }
+
+            if ($interval === 2 && $weekCycle !== null) {
+                return $weekCycle->weekForDates((array) ($course['dates'] ?? [])) === ($targetWeek % 2 === 1 ? 'A' : 'B');
             }
 
             $startWeek = $courseRecurrenceWeek($course, $semester);
@@ -1021,9 +1052,12 @@
             return 'filled';
         };
 
-        $filterTimetableDataForRecurrenceWeek = function (array $sourceData, int $targetWeek) use ($courseMatchesRecurrenceWeek, $filteredCellStatus, $markerMatchesCourses): array {
+        $filterTimetableDataForRecurrenceWeek = function (array $sourceData, int $targetWeek, bool $isABCycle) use ($courseMatchesRecurrenceWeek, $filteredCellStatus, $markerMatchesCourses): array {
             $filteredData = $sourceData;
-            $filteredData['title'] = trim((string) ($sourceData['title'] ?? 'Stundenplan'))." - Woche {$targetWeek}";
+            $weekTitle = $isABCycle
+                ? ($targetWeek === 1 ? 'A-Woche' : 'B-Woche')
+                : "Woche {$targetWeek}";
+            $filteredData['title'] = trim((string) ($sourceData['title'] ?? 'Stundenplan'))." - {$weekTitle}";
 
             foreach ($sourceData['semesters'] ?? [] as $semesterIndex => $semester) {
                 foreach ($semester['weeks'] ?? [] as $weekIndex => $week) {
@@ -1057,7 +1091,10 @@
             ->flatMap(fn (array $week): array => $week['hours'] ?? [])
             ->flatMap(fn (array $hour): array => $hour['cells'] ?? [])
             ->flatMap(fn (array $cell): array => $cell['courses'] ?? [])
-            ->map($courseRecurrenceInterval)
+            ->map(fn (array $course): int => $weekCycle !== null && $courseRecurrenceInterval($course) === 2
+                && $weekCycle->weekForDates((array) ($course['dates'] ?? [])) === null
+                ? 1
+                : $courseRecurrenceInterval($course))
             ->filter(fn (int $interval): bool => $interval > 1)
             ->max();
 
@@ -1089,8 +1126,8 @@
         if ($printSingleWeeks && $maxRecurrenceInterval > 1) {
             $timetablePages = $timetablePages->merge(
                 collect(range(1, $maxRecurrenceInterval))
-                    ->flatMap(function (int $week) use ($data, $filterTimetableDataForRecurrenceWeek, $printSingleWeeks, $splitTimetableDataIntoWeekPages): \Illuminate\Support\Collection {
-                        $filteredData = $filterTimetableDataForRecurrenceWeek($data, $week);
+                    ->flatMap(function (int $week) use ($data, $filterTimetableDataForRecurrenceWeek, $maxRecurrenceInterval, $printSingleWeeks, $splitTimetableDataIntoWeekPages, $weekCycle): \Illuminate\Support\Collection {
+                        $filteredData = $filterTimetableDataForRecurrenceWeek($data, $week, $weekCycle !== null && $maxRecurrenceInterval === 2);
 
                         return $printSingleWeeks
                             ? $splitTimetableDataIntoWeekPages($filteredData, true)

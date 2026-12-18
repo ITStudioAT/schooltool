@@ -4626,6 +4626,10 @@ export default {
                 return dates
             }
 
+            if (Object.hasOwn(courseGroup, 'sepp_week')) {
+                return courseGroup.sepp_week === (targetWeek % 2 === 1 ? 'A' : 'B') ? dates : []
+            }
+
             const maxWeek = Math.max(this.recurrenceWeekOptions(semester).length, targetWeek)
             const semesterStart = this.semesterStartDate(semester)
             if (!Number.isFinite(maxWeek) || maxWeek <= 1 || !semesterStart) {
@@ -5401,10 +5405,11 @@ export default {
         courseMenuEntryFrequencyLabel(entry) {
             const courseGroups = Array.isArray(entry?.courseGroups) ? entry.courseGroups : []
             const recurrenceLabels = [...new Set(courseGroups
-                .map((courseGroup) => Number(courseGroup?.recurrence_interval))
-                .filter((interval) => [1, 2, 3, 4].includes(interval))
-                .sort((left, right) => left - right)
-                .map((interval) => `${interval}w`))]
+                .filter((courseGroup) => [1, 2, 3, 4].includes(Number(courseGroup?.recurrence_interval)))
+                .sort((left, right) => Number(left.recurrence_interval) - Number(right.recurrence_interval))
+                .map((courseGroup) => Object.hasOwn(courseGroup, 'sepp_week')
+                    ? courseGroup.recurrence_label
+                    : `${courseGroup.recurrence_interval}w`))]
 
             const singleDateCount = this.courseMenuEntrySingleDateCount(courseGroups)
             const labels = singleDateCount > 0
@@ -5439,15 +5444,16 @@ export default {
             return this.buildRecurrenceWeekOptions(semester)
         },
         buildRecurrenceWeekOptions(semester) {
-            const maxInterval = this.selectedCourseMenuEntries(semester)
-                .flatMap((entry) => entry.courseGroups || [])
-                .map((courseGroup) => Number(courseGroup?.recurrence_interval))
+            const courseGroups = this.selectedCourseMenuEntries(semester).flatMap(entry => entry.courseGroups || [])
+            const hasWeekCycle = courseGroups.some(course => Boolean(course.sepp_week))
+            const maxInterval = courseGroups
+                .map(course => Object.hasOwn(course, 'sepp_week') && !course.sepp_week ? 1 : Number(course?.recurrence_interval))
                 .filter((interval) => [2, 3, 4].includes(interval))
                 .reduce((highestInterval, interval) => Math.max(highestInterval, interval), 1)
 
             return Array.from({ length: maxInterval }, (item, index) => ({
                 value: index + 1,
-                label: `Woche ${index + 1}`,
+                label: hasWeekCycle && maxInterval === 2 ? (index === 0 ? 'A-Woche' : 'B-Woche') : `Woche ${index + 1}`,
             }))
         },
         timetableSelectorOptions(semester) {
@@ -5692,6 +5698,10 @@ export default {
                 : recurrenceWeek !== null && recurrenceWeek !== undefined && Number.isFinite(Number(recurrenceWeek))
                     ? Number(recurrenceWeek)
                     : this.selectedRecurrenceWeek(semester)
+
+            if (Object.hasOwn(courseGroup, 'sepp_week')) {
+                return courseGroup.sepp_week === (targetWeek % 2 === 1 ? 'A' : 'B')
+            }
 
             const startWeek = this.courseGroupRecurrenceWeek(courseGroup, semester)
             const weekOffset = ((targetWeek - startWeek) % interval + interval) % interval

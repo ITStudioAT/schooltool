@@ -111,7 +111,7 @@
                         :key="isTileTeachingWorkspace ? 'teaching' : tileSurface"
                         :class="{
                             'admin-v4-surface': isTileSurface,
-                            'admin-v4-surface--page': isCenteredTeachingPage || ['overview', 'profile', 'helpers'].includes(tileSurface),
+                            'admin-v4-surface--page': isCenteredTeachingPage || ['overview', 'profile', 'helpers', 'sepp'].includes(tileSurface),
                             'admin-v4-surface--course': tileSurface === 'teaching-course',
                             'admin-teaching-outlet': !isTileSurface && !isCenteredTeachingPage,
                         }">

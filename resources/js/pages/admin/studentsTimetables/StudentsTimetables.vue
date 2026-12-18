@@ -1,7 +1,8 @@
 <template>
-    <v-container fluid class="students-timetables-page ma-0 w-100 pa-2">
+    <v-container fluid class="students-timetables-page ma-0 w-100" :class="seppV4 ? 'students-timetables-page--v4 pa-0' : 'pa-2'">
         <div class="students-timetables-shell">
             <AdminSectionHero
+                v-if="!seppV4"
                 class="students-timetables-hero"
                 eyebrow="Stundenpläne"
                 title="SEPP"
@@ -10,7 +11,15 @@
                 :active-section="activeSection"
                 :chips="headerChips" />
 
-            <v-sheet v-if="!automaticTimetableRouteActive" class="st-nav">
+            <AdminSectionSubNavigation
+                v-if="seppV4 && !automaticTimetableRouteActive"
+                v4
+                class="mb-3"
+                aria-label="SEPP-Bereiche"
+                :model-value="activeNavigationKey"
+                :items="v4NavigationItems"
+                @update:model-value="handleNavigation" />
+            <v-sheet v-else-if="!automaticTimetableRouteActive" class="st-nav">
                 <div class="st-nav__buttons">
                     <v-btn
                         v-for="item in navigationItems"
@@ -142,6 +151,7 @@ import { defineAsyncComponent } from 'vue'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import AdminSectionHero from '@/pages/admin/components/AdminSectionHero.vue'
+import AdminSectionSubNavigation from '@/pages/admin/components/AdminSectionSubNavigation.vue'
 import {
     carryForwardSubjectPlan as carryForwardSubjectPlanRoute,
     settings as subjectSettingsRoute,
@@ -180,6 +190,7 @@ const mainSectionKeys = [
 export default {
     components: {
         AdminSectionHero,
+        AdminSectionSubNavigation,
         Timetable,
         TimetableV3,
         TestsV3,
@@ -221,6 +232,9 @@ export default {
         },
         navigationItems() {
             return this.allNavigationItems.filter(item => this.canAccessNavigationItem(item))
+        },
+        v4NavigationItems() {
+            return this.navigationItems.map(({ key, label, icon }) => ({ key, label, icon }))
         },
         allNavigationItems() {
             return [
@@ -299,6 +313,9 @@ export default {
         },
         canManageStudentsTimetables() {
             return this.hasAnyRole(['super_admin', 'admin', 'studentstimetables_admin'])
+        },
+        seppV4() {
+            return this.config?.admin_tile_navigation_enabled === true
         },
         canAccessWeeks() {
             return canAccessSeppWeeks(this.config)
@@ -584,6 +601,29 @@ export default {
     border-radius: 16px;
     background: #ffffff;
     box-shadow: 0 1px 3px rgba(20, 20, 40, 0.08), 0 18px 48px rgba(30, 36, 51, 0.08);
+}
+
+.students-timetables-page--v4 {
+    min-height: 0;
+    background: transparent;
+}
+
+.students-timetables-page--v4 .students-timetables-shell {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.students-timetables-page--v4 .students-timetables-content {
+    margin: 0;
+    padding: 0;
+}
+
+.students-timetables-page--v4 .students-timetables-content > :deep(.v-col) {
+    min-width: 0;
+    padding-inline: 0;
 }
 
 .students-timetables-hero {

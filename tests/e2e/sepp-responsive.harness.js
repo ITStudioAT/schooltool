@@ -152,10 +152,18 @@ if (scenario === 'admin-teaching-semesters') {
         route.path = '/admin/students-timetables/timetable-v3/modules'
         route.params.subsection = 'modules'
         useAdminStore(pinia).config.admin_tile_navigation_enabled = true
+        const timeLabel = minutes => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:00`
+        const periods = Object.fromEntries(Array.from({ length: 13 }, (_, index) => {
+            const start = 650 + index * 50
+            return [index + 3, [{ from: timeLabel(start), until: timeLabel(start + 45) }]]
+        }))
         const grid = Object.fromEntries([1, 2, 3, 4, 5, 6].map(day => [day, {
+            ...periods,
             1: [{ from: '09:00:00', until: '09:45:00' }],
             2: [{ from: '10:00:00', until: '10:45:00' }],
         }]))
+        grid[4][8] = [{ from: '15:00:00', until: '15:20:00' }, { from: '15:30:00', until: '15:45:00' }]
+        delete grid[5][8]
         Object.assign(state, {
             workspaceId: '66666666-6666-4666-8666-666666666666',
             availability: {

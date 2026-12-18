@@ -3648,6 +3648,8 @@ export default {
                 .filter(detail => !this.publishedTimetableDetailIsDistanceLearning(detail))
                 .filter(detail => !this.publishedTimetableDetailIsDateRange(detail))
                 .filter(detail => !this.publishedTimetableDetailIsRecurrence(detail))
+                .filter(detail => !Object.hasOwn(course, 'sepp_week')
+                    || !['A-Woche', 'B-Woche', 'Startwoche fehlt', 'A/B unklar'].includes(detail))
                 .join(' · ')
         },
         publishedTimetableCourseIsDistanceLearning(course, semester = null, hour = null, cellIndex = null) {
@@ -3675,6 +3677,9 @@ export default {
         },
         publishedTimetableCourseRecurrenceLabel(course, semester = null, hour = null, cellIndex = null) {
             const matchingCourseGroup = this.publishedTimetableCourseGroupForCellCourse(course, semester, hour, cellIndex)
+            const fortnightly = [course, matchingCourseGroup].find(group => group && Object.hasOwn(group, 'sepp_week'))
+            if (fortnightly) return fortnightly.recurrence_label
+
             const recurrenceLabels = [
                 course?.recurrence_label,
                 course?.recurrenceLabel,
@@ -4384,7 +4389,8 @@ export default {
             return courseChip?.studentCourseBadge || ''
         },
         savedTimetableCourseDetailLabel(course) {
-            const details = String(course?.details || '')
+            const recurrence = course && Object.hasOwn(course, 'sepp_week') ? course.recurrence_label : ''
+            const details = String(course?.details || '').replace(recurrence, '')
                 .split('·')
                 .map(detail => detail.trim())
                 .filter(Boolean)
@@ -4394,11 +4400,12 @@ export default {
                     .replace(/^(\d+)\s*-\s*wöchig$/iu, '$1w')
                     .replace(/^(\d+)\s*wöchig$/iu, '$1w'))
 
-            if (!details.length) {
+            const labels = [recurrence, ...details].filter(Boolean)
+            if (!labels.length) {
                 return ''
             }
 
-            return `(${details.join(', ')})`
+            return `(${labels.join(', ')})`
         },
         manualCourseSectionKeyForCourseGroup(courseGroup) {
             const courseGroupKey = this.manualCourseGroupKey(courseGroup)

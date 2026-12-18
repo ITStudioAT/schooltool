@@ -26,6 +26,7 @@ use App\Services\StudentsTimetables\StudentTimetablesStudentOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableV2StateService;
 use App\Services\StudentsTimetables\StudentTimetableV3StateService;
 use App\Services\StudentsTimetables\StudentTimetableV4Availability;
+use App\Services\StudentsTimetables\StudentTimetableV4WeekCycle;
 use App\Services\StudentsTimetablesStudentService;
 use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\Eloquent\Builder;
@@ -69,11 +70,13 @@ class StudentsTimetablesController extends Controller
     ): JsonResponse {
         $authUser = $this->studentsTimetablesUser();
 
+        $groups = $rememberedTtEntryService->courseGroupsWithInactiveDatesForUser(
+            $authUser,
+            $service->courseGroupsForUser($authUser),
+        );
+
         return response()->json([
-            'data' => $rememberedTtEntryService->courseGroupsWithInactiveDatesForUser(
-                $authUser,
-                $service->courseGroupsForUser($authUser),
-            ),
+            'data' => StudentTimetableV4WeekCycle::presentForUser($authUser, $groups),
         ]);
     }
 
@@ -304,7 +307,7 @@ class StudentsTimetablesController extends Controller
             );
 
         return response()->json([
-            'data' => $data,
+            'data' => StudentTimetableV4WeekCycle::presentForUser($authUser, $data),
         ]);
     }
 
@@ -352,7 +355,7 @@ class StudentsTimetablesController extends Controller
         }
 
         return response()->json([
-            'data' => $data,
+            'data' => StudentTimetableV4WeekCycle::presentForUser($authUser, $data),
         ]);
     }
 
@@ -391,7 +394,10 @@ class StudentsTimetablesController extends Controller
                 'student_code' => $publishedTimetable->student_code,
                 'student_label' => $publishedTimetable->student_label,
                 'name' => $publishedTimetable->name,
-                'timetable' => is_array($publishedTimetable->timetable) ? $publishedTimetable->timetable : [],
+                'timetable' => StudentTimetableV4WeekCycle::presentForUser(
+                    $authUser,
+                    is_array($publishedTimetable->timetable) ? $publishedTimetable->timetable : [],
+                ),
                 'state' => is_array($publishedTimetable->state) ? $publishedTimetable->state : [],
                 'published_at' => optional($publishedTimetable->published_at)->toIso8601String(),
             ],
@@ -485,14 +491,16 @@ class StudentsTimetablesController extends Controller
             ? $evaluationSettingsService->activeCriteriaForRun($validated['evaluation_criteria'])
             : [];
 
+        $result = $backendSetupService->createInitialBackendTimetable(
+            $authUser,
+            $validated,
+            $overviewService,
+            $evaluationCriteria,
+            $validated['selected_quality_criterion_keys'] ?? [],
+        );
+
         return response()->json([
-            'data' => $backendSetupService->createInitialBackendTimetable(
-                $authUser,
-                $validated,
-                $overviewService,
-                $evaluationCriteria,
-                $validated['selected_quality_criterion_keys'] ?? [],
-            ),
+            'data' => StudentTimetableV4WeekCycle::presentForUser($authUser, $result),
         ]);
     }
 
@@ -740,7 +748,10 @@ class StudentsTimetablesController extends Controller
         $validated['school_name'] = trim((string) ($authUser->selectedSchool?->long_name ?: $authUser->selectedSchool?->short_name));
 
         return pdf()
-            ->view('pdfs.students-timetable-overview', ['data' => $validated])
+            ->view('pdfs.students-timetable-overview', [
+                'data' => $validated,
+                'weekCycle' => StudentTimetableV4WeekCycle::forV4User($authUser),
+            ])
             ->format(Format::A4)
             ->landscape()
             ->margins(top: 8, right: 20, bottom: 8, left: 20, unit: 'mm')

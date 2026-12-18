@@ -893,13 +893,14 @@
                                 <span id="timetable-v3-module-options-title" class="timetable-v3__schedule-mode-title">Optionen</span>
                             </span>
                             <div class="timetable-v3__filter-options">
-                                <v-btn
-                                    v-if="seppV4"
-                                    prepend-icon="mdi-calendar-clock"
-                                    min-height="44"
-                                    variant="outlined"
-                                    :disabled="availabilityControlDisabled"
-                                    @click="openAvailabilityDialog">Freie Zeiten</v-btn>
+                                <template v-if="seppV4">
+                                    <TimetableV4AvailabilityPreview
+                                        v-if="availability"
+                                        ref="availabilityPreview"
+                                        :availability="availability"
+                                        :disabled="availabilityControlDisabled"
+                                        @edit="openAvailabilityDialog" />
+                                </template>
                                 <div v-else class="timetable-v3__filter-option">
                                     <span id="timetable-v3-module-saturday-label" class="timetable-v3__filter-option-label">Sa:</span>
                                     <v-btn-toggle
@@ -1348,13 +1349,14 @@
                         <span id="timetable-v3-options-title" class="timetable-v3__schedule-mode-title">Optionen</span>
                     </span>
                     <div class="timetable-v3__filter-options">
-                        <v-btn
-                            v-if="seppV4"
-                            prepend-icon="mdi-calendar-clock"
-                            min-height="44"
-                            variant="outlined"
-                            :disabled="availabilityControlDisabled"
-                            @click="openAvailabilityDialog">Freie Zeiten</v-btn>
+                        <template v-if="seppV4">
+                            <TimetableV4AvailabilityPreview
+                                v-if="availability"
+                                ref="availabilityPreview"
+                                :availability="availability"
+                                :disabled="availabilityControlDisabled"
+                                @edit="openAvailabilityDialog" />
+                        </template>
                         <div v-else class="timetable-v3__filter-option">
                             <span id="timetable-v3-saturday-filter-label" class="timetable-v3__filter-option-label">
                                 Samstag
@@ -1486,6 +1488,21 @@
                     :week-settings-path="weekSettingsPath"
                     @choose-open-slot="openSlotOfferDialog"
                     @navigate="selectTimetable" />
+
+                <div
+                    v-if="seppV4 && timetableCalculationStatus === 'success' && possibleTimetableCount > 0 && selectedTimetableResult"
+                    class="timetable-v3__calculation-output d-flex justify-end">
+                    <v-btn
+                        color="primary"
+                        variant="outlined"
+                        min-height="44"
+                        prepend-icon="mdi-file-pdf-box"
+                        :disabled="timetablePageLoading"
+                        :loading="pdfExporting"
+                        @click="downloadTimetablePdf(selectedTimetableResult)">
+                        Variante als PDF
+                    </v-btn>
+                </div>
 
                 <section
                     v-if="timetableCalculationStatus === 'success'
@@ -2561,6 +2578,7 @@
             :availability="availability"
             :saving="isSavingState"
             :error="availabilityError"
+            @closed="$refs.availabilityPreview?.focusTrigger()"
             @save="saveWeeklyAvailability" />
     </v-sheet>
 </template>
@@ -2575,6 +2593,7 @@ import {
 import TimetableV3PossibleTimetables from './TimetableV3PossibleTimetables.vue'
 import { canAccessSeppWeeks, SEPP_WEEKS_PATH } from '../weeks/seppWeeksAccess'
 import TimetableV4AvailabilityDialog from './TimetableV4AvailabilityDialog.vue'
+import TimetableV4AvailabilityPreview from './TimetableV4AvailabilityPreview.vue'
 import {
     overviewPdf as downloadStudentTimetableOverviewPdf,
     impersonateStudent as openStudentTimetableView,
@@ -3818,6 +3837,7 @@ export default {
     components: {
         TimetableV3PossibleTimetables,
         TimetableV4AvailabilityDialog,
+        TimetableV4AvailabilityPreview,
     },
 
     data() {
@@ -5053,7 +5073,8 @@ export default {
                 entry?.name || courseGroup.course_title || courseGroup.title || code || 'Unterricht',
                 code,
             ).toLocaleUpperCase('de-AT')
-            const recurrenceLabel = String(courseGroup.recurrence_label || '').trim().slice(0, 80)
+            const rawRecurrence = String(courseGroup.recurrence_label || '').trim()
+            const recurrenceLabel = (this.seppV4 ? rawRecurrence.replace(/^2-wöchig · .+$/u, '2-wöchig') : rawRecurrence).slice(0, 80)
             const details = recurrenceLabel.toLocaleLowerCase('de-AT') === '1-wöchig'
                 ? ''
                 : recurrenceLabel
@@ -5074,8 +5095,7 @@ export default {
                 recurrence_interval: Number(courseGroup.recurrence_interval || 0) || null,
             }
         },
-        manualTimetablePdfPayload() {
-            const timetable = this.adoptionDisplayedTimetable || { slots: {} }
+        manualTimetablePdfPayload(timetable = this.adoptionDisplayedTimetable || { slots: {} }) {
             const hours = this.manualTimetablePdfHours(timetable)
             const weekdays = MANUAL_TIMETABLE_PDF_WEEKDAYS.filter(weekday => weekday.value !== 6
                 || hours.some(hour => this.manualTimetablePdfEntriesForCell(timetable, weekday.value, hour).length))
@@ -5150,7 +5170,10 @@ export default {
                 }],
             }
         },
-        async downloadManualTimetablePdf() {
+        downloadManualTimetablePdf() {
+            return this.downloadTimetablePdf()
+        },
+        async downloadTimetablePdf(timetable) {
             if (this.pdfExporting) return
 
             this.pdfExporting = true
@@ -5158,14 +5181,14 @@ export default {
             try {
                 const response = await axios.post(
                     downloadStudentTimetableOverviewPdf.url(),
-                    this.manualTimetablePdfPayload(),
+                    this.manualTimetablePdfPayload(timetable),
                     { responseType: 'blob' },
                 )
                 const blob = response.data instanceof Blob
                     ? response.data
                     : new Blob([response.data], { type: 'application/pdf' })
                 const filename = this.fileNameFromContentDisposition(response?.headers?.['content-disposition'])
-                    || 'manueller-stundenplan.pdf'
+                    || (timetable ? 'stundenplan-variante.pdf' : 'manueller-stundenplan.pdf')
 
                 this.downloadBlob(blob, filename)
             } catch (error) {

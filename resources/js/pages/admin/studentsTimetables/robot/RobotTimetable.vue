@@ -6657,6 +6657,10 @@ export default {
             return weekMarkers.length === 1 ? weekMarkers[0] : ''
         },
         courseGroupWeekMarkerValue(courseGroup) {
+            if (courseGroup && Object.hasOwn(courseGroup, 'sepp_week')) {
+                return courseGroup.recurrence_label
+            }
+
             const interval = this.courseGroupWeekInterval(courseGroup)
 
             return interval ? `${interval}-w` : ''

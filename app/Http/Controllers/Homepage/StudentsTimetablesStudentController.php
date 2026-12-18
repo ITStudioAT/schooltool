@@ -22,6 +22,7 @@ use App\Services\StudentsTimetables\StudentTimetableEvaluationSettingsService;
 use App\Services\StudentsTimetables\StudentTimetableOverviewService;
 use App\Services\StudentsTimetables\StudentTimetablesStudentOverviewService;
 use App\Services\StudentsTimetables\StudentTimetableV3StudentInformationService;
+use App\Services\StudentsTimetables\StudentTimetableV4WeekCycle;
 use App\Services\StudentsTimetablesStudentService;
 use Carbon\Carbon;
 use Closure;
@@ -290,7 +291,10 @@ class StudentsTimetablesStudentController extends Controller
         $validated['school_name'] = trim((string) ($authUser->selectedSchool?->long_name ?: $authUser->selectedSchool?->short_name));
 
         return pdf()
-            ->view('pdfs.students-timetable-overview', ['data' => $validated])
+            ->view('pdfs.students-timetable-overview', [
+                'data' => $validated,
+                'weekCycle' => StudentTimetableV4WeekCycle::forV4User($authUser),
+            ])
             ->format(Format::A4)
             ->landscape()
             ->margins(top: 8, right: 20, bottom: 8, left: 20, unit: 'mm')
@@ -480,7 +484,7 @@ class StudentsTimetablesStudentController extends Controller
 
         return response()->json([
             'data' => [
-                ...$result,
+                ...StudentTimetableV4WeekCycle::presentForUser($authUser, $result),
                 'school_hours' => SchoolHourResource::collection($schoolHourService->listForUser($authUser)),
             ],
         ]);
@@ -855,7 +859,7 @@ class StudentsTimetablesStudentController extends Controller
                 'main_module_selection_groups',
             ]);
 
-        return $summary;
+        return StudentTimetableV4WeekCycle::presentForUser($user, $summary);
     }
 
     private function isQueueWorking(): bool

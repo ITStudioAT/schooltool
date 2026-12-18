@@ -2485,6 +2485,10 @@ function savedTimetableForManualEditor(timetable, source) {
                             module_code: code,
                             recurrence_interval: Number(course?.recurrence_interval || 0) || null,
                             recurrence_label: String(course?.recurrence_label || course?.details || '').trim(),
+                            ...(Object.hasOwn(course || {}, 'sepp_week') ? {
+                                sepp_week: course.sepp_week,
+                                sepp_week_problem: course.sepp_week_problem,
+                            } : {}),
                             starts_at: startsAt,
                             subject: code,
                             weekday,

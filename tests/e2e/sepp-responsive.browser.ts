@@ -118,7 +118,7 @@ for (const viewport of viewports) {
             })
         }
 
-        if (viewport.width === 1280) {
+        if ([390, 1280].includes(viewport.width)) {
             test('shows and opens Weeks only for Superadmin and TT-Admin', async ({ page }) => {
                 test.setTimeout(60_000)
                 await page.route('https://**', route => route.abort())
@@ -138,15 +138,18 @@ for (const viewport of viewports) {
                     await page.goto(`/?scenario=admin-week-menu&role=${role}`, { waitUntil: 'domcontentloaded' })
                     await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
                     await expect(page.getByRole('heading', { name: 'Erste Schulwoche' })).toBeVisible()
-                    const tabs = page.locator('.st-nav__buttons').getByRole('button')
+                    const navigation = page.getByRole('navigation', { name: 'SEPP-Bereiche' })
+                    const tabs = navigation.getByRole('button')
                     await expect(tabs.nth(5)).toHaveText('Lehrer:innen')
                     await expect(tabs.nth(6)).toHaveText('Wochen')
+                    await expect(tabs.nth(6)).toHaveAttribute('aria-pressed', 'true')
+                    await expectContainedLayout(page)
                 }
                 expect(weekRequests).toBe(2)
                 for (const context of ['role=admin', 'role=studentstimetables_moderator', 'role=studentstimetables_admin&classic']) {
                     await page.goto(`/?scenario=admin-week-menu&${context}`, { waitUntil: 'domcontentloaded' })
                     await expect(page).toHaveURL(/\/admin\/students-timetables\/timetable-v3\/overview$/)
-                    await expect(page.getByText('Wochen', { exact: true })).toHaveCount(0)
+                    await expect(page.getByRole('button', { name: 'Wochen', exact: true })).toHaveCount(0)
                     await expect(page.getByRole('heading', { name: 'Erste Schulwoche' })).toHaveCount(0)
                 }
                 expect(weekRequests).toBe(2)
@@ -424,6 +427,35 @@ for (const viewport of viewports) {
                 await expect(toggle).toHaveCount(0)
             })
 
+            test('exports the selected V4 variant without saving it as the manual timetable', async ({ page }) => {
+                test.setTimeout(60_000)
+                await page.route('https://**', route => route.abort())
+                await page.route('**/api/admin/students-timetables/overview/pdf', async route => {
+                    await route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n' })
+                })
+                const writes: string[] = []
+                page.on('request', request => {
+                    const path = new URL(request.url()).pathname
+                    if (path.startsWith('/api/') && !['GET', 'HEAD'].includes(request.method())) writes.push(path)
+                })
+                await page.goto('/?scenario=admin-creation&open-slots', { waitUntil: 'domcontentloaded' })
+                await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                const result = page.getByRole('region', { name: /Stundenplan \d von 2/ })
+                await result.getByRole('button', { name: 'Nächster Stundenplan' }).click()
+                await expect(result.getByRole('heading', { name: 'Stundenplan 2 von 2' })).toBeVisible()
+
+                const requestPromise = page.waitForRequest('**/api/admin/students-timetables/overview/pdf')
+                const downloadPromise = page.waitForEvent('download')
+                await page.getByRole('button', { name: 'Variante als PDF' }).click()
+                const payload = (await requestPromise).postDataJSON()
+                const hours = payload.semesters[0].weeks[0].hours.map((row: { hour: number }) => row.hour)
+                expect(hours).toContain(11)
+                expect(hours).not.toContain(10)
+                expect((await downloadPromise).suggestedFilename()).toBe('stundenplan-variante.pdf')
+                expect(writes).toEqual(['/api/admin/students-timetables/overview/pdf'])
+                await expect(result.getByRole('heading', { name: 'Stundenplan 2 von 2' })).toBeVisible()
+            })
+
             test('previews only conflict-free student offerings in empty V4 slots', async ({ page }, testInfo) => {
                 test.setTimeout(60_000)
                 await page.route('https://**', route => route.abort())
@@ -558,7 +590,7 @@ for (const viewport of viewports) {
         }
 
         if ([390, 1280].includes(viewport.width)) {
-            test('Freie Zeiten saves day and individual lesson changes and restores them on reload', async ({ page }) => {
+            test('Freie Zeiten saves day and individual lesson changes and restores them on reload', async ({ page }, testInfo) => {
                 test.setTimeout(60_000)
                 const errors: string[] = []
                 page.on('pageerror', error => errors.push(error.message))
@@ -574,14 +606,26 @@ for (const viewport of viewports) {
                     } } })
                 })
                 await page.goto('/?scenario=admin-availability', { waitUntil: 'domcontentloaded' })
-                await page.getByRole('button', { name: 'Freie Zeiten', exact: true }).click()
+                await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                const trigger = page.getByRole('button', { name: 'Freie Zeiten bearbeiten' })
+                const preview = page.getByRole('list', { name: 'Wochenübersicht der buchbaren Stunden' })
+                await expect(preview.getByRole('listitem')).toHaveCount(6)
+                await expect(preview.getByRole('img')).toHaveCount(90)
+                await expect(preview.getByRole('img', { name: 'Samstag, 1. Stunde, 09:00–09:45, Gesperrt' })).toBeVisible()
+                await expect(preview.getByRole('img', { name: 'Freitag, 8. Stunde, Keine Stunde' })).toBeVisible()
+                await trigger.press('Enter')
                 const dialog = page.getByRole('dialog', { name: 'Freie Zeiten' })
+                const rows = dialog.getByRole('table').getByRole('row')
+                await expect(rows).toHaveCount(16)
+                await expect(rows.first().getByRole('columnheader')).toHaveCount(7)
+                await expect(dialog.getByRole('button', { name: 'Donnerstag, 8. Stunde, 15:00–15:20, 15:30–15:45' })).toBeVisible()
+                await expect(rows.last().getByRole('button', { name: /^Samstag, 15\. Stunde/ })).toBeVisible()
                 const firstSaturday = dialog.getByRole('button', { name: 'Samstag, 1. Stunde, 09:00–09:45' })
                 const secondSaturday = dialog.getByRole('button', { name: 'Samstag, 2. Stunde, 10:00–10:45' })
-                await expect(firstSaturday).toHaveText(/Gesperrt/)
+                await expect(firstSaturday).toHaveAttribute('aria-pressed', 'false')
                 await dialog.getByRole('button', { name: 'Samstag: ganzen Tag freigeben' }).click()
-                await expect(firstSaturday).toHaveText(/Buchbar/)
-                await expect(secondSaturday).toHaveText(/Buchbar/)
+                await expect(firstSaturday).toHaveAttribute('aria-pressed', 'true')
+                await expect(secondSaturday).toHaveAttribute('aria-pressed', 'true')
                 await dialog.getByRole('button', { name: 'Samstag: ganzen Tag sperren' }).click()
                 await secondSaturday.click()
                 await expect(firstSaturday).toHaveAttribute('aria-pressed', 'false')
@@ -590,12 +634,17 @@ for (const viewport of viewports) {
                 const bounds = await dialog.boundingBox()
                 expect(bounds?.x).toBeGreaterThanOrEqual(0)
                 expect((bounds?.x ?? 0) + (bounds?.width ?? 0)).toBeLessThanOrEqual(viewport.width)
+                await dialog.screenshot({ path: testInfo.outputPath('sepp-freie-zeiten-dialog.png'), animations: 'disabled' })
                 await dialog.getByRole('button', { name: 'Speichern' }).click()
                 await expect(dialog).toBeHidden()
+                await expect(trigger).toBeFocused()
                 await page.reload({ waitUntil: 'domcontentloaded' })
-                await page.getByRole('button', { name: 'Freie Zeiten', exact: true }).click()
-                await expect(firstSaturday).toHaveText(/Gesperrt/)
-                await expect(secondSaturday).toHaveText(/Buchbar/)
+                await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+                await expect(preview.getByRole('img', { name: 'Samstag, 2. Stunde, 10:00–10:45, Buchbar' })).toBeVisible()
+                await preview.screenshot({ path: testInfo.outputPath('sepp-freie-zeiten-vorschau.png'), animations: 'disabled' })
+                await trigger.click()
+                await expect(firstSaturday).toHaveAttribute('aria-pressed', 'false')
+                await expect(secondSaturday).toHaveAttribute('aria-pressed', 'true')
                 expect(errors).toEqual([])
             })
 
@@ -863,7 +912,10 @@ for (const viewport of viewports) {
         })
 
         test('shared timetable scrolls within its container and navigates', async ({ page }) => {
-            await page.goto('/?scenario=shared-timetable')
+            test.setTimeout(60_000)
+            await page.route('https://**', route => route.abort())
+            await page.goto('/?scenario=shared-timetable', { waitUntil: 'domcontentloaded' })
+            await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
             await expect(page.getByRole('heading', { name: 'Stundenplan 1 von 2' })).toBeVisible()
             await expectContainedLayout(page)
             await page.getByRole('button', { name: 'Nächster Stundenplan' }).click()
