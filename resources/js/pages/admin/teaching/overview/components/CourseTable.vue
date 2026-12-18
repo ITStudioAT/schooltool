@@ -116,6 +116,7 @@
                                     class="course-table-date-col"
                                     :class="[
                                         {
+                                            'course-table-date-col--with-view-switch': v4Layout && attendanceVisible,
                                             'course-table-date-col--free': isFreeCourseDate(courseDate),
                                             'course-table-date-col--completed': courseDateHeaderStatus.get(courseDate)?.completionLabel,
                                             'course-table-date-col--warning': pastCourseDateWarnings.has(courseDate),
@@ -123,6 +124,20 @@
                                         courseDateColumnMarkingClass(courseDate),
                                     ]">
                                     <div class="course-table-date-header">
+                                        <div v-if="v4Layout && attendanceVisible" class="course-table-date-view-switch"
+                                            role="group" :aria-label="`Kursansicht für ${compactCourseDateTitle(courseDate)}`">
+                                            <button
+                                                v-for="option in courseDateViews"
+                                                :key="option.view"
+                                                type="button"
+                                                :aria-label="`${option.label} für ${compactCourseDateTitle(courseDate)}`"
+                                                :title="`${option.label} für ${compactCourseDateTitle(courseDate)}`"
+                                                :aria-pressed="tableView === option.view"
+                                                :disabled="viewSwitchDisabled"
+                                                @click.stop="switchCourseDateView(option.view, courseDate)">
+                                                <v-icon :icon="option.icon" size="14" aria-hidden="true" />
+                                            </button>
+                                        </div>
                                         <span
                                             v-if="outlinedCourseDateKey && normalizeDateKey(courseDate.date) === outlinedCourseDateKey"
                                             class="course-table-date-current-label">
@@ -2808,6 +2823,10 @@ import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExercise
 import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 
 const tableMarkingColors = new Set(['blue', 'green', 'orange', 'purple', 'red'])
+const courseDateViews = [
+    { view: 'entries', label: 'Tabelle', icon: 'mdi-table-large' },
+    { view: 'attendance', label: 'Anwesenheiten', icon: 'mdi-account-check' },
+]
 const ItsRichTextEditor = defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue'))
 const CurriculumPdfPreview = defineAsyncComponent(() => import('@/pages/admin/teaching/curricula/CurriculumPdfPreview.vue'))
 const courseContentAllowedTags = new Set([
@@ -2830,10 +2849,11 @@ function courseTableEntry(entry, source) {
 export default {
     components: { ItsGridBox, ItsRichTextEditor, CourseStudentNotes, CourseGamesRow, CourseStudentIndicators, CourseStudentPerformance, CurriculumPdfPreview, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge, WorkContextCopy, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, SokratesWarningCopy, EduflowWarningDispatch },
 
-    emits: ['update:activeSemester', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
+    emits: ['update:activeSemester', 'change-view', 'manage-curriculum', 'entry-created', 'entry-creation-closed'],
 
     props: {
         v4Layout: Boolean,
+        viewSwitchDisabled: Boolean,
         entryCreationStudent: {
             type: Object,
             default: null,
@@ -2861,6 +2881,7 @@ export default {
             entryCreationDate: '',
             courseTableDrag: null,
             courseTableDragClickPending: false,
+            courseDateViewAnchorKey: null,
             deadlineNow: Date.now(),
             deadlineClockInterval: null,
             assessmentQuestionDetails: {},
@@ -3078,7 +3099,10 @@ export default {
             },
         },
         attendanceVisible(visible) {
-            if (!visible) this.tableView = 'entries'
+            if (!visible) {
+                this.courseDateViewAnchorKey = null
+                this.tableView = 'entries'
+            }
         },
         workSaving(busy) {
             if (!busy) return
@@ -3111,10 +3135,12 @@ export default {
             this.scrollToInitialCourseDate()
         },
         activeSemester() {
+            this.courseDateViewAnchorKey = null
             this.entryTransfer = null
             if (this.entryDialog?.withoutColumn) this.closeEntryDialog()
         },
         'selected_course.id'() {
+            this.courseDateViewAnchorKey = null
             this.entryTransfer = null
             if (this.entryDialog?.withoutColumn) this.closeEntryDialog()
         },
@@ -3144,6 +3170,7 @@ export default {
     },
 
     computed: {
+        courseDateViews: () => courseDateViews,
         courseTableDataLoading() {
             return Boolean(this.courseTableDataRequestPromise && this.selected_course?.id
                 && String(this.courseTableDataRequestCourseId) === String(this.selected_course.id))
@@ -7528,23 +7555,42 @@ export default {
             event.preventDefault()
             event.stopPropagation()
         },
+        async switchCourseDateView(view, courseDate) {
+            if (this.viewSwitchDisabled || view === this.tableView) return
+
+            const dateKey = this.courseDateScrollKey(courseDate)
+            this.courseDateViewAnchorKey = dateKey
+            this.$emit('change-view', view)
+            await this.$nextTick()
+
+            if (this.tableView !== view || this.courseDateViewAnchorKey !== dateKey) return
+
+            const column = this.scrollToCourseDateColumn(dateKey)
+            column?.querySelector('.course-table-date-view-switch [aria-pressed="true"]')?.focus({ preventScroll: true })
+        },
         scrollToInitialCourseDate() {
             this.$nextTick(() => {
-                const scrollContainer = this.$refs.courseTableScroll
-                const targetCourseDate = this.targetInitialScrollCourseDate()
-                if (!scrollContainer || !targetCourseDate) return
+                if (this.courseDateViewAnchorKey && this.scrollToCourseDateColumn(this.courseDateViewAnchorKey)) return
 
-                const targetKey = this.courseDateScrollKey(targetCourseDate)
-                const targetColumn = Array.from(scrollContainer.querySelectorAll('[data-course-date-key]'))
-                    .find((element) => element.dataset.courseDateKey === targetKey)
-                if (!targetColumn) return
-                const studentColumnWidth = scrollContainer.querySelector('.course-table-student-col')?.offsetWidth || 0
-
-                scrollContainer.scrollLeft = Math.max(
-                    targetColumn.offsetLeft - ((scrollContainer.clientWidth + studentColumnWidth) / 2) + (targetColumn.offsetWidth / 2),
-                    0,
-                )
+                const target = this.targetInitialScrollCourseDate()
+                if (target) this.scrollToCourseDateColumn(this.courseDateScrollKey(target))
             })
+        },
+        scrollToCourseDateColumn(dateKey) {
+            const scrollContainer = this.$refs.courseTableScroll
+            if (!scrollContainer) return null
+
+            const column = Array.from(scrollContainer.querySelectorAll('[data-course-date-key]'))
+                .find((element) => element.dataset.courseDateKey === dateKey)
+            if (!column) return null
+
+            const studentColumnWidth = scrollContainer.querySelector('.course-table-student-col')?.offsetWidth || 0
+            scrollContainer.scrollLeft = Math.max(
+                column.offsetLeft - ((scrollContainer.clientWidth + studentColumnWidth) / 2) + (column.offsetWidth / 2),
+                0,
+            )
+
+            return column
         },
         courseDateScrollKey(courseDate) {
             return `course-date-${courseDate?.id || this.normalizeDateKey(courseDate?.date) || 'unknown'}`
@@ -7829,6 +7875,12 @@ export default {
     width: 88px;
 }
 
+.course-table-title-row .course-table-date-col--with-view-switch {
+    --course-table-date-view-switch-height: 24px;
+
+    padding-block-start: calc(var(--course-table-date-view-switch-height) + 4px);
+}
+
 .course-table-date-attendance-summary {
     color: #475569;
     font-size: 0.72rem;
@@ -7865,6 +7917,44 @@ export default {
     display: flex;
     flex-direction: column;
     text-align: center;
+}
+
+.course-table-date-view-switch {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+    border-block-end: 1px solid var(--v4-line, #cbd5e1);
+    background: var(--v4-card, #fff);
+    color: var(--v4-ink, #172033);
+}
+
+.course-table-date-view-switch button {
+    display: grid;
+    height: var(--course-table-date-view-switch-height);
+    place-items: center;
+    cursor: pointer;
+}
+
+.course-table-date-view-switch button + button {
+    border-inline-start: 1px solid var(--v4-line, #cbd5e1);
+}
+
+.course-table-date-view-switch button[aria-pressed='true'] {
+    background: var(--v4-teaching-tint, #eaf3fa);
+    color: var(--v4-teaching-ink, #205576);
+    box-shadow: inset 0 -2px currentColor;
+}
+
+.course-table-date-view-switch button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.course-table-date-view-switch button:disabled {
+    cursor: default;
+    opacity: 0.6;
 }
 
 .course-table-date-current-label {
@@ -9875,7 +9965,7 @@ button.course-table-curriculum-file-name:disabled {
 
     .course-table th,
     .course-table td {
-        padding: 8px 6px;
+        padding-inline: 6px;
     }
 }
 

@@ -241,6 +241,59 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount(); vi.useRealTimers() }
     })
 
+    it('switches views at the same lesson, restores focus, and hides the switches when unavailable', async () => {
+        const { wrapper, courses } = mountCompletionTable(true)
+        const dateSelector = '[data-course-date-key="course-date-8"]'
+        const switchSelector = '[role="group"][aria-label^="Kursansicht für"]'
+        const button = (label: string) => wrapper.get<HTMLButtonElement>(`${dateSelector} button[aria-label^="${label} für"]`)
+
+        try {
+            courses.selected_course.course_dates = [
+                { id: 1, date: '2026-10-12' },
+                { id: 8, date: '2026-10-19' },
+            ] as never
+            await flushPromises()
+            expect(wrapper.find(switchSelector).exists()).toBe(false)
+
+            await wrapper.setProps({ v4Layout: true })
+            expect(wrapper.findAll(switchSelector)).toHaveLength(2)
+            const scroll = wrapper.get('.course-table-scroll').element
+            Object.defineProperty(scroll, 'clientWidth', { value: 330 })
+            Object.defineProperty(wrapper.get('.course-table-student-col').element, 'offsetWidth', { value: 130 })
+            const column = wrapper.get(dateSelector).element
+            Object.defineProperties(column, { offsetLeft: { value: 760 }, offsetWidth: { value: 90 } })
+
+            await wrapper.setProps({ viewSwitchDisabled: true })
+            expect(button('Anwesenheiten').element.disabled).toBe(true)
+            await wrapper.setProps({ viewSwitchDisabled: false })
+
+            expect(button('Tabelle').attributes('aria-pressed')).toBe('true')
+
+            await button('Anwesenheiten').trigger('click')
+            await flushPromises()
+            expect(button('Anwesenheiten').attributes('aria-pressed')).toBe('true')
+            expect(document.activeElement).toBe(button('Anwesenheiten').element)
+            expect(scroll.scrollLeft).toBe(575)
+
+            await button('Tabelle').trigger('click')
+            await flushPromises()
+            expect(button('Tabelle').attributes('aria-pressed')).toBe('true')
+            expect(document.activeElement).toBe(button('Tabelle').element)
+            expect(scroll.scrollLeft).toBe(575)
+
+            courses.selected_course.course_dates.unshift({ id: 2, date: '2026-10-05' } as never)
+            scroll.scrollLeft = 0
+            await flushPromises()
+            expect(scroll.scrollLeft).toBe(575)
+
+            useAdminStore().config = { user: { teaching_show_attendance: false } } as never
+            await flushPromises()
+            expect(wrapper.find(switchSelector).exists()).toBe(false)
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
     function mountCompletionTable(attachToBody = false, renderActionButtons = false, renderTooltips = false, renderCreationFields = false) {
         const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: action => !['setCompletion', 'updateNetworkTestSummary'].includes(action) })
         const date = { id: 1, date: '2026-10-12' }
@@ -257,7 +310,10 @@ describe('CourseTable manual work completion', () => {
             emits: ['update:modelValue'],
             template: '<input :aria-label="label" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
         }
-        const wrapper = mount(CourseTable, { ...(attachToBody ? { attachTo: document.body } : {}), props: { view: 'entries' }, global: {
+        const wrapper = mount(CourseTable, { ...(attachToBody ? { attachTo: document.body } : {}), props: {
+            view: 'entries',
+            onChangeView: (view: string) => wrapper.setProps({ view }),
+        }, global: {
             plugins: [pinia, createVuetify({ components: { VBtn, VBtnToggle, VTextField, ...(renderTooltips ? { VTooltip } : {}) } })],
             components: {
                 'v-btn': VBtn, 'v-btn-toggle': VBtnToggle,
@@ -7921,10 +7977,17 @@ describe('CourseTable', () => {
     })
 
     it('centers the initial date in the visible area beside the fixed student column on a narrow table', () => {
+        const methods = (CourseTable as any).methods
         const targetColumn = { dataset: { courseDateKey: 'course-date-1' }, offsetLeft: 120, offsetWidth: 620 }
         const scrollContainer = { clientWidth: 328, scrollLeft: 0, querySelectorAll: () => [targetColumn], querySelector: () => ({ offsetWidth: 120 }) }
-        const context = { $nextTick: (callback: () => void) => callback(), $refs: { courseTableScroll: scrollContainer }, targetInitialScrollCourseDate: () => ({ id: 1 }), courseDateScrollKey: () => 'course-date-1' }
-        ;(CourseTable as any).methods.scrollToInitialCourseDate.call(context)
+        const context = {
+            $nextTick: (callback: () => void) => callback(),
+            $refs: { courseTableScroll: scrollContainer },
+            targetInitialScrollCourseDate: () => ({ id: 1 }),
+            courseDateScrollKey: methods.courseDateScrollKey,
+            scrollToCourseDateColumn: methods.scrollToCourseDateColumn,
+        }
+        methods.scrollToInitialCourseDate.call(context)
         expect(scrollContainer.scrollLeft).toBe(206)
     })
 

@@ -74,6 +74,60 @@ describe('Teaching overview controls', () => {
         }
     })
 
+    it('synchronizes date and toolbar navigation while keeping the V4 table mounted', async () => {
+        setActivePinia(createPinia())
+        const courseStore = useCourseStore()
+        courseStore.selected_course = { id: 18, details_loaded: true, course_dates: [] } as any
+        const replace = vi.fn().mockResolvedValue(undefined)
+        const CourseTable = {
+            name: 'CourseTable',
+            props: ['view'],
+            emits: ['change-view'],
+            template: '<div />',
+        }
+        const wrapper = shallowMount({
+            ...Overview,
+            components: { ...(Overview as any).components, CourseTable },
+        }, {
+            props: { v4CourseLayout: true },
+            global: {
+                mocks: { $route: { path: '/admin/teaching', query: { course: '18', panel: 'table' } }, $router: { replace } },
+                stubs: {
+                    'v-row': { template: '<div><slot /></div>' },
+                    'v-col': { template: '<div><slot /></div>' },
+                    'v-btn-toggle': {
+                        name: 'CourseToolbar',
+                        props: ['modelValue'],
+                        emits: ['update:modelValue'],
+                        template: '<div><slot /></div>',
+                    },
+                },
+            },
+        })
+
+        try {
+            const table = wrapper.getComponent(CourseTable)
+            const toolbar = wrapper.getComponent({ name: 'CourseToolbar' })
+            expect(table.props('view')).toBe('entries')
+
+            table.vm.$emit('change-view', 'attendance')
+            await nextTick()
+            expect(wrapper.getComponent(CourseTable).vm).toBe(table.vm)
+            expect(table.props('view')).toBe('attendance')
+            expect(toolbar.props('modelValue')).toBe('attendance')
+            expect(replace).toHaveBeenLastCalledWith({
+                path: '/admin/teaching', query: { course: '18', panel: 'attendance' },
+            })
+
+            toolbar.vm.$emit('update:modelValue', 'table')
+            await nextTick()
+            expect(wrapper.getComponent(CourseTable).vm).toBe(table.vm)
+            expect(table.props('view')).toBe('entries')
+        } finally {
+            wrapper.unmount()
+        }
+    })
+
     it('keeps the timetable grid rows stable before and after clearing a selected course', async () => {
         setActivePinia(createPinia())
         const courseStore = useCourseStore()
@@ -490,9 +544,6 @@ describe('Teaching overview controls', () => {
         expect(source).not.toContain('<v-row v-if="show_students">')
         expect(source).toContain(':md="[\'attendance\', \'dates\', \'table\'].includes(secondaryOverviewPanelSelection) ? 12 : 8"')
         expect(source).toContain('v-if="secondaryOverviewPanelSelection === \'dates\'"')
-        expect(source).toContain('v-if="secondaryOverviewPanelSelection === \'table\'"')
-        expect(source).toContain('view="entries"')
-        expect(source).toContain('view="attendance"')
         expect(source).toContain(':active-semester="activeSemester"')
         expect(source).toContain(':semester-two-start-date="sem2StartDate"')
     })

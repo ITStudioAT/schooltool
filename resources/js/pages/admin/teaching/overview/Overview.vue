@@ -89,23 +89,16 @@
             </v-col>
         </v-row>
 
-        <v-row v-if="secondaryOverviewPanelSelection === 'table'" :class="v4CourseLayout ? 'mt-0' : 'mt-n6'">
+        <v-row v-if="['table', 'attendance'].includes(secondaryOverviewPanelSelection)" :class="v4CourseLayout ? 'mt-0' : 'mt-n6'">
             <v-col>
                 <CourseTable
-                    view="entries"
+                    :key="v4CourseLayout ? 'course-table' : secondaryOverviewPanelSelection"
+                    :view="secondaryOverviewPanelSelection === 'attendance' ? 'attendance' : 'entries'"
                     :v4-layout="v4CourseLayout"
+                    :view-switch-disabled="isControlLocked"
                     v-model:active-semester="courseTableSemester"
+                    @change-view="functionalPanelSelection = $event === 'attendance' ? 'attendance' : 'table'"
                     @manage-curriculum="startCurriculumEdit"
-                    :semester-two-start-date="sem2StartDate" />
-            </v-col>
-        </v-row>
-
-        <v-row v-if="secondaryOverviewPanelSelection === 'attendance'" :class="v4CourseLayout ? 'mt-0' : 'mt-n6'">
-            <v-col>
-                <CourseTable
-                    view="attendance"
-                    :v4-layout="v4CourseLayout"
-                    v-model:active-semester="courseTableSemester"
                     :semester-two-start-date="sem2StartDate" />
             </v-col>
         </v-row>
