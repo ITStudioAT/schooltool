@@ -2,7 +2,7 @@
     <v-dialog :model-value="true" :persistent="saving || changed || Boolean(drag)" max-width="940"
         aria-labelledby="matura-desk-layout-heading" :theme="colorScheme === 'navy' ? 'dark' : undefined"
         @update:model-value="!$event && emit('close')">
-        <v-card :data-admin-color-scheme="colorScheme" class="admin-tile-panel" @keydown.esc.capture="finishRepeatedPlacement">
+        <v-card :data-admin-color-scheme="colorScheme" class="admin-tile-panel" @keydown.esc.capture="finishMode">
             <v-card-title id="matura-desk-layout-heading" tag="h2" class="text-wrap">Tischordnung · {{ room.name }}</v-card-title>
             <v-card-text class="matura-desk-content">
                 <v-alert v-if="error" type="error" variant="tonal" role="alert" class="mb-3">
@@ -12,23 +12,28 @@
                 <p v-if="loading" role="status">Tischordnung wird geladen …</p>
                 <template v-if="layout">
                     <p id="matura-desk-grid-help" class="mb-3">
-                        Tische ins Raster ziehen oder auswählen und ein Feld anklicken. Freie Felder lassen Platz für Gänge.
-                        Ein Doppelklick auf einen Tischtyp aktiviert das Mehrfachplatzieren.
-                        Mit den Pfeiltasten und Enter geht es auch per Tastatur.
+                        <template v-if="selectingSeats">Klicke auf die Sitzplätze, die für die Matura genutzt werden können.</template>
+                        <template v-else-if="removingDesks">Klicke auf die Tische, die du entfernen möchtest.</template>
+                        <template v-else>
+                            Wähle einen Tischtyp und klicke auf freie Felder. Du kannst Tische auch ziehen oder mit den Pfeiltasten und Enter setzen.
+                        </template>
+                        Erneutes Anklicken des Schalters oder Esc beendet den Modus.
                     </p>
                     <div class="matura-desk-toolbar mb-3">
-                        <div class="matura-desk-toolbar-group" role="group" aria-label="Tische platzieren">
+                        <div class="matura-desk-toolbar-group" role="group" aria-label="Werkzeuge für die Tischordnung">
                             <v-btn v-for="seats in [1, 2]" :key="seats" type="button" variant="outlined" height="44"
                                 class="text-none matura-desk-tool" :disabled="saving"
                                 :aria-pressed="pick?.index === null && pick.seats === seats"
-                                @pointerdown="startDrag($event, paletteDesk(seats))" @click="selectDesk(newDesk(seats))"
-                                @dblclick="selectDesk({ ...newDesk(seats), repeat: true })">
+                                @pointerdown="startDrag($event, paletteDesk(seats))" @click="togglePlacement(seats)">
                                 {{ seatLabel(seats) }}
                             </v-btn>
-                            <v-btn v-if="pick?.repeat" type="button" variant="text" height="44" class="text-none"
-                                aria-label="Mehrfachplatzierung beenden" @click="finishRepeatedPlacement">
-                                Beenden
+                            <v-btn type="button" :variant="selectingSeats ? 'tonal' : 'outlined'" height="44" class="text-none"
+                                :aria-pressed="selectingSeats" :disabled="saving || Boolean(drag)" @click="toggleMode('seats')">
+                                Belegbare Sitzplätze
                             </v-btn>
+                            <v-btn type="button" :variant="removingDesks ? 'tonal' : 'outlined'" height="44"
+                                class="text-none" color="error" :aria-pressed="removingDesks" :disabled="saving || Boolean(drag)"
+                                @click="toggleMode('remove')">Tische entfernen</v-btn>
                         </div>
                         <div class="matura-desk-toolbar-group" role="group" aria-label="Rastergröße">
                             <label>Spalten <input type="number" step="1" :min="minimum" :max="maximum"
@@ -41,27 +46,39 @@
                         <span class="text-body-2">
                             {{ seatCount }} {{ seatCount === 1 ? 'Sitzplatz' : 'Sitzplätze' }} ·
                             {{ layout.desks.length }} {{ layout.desks.length === 1 ? 'Tisch' : 'Tische' }}
+                            <span class="ms-2">
+                                <template v-if="capacity !== null">{{ usableSeatCount }} / {{ capacity }} belegbar</template>
+                                <template v-else>{{ usableSeatCount }} belegbar · keine Maximalbelegung festgelegt</template>
+                            </span>
                         </span>
                         <div class="matura-desk-toolbar-group" role="group" aria-label="Ausgewählten Tisch bearbeiten">
                             <v-btn type="button" variant="text" height="44" class="text-none"
                                 :disabled="saving || pick?.seats !== 2" @click="rotateDesk">Drehen</v-btn>
-                            <v-btn type="button" variant="text" color="error" height="44" class="text-none"
-                                :disabled="saving || pick?.index == null" @click="removeDesk">Tisch entfernen</v-btn>
                         </div>
                     </div>
                     <div ref="viewport" class="matura-desk-viewport">
                         <div ref="board" class="matura-desk-board" role="group" aria-label="Tischraster"
-                            aria-describedby="matura-desk-grid-help" tabindex="0"
+                            aria-describedby="matura-desk-grid-help" :tabindex="selectingSeats ? -1 : 0"
                             :style="{ '--columns': layout.columns, '--rows': layout.rows }"
                             @pointermove="moveCursor" @click.self="placeAtClick" @keydown.self="gridKey">
-                            <button v-for="(desk, index) in layout.desks" :key="index" type="button"
-                                class="matura-desk-piece" :class="{ 'matura-desk-piece--vertical': desk.orientation === 'vertical' }"
-                                :style="pieceStyle(desk)" :aria-pressed="pick?.index === index"
-                                :aria-label="`${seatLabel(desk.seats)}, Zeile ${desk.row + 1}, Spalte ${desk.column + 1}`"
-                                :disabled="saving" @pointerdown.stop="startDrag($event, { ...desk, index })"
-                                @click.stop="selectDesk({ ...desk, index })">
-                                <span v-for="seat in desk.seats" :key="seat" class="matura-desk-seat" aria-hidden="true"></span>
-                            </button>
+                            <component v-for="(desk, index) in layout.desks" :key="`${desk.row}:${desk.column}`" :is="selectingSeats ? 'div' : 'button'"
+                                :type="selectingSeats ? undefined : 'button'"
+                                class="matura-desk-piece"
+                                :class="{ 'matura-desk-piece--vertical': desk.orientation === 'vertical', 'matura-desk-piece--seat-mode': selectingSeats, 'matura-desk-piece--remove-mode': removingDesks }"
+                                :style="pieceStyle(desk)" :aria-pressed="mode ? undefined : pick?.index === index"
+                                :aria-label="selectingSeats ? undefined : `${describeDesk(desk)}${removingDesks ? ' entfernen' : ''}`"
+                                :disabled="!selectingSeats && saving" @pointerdown.stop="!mode && !placingDesks && startDrag($event, { ...desk, index })"
+                                @click.stop="activateDesk(desk, index)">
+                                <component v-for="seat in desk.seats" :key="seat" :is="selectingSeats ? 'button' : 'span'"
+                                    :type="selectingSeats ? 'button' : undefined" class="matura-desk-seat"
+                                    :class="{ 'matura-desk-seat--usable': desk.usable_seats?.includes(seat) }"
+                                    :aria-label="selectingSeats ? describeSeat(desk, seat) : undefined"
+                                    :aria-hidden="selectingSeats ? undefined : 'true'"
+                                    :aria-pressed="selectingSeats ? (desk.usable_seats?.includes(seat) ?? false) : undefined"
+                                    :disabled="selectingSeats && saving" @click="selectingSeats && toggleSeat(desk, seat)">
+                                    <v-icon v-if="desk.usable_seats?.includes(seat)" icon="mdi-check" size="16" aria-hidden="true" />
+                                </component>
+                            </component>
                             <span v-if="preview" class="matura-desk-preview" :class="{ 'matura-desk-preview--blocked': !preview.valid }"
                                 :style="pieceStyle(preview)" aria-hidden="true"></span>
                         </div>
@@ -81,7 +98,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
 import { catalogDeskLayout, updateCatalogDeskLayout } from '@/actions/App/Http/Controllers/Admin/MaturaController'
 import { errorMessage } from './maturaFormat'
@@ -91,6 +108,7 @@ const emit = defineEmits(['close'])
 const layout = ref(null)
 const minimum = ref(null)
 const maximum = ref(null)
+const capacity = ref(null)
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -99,10 +117,15 @@ const board = ref(null)
 const viewport = ref(null)
 const pick = ref(null)
 const drag = ref(null)
+const mode = ref(null)
+const placingDesks = computed(() => pick.value?.index === null)
+const selectingSeats = computed(() => mode.value === 'seats')
+const removingDesks = computed(() => mode.value === 'remove')
 const cursor = ref({ column: 0, row: 0 })
 const saved = ref('')
 const changed = computed(() => Boolean(layout.value && snapshot(layout.value) !== saved.value))
 const seatCount = computed(() => layout.value?.desks.reduce((count, desk) => count + desk.seats, 0) ?? 0)
+const usableSeatCount = computed(() => layout.value?.desks.reduce((count, desk) => count + (desk.usable_seats?.length ?? 0), 0) ?? 0)
 const preview = computed(() => {
     const source = drag.value?.moved ? drag.value.source : pick.value
     const position = drag.value?.moved ? drag.value.position : cursor.value
@@ -117,11 +140,42 @@ let suppressClick = false
 let captureTarget
 
 function snapshot(value) {
-    return JSON.stringify([value.columns, value.rows, value.desks.map(({ column, row, seats, orientation }) => [column, row, seats, orientation])])
+    const desks = value.desks.map(({ column, row, seats, orientation, usable_seats }) => [column, row, seats, orientation, usable_seats ?? []])
+    return JSON.stringify([value.columns, value.rows, desks])
 }
 
 function seatLabel(seats) {
     return seats === 1 ? 'Einertisch' : 'Zweiertisch'
+}
+
+function describeDesk(desk) {
+    return `${seatLabel(desk.seats)}, Zeile ${desk.row + 1}, Spalte ${desk.column + 1}`
+}
+
+function describeSeat(desk, seat) {
+    const horizontal = desk.orientation === 'horizontal'
+    const row = desk.row + (horizontal ? 1 : seat)
+    const column = desk.column + (horizontal ? seat : 1)
+    return `Sitzplatz ${seat}, Zeile ${row}, Spalte ${column}`
+}
+
+function toggleMode(nextMode) {
+    mode.value = mode.value === nextMode ? null : nextMode
+    pick.value = null
+    message.value = ''
+}
+
+function toggleSeat(desk, seat) {
+    const usable = desk.usable_seats ?? []
+    const wasUsable = usable.includes(seat)
+    if (!wasUsable && capacity.value !== null && usableSeatCount.value >= capacity.value) {
+        message.value = `Die maximale Belegung von ${capacity.value} ist erreicht.`
+        return
+    }
+    const next = wasUsable ? usable.filter((number) => number !== seat) : [...usable, seat].sort((a, b) => a - b)
+    if (next.length) desk.usable_seats = next
+    else delete desk.usable_seats
+    message.value = `${describeSeat(desk, seat)}: ${wasUsable ? 'nicht vorgesehen' : 'belegbar'}.`
 }
 
 function newDesk(seats) {
@@ -129,7 +183,7 @@ function newDesk(seats) {
 }
 
 function paletteDesk(seats) {
-    return pick.value?.repeat && pick.value.seats === seats ? pick.value : newDesk(seats)
+    return pick.value?.index === null && pick.value.seats === seats ? pick.value : newDesk(seats)
 }
 
 function size(desk) {
@@ -174,18 +228,37 @@ function positionAt(event) {
     }
 }
 
-function selectDesk(source) {
+function togglePlacement(seats) {
     if (suppressClick || saving.value) return
-    pick.value = source
-    if (source.index !== null) cursor.value = { column: source.column, row: source.row }
-    message.value = source.repeat
-        ? `${seatLabel(source.seats)} mehrfach platzieren. Esc beendet den Modus.`
-        : `${seatLabel(source.seats)} ausgewählt. Wähle ein freies Rasterfeld.`
+    if (pick.value?.index === null && pick.value.seats === seats) {
+        finishMode()
+        return
+    }
+    mode.value = null
+    pick.value = newDesk(seats)
+    message.value = `${seatLabel(seats)} ausgewählt. Wähle ein freies Rasterfeld.`
+    board.value?.focus({ preventScroll: true })
+}
+
+function activateDesk(desk, index) {
+    if (suppressClick || saving.value || selectingSeats.value) return
+    if (removingDesks.value) {
+        void removeDesk(index)
+        return
+    }
+    if (placingDesks.value) {
+        message.value = 'An dieser Stelle steht bereits ein Tisch.'
+        return
+    }
+    pick.value = { ...desk, index }
+    cursor.value = { column: desk.column, row: desk.row }
+    message.value = `${seatLabel(desk.seats)} ausgewählt. Wähle ein freies Rasterfeld.`
     board.value?.focus({ preventScroll: true })
 }
 
 function place(source, position) {
     const desk = { ...position, seats: source.seats, orientation: source.orientation }
+    if (source.usable_seats?.length) desk.usable_seats = source.usable_seats
     if (!canPlace(desk, source.index)) {
         message.value = 'An dieser Stelle passt der Tisch nicht ins Raster.'
         return
@@ -195,17 +268,19 @@ function place(source, position) {
     } else {
         layout.value.desks.splice(source.index, 1, desk)
     }
-    pick.value = source.repeat ? source : null
+    mode.value = null
+    pick.value = source.index === null ? source : null
     cursor.value = position
     const positionLabel = `${seatLabel(desk.seats)} in Zeile ${desk.row + 1}, Spalte ${desk.column + 1} platziert.`
-    message.value = source.repeat ? `${positionLabel} Wähle das nächste freie Feld.` : positionLabel
+    message.value = source.index === null ? `${positionLabel} Wähle das nächste freie Feld.` : positionLabel
 }
 
-function finishRepeatedPlacement(event) {
-    if (!pick.value?.repeat) return
-    event.stopPropagation()
+function finishMode(event) {
+    if (!mode.value && !pick.value) return
+    event?.stopPropagation()
+    mode.value = null
     pick.value = null
-    message.value = 'Mehrfachplatzierung beendet.'
+    message.value = ''
 }
 
 function moveCursor(event) {
@@ -293,10 +368,6 @@ function gridKey(event) {
     } else if (['Enter', ' '].includes(event.key)) {
         event.preventDefault()
         place(pick.value, cursor.value)
-    } else if (event.key === 'Escape') {
-        event.stopPropagation()
-        pick.value = null
-        message.value = ''
     } else if (event.key === 'Delete') {
         event.preventDefault()
         removeDesk()
@@ -317,12 +388,15 @@ function rotateDesk() {
     message.value = rotated.orientation === 'horizontal' ? 'Zweiertisch waagrecht.' : 'Zweiertisch senkrecht.'
 }
 
-function removeDesk() {
-    if (pick.value?.index == null) return
-    layout.value.desks.splice(pick.value.index, 1)
+async function removeDesk(index = pick.value?.index) {
+    if (index == null) return
+    layout.value.desks.splice(index, 1)
     pick.value = null
     message.value = 'Tisch entfernt.'
-    board.value?.focus({ preventScroll: true })
+    await nextTick()
+    const nextDesk = removingDesks.value ? board.value?.querySelectorAll('.matura-desk-piece')[index] : null
+    const focusTarget = nextDesk ?? board.value
+    focusTarget?.focus({ preventScroll: true })
 }
 
 function resizeGrid(dimension, event) {
@@ -346,6 +420,7 @@ function resizeGrid(dimension, event) {
 
 function applySaved(data) {
     layout.value = data.layout
+    capacity.value = data.capacity ?? null
     revision = data.revision
     minimum.value = data.min_dimension
     maximum.value = data.max_dimension
@@ -375,7 +450,7 @@ async function save() {
         const { data } = await axios.put(updateCatalogDeskLayout.url(props.room.id), { revision, layout: layout.value })
         if (destroyed) return
         applySaved(data)
-        pick.value = null
+        if (pick.value?.index != null) pick.value = null
         message.value = 'Tischordnung gespeichert.'
     } catch (failure) {
         if (!destroyed) error.value = errorMessage(failure)
@@ -425,7 +500,15 @@ onBeforeUnmount(() => {
 }
 .matura-desk-piece--vertical { flex-direction: column; }
 .matura-desk-piece[aria-pressed='true'] { border: 2px solid var(--v4-emphasis); }
-.matura-desk-seat { flex: 1; border-radius: 3px; background: var(--v4-teaching-ink); opacity: 0.19; }
+.matura-desk-seat { flex: 1; display: grid; place-items: center; border-radius: 3px; background: var(--v4-teaching-ink); opacity: 0.19; }
+.matura-desk-seat--usable { color: var(--v4-card); opacity: 1; }
+.matura-desk-piece--seat-mode { cursor: default; touch-action: auto; }
+.matura-desk-piece--remove-mode { cursor: pointer; touch-action: auto; }
+.matura-desk-piece--remove-mode:hover { border-color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.18); }
+.matura-desk-piece--seat-mode .matura-desk-seat { cursor: pointer; }
+.matura-desk-piece--seat-mode .matura-desk-seat:hover { opacity: 0.55; }
+.matura-desk-piece--seat-mode .matura-desk-seat--usable:hover { opacity: 0.85; }
+.matura-desk-seat:focus-visible { opacity: 1; outline: 2px solid var(--v4-emphasis); outline-offset: 1px; }
 .matura-desk-preview { pointer-events: none; border: 2px dashed var(--v4-emphasis); opacity: 0.72; }
 .matura-desk-preview--blocked { border-color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.25); }
 .matura-desk-status { min-height: 1.5em; }

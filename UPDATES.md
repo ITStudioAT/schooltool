@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.57.17
+
+- In der Matura-Tischordnung lassen sich belegbare Plätze einzeln auswählen und bis zur offiziellen Maximalbelegung mitzählen.
+- Tische setzen, Tische entfernen und belegbare Plätze markieren bleiben bis zum Ausschalten des jeweiligen Werkzeugs aktiv.
+- Im Restaurant bestätigen berechtigte Konten eine Kennwortänderung per E-Mail-Code ohne Eingabe des bisherigen Kennworts.
+
 ## 3.57.16
 
 - Berechtigte Restaurant-Konten mit zusätzlicher Verwaltungsrolle können bei ausgeschalteter Zwei-Faktor-Anmeldung einen Code an die eigene E-Mail-Adresse anfordern.

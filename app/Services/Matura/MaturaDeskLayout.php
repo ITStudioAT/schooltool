@@ -13,28 +13,39 @@ class MaturaDeskLayout
     public const DEFAULT_LAYOUT = ['columns' => 10, 'rows' => 8, 'desks' => []];
 
     /**
-     * @param  array{columns: int, rows: int, desks: list<array{column: int, row: int, seats: int, orientation: string}>}  $layout
-     * @return array{columns: int, rows: int, desks: list<array{column: int, row: int, seats: int, orientation: string}>}
+     * @param  array{columns: int, rows: int, desks: list<array{column: int, row: int, seats: int, orientation: string, usable_seats?: list<int>}>}  $layout
+     * @return array{columns: int, rows: int, desks: list<array{column: int, row: int, seats: int, orientation: string, usable_seats?: list<int>}>}
      */
     public static function orderedFields(array $layout): array
     {
         return [
             'columns' => $layout['columns'],
             'rows' => $layout['rows'],
-            'desks' => array_map(fn (array $desk): array => [
-                'column' => $desk['column'],
-                'row' => $desk['row'],
-                'seats' => $desk['seats'],
-                'orientation' => $desk['orientation'],
-            ], $layout['desks']),
+            'desks' => array_map(function (array $desk): array {
+                $usableSeats = $desk['usable_seats'] ?? [];
+                sort($usableSeats, SORT_NUMERIC);
+
+                return [
+                    'column' => $desk['column'],
+                    'row' => $desk['row'],
+                    'seats' => $desk['seats'],
+                    'orientation' => $desk['orientation'],
+                    ...($usableSeats === [] ? [] : ['usable_seats' => $usableSeats]),
+                ];
+            }, $layout['desks']),
         ];
     }
 
-    /** @param array{columns: int, rows: int, desks: list<array{column: int, row: int, seats: int, orientation: string}>} $layout */
+    /** @param array{columns: int, rows: int, desks: list<array{column: int, row: int, seats: int, orientation: string, usable_seats?: list<int>}>} $layout */
     public static function validatePositions(array $layout): void
     {
         $occupied = [];
         foreach ($layout['desks'] as $desk) {
+            $usableSeats = $desk['usable_seats'] ?? [];
+            if (max([0, ...$usableSeats]) > $desk['seats'] || count(array_unique($usableSeats)) !== count($usableSeats)) {
+                throw ValidationException::withMessages(['layout.desks' => 'Belegbare Sitzplätze müssen zum Tisch gehören und eindeutig sein.']);
+            }
+
             $horizontal = $desk['orientation'] === 'horizontal';
             $width = $horizontal ? $desk['seats'] : 1;
             $height = $horizontal ? 1 : $desk['seats'];
@@ -53,6 +64,19 @@ class MaturaDeskLayout
                     $occupied[$cell] = true;
                 }
             }
+        }
+    }
+
+    /** @param array<string, mixed>|null $layout */
+    public static function validateCapacity(?array $layout, ?int $capacity): void
+    {
+        if ($capacity === null) {
+            return;
+        }
+
+        $count = array_sum(array_map(fn (array $desk): int => count($desk['usable_seats'] ?? []), $layout['desks'] ?? []));
+        if ($count > $capacity) {
+            throw ValidationException::withMessages(['capacity' => "{$count} Sitzplätze sind als belegbar markiert. Die maximale Belegung beträgt {$capacity}."]);
         }
     }
 

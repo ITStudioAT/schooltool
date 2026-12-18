@@ -570,13 +570,14 @@ it('requires the second factor after password verification for a selected restau
     $this->assertAuthenticatedAs($user, 'web');
 });
 
-it('changes the password for an authenticated lunch user on the restaurant homepage', function () {
+it('changes the restaurant password only after confirming a dedicated email code', function (bool $privileged, bool $firstPassword) {
     $authSessionVersion = (string) Str::uuid();
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'email' => 'change-password@test.local',
-        'password' => Hash::make('old-secret-123'),
+        'password' => $firstPassword ? null : Hash::make('old-secret-123'),
+        'login_second_factor_enabled' => false,
         'remember_token' => 'restaurant-remember-token',
         'auth_session_version' => $authSessionVersion,
         'token_2fa' => '123456',
@@ -585,17 +586,36 @@ it('changes the password for an authenticated lunch user on the restaurant homep
         'token_2fa_2_expires_at' => now()->addMinutes(10),
     ]);
     $user->assignRole('lunch_user');
+    if ($privileged) {
+        $user->assignRole(Role::findOrCreate('teacher', 'web'));
+    }
     $user->createToken('compromised-restaurant-client');
 
-    $this->actingAs($user)
-        ->postJson('/api/homepage/restaurant/change_password', [
-            'data' => [
-                'school_id' => $this->school->id,
-                'current_password' => 'old-secret-123',
-                'new_password' => 'Restaurant-updated-691-station',
-                'confirm_password' => 'Restaurant-updated-691-station',
-            ],
-        ])
+    $login = verifyRestaurantLookup($this, ['data' => [
+        'school_id' => $this->school->id,
+        'email' => $user->email,
+        'login_after_verification' => true,
+    ]])->assertOk()->assertJsonPath('status', 'LOGGED_IN');
+    carryAdminSessionCookie($this, $login);
+
+    $endpoint = '/api/homepage/restaurant/change_password';
+    $data = [
+        'school_id' => $this->school->id,
+        'new_password' => 'Restaurant-updated-691-station',
+        'confirm_password' => 'Restaurant-updated-691-station',
+    ];
+    $originalPassword = $user->getAuthPassword();
+    $this->postJson($endpoint, ['data' => $data])->assertOk()->assertJsonPath('status', 'PASSWORD_CODE_SENT');
+    expect($user->fresh()->getAuthPassword())->toBe($originalPassword);
+    Notification::assertSentOnDemand(StandardEmail::class, fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === $user->email
+        && $notification->data['subject'] === 'Code für Kennwortänderung');
+
+    $code = lastAdminEmailCode();
+    $this->postJson($endpoint, ['data' => $data + ['code' => $code === '111111' ? '222222' : '111111']])
+        ->assertUnprocessable()->assertJsonValidationErrors(['code']);
+    expect($user->fresh()->getAuthPassword())->toBe($originalPassword);
+
+    $this->postJson($endpoint, ['data' => $data + ['code' => $code]])
         ->assertSuccessful()
         ->assertJsonPath('status', 'PASSWORD_CHANGED')
         ->assertJsonPath('message', 'Passwort erfolgreich geändert.');
@@ -610,7 +630,14 @@ it('changes the password for an authenticated lunch user on the restaurant homep
         ->and($user->token_2fa_2)->toBeNull()
         ->and($user->token_2fa_2_expires_at)->toBeNull();
     expect($user->tokens()->exists())->toBeFalse();
-});
+
+    Auth::forgetGuards();
+    $this->getJson('/api/homepage/restaurant/bookings')->assertUnauthorized();
+})->with([
+    'existing password' => [false, false],
+    'first password' => [false, true],
+    'additional teaching role without 2FA' => [true, false],
+]);
 
 it('forbids changing the restaurant password for users without the lunch role', function () {
     $user = User::factory()->create([
@@ -898,9 +925,10 @@ it('returns all lunch users linked to one parent email', function () {
         ->assertJsonPath('matched_users_count', 2);
 });
 
-it('cannot establish a restaurant code session for an account with admin rights', function () {
+it('cannot establish a restaurant code session for an admin account with two-factor login enabled', function () {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
+        'login_second_factor_enabled' => true,
         'two_factor_secret' => encrypt(Str::random(32)),
         'two_factor_confirmed_at' => now(),
     ]);

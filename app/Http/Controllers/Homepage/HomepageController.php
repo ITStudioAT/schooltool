@@ -513,8 +513,8 @@ class HomepageController extends Controller
         RestaurantHomepageAuthService $authService
     ) {
         return response()->json(
-            $authService->changePassword($request->validated()['data'])
-        );
+            $authService->changePassword($request, $request->validated('data'))
+        )->header('Cache-Control', 'private, no-store');
     }
 
     public function restaurantStoreSepaMandate(

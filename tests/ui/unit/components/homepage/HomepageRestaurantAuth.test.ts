@@ -5,6 +5,46 @@ import { describe, expect, it, vi } from 'vitest'
 import Restaurant from '@/pages/homepage/index/Restaurant.vue'
 
 describe('homepage restaurant auth flow', () => {
+    it('sends an email code before saving the new restaurant password', async () => {
+        const post = vi.spyOn(axios, 'post')
+            .mockResolvedValueOnce({ data: { status: 'PASSWORD_CODE_SENT' } })
+            .mockResolvedValueOnce({ data: { status: 'PASSWORD_CHANGED' } })
+        const password = 'Restaurant-updated-691-station'
+        const state = {
+            $refs: { restaurantPasswordForm: { validate: async () => ({ valid: true }) } },
+            currentSchoolId: 7,
+            canSubmitRestaurantPasswordChange: true,
+            restaurantPasswordCodeSent: false,
+            restaurantPasswordCodeValid: false,
+            restaurantPasswordCode: '',
+            restaurantPassword: password,
+            restaurantPasswordConfirmation: password,
+            restaurantPasswordSuccess: '',
+        }
+
+        try {
+            await Restaurant.methods.submitRestaurantPasswordChange.call(state)
+            expect(post).toHaveBeenNthCalledWith(1, '/api/homepage/restaurant/change_password', {
+                data: { school_id: 7, new_password: password, confirm_password: password, code: null },
+            })
+            expect(state.restaurantPasswordCodeSent).toBe(true)
+            expect(state.restaurantPasswordSuccess).toBe('')
+            await Restaurant.methods.submitRestaurantPasswordChange.call(state)
+            expect(post).toHaveBeenCalledTimes(1)
+
+            state.restaurantPasswordCode = '123456'
+            state.restaurantPasswordCodeValid = true
+            await Restaurant.methods.submitRestaurantPasswordChange.call(state)
+            expect(post).toHaveBeenNthCalledWith(2, '/api/homepage/restaurant/change_password', {
+                data: { school_id: 7, new_password: password, confirm_password: password, code: '123456' },
+            })
+            expect(state.restaurantPasswordSuccess).toContain('Passwort erfolgreich geändert')
+            expect(state.restaurantPasswordCode).toBe('')
+        } finally {
+            post.mockRestore()
+        }
+    })
+
     it('displays the password form first and keeps email-code login available', () => {
         const componentPath = resolve(process.cwd(), 'resources/js/pages/homepage/index/Restaurant.vue')
         const source = readFileSync(componentPath, 'utf8')

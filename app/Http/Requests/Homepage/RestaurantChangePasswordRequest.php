@@ -27,7 +27,7 @@ class RestaurantChangePasswordRequest extends FormRequest
         return [
             'data' => ['required', 'array'],
             'data.school_id' => ['required', 'integer', 'exists:schools,id'],
-            'data.current_password' => ['nullable', 'string', 'max:255'],
+            'data.code' => ['nullable', 'string', 'regex:/\A[0-9]{6}\z/'],
             'data.new_password' => ['required', 'string', 'max:255', Password::default()],
             'data.confirm_password' => ['required', 'string', 'max:255', 'same:data.new_password'],
         ];

@@ -260,9 +260,7 @@ class MaturaController extends Controller
 
     public function catalogDeskLayout(Request $request, int $preset): JsonResponse
     {
-        $layout = $this->setup->catalogDeskLayout($this->access->roomCatalogManager($request), $preset);
-
-        return $this->deskLayoutResponse($layout);
+        return $this->deskLayoutResponse(...$this->setup->catalogDeskLayout($this->access->roomCatalogManager($request), $preset));
     }
 
     public function updateCatalogDeskLayout(Request $request, int $preset): JsonResponse
@@ -276,23 +274,25 @@ class MaturaController extends Controller
             'layout.columns' => ['integer:strict', $dimension],
             'layout.rows' => ['integer:strict', $dimension],
             'layout.desks' => ['array', 'list', 'max:'.(MaturaDeskLayout::MAX_DIMENSION ** 2)],
-            'layout.desks.*' => ['required', 'array:column,row,seats,orientation', 'required_array_keys:column,row,seats,orientation'],
+            'layout.desks.*' => ['required', 'array:column,row,seats,orientation,usable_seats', 'required_array_keys:column,row,seats,orientation'],
             'layout.desks.*.column' => ['integer:strict', $index],
             'layout.desks.*.row' => ['integer:strict', $index],
             'layout.desks.*.seats' => ['integer:strict', 'between:1,2'],
             'layout.desks.*.orientation' => ['string', Rule::in(['horizontal', 'vertical'])],
+            'layout.desks.*.usable_seats' => ['array', 'list', 'max:2'],
+            'layout.desks.*.usable_seats.*' => ['integer:strict', 'between:1,2'],
         ]);
         MaturaDeskLayout::validatePositions($data['layout']);
-        $layout = $this->setup->saveCatalogDeskLayout($manager, $preset, $data['layout'], $data['revision']);
 
-        return $this->deskLayoutResponse($layout);
+        return $this->deskLayoutResponse(...$this->setup->saveCatalogDeskLayout($manager, $preset, $data['layout'], $data['revision']));
     }
 
     /** @param array<string, mixed> $layout */
-    private function deskLayoutResponse(array $layout): JsonResponse
+    private function deskLayoutResponse(array $layout, ?int $capacity): JsonResponse
     {
         return response()->json([
             'layout' => $layout,
+            'capacity' => $capacity,
             'revision' => MaturaDeskLayout::revision($layout),
             'min_dimension' => MaturaDeskLayout::MIN_DIMENSION,
             'max_dimension' => MaturaDeskLayout::MAX_DIMENSION,

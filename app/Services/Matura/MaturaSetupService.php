@@ -544,6 +544,7 @@ class MaturaSetupService
                 422, 'Dieser Raumname ist im Raumkatalog der Schule bereits vergeben.');
 
             $fields = ['name' => $name, 'name_key' => MaturaRoomPreset::nameKey($name)] + $capacity;
+            MaturaDeskLayout::validateCapacity($preset->desk_layout, $capacity['capacity'] ?? null);
             if ($preset->exists && ($preset->name !== $name || (array_key_exists('capacity', $capacity) && $preset->capacity !== $capacity['capacity']))) {
                 $this->updateSelectedCatalogRooms($preset, $manager, $name, $capacity);
             }
@@ -562,17 +563,20 @@ class MaturaSetupService
         }, 3);
     }
 
-    /** @return array<string, mixed> */
+    /** @return array{layout: array<string, mixed>, capacity: ?int} */
     public function catalogDeskLayout(User $manager, int $presetId): array
     {
         $preset = MaturaRoomPreset::query()->where('school_id', $manager->school_id)->findOrFail($presetId);
 
-        return MaturaDeskLayout::orderedFields($preset->desk_layout ?? MaturaDeskLayout::DEFAULT_LAYOUT);
+        return [
+            'layout' => MaturaDeskLayout::orderedFields($preset->desk_layout ?? MaturaDeskLayout::DEFAULT_LAYOUT),
+            'capacity' => $preset->capacity,
+        ];
     }
 
     /**
      * @param  array<string, mixed>  $layout
-     * @return array<string, mixed>
+     * @return array{layout: array<string, mixed>, capacity: ?int}
      */
     public function saveCatalogDeskLayout(User $manager, int $presetId, array $layout, string $revision): array
     {
@@ -581,15 +585,14 @@ class MaturaSetupService
             $preset = MaturaRoomPreset::query()->where('school_id', $manager->school_id)->lockForUpdate()->findOrFail($presetId);
             $previous = MaturaDeskLayout::orderedFields($preset->desk_layout ?? MaturaDeskLayout::DEFAULT_LAYOUT);
             $layout = MaturaDeskLayout::orderedFields($layout);
-            if ($previous === $layout) {
-                return $previous;
+            if ($previous !== $layout) {
+                abort_unless(MaturaDeskLayout::revision($previous) === $revision, 409,
+                    'Die Tischordnung wurde inzwischen geändert. Öffne sie erneut, um die aktuelle Fassung zu laden.');
+                MaturaDeskLayout::validateCapacity($layout, $preset->capacity);
+                $preset->update(['desk_layout' => $layout]);
             }
-            abort_unless(MaturaDeskLayout::revision($previous) === $revision, 409,
-                'Die Tischordnung wurde inzwischen geändert. Öffne sie erneut, um die aktuelle Fassung zu laden.');
 
-            $preset->update(['desk_layout' => $layout]);
-
-            return $layout;
+            return ['layout' => $layout, 'capacity' => $preset->capacity];
         }, 3);
     }
 
@@ -694,6 +697,7 @@ class MaturaSetupService
         abort_if($collision, 422, 'Dieser Raumname ist im Raumkatalog der Schule bereits vergeben.');
 
         if ($previousPreset) {
+            MaturaDeskLayout::validateCapacity($previousPreset->desk_layout, $capacity['capacity'] ?? null);
             $previousPreset->update(['name_key' => $nameKey, 'name' => $room->name] + $capacity);
 
             return;
@@ -714,9 +718,15 @@ class MaturaSetupService
 
     private function rememberRoom(MaturaSession $session, MaturaRoom $room, bool $updateCapacity = false): void
     {
+        $nameKey = MaturaRoomPreset::nameKey($room->name);
+        if ($updateCapacity && $room->capacity !== null) {
+            $preset = MaturaRoomPreset::query()->where('school_id', $session->school_id)->where('name_key', $nameKey)->first();
+            MaturaDeskLayout::validateCapacity($preset?->desk_layout, $room->capacity);
+        }
+
         MaturaRoomPreset::query()->upsert([
             'school_id' => $session->school_id,
-            'name_key' => MaturaRoomPreset::nameKey($room->name),
+            'name_key' => $nameKey,
             'name' => $room->name,
             'capacity' => $room->capacity,
         ], ['school_id', 'name_key'], $updateCapacity ? ['capacity'] : ['name_key']);

@@ -822,24 +822,36 @@ test('manages the school room catalog separately from term selections', function
     $this->assertDatabaseHas('matura_rooms', ['matura_session_id' => $otherTerm->id, 'name' => 'EDV 12']);
 });
 
-test('stores a room desk layout on the school room and rejects invalid or stale placements', function () {
+test('stores a room desk layout and usable seats within the official capacity', function () {
     [$owner, $term, $year] = maturaFixture(active: false);
     SchoolTool::query()->where('school_id', $owner->school_id)->firstOrFail()
         ->update(['version_four_features' => ['admin_design' => true]]);
-    $room = $this->actingAs($owner)->postJson(route('admin.matura.store_catalog_room'), ['name' => 'Tischplanraum', 'capacity' => 28])
+    $room = $this->actingAs($owner)->postJson(route('admin.matura.store_catalog_room'), ['name' => 'Tischplanraum', 'capacity' => 2])
         ->assertCreated()->json('room');
     $url = route('admin.matura.catalog_desk_layout', $room['id']);
-    $read = $this->getJson($url)->assertOk()->assertJsonPath('layout', ['columns' => 10, 'rows' => 8, 'desks' => []]);
+    $read = $this->getJson($url)->assertOk()->assertJsonPath('capacity', 2)
+        ->assertJsonPath('layout', ['columns' => 10, 'rows' => 8, 'desks' => []]);
     $version = $read->json('revision');
     $layout = ['columns' => 10, 'rows' => 8, 'desks' => [
-        ['column' => 0, 'row' => 0, 'seats' => 2, 'orientation' => 'horizontal'],
-        ['column' => 3, 'row' => 0, 'seats' => 1, 'orientation' => 'horizontal'],
+        ['column' => 0, 'row' => 0, 'seats' => 2, 'orientation' => 'horizontal', 'usable_seats' => [2]],
+        ['column' => 3, 'row' => 0, 'seats' => 1, 'orientation' => 'horizontal', 'usable_seats' => [1]],
         ['column' => 3, 'row' => 2, 'seats' => 2, 'orientation' => 'vertical'],
     ]];
     $saved = $this->putJson($url, ['revision' => $version, 'layout' => $layout])->assertOk()->assertJsonPath('layout', $layout);
     $this->getJson($url)->assertOk()->assertJsonPath('layout', $layout);
     $this->putJson($url, ['revision' => $version, 'layout' => $layout])->assertOk()->assertJsonPath('revision', $saved->json('revision'));
-    $this->assertDatabaseHas('matura_room_presets', ['id' => $room['id'], 'name' => 'Tischplanraum', 'capacity' => 28]);
+    $this->patchJson(route('admin.matura.update_catalog_room', $room['id']), ['name' => 'Tischplanraum', 'capacity' => 1])
+        ->assertUnprocessable()->assertJsonValidationErrors('capacity');
+    $this->assertDatabaseHas('matura_room_presets', ['id' => $room['id'], 'name' => 'Tischplanraum', 'capacity' => 2]);
+
+    $tooMany = $layout;
+    $tooMany['desks'][2]['usable_seats'] = [1];
+    $this->putJson($url, ['revision' => $saved->json('revision'), 'layout' => $tooMany])
+        ->assertUnprocessable()->assertJsonValidationErrors('capacity');
+    $notOnDesk = $layout;
+    $notOnDesk['desks'][1]['usable_seats'] = [2];
+    $this->putJson($url, ['revision' => $saved->json('revision'), 'layout' => $notOnDesk])
+        ->assertUnprocessable()->assertJsonValidationErrors('layout.desks');
 
     $overlap = $layout;
     $overlap['desks'][1]['column'] = 1;

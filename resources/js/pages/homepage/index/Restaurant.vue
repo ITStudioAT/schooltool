@@ -347,7 +347,7 @@
             </div>
         </section>
 
-        <v-dialog v-model="showPasswordDialog" max-width="440">
+        <v-dialog v-model="showPasswordDialog" max-width="440" :persistent="restaurantPasswordLoading || !!restaurantPasswordSuccess">
             <v-card rounded="xl">
                 <v-card-title class="pt-5 px-6 font-weight-bold">Passwort ändern</v-card-title>
                 <v-card-text class="px-6">
@@ -355,8 +355,6 @@
                         <div class="restaurant-login-email__label">E-Mail</div>
                         <div class="restaurant-login-email__value">{{ restaurantAuthEmail }}</div>
                     </div>
-
-                    <p class="restaurant-login-intro">Vergeben Sie ein neues Passwort für spätere Anmeldungen.</p>
 
                     <v-alert
                         v-if="restaurantPasswordSuccess"
@@ -376,36 +374,43 @@
                         {{ restaurantPasswordError }}
                     </v-alert>
 
-                    <v-form ref="restaurantPasswordForm" @submit.prevent="submitRestaurantPasswordChange">
-                        <v-text-field
-                            v-model="restaurantCurrentPassword"
-                            label="Aktuelles Kennwort"
-                            type="password"
-                            autocomplete="current-password"
-                            hint="Bei der Erstvergabe freilassen"
-                            persistent-hint
-                            variant="outlined"
-                            density="compact"
-                            class="mb-3"
-                            :disabled="restaurantPasswordLoading" />
+                    <v-form v-if="!restaurantPasswordSuccess" ref="restaurantPasswordForm" @submit.prevent="submitRestaurantPasswordChange()">
                         <v-text-field
                             v-model="restaurantPassword"
                             label="Neues Passwort"
                             type="password"
+                            autocomplete="new-password"
                             variant="outlined"
                             density="compact"
                             class="mb-3"
                             :disabled="restaurantPasswordLoading"
+                            :readonly="restaurantPasswordCodeSent"
                             :rules="[required(), minLength(8), maxLength(255)]" />
 
                         <v-text-field
                             v-model="restaurantPasswordConfirmation"
                             label="Passwort wiederholen"
                             type="password"
+                            autocomplete="new-password"
                             variant="outlined"
                             density="compact"
                             :disabled="restaurantPasswordLoading"
+                            :readonly="restaurantPasswordCodeSent"
                             :rules="[required(), maxLength(255), restaurantPasswordMatchRule]" />
+
+                        <template v-if="restaurantPasswordCodeSent">
+                            <v-text-field
+                                v-model="restaurantPasswordCode"
+                                label="Code aus der E-Mail"
+                                inputmode="numeric"
+                                autocomplete="one-time-code"
+                                maxlength="6"
+                                variant="outlined"
+                                density="compact"
+                                :disabled="restaurantPasswordLoading" />
+                            <v-btn variant="text" type="button" class="text-none" :disabled="restaurantPasswordLoading"
+                                @click="submitRestaurantPasswordChange(true)">Neuen Code senden</v-btn>
+                        </template>
                     </v-form>
                 </v-card-text>
                 <v-card-actions class="px-6 pb-5">
@@ -419,14 +424,15 @@
                         Schließen
                     </v-btn>
                     <v-btn
+                        v-if="!restaurantPasswordSuccess"
                         color="#ea580c"
                         variant="flat"
                         rounded="lg"
                         class="text-none font-weight-bold"
                         :loading="restaurantPasswordLoading"
-                        :disabled="!canSubmitRestaurantPasswordChange"
-                        @click="submitRestaurantPasswordChange">
-                        Passwort speichern
+                        :disabled="!canSubmitRestaurantPasswordChange || (restaurantPasswordCodeSent && !restaurantPasswordCodeValid)"
+                        @click="submitRestaurantPasswordChange()">
+                        {{ restaurantPasswordCodeSent ? 'Passwort speichern' : 'E-Mail-Code anfordern' }}
                     </v-btn>
                 </v-card-actions>
             </v-card>
@@ -1506,7 +1512,8 @@ export default {
             },
             restaurantPassword: '',
             restaurantPasswordConfirmation: '',
-            restaurantCurrentPassword: '',
+            restaurantPasswordCode: '',
+            restaurantPasswordCodeSent: false,
             restaurantPasswordLoading: false,
             restaurantPasswordError: '',
             restaurantPasswordSuccess: '',
@@ -1773,6 +1780,9 @@ export default {
                 && this.restaurantPassword === this.restaurantPasswordConfirmation
                 && !this.restaurantPasswordLoading
         },
+        restaurantPasswordCodeValid() {
+            return /^\d{6}$/.test(this.restaurantPasswordCode)
+        },
         bookingQuantityOptions() {
             return this.bookingQuantityExpanded ? [1, 2, 3, 4] : [1]
         },
@@ -1988,6 +1998,10 @@ export default {
         },
 
         closeRestaurantPasswordDialog() {
+            if (this.restaurantPasswordSuccess) {
+                window.location.reload()
+                return
+            }
             this.showPasswordDialog = false
             this.resetRestaurantPasswordDialogState()
         },
@@ -2256,16 +2270,9 @@ export default {
             this.sepaFlow = null
         },
 
-        async submitRestaurantPasswordChange() {
-            if (!this.canSubmitRestaurantPasswordChange) {
-                return
-            }
-
-            const form = this.$refs.restaurantPasswordForm
-            const validationResult = await form?.validate?.()
-            const isValid = validationResult?.valid ?? false
-
-            if (!isValid || !this.currentSchoolId) {
+        async submitRestaurantPasswordChange(resend = false) {
+            if (!this.currentSchoolId || !this.canSubmitRestaurantPasswordChange
+                || (this.restaurantPasswordCodeSent && !resend && !this.restaurantPasswordCodeValid)) {
                 return
             }
 
@@ -2274,20 +2281,28 @@ export default {
             this.restaurantPasswordSuccess = ''
 
             try {
+                const validation = await this.$refs.restaurantPasswordForm?.validate()
+                if (!validation?.valid) return
+
                 const response = await axios.post('/api/homepage/restaurant/change_password', {
                     data: {
                         school_id: this.currentSchoolId,
                         new_password: this.restaurantPassword,
                         confirm_password: this.restaurantPasswordConfirmation,
-                        current_password: this.restaurantCurrentPassword || null,
+                        code: this.restaurantPasswordCodeSent && !resend ? this.restaurantPasswordCode : null,
                     },
                 })
 
-                this.restaurantPasswordSuccess = response.data?.message || 'Passwort erfolgreich geändert.'
+                this.restaurantPasswordCode = ''
+                if (response.data.status === 'PASSWORD_CODE_SENT') {
+                    this.restaurantPasswordCodeSent = true
+                    return
+                }
+
+                this.restaurantPasswordSuccess = 'Passwort erfolgreich geändert. Bitte melden Sie sich erneut an.'
                 this.restaurantPassword = ''
                 this.restaurantPasswordConfirmation = ''
-                this.restaurantCurrentPassword = ''
-                form?.reset?.()
+                this.restaurantPasswordCodeSent = false
             } catch (error) {
                 this.restaurantPasswordError = error.response?.data?.message || 'Das Passwort konnte nicht geändert werden.'
             } finally {
@@ -3157,7 +3172,8 @@ export default {
         resetRestaurantPasswordDialogState() {
             this.restaurantPassword = ''
             this.restaurantPasswordConfirmation = ''
-            this.restaurantCurrentPassword = ''
+            this.restaurantPasswordCode = ''
+            this.restaurantPasswordCodeSent = false
             this.restaurantPasswordLoading = false
             this.restaurantPasswordError = ''
             this.restaurantPasswordSuccess = ''

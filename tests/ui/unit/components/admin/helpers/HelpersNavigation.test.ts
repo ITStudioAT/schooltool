@@ -326,6 +326,7 @@ describe('Helpers navigation', () => {
         for (let column = 0; column < 3; column++) await fireEvent.keyDown(raster, { key: 'ArrowRight' })
         await fireEvent.keyDown(raster, { key: 'Enter' })
 
+        await fireEvent.click(dialog.getByRole('button', { name: 'Einertisch', exact: true }))
         await fireEvent.click(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 1, Spalte 1' }))
         await fireEvent.click(dialog.getByRole('button', { name: 'Drehen' }))
         await fireEvent.click(dialog.getByRole('button', { name: 'Tischordnung speichern' }))
@@ -339,7 +340,46 @@ describe('Helpers navigation', () => {
         expect(await dialog.findByText('Tischordnung gespeichert.')).toBeVisible()
     })
 
-    it('keeps the desk type active after a double-click and ends repeated placement with Escape', async () => {
+    it('marks individual seats as usable and respects the official capacity', async () => {
+        const desk = { column: 0, row: 0, seats: 2, orientation: 'horizontal' }
+        const plan = { layout: { columns: 10, rows: 8, desks: [desk] }, capacity: 1, revision: 'original', min_dimension: 4, max_dimension: 24 }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/desk-layout')
+            ? { data: plan }
+            : { data: { rooms: [{ id: 7, name: 'EDV 3', capacity: 1 }], can_manage: true, max_room_capacity: 700 } })
+        const update = vi.spyOn(axios, 'put').mockImplementation(async (_url, payload) => ({
+            data: { ...plan, layout: payload.layout, revision: 'saved' },
+        }))
+        await renderPage('/admin/helpers?matura_section=rooms', maturaFeatures, false, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'EDV 3 bearbeiten' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Tischordnung' }))
+
+        const dialog = within(await screen.findByRole('dialog', { name: 'Tischordnung · EDV 3' }))
+        const mode = await dialog.findByRole('button', { name: 'Belegbare Sitzplätze' })
+        await fireEvent.click(mode)
+        const firstSeat = dialog.getByRole('button', { name: 'Sitzplatz 1, Zeile 1, Spalte 1' })
+        const secondSeat = dialog.getByRole('button', { name: 'Sitzplatz 2, Zeile 1, Spalte 2' })
+        expect(dialog.getByText('0 / 1 belegbar')).toBeVisible()
+        await fireEvent.click(secondSeat)
+        expect(secondSeat).toHaveAttribute('aria-pressed', 'true')
+        expect(dialog.getByText('1 / 1 belegbar')).toBeVisible()
+        await fireEvent.click(firstSeat)
+        expect(firstSeat).toHaveAttribute('aria-pressed', 'false')
+        expect(dialog.getByRole('status')).toHaveTextContent('Die maximale Belegung von 1 ist erreicht.')
+        await fireEvent.click(secondSeat)
+        await fireEvent.click(firstSeat)
+        await fireEvent.click(mode)
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 1, Spalte 1' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Drehen' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Tischordnung speichern' }))
+
+        expect(update).toHaveBeenCalledWith('/admin/helpers/00-manager/room-catalog/7/desk-layout', {
+            revision: 'original',
+            layout: { columns: 10, rows: 8, desks: [{ column: 0, row: 0, seats: 2, orientation: 'vertical', usable_seats: [1] }] },
+        })
+        expect(await dialog.findByText('Tischordnung gespeichert.')).toBeVisible()
+    })
+
+    it('keeps the desk type active after one click and ends placement with Escape', async () => {
         const plan = { layout: { columns: 10, rows: 8, desks: [] }, revision: 'original', min_dimension: 4, max_dimension: 24 }
         vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/desk-layout')
             ? { data: plan }
@@ -351,8 +391,10 @@ describe('Helpers navigation', () => {
         const dialog = within(await screen.findByRole('dialog', { name: 'Tischordnung · EDV 3' }))
         const raster = await dialog.findByRole('group', { name: 'Tischraster' })
         const two = dialog.getByRole('button', { name: 'Zweiertisch', exact: true })
-        await fireEvent.dblClick(two)
+        await fireEvent.click(two)
         await fireEvent.keyDown(raster, { key: 'Enter' })
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 1, Spalte 1' }))
+        expect(two).toHaveAttribute('aria-pressed', 'true')
         await fireEvent.keyDown(raster, { key: 'ArrowDown' })
         await fireEvent.keyDown(raster, { key: 'Enter' })
         expect(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 1, Spalte 1' })).toBeVisible()
@@ -365,6 +407,45 @@ describe('Helpers navigation', () => {
         await fireEvent.keyDown(raster, { key: 'Enter' })
         expect(dialog.queryByRole('button', { name: 'Zweiertisch, Zeile 3, Spalte 1' })).not.toBeInTheDocument()
         expect(dialog.getByText('4 Sitzplätze · 2 Tische')).toBeVisible()
+    })
+
+    it('removes several desks with one mode activation and saves the remaining usable seats', async () => {
+        const desks = [
+            { column: 0, row: 0, seats: 2, orientation: 'horizontal', usable_seats: [2] },
+            { column: 3, row: 0, seats: 1, orientation: 'horizontal' },
+            { column: 4, row: 0, seats: 1, orientation: 'horizontal', usable_seats: [1] },
+        ]
+        const plan = { layout: { columns: 10, rows: 8, desks }, capacity: 2, revision: 'original', min_dimension: 4, max_dimension: 24 }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/desk-layout')
+            ? { data: plan }
+            : { data: { rooms: [{ id: 7, name: 'EDV 3', capacity: 2 }], can_manage: true, max_room_capacity: 700 } })
+        const update = vi.spyOn(axios, 'put').mockImplementation(async (_url, payload) => ({
+            data: { ...plan, layout: payload.layout, revision: 'saved' },
+        }))
+        await renderPage('/admin/helpers?matura_section=rooms', maturaFeatures, false, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'EDV 3 bearbeiten' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Tischordnung' }))
+
+        const dialog = within(await screen.findByRole('dialog', { name: 'Tischordnung · EDV 3' }))
+        const place = await dialog.findByRole('button', { name: 'Zweiertisch', exact: true })
+        const erase = dialog.getByRole('button', { name: 'Tische entfernen' })
+        await fireEvent.click(place)
+        await fireEvent.click(erase)
+        expect(place).toHaveAttribute('aria-pressed', 'false')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 1, Spalte 1 entfernen' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Einertisch, Zeile 1, Spalte 4 entfernen' }))
+        expect(erase).toHaveAttribute('aria-pressed', 'true')
+        expect(dialog.getByText('1 / 2 belegbar')).toBeVisible()
+        expect(update).not.toHaveBeenCalled()
+
+        await fireEvent.click(erase)
+        expect(erase).toHaveAttribute('aria-pressed', 'false')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Einertisch, Zeile 1, Spalte 5' }))
+        const remaining = { column: 4, row: 0, seats: 1, orientation: 'horizontal', usable_seats: [1] }
+        await fireEvent.click(dialog.getByRole('button', { name: 'Tischordnung speichern' }))
+        expect(update).toHaveBeenCalledWith('/admin/helpers/00-manager/room-catalog/7/desk-layout', {
+            revision: 'original', layout: { columns: 10, rows: 8, desks: [remaining] },
+        })
     })
 
     it('only assigns existing catalog rooms from V4 00-Verwaltung', async () => {

@@ -25,6 +25,7 @@ enum AdminEmailCodePurpose: string
     case ProfilePassword = 'profile-password';
     case ProfilePasswordChange = 'profile-password-change';
     case StudentPasswordChange = 'student-password-change';
+    case RestaurantPasswordChange = 'restaurant-password-change';
     case ProfileTwoFactorEmail = 'profile-two-factor-email';
     case ProfileSecurityConfirmation = 'profile-security-confirmation';
     case PasswordThrottleRecovery = 'password-throttle-recovery';

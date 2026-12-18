@@ -12,6 +12,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Notifications\StandardEmail;
 use Carbon\Carbon;
+use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -480,10 +481,10 @@ class RestaurantHomepageAuthService
     }
 
     /**
-     * @param  array{school_id:int|string, new_password:string, confirm_password:string}  $data
+     * @param  array{school_id:int|string, new_password:string, confirm_password:string, code?:?string}  $data
      * @return array<string, mixed>
      */
-    public function changePassword(array $data): array
+    public function changePassword(Request $request, array $data): array
     {
         $authUser = Auth::user();
 
@@ -494,10 +495,16 @@ class RestaurantHomepageAuthService
         if ((int) $authUser->school_id !== (int) $data['school_id']) {
             abort(403, 'Sie haben keine Berechtigung.');
         }
-        abort_unless(RestrictModuleSession::canChangePassword($authUser, ['lunch_user', 'lunch_candidate', 'user']), 403,
+        abort_unless($this->canLoginWithCode($authUser, $this->normalizeEmail((string) $authUser->email)), 403,
             'Ändern Sie das Kennwort nach der regulären Anmeldung im Profil.');
 
-        app(ModulePasswordChange::class)->change($authUser, $data['new_password'], $data['current_password'] ?? null);
+        $status = app(ModulePasswordChange::class)->changeWithEmailCode(
+            $request, $authUser, $data['new_password'], $data['code'] ?? null, AdminEmailCodePurpose::RestaurantPasswordChange,
+        );
+
+        if ($status === 'code_sent') {
+            return ['status' => 'PASSWORD_CODE_SENT'];
+        }
 
         return [
             'status' => 'PASSWORD_CHANGED',
@@ -849,7 +856,6 @@ class RestaurantHomepageAuthService
 
         $this->activateRestaurantUser($user);
         $this->loginRestaurantUser($user);
-        app(ModulePasswordChange::class)->allowInitialPassword($user);
 
         return true;
     }
@@ -977,9 +983,6 @@ class RestaurantHomepageAuthService
     private function completeRestaurantLogin(User $user, int $schoolId, string $email, ?bool $authenticatorVerified = null, bool $mailboxVerified = false, bool $emailFactorVerified = false): array
     {
         $this->loginRestaurantUser($user, $email, $authenticatorVerified, $emailFactorVerified, $mailboxVerified);
-        if ($mailboxVerified) {
-            app(ModulePasswordChange::class)->allowInitialPassword($user);
-        }
 
         return $this->sepaRequiredLoginResponse($user, $schoolId, $email) ?? [
             'status' => 'LOGGED_IN',
