@@ -234,9 +234,11 @@ class MaturaController extends Controller
 
         $showCapacity = $modules->versionFourFeatures()['admin_design'];
 
+        $canManage = MaturaAccessService::hasSchoolRosterAccess($planner);
+
         return response()->json([
-            'rooms' => $this->setup->roomCatalog($planner->school_id, $showCapacity),
-            'can_manage' => MaturaAccessService::hasSchoolRosterAccess($planner),
+            'rooms' => $this->setup->roomCatalog($planner->school_id, $showCapacity, showDeskLayoutPreview: $canManage),
+            'can_manage' => $canManage,
             ...($showCapacity ? ['max_room_capacity' => MaturaRoom::MAX_CAPACITY] : []),
         ])->header('Cache-Control', 'no-store');
     }
@@ -293,6 +295,7 @@ class MaturaController extends Controller
         return response()->json([
             'layout' => $layout,
             'capacity' => $capacity,
+            'desk_layout_preview' => MaturaDeskLayout::preview($layout, $capacity),
             'revision' => MaturaDeskLayout::revision($layout),
             'min_dimension' => MaturaDeskLayout::MIN_DIMENSION,
             'max_dimension' => MaturaDeskLayout::MAX_DIMENSION,
@@ -310,7 +313,7 @@ class MaturaController extends Controller
         $room = $this->setup->saveCatalogRoom($manager, $data['name'], array_intersect_key($data, ['capacity' => true]), $presetId);
 
         return response()->json([
-            'room' => $room->only($showCapacity ? ['id', 'name', 'capacity'] : ['id', 'name']),
+            'room' => $this->setup->catalogRoomData($room, $showCapacity, showDeskLayoutPreview: true),
         ], $presetId === null ? 201 : 200);
     }
 

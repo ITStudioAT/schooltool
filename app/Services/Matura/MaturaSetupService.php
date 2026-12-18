@@ -676,13 +676,27 @@ class MaturaSetupService
         return $session;
     }
 
-    /** @return list<array{id: int, name: string, capacity?: ?int}> */
-    public function roomCatalog(int $schoolId, bool $showCapacity): array
+    /** @return list<array{id: int, name: string, capacity?: ?int, desk_layout_preview?: ?array}> */
+    public function roomCatalog(int $schoolId, bool $showCapacity, bool $showDeskLayoutPreview = false): array
     {
         $columns = $showCapacity ? ['id', 'name', 'capacity'] : ['id', 'name'];
+        if ($showCapacity && $showDeskLayoutPreview) {
+            $columns[] = 'desk_layout';
+        }
 
         return MaturaRoomPreset::query()->where('school_id', $schoolId)->orderBy('name')
-            ->get($columns)->toArray();
+            ->get($columns)->map(fn (MaturaRoomPreset $room): array => $this->catalogRoomData($room, $showCapacity, $showDeskLayoutPreview))->all();
+    }
+
+    /** @return array{id: int, name: string, capacity?: ?int, desk_layout_preview?: ?array} */
+    public function catalogRoomData(MaturaRoomPreset $room, bool $showCapacity, bool $showDeskLayoutPreview): array
+    {
+        $data = $room->only($showCapacity ? ['id', 'name', 'capacity'] : ['id', 'name']);
+        if ($showCapacity && $showDeskLayoutPreview) {
+            $data['desk_layout_preview'] = MaturaDeskLayout::preview($room->desk_layout, $room->capacity);
+        }
+
+        return $data;
     }
 
     /** @param array{capacity?: ?int} $capacity */

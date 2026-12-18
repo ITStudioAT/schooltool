@@ -46,9 +46,7 @@ class MaturaDeskLayout
                 throw ValidationException::withMessages(['layout.desks' => 'Belegbare Sitzplätze müssen zum Tisch gehören und eindeutig sein.']);
             }
 
-            $horizontal = $desk['orientation'] === 'horizontal';
-            $width = $horizontal ? $desk['seats'] : 1;
-            $height = $horizontal ? 1 : $desk['seats'];
+            ['width' => $width, 'height' => $height] = self::tableDimensions($desk);
             $columnEnd = $desk['column'] + $width;
             $rowEnd = $desk['row'] + $height;
             if ($columnEnd > $layout['columns'] || $rowEnd > $layout['rows']) {
@@ -74,10 +72,49 @@ class MaturaDeskLayout
             return;
         }
 
-        $count = array_sum(array_map(fn (array $desk): int => count($desk['usable_seats'] ?? []), $layout['desks'] ?? []));
+        $count = self::usableSeatCount($layout);
         if ($count > $capacity) {
             throw ValidationException::withMessages(['capacity' => "{$count} Sitzplätze sind als belegbar markiert. Die maximale Belegung beträgt {$capacity}."]);
         }
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $layout
+     * @return array{columns: int, rows: int, tables: list<array{column: int, row: int, width: int, height: int}>, status: string}|null
+     */
+    public static function preview(?array $layout, ?int $capacity): ?array
+    {
+        if (empty($layout['desks'])) {
+            return null;
+        }
+
+        return [
+            'columns' => $layout['columns'],
+            'rows' => $layout['rows'],
+            'tables' => array_map(fn (array $desk): array => [
+                'column' => $desk['column'],
+                'row' => $desk['row'],
+                ...self::tableDimensions($desk),
+            ], $layout['desks']),
+            'status' => $capacity !== null && self::usableSeatCount($layout) >= $capacity ? 'complete' : 'started',
+        ];
+    }
+
+    /**
+     * @param  array{orientation: string, seats: int}  $desk
+     * @return array{width: int, height: int}
+     */
+    private static function tableDimensions(array $desk): array
+    {
+        return $desk['orientation'] === 'horizontal'
+            ? ['width' => $desk['seats'], 'height' => 1]
+            : ['width' => 1, 'height' => $desk['seats']];
+    }
+
+    /** @param array<string, mixed>|null $layout */
+    private static function usableSeatCount(?array $layout): int
+    {
+        return array_sum(array_map(fn (array $desk): int => count($desk['usable_seats'] ?? []), $layout['desks'] ?? []));
     }
 
     /** @param array<string, mixed> $layout */

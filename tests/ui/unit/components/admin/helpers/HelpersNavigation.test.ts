@@ -14,8 +14,11 @@ const choiceInputStub = {
     template: '<label><input type="checkbox" :role="$attrs.role" :aria-label="$attrs[\'aria-label\']" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', $event.target.checked)"><slot name="label">{{ label }}</slot></label>',
 }
 const textInputStub = {
-    props: ['label', 'modelValue', 'type', 'required', 'disabled'],
-    template: '<label>{{ label }}<input :value="modelValue" :type="type" :required="required" :disabled="disabled" @input="$emit(\'update:modelValue\', $event.target.value)"></label>',
+    props: { label: String, modelValue: [String, Number], type: String, required: Boolean, disabled: Boolean, clearable: Boolean },
+    template: `<label>{{ label }}<input :value="modelValue" :type="type" :required="required" :disabled="disabled"
+        @input="$emit('update:modelValue', $event.target.value)">
+        <slot v-if="clearable && modelValue" name="clear" :props="{ onClick: () => $emit('update:modelValue', null) }" />
+    </label>`,
 }
 const matura = {
     id: 1, name: 'Deutsch', exam_date: '2030-10-04', status: 'draft', rooms_count: 2, students_count: 10,
@@ -338,6 +341,42 @@ describe('Helpers navigation', () => {
             ] },
         })
         expect(await dialog.findByText('Tischordnung gespeichert.')).toBeVisible()
+    })
+
+    it('resizes from each grid edge with the keyboard while retaining numbered seats', async () => {
+        const desks = [
+            { column: 6, row: 2, seats: 2, orientation: 'vertical', usable_seats: [2] },
+            { column: 1, row: 1, seats: 2, orientation: 'horizontal' },
+        ]
+        const plan = { layout: { columns: 8, rows: 6, desks }, revision: 'original', min_dimension: 4, max_dimension: 24 }
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/desk-layout')
+            ? { data: plan }
+            : { data: { rooms: [{ id: 7, name: 'EDV 3', capacity: null }], can_manage: true, max_room_capacity: 700 } })
+        const update = vi.spyOn(axios, 'put').mockImplementation(async (_url, payload) => ({
+            data: { ...plan, layout: payload.layout, revision: 'saved' },
+        }))
+        await renderPage('/admin/helpers?matura_section=rooms', maturaFeatures, false, true)
+        await fireEvent.click(await screen.findByRole('button', { name: 'EDV 3 bearbeiten' }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Tischordnung' }))
+
+        const dialog = within(await screen.findByRole('dialog', { name: 'Tischordnung · EDV 3' }))
+        const top = await dialog.findByRole('separator', { name: 'Zeilen am oberen Rand' })
+        await fireEvent.keyDown(top, { key: 'ArrowUp' })
+        expect(dialog.getByRole('button', { name: 'Zweiertisch, Zeile 4, Spalte 7' })).toBeVisible()
+        await fireEvent.keyDown(top, { key: 'Home' })
+        expect(top).toHaveAttribute('aria-valuenow', '5')
+        await fireEvent.keyDown(dialog.getByRole('separator', { name: 'Spalten am rechten Rand' }), { key: 'Home' })
+        await fireEvent.keyDown(dialog.getByRole('separator', { name: 'Zeilen am unteren Rand' }), { key: 'Home' })
+        expect(dialog.getByRole('status')).toHaveTextContent('7 Spalten, 4 Zeilen.')
+
+        await fireEvent.click(dialog.getByRole('button', { name: 'Belegbare Sitzplätze' }))
+        const seat = dialog.getByRole('button', { name: 'Sitzplatz 2, Zeile 3, Spalte 7' })
+        expect(seat).toHaveAccessibleDescription('Sitznummer 704')
+        expect(seat).toHaveAttribute('aria-pressed', 'true')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Tischordnung speichern' }))
+        expect(update).toHaveBeenCalledWith('/admin/helpers/00-manager/room-catalog/7/desk-layout', {
+            revision: 'original', layout: { columns: 7, rows: 4, desks: [{ ...desks[0], row: 1 }, { ...desks[1], row: 0 }] },
+        })
     })
 
     it('marks individual seats as usable and respects the official capacity', async () => {
@@ -963,9 +1002,9 @@ describe('Helpers navigation', () => {
         await waitFor(() => expect(dialog.queryByRole('checkbox', { name: 'Raum C' })).not.toBeInTheDocument())
     })
 
-    it('assigns one pupil directly and several at once from the separate room assignment dialog', async () => {
+    it('uses the room chips to assign selected pupils and saves the draft explicitly', async () => {
         const assignments = {
-            rooms: [{ id: 8, name: 'Raum A', capacity: 14 }, { id: 9, name: 'Raum B', capacity: 24 }],
+            rooms: [{ id: 8, name: 'Raum A', capacity: 2 }, { id: 9, name: 'Raum B', capacity: 1 }],
             students: [
                 { key: 'import:11', name: 'Muster Alex', class_name: '8A', room_id: null, assignable: true },
                 { key: 'additional:12', name: 'Probe Kim', class_name: '8A', room_id: null, assignable: true },
@@ -989,18 +1028,41 @@ describe('Helpers navigation', () => {
         const dialog = within(await screen.findByRole('dialog', { name: 'Schüler zuordnen · Deutsch' }))
         const filters = within(await dialog.findByRole('group', { name: 'Nach Raum filtern' }))
         expect(dialog.getByRole('status')).toHaveTextContent('2 ohne Raum')
-        expect(dialog.queryByRole('combobox', { name: 'Raum für markierte Schüler' })).not.toBeInTheDocument()
-        await fireEvent.click(filters.getByRole('button', { name: 'Ohne Raum', exact: true }))
-        expect(dialog.queryByRole('combobox', { name: 'Raum für Test Robin' })).not.toBeInTheDocument()
+        expect(dialog.queryByRole('combobox')).not.toBeInTheDocument()
+        await fireEvent.click(filters.getByRole('button', { name: 'Ohne Raum 2', exact: true }))
+        expect(dialog.queryByText('Test Robin')).not.toBeInTheDocument()
         await fireEvent.click(filters.getByRole('button', { name: /Raum A/ }))
-        expect(dialog.queryByRole('combobox', { name: 'Raum für Muster Alex' })).not.toBeInTheDocument()
+        expect(dialog.queryByText('Muster Alex')).not.toBeInTheDocument()
+
+        const search = dialog.getByRole('searchbox', { name: 'Name oder Klasse' })
+        await fireEvent.update(search, '8A')
+        expect(dialog.queryByText('Test Robin')).not.toBeInTheDocument()
+        expect(filters.getByRole('button', { name: 'Ohne Raum 2', exact: true })).toBeVisible()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Suche leeren' }))
+        expect(search).toHaveValue('')
+        expect(dialog.getByText('Test Robin')).toBeVisible()
+        expect(dialog.queryByText('Muster Alex')).not.toBeInTheDocument()
+
         await fireEvent.click(filters.getByRole('button', { name: 'Alle', exact: true }))
-        const robin = await dialog.findByRole('combobox', { name: 'Raum für Test Robin' })
-        await fireEvent.update(robin, '9')
-        await fireEvent.update(dialog.getByLabelText('Name oder Klasse'), '8A')
+        const robin = within(dialog.getByText('Test Robin').closest('li')!)
+        await fireEvent.click(robin.getByRole('checkbox', { name: 'Test Robin markieren' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Zuordnung der markierten Schüler aufheben · 2 ohne Raum' }))
+        expect(robin.getByText('Ohne Raum')).toBeVisible()
+        expect(filters.getByRole('button', { name: 'Ohne Raum 3', exact: true })).toBeVisible()
+        await fireEvent.click(robin.getByRole('checkbox', { name: 'Test Robin markieren' }))
+        await fireEvent.click(dialog.getByRole('button', { name: /Zuordnen zu Raum B/ }))
+        expect(robin.getByText('Raum B')).toBeVisible()
+
+        await fireEvent.update(search, '8A')
         await fireEvent.click(dialog.getByRole('checkbox', { name: 'Alle sichtbaren markieren' }))
-        await fireEvent.update(dialog.getByRole('combobox', { name: 'Raum für markierte Schüler' }), '8')
+        const targets = within(dialog.getByRole('group', { name: 'Zielraum für markierte Schüler wählen' }))
+        await fireEvent.click(targets.getByRole('button', { name: /Zuordnen zu Raum B/ }))
+        expect(dialog.getByRole('alert')).toHaveTextContent('nicht genug Plätze frei')
+        expect(dialog.getByRole('status')).toHaveTextContent('1 von 3 zugeordnet')
+        await fireEvent.click(targets.getByRole('button', { name: /Zuordnen zu Raum A/ }))
         expect(dialog.getByRole('status')).toHaveTextContent('3 von 3 zugeordnet')
+        expect(filters.getByRole('button', { name: 'Ohne Raum 0', exact: true })).toBeVisible()
+        expect(within(dialog.getByText('Muster Alex').closest('li')!).getByText('Raum A')).toBeVisible()
         expect(save).not.toHaveBeenCalled()
         await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
 
@@ -1011,6 +1073,13 @@ describe('Helpers navigation', () => {
         ] })
         await waitFor(() => expect(open).toHaveAccessibleDescription('3 zugeordnet · 0 ohne Raum'))
         expect(open).toHaveFocus()
+
+        await fireEvent.click(open)
+        const reopened = within(await screen.findByRole('dialog', { name: 'Schüler zuordnen · Deutsch' }))
+        await fireEvent.click(await reopened.findByRole('checkbox', { name: 'Muster Alex markieren' }))
+        await fireEvent.click(reopened.getByRole('button', { name: /Zuordnen zu Raum B/ }))
+        await fireEvent.click(reopened.getByRole('button', { name: 'Abbrechen' }))
+        expect(save).toHaveBeenCalledTimes(1)
     })
 
     it('saves the V4 room capacity as a number and restores it when reopening the dialog', async () => {

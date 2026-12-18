@@ -22,7 +22,12 @@
             <tbody>
                 <tr v-for="room in sortedRooms" :key="room.id">
                     <th scope="row">{{ room.name }}</th>
-                    <td>{{ room.capacity ?? '–' }}</td>
+                    <td>
+                        <span class="matura-catalog-capacity-preview">
+                            <span class="matura-catalog-capacity">{{ room.capacity ?? '–' }}</span>
+                            <MaturaDeskPlanPopover v-if="room.desk_layout_preview" :room="room" :color-scheme="colorScheme" />
+                        </span>
+                    </td>
                     <td v-if="canManage">
                         <div class="d-flex flex-wrap ga-1">
                             <v-btn :id="`matura-catalog-edit-${room.id}`" type="button" variant="text" color="primary"
@@ -66,7 +71,7 @@
     </v-dialog>
 
     <MaturaDeskLayoutDialog v-if="layoutRoom" :key="layoutRoom.id" :room="layoutRoom"
-        :color-scheme="colorScheme" @close="closeDeskLayout" />
+        :color-scheme="colorScheme" @close="closeDeskLayout" @saved="updateDeskLayoutPreview" />
 
     <v-dialog v-if="pendingDelete" :model-value="true" persistent max-width="480" aria-labelledby="matura-catalog-delete-heading"
         :theme="colorScheme === 'navy' ? 'dark' : undefined">
@@ -90,6 +95,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
 import { deleteCatalogRoom, roomCatalog, storeCatalogRoom, updateCatalogRoom } from '@/actions/App/Http/Controllers/Admin/MaturaController'
 import MaturaDeskLayoutDialog from './MaturaDeskLayoutDialog.vue'
+import MaturaDeskPlanPopover from './MaturaDeskPlanPopover.vue'
 import { compareRoomNames, errorMessage } from './maturaFormat'
 
 defineProps({ colorScheme: { type: String, required: true } })
@@ -152,6 +158,12 @@ async function closeDeskLayout() {
     layoutRoom.value = null
     await nextTick()
     document.getElementById('matura-catalog-desk-layout')?.focus()
+}
+
+function updateDeskLayoutPreview({ id, capacity, desk_layout_preview }) {
+    rooms.value = rooms.value.map((room) => room.id === id && Object.hasOwn(room, 'desk_layout_preview')
+        ? { ...room, capacity, desk_layout_preview }
+        : room)
 }
 
 async function saveRoom() {
@@ -231,6 +243,8 @@ onBeforeUnmount(() => {
     color: var(--v4-teaching-ink);
 }
 .matura-room-catalog tbody th { width: 46%; }
+.matura-catalog-capacity-preview { display: inline-grid; grid-template-columns: 3ch auto; align-items: center; gap: 8px; }
+.matura-catalog-capacity { font-variant-numeric: tabular-nums; }
 .matura-catalog-edit { color: var(--v4-emphasis) !important; }
 @media (max-width: 560px) {
     .matura-room-catalog th,

@@ -875,6 +875,64 @@ test('stores a room desk layout and usable seats within the official capacity', 
     $this->putJson($url, ['revision' => $version, 'layout' => $empty])->assertNotFound();
 });
 
+test('exposes only the saved desk layout preview to authorized V4 room catalog managers', function (): void {
+    [$owner, $term, $year] = maturaFixture(active: false);
+    $module = SchoolTool::query()->where('school_id', $owner->school_id)->firstOrFail();
+    $module->update(['version_four_features' => ['admin_design' => true]]);
+    $catalog = route('admin.matura.room_catalog');
+    $create = route('admin.matura.store_catalog_room');
+    $room = $this->actingAs($owner)->postJson($create, ['name' => 'A Test', 'capacity' => 3])
+        ->assertCreated()->assertJsonPath('room.desk_layout_preview', null)->json('room');
+    $layoutUrl = route('admin.matura.catalog_desk_layout', $room['id']);
+    $edit = route('admin.matura.update_catalog_room', $room['id']);
+    $this->getJson($catalog)->assertOk()->assertJsonPath('rooms.0.desk_layout_preview', null);
+    $revision = $this->getJson($layoutUrl)->assertOk()->json('revision');
+    $layout = ['columns' => 8, 'rows' => 5, 'desks' => [
+        ['column' => 2, 'row' => 1, 'seats' => 2, 'orientation' => 'vertical', 'usable_seats' => [2]],
+        ['column' => 4, 'row' => 0, 'seats' => 2, 'orientation' => 'horizontal', 'usable_seats' => [1]],
+    ]];
+    $preview = ['columns' => 8, 'rows' => 5, 'tables' => [
+        ['column' => 2, 'row' => 1, 'width' => 1, 'height' => 2],
+        ['column' => 4, 'row' => 0, 'width' => 2, 'height' => 1],
+    ], 'status' => 'started'];
+    $saved = $this->putJson($layoutUrl, ['revision' => $revision, 'layout' => $layout])->assertOk()
+        ->assertJsonPath('desk_layout_preview', $preview);
+    $this->getJson($catalog)->assertOk()->assertJsonPath('rooms.0.desk_layout_preview', $preview)
+        ->assertJsonMissingPath('rooms.0.desk_layout');
+
+    $this->patchJson($edit, ['name' => 'A Test', 'capacity' => 2])->assertOk()
+        ->assertJsonPath('room.desk_layout_preview.status', 'complete');
+    $this->getJson($catalog)->assertOk()->assertJsonPath('rooms.0.desk_layout_preview.status', 'complete');
+    $this->patchJson($edit, ['name' => 'A Test', 'capacity' => 4])->assertOk()
+        ->assertJsonPath('room.desk_layout_preview.status', 'started');
+    $this->patchJson($edit, ['name' => 'A Test', 'capacity' => null])->assertOk()
+        ->assertJsonPath('room.desk_layout_preview.status', 'started');
+
+    $otherLayout = ['columns' => 4, 'rows' => 6, 'desks' => [
+        ['column' => 0, 'row' => 4, 'seats' => 1, 'orientation' => 'horizontal'],
+        ['column' => 1, 'row' => 4, 'seats' => 1, 'orientation' => 'horizontal'],
+        ['column' => 2, 'row' => 4, 'seats' => 2, 'orientation' => 'horizontal'],
+    ]];
+    $this->putJson($layoutUrl, ['revision' => $saved->json('revision'), 'layout' => $otherLayout])->assertOk();
+    $this->getJson($catalog)->assertOk()->assertJsonPath('rooms.0.desk_layout_preview', [
+        'columns' => 4, 'rows' => 6, 'tables' => [
+            ['column' => 0, 'row' => 4, 'width' => 1, 'height' => 1],
+            ['column' => 1, 'row' => 4, 'width' => 1, 'height' => 1],
+            ['column' => 2, 'row' => 4, 'width' => 2, 'height' => 1],
+        ], 'status' => 'started',
+    ]);
+    $this->getJson(route('admin.matura.rooms', $term))->assertOk()->assertJsonMissingPath('room_catalog.0.desk_layout_preview');
+
+    $teacher = User::factory()->create(['school_id' => $owner->school_id, 'schoolyear_id' => $year->id, 'is_active' => true]);
+    $teacher->assignRole('teacher');
+    $this->actingAs($teacher)->getJson($catalog)->assertOk()->assertJsonPath('can_manage', false)
+        ->assertJsonMissingPath('rooms.0.desk_layout_preview');
+
+    $module->update(['version_four_features' => ['admin_design' => false]]);
+    $this->actingAs($owner)->getJson($catalog)->assertOk()->assertJsonPath('can_manage', true)
+        ->assertJsonMissingPath('rooms.0.capacity')->assertJsonMissingPath('rooms.0.desk_layout_preview');
+});
+
 test('rejects duplicate room names and room edits outside the authorized matura', function () {
     [$owner, $session, $year] = maturaFixture(active: false);
     [$foreignOwner] = maturaFixture();

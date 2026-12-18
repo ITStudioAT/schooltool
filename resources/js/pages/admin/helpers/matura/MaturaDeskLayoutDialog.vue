@@ -1,5 +1,5 @@
 <template>
-    <v-dialog :model-value="true" :persistent="saving || changed || Boolean(drag)" max-width="940"
+    <v-dialog :model-value="true" :persistent="saving || changed || Boolean(drag) || Boolean(resizeDrag)" max-width="940"
         aria-labelledby="matura-desk-layout-heading" :theme="colorScheme === 'navy' ? 'dark' : undefined"
         @update:model-value="!$event && emit('close')">
         <v-card :data-admin-color-scheme="colorScheme" class="admin-tile-panel" @keydown.esc.capture="finishMode">
@@ -35,12 +35,6 @@
                                 class="text-none" color="error" :aria-pressed="removingDesks" :disabled="saving || Boolean(drag)"
                                 @click="toggleMode('remove')">Tische entfernen</v-btn>
                         </div>
-                        <div class="matura-desk-toolbar-group" role="group" aria-label="Rastergröße">
-                            <label>Spalten <input type="number" step="1" :min="minimum" :max="maximum"
-                                :value="layout.columns" :disabled="saving" @change="resizeGrid('columns', $event)"></label>
-                            <label>Zeilen <input type="number" step="1" :min="minimum" :max="maximum"
-                                :value="layout.rows" :disabled="saving" @change="resizeGrid('rows', $event)"></label>
-                        </div>
                     </div>
                     <div class="matura-desk-toolbar mb-2">
                         <span class="text-body-2">
@@ -57,31 +51,39 @@
                                 :disabled="saving || pick?.seats !== 2" @click="rotateDesk">Drehen</v-btn>
                         </div>
                     </div>
+                    <p id="matura-desk-resize-help" class="mb-1 text-body-2">Raster an den Griffen ziehen oder mit den Pfeiltasten ändern.</p>
                     <div ref="viewport" class="matura-desk-viewport">
-                        <div ref="board" class="matura-desk-board" role="group" aria-label="Tischraster"
-                            aria-describedby="matura-desk-grid-help" :tabindex="selectingSeats ? -1 : 0"
-                            :style="{ '--columns': layout.columns, '--rows': layout.rows }"
-                            @pointermove="moveCursor" @click.self="placeAtClick" @keydown.self="gridKey">
-                            <component v-for="(desk, index) in layout.desks" :key="`${desk.row}:${desk.column}`" :is="selectingSeats ? 'div' : 'button'"
-                                :type="selectingSeats ? undefined : 'button'"
-                                class="matura-desk-piece"
-                                :class="{ 'matura-desk-piece--vertical': desk.orientation === 'vertical', 'matura-desk-piece--seat-mode': selectingSeats, 'matura-desk-piece--remove-mode': removingDesks }"
-                                :style="pieceStyle(desk)" :aria-pressed="mode ? undefined : pick?.index === index"
-                                :aria-label="selectingSeats ? undefined : `${describeDesk(desk)}${removingDesks ? ' entfernen' : ''}`"
-                                :disabled="!selectingSeats && saving" @pointerdown.stop="!mode && !placingDesks && startDrag($event, { ...desk, index })"
-                                @click.stop="activateDesk(desk, index)">
-                                <component v-for="seat in desk.seats" :key="seat" :is="selectingSeats ? 'button' : 'span'"
-                                    :type="selectingSeats ? 'button' : undefined" class="matura-desk-seat"
-                                    :class="{ 'matura-desk-seat--usable': desk.usable_seats?.includes(seat) }"
-                                    :aria-label="selectingSeats ? describeSeat(desk, seat) : undefined"
-                                    :aria-hidden="selectingSeats ? undefined : 'true'"
-                                    :aria-pressed="selectingSeats ? (desk.usable_seats?.includes(seat) ?? false) : undefined"
-                                    :disabled="selectingSeats && saving" @click="selectingSeats && toggleSeat(desk, seat)">
-                                    <v-icon v-if="desk.usable_seats?.includes(seat)" icon="mdi-check" size="16" aria-hidden="true" />
+                        <div class="matura-desk-frame" :style="drawing.style">
+                            <div id="matura-desk-board" ref="board" class="matura-desk-board" role="group" aria-label="Tischraster"
+                                aria-describedby="matura-desk-grid-help" :tabindex="selectingSeats ? -1 : 0"
+                                :inert="Boolean(resizeDrag)"
+                                @pointermove="moveCursor" @click.self="placeAtClick" @keydown.self="gridKey">
+                                <component v-for="(desk, index) in displayedLayout.desks" :key="`${desk.row}:${desk.column}`" :is="selectingSeats ? 'div' : 'button'"
+                                    :type="selectingSeats ? undefined : 'button'"
+                                    class="matura-desk-piece"
+                                    :class="{ 'matura-desk-piece--vertical': desk.orientation === 'vertical', 'matura-desk-piece--seat-mode': selectingSeats, 'matura-desk-piece--remove-mode': removingDesks }"
+                                    :style="pieceStyle(desk)" :aria-pressed="mode ? undefined : pick?.index === index"
+                                    :aria-label="selectingSeats ? undefined : `${describeDesk(desk)}${removingDesks ? ' entfernen' : ''}`"
+                                    :disabled="!selectingSeats && saving" @pointerdown.stop="!mode && !placingDesks && startDrag($event, { ...desk, index })"
+                                    @click.stop="activateDesk(desk, index)">
+                                    <MaturaDeskSeat v-for="seat in desk.seats" :key="seat" :selectable="selectingSeats"
+                                        :number="drawing.numberForSeat(desk, seat)" :usable="desk.usable_seats?.includes(seat)"
+                                        :aria-label="selectingSeats ? describeSeat(desk, seat) : undefined"
+                                        :aria-hidden="selectingSeats ? undefined : 'true'"
+                                        :disabled="selectingSeats && saving" @click="selectingSeats && toggleSeat(desk, seat)" />
                                 </component>
-                            </component>
-                            <span v-if="preview" class="matura-desk-preview" :class="{ 'matura-desk-preview--blocked': !preview.valid }"
-                                :style="pieceStyle(preview)" aria-hidden="true"></span>
+                                <span v-if="preview && !resizeDrag" class="matura-desk-preview" :class="{ 'matura-desk-preview--blocked': !preview.valid }"
+                                    :style="pieceStyle(preview)" aria-hidden="true"></span>
+                            </div>
+                            <button v-for="(label, edge) in resizeLabels" :key="edge" type="button" role="separator"
+                                class="matura-desk-grip" :class="`matura-desk-grip--${edge}`" :aria-label="label"
+                                aria-controls="matura-desk-board" aria-describedby="matura-desk-resize-help"
+                                :aria-orientation="edge === 'right' ? 'vertical' : 'horizontal'"
+                                :aria-valuemin="resizeMinimum(edge, displayedLayout)" :aria-valuemax="maximum"
+                                :aria-valuenow="displayedLayout[resizeDimension(edge)]" :disabled="saving || Boolean(drag)"
+                                @pointerdown.stop="startResize(edge, $event)" @pointermove="moveResize"
+                                @pointerup="endResize" @pointercancel="cancelResizePointer" @lostpointercapture="cancelResizePointer"
+                                @keydown="resizeKey(edge, $event)"></button>
                         </div>
                     </div>
                     <p class="matura-desk-status mt-2 text-body-2" role="status">{{ message }}</p>
@@ -91,7 +93,7 @@
                 <v-btn type="button" variant="text" height="44" :disabled="saving" @click="emit('close')">
                     {{ changed ? 'Abbrechen' : 'Schließen' }}
                 </v-btn>
-                <v-btn type="button" color="primary" variant="flat" height="44" :disabled="saving || !changed"
+                <v-btn type="button" color="primary" variant="flat" height="44" :disabled="saving || !changed || Boolean(resizeDrag)"
                     :loading="saving" @click="save">Tischordnung speichern</v-btn>
             </v-card-actions>
         </v-card>
@@ -102,10 +104,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
 import { catalogDeskLayout, updateCatalogDeskLayout } from '@/actions/App/Http/Controllers/Admin/MaturaController'
+import MaturaDeskSeat from './MaturaDeskSeat.vue'
+import { deskDrawing, deskPieceStyle as pieceStyle, deskSeatPosition, deskSize as size } from './maturaDeskGeometry'
 import { errorMessage } from './maturaFormat'
 
 const props = defineProps({ room: { type: Object, required: true }, colorScheme: { type: String, required: true } })
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'saved'])
 const layout = ref(null)
 const minimum = ref(null)
 const maximum = ref(null)
@@ -118,6 +122,9 @@ const board = ref(null)
 const viewport = ref(null)
 const pick = ref(null)
 const drag = ref(null)
+const resizeDrag = ref(null)
+const resizeLabels = { top: 'Zeilen am oberen Rand', right: 'Spalten am rechten Rand', bottom: 'Zeilen am unteren Rand' }
+const displayedLayout = computed(() => resizeDrag.value?.next ?? layout.value)
 const mode = ref(null)
 const placingDesks = computed(() => pick.value?.index === null)
 const selectingSeats = computed(() => mode.value === 'seats')
@@ -128,6 +135,7 @@ const changed = computed(() => Boolean(layout.value && snapshot(layout.value) !=
 const seatCount = computed(() => layout.value?.desks.reduce((count, desk) => count + desk.seats, 0) ?? 0)
 const usableSeatCount = computed(() => layout.value?.desks.reduce((count, desk) => count + (desk.usable_seats?.length ?? 0), 0) ?? 0)
 const capacityShortfall = computed(() => capacity.value !== null && usableSeatCount.value < capacity.value)
+const drawing = computed(() => displayedLayout.value ? deskDrawing(displayedLayout.value, props.room.id) : null)
 const preview = computed(() => {
     const source = drag.value?.moved ? drag.value.source : pick.value
     const position = drag.value?.moved ? drag.value.position : cursor.value
@@ -155,10 +163,8 @@ function describeDesk(desk) {
 }
 
 function describeSeat(desk, seat) {
-    const horizontal = desk.orientation === 'horizontal'
-    const row = desk.row + (horizontal ? 1 : seat)
-    const column = desk.column + (horizontal ? seat : 1)
-    return `Sitzplatz ${seat}, Zeile ${row}, Spalte ${column}`
+    const { row, column } = deskSeatPosition(desk, seat)
+    return `Sitzplatz ${seat}, Zeile ${row + 1}, Spalte ${column + 1}`
 }
 
 function toggleMode(nextMode) {
@@ -188,10 +194,6 @@ function paletteDesk(seats) {
     return pick.value?.index === null && pick.value.seats === seats ? pick.value : newDesk(seats)
 }
 
-function size(desk) {
-    return desk.orientation === 'vertical' ? { width: 1, height: desk.seats } : { width: desk.seats, height: 1 }
-}
-
 function fits(desk, grid) {
     const { width, height } = size(desk)
     return desk.column >= 0 && desk.row >= 0 && desk.column + width <= grid.columns && desk.row + height <= grid.rows
@@ -206,16 +208,6 @@ function canPlace(desk, ignoreIndex) {
         return desk.column + width <= other.column || desk.row + height <= other.row
             || other.column + otherSize.width <= desk.column || other.row + otherSize.height <= desk.row
     })
-}
-
-function pieceStyle(desk) {
-    const { width, height } = size(desk)
-    return {
-        left: `calc(var(--cell) * ${desk.column} + 3px)`,
-        top: `calc(var(--cell) * ${desk.row} + 3px)`,
-        width: `calc(var(--cell) * ${width} - 6px)`,
-        height: `calc(var(--cell) * ${height} - 6px)`,
-    }
 }
 
 function positionAt(event) {
@@ -278,6 +270,11 @@ function place(source, position) {
 }
 
 function finishMode(event) {
+    if (resizeDrag.value) {
+        event?.stopPropagation()
+        cancelResize()
+        return
+    }
     if (!mode.value && !pick.value) return
     event?.stopPropagation()
     mode.value = null
@@ -298,7 +295,7 @@ function placeAtClick(event) {
 }
 
 function startDrag(event, source) {
-    if (event.button !== 0 || !event.isPrimary || saving.value || drag.value) return
+    if (event.button !== 0 || !event.isPrimary || saving.value || drag.value || resizeDrag.value) return
     const grabbedCell = source.index === null ? null : positionAt(event)
     drag.value = {
         source, pointerId: event.pointerId, x: event.clientX, y: event.clientY,
@@ -401,23 +398,94 @@ async function removeDesk(index = pick.value?.index) {
     focusTarget?.focus({ preventScroll: true })
 }
 
-function resizeGrid(dimension, event) {
-    const value = Number(event.target.value)
-    const next = { ...layout.value, [dimension]: value }
-    if (!Number.isInteger(value) || value < minimum.value || value > maximum.value) {
-        event.target.value = layout.value[dimension]
-        message.value = `Erlaubt sind ${minimum.value} bis ${maximum.value} Felder.`
-    } else if (next.desks.some((desk) => !fits(desk, next))) {
-        event.target.value = layout.value[dimension]
-        message.value = 'Verschiebe zuerst die Tische, die außerhalb des kleineren Rasters liegen würden.'
-    } else {
-        layout.value = next
-        cursor.value = {
-            column: Math.min(cursor.value.column, next.columns - 1),
-            row: Math.min(cursor.value.row, next.rows - 1),
-        }
-        message.value = `${next.columns} Spalten, ${next.rows} Zeilen.`
+function resizeDimension(edge) {
+    return edge === 'right' ? 'columns' : 'rows'
+}
+
+function resizeMinimum(edge, grid) {
+    if (edge === 'top') return Math.max(minimum.value, ...grid.desks.map((desk) => grid.rows - desk.row))
+    return Math.max(minimum.value, ...grid.desks.map((desk) => edge === 'right'
+        ? desk.column + size(desk).width
+        : desk.row + size(desk).height))
+}
+
+function resizedGrid(edge, grid, length) {
+    const dimension = resizeDimension(edge)
+    const value = Math.max(resizeMinimum(edge, grid), Math.min(maximum.value, length))
+    if (value === grid[dimension]) return grid
+
+    const next = { ...grid, [dimension]: value }
+    if (edge === 'top') {
+        next.desks = grid.desks.map((desk) => ({ ...desk, row: desk.row + value - grid.rows }))
     }
+    return next
+}
+
+function applyResize(edge, grid) {
+    if (grid === layout.value) return
+
+    const rowOffset = edge === 'top' ? grid.rows - layout.value.rows : 0
+    layout.value = grid
+    cursor.value = {
+        column: Math.min(cursor.value.column, grid.columns - 1),
+        row: Math.max(0, Math.min(cursor.value.row + rowOffset, grid.rows - 1)),
+    }
+    message.value = `${grid.columns} Spalten, ${grid.rows} Zeilen.`
+}
+
+function startResize(edge, event) {
+    if (event.button !== 0 || !event.isPrimary || saving.value || drag.value || resizeDrag.value) return
+
+    const dimension = resizeDimension(edge)
+    const { width, height } = board.value.getBoundingClientRect()
+    const horizontal = edge === 'right'
+    resizeDrag.value = {
+        edge, pointerId: event.pointerId, target: event.currentTarget, initial: layout.value, next: layout.value,
+        origin: horizontal ? event.clientX : event.clientY,
+        cellSize: (horizontal ? width : height) / layout.value[dimension],
+    }
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+}
+
+function moveResize(event) {
+    const active = resizeDrag.value
+    if (!active || active.pointerId !== event.pointerId) return
+
+    const coordinate = active.edge === 'right' ? event.clientX : event.clientY
+    const delta = Math.round((coordinate - active.origin) / active.cellSize * (active.edge === 'top' ? -1 : 1))
+    active.next = resizedGrid(active.edge, active.initial, active.initial[resizeDimension(active.edge)] + delta)
+}
+
+function endResize(event) {
+    const active = resizeDrag.value
+    if (!active || active.pointerId !== event.pointerId) return
+
+    moveResize(event)
+    applyResize(active.edge, active.next)
+    cancelResize()
+}
+
+function cancelResizePointer(event) {
+    if (resizeDrag.value?.pointerId === event.pointerId) cancelResize()
+}
+
+function cancelResize() {
+    const active = resizeDrag.value
+    resizeDrag.value = null
+    if (active?.target.hasPointerCapture?.(active.pointerId)) active.target.releasePointerCapture(active.pointerId)
+}
+
+function resizeKey(edge, event) {
+    if (saving.value || drag.value || resizeDrag.value) return
+
+    const increaseKey = { right: 'ArrowRight', top: 'ArrowUp', bottom: 'ArrowDown' }[edge]
+    const decreaseKey = { right: 'ArrowLeft', top: 'ArrowDown', bottom: 'ArrowUp' }[edge]
+    const current = layout.value[resizeDimension(edge)]
+    const lengths = { [increaseKey]: current + 1, [decreaseKey]: current - 1, Home: minimum.value, End: maximum.value }
+    if (!Object.hasOwn(lengths, event.key)) return
+
+    event.preventDefault()
+    applyResize(edge, resizedGrid(edge, layout.value, lengths[event.key]))
 }
 
 function applySaved(data) {
@@ -445,7 +513,7 @@ async function load() {
 }
 
 async function save() {
-    if (!changed.value || saving.value || drag.value) return
+    if (!changed.value || saving.value || drag.value || resizeDrag.value) return
     saving.value = true
     error.value = ''
     try {
@@ -454,6 +522,7 @@ async function save() {
         applySaved(data)
         if (pick.value?.index != null) pick.value = null
         message.value = 'Tischordnung gespeichert.'
+        emit('saved', { id: props.room.id, capacity: data.capacity, desk_layout_preview: data.desk_layout_preview })
     } catch (failure) {
         if (!destroyed) error.value = errorMessage(failure)
     } finally {
@@ -466,51 +535,52 @@ onBeforeUnmount(() => {
     destroyed = true
     request?.abort()
     cancelDrag()
+    cancelResize()
 })
 </script>
+
+<style scoped src="./maturaDeskBoard.css"></style>
 
 <style scoped>
 .matura-desk-content { max-height: 72vh; overflow-y: auto; }
 .matura-desk-toolbar, .matura-desk-toolbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .matura-desk-toolbar { justify-content: space-between; }
-.matura-desk-toolbar-group label { display: flex; align-items: center; gap: 6px; }
-.matura-desk-toolbar-group input { width: 4rem; min-height: 36px; border: 1px solid var(--v4-line); border-radius: 6px; padding: 4px; }
 .matura-desk-tool, .matura-desk-piece { touch-action: none; user-select: none; cursor: grab; }
 .matura-desk-tool[aria-pressed='true'] { background: var(--v4-teaching-tint); color: var(--v4-teaching-ink); }
-.matura-desk-viewport { max-width: 100%; max-height: 50vh; overflow: auto; padding: 3px; }
-.matura-desk-board {
-    --cell: clamp(26px, 7vw, 44px);
-    position: relative;
-    overflow: hidden;
-    width: calc(var(--cell) * var(--columns));
-    height: calc(var(--cell) * var(--rows));
-    outline: 1px solid var(--v4-line);
-    background:
-        repeating-linear-gradient(to right, transparent 0 calc(var(--cell) - 1px), var(--v4-line) calc(var(--cell) - 1px) var(--cell)),
-        repeating-linear-gradient(to bottom, transparent 0 calc(var(--cell) - 1px), var(--v4-line) calc(var(--cell) - 1px) var(--cell)),
-        var(--v4-canvas);
+.matura-desk-frame {
+    display: grid;
+    grid-template: 24px auto 24px / auto 24px;
+    width: max-content;
 }
+.matura-desk-board { grid-area: 2 / 1; }
+.matura-desk-grip {
+    display: grid;
+    place-items: center;
+    color: var(--v4-muted);
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+}
+.matura-desk-grip::before {
+    content: '';
+    inline-size: 32px;
+    block-size: 5px;
+    border-block: 1px solid currentColor;
+}
+.matura-desk-grip--top { grid-area: 1 / 1; }
+.matura-desk-grip--bottom { grid-area: 3 / 1; }
+.matura-desk-grip--right { grid-area: 2 / 2; cursor: ew-resize; }
+.matura-desk-grip--right::before { transform: rotate(90deg); }
+.matura-desk-grip:focus-visible { outline: 2px solid var(--v4-emphasis); outline-offset: -2px; }
+.matura-desk-grip:disabled { opacity: 0.45; cursor: default; }
 .matura-desk-board:focus-visible, .matura-desk-piece:focus-visible { outline: 2px solid var(--v4-emphasis); outline-offset: 1px; }
-.matura-desk-piece, .matura-desk-preview {
-    position: absolute;
-    display: flex;
-    gap: 2px;
-    padding: 3px;
-    border: 1px solid var(--v4-teaching-ink);
-    border-radius: 5px;
-    background: var(--v4-teaching-tint);
-}
-.matura-desk-piece--vertical { flex-direction: column; }
 .matura-desk-piece[aria-pressed='true'] { border: 2px solid var(--v4-emphasis); }
-.matura-desk-seat { flex: 1; display: grid; place-items: center; border-radius: 3px; background: var(--v4-teaching-ink); opacity: 0.19; }
-.matura-desk-seat--usable { color: var(--v4-card); opacity: 1; }
 .matura-desk-piece--seat-mode { cursor: default; touch-action: auto; }
 .matura-desk-piece--remove-mode { cursor: pointer; touch-action: auto; }
 .matura-desk-piece--remove-mode:hover { border-color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.18); }
 .matura-desk-piece--seat-mode .matura-desk-seat { cursor: pointer; }
-.matura-desk-piece--seat-mode .matura-desk-seat:hover { opacity: 0.55; }
-.matura-desk-piece--seat-mode .matura-desk-seat--usable:hover { opacity: 0.85; }
-.matura-desk-seat:focus-visible { opacity: 1; outline: 2px solid var(--v4-emphasis); outline-offset: 1px; }
+.matura-desk-piece--seat-mode .matura-desk-seat:hover { box-shadow: inset 0 0 0 2px currentColor; }
+.matura-desk-seat:focus-visible { outline: 2px solid var(--v4-emphasis); outline-offset: 1px; }
 .matura-desk-preview { pointer-events: none; border: 2px dashed var(--v4-emphasis); opacity: 0.72; }
 .matura-desk-preview--blocked { border-color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.25); }
 .matura-desk-status { min-height: 1.5em; }

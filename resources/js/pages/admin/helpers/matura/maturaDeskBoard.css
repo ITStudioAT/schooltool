@@ -1,0 +1,31 @@
+.matura-desk-viewport {
+    max-width: 100%;
+    max-height: 50vh;
+    overflow: auto;
+    padding: 3px;
+}
+
+.matura-desk-board {
+    --cell: max(clamp(38px, 7vw, 44px), calc(12px + 7px * var(--seat-number-length)));
+    position: relative;
+    overflow: hidden;
+    width: calc(var(--cell) * var(--columns));
+    height: calc(var(--cell) * var(--rows));
+    outline: 1px solid var(--v4-line);
+    background:
+        repeating-linear-gradient(to right, transparent 0 calc(var(--cell) - 1px), var(--v4-line) calc(var(--cell) - 1px) var(--cell)),
+        repeating-linear-gradient(to bottom, transparent 0 calc(var(--cell) - 1px), var(--v4-line) calc(var(--cell) - 1px) var(--cell)),
+        var(--v4-canvas);
+}
+
+.matura-desk-piece, .matura-desk-preview {
+    position: absolute;
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--v4-teaching-ink);
+    border-radius: 5px;
+    background: var(--v4-teaching-tint);
+}
+
+.matura-desk-piece--vertical { flex-direction: column; }

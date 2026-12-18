@@ -23,15 +23,35 @@
                                     <span>{{ assignedCount }} von {{ students.length }} zugeordnet</span>
                                 </p>
                                 <v-text-field v-model="search" label="Name oder Klasse" type="search"
-                                    variant="outlined" density="compact" hide-details class="matura-assignment-search" />
+                                    variant="outlined" density="compact" hide-details clearable persistent-clear
+                                    class="matura-assignment-search">
+                                    <template #clear="{ props: clearProps }">
+                                        <button v-bind="clearProps" type="button" tabindex="0" aria-label="Suche leeren"
+                                            class="matura-assignment-clear">
+                                            <v-icon icon="mdi-close" size="18" aria-hidden="true" />
+                                        </button>
+                                    </template>
+                                </v-text-field>
                             </div>
-                            <div class="matura-assignment-filters mb-3" role="group" aria-label="Nach Raum filtern">
+                            <p v-if="data.editable" class="mb-1 text-body-2" aria-live="polite">
+                                <template v-if="assigning">{{ marked.size }} markiert. Zielraum wählen oder mit „Ohne Raum“ die Zuordnung aufheben.</template>
+                                <template v-else>Schüler markieren und einen Zielraum wählen.</template>
+                            </p>
+                            <div class="matura-assignment-filters mb-3" role="group"
+                                :aria-label="assigning ? 'Zielraum für markierte Schüler wählen' : 'Nach Raum filtern'">
                                 <button type="button" class="matura-assignment-filter" :aria-pressed="roomFilter === 'all'"
                                     @click="roomFilter = 'all'">Alle</button>
-                                <button type="button" class="matura-assignment-filter" :aria-pressed="roomFilter === null"
-                                    @click="roomFilter = null">Ohne Raum</button>
+                                <button type="button" class="matura-assignment-filter" :class="{ 'matura-assignment-target': assigning }"
+                                    :disabled="saving && assigning" :aria-pressed="assigning ? undefined : roomFilter === null"
+                                    :aria-label="assigning ? `Zuordnung der markierten Schüler aufheben · ${unassignedCount} ohne Raum` : undefined"
+                                    @click="chooseRoom(null)">
+                                    <span>Ohne Raum</span>
+                                    <span class="matura-assignment-occupancy">{{ unassignedCount }}</span>
+                                </button>
                                 <button v-for="room in rooms" :key="room.id" type="button" class="matura-assignment-filter"
-                                    :aria-pressed="roomFilter === room.id" :title="room.name" @click="roomFilter = room.id">
+                                    :class="{ 'matura-assignment-target': assigning }" :disabled="saving && assigning"
+                                    :aria-pressed="assigning ? undefined : roomFilter === room.id" :title="room.name" @click="chooseRoom(room)">
+                                    <span v-if="assigning" class="d-sr-only">Zuordnen zu </span>
                                     <span class="matura-assignment-filter-name">{{ room.name }}</span>
                                     <span class="matura-assignment-occupancy">
                                         {{ occupancy.get(room.id) ?? 0 }}<template v-if="room.capacity != null">/{{ room.capacity }}</template>
@@ -62,14 +82,9 @@
                                                 <small v-if="student.class_name" class="matura-assignment-class">{{ student.class_name }}</small>
                                             </span>
                                         </label>
-                                        <select class="matura-assignment-select"
-                                            :class="{ 'matura-assignment-select--unassigned': roomFor(student) === null }"
-                                            :aria-label="`Raum für ${student.name}`" :disabled="saving || !data.editable"
-                                            :value="roomFor(student) ?? 'unassigned'" @change="setRoom(student, $event.target.value)">
-                                            <option value="unassigned">Ohne Raum</option>
-                                            <option v-for="room in rooms" :key="room.id" :value="room.id"
-                                                :disabled="!student.assignable && student.room_id !== room.id">{{ room.name }}</option>
-                                        </select>
+                                        <span :class="{ 'text-medium-emphasis': roomFor(student) === null }">
+                                            {{ roomNames.get(roomFor(student)) ?? 'Ohne Raum' }}
+                                        </span>
                                     </li>
                                 </ul>
                             </div>
@@ -77,15 +92,6 @@
                     </template>
                 </v-card-text>
                 <v-card-actions class="matura-assignment-footer">
-                    <label v-if="marked.size" class="matura-assignment-bulk">
-                        <strong>{{ marked.size }} markiert</strong>
-                        <select class="matura-assignment-select" aria-label="Raum für markierte Schüler"
-                            :disabled="saving" value="" @change="applyToMarked">
-                            <option value="" disabled>Raum zuordnen</option>
-                            <option value="unassigned">Ohne Raum</option>
-                            <option v-for="room in rooms" :key="room.id" :value="room.id">{{ room.name }}</option>
-                        </select>
-                    </label>
                     <div class="matura-assignment-actions">
                         <v-btn type="button" variant="text" height="44" :disabled="saving" @click="emit('close')">
                             {{ changes.size ? 'Abbrechen' : 'Schließen' }}
@@ -119,25 +125,30 @@ const changes = ref(new Map())
 let destroyed = false
 
 const rooms = computed(() => [...(data.value?.rooms ?? [])].sort((first, second) => compareRoomNames(first.name, second.name)))
+const roomNames = computed(() => new Map(rooms.value.map((room) => [room.id, room.name])))
+const assigning = computed(() => data.value?.editable && marked.value.size > 0)
 const students = computed(() => [...(data.value?.students ?? [])].sort((first, second) => compareRoomNames(first.name, second.name)))
 const visibleStudents = computed(() => {
-    const query = search.value.trim().toLocaleLowerCase('de-AT')
+    const query = (search.value ?? '').trim().toLocaleLowerCase('de-AT')
     return students.value.filter((student) => (roomFilter.value === 'all' || roomFor(student) === roomFilter.value)
         && `${student.name} ${student.class_name ?? ''}`.toLocaleLowerCase('de-AT').includes(query))
 })
 const markableStudents = computed(() => visibleStudents.value.filter((student) => student.assignable))
 const allVisibleMarked = computed(() => markableStudents.value.length > 0
     && markableStudents.value.every((student) => marked.value.has(student.key)))
-const occupancy = computed(() => {
+const occupancy = computed(() => countByRoom(roomFor))
+const savedOccupancy = computed(() => countByRoom((student) => student.room_id))
+const assignedCount = computed(() => students.value.filter((student) => roomFor(student) !== null).length)
+const unassignedCount = computed(() => students.value.length - assignedCount.value)
+
+function countByRoom(getRoom) {
     const counts = new Map()
     for (const student of students.value) {
-        const room = roomFor(student)
+        const room = getRoom(student)
         if (room !== null) counts.set(room, (counts.get(room) ?? 0) + 1)
     }
     return counts
-})
-const assignedCount = computed(() => students.value.filter((student) => roomFor(student) !== null).length)
-const unassignedCount = computed(() => students.value.length - assignedCount.value)
+}
 
 watch([search, roomFilter], () => {
     marked.value.clear()
@@ -148,9 +159,7 @@ function roomFor(student) {
     return changes.value.has(student.key) ? changes.value.get(student.key).room_id : student.room_id
 }
 
-function setRoom(student, value) {
-    const roomId = value === 'unassigned' ? null : Number(value)
-    if (roomFilter.value !== 'all' && roomFilter.value !== roomId) marked.value.delete(student.key)
+function setRoom(student, roomId) {
     if (roomId === student.room_id) {
         changes.value.delete(student.key)
         return
@@ -167,11 +176,24 @@ function markVisible(checked) {
     for (const student of markableStudents.value) markStudent(student.key, checked)
 }
 
-function applyToMarked(event) {
-    for (const student of markableStudents.value) {
-        if (marked.value.has(student.key)) setRoom(student, event.target.value)
+function chooseRoom(room) {
+    const roomId = room?.id ?? null
+    if (!assigning.value) {
+        roomFilter.value = roomId
+        return
     }
-    event.target.value = ''
+    if (saving.value) return
+
+    const selection = markableStudents.value.filter((student) => marked.value.has(student.key))
+    const incomingCount = selection.filter((student) => roomFor(student) !== roomId).length
+    const count = (occupancy.value.get(roomId) ?? 0) + incomingCount
+    if (room?.capacity != null && incomingCount > 0 && count > Math.max(room.capacity, savedOccupancy.value.get(roomId) ?? 0)) {
+        error.value = `In „${room.name}“ sind für die markierten Schüler nicht genug Plätze frei.`
+        return
+    }
+
+    error.value = ''
+    for (const student of selection) setRoom(student, roomId)
     marked.value.clear()
 }
 
@@ -220,7 +242,7 @@ onBeforeUnmount(() => { destroyed = true })
     min-height: 0;
     overflow: hidden;
 }
-.matura-assignment-toolbar, .matura-assignment-bulk, .matura-assignment-check, .matura-assignment-actions {
+.matura-assignment-toolbar, .matura-assignment-check, .matura-assignment-actions {
     display: flex;
     align-items: center;
     gap: 6px 12px;
@@ -230,6 +252,8 @@ onBeforeUnmount(() => { destroyed = true })
 .matura-assignment-progress strong { font-size: 1rem; }
 .matura-assignment-progress span { color: var(--v4-muted, inherit); font-size: 0.875rem; }
 .matura-assignment-search { flex: 1 1 200px; max-width: 330px; }
+.matura-assignment-search :deep(input::-webkit-search-cancel-button) { display: none; }
+.matura-assignment-clear { display: grid; place-items: center; min-width: 28px; min-height: 28px; }
 .matura-assignment-filters {
     display: flex;
     flex: 0 0 auto;
@@ -256,6 +280,11 @@ onBeforeUnmount(() => { destroyed = true })
     border-color: var(--v4-teaching-ink, currentColor);
     background: var(--v4-teaching-tint, rgba(var(--v-theme-primary), 0.12));
     color: var(--v4-teaching-ink, inherit);
+}
+.matura-assignment-target {
+    border-color: var(--v4-school-ink, currentColor);
+    background: var(--v4-school-tint, rgba(var(--v-theme-primary), 0.12));
+    color: var(--v4-school-ink, inherit);
 }
 .matura-assignment-filter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .matura-assignment-occupancy { font-size: 0.8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -296,18 +325,7 @@ onBeforeUnmount(() => { destroyed = true })
     color: var(--v4-muted, inherit);
     white-space: nowrap;
 }
-.matura-assignment-select {
-    max-width: 100%;
-    min-width: 0;
-    min-height: 44px;
-    padding: 4px 8px;
-    border: 1px solid var(--v4-line, currentColor);
-    border-radius: 6px;
-    appearance: auto;
-    background: var(--v4-card, rgb(var(--v-theme-surface)));
-}
-.matura-assignment-select--unassigned { color: var(--v4-muted, inherit); }
-.matura-assignment-select:focus-visible, .matura-assignment-filter:focus-visible {
+.matura-assignment-filter:focus-visible, .matura-assignment-clear:focus-visible {
     outline: 2px solid var(--v4-emphasis, currentColor);
     outline-offset: 1px;
 }
@@ -321,9 +339,7 @@ onBeforeUnmount(() => { destroyed = true })
     padding: 10px 24px 12px;
     border-top: 1px solid var(--v4-line, #e7e9ef);
 }
-.matura-assignment-bulk { flex-wrap: wrap; }
 .matura-assignment-actions { margin-inline-start: auto; }
-[data-admin-color-scheme='navy'] .matura-assignment-select { color-scheme: dark; }
 @media (max-width: 520px) {
     .matura-assignment-content { padding-inline: 12px; }
     .matura-assignment-search { max-width: none; }
