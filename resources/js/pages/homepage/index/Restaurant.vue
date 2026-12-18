@@ -3862,14 +3862,14 @@ export default {
     font-weight: 800;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: #fb923c;
+    color: #9a3412;
     margin-bottom: 4px;
 }
 
 .restaurant-login-email__value {
     font-size: 1rem;
     font-weight: 800;
-    color: #fafaf9;
+    color: #292524;
     word-break: break-word;
 }
 

@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.57.16
+
+- Berechtigte Restaurant-Konten mit zusätzlicher Verwaltungsrolle können bei ausgeschalteter Zwei-Faktor-Anmeldung einen Code an die eigene E-Mail-Adresse anfordern.
+- Die E-Mail-Adresse im Restaurant-Anmeldedialog ist besser lesbar.
+
 ## 3.57.15
 
 - Matura-Räume mit Tischen ausstatten

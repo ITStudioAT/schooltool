@@ -162,15 +162,19 @@ it('finds a direct lunch user by email', function () {
         ->assertJsonPath('available_auth_methods.1', 'password');
 });
 
-it('signs a lunch user in after verifying the first email code', function () {
+it('signs a lunch user in after verifying the first email code', function (bool $privileged) {
     $user = User::factory()->create([
         'school_id' => $this->school->id,
         'schoolyear_id' => $this->schoolyear->id,
         'is_2fa' => false,
+        'login_second_factor_enabled' => false,
     ]);
     $user->assignRole('lunch_user');
+    if ($privileged) {
+        $user->assignRole(Role::findOrCreate('teacher', 'web'));
+    }
 
-    verifyRestaurantLookup($this, ['data' => [
+    $login = verifyRestaurantLookup($this, ['data' => [
         'school_id' => $this->school->id,
         'email' => $user->email,
         'login_after_verification' => true,
@@ -179,8 +183,12 @@ it('signs a lunch user in after verifying the first email code', function () {
         ->assertSessionHas('auth.module', 'restaurant');
 
     $this->assertAuthenticatedAs($user, 'web');
-    Notification::assertCount(1);
-});
+    Notification::assertSentOnDemand(StandardEmail::class, fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === $user->email);
+    carryAdminSessionCookie($this, $login);
+    Auth::forgetGuards();
+    $this->getJson('/api/homepage/restaurant/bookings')->assertOk();
+    $this->getJson('/api/admin/restaurant/bookings')->assertForbidden();
+})->with(['restaurant only' => false, 'teacher with 2FA off' => true]);
 
 it('verifies a lunch user password before requesting the configured second factor', function (bool $authenticator, bool $privileged) {
     $google2fa = new Google2FA;

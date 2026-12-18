@@ -54,7 +54,7 @@ class RestaurantHomepageAuthService
             $this->codes->reservePublicRegistrationDelivery($schoolId, $email);
             $directUser = $this->findDirectRestaurantUser($schoolId, $email);
             $session->forget(['restaurant.verified_lookup', 'restaurant.lookup_challenge', self::PASSWORD_CHALLENGE_SESSION_KEY]);
-            if ($directUser && $this->requiresPasswordFactor($directUser)) {
+            if ($directUser && ! $this->canLoginWithCode($directUser, $email)) {
                 return ['status' => 'VERIFY_EMAIL', 'email' => $email];
             }
 
@@ -93,7 +93,7 @@ class RestaurantHomepageAuthService
         if (($data['login_after_verification'] ?? false) && $directUser && is_string($directAccount)
             && hash_equals($directAccount, $this->directLoginFingerprint($directUser))) {
             abort_if($directUser->isExplicitlyInactive(), 403, 'Die Anmeldung ist für dieses Mittagskonto nicht möglich.');
-            $this->ensureCodeLoginAllowed($directUser);
+            $this->ensureCodeLoginAllowed($directUser, $email);
 
             return $this->completeRestaurantLogin($directUser, $schoolId, $email, mailboxVerified: true);
         }
@@ -137,9 +137,17 @@ class RestaurantHomepageAuthService
         return $user->needsAuthenticatorSession();
     }
 
-    private function ensureCodeLoginAllowed(User $user): void
+    private function canLoginWithCode(User $user, ?string $email): bool
     {
-        abort_if($this->requiresPasswordFactor($user), 423, 'Bitte melden Sie sich zuerst mit Ihrem Kennwort an.');
+        return ! $this->requiresPasswordFactor($user)
+            || ($email !== null && $this->normalizeEmail((string) $user->email) === $email
+                && ! $user->login_second_factor_enabled && $user->shared_authenticator_id === null
+                && filled($user->getAuthPassword()) && ! app(AdminPasskeys::class)->required($user));
+    }
+
+    private function ensureCodeLoginAllowed(User $user, ?string $email = null): void
+    {
+        abort_unless($this->canLoginWithCode($user, $email), 423, 'Bitte melden Sie sich zuerst mit Ihrem Kennwort an.');
     }
 
     /** @return array<string, mixed> */
@@ -506,7 +514,7 @@ class RestaurantHomepageAuthService
         $schoolId = (int) $data['school_id'];
         $normalizedEmail = $this->normalizeEmail($data['email']);
         $user = $this->resolveLoginUser($schoolId, $normalizedEmail, (int) $data['user_id']);
-        $this->ensureCodeLoginAllowed($user);
+        $this->ensureCodeLoginAllowed($user, $normalizedEmail);
 
         if ($this->normalizeEmail((string) $user->email) !== $normalizedEmail) {
             $this->sendParentLoginCode($user, $normalizedEmail);
@@ -535,7 +543,7 @@ class RestaurantHomepageAuthService
         $schoolId = (int) $data['school_id'];
         $normalizedEmail = $this->normalizeEmail($data['email']);
         $user = $this->resolveLoginUser($schoolId, $normalizedEmail, (int) $data['user_id']);
-        $this->ensureCodeLoginAllowed($user);
+        $this->ensureCodeLoginAllowed($user, $normalizedEmail);
 
         $token = trim((string) $data['token_2fa']);
         $isParentLogin = $this->normalizeEmail((string) $user->email) !== $normalizedEmail;
@@ -968,7 +976,7 @@ class RestaurantHomepageAuthService
     /** @return array<string, mixed> */
     private function completeRestaurantLogin(User $user, int $schoolId, string $email, ?bool $authenticatorVerified = null, bool $mailboxVerified = false, bool $emailFactorVerified = false): array
     {
-        $this->loginRestaurantUser($user, $email, $authenticatorVerified, $emailFactorVerified);
+        $this->loginRestaurantUser($user, $email, $authenticatorVerified, $emailFactorVerified, $mailboxVerified);
         if ($mailboxVerified) {
             app(ModulePasswordChange::class)->allowInitialPassword($user);
         }
@@ -982,18 +990,22 @@ class RestaurantHomepageAuthService
         ];
     }
 
-    private function loginRestaurantUser(User $user, ?string $loginEmail = null, ?bool $authenticatorVerified = null, bool $emailFactorVerified = false): void
+    private function loginRestaurantUser(User $user, ?string $loginEmail = null, ?bool $authenticatorVerified = null, bool $emailFactorVerified = false, bool $mailboxVerified = false): void
     {
         $isParentLogin = $loginEmail !== null && $this->normalizeEmail((string) $user->email) !== $loginEmail;
 
         if ($authenticatorVerified === null) {
-            $this->ensureCodeLoginAllowed($user);
+            $this->ensureCodeLoginAllowed($user, $mailboxVerified ? $loginEmail : null);
+        }
+
+        if (! $this->requiresPasswordFactor($user)) {
             RestrictModuleSession::login($user, RestrictModuleSession::RESTAURANT);
             $user->rememberLogin();
         } else {
             session()->invalidate();
             Cookie::queue(Cookie::forget(Auth::guard('web')->getRecallerName()));
-            $this->admin->completeLogin($user, authenticatorVerified: $authenticatorVerified, adminPasswordVerified: ! $authenticatorVerified, emailFactorVerified: $emailFactorVerified);
+            $this->admin->completeLogin($user, authenticatorVerified: $authenticatorVerified === true,
+                adminPasswordVerified: $authenticatorVerified === false, mailboxVerified: $mailboxVerified, emailFactorVerified: $emailFactorVerified);
             session()->put(RestrictModuleSession::SESSION_KEY, RestrictModuleSession::RESTAURANT);
         }
 

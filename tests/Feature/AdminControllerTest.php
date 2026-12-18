@@ -835,7 +835,7 @@ test('allows an active specialist to sign in with a valid password when no optio
         'step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL', 'email' => $account->email, 'school_id' => $this->school->id,
     ]])->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN');
     $this->assertGuest('web');
-    Notification::assertNothingSent();
+    Notification::assertSentOnDemand(StandardEmail::class, fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === $account->email);
 
     $login = $this->postJson('/api/admin/login_step_2', ['data' => $identity + ['password' => 'password123', 'remember' => true]])
         ->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS')->assertJsonMissingPath('password');
@@ -862,7 +862,7 @@ test('accepts the own password for administrative roles including mixed roles', 
         'step' => 'PASSWORD_UNKNOWN_SELECT_SCHOOL', 'email' => $account->email, 'school_id' => $this->school->id,
     ]])->assertOk()->assertJsonPath('step', 'PASSWORD_UNKNOWN_ENTER_TOKEN');
     $this->assertGuest('web');
-    Notification::assertNothingSent();
+    Notification::assertSentOnDemand(StandardEmail::class, fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === $account->email);
 
     $payload = ['data' => $identity + ['password' => 'password123']];
     $login = $this->postJson('/api/admin/login_step_2', $payload)->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS');
@@ -872,7 +872,7 @@ test('accepts the own password for administrative roles including mixed roles', 
     $this->assertAuthenticatedAs($account, 'web');
     $this->postJson('/api/admin/users/confirm-security', ['purpose' => 'password', 'password' => 'password123'])->assertStatus(428);
 
-    Notification::assertNothingSent();
+    Notification::assertCount(1);
 })->with([
     'school administrator' => [['admin']],
     'super administrator' => [['super_admin']],
