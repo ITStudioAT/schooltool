@@ -124,7 +124,7 @@ async function save() {
     const result = await request(() => props.editor.mode === 'edit'
         ? axios.patch(updateAdditionalStudent.url({ matura: props.sessionId, member: props.editor.student.member_id }), data)
         : axios.post(storeAdditionalStudent.url(props.sessionId), data))
-    if (result) emit('saved', result.data)
+    if (result) emit('saved', result.data, classId.value)
 }
 
 async function remove() {

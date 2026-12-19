@@ -11,36 +11,41 @@
             <v-btn type="button" variant="text" @click="loadRooms">Erneut laden</v-btn>
         </v-alert>
         <p v-else-if="!rooms.length">Für diese Schule sind noch keine Räume gespeichert.</p>
-        <table v-else class="matura-room-catalog" :class="{ 'matura-room-catalog--managed': canManage }">
-            <thead>
-                <tr>
-                    <th scope="col">Raum</th>
-                    <th scope="col">Maximale Belegung</th>
-                    <th v-if="canManage" scope="col">Aktionen</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr v-for="room in sortedRooms" :key="room.id">
-                    <th scope="row">{{ room.name }}</th>
-                    <td>
-                        <span class="matura-catalog-capacity-preview">
-                            <span class="matura-catalog-capacity">{{ room.capacity ?? '–' }}</span>
-                            <MaturaDeskPlanPopover v-if="room.desk_layout_preview" :room="room" :color-scheme="colorScheme" />
-                        </span>
-                    </td>
-                    <td v-if="canManage">
-                        <div class="d-flex flex-wrap ga-1">
-                            <v-btn :id="`matura-catalog-edit-${room.id}`" type="button" variant="text" color="primary"
-                                height="44" class="text-none matura-catalog-edit" :aria-label="`${room.name} bearbeiten`"
-                                @click="editRoom(room)">Bearbeiten</v-btn>
-                            <v-btn :id="`matura-catalog-delete-${room.id}`" type="button" variant="text" color="error"
-                                height="44" class="text-none" :aria-label="`${room.name} löschen`"
-                                @click="confirmDelete(room)">Löschen</v-btn>
-                        </div>
-                    </td>
-                </tr>
-            </tbody>
-        </table>
+        <div v-else class="matura-room-catalog-scroll">
+            <p v-if="rooms.some((room) => room.desk_layout_preview)" class="text-caption mb-2">
+                Gefüllte Punkte markieren belegbare Sitzplätze, hohle Rahmen die übrigen.
+            </p>
+            <table class="matura-room-catalog" :class="{ 'matura-room-catalog--managed': canManage }" :style="previewGridSize">
+                <thead>
+                    <tr>
+                        <th scope="col">Raum</th>
+                        <th scope="col">Maximale Belegung</th>
+                        <th v-if="canManage" scope="col">Aktionen</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="room in sortedRooms" :key="room.id">
+                        <th scope="row">{{ room.name }}</th>
+                        <td>
+                            <span class="matura-catalog-capacity-preview">
+                                <span class="matura-catalog-capacity">{{ room.capacity ?? '–' }}</span>
+                                <MaturaDeskPlanPopover v-if="room.desk_layout_preview" :room="room" :color-scheme="colorScheme" />
+                            </span>
+                        </td>
+                        <td v-if="canManage">
+                            <div class="d-flex flex-wrap ga-1">
+                                <v-btn :id="`matura-catalog-edit-${room.id}`" type="button" variant="text" color="primary"
+                                    height="44" class="text-none matura-catalog-edit" :aria-label="`${room.name} bearbeiten`"
+                                    @click="editRoom(room)">Bearbeiten</v-btn>
+                                <v-btn :id="`matura-catalog-delete-${room.id}`" type="button" variant="text" color="error"
+                                    height="44" class="text-none" :aria-label="`${room.name} löschen`"
+                                    @click="confirmDelete(room)">Löschen</v-btn>
+                            </div>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
     </section>
 
     <v-dialog v-if="draft" :model-value="true" :persistent="saving || Boolean(layoutRoom)" max-width="480" aria-labelledby="matura-catalog-edit-heading"
@@ -111,6 +116,10 @@ const draft = ref(null)
 const layoutRoom = ref(null)
 const pendingDelete = ref(null)
 const sortedRooms = computed(() => [...rooms.value].sort((first, second) => compareRoomNames(first.name, second.name)))
+const previewGridSize = computed(() => ({
+    '--matura-preview-columns': Math.max(0, ...rooms.value.map((room) => room.desk_layout_preview?.columns ?? 0)),
+    '--matura-preview-rows': Math.max(0, ...rooms.value.map((room) => room.desk_layout_preview?.rows ?? 0)),
+}))
 const capacity = computed(() => {
     const value = draft.value?.capacity
     return value == null || value === '' ? null : Number(value)
@@ -227,8 +236,13 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.matura-room-catalog-scroll { overflow-x: auto; }
 .matura-room-catalog {
+    --matura-preview-cell: 7px;
+    --matura-preview-width: max(52px, calc(var(--matura-preview-columns) * var(--matura-preview-cell) + 2px));
+    --matura-preview-height: max(52px, calc(var(--matura-preview-rows) * var(--matura-preview-cell) + 2px));
     width: 100%;
+    min-width: calc(var(--matura-preview-width) + 165px);
     border-collapse: collapse;
     text-align: left;
 }
@@ -252,7 +266,7 @@ onBeforeUnmount(() => {
     .matura-room-catalog tbody th { width: auto; }
     .matura-room-catalog--managed { table-layout: fixed; }
     .matura-room-catalog--managed thead th:first-child { width: 29%; }
-    .matura-room-catalog--managed thead th:nth-child(2) { width: 31%; }
+    .matura-room-catalog--managed thead th:nth-child(2) { width: max(31%, calc(var(--matura-preview-width) + 3ch + 18px)); }
     .matura-room-catalog--managed .v-btn { max-width: 100%; padding-inline: 6px; }
 }
 </style>

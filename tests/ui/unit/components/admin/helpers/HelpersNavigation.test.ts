@@ -270,6 +270,129 @@ describe('Helpers navigation', () => {
         expect(submenu.getByRole('button', { name: 'Räume', pressed: true })).toBeVisible()
     })
 
+    it('saves an area with a free room and both reusable and new toilets from the Matura submenu', async () => {
+        const catalog = {
+            can_manage: true, max_toilets: 1000,
+            rooms: [{ id: 1, name: 'EDV 1' }, { id: 2, name: 'EDV 2' }], toilets: [{ id: 3, name: 'WC zentral' }],
+            areas: [{ id: 4, name: 'Nord', room_ids: [1], toilet_ids: [3] }],
+        }
+        vi.spyOn(axios, 'get').mockResolvedValue({ data: catalog })
+        const create = vi.spyOn(axios, 'post').mockResolvedValue({ data: {
+            ...catalog,
+            areas: [...catalog.areas, { id: 5, name: 'Süd', room_ids: [2], toilet_ids: [3, 6] }],
+            toilets: [...catalog.toilets, { id: 6, name: 'WC Süd' }],
+        } })
+        await renderPage('/admin/helpers', maturaFeatures, false, true)
+        await fireEvent.click(screen.getByRole('button', { name: 'Bereiche' }))
+        await fireEvent.click(await screen.findByRole('button', { name: 'Bereich anlegen' }))
+        const form = within(screen.getByRole('dialog', { name: 'Bereich anlegen' }))
+        expect(form.getByRole('checkbox', { name: /EDV 1.*Nord/ })).toBeDisabled()
+        await fireEvent.click(form.getByRole('checkbox', { name: 'EDV 2' }))
+        await fireEvent.update(form.getByLabelText('Bereichsname'), 'Süd')
+        await fireEvent.update(form.getByRole('combobox', { name: 'Toilette auswählen' }), '3')
+        await fireEvent.update(form.getByLabelText('Anzahl der Toiletten'), '3')
+        expect(form.getByLabelText('Bezeichnung für Toilette 1')).toHaveValue('WC zentral')
+        await fireEvent.update(form.getByLabelText('Bezeichnung für Toilette 2'), 'WC Süd')
+        await fireEvent.update(form.getByLabelText('Bezeichnung für Toilette 3'), 'Zwischenentwurf')
+        await fireEvent.update(form.getByLabelText('Anzahl der Toiletten'), '2')
+        expect(form.queryByLabelText('Bezeichnung für Toilette 3')).not.toBeInTheDocument()
+        expect(form.getByLabelText('Bezeichnung für Toilette 2')).toHaveValue('WC Süd')
+        await fireEvent.click(form.getByRole('button', { name: 'Speichern' }))
+        expect(create).toHaveBeenCalledWith('/admin/helpers/00-manager/areas', {
+            name: 'Süd', room_ids: [2], toilets: [{ id: 3 }, { name: 'WC Süd' }],
+        }, expect.any(Object))
+        await fireEvent.click(await screen.findByRole('button', { name: 'Süd bearbeiten' }))
+        const reopened = within(screen.getByRole('dialog', { name: 'Bereich bearbeiten' }))
+        expect(reopened.getByLabelText('Bezeichnung für Toilette 1')).toHaveValue('WC zentral')
+        expect(reopened.getByLabelText('Bezeichnung für Toilette 2')).toHaveValue('WC Süd')
+    })
+
+    it('edits hours together in ten initial rows, adds five more and keeps the draft on errors', async () => {
+        let times = [
+            { id: 1, number: 1, starts_at: '08:00', ends_at: '08:50' },
+            { id: 21, number: 21, starts_at: '17:00', ends_at: '17:41' },
+        ]
+        const read = vi.spyOn(axios, 'get').mockImplementation(async () => ({ data: { times, can_manage: true } }))
+        const post = vi.spyOn(axios, 'post')
+            .mockRejectedValueOnce({ response: { data: { message: 'Speichern ist fehlgeschlagen.' } } })
+            .mockImplementation(async (_, payload) => {
+                const merged = new Map(times.map((time) => [time.number, time]))
+                for (const time of payload.times) merged.set(time.number, { id: time.number, ...time })
+                times = [...merged.values()].sort((first, second) => first.number - second.number)
+                return { data: { times, can_manage: true } }
+            })
+        await renderPage('/admin/helpers?matura_section=times', maturaFeatures, false, true)
+        const formElement = await screen.findByRole('form', { name: 'Stundenzeiten bearbeiten' })
+        const form = within(formElement)
+        const save = form.getByRole('button', { name: 'Zeiten speichern' })
+        const input = (field: string, hour: number) => form.getByLabelText(field + ', ' + hour + '. Stunde')
+        const status = (hour: number) => within(form.getByRole('rowheader', { name: new RegExp('^' + hour + '\\. Stunde') })
+            .closest('tr')!).queryByRole('img', { name: 'Vollständig' })
+        expect(form.getAllByRole('rowheader')).toHaveLength(11)
+        expect(input('Beginn', 1)).toHaveValue('08:00')
+        expect(input('Beginn', 2)).toHaveValue('08:50')
+        expect(status(1)).toBeVisible()
+        expect(status(2)).not.toBeInTheDocument()
+        expect(save).toBeDisabled()
+        expect(input('Ende', 21)).toHaveValue('17:41')
+        await fireEvent.click(form.getByRole('button', { name: 'Weitere Stunden' }))
+        expect(form.getAllByRole('rowheader')).toHaveLength(16)
+        await waitFor(() => expect(input('Beginn', 11)).toHaveFocus())
+
+        await fireEvent.update(input('Beginn', 1), '')
+        await fireEvent.update(input('Ende', 1), '')
+        expect(form.getByText('Diese Stunde ist gespeichert. Gib Beginn und Ende ein, um sie zu ändern.')).toBeVisible()
+        expect(save).toBeDisabled()
+        await fireEvent.update(input('Beginn', 1), '08:00')
+        await fireEvent.update(input('Ende', 1), '0845')
+        expect(input('Beginn', 2)).toHaveValue('08:45')
+        await fireEvent.update(input('Beginn', 2), '0850')
+        await fireEvent.update(input('Ende', 1), '0847')
+        expect(input('Beginn', 2)).toHaveValue('0850')
+        await fireEvent.update(input('Ende', 1), '0845')
+        expect(form.getByText('Beginn und Ende sind erforderlich.')).toBeVisible()
+        expect(status(2)).not.toBeInTheDocument()
+        expect(save).toBeDisabled()
+        await fireEvent.update(input('Ende', 2), '0923')
+        expect(status(2)).toBeVisible()
+        await fireEvent.update(input('Beginn', 3), '09:30')
+        await fireEvent.update(input('Ende', 3), '09:29')
+        expect(form.getByText('Das Ende muss nach dem Beginn liegen.')).toBeVisible()
+        expect(status(3)).not.toBeInTheDocument()
+        expect(save).toBeDisabled()
+        await fireEvent.update(input('Ende', 3), '10:34')
+        expect(input('Beginn', 4)).toHaveValue('10:34')
+        await fireEvent.update(input('Ende', 4), '11:07')
+        expect(input('Beginn', 5)).toHaveValue('11:07')
+        expect(status(3)).toBeVisible()
+        expect(status(4)).toBeVisible()
+        expect(status(5)).not.toBeInTheDocument()
+
+        await fireEvent.click(save)
+        expect(await form.findByRole('alert')).toHaveTextContent('Speichern ist fehlgeschlagen.')
+        expect(input('Ende', 1)).toHaveValue('0845')
+        expect(input('Ende', 2)).toHaveValue('0923')
+        expect(input('Ende', 3)).toHaveValue('10:34')
+        await fireEvent.click(save)
+        expect(post).toHaveBeenLastCalledWith('/admin/helpers/00-manager/lesson-times/batch', { times: [
+            { number: 1, starts_at: '08:00', ends_at: '08:45' },
+            { number: 2, starts_at: '08:50', ends_at: '09:23' },
+            { number: 3, starts_at: '09:30', ends_at: '10:34' },
+            { number: 4, starts_at: '10:34', ends_at: '11:07' },
+        ] }, expect.any(Object))
+        await waitFor(() => expect(form.getByRole('status')).toHaveTextContent('Zeiten gespeichert.'))
+
+        await fireEvent.click(screen.getByRole('button', { name: '00-Verwaltung' }))
+        expect(await screen.findByText('Koordination der Matura')).toBeVisible()
+        await fireEvent.click(screen.getByRole('button', { name: 'Zeiten' }))
+        expect(await screen.findByLabelText('Ende, 3. Stunde')).toHaveValue('10:34')
+        expect(screen.getByLabelText('Beginn, 5. Stunde')).toHaveValue('11:07')
+        expect(screen.getByLabelText('Ende, 5. Stunde')).toHaveValue('')
+        expect(screen.getByLabelText('Ende, 21. Stunde')).toHaveValue('17:41')
+        expect(screen.getAllByRole('img', { name: 'Vollständig' })).toHaveLength(5)
+        expect(read).toHaveBeenCalledTimes(2)
+    })
+
     it('creates, edits and deletes rooms from the V4 catalog', async () => {
         vi.spyOn(axios, 'get').mockResolvedValue({
             data: { rooms: [], can_manage: true, max_room_capacity: 700 },
@@ -493,14 +616,18 @@ describe('Helpers navigation', () => {
             rooms: [], room_catalog: [preset], editable: true, max_room_capacity: 700, can_delete_room_presets: true,
             unassigned_manual_students: [{ id: 1, name: 'Testperson' }],
         }
+        let needsRooms = true
         vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/rooms')
-            ? { data: termRooms } : { data: { ready: true, sessions: [matura] } })
-        const save = vi.spyOn(axios, 'patch').mockResolvedValue({
-            data: { ...termRooms, rooms: [{ id: 17, name: 'EDV 3', capacity: 14, students_count: 0 }] },
+            ? { data: termRooms } : { data: { ready: true, sessions: [{ ...matura, needs_rooms: needsRooms, room_names: needsRooms ? [] : ['EDV 3'] }] } })
+        const save = vi.spyOn(axios, 'patch').mockImplementation(async () => {
+            needsRooms = false
+            return { data: { ...termRooms, rooms: [{ id: 17, name: 'EDV 3', capacity: 14, students_count: 0 }] } }
         })
         await renderPage('/admin/helpers', maturaFeatures, true, true)
         const assignRooms = await screen.findByRole('button', { name: 'Räume zuordnen für Deutsch' })
         expect(assignRooms).toHaveTextContent('Räume zuordnen')
+        expect(assignRooms).toHaveAttribute('color', 'error')
+        expect(assignRooms).toHaveAccessibleDescription('keine Räume zugeordnet')
         await fireEvent.click(assignRooms)
         const dialog = within(await screen.findByRole('dialog', { name: 'Räume · Deutsch' }))
         const room = await dialog.findByRole('checkbox', { name: 'EDV 3' })
@@ -511,6 +638,8 @@ describe('Helpers navigation', () => {
         await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
         expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms', { added_preset_ids: [7], removed_room_ids: [] })
         await waitFor(() => expect(dialog.getByRole('checkbox', { name: 'EDV 3' })).toBeChecked())
+        await waitFor(() => expect(assignRooms).toHaveAttribute('color', 'primary'))
+        expect(assignRooms).toHaveAccessibleDescription('EDV 3')
         expect(dialog.queryByRole('button', { name: 'EDV 3 bearbeiten' })).not.toBeInTheDocument()
     })
 
@@ -534,7 +663,7 @@ describe('Helpers navigation', () => {
         expect(list.getAllByRole('listitem')).toHaveLength(10)
         const [first, second] = list.getAllByRole('listitem')
         expect(first).toHaveTextContent(/Prüfung 01.*04\.10\.2030.*8A, 8B-DG/)
-        expect(second).toHaveTextContent('Keine Klassen ausgewählt')
+        expect(second).toHaveTextContent('keine Klasse ausgewählt')
         expect(first).not.toHaveTextContent(/2 Räume|Schüler im Raum|Vorbereitung/)
         const [classesButton, studentsButton, roomsButton] = within(first).getAllByRole('button')
         expect(classesButton).toHaveAccessibleName('Klassen für Prüfung 01')
@@ -612,14 +741,18 @@ describe('Helpers navigation', () => {
     it('opens class switches from their row, discards staged changes and saves only the final differences', async () => {
         let current = matura
         vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/classes')
-            ? { data: { classes: ['7A', '8A', '8B', '8C'], selected_classes: ['8A'], editable: true } }
+            ? { data: { classes: ['7A', '8A', '8B', '8C'], selected_classes: current.selected_classes, editable: true } }
             : { data: { ready: true, sessions: [current] } })
-        const save = vi.spyOn(axios, 'patch').mockImplementation(async () => {
-            current = { ...matura, selected_classes: ['8C'], selected_students_count: 0, available_students_count: 12 }
-            return { data: { id: 1, selected_classes: ['8C'] } }
+        const save = vi.spyOn(axios, 'patch').mockImplementation(async (_, changes) => {
+            const { added_classes, removed_classes } = changes as { added_classes: string[], removed_classes: string[] }
+            const selectedClasses = [...current.selected_classes.filter((name) => !removed_classes.includes(name)), ...added_classes]
+            current = { ...matura, selected_classes: selectedClasses, selected_students_count: 0, available_students_count: 12 }
+            return { data: { id: 1, selected_classes: selectedClasses } }
         })
         await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
         const open = await screen.findByRole('button', { name: 'Klassen für Deutsch' })
+        expect(open).toHaveAttribute('color', 'primary')
+        expect(screen.getByRole('button', { name: 'Schüler für Deutsch' })).toHaveAttribute('color', 'primary')
         await fireEvent.click(open)
         let dialog = within(await screen.findByRole('dialog', { name: 'Klassen · Deutsch' }))
         const seventhGrade = within(await dialog.findByRole('group', { name: 'Klassenstufe 7' }))
@@ -628,7 +761,7 @@ describe('Helpers navigation', () => {
         expect(eighthGrade.getAllByRole('switch')).toHaveLength(3)
         await fireEvent.click(await dialog.findByRole('switch', { name: '8A' }))
         await fireEvent.click(dialog.getByRole('switch', { name: '8B' }))
-        await fireEvent.click(dialog.getByRole('button', { name: 'Abbrechen' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Schließen' }))
         expect(save).not.toHaveBeenCalled()
 
         await fireEvent.click(open)
@@ -642,8 +775,16 @@ describe('Helpers navigation', () => {
         expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/classes', { added_classes: ['8C'], removed_classes: ['8A'] })
         const overview = within(screen.getByRole('list', { name: 'Maturen' }))
         expect(await overview.findByText('8C')).toBeVisible()
-        expect(overview.getByRole('button', { name: 'Schüler für Deutsch' })).toHaveAccessibleDescription('Schüler: 0/12')
+        expect(overview.getByRole('button', { name: 'Schüler für Deutsch' })).toHaveAccessibleDescription('keine Schüler ausgewählt')
+        expect(overview.getByRole('button', { name: 'Schüler für Deutsch' })).toHaveAttribute('color', 'error')
         expect(overview.queryByText('8A')).not.toBeInTheDocument()
+
+        await fireEvent.click(open)
+        dialog = within(await screen.findByRole('dialog', { name: 'Klassen · Deutsch' }))
+        await fireEvent.click(await dialog.findByRole('switch', { name: '8C' }))
+        await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
+        await waitFor(() => expect(open).toHaveAttribute('color', 'error'))
+        expect(open).toHaveAccessibleDescription('keine Klasse ausgewählt')
     })
 
     it('adds a class to the schoolyear without selecting it at the term', async () => {
@@ -735,6 +876,7 @@ describe('Helpers navigation', () => {
         current = data(true)
         await fireEvent.click(open)
         dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        await fireEvent.click(await dialog.findByRole('button', { name: '8Q', pressed: false }))
         const group = within(await dialog.findByRole('group', { name: '8Q' }))
         expect(group.getByText('Keine Schüler verfügbar.')).toBeVisible()
         await fireEvent.click(group.getByRole('button', { name: 'Schüler anlegen' }))
@@ -779,6 +921,9 @@ describe('Helpers navigation', () => {
         const open = await screen.findByRole('button', { name: 'Schüler für Deutsch' })
         await fireEvent.click(open)
         let dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        await fireEvent.click(await dialog.findByRole('button', { name: '8A', pressed: false }))
+        expect(dialog.getByRole('checkbox', { name: 'Import Eva' })).toBeChecked()
+        await fireEvent.click(dialog.getByRole('button', { name: '8Y', pressed: false }))
         const source = within(await dialog.findByRole('group', { name: '8Y' }))
         expect(source.getByText('Keine Schüler verfügbar.')).toBeVisible()
         await fireEvent.click(source.getByRole('button', { name: 'Schüler anlegen' }))
@@ -791,7 +936,7 @@ describe('Helpers navigation', () => {
         expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional', { class_id: 20, first_name: 'Ada', last_name: 'Probe' })
         const manualChoice = await source.findByRole('checkbox', { name: 'Probe Ada' })
         expect(manualChoice).not.toBeChecked()
-        expect(dialog.getByRole('checkbox', { name: 'Import Eva' })).toBeChecked()
+        expect(dialog.queryByRole('checkbox', { name: 'Import Eva' })).not.toBeInTheDocument()
         await fireEvent.click(manualChoice)
 
         await fireEvent.click(source.getByRole('button', { name: 'Probe Ada bearbeiten' }))
@@ -812,6 +957,7 @@ describe('Helpers navigation', () => {
         await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Schüler · Deutsch' })).not.toBeInTheDocument())
         await fireEvent.click(open)
         dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        await fireEvent.click(await dialog.findByRole('button', { name: '8Z', pressed: false }))
         expect(await dialog.findByRole('checkbox', { name: 'Korrektur Ada' })).toBeChecked()
         await fireEvent.click(dialog.getByRole('button', { name: 'Korrektur Ada bearbeiten' }))
         await fireEvent.click(dialog.getByRole('button', { name: 'Schüler löschen' }))
@@ -819,6 +965,7 @@ describe('Helpers navigation', () => {
         await fireEvent.click(dialog.getByRole('button', { name: 'Schüler löschen' }))
         expect(remove).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional/11')
         await waitFor(() => expect(dialog.queryByRole('checkbox', { name: 'Korrektur Ada' })).not.toBeInTheDocument())
+        await fireEvent.click(dialog.getByRole('button', { name: '8A', pressed: false }))
         expect(dialog.getByRole('checkbox', { name: 'Import Eva' })).toBeChecked()
     })
 
@@ -829,6 +976,7 @@ describe('Helpers navigation', () => {
             : { data: { ready: true, sessions: [matura] } })
         await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
         await fireEvent.click(await screen.findByRole('button', { name: 'Schüler für Deutsch' }))
+        await fireEvent.click(await screen.findByRole('button', { name: '8A', pressed: false }))
         const group = within(await screen.findByRole('group', { name: '8A' }))
         expect(group.getByRole('img', { name: 'männlich' })).toBeVisible()
         expect(group.getAllByRole('img', { name: 'weiblich' })).toHaveLength(2)
@@ -846,7 +994,7 @@ describe('Helpers navigation', () => {
         let savedIds = [10, 20]
         vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/students')
             ? { data: { groups, selected_student_ids: savedIds, editable: true } }
-            : { data: { ready: true, sessions: [matura] } })
+            : { data: { ready: true, sessions: [{ ...matura, selected_students_count: savedIds.length }] } })
         const save = vi.spyOn(axios, 'patch').mockImplementation(async (_, changes) => {
             const { added_student_ids, removed_student_ids } = changes as { added_student_ids: number[], removed_student_ids: number[] }
             savedIds = [...savedIds.filter((id) => !removed_student_ids.includes(id)), ...added_student_ids]
@@ -854,39 +1002,39 @@ describe('Helpers navigation', () => {
         })
         await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
         const open = await screen.findByRole('button', { name: 'Schüler für Deutsch' })
+        expect(open).toHaveAttribute('color', 'primary')
         await fireEvent.click(open)
         const dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
-        const firstClass = within(await dialog.findByRole('group', { name: '8A' }))
-        const secondClass = within(dialog.getByRole('group', { name: '8B' }))
-        const filters = within(dialog.getByRole('group', { name: 'Sichtbare Klassen' }))
-        const firstClassFilter = filters.getByRole('button', { name: '8A', pressed: true })
-        expect(filters.getByRole('button', { name: '8B', pressed: true })).toBeVisible()
+        const filters = within(await dialog.findByRole('group', { name: 'Sichtbare Klassen' }))
+        const firstClassFilter = filters.getByRole('button', { name: '8A', pressed: false })
+        const secondClassFilter = filters.getByRole('button', { name: '8B', pressed: false })
         expect(filters.getAllByRole('button')).toHaveLength(2)
-        expect(firstClass.queryByRole('checkbox', { name: 'Cetin Ada' })).not.toBeInTheDocument()
+        expect(dialog.queryByRole('checkbox')).not.toBeInTheDocument()
 
-        await fireEvent.click(firstClassFilter)
+        await fireEvent.click(secondClassFilter)
         expect(firstClassFilter).toHaveAttribute('aria-pressed', 'false')
-        expect(dialog.queryByRole('group', { name: '8A' })).not.toBeInTheDocument()
+        const secondClass = within(dialog.getByRole('group', { name: '8B' }))
         expect(secondClass.getByRole('button', { name: 'Alle auswählen' })).toBeVisible()
         expect(dialog.getByRole('button', { name: 'Speichern' })).toBeDisabled()
         expect(secondClass.getByRole('checkbox', { name: 'Cetin Ada' })).toBeChecked()
 
         await fireEvent.click(firstClassFilter)
         expect(firstClassFilter).toHaveAttribute('aria-pressed', 'true')
+        expect(secondClassFilter).toHaveAttribute('aria-pressed', 'false')
+        expect(dialog.queryByRole('group', { name: '8B' })).not.toBeInTheDocument()
+        const firstClass = within(dialog.getByRole('group', { name: '8A' }))
         expect(firstClass.getByRole('checkbox', { name: 'Auer Mia' })).toBeChecked()
         expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).not.toBeChecked()
         await fireEvent.click(firstClass.getByRole('button', { name: 'Alle auswählen' }))
         expect(firstClass.getByRole('checkbox', { name: 'Auer Mia' })).toBeChecked()
         expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).toBeChecked()
-        expect(secondClass.getByRole('checkbox', { name: 'Cetin Ada' })).toBeChecked()
-        expect(secondClass.getByRole('checkbox', { name: 'Dorn Lio' })).not.toBeChecked()
 
         await fireEvent.click(firstClass.getByRole('button', { name: 'Alle abwählen' }))
         expect(firstClass.getByRole('checkbox', { name: 'Auer Mia' })).not.toBeChecked()
         expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).not.toBeChecked()
-        expect(secondClass.getByRole('checkbox', { name: 'Cetin Ada' })).toBeChecked()
         await fireEvent.click(firstClass.getByRole('checkbox', { name: 'Brunner Max' }))
         await fireEvent.click(firstClassFilter)
+        expect(dialog.queryByRole('checkbox')).not.toBeInTheDocument()
         await fireEvent.click(firstClassFilter)
         expect(firstClass.getByRole('checkbox', { name: 'Brunner Max' })).toBeChecked()
         expect(save).not.toHaveBeenCalled()
@@ -896,9 +1044,19 @@ describe('Helpers navigation', () => {
         await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Schüler · Deutsch' })).not.toBeInTheDocument())
         await fireEvent.click(open)
         const reopened = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        const reopenedFirst = await reopened.findByRole('button', { name: '8A', pressed: false })
+        expect(reopened.getByRole('button', { name: '8B', pressed: false })).toBeVisible()
+        expect(reopened.queryByRole('checkbox')).not.toBeInTheDocument()
+        await fireEvent.click(reopenedFirst)
         expect(await reopened.findByRole('checkbox', { name: 'Brunner Max' })).toBeChecked()
         expect(reopened.getByRole('checkbox', { name: 'Auer Mia' })).not.toBeChecked()
+        await fireEvent.click(reopened.getByRole('checkbox', { name: 'Brunner Max' }))
+        await fireEvent.click(reopened.getByRole('button', { name: '8B', pressed: false }))
         expect(reopened.getByRole('checkbox', { name: 'Cetin Ada' })).toBeChecked()
+        await fireEvent.click(reopened.getByRole('checkbox', { name: 'Cetin Ada' }))
+        await fireEvent.click(reopened.getByRole('button', { name: 'Speichern' }))
+        await waitFor(() => expect(open).toHaveAttribute('color', 'error'))
+        expect(open).toHaveAccessibleDescription('keine Schüler ausgewählt')
     })
 
     it('shows locked student selections without enabling individual or bulk edits', async () => {
@@ -908,6 +1066,7 @@ describe('Helpers navigation', () => {
         await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
         await fireEvent.click(await screen.findByRole('button', { name: 'Schüler für Deutsch' }))
         const dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
+        await fireEvent.click(await dialog.findByRole('button', { name: '8A', pressed: false }))
         expect(await dialog.findByRole('checkbox', { name: 'Auer Mia' })).toBeDisabled()
         expect(dialog.queryByRole('button', { name: /Alle auswählen|Alle abwählen|Speichern/ })).not.toBeInTheDocument()
         await fireEvent.click(dialog.getByRole('button', { name: '8A', pressed: true }))
@@ -1023,7 +1182,9 @@ describe('Helpers navigation', () => {
         })
         await renderPage('/admin/helpers?panel=matura', maturaFeatures, true)
         const open = await screen.findByRole('button', { name: 'Schüler zuordnen für Deutsch' })
-        expect(open).toHaveAccessibleDescription('1 zugeordnet · 2 ohne Raum')
+        expect(open).toHaveTextContent('Schüler zuordnen')
+        expect(open).toHaveAttribute('color', 'error')
+        expect(open).toHaveAccessibleDescription('1 zugeordnet, 2 ohne Raum')
         await fireEvent.click(open)
         const dialog = within(await screen.findByRole('dialog', { name: 'Schüler zuordnen · Deutsch' }))
         const filters = within(await dialog.findByRole('group', { name: 'Nach Raum filtern' }))
@@ -1072,6 +1233,7 @@ describe('Helpers navigation', () => {
             { key: 'additional:12', previous_room_id: null, room_id: 8 },
         ] })
         await waitFor(() => expect(open).toHaveAccessibleDescription('3 zugeordnet · 0 ohne Raum'))
+        expect(open).toHaveAttribute('color', 'primary')
         expect(open).toHaveFocus()
 
         await fireEvent.click(open)

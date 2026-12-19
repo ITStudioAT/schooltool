@@ -72,15 +72,16 @@
                             <p v-if="!selection.groups.length" class="text-medium-emphasis">Ordne dieser Matura zuerst Klassen zu.</p>
                             <div v-if="selection.groups.length" class="matura-class-filters" role="group" aria-label="Sichtbare Klassen">
                                     <v-btn v-for="(group, index) in selection.groups" :key="group.class_name" type="button" color="primary"
-                                        :variant="hiddenClasses.has(group.class_name) ? 'outlined' : 'flat'"
-                                        :aria-pressed="!hiddenClasses.has(group.class_name)" :aria-controls="studentGroupId(index)"
+                                        :variant="visibleClass === group.class_name ? 'flat' : 'outlined'"
+                                        :aria-pressed="visibleClass === group.class_name" :aria-controls="studentGroupId(index)"
                                         @click="toggleVisibility(group.class_name)">{{ group.class_name }}</v-btn>
                             </div>
+                            <p v-if="selection.groups.length && visibleClass === null" class="mb-3 text-body-2">Wähle eine Klasse aus, um ihre Schüler anzuzeigen.</p>
                             <p v-if="selection.can_manage_additional_roster !== false && !selection.additional_classes?.length" class="mb-3 text-body-2 text-medium-emphasis">
                                 Zusatzklassen legst du im Dialog „Klassen“ an.
                             </p>
                             <template v-if="selection.groups.length">
-                                <div v-for="(group, index) in selection.groups" v-show="!hiddenClasses.has(group.class_name)"
+                                <div v-for="(group, index) in selection.groups" v-show="visibleClass === group.class_name"
                                     :id="studentGroupId(index)" :key="group.class_name" class="matura-student-group"
                                     role="group" :aria-labelledby="`${studentGroupId(index)}-heading`">
                                     <div class="matura-student-group-heading">
@@ -135,7 +136,7 @@
                     <p v-if="mode === 'students' && selection?.groups?.length" class="me-auto text-body-2 text-medium-emphasis" role="status">
                         {{ selected.size }} ausgewählt
                     </p>
-                    <v-btn type="button" variant="text" :disabled="saving || rosterBusy" @click="$emit('close')">{{ selection?.editable === false ? 'Schließen' : 'Abbrechen' }}</v-btn>
+                    <v-btn type="button" variant="text" :disabled="saving || rosterBusy" @click="$emit('close')">{{ mode === 'classes' || selection?.editable === false ? 'Schließen' : 'Abbrechen' }}</v-btn>
                     <v-btn v-if="selection?.editable" type="submit" color="primary" variant="flat" prepend-icon="mdi-content-save-outline"
                         :disabled="saving || rosterBusy || !hasChanges" :loading="saving">Speichern</v-btn>
                 </v-card-actions>
@@ -162,7 +163,7 @@ const editors = {
 const editor = editors[props.mode]
 const selection = ref(null)
 const selected = ref(new Set())
-const hiddenClasses = ref(new Set())
+const visibleClass = ref(null)
 const loading = ref(false)
 const saving = ref(false)
 const rosterBusy = ref(false)
@@ -357,7 +358,7 @@ function editMember(group, mode, student = null) {
     memberEditor.value = { classId: group.additional_class_id, mode, student }
 }
 
-function updateRoster(data) {
+function updateRoster(data, targetClassId) {
     const stagedAdditions = added.value
     const stagedRemovals = removed.value
     const eligible = new Set(data.groups.filter((group) => group.selection_enabled !== false).flatMap((group) => group.students.map(studentKey)))
@@ -366,6 +367,8 @@ function updateRoster(data) {
         ...[...original.value].filter((key) => !stagedRemovals.includes(key)),
         ...stagedAdditions.filter((key) => eligible.has(key)),
     ])
+    const target = targetClassId == null ? null : data.groups.find((group) => group.additional_class_id === targetClassId)
+    if (target) visibleClass.value = target.class_name
     memberEditor.value = null
 }
 
@@ -374,8 +377,7 @@ function studentGroupId(index) {
 }
 
 function toggleVisibility(className) {
-    if (hiddenClasses.value.has(className)) hiddenClasses.value.delete(className)
-    else hiddenClasses.value.add(className)
+    visibleClass.value = visibleClass.value === className ? null : className
 }
 
 async function saveSelection() {

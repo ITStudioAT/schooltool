@@ -42,6 +42,14 @@
                     :aria-pressed="activeMaturaSection === 'rooms'" @click="selectMaturaSection('rooms')">
                     Räume
                 </v-btn>
+                <v-btn v-if="roomCatalogVisible" variant="flat" size="small" class="helpers-subnav__button"
+                    :aria-pressed="activeMaturaSection === 'areas'" @click="selectMaturaSection('areas')">
+                    Bereiche
+                </v-btn>
+                <v-btn v-if="roomCatalogVisible" variant="flat" size="small" class="helpers-subnav__button"
+                    :aria-pressed="activeMaturaSection === 'times'" @click="selectMaturaSection('times')">
+                    Zeiten
+                </v-btn>
             </div>
         </v-sheet>
 
@@ -64,6 +72,10 @@
         <v-sheet class="helpers-content" :class="{ 'admin-tile-panel': tileColorScheme }">
             <p v-if="!activePanel" class="mb-0">Für dieses Konto ist kein Helpers-Bereich eingeblendet.</p>
             <MaturaRoomCatalog v-if="activePanel === 'matura' && activeMaturaSection === 'rooms'"
+                :key="config?.selected_school?.id" :color-scheme="tileColorScheme" />
+            <MaturaAreaCatalog v-else-if="activePanel === 'matura' && activeMaturaSection === 'areas'"
+                :key="config?.selected_school?.id" :color-scheme="tileColorScheme" />
+            <MaturaLessonTimes v-else-if="activePanel === 'matura' && activeMaturaSection === 'times'"
                 :key="config?.selected_school?.id" :color-scheme="tileColorScheme" />
             <MaturaOverview v-else-if="activePanel === 'matura'" :color-scheme="tileColorScheme" />
             <template v-if="activePanel === 'klassensprecherwahl' && activeSelection === 1">
@@ -158,9 +170,11 @@ import { useAdminStore } from '@/stores/admin/AdminStore'
 import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
 import MaturaOverview from './matura/MaturaOverview.vue'
 import MaturaRoomCatalog from './matura/MaturaRoomCatalog.vue'
+import MaturaAreaCatalog from './matura/MaturaAreaCatalog.vue'
+import MaturaLessonTimes from './matura/MaturaLessonTimes.vue'
 
 export default {
-    components: { AdminPageHeader, MaturaOverview, MaturaRoomCatalog },
+    components: { AdminPageHeader, MaturaOverview, MaturaRoomCatalog, MaturaAreaCatalog, MaturaLessonTimes },
 
     data() {
         return {
@@ -192,9 +206,9 @@ export default {
             return this.config?.roles?.some((role) => ['admin', 'super_admin', 'teaching_admin', 'teacher'].includes(role)) === true
         },
         activeMaturaSection() {
-            return this.tileColorScheme && this.roomCatalogVisible && this.$route.query.matura_section === 'rooms'
-                ? 'rooms'
-                : 'administration'
+            const section = this.$route.query.matura_section
+            return this.tileColorScheme && this.roomCatalogVisible && ['rooms', 'areas', 'times'].includes(section)
+                ? section : 'administration'
         },
         activePanel() {
             const { panel, selection } = this.$route.query
@@ -339,8 +353,8 @@ export default {
             const query = { ...this.$route.query }
             delete query.matura
             delete query.matura_setup
-            if (section === 'rooms') {
-                query.matura_section = 'rooms'
+            if (section !== 'administration') {
+                query.matura_section = section
             } else {
                 delete query.matura_section
             }

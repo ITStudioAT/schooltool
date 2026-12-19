@@ -35,25 +35,34 @@
                             <div v-for="section in sections" v-show="session.can_manage || section.mode === 'classes'"
                                 :key="section.mode" class="matura-section">
                                 <v-btn v-if="session.can_manage" :id="`matura-${section.mode}-${session.id}`" type="button"
-                                    variant="outlined" color="primary" aria-haspopup="dialog"
-                                    :aria-label="`${section.accessibleLabel ?? section.label} für ${session.name}`"
-                                    :aria-describedby="section.mode === 'classes' ? undefined : `matura-summary-${section.mode}-${session.id}`"
+                                    variant="outlined" aria-haspopup="dialog"
+                                    :color="needsAttention(session, section.mode) ? 'error' : 'primary'"
+                                    :class="{ 'matura-assignment-action': section.mode === 'assignments' }"
+                                    :aria-label="`${section.label} für ${session.name}`"
+                                    :aria-describedby="`matura-summary-${section.mode}-${session.id}`"
                                     @click="openSelection(session, section.mode)">{{ section.label }}</v-btn>
                                 <span v-else class="text-body-2 text-medium-emphasis">{{ section.label }}</span>
-                                <span v-if="section.mode === 'classes'" class="matura-section-summary text-body-2">
-                                    {{ session.selected_classes?.length ? session.selected_classes.join(', ') : 'Keine Klassen ausgewählt' }}
+                                <span v-if="section.mode === 'classes'" :id="`matura-summary-classes-${session.id}`"
+                                    class="matura-section-summary text-body-2">
+                                    <template v-if="session.selected_classes?.length">{{ session.selected_classes.join(', ') }}</template>
+                                    <span v-else :class="warningText">keine Klasse ausgewählt</span>
                                 </span>
                                 <span v-else-if="section.mode === 'students' && session.can_manage"
                                     :id="`matura-summary-students-${session.id}`" class="matura-section-summary text-body-2">
-                                    Schüler: {{ session.selected_students_count }}/{{ session.available_students_count }}
+                                    <span v-if="session.selected_students_count === 0" :class="warningText">keine Schüler ausgewählt</span>
+                                    <template v-else>Schüler: {{ session.selected_students_count }}/{{ session.available_students_count }}</template>
                                 </span>
                                 <span v-else-if="section.mode === 'rooms' && session.can_manage"
                                     :id="`matura-summary-rooms-${session.id}`" class="matura-section-summary text-body-2">
-                                    {{ session.roomNames || 'Keine Räume ausgewählt' }}
+                                    <template v-if="session.roomNames">{{ session.roomNames }}<template v-if="session.needs_rooms">, <span
+                                        :class="warningText">zu wenig Plätze</span></template></template>
+                                    <span v-else :class="warningText">keine Räume zugeordnet</span>
                                 </span>
                                 <span v-else-if="section.mode === 'assignments' && session.can_manage"
                                     :id="`matura-summary-assignments-${session.id}`" class="matura-section-summary text-body-2">
-                                    {{ session.students_count }} zugeordnet · {{ session.unassigned_students_count }} ohne Raum
+                                    {{ session.students_count }} zugeordnet<template v-if="session.unassigned_students_count > 0">, <span
+                                        :class="warningText">{{ session.unassigned_students_count }} ohne Raum</span></template>
+                                    <template v-else> · {{ session.unassigned_students_count }} ohne Raum</template>
                                 </span>
                             </div>
                         </div>
@@ -119,11 +128,12 @@ const visibleSessions = computed(() => {
     }))
 })
 const dateFormatter = new Intl.DateTimeFormat('de-AT', { dateStyle: 'medium', timeZone: 'Europe/Vienna' })
+const warningText = computed(() => props.colorScheme === 'navy' ? 'text-red-lighten-3' : 'text-red-darken-3')
 const sections = computed(() => [
     { mode: 'classes', label: 'Klassen' },
     { mode: 'students', label: 'Schüler' },
     { mode: 'rooms', label: props.colorScheme ? 'Räume zuordnen' : 'Räume' },
-    { mode: 'assignments', label: 'Zuordnen', accessibleLabel: 'Schüler zuordnen' },
+    { mode: 'assignments', label: 'Schüler zuordnen' },
 ])
 const selectionTarget = ref(null)
 const ready = ref(true)
@@ -151,6 +161,16 @@ async function loadSessions(showLoading = true) {
         if (request === listRequest) error.value = errorMessage(failure)
     } finally {
         if (request === listRequest) loading.value = false
+    }
+}
+
+function needsAttention(session, mode) {
+    switch (mode) {
+        case 'classes': return !session.selected_classes?.length
+        case 'students': return session.selected_students_count === 0
+        case 'rooms': return session.needs_rooms === true
+        case 'assignments': return session.unassigned_students_count > 0
+        default: return false
     }
 }
 
@@ -273,6 +293,7 @@ onBeforeUnmount(() => { contextVersion++; listRequest++ })
 .matura-overview--tiles .matura-sections { --matura-action-width: 9.5rem; }
 .matura-section { display: grid; grid-template-columns: var(--matura-action-width) minmax(0, 1fr); align-items: center; gap: 4px 12px; }
 .matura-section .v-btn { justify-content: flex-start; min-height: 44px; max-width: 100%; font-weight: 650; text-transform: none; letter-spacing: normal; }
+.matura-assignment-action :deep(.v-btn__content) { white-space: normal; text-align: start; }
 .matura-section .v-btn:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
 .matura-section-summary { overflow-wrap: anywhere; }
 .matura-overview--tiles .matura-row-name {
@@ -283,7 +304,7 @@ onBeforeUnmount(() => { contextVersion++; listRequest++ })
 }
 .matura-list-panel { overflow: hidden; }
 .matura-overview--tiles .matura-row-name time { color: var(--v4-school-ink); }
-.matura-overview--tiles .matura-section .v-btn { color: var(--v4-emphasis) !important; }
+.matura-overview--tiles .matura-section .v-btn:not(.text-error) { color: var(--v4-emphasis) !important; }
 .matura-overview--tiles .matura-section .v-btn:focus-visible { outline-color: var(--v4-emphasis); }
 @media (max-width: 520px) {
     .matura-section { grid-template-columns: minmax(0, 1fr); }

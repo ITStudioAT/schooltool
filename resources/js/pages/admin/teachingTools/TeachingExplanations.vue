@@ -31,12 +31,15 @@
                 </v-card>
             </v-dialog>
         </template>
+        <template v-else-if="category === 'databases'">
+            <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
+            <DatabaseLearningLab />
+        </template>
         <template v-else-if="currentCategory">
             <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
             <header><h1>{{ currentCategory.title }}</h1></header>
             <ul class="explanations__grid" aria-label="Verfügbare Erklärungen">
-                <li v-for="item in categoryExplanations" :key="item.key" class="explanation-card"
-                    :class="{ 'explanation-card--database': currentCategory.key === 'databases' }">
+                <li v-for="item in categoryExplanations" :key="item.key" class="explanation-card">
                     <RouterLink :to="`/admin/teaching-tools/explanations/${item.key}`" class="explanation-tile" :aria-label="`${item.title} öffnen`">
                         <div v-if="item.category === 'number-systems'" class="explanation-tile__preview" aria-hidden="true"><span>{{ item.sourceNotation.prefix }}{{ item.example }}<sub v-if="item.sourceNotation.subscript">{{ item.sourceNotation.subscript }}</sub></span><span class="explanation-tile__arrow">→</span><span>{{ item.prefix }}{{ item.result }}<sub v-if="item.subscript">{{ item.subscript }}</sub></span></div>
                         <div v-else class="explanation-tile__preview" aria-hidden="true"><v-icon :icon="currentCategory.previewIcon" size="36" /></div>
@@ -68,6 +71,7 @@
 import { computed } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { teachingExplanations, teachingExplanationCategories, teachingExplanationComponent } from '@/helpers/teachingExplanations'
+import DatabaseLearningLab from './DatabaseLearningLab.vue'
 
 const props = defineProps({ category: { type: String, default: null }, explanation: { type: String, default: null } })
 const router = useRouter()
@@ -155,9 +159,9 @@ const previewOpened = computed({
     .explanation-preview { grid-template-columns: 1fr; gap: 18px; padding: 20px; }
     .explanation-preview__binary b { width: 30px; height: 39px; font-size: 1.2rem; }
 }
-.explanation-card--database, .explanation-preview--book-queries { max-inline-size: 230px; }
+.explanation-preview--book-queries { max-inline-size: 230px; }
 .explanation-preview--book-queries { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; border-color: #c8d5e5; border-radius: 12px; background: #fff; }
-.explanation-card--database .explanation-tile__preview, .explanation-preview--book-queries .explanation-preview__icon { min-height: 52px; }
+.explanation-preview--book-queries .explanation-preview__icon { min-height: 52px; }
 .explanation-preview--book-queries .explanation-preview__icon { border-radius: 11px 11px 0 0; background: #eaf1fb; color: inherit; }
 .explanation-preview--book-queries .explanation-preview__copy { display: grid; gap: 8px; padding: 12px 14px; }
 .explanation-preview--book-queries .explanation-preview__copy h2 { font-size: 1rem; }

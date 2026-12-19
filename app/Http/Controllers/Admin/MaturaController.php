@@ -51,7 +51,7 @@ class MaturaController extends Controller
                 ->where('user_id', $user->id)->whereNull('revoked_at')->where('expires_at', '>', now()))))
             ->with([
                 'latestSetupConfiguration:id,matura_session_id,details',
-                'rooms' => fn ($rooms) => $rooms->select('id', 'matura_session_id', 'name')->orderBy('name'),
+                'rooms' => fn ($rooms) => $rooms->select('id', 'matura_session_id', 'name', 'capacity')->orderBy('name'),
             ])
             ->withCount('rooms', 'assignedStudents as students_count')->orderByDesc('exam_date')->orderByDesc('id')->get();
 
@@ -64,12 +64,17 @@ class MaturaController extends Controller
             }
 
             $students = $selectedClasses === [] ? [] : $this->setup->studentSelection($session, $user, $selectedClasses);
+            $unassignedStudentsCount = $this->setup->countUnassignedRoomStudents($session, $user, $students);
+            $studentsNeedingSeats = $session->students_count + $unassignedStudentsCount;
+            $hasUncappedRoom = $session->rooms->contains(fn (MaturaRoom $room): bool => $room->capacity === null);
 
             return $summary + [
                 'selected_students_count' => count($students['selected_student_ids'] ?? []) + count($students['selected_manual_student_ids'] ?? []),
                 'available_students_count' => $students['available_students_count'] ?? 0,
-                'unassigned_students_count' => $this->setup->countUnassignedRoomStudents($session, $user, $students),
+                'unassigned_students_count' => $unassignedStudentsCount,
                 'room_names' => $session->rooms->pluck('name')->all(),
+                'needs_rooms' => $session->rooms->isEmpty()
+                    || (! $hasUncappedRoom && $session->rooms->sum('capacity') < $studentsNeedingSeats),
             ];
         });
 

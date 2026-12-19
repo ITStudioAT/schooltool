@@ -8,14 +8,16 @@
                 :data-status="room.desk_layout_preview.status" :data-color-scheme="colorScheme"
                 @click="openFromClick" @focus="openFromFocus" @blur="closeWhenFocusLeaves"
                 @keydown.esc.stop.prevent="closePreview(false)">
-                <span class="matura-catalog-preview-grid" aria-hidden="true" :style="previewGridStyle">
+                <span class="matura-catalog-preview-grid" aria-hidden="true"
+                    :style="{ '--columns': room.desk_layout_preview.columns, '--rows': room.desk_layout_preview.rows }">
                     <span v-for="table in room.desk_layout_preview.tables" :key="`${table.row}:${table.column}`"
                         class="matura-catalog-table" :style="{
                             gridColumn: `${table.column + 1} / span ${table.width}`,
                             gridRow: `${table.row + 1} / span ${table.height}`,
                             '--table-columns': table.width, '--table-rows': table.height,
                         }">
-                        <span v-for="seat in table.width * table.height" :key="seat" class="matura-catalog-seat"></span>
+                        <span v-for="seat in table.width * table.height" :key="seat" class="matura-catalog-seat"
+                            :class="{ 'matura-catalog-seat--usable': table.usable_seats?.includes(seat) }"></span>
                     </span>
                 </span>
             </button>
@@ -67,13 +69,6 @@ const error = ref('')
 const panelId = computed(() => `matura-room-preview-${props.room.id}`)
 const statusLabel = computed(() => props.room.desk_layout_preview.status === 'complete' ? 'Tischordnung fertig' : 'Tischordnung begonnen')
 const drawing = computed(() => layout.value ? deskDrawing(layout.value, props.room.id) : null)
-const previewGridPixels = 48
-const previewGridStyle = computed(() => {
-    const { columns, rows } = props.room.desk_layout_preview
-    // Even cell sizes center each two-pixel seat marker without fractional offsets.
-    const cellPixels = 2 * Math.floor(previewGridPixels / (2 * Math.max(columns, rows)))
-    return { '--columns': columns, '--rows': rows, '--cell': `${cellPixels}px` }
-})
 let returningFocus = false
 
 watch(open, async (visible, _previous, onCleanup) => {
@@ -131,8 +126,8 @@ function closePreview(restoreFocus) {
 .matura-catalog-preview {
     display: inline-grid;
     flex: none;
-    width: 52px;
-    height: 52px;
+    width: var(--matura-preview-width);
+    height: var(--matura-preview-height);
     place-items: center start;
     color: #a64b00;
 }
@@ -141,7 +136,7 @@ function closePreview(restoreFocus) {
 .matura-catalog-preview[data-color-scheme='navy'][data-status='complete'] { color: #8edcac; }
 .matura-catalog-preview-grid {
     display: grid;
-    grid-template: repeat(var(--rows), var(--cell)) / repeat(var(--columns), var(--cell));
+    grid-template: repeat(var(--rows), var(--matura-preview-cell)) / repeat(var(--columns), var(--matura-preview-cell));
     border: 1px solid currentColor;
     border-radius: 2px;
 }
@@ -160,7 +155,8 @@ function closePreview(restoreFocus) {
     border-radius: 1px;
     box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
 }
-.matura-catalog-seat { width: 2px; height: 2px; border-radius: 50%; background: currentColor; }
+.matura-catalog-seat { box-sizing: border-box; width: 3px; height: 3px; border: 1px solid currentColor; opacity: 0.6; }
+.matura-catalog-seat--usable { border: 0; border-radius: 50%; background: currentColor; opacity: 1; }
 .matura-desk-popover {
     width: max-content;
     max-width: min(680px, calc(100vw - 32px));

@@ -513,6 +513,7 @@ test('assigns selected students to existing rooms as one save and preserves thei
     $roomA = $session->rooms()->where('name', 'Raum A')->sole();
     $roomB = $session->rooms()->where('name', 'Raum B')->sole();
     $roomA->update(['capacity' => 3]);
+    $roomB->update(['capacity' => 1]);
     $this->actingAs($owner)->postJson(route('admin.matura.add_additional_class', $session), ['name' => '8Z'])->assertCreated();
     $class = MaturaAdditionalClass::query()->where('school_id', $owner->school_id)->where('name', '8Z')->sole();
     $this->patchJson(route('admin.matura.update_classes', $session), ['added_classes' => ['8A', '8Z'], 'removed_classes' => []])->assertOk();
@@ -532,7 +533,9 @@ test('assigns selected students to existing rooms as one save and preserves thei
         ->assertJsonFragment(['key' => $importKey])->assertJsonFragment(['key' => $manualKey])
         ->assertJsonMissing(['key' => "import:{$unselected->id}"]);
     $this->getJson($overview)->assertOk()->assertJsonPath('sessions.0.students_count', 3)
-        ->assertJsonPath('sessions.0.unassigned_students_count', 2);
+        ->assertJsonPath('sessions.0.unassigned_students_count', 2)->assertJsonPath('sessions.0.needs_rooms', true);
+    $roomB->update(['capacity' => 2]);
+    $this->getJson($overview)->assertOk()->assertJsonPath('sessions.0.needs_rooms', false);
     $move = fn (string $key, ?int $before, ?int $target): array => ['key' => $key, 'previous_room_id' => $before, 'room_id' => $target];
     $this->patchJson($write, ['changes' => [$move($importKey, null, $roomA->id), $move($manualKey, null, $roomA->id)]])
         ->assertUnprocessable();
@@ -574,6 +577,18 @@ test('assigns selected students to existing rooms as one save and preserves thei
     $session->update(['status' => 'active']);
     $this->getJson($read)->assertOk()->assertJsonPath('editable', false);
     $this->patchJson($write, ['changes' => [$move($manualKey, $added->matura_room_id, null)]])->assertConflict();
+});
+
+test('flags a matura without rooms and treats an uncapped assigned room as having no fixed limit', function (): void {
+    [$owner, , $year] = maturaFixture(active: false);
+    $session = app(MaturaSetupService::class)->save($owner, [
+        'name' => 'Englisch', 'exam_date' => '2027-05-04', 'schoolyear_id' => $year->id,
+    ]);
+    $overview = route('admin.matura.index', ['schoolyear_id' => $year->id]);
+    $this->actingAs($owner)->getJson($overview)->assertOk()->assertJsonPath('sessions.0.id', $session->id)
+        ->assertJsonPath('sessions.0.needs_rooms', true);
+    $session->rooms()->create(['name' => 'Raum ohne feste Kapazität']);
+    $this->getJson($overview)->assertOk()->assertJsonPath('sessions.0.needs_rooms', false);
 });
 
 test('scopes student selection to the matura, its school, schoolyear and classes', function () {
@@ -729,7 +744,7 @@ test('reuses saved rooms across terms and school years with term-specific assign
     $preset = collect($catalog)->firstWhere('name', 'Computerraum');
     expect($preset['capacity'])->toBe(24);
     $this->getJson(route('admin.matura.room_catalog'))->assertOk()
-        ->assertJsonPath('rooms.0', $preset);
+        ->assertJsonPath('rooms.0', $preset + ['desk_layout_preview' => null]);
 
     $copy = ['added_preset_ids' => [$preset['id']], 'removed_room_ids' => []];
     $this->patchJson(route('admin.matura.update_room_selection', $sameYearTerm), $copy)->assertOk()
@@ -892,8 +907,8 @@ test('exposes only the saved desk layout preview to authorized V4 room catalog m
         ['column' => 4, 'row' => 0, 'seats' => 2, 'orientation' => 'horizontal', 'usable_seats' => [1]],
     ]];
     $preview = ['columns' => 8, 'rows' => 5, 'tables' => [
-        ['column' => 2, 'row' => 1, 'width' => 1, 'height' => 2],
-        ['column' => 4, 'row' => 0, 'width' => 2, 'height' => 1],
+        ['column' => 2, 'row' => 1, 'width' => 1, 'height' => 2, 'usable_seats' => [2]],
+        ['column' => 4, 'row' => 0, 'width' => 2, 'height' => 1, 'usable_seats' => [1]],
     ], 'status' => 'started'];
     $saved = $this->putJson($layoutUrl, ['revision' => $revision, 'layout' => $layout])->assertOk()
         ->assertJsonPath('desk_layout_preview', $preview);
@@ -916,9 +931,9 @@ test('exposes only the saved desk layout preview to authorized V4 room catalog m
     $this->putJson($layoutUrl, ['revision' => $saved->json('revision'), 'layout' => $otherLayout])->assertOk();
     $this->getJson($catalog)->assertOk()->assertJsonPath('rooms.0.desk_layout_preview', [
         'columns' => 4, 'rows' => 6, 'tables' => [
-            ['column' => 0, 'row' => 4, 'width' => 1, 'height' => 1],
-            ['column' => 1, 'row' => 4, 'width' => 1, 'height' => 1],
-            ['column' => 2, 'row' => 4, 'width' => 2, 'height' => 1],
+            ['column' => 0, 'row' => 4, 'width' => 1, 'height' => 1, 'usable_seats' => []],
+            ['column' => 1, 'row' => 4, 'width' => 1, 'height' => 1, 'usable_seats' => []],
+            ['column' => 2, 'row' => 4, 'width' => 2, 'height' => 1, 'usable_seats' => []],
         ], 'status' => 'started',
     ]);
     $this->getJson(route('admin.matura.rooms', $term))->assertOk()->assertJsonMissingPath('room_catalog.0.desk_layout_preview');

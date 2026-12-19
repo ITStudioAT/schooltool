@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.57.18
+
+- Das Datenbank-Labor erklärt Tabellenentwurf und Selektionsabfragen Schritt für Schritt mit einer animierten Lerntafel und einer SQL-Übung mit Beispieldaten.
+- Die Matura-Planung erweitert Tischordnung, Raumvorschau und Platzzuordnung. Räume und Toiletten lassen sich Bereichen zuordnen. Schulen können ihre Stundenzeiten hinterlegen.
+- In SEPP V4 sind die Navigation und die Verwaltung freier Zeiten überarbeitet. Stundenplan und PDF-Ausgabe berücksichtigen die A/B-Wochen konsistent.
+- Der V4-Ansichtswechsel ist am Unterrichtstermin wieder verfügbar. Schalter im Unterricht und die Mahnungsauswertung sind dezenter gestaltet.
+
 ## 3.57.17
 
 - In der Matura-Tischordnung lassen sich belegbare Plätze einzeln auswählen und bis zur offiziellen Maximalbelegung mitzählen.

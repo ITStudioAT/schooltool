@@ -1283,7 +1283,7 @@ describe('Teaching tools navigation', () => {
         expect(databaseCategory.text()).toContain('2 Erklärungen')
         await databaseCategory.trigger('click')
         await flushPromises()
-        expect(wrapper.get('h1').text()).toBe('Datenbanken')
+        expect(wrapper.get('h1').text()).toBe('Datenbank-Labor')
 
         await wrapper.get('[aria-label="Tabellenentwurf öffnen"]').trigger('click')
         await flushPromises()
@@ -1441,6 +1441,64 @@ describe('Teaching tools navigation', () => {
         expect(progress.text()).toBe('Schritt 1 von 40')
         expect(router.currentRoute.value.query.lernschritt).toBeUndefined()
         expect(window.axios.post).not.toHaveBeenCalled()
+    })
+
+    it('builds a library table before moving forward to selection queries and back', async () => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
+
+        expect(lab.get('h2').text()).toBe('Was steht auf dem Zettel?')
+        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Ein Feld für jede Angabe')
+        await button('Weiter').trigger('click')
+        expect(lab.text()).toContain('VARCHAR(100)')
+        await button('Weiter').trigger('click')
+        await button('titel').trigger('click')
+        expect(lab.get('[role="status"]').text()).toContain('Beide Exemplare heißen Mondpost')
+        await button('id').trigger('click')
+        expect(lab.get('[role="status"]').text()).toContain('Die IDs 101 und 102 unterscheiden die Exemplare')
+        await button('Wiederholen').trigger('click')
+        expect(lab.get('h2').text()).toBe('Zwei Bücher, derselbe Titel')
+        await button('Weiter').trigger('click')
+        expect(lab.findAll('tbody tr')).toHaveLength(5)
+        await button('Zu den Selektionsabfragen').trigger('click')
+        expect(lab.get('pre').text()).toContain('SELECT *')
+        expect(lab.get('pre').text()).not.toContain('WHERE')
+        await button('Zurück').trigger('click')
+        expect(lab.get('h2').text()).toBe('Der Katalog steht')
+    })
+
+    it('changes result rows with WHERE and result columns with SELECT', async () => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
+
+        const chapters = lab.get('[aria-label="Lernteile"]')
+        await chapters.findAll('button').find(item => item.text().startsWith('2Selektionsabfragen'))!.trigger('click')
+        await lab.get('button[aria-label="Schritt 4: Finde das richtige Buch"]').trigger('click')
+        const [category, pages, output] = lab.findAll('select')
+        await pages.setValue('150')
+        await output.setValue('titles')
+
+        const result = () => lab.findAll('table').at(-1)!
+        expect(lab.get('pre').text()).toContain("WHERE kategorie = 'Comic' AND seiten >= 150")
+        expect(result().findAll('th').map(cell => cell.text())).toEqual(['titel'])
+        expect(result().findAll('tbody td').map(cell => cell.text())).toEqual(['Tiefsee-Team'])
+        expect(lab.text()).toContain('Gelöst!')
+
+        await output.setValue('details')
+        expect(result().findAll('th').map(cell => cell.text())).toEqual(['titel', 'seiten'])
+        expect(result().findAll('tbody td').map(cell => cell.text())).toEqual(['Tiefsee-Team', '160'])
+        await pages.setValue('400')
+        expect(result().text()).toContain('0 von 5 Zeilen')
+        expect(result().text()).toContain('Kein Buch erfüllt die Bedingung')
+        await category.setValue('')
+        await pages.setValue('0')
+        expect(lab.get('pre').text()).not.toContain('WHERE')
+        expect(result().findAll('tbody tr')).toHaveLength(5)
+        await button('Von vorne beginnen').trigger('click')
+        expect(lab.get('h2').text()).toBe('Was steht auf dem Zettel?')
     })
 
     it('keeps new books, edits and confirmed deletions after a fresh load', async () => {

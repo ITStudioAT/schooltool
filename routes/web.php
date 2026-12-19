@@ -2,7 +2,9 @@
 
 use App\Http\Controllers\Admin\ManagedAccountRecoveryController;
 use App\Http\Controllers\Admin\ManagedAuthenticatorRecoveryController;
+use App\Http\Controllers\Admin\MaturaAreaController;
 use App\Http\Controllers\Admin\MaturaController;
+use App\Http\Controllers\Admin\MaturaLessonTimeController;
 use App\Http\Controllers\Admin\Teaching\CourseDateController;
 use App\Http\Controllers\Admin\Teaching\CourseStudentEntryController;
 use App\Http\Controllers\Admin\Teaching\CourseStudentFileController;
@@ -58,6 +60,13 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         Route::delete('/room-catalog/{preset}', [MaturaController::class, 'deleteCatalogRoom'])->whereNumber('preset')->name('delete_catalog_room');
         Route::get('/room-catalog/{preset}/desk-layout', [MaturaController::class, 'catalogDeskLayout'])->whereNumber('preset')->name('catalog_desk_layout');
         Route::put('/room-catalog/{preset}/desk-layout', [MaturaController::class, 'updateCatalogDeskLayout'])->whereNumber('preset')->name('update_catalog_desk_layout');
+        Route::get('/areas', [MaturaAreaController::class, 'index'])->name('areas.index');
+        Route::post('/areas', [MaturaAreaController::class, 'store'])->name('areas.store');
+        Route::patch('/areas/{area}', [MaturaAreaController::class, 'update'])->whereNumber('area')->name('areas.update');
+        Route::get('/lesson-times', [MaturaLessonTimeController::class, 'index'])->name('lesson_times.index');
+        Route::post('/lesson-times', [MaturaLessonTimeController::class, 'store'])->name('lesson_times.store');
+        Route::post('/lesson-times/batch', [MaturaLessonTimeController::class, 'saveBatch'])->name('lesson_times.batch');
+        Route::patch('/lesson-times/{lessonTime}', [MaturaLessonTimeController::class, 'update'])->whereNumber('lessonTime')->name('lesson_times.update');
         Route::post('/', [MaturaController::class, 'store'])->name('store');
         Route::get('/{matura}', [MaturaController::class, 'show'])->name('show');
         Route::put('/{matura}', [MaturaController::class, 'update'])->name('update');

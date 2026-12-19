@@ -80,7 +80,7 @@ class MaturaDeskLayout
 
     /**
      * @param  array<string, mixed>|null  $layout
-     * @return array{columns: int, rows: int, tables: list<array{column: int, row: int, width: int, height: int}>, status: string}|null
+     * @return array{columns: int, rows: int, tables: list<array{column: int, row: int, width: int, height: int, usable_seats: list<int>}>, status: string}|null
      */
     public static function preview(?array $layout, ?int $capacity): ?array
     {
@@ -95,6 +95,7 @@ class MaturaDeskLayout
                 'column' => $desk['column'],
                 'row' => $desk['row'],
                 ...self::tableDimensions($desk),
+                'usable_seats' => $desk['usable_seats'] ?? [],
             ], $layout['desks']),
             'status' => $capacity !== null && self::usableSeatCount($layout) >= $capacity ? 'complete' : 'started',
         ];
