@@ -485,7 +485,7 @@ describe('loginWithEmailCode', function () {
     })->throws(HttpException::class, 'Token falsch oder abgelaufen');
 });
 
-describe('setInitialPasswordWithCode', function () {
+describe('setPasswordWithCode', function () {
     it('sets the first user password with the code from the same browser session', function () {
         $school = School::factory()->create();
         $user = User::factory()->create([
@@ -506,7 +506,7 @@ describe('setInitialPasswordWithCode', function () {
             'password' => 'NewPassword123!',
         ];
 
-        $result = $this->service->setInitialPasswordWithCode($request, $user, $data);
+        $result = $this->service->setPasswordWithCode($request, $user, $data);
 
         $user->refresh();
 
