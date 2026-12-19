@@ -77,29 +77,30 @@ class PersonalTeachingBackupService
 
     public function create(User $user): PersonalTeachingBackup
     {
-        return $this->backups->create($user, function (User $owner, int $remainingBytes): PersonalTeachingBackup {
+        return $this->backups->create($user, function (User $owner, int $remainingBytes, int $payloadLimit): PersonalTeachingBackup {
             $payload = $this->snapshotMetadata($owner);
             $references = $this->fileReferences($payload['tables'], (int) $owner->school_id);
-            $inlineBudget = min(self::INLINE_ATTACHMENT_BYTES, $this->rawInlineBudget($remainingBytes));
+            $inlineBudget = min(self::INLINE_ATTACHMENT_BYTES, $this->rawInlineBudget(min($remainingBytes, $payloadLimit)));
             $payload['files'] = $this->inlineFiles($references, $inlineBudget);
             $createdAt = now();
-            if ($payload['files'] === null) {
+            $backup = $payload['files'] === null ? null : new PersonalTeachingBackup(['payload' => $payload]);
+            if ($backup === null || strlen($backup->getAttributes()['payload']) > $payloadLimit) {
+                unset($backup);
+                $payload['files'] = [];
                 $payload['version'] = 2;
                 $payload = $this->archives->create($payload, $references, $this->openFile(...), $createdAt->toISOString(), $remainingBytes);
+                $backup = new PersonalTeachingBackup(['payload' => $payload]);
             }
             $this->validatePayload($owner, $payload, $payload['tables']);
 
-            $backup = new PersonalTeachingBackup([
-                'payload' => $payload,
-                'summary' => [
-                    'courses' => count($payload['tables']['teaching_courses']),
-                    'students' => count($payload['tables']['teaching_course_students']),
-                    'curricula' => count($payload['tables']['teaching_curricula']),
-                    'records' => array_sum(array_map('count', $payload['tables'])),
-                    'files' => count($payload['files']),
-                    'schoolyears' => collect($payload['tables'])->flatten(1)->pluck('schoolyear_id')->filter()->unique()->count(),
-                ] + (isset($payload['archive']) ? ['archive_bytes' => $payload['archive']['size_bytes']] : []),
-            ]);
+            $backup->summary = [
+                'courses' => count($payload['tables']['teaching_courses']),
+                'students' => count($payload['tables']['teaching_course_students']),
+                'curricula' => count($payload['tables']['teaching_curricula']),
+                'records' => array_sum(array_map('count', $payload['tables'])),
+                'files' => count($payload['files']),
+                'schoolyears' => collect($payload['tables'])->flatten(1)->pluck('schoolyear_id')->filter()->unique()->count(),
+            ] + (isset($payload['archive']) ? ['archive_bytes' => $payload['archive']['size_bytes']] : []);
             $backup->created_at = $createdAt;
 
             return $backup;

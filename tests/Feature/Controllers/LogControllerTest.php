@@ -268,7 +268,7 @@ describe('getLog', function () {
 
 describe('deleteLog', function () {
     it('returns 401 when user is not authenticated', function () {
-        $response = $this->postJson('/api/admin/delete_log');
+        $response = $this->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log']);
 
         $response->assertStatus(401);
     });
@@ -277,21 +277,21 @@ describe('deleteLog', function () {
         $user = User::factory()->create(['school_id' => $this->school->id]);
         $user->assignRole('admin');
 
-        $response = $this->actingAs($user)->postJson('/api/admin/delete_log');
+        $response = $this->actingAs($user)->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log']);
 
         $response->assertStatus(403);
     });
 
-    it('preserves application logs and earlier backups even for a superadmin', function () {
+    it('deletes only the log explicitly selected by a superadmin', function () {
         $user = User::factory()->create(['school_id' => $this->school->id]);
         $user->assignRole('super_admin');
         file_put_contents($this->logPath, "Current log\n");
         file_put_contents($this->backupPath, "Earlier backup\n");
 
-        $this->actingAs($user)->postJson('/api/admin/delete_log')->assertForbidden();
-        $this->postJson('/api/admin/delete_log', ['filename' => basename($this->backupPath)])->assertForbidden();
+        $this->actingAs($user)->deleteJson('/api/admin/delete_log')->assertUnprocessable();
+        $this->deleteJson('/api/admin/delete_log', ['filename' => basename($this->backupPath)])->assertNoContent();
         expect(file_get_contents($this->logPath))->toBe("Current log\n")
-            ->and(file_get_contents($this->backupPath))->toBe("Earlier backup\n");
+            ->and(file_exists($this->backupPath))->toBeFalse();
     });
 });
 
@@ -313,13 +313,11 @@ describe('integration tests', function () {
         $response2 = $this->actingAs($regularUser)->getJson('/api/admin/get_log');
         $response2->assertForbidden();
 
-        // Even a super admin cannot delete
-        $response3 = $this->actingAs($superAdmin)->postJson('/api/admin/delete_log');
-        $response3->assertForbidden();
+        $selection = ['filename' => 'laravel.log'];
+        $this->actingAs($regularUser)->deleteJson('/api/admin/delete_log', $selection)->assertForbidden();
+        expect(file_get_contents($this->logPath))->toBe("Test log\n");
 
-        // Regular admin cannot delete
-        file_put_contents($this->logPath, "Test log\n");
-        $response4 = $this->actingAs($regularUser)->postJson('/api/admin/delete_log');
-        $response4->assertStatus(403);
+        $this->actingAs($superAdmin)->deleteJson('/api/admin/delete_log', $selection)->assertNoContent();
+        expect(file_exists($this->logPath))->toBeFalse();
     });
 });

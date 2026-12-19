@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.58.5
+
+- Persönliche Unterrichtssicherungen wechseln bei großen Anhängen abhängig vom Datenbanklimit auf das Streaming-Archiv.
+- Die automatischen Prüfungen verwenden den aktuellen Titel der Unterrichtsübersicht und die aktuelle Schnittstelle zum Löschen von Logdateien.
+
 ## 3.58.4
 
 - Ausgeblendete Arbeiten bleiben auch in Schülerzellen, weiteren Unterrichtsansichten und PDF-Exporten verborgen.

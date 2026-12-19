@@ -313,14 +313,18 @@ test('personal backups with large files can be created downloaded imported and r
         unset($content);
     }
 
-    $backupId = $this->postJson('/api/admin/teaching/personal-backups')->assertCreated()
-        ->assertJsonPath('data.summary.files', count($fileSizes))->json('data.id');
+    $backup = $this->postJson('/api/admin/teaching/personal-backups')->assertCreated()
+        ->assertJsonPath('data.summary.files', count($fileSizes));
+    $backupId = $backup->json('data.id');
+    $archiveBytes = $backup->json('data.summary.archive_bytes');
     confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT, $backupId);
     $download = $this->get("/api/admin/teaching/personal-backups/{$backupId}/download")->assertOk()
         ->assertDownload("unterricht-sicherung-{$backupId}.schooltool");
     $upload = UploadedFile::fake()->createWithContent('unterricht.schooltool', $download->streamedContent());
     unset($download);
-    if (array_sum($fileSizes) === 60 * 1024 * 1024) {
+    if ($archiveBytes !== null) {
+        expect($upload->getSize())->toBe($archiveBytes)->toBeGreaterThan(array_sum($fileSizes));
+    } elseif (array_sum($fileSizes) === 60 * 1024 * 1024) {
         expect($upload->getSize())->toBeGreaterThan(100 * 1024 * 1024);
     }
     foreach ($documents as [$document]) {
@@ -341,7 +345,7 @@ test('personal backups with large files can be created downloaded imported and r
     Mail::assertNothingOutgoing();
 })->with([
     'one file beyond the old file limit' => [[26 * 1024 * 1024]],
-    'multiple files with an export beyond the old upload limit' => [[30 * 1024 * 1024, 30 * 1024 * 1024]],
+    'multiple files that exceed the default MySQL packet after inline encoding' => [[30 * 1024 * 1024, 30 * 1024 * 1024]],
 ]);
 
 test('personal archives stream hundreds of megabytes through creation download import and restore', function () {

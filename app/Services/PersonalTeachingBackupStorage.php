@@ -12,7 +12,7 @@ final class PersonalTeachingBackupStorage
 {
     public function __construct(private readonly TeachingFileRollback $rollback) {}
 
-    /** @param Closure(User, int): PersonalTeachingBackup $prepare */
+    /** @param Closure(User, int, int): PersonalTeachingBackup $prepare */
     public function create(User $owner, Closure $prepare): PersonalTeachingBackup
     {
         return $this->rollback->transaction(function () use ($owner, $prepare): PersonalTeachingBackup {
@@ -27,12 +27,30 @@ final class PersonalTeachingBackupStorage
             $remaining = $limits['bytes'] - (int) $backups->sum(DB::raw($length)) - $archiveBytes;
             $this->ensureSpace($remaining > 0);
 
-            $backup = $prepare($owner, $remaining);
-            $this->ensureSpace(strlen($backup->getAttributes()['payload']) + (int) ($backup->summary['archive_bytes'] ?? 0) <= $remaining);
+            $payloadLimit = $this->maximumPayloadBytes();
+            $backup = $prepare($owner, $remaining, $payloadLimit);
+            $payloadBytes = strlen($backup->getAttributes()['payload']);
+            if ($payloadBytes > $payloadLimit) {
+                throw new ConflictHttpException('Die Größe der Sicherungsdaten überschreitet das Limit der Datenbank.');
+            }
+            $this->ensureSpace($payloadBytes + (int) ($backup->summary['archive_bytes'] ?? 0) <= $remaining);
             $backup->forceFill(['user_id' => $owner->id, 'school_id' => $owner->school_id])->save();
 
             return $backup;
         });
+    }
+
+    private function maximumPayloadBytes(): int
+    {
+        $connection = DB::connection();
+        if (! in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+            return PHP_INT_MAX;
+        }
+
+        $packet = $connection->selectOne('SELECT @@session.max_allowed_packet AS bytes', [], false);
+
+        // Leave room for the rest of the INSERT and the protocol overhead.
+        return max(0, (int) $packet->bytes - 16 * 1024);
     }
 
     /** @return array{count: int, bytes: int} */
