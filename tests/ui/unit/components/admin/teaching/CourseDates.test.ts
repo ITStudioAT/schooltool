@@ -560,9 +560,7 @@ describe('CourseDates course-specific schema', () => {
         expect(datesSource).not.toContain('<ItsGridBox')
         expect(datesSource).not.toContain('hide-header')
         expect(datesSource).not.toContain('icon="mdi-calendar"')
-        expect(datesSource).toContain(
-            '<v-card v-if="selected_course" class="w-100" color="transparent" flat rounded="0" :disabled="isGridDisabled">',
-        )
+        expect(datesSource).toMatch(/<template>\s*<v-card v-if="selected_course"[^>]*:disabled="isGridDisabled">/)
     })
 
     it('renders each date as a full-width row', () => {
@@ -617,10 +615,10 @@ describe('CourseDates course-specific schema', () => {
         const hourChipPosition = source.indexOf('<v-chip v-for="h in courseDate.hours"')
         const highlightedDatePosition = source.indexOf('v-if="highlightedDateId === courseDate.id"')
 
-        expect(source).toContain('class="d-flex align-center flex-wrap ga-2"')
+        expect(source).toContain('class="course-date-when"')
         expect(dateTitlePosition).toBeLessThan(hourChipPosition)
         expect(hourChipPosition).toBeLessThan(highlightedDatePosition)
-        expect(source).not.toContain('class="course-date-hours')
+        expect(source).toContain('class="course-date-hours"')
     })
 
     it('uses only the chip to identify the next date', () => {

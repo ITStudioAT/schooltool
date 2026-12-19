@@ -217,7 +217,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-if="tableView === 'entries'" class="course-table-work-row">
+                            <tr v-if="tableView === 'entries' && config?.user?.teaching_show_works !== false" class="course-table-work-row">
                                 <th scope="row" class="course-table-work-label"
                                     :class="{ 'course-table-work-label--warning': pastCourseDateWarning }"
                                     :aria-description="pastCourseDateWarning || undefined"
@@ -375,7 +375,10 @@
                                     </v-tooltip>
                                 </td>
                             </tr>
-                            <CourseGamesRow v-if="tableView === 'entries'" :key="selected_course.id" :course="selected_course" :dates="sortedCourseDates" @games-updated="applyUpdatedCourseDate($event, true)" />
+                            <CourseGamesRow
+                                v-if="tableView === 'entries' && config?.user?.teaching_show_games !== false"
+                                :key="selected_course.id" :course="selected_course" :dates="sortedCourseDates"
+                                @games-updated="applyUpdatedCourseDate($event, true)" />
                             <tr
                                 v-if="tableView === 'entries' && curriculaEnabled"
                                 class="course-table-curriculum-row">

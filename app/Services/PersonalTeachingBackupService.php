@@ -21,6 +21,8 @@ class PersonalTeachingBackupService
 
     private const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
+    private const FILE_REFERENCE_KEYS = ['table' => true, 'id' => true, 'column' => true, 'disk' => true];
+
     /** @var array<string, bool> */
     private array $sharedReferenceChecks = [];
 
@@ -100,10 +102,10 @@ class PersonalTeachingBackupService
         $tables = $this->currentTables($user);
         $files = [];
         $fileBytes = 0;
-        foreach ($this->fileReferences($tables) as $file) {
+        foreach ($this->fileReferences($tables, (int) $user->school_id) as $file) {
             $content = $this->readFile($file, $fileBytes);
             $this->assertPortalSubmissionIntegrity($file, $content);
-            $files[] = array_diff_key($file, ['path' => true, '_expected_sha256' => true, '_expected_size' => true]) + [
+            $files[] = array_intersect_key($file, self::FILE_REFERENCE_KEYS) + [
                 'content' => base64_encode($content),
                 'sha256' => hash('sha256', $content),
             ];
@@ -322,7 +324,7 @@ class PersonalTeachingBackupService
                 $this->invalid('Eine gespeicherte Kennung gehört inzwischen zu anderen Daten. Es wurde nichts wiederhergestellt.');
             }
         }
-        $expectedFiles = $this->fileReferences($sourceTables ?? $tables);
+        $expectedFiles = $this->fileReferences($sourceTables ?? $tables, (int) $user->school_id);
         if (count($expectedFiles) !== count($payload['files'])) {
             $this->invalid('Die Sicherung enthält nicht alle benötigten Dateien.');
         }
@@ -330,7 +332,7 @@ class PersonalTeachingBackupService
             $file = $payload['files'][$index] ?? [];
             $content = is_string($file['content'] ?? null) ? base64_decode($file['content'], true) : false;
             if ($content === false || ! hash_equals(hash('sha256', $content), (string) ($file['sha256'] ?? ''))
-                || array_intersect_key($file, array_flip(['table', 'id', 'column', 'disk'])) !== array_diff_key($expected, ['path' => true, '_expected_sha256' => true, '_expected_size' => true])) {
+                || array_intersect_key($file, self::FILE_REFERENCE_KEYS) !== array_intersect_key($expected, self::FILE_REFERENCE_KEYS)) {
                 $this->invalid('Die Sicherung enthält eine unvollständige oder beschädigte Datei.');
             }
             $this->assertPortalSubmissionIntegrity($expected, $content);
@@ -393,9 +395,9 @@ class PersonalTeachingBackupService
     }
 
     /** @param array<string, array<int, array<string, mixed>>> $tables
-     * @return array<int, array{table:string,id:int,column:string,disk:string,path:string}>
+     * @return array<int, array{table:string,id:int,column:string,disk:string,path:string,_canonical_local?:true}>
      */
-    private function fileReferences(array $tables): array
+    private function fileReferences(array $tables, int $schoolId): array
     {
         $files = [];
         foreach ($tables['teaching_course_works'] ?? [] as $row) {
@@ -443,8 +445,8 @@ class PersonalTeachingBackupService
                     continue;
                 }
                 if ($table === 'teaching_imported_curricula') {
-                    $materials = json_decode($row['materials'] ?? 'null', true, 512, JSON_THROW_ON_ERROR);
-                    $path = $materials['archive_path'] ?? null;
+                    $archive = json_decode($row['materials'] ?? 'null', true, 512, JSON_THROW_ON_ERROR);
+                    $path = $archive['archive_path'] ?? null;
                     $column = 'materials.archive_path';
                     $disk = 'local';
                     if ($path !== null && ! preg_match('~^teaching/imported_curricula/[a-f0-9-]{36}\.zip$~D', $path)) {
@@ -454,18 +456,50 @@ class PersonalTeachingBackupService
                 if (! is_string($path) || $path === '') {
                     continue;
                 }
-                if ($table === 'teaching_curriculum_documents') {
-                    if ($row['source_type'] === 'unit_file' && $disk === 's3') {
+                $canonicalLocal = $this->isSynchronisedOrSchoolRestoredFile($table, $row, $schoolId, $path, $disk);
+                if ($canonicalLocal) {
+                    $disk = 'local';
+                } else {
+                    if ($table === 'teaching_curriculum_documents' && $row['source_type'] === 'unit_file' && $disk === 's3') {
                         $disk = app(CurriculumUnitFileService::class)->diskName(new TeachingCurriculumDocument(['storage_disk' => $disk]));
                     }
-                    $row['school_id'] = collect($tables['teaching_curricula'])->firstWhere('id', $row['teaching_curriculum_id'])['school_id'];
+                    $this->assertSafeFilePath($table, $row + ['school_id' => $schoolId], $path, $disk);
                 }
-                $this->assertSafeFilePath($table, $row, $path, $disk);
-                $files[] = ['table' => $table, 'id' => (int) $row['id'], 'column' => $column, 'disk' => $disk, 'path' => $path];
+                $files[] = ['table' => $table, 'id' => (int) $row['id'], 'column' => $column, 'disk' => $disk, 'path' => $path]
+                    + ($canonicalLocal ? ['_canonical_local' => true] : []);
             }
         }
 
         return $files;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function isSynchronisedOrSchoolRestoredFile(string $table, array $row, int $schoolId, string $path, string $disk): bool
+    {
+        if (! in_array($disk, ['', 'local'], true)
+            || ! in_array($table, ['teaching_curriculum_documents', 'teaching_course_date_material_attachments'], true)) {
+            return false;
+        }
+
+        $syncPrefix = "teaching/synchronisation/{$schoolId}/";
+        if (str_starts_with($path, $syncPrefix)) {
+            return preg_match('~\A[a-f0-9]{64}(?:-sync-[1-9][0-9]*)?(?:\.[a-z0-9]{1,12})?\z~', substr($path, strlen($syncPrefix))) === 1;
+        }
+
+        if ($table !== 'teaching_curriculum_documents') {
+            return false;
+        }
+
+        $restorePrefix = "teaching/curriculum_documents/{$row['teaching_curriculum_id']}/";
+        if (! str_starts_with($path, $restorePrefix) || str_contains($path, '..')) {
+            return false;
+        }
+
+        $basename = substr($path, strlen($restorePrefix));
+        $uuid = substr($basename, 0, 36);
+        $filename = substr($basename, 36);
+
+        return Str::isUuid($uuid) && preg_match('~\A-[^/\\\\:\x00-\x1f\x7f]+\z~u', $filename) === 1;
     }
 
     /** @param array<string, mixed> $row */
@@ -497,7 +531,7 @@ class PersonalTeachingBackupService
         }
     }
 
-    /** @param array{table:string,id:int,column:string,disk:string,path:string} $file */
+    /** @param array{table:string,id:int,column:string,disk:string,path:string,_canonical_local?:true} $file */
     private function readFile(array $file, int &$fileBytes): string
     {
         $path = $file['path'];
@@ -510,11 +544,15 @@ class PersonalTeachingBackupService
                 continue;
             }
             try {
-                if (Storage::disk($disk)->exists($path)) {
-                    if ($fileBytes + Storage::disk($disk)->size($path) > self::MAX_FILE_BYTES) {
+                $storage = Storage::disk($disk);
+                if ($storage->exists($path)) {
+                    if ($file['_canonical_local'] ?? false) {
+                        app(TeachingSynchronisationFiles::class)->assertCanonicalFile($storage->path($path), $storage->path(''));
+                    }
+                    if ($fileBytes + $storage->size($path) > self::MAX_FILE_BYTES) {
                         $this->invalid('Die Unterrichtsdateien überschreiten zusammen die Sicherungsgrenze von 25 MiB. Es wurde keine unvollständige Sicherung angelegt.');
                     }
-                    $stream = Storage::disk($disk)->readStream($path);
+                    $stream = $storage->readStream($path);
                     if (! is_resource($stream)) {
                         continue;
                     }

@@ -207,6 +207,66 @@ test('personal backups contain the complete owned graph across schoolyears witho
     $this->getJson('/api/admin/teaching/personal-backups')->assertOk()->assertJsonMissingPath('data.0.payload');
 });
 
+test('personal backups include synchronised attachments and school-restored curriculum files', function () {
+    $graph = personalTeachingBackupGraph($this->owner, $this->schoolyear);
+    $synchronisationDirectory = "teaching/synchronisation/{$this->school->id}";
+    $restoredDirectory = "teaching/curriculum_documents/{$graph['curriculum']->id}";
+    $files = [
+        [$graph['document'], $synchronisationDirectory.'/'.hash('sha256', 'Lehrplandokument').'.txt', 'Lehrplandokument'],
+        [$graph['attachment'], $synchronisationDirectory.'/'.hash('sha256', 'Kursmaterial').'-sync-1.txt', 'Kursmaterial'],
+        [$graph['upload'], $restoredDirectory.'/11111111-1111-4111-8111-111111111111-upload.txt', 'Wiederhergestelltes Dokument'],
+    ];
+    foreach ($files as [$model, $path, $contents]) {
+        Storage::disk('local')->put($path, $contents);
+        $attributes = ['file_path' => $path];
+        if ($model instanceof TeachingCurriculumDocument) {
+            $attributes['storage_disk'] = 'local';
+        }
+        $model->forceFill($attributes)->save();
+    }
+
+    $response = $this->postJson('/api/admin/teaching/personal-backups')->assertCreated();
+    $backup = PersonalTeachingBackup::query()->findOrFail($response->json('data.id'));
+
+    foreach ($files as [$model, $path, $contents]) {
+        $file = collect($backup->payload['files'])->firstWhere(
+            fn (array $file): bool => $file['table'] === $model->getTable() && $file['id'] === $model->id,
+        );
+        expect($file)->toMatchArray(['disk' => 'local', 'content' => base64_encode($contents)])
+            ->and($model->fresh()->file_path)->toBe($path);
+    }
+});
+
+test('personal backups reject synchronised or school-restored references outside their owner scope', function (string $kind) {
+    $graph = personalTeachingBackupGraph($this->owner, $this->schoolyear);
+    $otherSchool = School::factory()->create();
+    $graph[$kind === 'other-school' ? 'attachment' : 'document']->forceFill([
+        'file_path' => match ($kind) {
+            'other-school' => "teaching/synchronisation/{$otherSchool->id}/".hash('sha256', 'Fremde Datei').'.txt',
+            'other-curriculum' => 'teaching/curriculum_documents/'.($graph['curriculum']->id + 1).'/11111111-1111-4111-8111-111111111111-upload.txt',
+            'unexpected-name' => "teaching/synchronisation/{$this->school->id}/arbitrary.txt",
+        },
+    ])->save();
+
+    $this->postJson('/api/admin/teaching/personal-backups')
+        ->assertUnprocessable()
+        ->assertJsonPath('errors.backup.0', 'Eine Unterrichtsdatei liegt außerhalb des zulässigen Speicherbereichs.');
+    expect(PersonalTeachingBackup::query()->count())->toBe(0);
+})->with(['other-school', 'other-curriculum', 'unexpected-name']);
+
+test('personal backups fail as a whole when a synchronised file is missing from private storage', function () {
+    $graph = personalTeachingBackupGraph($this->owner, $this->schoolyear);
+    $graph['document']->forceFill([
+        'file_path' => "teaching/synchronisation/{$this->school->id}/".hash('sha256', 'Fehlende Datei').'.txt',
+        'storage_disk' => null,
+    ])->save();
+
+    $this->postJson('/api/admin/teaching/personal-backups')
+        ->assertUnprocessable()
+        ->assertJsonPath('errors.backup.0', 'Eine Unterrichtsdatei fehlt oder kann nicht gelesen werden. Es wurde keine unvollständige Sicherung angelegt.');
+    expect(PersonalTeachingBackup::query()->count())->toBe(0);
+});
+
 test('personal backup student identities contain only the fields needed for administrator recovery', function () {
     $graph = personalTeachingBackupGraph($this->owner, $this->schoolyear);
     $graph['student']->forceFill([

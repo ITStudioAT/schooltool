@@ -63,6 +63,31 @@ describe('Teaching settings page', () => {
         expect(context.curriculaSaving).toBe(false)
     })
 
+    it('saves the work and game row switches as independent personal choices', async () => {
+        const saveSettings = vi.fn().mockResolvedValue(true)
+        const { computed, methods } = Settings as any
+        const context = {
+            get isLocked() { return this.courseRowSaving !== null },
+            settings: { teaching_course_rows_available: true, teaching_show_games: false },
+            courseRowSaving: null,
+            teachingStore: { saveSettings },
+            saveCourseRowVisibility: methods.saveCourseRowVisibility,
+        }
+        const [works, games] = computed.displayOptions.call(context).slice(-2)
+        expect(works.enabled).toBe(true)
+        expect(games.enabled).toBe(false)
+
+        const pending = works.toggle(false)
+        expect(computed.displayOptions.call(context).at(-2).saving).toBe(true)
+        await games.toggle(true)
+        await pending
+        await games.toggle(true)
+        expect(saveSettings.mock.calls).toEqual([
+            [{ teaching_show_works: false }],
+            [{ teaching_show_games: true }],
+        ])
+    })
+
     it('keeps curricula enabled by default and respects the saved disabled preference', () => {
         const enabled = (Settings as any).computed.curriculaEnabled
 

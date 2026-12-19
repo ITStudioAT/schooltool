@@ -1403,7 +1403,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/schools/{school}/cloudways-sync', [CloudwaysSchoolSynchronizationController::class, 'store']);
         Route::get('/admin/get_log', [LogController::class, 'getLog']);
         Route::get('/admin/list_logs', [LogController::class, 'listLogs']);
-        Route::post('/admin/delete_log', [LogController::class, 'deleteLog']);
+        Route::delete('/admin/delete_log', [LogController::class, 'deleteLog']);
         Route::post('/admin/restart_queues', [LogController::class, 'restartQueues']);
         Route::get('/admin/impersonation/schools', [ImpersonationController::class, 'schools']);
         Route::get('/admin/impersonation/users', [ImpersonationController::class, 'users']);

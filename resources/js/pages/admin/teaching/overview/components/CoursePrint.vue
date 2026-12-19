@@ -1,62 +1,72 @@
 <template>
-    <ItsGridBox variant="overview" color="primary" title="Druck" icon="mdi-printer-outline" class="w-100">
-        <v-card rounded="xl" variant="tonal" color="primary" class="pa-4">
-            <div class="text-overline text-primary mb-1">Option 1</div>
-            <div class="text-h6 mb-3">Leistungen drucken</div>
+    <ItsGridBox variant="overview" color="primary" title="Druck" icon="mdi-printer-outline" class="w-100"
+        :class="{ 'course-print-v4': v4Layout }">
+        <div class="course-print-options">
+            <v-card :rounded="v4Layout ? 'lg' : 'xl'" :variant="v4Layout ? 'outlined' : 'tonal'"
+                :color="v4Layout ? undefined : 'primary'" class="pa-4">
+                <div v-if="!v4Layout" class="text-overline text-primary mb-1">Option 1</div>
+                <h2 id="course-print-performances" class="text-h6 mb-3">Leistungen drucken</h2>
 
-            <v-radio-group v-model="print_scope" inline color="primary" hide-details class="mb-3">
-                <v-radio label="Alle Schüler:innen" value="all" />
-                <v-radio label="Eine Schüler:in" value="single" />
-            </v-radio-group>
+                <v-radio-group v-model="print_scope" :inline="!v4Layout" color="primary" hide-details
+                    aria-labelledby="course-print-performances" class="mb-3">
+                    <v-radio label="Alle Schüler:innen" value="all" />
+                    <v-radio label="Eine Schüler:in" value="single" />
+                </v-radio-group>
 
-            <v-select
-                v-if="print_scope === 'single'"
-                v-model="selected_course_student_id"
-                label="Schüler:in auswählen"
-                :items="studentOptions"
-                item-title="title"
-                item-value="value"
-                variant="outlined"
-                class="mb-3" />
+                <v-select
+                    v-if="print_scope === 'single'"
+                    v-model="selected_course_student_id"
+                    label="Schüler:in auswählen"
+                    :items="studentOptions"
+                    item-title="title"
+                    item-value="value"
+                    variant="outlined"
+                    class="mb-3" />
 
-            <div class="d-flex justify-end">
-                <v-btn
-                    color="primary"
-                    variant="flat"
-                    prepend-icon="mdi-printer-outline"
-                    :disabled="!canPrint"
-                    @click="downloadPerformancesPdf">
-                    Leistungen drucken
-                </v-btn>
-            </div>
-        </v-card>
+                <div class="course-print-action d-flex" :class="{ 'justify-end': !v4Layout }">
+                    <v-btn
+                        color="primary"
+                        variant="flat"
+                        :min-height="v4Layout ? 44 : undefined"
+                        prepend-icon="mdi-printer-outline"
+                        :disabled="!canPrint"
+                        @click="downloadPerformancesPdf">
+                        Leistungen drucken
+                    </v-btn>
+                </div>
+            </v-card>
 
-        <v-card rounded="xl" variant="tonal" color="primary" class="pa-4 mt-4">
-            <div class="text-overline text-primary mb-1">Option 2</div>
-            <div class="text-h6 mb-3">Noten drucken</div>
+            <v-card :rounded="v4Layout ? 'lg' : 'xl'" :variant="v4Layout ? 'outlined' : 'tonal'"
+                :color="v4Layout ? undefined : 'primary'" class="pa-4" :class="{ 'mt-4': !v4Layout }">
+                <div v-if="!v4Layout" class="text-overline text-primary mb-1">Option 2</div>
+                <h2 id="course-print-grades" class="text-h6 mb-3">Noten drucken</h2>
 
-            <v-checkbox
-                v-for="option in gradeSemesterOptions"
-                :key="option.value"
-                v-model="grades_semesters"
-                :label="option.label"
-                :value="option.value"
-                color="primary"
-                hide-details
-                density="compact"
-                class="mb-3" />
+                <div role="group" aria-labelledby="course-print-grades" :class="{ 'mb-3': v4Layout }">
+                    <v-checkbox
+                        v-for="option in gradeSemesterOptions"
+                        :key="option.value"
+                        v-model="grades_semesters"
+                        :label="option.label"
+                        :value="option.value"
+                        color="primary"
+                        hide-details
+                        :density="v4Layout ? 'default' : 'compact'"
+                        :class="{ 'mb-3': !v4Layout }" />
+                </div>
 
-            <div class="d-flex justify-end">
-                <v-btn
-                    color="primary"
-                    variant="flat"
-                    prepend-icon="mdi-printer-outline"
-                    :disabled="!canPrintGrades"
-                    @click="downloadGradesPdf">
-                    Noten drucken
-                </v-btn>
-            </div>
-        </v-card>
+                <div class="course-print-action d-flex" :class="{ 'justify-end': !v4Layout }">
+                    <v-btn
+                        color="primary"
+                        variant="flat"
+                        :min-height="v4Layout ? 44 : undefined"
+                        prepend-icon="mdi-printer-outline"
+                        :disabled="!canPrintGrades"
+                        @click="downloadGradesPdf">
+                        Noten drucken
+                    </v-btn>
+                </div>
+            </v-card>
+        </div>
     </ItsGridBox>
 </template>
 
@@ -68,6 +78,7 @@ import ItsGridBox from '@/pages/components/ItsGridBox.vue'
 
 export default {
     components: { ItsGridBox },
+    props: { v4Layout: Boolean },
     data() {
         return {
             print_scope: 'all',
@@ -183,3 +194,24 @@ export default {
     },
 }
 </script>
+
+<style scoped>
+.course-print-v4 {
+    max-width: 52rem;
+}
+
+.course-print-v4 .course-print-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: 12px;
+}
+
+.course-print-v4 .course-print-options > .v-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.course-print-v4 .course-print-action {
+    margin-top: auto;
+}
+</style>

@@ -2,7 +2,7 @@
     <article class="database-lab" aria-labelledby="database-lab-title">
         <header class="lab-header">
             <h1 id="database-lab-title">Datenbank-Labor</h1>
-            <p>Der Geräteverleih als durchgehendes Beispiel</p>
+                <p>Geräteverleih und Schulkino-Festival</p>
         </header>
 
         <nav class="lab-chapters" aria-label="Lernteile">
@@ -10,6 +10,15 @@
                 :aria-current="chapterIndex === index ? 'step' : undefined" @click="goToStep(index, 0)">
                 <span aria-hidden="true">{{ index + 1 }}</span>{{ chapter.title }}
             </button>
+        </nav>
+
+        <nav v-if="isDesign" class="design-examples" aria-label="Beispiele für den Tabellenentwurf">
+            <button v-for="(example, index) in designExamples" :key="example.title" type="button" class="toggle"
+                :aria-pressed="designExampleIndex === index" @click="goToDesignExample(index)">
+                {{ example.title }}
+            </button>
+            <a v-if="pilotAvailable" class="primary pilot-link" :href="databaseLabPilot.url()"
+                target="_blank" rel="noopener noreferrer">phpMyAdmin öffnen (neuer Tab)</a>
         </nav>
 
         <div class="lab-layout">
@@ -79,7 +88,7 @@
                                 <span>Wiederfinden</span>
                             </div>
                             <div class="search-line">
-                                <strong>Wo steht das Handmikrofon mit der Nr. {{ exampleDevice.id }}?</strong>
+                                <strong>Wo steht das Handmikrofon mit der ID {{ exampleDevice.id }}?</strong>
                                 <button type="button" class="primary" @click="searched = true">Gerät {{ exampleDevice.id }} suchen</button>
                             </div>
                             <DatabaseLabTable caption="Gerätebestand · Ausschnitt" :columns="searchColumns"
@@ -130,11 +139,13 @@
 
                         <div v-else-if="step.view === 'mapping'" class="mapping-stage">
                             <div class="equipment-label">
-                                <p>Inventaretikett</p><strong>Handmikrofon</strong>
-                                <span>Nr. 102</span><span>Ton · 280 g</span>
+                                <p>Inventaretikett</p><strong>{{ exampleDevice.name }}</strong>
+                                <span>Inventarnummer {{ exampleDevice.inventarnummer }}</span>
                             </div>
                             <span class="mapping-arrow" aria-hidden="true">→</span>
-                            <DatabaseLabTable caption="geraet · Erste Spalten" :columns="overviewColumns" :rows="[exampleDevice]" />
+                            <DatabaseLabTable caption="geraet · Erste Spalten" :columns="mappingColumns" :rows="[exampleDevice]"
+                                :highlight="{ column: 'id' }" />
+                            <p class="diagram-note mapping-note">Primärschlüssel in SQL: <code>id {{ columnsByKey.id.type }} {{ columnsByKey.id.rule }}</code></p>
                         </div>
 
                         <div v-else-if="step.view === 'types'" class="type-grid">
@@ -170,6 +181,29 @@
 
                         <DatabaseLabTable v-else-if="step.view === 'schema'" caption="Schema · geraet"
                             :columns="schemaColumns" :rows="schemaRows" />
+
+                        <template v-else-if="step.view === 'festival-draft'">
+                            <DatabaseLabTable caption="festivalfilme · Ausschnitt" :columns="festivalPreviewColumns"
+                                :rows="festivalFilms" :highlight="{ column: 'id' }" />
+                            <p class="diagram-note mapping-note">Primärschlüssel in SQL: <code>id {{ festivalColumns[0].type }} {{ festivalColumns[0].rule }}</code></p>
+                        </template>
+
+                        <dl v-else-if="step.view === 'festival-schema'" class="festival-schema" aria-label="Felder, Datentypen und Beispielwerte">
+                            <div v-for="column in festivalColumns" :key="column.key">
+                                <dt><code>{{ column.key }}</code></dt>
+                                <dd>
+                                    <code class="festival-type">{{ column.rule ? `${column.type} ${column.rule}` : column.type }}</code>
+                                    <p class="festival-type-description">{{ column.explanation }}</p>
+                                </dd>
+                                <dd class="festival-value">{{ festivalFilms[0][column.key] }}</dd>
+                            </div>
+                        </dl>
+
+                        <template v-else-if="step.view === 'festival-records'">
+                            <p class="festival-scroll">Seitlich scrollen, um alle 18 Spalten zu sehen.</p>
+                            <DatabaseLabTable class="festival-records-table" caption="festivalfilme · Alle Einreichungen" :columns="festivalColumns"
+                                :rows="festivalFilms" :highlight="{ row: 2, column: 'vorfuehrdatum' }" wide />
+                        </template>
 
                         <template v-else>
                             <pre v-if="isQuery" class="sql-code" aria-label="SQL-Abfrage"><code><b>SELECT</b> {{ selectList }}
@@ -214,32 +248,43 @@
 
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import { databaseLabPilot } from '@/routes/admin/teaching-tools'
 import DatabaseLabTable from './DatabaseLabTable.vue'
 import { chapters, deviceColumns, devices, locations } from './databaseLearningLabData'
+import { festivalColumns, festivalFilms, festivalSteps } from './festivalFilmLabData'
+
+defineProps({ pilotAvailable: Boolean })
+
+const designExamples = [
+    { title: 'Geräteverleih', steps: chapters[1].steps },
+    { title: 'Schulkino-Festival', steps: festivalSteps },
+]
+const festivalPreviewColumns = festivalColumns.filter(column => ['id', 'titel', 'vorfuehrdatum'].includes(column.key))
 
 const exampleDevice = devices[1]
 const columnsByKey = Object.fromEntries(deviceColumns.map(column => [column.key, column]))
 const locationNames = Object.fromEntries(locations.map(location => [location.id, location.raum]))
-const overviewColumns = deviceColumns.slice(0, 4)
-const searchColumns = [{ key: 'id', heading: 'Nr.' }, { key: 'name', heading: 'Gerät' }, { key: 'standort', heading: 'Standort' }]
+const overviewColumns = ['id', 'name', 'kategorie', 'gewicht_g'].map(key => columnsByKey[key])
+const searchColumns = [{ key: 'id', heading: 'ID' }, { key: 'name', heading: 'Gerät' }, { key: 'standort', heading: 'Standort' }]
 const searchRows = devices.slice(0, 3).map(({ id, name, standort_id }) => ({ id, name, standort: locationNames[standort_id] }))
 const searchHighlight = { row: exampleDevice.id, column: 'standort', wholeRow: true }
-const keyColumns = deviceColumns.slice(0, 2)
+const keyColumns = overviewColumns.slice(0, 2)
+const mappingColumns = ['id', 'inventarnummer', 'name'].map(key => columnsByKey[key])
 const loanItemColumns = [{ key: 'ausleihe_id' }, { key: 'geraet_id' }]
 const loanItems = [
     { id: '17-102', ausleihe_id: 17, geraet_id: 102 },
     { id: '17-103', ausleihe_id: 17, geraet_id: 103 },
     { id: '18-102', ausleihe_id: 18, geraet_id: 102 },
 ]
-const filterColumns = deviceColumns.slice(1, 4)
+const filterColumns = overviewColumns.slice(1)
 const relationColumns = [...keyColumns, { key: 'standort_id' }]
 const locationColumns = [{ key: 'id' }, { key: 'raum' }]
-const schemaColumns = [{ key: 'spalte' }, { key: 'datentyp' }, { key: 'schluessel' }]
+const schemaColumns = [{ key: 'spalte' }, { key: 'datentyp' }, { key: 'regeln' }]
 const schemaRows = deviceColumns.map(column => ({
     id: column.key,
     spalte: column.key,
     datentyp: column.type,
-    schluessel: column.rule ?? '–',
+    regeln: column.rule ?? '–',
 }))
 const relationDevices = devices.slice(1, 4)
 const categories = [...new Set(devices.map(device => device.kategorie))]
@@ -251,6 +296,7 @@ const tableConcepts = [
 ]
 
 const chapterIndex = ref(0)
+const designExampleIndex = ref(0)
 const stepIndex = ref(0)
 const animationRun = ref(0)
 const stepHeading = ref(null)
@@ -262,11 +308,16 @@ const category = ref('Ton')
 const maxWeight = ref(0)
 const projection = ref('details')
 
-const steps = computed(() => chapters[chapterIndex.value].steps)
+const isDesign = computed(() => chapterIndex.value === 1)
+const steps = computed(() => isDesign.value ? designExamples[designExampleIndex.value].steps : chapters[chapterIndex.value].steps)
 const step = computed(() => steps.value[stepIndex.value])
 const nextChapter = computed(() => chapters[chapterIndex.value + 1])
-const nextLabel = computed(() => stepIndex.value < steps.value.length - 1
-    ? 'Weiter' : nextChapter.value?.nextLabel ?? 'Von vorne beginnen')
+const nextDesignExample = computed(() => isDesign.value ? designExamples[designExampleIndex.value + 1] : undefined)
+const nextLabel = computed(() => {
+    if (stepIndex.value < steps.value.length - 1) return 'Weiter'
+    if (nextDesignExample.value) return 'Zum Schulkino-Festival'
+    return nextChapter.value?.nextLabel ?? 'Von vorne beginnen'
+})
 const selectedAnswer = computed(() => step.value.question?.options[answers.value[step.value.title]])
 const canMoveForward = computed(() => !step.value.question || selectedAnswer.value?.correct === true)
 const relationLocation = computed(() => locationNames[relationDevice.value.standort_id])
@@ -306,20 +357,29 @@ async function goToStep(chapter, index) {
     stepHeading.value?.focus()
 }
 
+function goToDesignExample(example, index = 0) {
+    designExampleIndex.value = example
+    return goToStep(1, index)
+}
+
 function move(direction) {
     if (direction > 0 && !canMoveForward.value) return
 
     const next = stepIndex.value + direction
     if (next < 0) {
+        if (isDesign.value && designExampleIndex.value === 1) return goToDesignExample(0, designExamples[0].steps.length - 1)
         const previousIndex = chapterIndex.value - 1
         const previous = chapters[previousIndex]
-        if (previous) return goToStep(previousIndex, previous.steps.length - 1)
-        return
+        if (!previous) return
+        if (previousIndex === 1) return goToDesignExample(designExampleIndex.value, designExamples[designExampleIndex.value].steps.length - 1)
+        return goToStep(previousIndex, previous.steps.length - 1)
     }
     if (next < steps.value.length) return goToStep(chapterIndex.value, next)
+    if (nextDesignExample.value) return goToDesignExample(designExampleIndex.value + 1)
     if (nextChapter.value) return goToStep(chapterIndex.value + 1, 0)
 
     answers.value = {}
+    designExampleIndex.value = 0
     searched.value = false
     relationDevice.value = relationDevices[0]
     category.value = 'Ton'
@@ -381,6 +441,8 @@ function move(direction) {
     font-variant-numeric: tabular-nums;
 }
 .lab-chapters button[aria-current] { color: white; border-color: var(--accent); background: var(--accent); }
+.design-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.pilot-link { display: inline-flex; align-items: center; margin-inline-start: auto; text-decoration: none; }
 .lab-chapters button:not([aria-current]):hover, .step-nav button:hover { background: #eaf2f7; }
 .lab-layout { display: grid; grid-template-columns: minmax(154px, .24fr) minmax(0, 1fr); align-items: start; gap: 14px; }
 .step-nav { padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: white; }
@@ -488,6 +550,7 @@ function move(direction) {
 .equipment-label p, .equipment-label span { color: var(--muted); font-size: .83rem; }
 .equipment-label strong { margin-block: 4px; font-size: 1.1rem; }
 .mapping-arrow { font-size: 1.5rem; }
+.mapping-note { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .relation-arrow { display: grid; justify-items: center; font-size: .77rem; font-weight: 700; }
 .relation-arrow strong { font: 700 1.6rem/1 'Segoe UI', sans-serif; }
 .relation-legend, .relation-stage > p { grid-column: 1 / -1; }
@@ -540,6 +603,24 @@ function move(direction) {
 .digit-groups p { max-width: 13ch; padding-top: 3px; color: var(--muted); font-size: .76rem; line-height: 1.25; }
 .decimal-separator { align-self: start; font-size: 1.1rem; }
 .decimal-examples { display: grid; gap: 5px; }
+.festival-schema { display: grid; gap: 1px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--line); }
+.festival-schema > div {
+    display: grid;
+    grid-template-columns: minmax(0, .85fr) minmax(0, 1.6fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 4px 12px;
+    padding: 7px 10px;
+    background: white;
+    overflow-wrap: anywhere;
+    font-size: .86rem;
+}
+.festival-schema dt { font-weight: 720; }
+.festival-type { display: inline-block; padding: 2px 5px; border-radius: 3px; background: var(--active); color: #075454; }
+.festival-schema .festival-type-description { margin-top: 4px; color: var(--muted); font-size: .88rem; line-height: 1.4; }
+.festival-value { border-inline-start: 2px solid #b1c9d4; padding-inline-start: 8px; }
+.board-content > .festival-scroll { margin-bottom: 5px; color: var(--muted); font-size: .82rem; }
+.festival-records-table { padding-bottom: 12px; }
+.festival-records-table :deep(tbody td) { padding-block: 10px; }
 .sql-code {
     padding: 9px 11px;
     border-radius: 7px;
@@ -575,6 +656,7 @@ function move(direction) {
 }
 @container (max-width: 550px) {
     .mapping-stage, .relation-stage, .type-grid { grid-template-columns: minmax(0, 1fr); }
+    .festival-schema > div { grid-template-columns: minmax(0, 1fr); }
     .relation-arrow, .mapping-arrow { justify-self: center; }
     .relation-arrow strong, .mapping-arrow { transform: rotate(90deg); }
 }

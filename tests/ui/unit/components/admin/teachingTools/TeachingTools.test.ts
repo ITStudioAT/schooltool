@@ -64,7 +64,7 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
-async function renderTools(path, deliveryMode = 'mailpit', userId?: number, roles = ['teacher'], tileNavigation = false) {
+async function renderTools(path, deliveryMode = 'mailpit', userId?: number, roles = ['teacher'], tileNavigation = false, pilotAvailable = false) {
     const router = createRouter({ history: createMemoryHistory(), routes: routes.filter(route => route.path.startsWith('/admin/teaching-tools')) })
     await router.push(path)
     await router.isReady()
@@ -74,6 +74,7 @@ async function renderTools(path, deliveryMode = 'mailpit', userId?: number, role
             AdminAdminStore: { config: {
                 roles, teaching_email_delivery: { mode: deliveryMode }, user: { id: userId, school_id: 21 },
                 admin_tile_navigation_enabled: tileNavigation,
+                database_lab_pilot_available: pilotAvailable,
             } },
         } })], stubs: { AdminPageHeader: true, 'v-btn': navigationButton, 'v-card': navigationCard,
             'v-overlay': { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
@@ -109,6 +110,21 @@ async function measureRoomPlan(wrapper) {
 }
 
 describe('Teaching tools navigation', () => {
+    it.each([false, true])('shows the phpMyAdmin pilot in table design only when enabled (%s)', async (pilotAvailable) => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases', 'mailpit', 42, ['admin'], true, pilotAvailable)
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+
+        expect(lab.find('a[target="_blank"]').exists()).toBe(false)
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+
+        const pilot = lab.find('a[target="_blank"]')
+        expect(pilot.exists()).toBe(pilotAvailable)
+        if (pilotAvailable) {
+            expect(pilot.attributes('href')).toBe('/admin/teaching-tools/database-lab-pilot')
+            expect(pilot.attributes('rel')).toBe('noopener noreferrer')
+        }
+    })
+
     it('teaches database keys and selection with the same device records', async () => {
         const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
@@ -1479,7 +1495,7 @@ describe('Teaching tools navigation', () => {
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
         expect(button('Zurück').attributes()).toHaveProperty('disabled')
-        expect(lab.get('table').findAll('th').map(cell => cell.text())).toEqual(['Nr.', 'Gerät', 'Standort'])
+        expect(lab.get('table').findAll('th').map(cell => cell.text())).toEqual(['ID', 'Gerät', 'Standort'])
         expect(lab.find('.marked-row').exists()).toBe(false)
         await button('Gerät 102 suchen').trigger('click')
         expect(lab.get('.marked-row').findAll('td').map(cell => cell.text())).toEqual(['102', 'Handmikrofon', 'Medienraum'])
@@ -1530,6 +1546,9 @@ describe('Teaching tools navigation', () => {
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
         await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        expect(lab.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual(['102', 'AV-0242', 'Handmikrofon'])
+        expect(lab.text()).toContain('id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT')
+        expect(lab.text()).toContain('vergibt die Datenbank die id automatisch')
         await button('Weiter').trigger('click')
         expect(lab.text()).toContain('VARCHAR(80)')
         expect(lab.text()).toContain('65.535')
@@ -1545,21 +1564,72 @@ describe('Teaching tools navigation', () => {
         await button('Zwei Stellen nach dem Komma').trigger('click')
         await button('Weiter').trigger('click')
         expect(lab.get('h2').text()).toBe('Der Bauplan der Tabelle')
-        const columns = ['id', 'name', 'kategorie', 'gewicht_g', 'seit', 'verfuegbar', 'leihgebuehr']
+        const columns = ['id', 'inventarnummer', 'name', 'kategorie', 'gewicht_g', 'seit', 'verfuegbar', 'leihgebuehr']
         expect(lab.findAll('tbody tr').map(row => row.get('td').text())).toEqual(columns)
+        expect(lab.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual([
+            'id', 'INT UNSIGNED', 'PRIMARY KEY AUTO_INCREMENT',
+        ])
         await button('Weiter').trigger('click')
         expect(lab.findAll('th').map(cell => cell.text())).toEqual(columns)
         expect(lab.findAll('tbody tr')).toHaveLength(5)
         expect(lab.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual([
-            '101', 'Kompaktkamera', 'Bild', '390', '2025-09-10', '1', '8.00',
+            '101', 'AV-0241', 'Kompaktkamera', 'Bild', '390', '2025-09-10', '1', '8.00',
         ])
-        await button('Zu den Selektionsabfragen').trigger('click')
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
         expect(lab.get('pre').text()).toContain('SELECT *')
         expect(lab.get('pre').text()).toContain('FROM geraet')
         expect(lab.get('pre').text()).not.toContain('WHERE')
         expect(lab.findAll('th').map(cell => cell.text())).toEqual(columns)
         await button('Zurück').trigger('click')
         expect(lab.get('h2').text()).toBe('Datensätze im Gerätebestand')
+    })
+
+    it('walks from the device design through the festival design to selection queries', async () => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        await lab.get('[aria-label="Lernschritte"]').findAll('button').at(-1)!.trigger('click')
+        await button('Zum Schulkino-Festival').trigger('click')
+        expect(button('Schulkino-Festival').attributes('aria-pressed')).toBe('true')
+        expect(lab.get('h2').text()).toBe('Filme für ein Schulkino-Festival')
+        expect(lab.text()).toContain('id INT PRIMARY KEY AUTO_INCREMENT')
+        expect(lab.get('tbody tr:nth-child(2)').findAll('td').map(cell => cell.text())).toEqual(['2', 'Spuren am Fluss', 'NULL'])
+        await button('Zurück').trigger('click')
+        expect(lab.get('h2').text()).toBe('Datensätze im Gerätebestand')
+        await button('Zum Schulkino-Festival').trigger('click')
+        await button('Weiter').trigger('click')
+        const typeOverview = lab.get('[aria-label="Felder, Datentypen und Beispielwerte"]')
+        expect(typeOverview.findAll('dt')).toHaveLength(18)
+        expect(typeOverview.get('.festival-type').text()).toBe('INT PRIMARY KEY AUTO_INCREMENT')
+        const typeRows = typeOverview.findAll('dt').map(field => ({
+            field: field.text(),
+            explanation: field.element.parentElement?.querySelector('.festival-type-description')?.textContent?.trim(),
+        }))
+        expect(typeRows.every(row => row.explanation)).toBe(true)
+        expect(typeRows).toEqual(expect.arrayContaining([
+            { field: 'titel', explanation: expect.stringContaining('bis zu 150 Zeichen') },
+            { field: 'produktionsland', explanation: expect.stringContaining('fester Länge von zwei Zeichen') },
+            { field: 'kurzbeschreibung', explanation: expect.stringMatching(/65\.535 Bytes.*Zeichen mehrere Bytes/) },
+            { field: 'produktionsjahr', explanation: expect.stringContaining('vierstellige Jahreszahl') },
+            { field: 'einreichgebuehr_euro', explanation: expect.stringContaining('sechs Ziffern insgesamt, davon zwei Nachkommastellen') },
+            { field: 'spitzenpegel_dbfs', explanation: expect.stringMatching(/Tonpegel.*leicht gerundet/) },
+        ]))
+        for (const type of ['VARCHAR(150)', 'CHAR(2)', 'TEXT', 'YEAR', 'SMALLINT UNSIGNED', 'TINYINT UNSIGNED',
+            'BIGINT UNSIGNED', 'DECIMAL(6,2)', 'FLOAT', 'BOOLEAN', 'ENUM(', 'DATE', 'TIME', 'DATETIME', 'TIMESTAMP', 'JSON', 'BLOB']) {
+            expect(typeOverview.text()).toContain(type)
+        }
+        await button('Weiter').trigger('click')
+        expect(lab.findAll('th')).toHaveLength(18)
+        expect(lab.get('.marked-field').text()).toBe('NULL')
+        expect(lab.text()).toContain('PNG-Bild · 24 KB')
+        expect(lab.text()).toContain('["de","en"]')
+        await button('Zu den Selektionsabfragen').trigger('click')
+        expect(lab.get('pre').text()).toContain('FROM geraet')
+        await button('Zurück').trigger('click')
+        expect(lab.get('h2').text()).toBe('Die eingereichten Filme')
+        await button('Geräteverleih').trigger('click')
+        expect(lab.get('h2').text()).toBe('Vom Geräteetikett zur Tabelle')
     })
 
     it('filters device records and projects columns with consistent SQL and results', async () => {
@@ -1584,7 +1654,7 @@ describe('Teaching tools navigation', () => {
         await output.setValue('all')
         expect(lab.get('pre').text()).toContain('SELECT *')
         expect(result().findAll('tbody td').map(cell => cell.text())).toEqual([
-            '104', 'Audio-Recorder', 'Ton', '190', '2025-10-13', '1', '6.50',
+            '104', 'AV-0273', 'Audio-Recorder', 'Ton', '190', '2025-10-13', '1', '6.50',
         ])
         await weight.setValue('100')
         expect(result().text()).toContain('Keine passenden Datensätze')

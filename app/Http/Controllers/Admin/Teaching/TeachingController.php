@@ -200,6 +200,8 @@ class TeachingController extends Controller
             'teaching_show_behaviour' => 'nullable|boolean',
             'teaching_curricula_enabled' => ['sometimes', 'boolean'],
             'teaching_show_attendance' => ['sometimes', 'boolean'],
+            'teaching_show_works' => ['sometimes', 'boolean'],
+            'teaching_show_games' => ['sometimes', 'boolean'],
             'teaching_calculations_enabled' => ['sometimes', 'boolean'],
             'teaching_show_calculated_grade' => ['sometimes', 'boolean'],
             'teaching_student_grade_columns' => ['sometimes', 'array:show_semester_grade,show_behaviour_grade,show_points_progress,show_stars'],
@@ -212,6 +214,13 @@ class TeachingController extends Controller
 
         if (array_key_exists('teaching_show_attendance', $validated) && ! Schema::hasColumn('users', 'teaching_show_attendance')) {
             abort(422, 'Diese Anzeigeeinstellung ist noch nicht verfügbar.');
+        }
+
+        foreach (['teaching_show_works', 'teaching_show_games'] as $preference) {
+            if (array_key_exists($preference, $validated)) {
+                abort_unless(Schema::hasColumn('users', $preference), 422, 'Diese Anzeigeeinstellung ist noch nicht verfügbar.');
+                $auth_user->{$preference} = (bool) $validated[$preference];
+            }
         }
 
         if (isset($validated['teaching_schemas'])) {
@@ -692,6 +701,9 @@ class TeachingController extends Controller
             'teaching_show_behaviour' => $user->teaching_show_behaviour ?? true,
             'teaching_curricula_enabled' => $user->teaching_curricula_enabled ?? true,
             'teaching_show_attendance' => $user->teaching_show_attendance ?? true,
+            'teaching_show_works' => $user->teaching_show_works ?? true,
+            'teaching_show_games' => $user->teaching_show_games ?? true,
+            'teaching_course_rows_available' => Schema::hasColumns('users', ['teaching_show_works', 'teaching_show_games']),
             'teaching_calculations_enabled' => data_get($user->teaching_grade_columns_by_schoolyear, 'calculations_enabled', true) !== false,
             'teaching_show_attendance_available' => Schema::hasColumn('users', 'teaching_show_attendance'),
             'teaching_show_calculated_grade' => (bool) data_get($user->teaching_grade_columns_by_schoolyear, "{$user->schoolyear_id}.show_calculated_grade", false),

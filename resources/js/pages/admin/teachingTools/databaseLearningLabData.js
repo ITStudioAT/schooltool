@@ -4,20 +4,21 @@ export const locations = [
 ]
 
 export const devices = [
-    { id: 101, name: 'Kompaktkamera', kategorie: 'Bild', gewicht_g: 390, seit: '2025-09-10',
+    { id: 101, inventarnummer: 'AV-0241', name: 'Kompaktkamera', kategorie: 'Bild', gewicht_g: 390, seit: '2025-09-10',
         verfuegbar: 1, leihgebuehr: '8.00', standort_id: 1 },
-    { id: 102, name: 'Handmikrofon', kategorie: 'Ton', gewicht_g: 280, seit: '2025-09-14',
+    { id: 102, inventarnummer: 'AV-0242', name: 'Handmikrofon', kategorie: 'Ton', gewicht_g: 280, seit: '2025-09-14',
         verfuegbar: 1, leihgebuehr: '4.50', standort_id: 1 },
-    { id: 103, name: 'Handmikrofon', kategorie: 'Ton', gewicht_g: 620, seit: '2025-10-02',
+    { id: 103, inventarnummer: 'AV-0260', name: 'Handmikrofon', kategorie: 'Ton', gewicht_g: 620, seit: '2025-10-02',
         verfuegbar: 0, leihgebuehr: '5.00', standort_id: 2 },
-    { id: 104, name: 'Audio-Recorder', kategorie: 'Ton', gewicht_g: 190, seit: '2025-10-13',
+    { id: 104, inventarnummer: 'AV-0273', name: 'Audio-Recorder', kategorie: 'Ton', gewicht_g: 190, seit: '2025-10-13',
         verfuegbar: 1, leihgebuehr: '6.50', standort_id: 2 },
-    { id: 105, name: 'LED-Panel', kategorie: 'Licht', gewicht_g: 730, seit: '2025-11-03',
+    { id: 105, inventarnummer: 'AV-0281', name: 'LED-Panel', kategorie: 'Licht', gewicht_g: 730, seit: '2025-11-03',
         verfuegbar: 0, leihgebuehr: '12.00', standort_id: 2 },
 ]
 
 export const deviceColumns = [
-    { key: 'id', label: 'Inventarnummer', type: 'INT UNSIGNED', rule: 'Primärschlüssel' },
+    { key: 'id', label: 'Interne Geräte-ID', type: 'INT UNSIGNED', rule: 'PRIMARY KEY AUTO_INCREMENT' },
+    { key: 'inventarnummer', label: 'Inventarnummer', type: 'VARCHAR(20)' },
     { key: 'name', label: 'Gerätename', type: 'VARCHAR(80)' },
     { key: 'kategorie', label: 'Kategorie', type: 'VARCHAR(30)' },
     { key: 'gewicht_g', label: 'Gewicht in Gramm', type: 'SMALLINT UNSIGNED' },
@@ -47,7 +48,7 @@ export const chapters = [
     ] },
     { title: 'Tabellenentwurf', nextLabel: 'Zum Tabellenentwurf', steps: [
         { view: 'mapping', title: 'Vom Geräteetikett zur Tabelle', tab: 'Felder festlegen',
-            summary: 'Jede Angabe bekommt eine Spalte mit einem Namen und einem Datentyp.' },
+            summary: 'Die Inventarnummer kommt vom Etikett. Beim Einfügen eines Geräts vergibt die Datenbank die id automatisch.' },
         { view: 'types', title: 'Text und ganze Zahlen', tab: 'Text und Zahlen',
             summary: 'Der Datentyp bestimmt, welche Werte in eine Spalte passen.',
             examples: [

@@ -9,7 +9,7 @@
                 <slot name="actions" />
             </div>
         </header>
-        <details class="text-body-2">
+        <details v-if="$slots.scope" class="text-body-2">
             <summary>Inhalt und Speichergrenzen</summary>
             <slot name="scope" />
         </details>

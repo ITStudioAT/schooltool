@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { deleteLog as deleteLogAction } from '@/actions/App/Http/Controllers/Admin/LogController'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 
@@ -19,8 +20,8 @@ export const useLogStore = defineStore('AdminLogStore', {
                 return true
             } catch (error) {
                 notification.notify({
-                    status: error.response.status,
-                    message: error.response.data.message || 'Fehler passiert.',
+                    status: error.response?.status,
+                    message: error.response?.data?.message || 'Log-Dateien konnten nicht geladen werden.',
                     type: 'error',
                     timeout: this.timeout,
                 })
@@ -40,8 +41,8 @@ export const useLogStore = defineStore('AdminLogStore', {
                 return true
             } catch (error) {
                 notification.notify({
-                    status: error.response.status,
-                    message: error.response.data.message || 'Fehler passiert.',
+                    status: error.response?.status,
+                    message: error.response?.data?.error || error.response?.data?.message || 'Log-Datei konnte nicht gelesen werden.',
                     type: 'error',
                     timeout: this.timeout,
                 })
@@ -49,6 +50,10 @@ export const useLogStore = defineStore('AdminLogStore', {
             } finally {
                 adminStore.is_loading--
             }
+        },
+        async deleteLog(filename) {
+            await axios.delete(deleteLogAction.url(), { data: { filename } })
+            this.logs = this.logs.filter((logFile) => logFile.name !== filename)
         },
     },
 })

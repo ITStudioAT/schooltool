@@ -172,6 +172,42 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount() }
     })
 
+    it.each([false, true])('hides and restores only the requested table rows (V4 %s)', async (v4Layout) => {
+        const { wrapper, courses, date } = mountCompletionTable(false, true)
+        const worksRow = () => wrapper.find('.course-table-work-row')
+        const gamesRow = () => wrapper.find('.course-games-row')
+        const preferences = { teaching_show_works: true, teaching_show_games: true }
+        try {
+            courses.selected_course.course_dates = [{ ...date, games: ['networks'] }] as never
+            await wrapper.setProps({ v4Layout })
+            await flushPromises()
+            expect(worksRow().text()).toContain('Erste Arbeit')
+            expect(gamesRow().text()).toContain('Netzwerke')
+
+            useAdminStore().config = { user: { ...preferences, teaching_show_works: false } } as never
+            await flushPromises()
+            expect(worksRow().exists()).toBe(false)
+            expect(gamesRow().exists()).toBe(true)
+
+            useAdminStore().config = { user: { ...preferences, teaching_show_games: false } } as never
+            await flushPromises()
+            expect(worksRow().exists()).toBe(true)
+            expect(gamesRow().exists()).toBe(false)
+
+            useAdminStore().config = { user: { teaching_show_works: false, teaching_show_games: false } } as never
+            await flushPromises()
+            expect(worksRow().exists()).toBe(false)
+            expect(gamesRow().exists()).toBe(false)
+
+            useAdminStore().config = { user: preferences } as never
+            await flushPromises()
+            expect(worksRow().text()).toContain('Erste Arbeit')
+            expect(worksRow().find('[aria-label$="neue Arbeit anlegen"]').exists()).toBe(true)
+            expect(gamesRow().text()).toContain('Netzwerke')
+            expect(gamesRow().find('.course-game-add').exists()).toBe(true)
+        } finally { wrapper.unmount() }
+    })
+
     it('shows only the first curriculum entry and opens the complete date selection', async () => {
         const { wrapper, courses, date } = mountCompletionTable(false, true)
         const firstTitle = 'Netzwerkgrundlagen und -geräte'

@@ -56,6 +56,48 @@ test('teaching roles can change and restore their own attendance display', funct
     expect($this->teacher->fresh()->teaching_show_attendance)->toBeTrue();
 })->with(['super_admin', 'admin', 'teaching_admin', 'teacher']);
 
+test('work and game rows default to visible and persist independently for the current teacher', function () {
+    $peer = User::factory()->create(['school_id' => $this->school->id]);
+    $this->actingAs($this->teacher, 'sanctum');
+
+    $this->getJson('/api/admin/teaching/load_settings')->assertOk()
+        ->assertJsonPath('settings.teaching_course_rows_available', true)
+        ->assertJsonPath('settings.teaching_show_works', true)
+        ->assertJsonPath('settings.teaching_show_games', true);
+
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_show_works' => false, 'user_id' => $peer->id])
+        ->assertOk()->assertJsonPath('settings.teaching_show_works', false)
+        ->assertJsonPath('settings.teaching_show_games', true);
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_show_games' => false])
+        ->assertOk()->assertJsonPath('settings.teaching_show_works', false)
+        ->assertJsonPath('settings.teaching_show_games', false);
+    $this->getJson('/api/admin/config')->assertOk()
+        ->assertJsonPath('user.teaching_show_works', false)
+        ->assertJsonPath('user.teaching_show_games', false);
+
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_show_works' => true])
+        ->assertOk()->assertJsonPath('settings.teaching_show_works', true)
+        ->assertJsonPath('settings.teaching_show_games', false);
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_show_games' => true])
+        ->assertOk()->assertJsonPath('settings.teaching_show_works', true)
+        ->assertJsonPath('settings.teaching_show_games', true);
+
+    expect($peer->fresh()->teaching_show_works)->toBeTrue()
+        ->and($peer->fresh()->teaching_show_games)->toBeTrue();
+});
+
+test('work and game row settings require a teaching role and boolean values', function () {
+    $settings = ['teaching_show_works' => null, 'teaching_show_games' => 'aus'];
+    $this->actingAs($this->teacher, 'sanctum')->postJson('/api/admin/teaching/save_settings', $settings)
+        ->assertUnprocessable()->assertJsonValidationErrors(array_keys($settings));
+
+    $this->teacher->syncRoles(['user']);
+    $this->postJson('/api/admin/teaching/save_settings', ['teaching_show_works' => false, 'teaching_show_games' => false])
+        ->assertForbidden();
+    expect($this->teacher->fresh()->teaching_show_works)->toBeTrue()
+        ->and($this->teacher->fresh()->teaching_show_games)->toBeTrue();
+});
+
 test('non-teaching accounts cannot change the attendance display', function () {
     $this->teacher->syncRoles(['user']);
 

@@ -1,9 +1,9 @@
 <template>
-    <v-col cols="12" class="pb-1">
+    <v-col v-if="active_panel !== 'display'" cols="12" class="pb-1">
         <section class="teaching-section-nav teaching-section-nav--settings" aria-label="Unterrichtseinstellungen">
             <v-btn-toggle
                 v-model="mirroredPanelSelection"
-                :mandatory="active_panel !== 'display'"
+                mandatory
                 divided
                 class="teaching-section-nav__group"
                 color="primary"
@@ -391,6 +391,7 @@ export default {
             curriculaSaving: false,
             attendanceSaving: false,
             calculationsSaving: false,
+            courseRowSaving: null,
         }
     },
 
@@ -417,7 +418,8 @@ export default {
             },
         },
         isLocked() {
-            return this.action === 'teaching_work_new_or_edit' || this.schema_settings_saving_action !== null || this.curriculaSaving === true || this.attendanceSaving === true || this.calculationsSaving === true
+            return this.action === 'teaching_work_new_or_edit' || this.schema_settings_saving_action !== null
+                || this.curriculaSaving || this.attendanceSaving || this.calculationsSaving || this.courseRowSaving !== null
         },
         curriculaEnabled() {
             return this.settings?.teaching_curricula_enabled !== false
@@ -429,6 +431,7 @@ export default {
             return this.settings?.teaching_calculations_enabled !== false
         },
         displayOptions() {
+            const courseRowsAvailable = this.settings?.teaching_course_rows_available === true
             return [
                 {
                     id: 'curricula',
@@ -463,6 +466,20 @@ export default {
                     saving: this.attendanceSaving,
                     toggle: this.toggleAttendanceDisplay,
                 },
+                ...[
+                    { id: 'works', label: 'Arbeiten', icon: 'mdi-clipboard-text-outline', preference: 'teaching_show_works' },
+                    { id: 'games', label: 'Spiele', icon: 'mdi-gamepad-variant-outline', preference: 'teaching_show_games' },
+                ].map(({ id, label, icon, preference }) => ({
+                    id,
+                    label,
+                    icon,
+                    description: `${label} in der Tabelle im Kursdetail anzeigen.`,
+                    enabled: this.settings?.[preference] !== false,
+                    available: courseRowsAvailable,
+                    unavailableHint: this.settings && !courseRowsAvailable ? 'Diese Einstellung ist derzeit nicht verfügbar.' : '',
+                    saving: this.courseRowSaving === preference,
+                    toggle: (enabled) => this.saveCourseRowVisibility(preference, enabled),
+                })),
             ]
         },
         ...mapWritableState(useTeachingStore, ['settings']),
@@ -601,6 +618,16 @@ export default {
     },
 
     methods: {
+        async saveCourseRowVisibility(preference, enabled) {
+            if (this.isLocked || this.settings?.teaching_course_rows_available !== true) return
+
+            this.courseRowSaving = preference
+            try {
+                await this.teachingStore.saveSettings({ [preference]: enabled })
+            } finally {
+                this.courseRowSaving = null
+            }
+        },
         async toggleCalculations() {
             if (this.isLocked || !this.settings) return
 

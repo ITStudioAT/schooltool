@@ -1,18 +1,21 @@
 <template>
-    <ItsGridBox variant="overview" color="primary" title="Listen" icon="mdi-format-list-bulleted" class="w-100">
-        <v-card rounded="xl" variant="tonal" color="primary" class="pa-4">
-            <div class="text-overline text-primary mb-1">Option 1</div>
-            <div class="text-h6 mb-2">Schülerliste</div>
+    <ItsGridBox variant="overview" color="primary" title="Listen" icon="mdi-format-list-bulleted" class="w-100"
+        :class="{ 'course-lists-v4': v4Layout }">
+        <v-card :rounded="v4Layout ? 'lg' : 'xl'" :variant="v4Layout ? 'outlined' : 'tonal'"
+            :color="v4Layout ? undefined : 'primary'" class="pa-4">
+            <div v-if="!v4Layout" class="text-overline text-primary mb-1">Option 1</div>
+            <h2 class="text-h6 mb-2">Schülerliste</h2>
             <p class="text-body-2 mb-3">Vorname, Nachname, Geschlecht, E-Mail, Kurs und Klasse als CSV-Datei herunterladen.</p>
 
-            <div class="d-flex justify-end">
+            <div class="d-flex" :class="{ 'justify-end': !v4Layout }">
                 <v-btn
                     color="primary"
                     variant="flat"
+                    :min-height="v4Layout ? 44 : undefined"
                     prepend-icon="mdi-download"
                     :disabled="!selected_course?.id || !activeStudents.length"
                     @click="downloadStudentList">
-                    Liste erstellen
+                    {{ v4Layout ? 'CSV herunterladen' : 'Liste erstellen' }}
                 </v-btn>
             </div>
         </v-card>
@@ -34,6 +37,7 @@ function csvCell(value) {
 
 export default {
     components: { ItsGridBox },
+    props: { v4Layout: Boolean },
     computed: {
         ...mapWritableState(useCourseStore, ['selected_course']),
         courseName() {
@@ -101,3 +105,9 @@ export default {
     },
 }
 </script>
+
+<style scoped>
+.course-lists-v4 {
+    max-width: 34rem;
+}
+</style>

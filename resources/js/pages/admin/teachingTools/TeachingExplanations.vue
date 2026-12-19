@@ -33,7 +33,7 @@
         </template>
         <template v-else-if="category === 'databases'">
             <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
-            <DatabaseLearningLab />
+            <DatabaseLearningLab :pilot-available="admin.config?.database_lab_pilot_available === true" />
         </template>
         <template v-else-if="currentCategory">
             <RouterLink to="/admin/teaching-tools/explanations" class="explanations__back">← Zu den Kategorien</RouterLink>
@@ -72,9 +72,11 @@
 import { computed } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { teachingExplanations, teachingExplanationCategories, teachingExplanationComponent } from '@/helpers/teachingExplanations'
+import { useAdminStore } from '@/stores/admin/AdminStore'
 import DatabaseLearningLab from './DatabaseLearningLab.vue'
 
 const props = defineProps({ category: { type: String, default: null }, explanation: { type: String, default: null }, v4: Boolean })
+const admin = useAdminStore()
 const router = useRouter()
 const route = useRoute()
 const currentExplanation = computed(() => teachingExplanations.find(item => item.key === props.explanation))

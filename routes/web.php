@@ -9,6 +9,7 @@ use App\Http\Controllers\Admin\Teaching\CourseDateController;
 use App\Http\Controllers\Admin\Teaching\CourseStudentEntryController;
 use App\Http\Controllers\Admin\Teaching\CourseStudentFileController;
 use App\Http\Controllers\Admin\Teaching\CurriculumUnitFileController;
+use App\Http\Controllers\Admin\Teaching\DatabaseLabPilotController;
 use App\Http\Controllers\Admin\Teaching\WorkDropboxController;
 use App\Http\Controllers\Admin\Teaching\WorkSubmissionController;
 use App\Http\Controllers\Homepage\HomepageController;
@@ -206,6 +207,12 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         'web-allowed:scope:tool_web_access',
         'tool-licensed:Lehrertool,auth,scope:tool_web_access',
     ])->name('admin.teaching-tools.simulator');
+
+    Route::get('/admin/teaching-tools/database-lab-pilot', DatabaseLabPilotController::class)->middleware([
+        'auth:web',
+        'web-allowed:scope:tool_web_access',
+        'tool-licensed:Lehrertool,auth,scope:tool_web_access',
+    ])->name('admin.teaching-tools.database-lab-pilot');
 
     Route::get('/admin/teaching-tools/{any?}', function (): View {
         return view('spa::admin');

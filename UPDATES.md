@@ -1,5 +1,13 @@
 # UPDATES
 
+## 3.58.3
+
+- Unter Unterricht → Anzeige lassen sich die Tabellenzeilen „Arbeiten“ und „Spiele“ unabhängig für das eigene Konto ein- und ausblenden.
+- Termine, Arbeiten, Listen und Druck sind im V4-Kursdetail kompakter angeordnet. Die Druckkarten stehen auf großen Bildschirmen auf gleicher Höhe und auf schmalen Bildschirmen untereinander.
+- Superadmins können einzelne System-Logdateien nach Bestätigung aus der Log-Ansicht löschen.
+- Persönliche Unterrichtssicherungen berücksichtigen Anhänge aus der Synchronisierung und aus wiederhergestellten Schulsicherungen.
+- Das Datenbank-Labor bietet zusätzliche Übungen mit einer Filmdatenbank.
+
 ## 3.58.2
 
 - Das Datenbank-Labor erklärt Grundlagen, Tabellenentwurf und Selektionsabfragen anhand eines Geräteverleihs. Die Übungen zeigen unter anderem Datensätze, Datentypen sowie Primär- und Fremdschlüssel.

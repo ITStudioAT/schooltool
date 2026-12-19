@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'version' => '3.58.2',
+    'version' => '3.58.3',
     'windows_explorer_msix_sha256' => null,
     'environment_versions' => [
         'composer' => env('APP_COMPOSER_VERSION'),
@@ -14,6 +14,10 @@ return [
     'token_expire_time' => 60,
     'noreply_email' => 'noreply@schooltool.at',
     'teaching_explanation_sharing_enabled' => false,
+    'database_lab_pilot' => [
+        'admin_user_id' => env('SCHOOLTOOL_DATABASE_LAB_PILOT_ADMIN_ID'),
+        'phpmyadmin_url' => env('SCHOOLTOOL_DATABASE_LAB_PILOT_URL'),
+    ],
     'sa_pw' => env('SA_PW'),
     'sa_last_name' => env('SA_LAST_NAME', ''),
     'sa_first_name' => env('SA_FIRST_NAME', ''),

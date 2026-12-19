@@ -8,25 +8,6 @@
                 Sicherungsdatei importieren
             </v-btn>
         </template>
-        <template #scope>
-            <p class="mt-2">
-                Enthalten sind eigene Kurse mit Schülerzuordnungen, Terminen und Anwesenheit, Arbeiten,
-                Beurteilungen, Einträgen und Kursdateien sowie eigene Lehrpläne, Einstellungen und freie Tage.
-                Schülerkonten, Schülerimporte und Materialkarten bleiben verknüpft.
-                Gespeicherte Schülermerkmale helfen der Administration, fehlende Zuordnungen zu klären.
-            </p>
-            <p class="mt-2">
-                Für den Import der verschlüsselten Datei brauchen Sie dasselbe Konto an derselben Schule und den passenden Sicherungsschlüssel.
-            </p>
-            <p class="mt-2">
-                Pro Sicherung sind bis zu 25 MiB Dateien und 50 MiB Sicherungsinhalt möglich.
-                Überschreitet der Inhalt die Grenze, wird die Erstellung abgebrochen.
-                Der E-Mail-Anhang ist auf 10 MiB begrenzt. Größere Sicherungen können Sie herunterladen.
-            </p>
-            <p v-if="limits" class="mt-2">
-                Pro Konto können Sie bis zu {{ limits.count }} Sicherungen und zusammen {{ quotaLimitMiB }} MiB speichern.
-            </p>
-        </template>
         <v-alert v-if="error && !restoreDialog" type="error" variant="tonal" role="alert">{{ error }}</v-alert>
         <v-alert v-if="message" type="success" variant="tonal" role="status">{{ message }}</v-alert>
 
@@ -167,7 +148,6 @@ export default {
     data() {
         return {
             backups: [],
-            limits: null,
             loading: false,
             action: null,
             file: null,
@@ -196,9 +176,6 @@ export default {
         selectedFile() {
             return Array.isArray(this.file) ? this.file[0] : this.file
         },
-        quotaLimitMiB() {
-            return (Number(this.limits?.bytes ?? 0) / (1024 * 1024)).toLocaleString('de-AT', { maximumFractionDigits: 2 })
-        },
         unresolvedStudents() {
             const counts = this.restoreReview?.unresolved
             return (counts?.users ?? 0) + (counts?.imports ?? 0)
@@ -222,7 +199,6 @@ export default {
             try {
                 const response = await axios.get(index.url())
                 this.backups = response.data.data
-                this.limits = response.data.limits ?? null
             } catch (error) {
                 this.error = this.errorMessage(error)
             } finally {

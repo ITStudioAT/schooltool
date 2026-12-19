@@ -4,13 +4,17 @@
         color="primary"
         icon="mdi-brain"
         class="w-100"
+        :class="{ 'course-works-v4': v4Layout }"
         v-if="selected_course"
         :disabled="action != '' && action != 'new_course_work' && action != 'edit_course_work'">
         <template #title>
-            <div>Arbeiten – {{ selected_course.title }} ({{ selectedCourseClasses }})</div>
+            <div class="course-works-heading">
+                Arbeiten – {{ selected_course.title }}<template v-if="selectedCourseClasses"> ({{ selectedCourseClasses }})</template>
+            </div>
         </template>
         <template #header-actions>
-            <v-btn v-if="action !== 'new_course_work' && action !== 'edit_course_work'" icon="mdi-plus" size="small" variant="tonal" @click="newWork" :disabled="!hasStudents" />
+            <v-btn v-if="action !== 'new_course_work' && action !== 'edit_course_work'" icon="mdi-plus" size="small" variant="tonal"
+                title="Arbeit hinzufügen" aria-label="Arbeit hinzufügen" @click="newWork" :disabled="!hasStudents" />
             <v-btn v-if="action === 'new_course_work' || action === 'edit_course_work'" icon="mdi-close" size="small" color="warning" variant="tonal" @click="abortEdit" :disabled="is_saving || is_deleting_work || workChecking || workExerciseBusy || isEditingExistingDetails" />
             <v-btn v-if="action === 'new_course_work' || action === 'edit_course_work'" icon="mdi-content-save" size="small" color="success" variant="tonal" @click="saveWork(false)" :disabled="!canSaveWork" />
         </template>
@@ -46,7 +50,8 @@
             <v-divider />
             <v-card-text class="pa-0">
                 <v-list density="compact" class="work-list-grid">
-                    <v-list-item v-for="{ work, workflowLabel, completed, assessed, positive } in workListRows" :key="work.id" class="work-list-item cursor-pointer" @click="editWork(work)">
+                    <v-list-item v-for="{ work, workflowLabel, completed, assessed, positive } in workListRows" :key="work.id" class="work-list-item cursor-pointer"
+                        :link="v4Layout ? false : undefined" @click="editWork(work)">
                         <div class="work-row w-100" :class="workEntryBackgroundClass(work)">
                             <template v-if="workIsInitial(work)">
                                 <div class="d-flex flex-wrap align-center ga-2">
@@ -61,6 +66,7 @@
                                     </span>
                                 </div>
                                 <div class="text-body-2 work-title-second-line text-primary">{{ work.title || '—' }}</div>
+                                <div v-if="v4Layout && workMaximumLabel(work)" class="text-caption">{{ workMaximumLabel(work) }}</div>
                                 <div v-if="workListDate(work)" class="text-caption text-medium-emphasis">{{ formatDate(workListDate(work)) }}</div>
                                 <div v-if="work.finish_until_date" class="text-caption d-flex align-center ga-1" :class="`text-${workDeadlineColor(work, deadlineNow)}`">
                                     <v-icon icon="mdi-calendar-clock-outline" size="12" title="Abgabefrist" aria-label="Abgabefrist" role="img" :aria-hidden="false" />
@@ -71,8 +77,11 @@
                                     <span v-if="assessed" class="text-success">Bewertet</span>
                                     <span v-if="workflowLabel" :class="positive ? 'text-success' : 'text-orange-darken-2'">{{ workflowLabel }}</span>
                                 </div>
-                                <div class="d-flex justify-end mt-auto">
-                                    <v-btn size="x-small" variant="text" :disabled="Boolean(assessmentActivity(work))" @click.stop="openDeleteWorkDialog(work)">Löschen</v-btn>
+                                <div class="work-initial-actions d-flex mt-auto" :class="{ 'justify-end': !v4Layout }">
+                                    <v-btn v-if="v4Layout" prepend-icon="mdi-pencil-outline" size="small" min-height="44"
+                                        variant="tonal" @click.stop="editWork(work)">Bearbeiten</v-btn>
+                                    <v-btn :size="v4Layout ? 'small' : 'x-small'" variant="text" :min-height="v4Layout ? 44 : undefined"
+                                        :disabled="Boolean(assessmentActivity(work))" @click.stop="openDeleteWorkDialog(work)">Löschen</v-btn>
                                 </div>
                             </template>
                             <template v-else>
@@ -101,6 +110,7 @@
                                 <div class="text-body-2 work-title-second-line" :class="!completed && workHasAllGrades(work) ? 'text-success' : ''">
                                     {{ work.title || '—' }}
                                 </div>
+                                <div v-if="v4Layout && workMaximumLabel(work)" class="text-caption">{{ workMaximumLabel(work) }}</div>
                                 <div class="text-caption" data-work-deadline="second">
                                     <span class="d-inline-flex align-center ga-1" role="img" aria-label="Endgültige Abgabefrist" title="Endgültige Abgabefrist"><v-icon icon="mdi-calendar-clock-outline" size="12" aria-hidden="true" /></span> <template v-if="work.finish_until_date">{{ formatDate(work.finish_until_date) }}<template v-if="work.finish_until_time"> · {{ work.finish_until_time }}</template></template><template v-else>—</template>
                                 </div>
@@ -130,14 +140,17 @@
                                 </div>
                                 <div v-else class="work-grade-distribution-placeholder"></div>
                                 <div class="work-actions work-import-actions d-flex align-center flex-wrap ga-2">
+                                    <v-btn v-if="v4Layout" prepend-icon="mdi-pencil-outline" size="small"
+                                        variant="tonal" @click.stop="editWork(work)">Bearbeiten</v-btn>
                                     <WorkImportActions :work="work" :disabled="Boolean(assessmentActivity(work))" @open="openImport" @link="openLink" />
                                     <WorkExerciseExport v-if="!work.network_test" :work="work" :course="selected_course" :date="work.date_for_all_groups || ''" :active="false" hide-activator />
                                     <WorkEvaluationPdf :work="work" />
-                                    <v-btn icon="mdi-delete" size="x-small" color="warning" variant="tonal" :disabled="Boolean(assessmentActivity(work))" @click.stop="openDeleteWorkDialog(work)" />
+                                    <v-btn icon="mdi-delete" size="x-small" color="warning" variant="tonal" aria-label="Arbeit löschen"
+                                        title="Arbeit löschen" :disabled="Boolean(assessmentActivity(work))" @click.stop="openDeleteWorkDialog(work)" />
                                 </div>
                             </div>
                             </template>
-                            <div v-if="work.id && !workAutomationEnabled(work)" @click.stop @keydown.stop>
+                            <div v-if="work.id && !workAutomationEnabled(work)" class="work-card-visibility" @click.stop @keydown.stop>
                                 <WorkGradeVisibility mode="visibility" :work="work"
                                     :disabled="Boolean(assessmentActivity(work)) || is_saving || is_deleting_work"
                                     @saved="workflowWorkSaved($event, work)" />
@@ -991,6 +1004,7 @@ import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPr
 
 export default {
     components: { ItsGridBox, WorkAiExport, WorkEvaluationImport, WorkImportActions, WorkExerciseExport, WorkCheckProgress, WorkDropboxLink, WorkTitleEditor, WorkCreationModule, WorkEvaluationPdf, WorkGroupOverviewPdf, WorkDispatchLog, WorkDispatchStatus, WorkCellStatus, WorkFinalDeadline, WorkContextCopy, WorkWorkflowOverview, WorkSubmissionMethod, WorkGradeVisibility, WorkCompletionToggle, WorkQueueProgress, WorkCreationProgress, WorkSimulationBadge },
+    props: { v4Layout: Boolean },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -2787,6 +2801,16 @@ export default {
 
             return `${typeLabel} - ${modeLabel}`
         },
+        workMaximumLabel(work) {
+            const definition = this.teachingWorks.find((entry) => entry.short_name === work.type)
+            if (definition?.properties_mode === 'points' && Number(definition.maximum_points) > 0) {
+                return `Max. ${definition.maximum_points} P.`
+            }
+            if (definition?.properties_mode === 'plus' && Number(work.maximum_plus) > 0) {
+                return `Max. ${work.maximum_plus} Plus`
+            }
+            return ''
+        },
         workEntryBackgroundClass(work) {
             if (this.workIsInitial(work)) return 'work-row--initial'
             const type = String(work?.type || '').trim()
@@ -3119,6 +3143,70 @@ export default {
     overflow-wrap: anywhere;
     text-align: left;
     white-space: normal;
+}
+
+.course-works-v4 {
+    max-width: 82rem;
+}
+
+.course-works-v4 .course-works-heading {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.course-works-v4 .work-list-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
+    padding: 12px;
+}
+
+.course-works-v4 .work-list-item {
+    padding: 0;
+}
+
+.course-works-v4 .work-row {
+    gap: 8px;
+    min-width: 0;
+    padding: 12px;
+}
+
+.course-works-v4 .work-card-header {
+    display: grid;
+    gap: 5px;
+}
+
+.course-works-v4 .work-title-second-line {
+    font-size: 1rem !important;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.course-works-v4 .work-bottom-row,
+.course-works-v4 .work-initial-actions {
+    padding-top: 8px;
+    border-top: 1px solid rgb(var(--v-theme-on-surface), 0.14);
+}
+
+.course-works-v4 .work-initial-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.course-works-v4 .work-bottom-row {
+    align-items: flex-start;
+    flex-direction: column;
+}
+
+.course-works-v4 .work-grade-distribution-placeholder {
+    display: none;
+}
+
+.course-works-v4 .work-import-actions :deep(.v-btn:not(.v-btn--icon)) {
+    min-height: 44px;
+}
+
+.course-works-v4 .work-card-visibility {
+    min-width: 0;
 }
 
 @media (min-width: 900px) {

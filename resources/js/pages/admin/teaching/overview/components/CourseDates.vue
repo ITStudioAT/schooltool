@@ -1,5 +1,7 @@
 <template>
-    <v-card v-if="selected_course" class="w-100" color="transparent" flat rounded="0" :disabled="isGridDisabled">
+    <v-card v-if="selected_course" class="w-100"
+        :class="{ 'course-dates-v4': v4Layout, 'course-dates-v4--single': v4Layout && !curriculaEnabled }"
+        color="transparent" flat rounded="0" :disabled="isGridDisabled">
         <v-card
             v-if="semesterCount === 2"
             class="mt-3 mb-3"
@@ -92,47 +94,64 @@
                         <div class="d-flex flex-column ga-2 w-100 h-100 cursor-pointer" @click="selectCourseDate(courseDate)">
                             <div class="course-date-header d-flex align-start ga-2 w-100">
                                 <div class="course-date-left d-flex flex-column">
-                                    <div class="d-flex align-center flex-wrap ga-2">
-                                        <div class="course-date-title">
-                                            {{ getWeekday(courseDate.date) }}, {{ formatDate(courseDate.date) }}
+                                    <div class="course-date-summary ga-2" :class="{ 'd-flex align-center flex-wrap': !v4Layout }">
+                                        <div class="course-date-when">
+                                            <button
+                                                v-if="v4Layout"
+                                                class="course-date-title course-date-select"
+                                                type="button"
+                                                :disabled="isBusyDateUi"
+                                                :aria-pressed="selected_courseDate?.id === courseDate.id"
+                                                @click.stop="selectCourseDate(courseDate)">
+                                                {{ getWeekday(courseDate.date) }}, {{ formatDate(courseDate.date) }}
+                                            </button>
+                                            <div v-else class="course-date-title">
+                                                {{ getWeekday(courseDate.date) }}, {{ formatDate(courseDate.date) }}
+                                            </div>
+                                            <div v-if="courseDate.hours?.length" class="course-date-hours">
+                                                <v-chip v-for="h in courseDate.hours" :key="h" size="x-small" variant="tonal">{{ h }}. Std</v-chip>
+                                            </div>
                                         </div>
-                                        <v-chip v-for="h in courseDate.hours" :key="h" size="x-small" variant="tonal">{{ h }}. Std</v-chip>
-                                        <v-chip
-                                            v-if="highlightedDateId === courseDate.id"
-                                            size="x-small"
-                                            :color="isDateToday(courseDate) ? 'success' : 'primary'"
-                                            variant="flat"
-                                            class="course-date-icon font-weight-bold px-2">
-                                            {{ isDateToday(courseDate) ? 'Heute' : 'Nächster' }}
-                                        </v-chip>
-                                        <v-chip
-                                            v-if="hasStatus(courseDate, 'free') && courseDate.free_reason"
-                                            size="x-small"
-                                            color="success"
-                                            variant="outlined"
-                                            class="course-date-free-reason">
-                                            {{ courseDate.free_reason }}
-                                        </v-chip>
-                                        <v-chip
-                                            v-for="work in courseWorksForDate(courseDate)"
-                                            :key="`course-date-${courseDate.id}-work-${work.key}`"
-                                            size="x-small"
-                                            variant="tonal"
-                                            :color="work.isGroupWork ? 'success' : 'primary'"
-                                            class="course-date-work-chip cursor-pointer"
-                                            :title="work.title"
-                                            @click.stop="openCourseWork(work)">
-                                            <v-icon start size="16" icon="mdi-brain" :color="scheduledWorkIconColor(courseDate.date)" />
-                                            {{ work.label }}
-                                        </v-chip>
-                                        <span
-                                            v-if="courseDateHasContent(courseDate)"
-                                            class="course-date-inline-content text-body-2 text-medium-emphasis">
-                                            {{ courseDateInlineContent(courseDate) }}
-                                        </span>
+                                        <div class="course-date-details">
+                                            <div class="course-date-badges">
+                                                <v-chip
+                                                    v-if="highlightedDateId === courseDate.id"
+                                                    size="x-small"
+                                                    :color="isDateToday(courseDate) ? 'success' : 'primary'"
+                                                    variant="flat"
+                                                    class="course-date-icon font-weight-bold px-2">
+                                                    {{ isDateToday(courseDate) ? 'Heute' : 'Nächster' }}
+                                                </v-chip>
+                                                <v-chip
+                                                    v-if="hasStatus(courseDate, 'free') && courseDate.free_reason"
+                                                    size="x-small"
+                                                    color="success"
+                                                    variant="outlined"
+                                                    class="course-date-free-reason">
+                                                    {{ courseDate.free_reason }}
+                                                </v-chip>
+                                                <v-chip
+                                                    v-for="work in courseWorksForDate(courseDate)"
+                                                    :key="`course-date-${courseDate.id}-work-${work.key}`"
+                                                    size="x-small"
+                                                    variant="tonal"
+                                                    :color="work.isGroupWork ? 'success' : 'primary'"
+                                                    class="course-date-work-chip cursor-pointer"
+                                                    :title="work.title"
+                                                    @click.stop="openCourseWork(work)">
+                                                    <v-icon start size="16" icon="mdi-brain" :color="scheduledWorkIconColor(courseDate.date)" />
+                                                    {{ work.label }}
+                                                </v-chip>
+                                            </div>
+                                            <span
+                                                v-if="courseDateHasContent(courseDate)"
+                                                class="course-date-inline-content text-body-2 text-medium-emphasis">
+                                                {{ courseDateInlineContent(courseDate) }}
+                                            </span>
+                                        </div>
                                     </div>
                                 </div>
-                                <div class="course-date-actions d-flex align-center ga-1 ml-auto flex-shrink-0" @click.stop>
+                                <div class="course-date-actions d-flex align-center ga-1 flex-shrink-0" @click.stop>
                                     <v-chip
                                         v-if="hasStatus(courseDate, 'free')"
                                         size="x-small"
@@ -149,6 +168,7 @@
                                         :disabled="isBusyDateUi"
                                         :loading="isDateMutationPending('toggle-status', courseDate.id)"
                                         title="Entfällt (kursspezifisch)"
+                                        aria-label="Entfällt (kursspezifisch)"
                                         @click="toggleStatus(courseDate, 'entfaellt')">
                                         E
                                     </v-btn>
@@ -158,6 +178,8 @@
                                         :variant="hasStatus(courseDate, 'pruefung') ? 'flat' : 'outlined'"
                                         :disabled="isBusyDateUi"
                                         :loading="isDateMutationPending('toggle-status', courseDate.id)"
+                                        title="Prüfung markieren"
+                                        aria-label="Prüfung markieren"
                                         @click="toggleStatus(courseDate, 'pruefung')">
                                         P
                                     </v-btn>
@@ -166,6 +188,8 @@
                                         size="x-small"
                                         color="primary"
                                         variant="tonal"
+                                        title="Stoff bearbeiten"
+                                        aria-label="Stoff bearbeiten"
                                         :disabled="isEditingContent || isSavingContent"
                                         @click="startEditContent(courseDate)" />
                                     <v-btn
@@ -174,6 +198,8 @@
                                         size="x-small"
                                         color="warning"
                                         variant="tonal"
+                                        title="Termin löschen"
+                                        aria-label="Termin löschen"
                                         :disabled="isEditingContent || isSavingContent"
                                         @click="delete_date_id = courseDate.id" />
                                     <v-btn
@@ -182,6 +208,8 @@
                                         size="x-small"
                                         color="success"
                                         variant="tonal"
+                                        title="Löschen abbrechen"
+                                        aria-label="Löschen abbrechen"
                                         :disabled="isEditingContent || isSavingContent"
                                         @click="delete_date_id = null" />
                                     <v-btn
@@ -190,6 +218,8 @@
                                         size="x-small"
                                         color="error"
                                         variant="tonal"
+                                        title="Termin endgültig löschen"
+                                        aria-label="Termin endgültig löschen"
                                         :disabled="isBusyDateUi"
                                         :loading="isDateMutationPending('delete-date', courseDate.id)"
                                         @click="deleteDate(courseDate)" />
@@ -760,6 +790,7 @@ export default {
     },
 
     props: {
+        v4Layout: Boolean,
         compactStudentView: {
             type: Boolean,
             default: false,
@@ -2567,6 +2598,114 @@ export default {
     margin-left: auto;
     align-self: flex-start;
     flex: 0 0 auto;
+}
+
+.course-dates-v4 {
+    max-width: 100rem;
+}
+
+.course-dates-v4--single {
+    max-width: 75rem;
+}
+
+.course-date-when,
+.course-date-hours,
+.course-date-details,
+.course-date-badges {
+    display: contents;
+}
+
+.course-dates-v4 .course-dates-panel {
+    container: course-dates / inline-size;
+}
+
+.course-dates-v4 .course-date-summary {
+    display: grid;
+    grid-template-columns: 11rem minmax(0, 1fr);
+    align-items: start;
+    width: 100%;
+}
+
+.course-dates-v4 .course-date-when,
+.course-dates-v4 .course-date-details {
+    display: grid;
+    min-width: 0;
+    gap: 5px;
+}
+
+.course-dates-v4 .course-date-hours,
+.course-dates-v4 .course-date-badges {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.course-dates-v4 .course-date-badges:empty {
+    display: none;
+}
+
+.course-date-select {
+    justify-self: start;
+    text-align: left;
+    min-height: 28px;
+    font-variant-numeric: tabular-nums;
+}
+
+.course-date-select:focus-visible {
+    outline: 2px solid rgb(var(--v-theme-primary));
+    outline-offset: 3px;
+    border-radius: 2px;
+}
+
+.course-dates-v4 .course-date-free-reason,
+.course-dates-v4 .course-date-work-chip {
+    max-width: 100%;
+    height: auto;
+    min-height: 22px;
+}
+
+.course-dates-v4 .course-date-free-reason :deep(.v-chip__content),
+.course-dates-v4 .course-date-work-chip :deep(.v-chip__content) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.course-dates-v4 .course-date-inline-content {
+    display: -webkit-box;
+    max-width: 74ch;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.course-dates-v4 .course-date-row--selected .course-date-inline-content {
+    display: block;
+}
+
+.course-dates-v4 .course-date-actions {
+    flex-wrap: wrap;
+}
+
+@container course-dates (max-width: 46rem) {
+    .course-date-header {
+        flex-direction: column;
+    }
+
+    .course-date-left {
+        width: 100%;
+    }
+
+    .course-dates-v4 .course-date-actions {
+        max-width: 100%;
+        margin-left: 0;
+    }
+}
+
+@container course-dates (max-width: 30rem) {
+    .course-dates-v4 .course-date-summary {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 .course-date-curriculum-chip {

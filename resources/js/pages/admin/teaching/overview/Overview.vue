@@ -77,15 +77,15 @@
             </v-col>
         </v-row>
 
-        <v-row v-if="secondaryOverviewPanelSelection === 'works'" class="mt-n6">
+        <v-row v-if="secondaryOverviewPanelSelection === 'works'" :class="v4CourseLayout ? 'mt-0' : 'mt-n6'">
             <v-col>
-                <CourseWorks />
+                <CourseWorks :v4-layout="v4CourseLayout" />
             </v-col>
         </v-row>
 
-        <v-row v-if="secondaryOverviewPanelSelection === 'dates'" class="mt-n6">
+        <v-row v-if="secondaryOverviewPanelSelection === 'dates'" :class="v4CourseLayout ? 'mt-0' : 'mt-n6'">
             <v-col>
-                <CourseDates />
+                <CourseDates :v4-layout="v4CourseLayout" />
             </v-col>
         </v-row>
 
@@ -103,15 +103,15 @@
             </v-col>
         </v-row>
 
-        <v-row v-if="secondaryOverviewPanelSelection === 'print'" class="mt-n6">
+        <v-row v-if="secondaryOverviewPanelSelection === 'print'" :class="v4CourseLayout ? 'mt-0' : 'mt-n6'">
             <v-col>
-                <CoursePrint />
+                <CoursePrint :v4-layout="v4CourseLayout" />
             </v-col>
         </v-row>
 
-        <v-row v-if="secondaryOverviewPanelSelection === 'lists'" class="mt-n6">
+        <v-row v-if="secondaryOverviewPanelSelection === 'lists'" :class="v4CourseLayout ? 'mt-0' : 'mt-n6'">
             <v-col>
-                <CourseLists />
+                <CourseLists :v4-layout="v4CourseLayout" />
             </v-col>
         </v-row>
     </v-col>

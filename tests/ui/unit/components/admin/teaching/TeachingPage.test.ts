@@ -769,7 +769,7 @@ describe('Teaching page navigation', () => {
             .toBeLessThan(source.indexOf("panels.push({ id: 'works', label: 'Arbeiten', icon: 'mdi-brain' })"))
         expect(source.indexOf("panels.push({ id: 'works', label: 'Arbeiten', icon: 'mdi-brain' })"))
             .toBeLessThan(source.indexOf("panels.push({ id: 'print', label: 'Druck', icon: 'mdi-printer-outline' })"))
-        expect(source).toContain("<CoursePrint />")
+        expect(source).toMatch(/<CoursePrint\b/)
         const validPanels = source.match(/const validPanels = \[([\s\S]*?)\]/)?.[1] || ''
         expect(validPanels).toContain("'table'")
         expect(validPanels).toContain("'attendance'")

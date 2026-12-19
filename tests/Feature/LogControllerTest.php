@@ -62,7 +62,7 @@ test('log administration endpoints require authentication', function (string $me
 })->with([
     'read log' => ['GET', '/api/admin/get_log'],
     'list logs' => ['GET', '/api/admin/list_logs'],
-    'delete log' => ['POST', '/api/admin/delete_log'],
+    'delete log' => ['DELETE', '/api/admin/delete_log'],
     'restart queues' => ['POST', '/api/admin/restart_queues'],
 ]);
 
@@ -73,7 +73,7 @@ test('log administration endpoints forbid the admin role', function (string $met
 })->with([
     'read log' => ['GET', '/api/admin/get_log'],
     'list logs' => ['GET', '/api/admin/list_logs'],
-    'delete log' => ['POST', '/api/admin/delete_log'],
+    'delete log' => ['DELETE', '/api/admin/delete_log'],
     'restart queues' => ['POST', '/api/admin/restart_queues'],
 ]);
 
@@ -149,29 +149,76 @@ test('get_log rejects unsafe or unbounded parameters', function (array $query, s
     'unknown mode' => [['mode' => 'all'], 'mode'],
 ]);
 
-test('delete_log rejects unsafe filenames without changing the current log', function () {
+test('delete_log rejects missing or unsafe filenames without changing the current log', function (array $payload) {
     $content = "must remain\n";
     file_put_contents($this->logPath, $content);
 
     $this->actingAs($this->superAdmin, 'sanctum')
-        ->postJson('/api/admin/delete_log', [
-            'filename' => '../laravel.log',
-        ])
-        ->assertForbidden();
+        ->deleteJson('/api/admin/delete_log', $payload)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('filename');
 
     expect(file_get_contents($this->logPath))->toBe($content);
-});
+})->with([
+    'missing filename' => [[]],
+    'path traversal' => [['filename' => '../laravel.log']],
+    'Windows path traversal' => [['filename' => '..\\laravel.log']],
+    'non-log extension' => [['filename' => 'laravel.txt']],
+]);
 
-test('delete_log preserves the file for super administrators', function () {
-    $content = "first\nsecond\n";
-    file_put_contents($this->logPath, $content);
+test('delete_log removes only the selected file for super administrators', function () {
+    file_put_contents($this->logPath, "selected\n");
+    file_put_contents($this->backupPath, "other log\n");
 
     $this->actingAs($this->superAdmin, 'sanctum');
 
-    $this->postJson('/api/admin/delete_log')
-        ->assertForbidden();
+    $this->postJson('/api/admin/delete_log', ['filename' => 'laravel.log'])->assertMethodNotAllowed();
+    $this->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log'])->assertNoContent();
+    $this->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log'])->assertNotFound();
+    $this->getJson('/api/admin/list_logs')
+        ->assertOk()
+        ->assertJsonMissing(['name' => 'laravel.log'])
+        ->assertJsonFragment(['name' => 'laravel_backup.log']);
+    $this->get('/api/admin/get_log?filename=laravel_backup.log')->assertOk()->assertContent("other log\n");
 
-    expect(file_get_contents($this->logPath))->toBe($content);
+    expect(is_file($this->logPath))->toBeFalse();
+});
+
+test('delete_log rejects a directory with a log filename', function () {
+    mkdir($this->logPath);
+
+    try {
+        $this->actingAs($this->superAdmin, 'sanctum')
+            ->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log'])
+            ->assertNotFound();
+
+        expect(is_dir($this->logPath))->toBeTrue();
+    } finally {
+        rmdir($this->logPath);
+    }
+});
+
+test('delete_log rejects a symbolic link and preserves its target', function () {
+    $target = storage_path('outside.log');
+    file_put_contents($target, 'outside log');
+
+    try {
+        if (! @symlink($target, $this->logPath)) {
+            $this->markTestSkipped('File symlinks are unavailable on this system.');
+        }
+
+        $this->actingAs($this->superAdmin, 'sanctum')
+            ->deleteJson('/api/admin/delete_log', ['filename' => 'laravel.log'])
+            ->assertNotFound();
+
+        expect(is_link($this->logPath))->toBeTrue()
+            ->and(file_get_contents($target))->toBe('outside log');
+    } finally {
+        if (is_link($this->logPath)) {
+            unlink($this->logPath);
+        }
+        unlink($target);
+    }
 });
 
 test('log previews use bounded reads and prevent browser caching', function () {

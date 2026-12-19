@@ -174,7 +174,7 @@ describe('Personal teaching backups', () => {
         wrapper.unmount()
     })
 
-    it('shows the quota and removes only the backup explicitly confirmed by its owner', async () => {
+    it('omits the storage details and removes only the backup explicitly confirmed by its owner', async () => {
         vi.mocked(axios.get).mockResolvedValueOnce({
             data: {
                 data: [{ ...backup, recovery_requested_at: null }, { ...backup, id: 18, recovery_requested_at: '2026-09-10T12:00:00Z' }],
@@ -185,7 +185,7 @@ describe('Personal teaching backups', () => {
         const { wrapper, button } = renderPage()
         await flushPromises()
 
-        expect(wrapper.text()).toContain('bis zu 20 Sicherungen und zusammen 256 MiB')
+        expect(wrapper.findAll('summary').map((summary) => summary.text())).not.toContain('Inhalt und Speichergrenzen')
         expect(wrapper.findAll('article')[1].findAll('button').find((entry) => entry.text() === 'Löschen')?.attributes('disabled')).toBeDefined()
         await button('Löschen').trigger('click')
         const confirmation = wrapper.findAllComponents(ProfileSecurityConfirmation).find((component) => component.props('purpose') === 'personal-teaching-backup-delete')!

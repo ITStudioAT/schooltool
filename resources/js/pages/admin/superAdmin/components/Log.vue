@@ -29,6 +29,7 @@
                                             size="small"
                                             variant="text"
                                             :color="selected_log === logFile.name ? 'white' : 'primary'"
+                                            :disabled="isViewing || isDeleting"
                                             @click="viewLog(logFile.name)"
                                             title="Anzeigen">
                                             <v-icon size="18">mdi-eye</v-icon>
@@ -44,13 +45,23 @@
 
                     <!-- Rechte Seite: Log-Inhalt -->
                     <v-col cols="8" class="pa-0 d-flex flex-column" style="height: 100%;">
-                        <div v-if="log" class="d-flex justify-end align-center px-3 py-1" style="border-bottom: 1px solid rgba(128,128,128,0.2); flex-shrink: 0;">
+                        <div v-if="selected_log" class="d-flex justify-end align-center ga-2 px-3 py-1" style="border-bottom: 1px solid rgba(128,128,128,0.2); flex-shrink: 0;">
                             <v-btn
+                                color="error"
+                                variant="text"
+                                prepend-icon="mdi-delete-outline"
+                                :disabled="isViewing || isDeleting"
+                                @click="openDeleteDialog">
+                                Log-Datei löschen
+                            </v-btn>
+                            <v-btn
+                                v-if="log"
                                 icon
                                 size="small"
                                 variant="text"
                                 :color="copied ? 'success' : 'default'"
                                 :title="copied ? 'Kopiert!' : 'In Zwischenablage kopieren'"
+                                aria-label="In Zwischenablage kopieren"
                                 @click="copyToClipboard">
                                 <v-icon size="18">{{ copied ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
                             </v-btn>
@@ -63,12 +74,29 @@
                                 {{ log }}
                             </div>
                             <div v-else class="d-flex justify-center align-center text-medium-emphasis" style="height: 100%;">
-                                <span>Wähle eine Log-Datei aus</span>
+                                <span v-if="isViewing">Log-Datei wird geladen …</span>
+                                <span v-else-if="log === ''">Diese Log-Datei ist leer.</span>
+                                <span v-else>Wähle eine Log-Datei aus</span>
                             </div>
                         </div>
                     </v-col>
                 </v-row>
             </v-card-text>
+            <v-dialog :model-value="deleteFilename !== null" persistent max-width="520" aria-label="Log-Datei löschen">
+                <v-card>
+                    <v-card-title>Löschen bestätigen</v-card-title>
+                    <v-card-text style="overflow-wrap: anywhere;">
+                        Soll die Log-Datei <strong>{{ deleteFilename }}</strong> endgültig gelöscht werden?
+                        <v-alert v-if="deleteError" type="error" variant="tonal" class="mt-3">{{ deleteError }}</v-alert>
+                    </v-card-text>
+                    <v-card-actions class="justify-end">
+                        <v-btn variant="text" :disabled="isDeleting" @click="closeDeleteDialog">Abbrechen</v-btn>
+                        <v-btn color="error" variant="flat" :loading="isDeleting" :disabled="isDeleting" @click="confirmDelete">
+                            Log-Datei löschen
+                        </v-btn>
+                    </v-card-actions>
+                </v-card>
+            </v-dialog>
         </v-card>
     </component>
 </template>
@@ -103,6 +131,10 @@ export default {
             selected_log: null,
             is_loaded: false,
             copied: false,
+            isViewing: false,
+            isDeleting: false,
+            deleteFilename: null,
+            deleteError: null,
         }
     },
 
@@ -135,10 +167,42 @@ export default {
 
     methods: {
         async viewLog(filename) {
+            this.isViewing = true
             this.selected_log = filename
             this.log = null
             this.copied = false
-            await this.logStore.getLog(filename)
+            try {
+                await this.logStore.getLog(filename)
+            } finally {
+                this.isViewing = false
+            }
+        },
+        openDeleteDialog() {
+            this.deleteFilename = this.selected_log
+        },
+        closeDeleteDialog() {
+            this.deleteFilename = null
+            this.deleteError = null
+        },
+        async confirmDelete() {
+            if (!this.deleteFilename || this.isDeleting) {
+                return
+            }
+
+            this.isDeleting = true
+            this.deleteError = null
+            try {
+                await this.logStore.deleteLog(this.deleteFilename)
+                this.selected_log = null
+                this.log = null
+                this.copied = false
+                this.closeDeleteDialog()
+                await this.logStore.listLogs()
+            } catch (error) {
+                this.deleteError = error.response?.data?.message || 'Log-Datei konnte nicht gelöscht werden.'
+            } finally {
+                this.isDeleting = false
+            }
         },
         async copyToClipboard() {
             await navigator.clipboard.writeText(this.log)

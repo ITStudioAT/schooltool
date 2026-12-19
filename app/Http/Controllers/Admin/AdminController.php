@@ -35,6 +35,7 @@ use App\Services\SchoolToolModuleStatusService;
 use App\Services\SchoolyearService;
 use App\Services\SpecialistAdminSetup;
 use App\Services\TeacherListService;
+use App\Services\Teaching\DatabaseLabPilot;
 use App\Services\TeachingWorkEmailDelivery;
 use App\Support\HomeVersionLabel;
 use App\Traits\HasRoleTrait;
@@ -139,6 +140,8 @@ class AdminController extends Controller
             'licence_renewal_days' => (int) config('schooltool.licence_renewal_days', 30),
             'is_auth' => $user !== null,
             'teaching_email_delivery' => $user ? app(TeachingWorkEmailDelivery::class)->context() : null,
+            'database_lab_pilot_available' => $capabilities['teaching']
+                && app(DatabaseLabPilot::class)->destinationFor($user, $isImpersonating) !== null,
             'user' => $user ? new UserWithRoleResource($user) : null,
             'selected_school' => $user && $user->selectedSchool ? new SchoolResource($user->selectedSchool) : null,
             'selected_schoolyear' => $user && $user->selectedSchoolyear ? new SchoolyearResource($user->selectedSchoolyear) : null,
