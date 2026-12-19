@@ -76,6 +76,17 @@
             line-height: 1.4;
         }
 
+        .standard-title-heading .title-page-title {
+            font-size: 28pt;
+            line-height: 32pt;
+        }
+
+        .standard-title-heading .title-page-subtitle {
+            margin-top: 8pt;
+            font-size: 16pt;
+            line-height: 20pt;
+        }
+
         .title-page-comments {
             max-width: 145mm;
             margin-top: 13mm;
@@ -320,6 +331,7 @@
 
         <section @class([
             'title-page',
+            'standard-title-heading' => $titlePage['standard_heading'] ?? false,
             'title-page-only' => $document['title_page_only'] ?? false,
         ])>
             <div class="title-page-accent"></div>

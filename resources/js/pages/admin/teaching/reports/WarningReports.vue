@@ -66,7 +66,7 @@
                                     </div>
                                 </th>
                                 <td>
-                                    <div v-for="part in student.progress" :key="part.name" class="mb-1">
+                                    <div v-for="part in (worksVisible ? student.progress : [])" :key="part.name" class="mb-1">
                                         <strong>{{ part.name }}</strong> · {{ part.percent == null ? 'Prozentwert offen' : formatNumber(part.percent) + ' %' }}
                                     </div>
                                     <details v-if="student.details?.length"><summary>{{ student.details.length }} {{ student.details.length === 1 ? 'Einzelleistung' : 'Einzelleistungen' }}</summary>
@@ -75,10 +75,10 @@
                                     <span v-else>{{ course.result.warnings === null ? 'Einträge nicht prüfbar' : 'Keine Einzelleistungen verfügbar' }}</span>
                                 </td>
                                 <td><dl class="grade-list">
-                                    <template v-if="student.grade.sameGrade">
+                                    <template v-if="worksVisible && student.grade.sameGrade">
                                         <dt>Berechnet und voraussichtlich</dt><dd>{{ student.projected }} <small>nach aktuellem Stand</small></dd>
                                     </template>
-                                    <template v-else>
+                                    <template v-else-if="worksVisible">
                                         <dt>Berechnet</dt><dd>{{ student.grade.calculated ?? 'Nicht berechenbar' }}</dd>
                                         <dt>Voraussichtlich</dt><dd>{{ student.projected ?? 'Offen' }} <small v-if="student.projected != null">nach aktuellem Stand</small></dd>
                                     </template>
@@ -109,6 +109,7 @@ import { index as courseEntries } from '@/actions/App/Http/Controllers/Admin/Tea
 import { directWarnings } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseStudentFileController'
 import { index as courseIndex, show as courseDetails } from '@/actions/App/Http/Controllers/Admin/Teaching/TeachingCourseController'
 import { teachingCourseMatchesSchoolyear } from '@/helpers/teachingSemester'
+import { visibleTeachingEntries } from '@/helpers/workOverview'
 import { earlyWarningsByStudent } from '../overview/components/earlyWarningStorage'
 import { warningReportStatus, warningReportStudents } from './warningReport'
 
@@ -119,6 +120,7 @@ const props = defineProps({
     schoolId: { type: [Number, String], default: null },
     schoolyear: { type: Object, default: null },
     semester: { type: Number, required: true },
+    worksVisible: { type: Boolean, default: true },
 })
 
 const reportSection = ref(null)
@@ -283,7 +285,7 @@ async function loadGrades(summary, schoolId, schoolyear, semester, signal) {
             const evaluation = student.evaluation
             student.grade = semesterGradeDetails(evaluation, student.projected)
             student.progress = pointsProgress(evaluation)
-            student.details = individualResults(student, course, entries, semester, schoolyear)
+            student.details = individualResults(student, course, visibleTeachingEntries(entries, props.worksVisible), semester, schoolyear)
         }
         result.students.sort((left, right) => courseSort.compare(`${left.last_name} ${left.first_name}`, `${right.last_name} ${right.first_name}`))
         return result

@@ -7,9 +7,9 @@
         body {
             font-family: DejaVu Sans, sans-serif;
             color: #0f172a;
-            font-size: 12px;
-            line-height: 1.45;
-            margin: 28px;
+            font-size: 9pt;
+            line-height: 13pt;
+            margin: 0;
         }
 
         h1, h2, h3, p {
@@ -17,27 +17,31 @@
         }
 
         .report-header {
-            border-bottom: 2px solid #0f172a;
-            padding-top: 22px;
-            padding-bottom: 14px;
-            margin-bottom: 18px;
+            border-bottom: 1px solid #173a38;
+            padding-bottom: 8pt;
+            margin-bottom: 12pt;
+        }
+
+        h1 {
+            font-size: 28pt;
+            line-height: 32pt;
         }
 
         .report-subtitle {
-            font-size: 13px;
-            font-weight: 700;
-            color: #0f172a;
+            font-size: 16pt;
+            line-height: 20pt;
+            margin-top: 8pt;
         }
 
         .student-header {
-            border-bottom: 1px solid #94a3b8;
-            padding-top: 14px;
-            padding-bottom: 8px;
-            margin-bottom: 12px;
+            margin: 12pt 0 4pt;
+            font-size: 12pt;
+            line-height: 16pt;
+            page-break-after: avoid;
         }
 
         .report-table {
-            margin-top: 18px;
+            margin-bottom: 8pt;
         }
 
         table {
@@ -46,30 +50,32 @@
         }
 
         th, td {
-            border: 1px solid #cbd5e1;
-            padding: 7px 8px;
+            border-bottom: 1px solid #dce5eb;
+            padding: 3pt 5pt;
             vertical-align: top;
             text-align: left;
         }
 
-        td {
-            font-size: 11px;
+        tr {
+            page-break-inside: avoid;
         }
 
         th {
-            background: #e2e8f0;
-            font-size: 11px;
+            background: #eef4f7;
         }
 
         .empty-box {
-            border: 1px dashed #cbd5e1;
-            background: #f8fafc;
             color: #64748b;
-            padding: 10px 12px;
+            padding: 3pt 0;
         }
 
         .muted {
             color: #64748b;
+        }
+
+        .entry-description {
+            white-space: pre-line;
+            overflow-wrap: break-word;
         }
     </style>
 </head>
@@ -78,18 +84,16 @@
     @php($firstReport = collect($reports)->first())
     @if ($firstReport)
         <div class="report-header">
-            <p class="report-subtitle">{{ $firstReport['course_title'] }} · {{ $firstReport['school_name'] ?: '-' }} · Schuljahr {{ $firstReport['schoolyear_name'] ?: '-' }} · {{ $firstReport['generated_at'] }}</p>
+            <h1>Leistungen</h1>
+            <p class="report-subtitle">{{ $firstReport['course_title'] }}</p>
+            <p class="muted">{{ $firstReport['school_name'] }} · Schuljahr {{ $firstReport['schoolyear_name'] }} · {{ $firstReport['generated_at'] }}</p>
         </div>
     @endif
     @foreach ($reports as $report)
         @if (! $report)
             @continue
         @endif
-        <div class="student-header">
-            <p class="report-subtitle">{{ $report['student_name'] }}@if ($report['student_email'] ?? '') <span class="muted">· {{ $report['student_email'] }}</span>@endif</p>
-        </div>
-
-        @include('pdfs.teachingPointAdjustments', ['pointsAdjustments' => $report['points_adjustments'] ?? []])
+        <h2 class="student-header">{{ $report['student_name'] }}@if ($report['student_class'] ?? '') <span class="muted">· {{ $report['student_class'] }}</span>@endif</h2>
 
         @php($entryRows = collect())
         @for ($semester = 1; $semester <= $report['semester_count']; $semester++)
@@ -109,11 +113,10 @@
                 <table>
                     <thead>
                         <tr>
-                            <th style="width: 4%;">S</th>
-                            <th style="width: 9%;">Datum</th>
-                            <th style="width: 22%;">Typ</th>
-                            <th style="width: 24%;">Arbeit</th>
-                            <th style="width: 8%;">Note</th>
+                            <th style="width: 5%;" title="Semester">S</th>
+                            <th style="width: 10%;">Datum</th>
+                            <th style="width: 32%;">Eintrag / Arbeit</th>
+                            <th style="width: 12%;">Bewertung</th>
                             <th>Beschreibung</th>
                         </tr>
                     </thead>
@@ -122,16 +125,23 @@
                             <tr>
                                 <td>{{ $entry['semester_label'] }}</td>
                                 <td>{{ $entry['date'] ?: '-' }}</td>
-                                <td>{{ $entry['type_label'] ?: '-' }}</td>
-                                <td>{{ $entry['work_title'] ?: '-' }}</td>
-                                <td>{{ $entry['grade'] !== '' ? $entry['grade'] : 'NA' }}</td>
-                                <td>{{ $entry['description'] ?: '-' }}</td>
+                                <td>
+                                    @if ($entry['work_title'] !== '')
+                                        <strong>{{ $entry['work_title'] }}</strong><br>
+                                        <span class="muted">{{ $entry['type_label'] }}</span>
+                                    @else
+                                        {{ $entry['type_label'] }}
+                                    @endif
+                                </td>
+                                <td>{{ $entry['grade'] !== '' ? $entry['grade'] : 'Offen' }}</td>
+                                <td class="entry-description">{{ $entry['description'] }}</td>
                             </tr>
                         @endforeach
                     </tbody>
                 </table>
             @endif
         </div>
+        @include('pdfs.teachingPointAdjustments', ['pointsAdjustments' => $report['points_adjustments'] ?? []])
     @endforeach
 </body>
 </html>

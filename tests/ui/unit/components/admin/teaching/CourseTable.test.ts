@@ -172,22 +172,42 @@ describe('CourseTable manual work completion', () => {
         } finally { wrapper.unmount() }
     })
 
-    it.each([false, true])('hides and restores only the requested table rows (V4 %s)', async (v4Layout) => {
+    it.each([false, true])('hides and restores work entries and the requested table rows (V4 %s)', async (v4Layout) => {
         const { wrapper, courses, date } = mountCompletionTable(false, true)
         const worksRow = () => wrapper.find('.course-table-work-row')
         const gamesRow = () => wrapper.find('.course-games-row')
         const preferences = { teaching_show_works: true, teaching_show_games: true }
         try {
             courses.selected_course.course_dates = [{ ...date, games: ['networks'] }] as never
+            courses.selected_course.students_info = [{ id: 21, user_id: 21, last_name: 'Beispiel' }] as never
             await wrapper.setProps({ v4Layout })
             await flushPromises()
+            const entries = useCourseStudentEntryStore()
+            entries.courseEntries = [
+                { id: 1, user_id: 21, date: date.date, type: 'A5', grade: '4.5', source: 'course_work', teaching_course_work_id: 65 },
+                { id: 2, user_id: 21, date: date.date, type: 'MA', grade: '+', source: 'manual' },
+            ] as never
+            await flushPromises()
+            const cell = () => wrapper.get('.course-table-entry-cell')
             expect(worksRow().text()).toContain('Erste Arbeit')
             expect(gamesRow().text()).toContain('Netzwerke')
+            expect(cell().text()).toContain('A5')
+            expect(cell().text()).toMatch(/4[.,]5/)
+            expect(cell().text()).toContain('MA')
+            await cell().trigger('click')
+            const workEntryCard = () => wrapper.find('[data-testid="course-table-cell-entry-card-assessment-1"]')
+            expect(workEntryCard().text()).toContain('Aus Arbeit')
 
             useAdminStore().config = { user: { ...preferences, teaching_show_works: false } } as never
             await flushPromises()
             expect(worksRow().exists()).toBe(false)
             expect(gamesRow().exists()).toBe(true)
+            expect(cell().text()).not.toContain('A5')
+            expect(cell().text()).not.toMatch(/4[.,]5/)
+            expect(cell().text()).toContain('MA')
+            expect(workEntryCard().exists()).toBe(false)
+            expect(wrapper.find('[data-testid="course-table-cell-entry-card-assessment-2"]').exists()).toBe(true)
+            expect(entries.courseEntries).toHaveLength(2)
 
             useAdminStore().config = { user: { ...preferences, teaching_show_games: false } } as never
             await flushPromises()
@@ -202,6 +222,7 @@ describe('CourseTable manual work completion', () => {
             useAdminStore().config = { user: preferences } as never
             await flushPromises()
             expect(worksRow().text()).toContain('Erste Arbeit')
+            expect(cell().text()).toContain('A5')
             expect(worksRow().find('[aria-label$="neue Arbeit anlegen"]').exists()).toBe(true)
             expect(gamesRow().text()).toContain('Netzwerke')
             expect(gamesRow().find('.course-game-add').exists()).toBe(true)
@@ -8147,7 +8168,7 @@ describe('CourseTable', () => {
         expect(source).toMatch(/\.course-table-work-summary-title \{[\s\S]*font-weight: 400;/u)
         expect(source).toContain('@click="openWorkDialog(courseDate)"')
         expect(source).toContain('@keydown.enter.prevent="openWorkDialog(courseDate)"')
-        expect(source).toContain('<v-dialog v-model="workDialog.open" persistent max-width="720">')
+        expect(source).toContain('<v-dialog v-model="workDialog.open" v-if="worksVisible" persistent max-width="720">')
         expect(source).not.toContain('data-testid="course-table-date-create-work"')
         expect(source).not.toContain('course-table-date-edit-work-${assignment.id}')
         expect(source).toContain('course-table-date-delete-work-${assignment.id}')

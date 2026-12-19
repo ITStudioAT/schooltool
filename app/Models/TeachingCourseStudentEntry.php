@@ -67,6 +67,29 @@ class TeachingCourseStudentEntry extends Model
             && $work->gradesVisibleToStudents();
     }
 
+    public function descriptionForPrint(bool $detailed = false): string
+    {
+        $description = trim((string) $this->description);
+        if ($detailed || $this->source === 'course_work'
+            || TeachingEntryDefinition::sokratesEarlyWarningFor('Weitere', (string) $this->type) === null) {
+            return $description;
+        }
+
+        if (! str_contains($description, 'Eltern-Kenntnisnahme')
+            || ! preg_match('/(?:^|\R)\h*edu\.FLOW-Versand\b/iu', $description, $heading, PREG_OFFSET_CAPTURE)) {
+            return $description;
+        }
+
+        $journalStart = $heading[0][1];
+        $journal = substr($description, $journalStart);
+        $summary = 'edu.FLOW-Vermerk vorhanden.';
+        if (preg_match('/\bZur Kenntnis genommen\h*:\h*ja\b/iu', $journal)) {
+            $summary .= ' Kenntnisnahme bestätigt.';
+        }
+
+        return trim(substr($description, 0, $journalStart)."\n".$summary);
+    }
+
     public function notifications(): HasMany
     {
         return $this->hasMany(TeachingCourseStudentEntryNotification::class);

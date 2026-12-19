@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Http\Requests\Admin\ResolvePersonalTeachingBackupRecoveryRequest;
 use App\Models\PersonalTeachingBackup;
 use App\Models\User;
+use App\Models\UserGroupMember;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -188,7 +189,7 @@ class PersonalTeachingBackupRecoveryService
         $users = $backup->student_mappings ?? [];
         $imports = $backup->import_mappings ?? [];
         $this->validateMappings((int) $user->school_id, $payload, $users, $imports);
-        $payload['tables'] = $this->remapCourseReferences($backup, $payload, $users, $imports);
+        $payload['tables'] = $this->remapCourseReferences($backup, $payload, $users, $imports, lock: true);
         $actorIds = [];
         foreach ($payload['tables'] as $rows) {
             foreach ($rows as $row) {
@@ -240,30 +241,77 @@ class PersonalTeachingBackupRecoveryService
         return $payload;
     }
 
-    private function remapCourseReferences(PersonalTeachingBackup $backup, array $payload, array $users, array $imports): array
+    private function remapCourseReferences(PersonalTeachingBackup $backup, array $payload, array $users, array $imports, bool $lock = false): array
     {
         $existingUsers = DB::table('users')->where('school_id', $backup->school_id)->pluck('id')->all();
-        $existingImports = DB::table('import116')->where('school_id', $backup->school_id)
-            ->whereIn('id', array_column($payload['tables']['teaching_course_students'] ?? [], 'import116_id'))
-            ->pluck('id')->all();
+        $groupImports = [];
+        $sourceImportIds = array_column($payload['tables']['teaching_course_students'] ?? [], 'import116_id');
+        foreach ($payload['tables']['user_group_members'] ?? [] as $index => $member) {
+            $metaId = filter_var($this->decode($member['meta'] ?? [])['import116_id'] ?? null,
+                FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
+            if ($metaId > 0) {
+                $sourceImportIds[] = $metaId;
+            }
+            if ($member['member_provider'] === UserGroupMember::PROVIDER_IMPORT116_STUDENT
+                && preg_match('/\A(?:import116\.student:)?([1-9][0-9]*)\z/', (string) $member['member_ref'], $match)) {
+                $referenceId = (int) $match[1];
+                $sourceImportIds[] = $referenceId;
+                $groupImports[$index] = [$referenceId, $metaId];
+            }
+        }
+        $importRows = DB::table('import116')->whereIntegerInRaw('id', array_unique(array_filter($sourceImportIds)))
+            ->when($lock, fn ($query) => $query->sharedLock())
+            ->get(['id', 'school_id', 'schoolyear_id', 'user_id'])->keyBy('id');
+        $existingImports = $importRows->where('school_id', $backup->school_id)->keys()->all();
         $userIds = $users + array_combine($existingUsers, $existingUsers);
         $importIds = $imports + array_combine($existingImports, $existingImports);
         $archivedImportUsers = array_column($this->studentIdentities($payload)['imports'], 'user_id', 'id');
         $tables = $this->studentReferences->remap($payload['tables'], $userIds, $importIds, array_filter($archivedImportUsers));
+        $groupKeys = [];
         foreach ($tables['user_group_members'] ?? [] as $index => $member) {
-            // A group may include an import outside the course membership list.
-            $memberImportId = (int) ($this->decode($member['meta'] ?? [])['import116_id'] ?? 0);
-            if ($memberImportId > 0 && ! isset($importIds[$memberImportId])
-                && DB::table('import116')->where('school_id', $backup->school_id)->where('id', $memberImportId)->exists()) {
-                $importIds[$memberImportId] = $memberImportId;
+            if (isset($groupImports[$index])) {
+                [$referenceId, $metaId] = $groupImports[$index];
+                $member = $this->repairStaleGroupImport($member, (int) $backup->school_id, $referenceId, $metaId,
+                    $importRows->get($referenceId), $importRows->get($metaId), $userIds);
             }
-            $tables['user_group_members'][$index] = $this->studentReferences->groupMember($member, $userIds, $importIds);
+            $member = $this->studentReferences->groupMember($member, $userIds, $importIds);
+            if (isset($groupImports[$index])) {
+                $group = $member['user_group_id'];
+                $reference = $member['member_ref'];
+                if (isset($groupKeys[$group][$reference])) {
+                    $this->invalid('Eine gespeicherte Kursgruppe enthält doppelte Schülerzuordnungen.');
+                }
+                $groupKeys[$group][$reference] = true;
+            }
             if (isset($users[$member['linked_user_id'] ?? null])) {
-                $tables['user_group_members'][$index]['linked_user_id'] = $users[$member['linked_user_id']];
+                $member['linked_user_id'] = $users[$member['linked_user_id']];
             }
+            $tables['user_group_members'][$index] = $member;
         }
 
         return $tables;
+    }
+
+    private function repairStaleGroupImport(array $member, int $schoolId, int $referenceId, int $metaId, ?object $referenceRow, ?object $metaRow, array $userIds): array
+    {
+        if ($metaId <= 0 || $referenceId === $metaId || ($referenceRow === null) === ($metaRow === null)) {
+            return $member;
+        }
+        $current = $referenceRow ?? $metaRow;
+        $accountId = (int) ($member['linked_user_id'] ?? 0);
+        if ((int) $current->school_id !== $schoolId || (int) ($member['school_id'] ?? 0) !== $schoolId
+            || (int) ($member['source_schoolyear_id'] ?? 0) <= 0 || (int) $member['source_schoolyear_id'] !== (int) $current->schoolyear_id
+            || $accountId <= 0 || (int) $current->user_id !== $accountId || ($userIds[$accountId] ?? null) !== $accountId) {
+            return $member;
+        }
+
+        $prefix = str_starts_with($member['member_ref'], 'import116.student:') ? 'import116.student:' : '';
+        $member['member_ref'] = $prefix.$current->id;
+        $meta = $this->decode($member['meta']);
+        $meta['import116_id'] = (int) $current->id;
+        $member['meta'] = json_encode($meta, JSON_THROW_ON_ERROR);
+
+        return $member;
     }
 
     /** @param array<string, mixed> $payload

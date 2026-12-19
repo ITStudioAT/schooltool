@@ -769,6 +769,7 @@
 
 <script>
 import { teachingSemesterCount } from '@/helpers/teachingSemester'
+import { teachingWorksVisible } from '@/helpers/workOverview'
 import { defineAsyncComponent } from 'vue'
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { parseLocalDate, scheduledWorkIconColor } from '@/helpers/date'
@@ -1544,6 +1545,8 @@ export default {
             return this.toDateString(parsedDate)
         },
         courseWorksForDate(courseDate) {
+            if (!teachingWorksVisible(this.config)) return []
+
             const date = this.normalizeDateString(courseDate?.date)
             if (!date) return []
 

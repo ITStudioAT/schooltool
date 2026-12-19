@@ -122,6 +122,7 @@ import CourseStudentHoverDetails from './CourseStudentHoverDetails.vue'
 import WorkEvaluationPdf from './WorkEvaluationPdf.vue'
 import { earlyWarningKind } from './earlyWarningStorage'
 import { teachingCourseMatchesSchoolyear, teachingDateKey, teachingPerformanceDateScope, teachingStarDateScope } from '@/helpers/teachingSemester'
+import { visibleTeachingEntries } from '@/helpers/workOverview'
 
 const props = defineProps({
     student: { type: Object, required: true },
@@ -129,6 +130,7 @@ const props = defineProps({
     entries: { type: Array, default: () => [] },
     behaviourEntries: { type: Array, default: () => [] },
     works: { type: Array, default: () => [] },
+    worksVisible: { type: Boolean, default: true },
     evaluations: { type: Array, default: () => [] },
     gradingReport: { type: Object, default: null },
     showCalculatedGrade: { type: Boolean, default: false },
@@ -173,6 +175,8 @@ function entryActivator(activatorProps, source, id) {
 const courseMatchesSchoolyear = computed(() => teachingCourseMatchesSchoolyear(props.course, props.schoolyear))
 const performancesReady = computed(() => props.showPerformances && courseMatchesSchoolyear.value && !props.loading && !props.loadFailed)
 const gradingPartSummaries = computed(() => {
+    if (!props.worksVisible) return []
+
     const report = props.gradingReport
     if (!report || !sameId(report.course_id, props.course.id) || !sameId(report.schoolyear_id, props.schoolyear?.id)) return []
     const students = report.students || []
@@ -426,7 +430,7 @@ const summaryData = computed(() => {
     const grouped = new Map()
     let unassignedCount = (props.student.stars || []).filter((star) => teachingStarDateScope(star.date, props.activeSemester, props.semesterTwoStartDate) === 'unassigned').length
     const entries = [
-        ...props.entries.filter(belongsToStudent).map((entry) => ({ entry, legacy: false })),
+        ...visibleTeachingEntries(props.entries, props.worksVisible).filter(belongsToStudent).map((entry) => ({ entry, legacy: false })),
         ...props.behaviourEntries.filter(belongsToStudent).map((entry) => ({ entry, legacy: true })),
     ]
     for (const [index, { entry, legacy }] of entries.entries()) {

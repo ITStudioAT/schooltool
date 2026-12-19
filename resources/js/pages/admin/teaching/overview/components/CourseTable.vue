@@ -217,7 +217,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-if="tableView === 'entries' && config?.user?.teaching_show_works !== false" class="course-table-work-row">
+                            <tr v-if="tableView === 'entries' && worksVisible" class="course-table-work-row">
                                 <th scope="row" class="course-table-work-label"
                                     :class="{ 'course-table-work-label--warning': pastCourseDateWarning }"
                                     :aria-description="pastCourseDateWarning || undefined"
@@ -595,7 +595,7 @@
                                             Keine weiteren Angaben.
                                         </div>
                                     </v-tooltip>
-                                    <CourseStudentPerformance v-if="assignmentGradingReport" compact-assignments
+                                    <CourseStudentPerformance v-if="worksVisible && assignmentGradingReport" compact-assignments
                                         :student="student"
                                         :course="selected_course"
                                         :schoolyear="config.selected_schoolyear"
@@ -1042,7 +1042,7 @@
 
         <WorkEvaluationImport ref="evaluationImport" @imported="evaluationImported" />
         <WorkDropboxLink ref="moduleLink" :course-id="selected_course?.id" @linked="dateHandshakeLinked" @portal-target-saved="applySavedCourseWork({ data: $event })" />
-        <v-dialog v-model="workDialog.open" persistent max-width="720">
+        <v-dialog v-model="workDialog.open" v-if="worksVisible" persistent max-width="720">
             <v-card :class="{ 'course-table-work-card--saved': workDialogFormOpen && workDialogForm.id }">
                 <v-card-title class="course-table-work-header text-subtitle-1 font-weight-bold text-wrap">
                     <div class="course-table-work-title">
@@ -2823,7 +2823,7 @@ import { workAutomationEnabled, workUsesDropboxAssessment } from '@/helpers/work
 import { workCellPendingStatuses } from '@/helpers/workCellStatus'
 import { networkTestStatusLabel } from '@/pages/admin/teachingTools/networkTestDisplay'
 import { loadWorkFolderOverview, workDropboxKey, workDropboxStates, workExerciseCheck } from '@/helpers/workDropbox'
-import { isInitialWork, showWorkAssessedStatus, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
+import { isInitialWork, showWorkAssessedStatus, teachingWorksVisible, visibleTeachingEntries, workConnectionLabel, workNeedsPreparation, workPreparationLabel } from '@/helpers/workOverview'
 
 const tableMarkingColors = new Set(['blue', 'green', 'orange', 'purple', 'red'])
 const courseDateViews = [
@@ -3184,6 +3184,7 @@ export default {
                     || (workAutomationEnabled(this.workDialogForm) && workUsesDropboxAssessment(this.savedWorkDialogWork)))
         },
         backgroundAssessmentWorks() {
+            if (!this.worksVisible) return []
             const workflowActive = this.workDialog.open && this.workDialogFormOpen && this.workDialogTab === 'work' && this.workDialogShowsWorkflow
             const foregroundWorkId = workflowActive && !this.savedWorkDialogWork.network_test ? this.savedWorkDialogWork.id : null
             return (this.courseWorks ?? []).filter(work => work.id !== foregroundWorkId && this.assessmentActivity(work))
@@ -3194,11 +3195,14 @@ export default {
         attendanceVisible() {
             return this.config?.user?.teaching_show_attendance !== false
         },
+        worksVisible() {
+            return teachingWorksVisible(this.config)
+        },
         curriculaEnabled() {
             return this.config?.user?.teaching_curricula_enabled !== false && this.selected_course?.curricula_enabled !== false
         },
         workFolderRequests() {
-            if (this.entryCreationStudent || this.tableView !== 'entries') return []
+            if (!this.worksVisible || this.entryCreationStudent || this.tableView !== 'entries') return []
             return (this.courseWorks || []).filter(workUsesDropboxAssessment).flatMap(work => {
                 const key = workDropboxKey(this.config?.user?.id, work)
                 if (!workNeedsPreparation(work, this.workFolderState(work))) return [{ work, key, date: null }]
@@ -3213,7 +3217,7 @@ export default {
         assignmentGradingInputs() {
             const course = this.selected_course
             const schoolyear = this.config?.selected_schoolyear
-            if (this.entryCreationStudent || this.view !== 'entries' || this.tableView !== 'entries'
+            if (!this.worksVisible || this.entryCreationStudent || this.view !== 'entries' || this.tableView !== 'entries'
                 || !teachingCourseMatchesSchoolyear(course, schoolyear)
                 || String(this.courseTableDataCourseId) !== String(course.id)
                 || !this.uses_entry_areas_for_grading_schema || !course.teaching_entry_area?.id
@@ -4891,7 +4895,7 @@ export default {
             return { completed, open: expectedIds.length - completed }
         },
         courseDateColumnMarkingColor(courseDate) {
-            if (!this.uses_entry_areas_for_grading_schema) return null
+            if (this.worksVisible === false || !this.uses_entry_areas_for_grading_schema) return null
 
             const entryDefinitions = this.selected_course?.teaching_entry_area?.entry_definitions
             if (!Array.isArray(entryDefinitions)) return null
@@ -6063,7 +6067,7 @@ export default {
             const dateKey = this.normalizeDateKey(courseDate?.date)
             if (!userId || !dateKey) return []
 
-            const assessmentEntries = (this.entryStore?.courseEntries || [])
+            const assessmentEntries = visibleTeachingEntries(this.entryStore?.courseEntries, this.worksVisible)
                 .filter((entry) => (
                     String(entry?.user_id) === String(userId)
                     && (entry.teaching_course_id == null || String(entry.teaching_course_id) === String(this.selected_course?.id))
@@ -6086,7 +6090,7 @@ export default {
             const userId = this.registeredStudentUserId(student)
             if (!userId) return false
 
-            return (this.entryStore?.courseEntries || []).some((entry) => (
+            return visibleTeachingEntries(this.entryStore?.courseEntries, this.worksVisible).some((entry) => (
                 String(entry?.user_id) === String(userId)
                 && entry?.has_pending_notification_confirmation === true
             ))

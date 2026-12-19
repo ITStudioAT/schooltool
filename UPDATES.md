@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.58.4
+
+- Ausgeblendete Arbeiten bleiben auch in Schülerzellen, weiteren Unterrichtsansichten und PDF-Exporten verborgen.
+- Die Unterrichtstabelle und der Leistungsdruck zeigen mehr Details. Die Schülerliste bündelt Kontaktdaten und Aktionen.
+- Große persönliche Unterrichtssicherungen werden verschlüsselt in Blöcken verarbeitet. Die Wiederherstellungsprüfung erkennt eindeutig zuordenbare veraltete Kursgruppen-Verweise.
+
 ## 3.58.3
 
 - Unter Unterricht → Anzeige lassen sich die Tabellenzeilen „Arbeiten“ und „Spiele“ unabhängig für das eigene Konto ein- und ausblenden.

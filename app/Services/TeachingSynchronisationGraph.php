@@ -462,12 +462,18 @@ class TeachingSynchronisationGraph
                             $row[$column] = json_encode($this->remapJson(json_decode($value, true, 512, JSON_THROW_ON_ERROR), $maps, $column, $studentMap, $historicalStudentSnapshot), JSON_THROW_ON_ERROR);
                         }
                     }
-                    if ($table === 'user_group_members' && is_numeric($row['member_ref'] ?? null)) {
-                        $parent = match ($row['member_provider']) {
-                            'user' => 'users', 'import116.student', 'import116.parent_contact' => 'import116', default => null,
+                    if ($table === 'user_group_members') {
+                        [$parent, $prefix] = match ($row['member_provider']) {
+                            'user' => ['users', 'user:'],
+                            'import116.student' => ['import116', 'import116.student:'],
+                            'import116.parent_contact' => ['import116', ''],
+                            default => [null, ''],
                         };
-                        if ($parent) {
-                            $row['member_ref'] = (string) $this->mappedId($row['member_ref'], $parent, $maps);
+                        $reference = (string) ($row['member_ref'] ?? '');
+                        $hasPrefix = $prefix !== '' && str_starts_with($reference, $prefix);
+                        if ($parent && ($hasPrefix || is_numeric($reference))) {
+                            $oldId = $hasPrefix ? substr($reference, strlen($prefix)) : $reference;
+                            $row['member_ref'] = ($hasPrefix ? $prefix : '').$this->mappedId($oldId, $parent, $maps);
                         }
                     }
                     $mappedTables[$table][] = $row;

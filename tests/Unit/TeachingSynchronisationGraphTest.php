@@ -101,6 +101,30 @@ function teachingLinkedStudentFixture(): array
     return [$source, $local];
 }
 
+test('teaching synchronisation maps prefixed group references alongside their metadata', function () {
+    [$source, $local] = teachingLinkedStudentFixture();
+    $source['tables']['user_groups'] = [['id' => 80, 'school_id' => 1, 'created_by_user_id' => 20]];
+    $source['tables']['user_group_members'] = [
+        ['id' => 81, 'user_group_id' => 80, 'school_id' => 1, 'member_provider' => 'import116.student',
+            'member_ref' => 'import116.student:50', 'meta' => '{"import116_id":50}', 'linked_user_id' => 20],
+        ['id' => 82, 'user_group_id' => 80, 'school_id' => 1, 'member_provider' => 'user',
+            'member_ref' => 'user:20', 'meta' => '{"user_id":20}', 'linked_user_id' => 20],
+        ['id' => 83, 'user_group_id' => 80, 'school_id' => 1, 'member_provider' => 'import116.parent_contact',
+            'member_ref' => 'import116.parent_contact:10:contact-key', 'meta' => '{"contact_key":"opaque"}'],
+    ];
+
+    $plan = (new TeachingSynchronisationGraph)->plan($source, $local, 1);
+
+    expect($plan['conflicts'])->toBe([])
+        ->and($plan['tables']['user_group_members'][0])->toMatchArray([
+            'member_ref' => 'import116.student:60', 'meta' => '{"import116_id":60}', 'linked_user_id' => 40,
+        ])
+        ->and($plan['tables']['user_group_members'][1])->toMatchArray([
+            'member_ref' => 'user:40', 'meta' => '{"user_id":40}', 'linked_user_id' => 40,
+        ])
+        ->and($plan['tables']['user_group_members'][2]['member_ref'])->toBe('import116.parent_contact:10:contact-key');
+});
+
 test('RFC-valid Unicode email addresses map existing accounts and teacher roster entries', function (string $email) {
     $source = teachingGraphFixture();
     $local = teachingGraphFixture();

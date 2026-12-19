@@ -1667,6 +1667,75 @@ describe('course overview pdf', function () {
 });
 
 describe('student performances pdf', function () {
+    test('exports course details and honours work visibility in both teaching PDFs', function (bool $worksVisible) {
+        $this->admin->forceFill(['teaching_show_works' => $worksVisible, 'teaching_show_attendance' => true])->save();
+        $this->actingAs($this->admin, 'sanctum');
+        $course = TeachingCourse::factory()->create([
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->admin->id,
+            'title' => 'Digitalunterricht',
+            'teaching_schema_id' => $this->schemaId,
+        ]);
+        $student = User::factory()->create([
+            'school_id' => $course->school_id,
+            'schoolyear_id' => $course->schoolyear_id,
+            'schoolclass' => '2A',
+        ]);
+        $member = TeachingCourseStudent::query()->create(['teaching_course_id' => $course->id, 'user_id' => $student->id]);
+        $course->teachingCourseDates()->create([
+            'date' => '2026-01-20', 'hours' => [1], 'content' => '<p>Netzwerkgrundlagen</p>',
+            'attendance' => [$student->id => false],
+        ]);
+        $work = TeachingCourseWork::factory()->create([
+            'teaching_course_id' => $course->id, 'title' => 'Netzwerkprojekt', 'type' => 'A5',
+        ]);
+        $course->teachingCourseStudentEntries()->create([
+            'user_id' => $student->id, 'date' => '2026-01-20', 'type' => 'A5',
+            'teaching_course_work_id' => $work->id, 'source' => 'course_work', 'grade' => '4.75', 'description' => 'Projektfeedback',
+        ]);
+        $course->teachingCourseStudentEntries()->create([
+            'user_id' => $student->id, 'date' => '2026-01-20', 'type' => 'MA',
+            'source' => 'manual', 'grade' => '+', 'description' => 'Mündliche Mitarbeit',
+        ]);
+        $course->teachingCourseStudentEntries()->create([
+            'user_id' => $student->id, 'date' => '2026-01-20', 'type' => 'FW', 'source' => 'manual',
+            'description' => "Rückmeldung zum Leistungsstand.\nedu.FLOW-Versand · Adresse eltern@example.test. Quelle: Teilnahme → Journal.\n"
+                .'Eltern-Kenntnisnahme · Bestätigung um 06:51 Uhr (Zur Kenntnis genommen: ja).',
+        ]);
+
+        foreach ([
+            "courses/{$course->id}/overview_pdf" => false,
+            "courses/{$course->id}/performances_pdf" => false,
+            "courses/{$course->id}/performances_pdf?course_student_id={$member->id}" => true,
+            "courses/{$course->id}/students/{$member->id}/performances_pdf" => true,
+        ] as $route => $detailed) {
+            $pdfResponse = Pdf::fake();
+            $this->get("/api/admin/teaching/{$route}")->assertOk();
+            $pdfResponse->assertRespondedWithPdf(function ($pdf) use ($route, $worksVisible, $detailed): bool {
+                $html = $pdf->getHtml();
+                expect($html)->toContain('Mündliche Mitarbeit', 'Rückmeldung zum Leistungsstand.');
+                $journalDetails = ['eltern@example.test', 'Teilnahme → Journal', '06:51 Uhr'];
+                if ($detailed) {
+                    expect($html)->toContain(...$journalDetails);
+                } else {
+                    expect($html)->toContain('edu.FLOW-Vermerk vorhanden. Kenntnisnahme bestätigt.')
+                        ->not->toContain(...$journalDetails);
+                }
+                if (str_ends_with($route, '/overview_pdf')) {
+                    expect($html)->toContain('Netzwerkgrundlagen', 'Abwesend');
+                }
+                if ($worksVisible) {
+                    expect($html)->toContain('Netzwerkprojekt', '4.75', 'Projektfeedback');
+                } else {
+                    expect($html)->not->toContain('Netzwerkprojekt', '4.75', 'Projektfeedback');
+                }
+
+                return true;
+            });
+        }
+    })->with(['sichtbar' => true, 'ausgeblendet' => false]);
+
     test('returns a combined pdf download for all course students', function () {
         Pdf::fake();
 

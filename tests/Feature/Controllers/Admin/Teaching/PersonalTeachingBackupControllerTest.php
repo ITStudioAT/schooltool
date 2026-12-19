@@ -33,11 +33,11 @@ use App\Services\PersonalTeachingBackupFileService;
 use App\Services\PersonalTeachingBackupRecoveryService;
 use App\Services\PersonalTeachingBackupService;
 use App\Services\ProfileSecurityConfirmation;
+use App\Services\TeachingBackupTemporaryFile;
 use App\Services\TeachingSokratesPdf;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Encryption\Encrypter;
-use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
@@ -294,44 +294,135 @@ test('personal backup student identities contain only the fields needed for admi
     expect(collect($payload['identities']['users'])->pluck('id'))->not->toContain($this->peer->id);
 });
 
-test('personal backup file limits reject the complete operation before reading oversized content', function (array $fileSizes) {
+test('personal backups with large files can be created downloaded imported and restored', function (array $fileSizes) {
     $curriculum = TeachingCurriculum::query()->create([
         'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
         'user_id' => $this->owner->id, 'title' => 'Große Unterrichtsdateien', 'topics' => [],
     ]);
-    $disk = Mockery::mock(FilesystemAdapter::class);
-    $totalSize = 0;
+    $disk = Storage::disk('local');
+    $documents = [];
     foreach ($fileSizes as $index => $size) {
         $path = "teaching/curriculum_unit_files/{$curriculum->id}/{$index}.txt";
-        TeachingCurriculumDocument::query()->create([
+        $content = str_repeat(chr(65 + $index), $size);
+        $disk->put($path, $content);
+        $document = TeachingCurriculumDocument::query()->create([
             'teaching_curriculum_id' => $curriculum->id, 'source_type' => 'unit_file', 'name' => "{$index}.txt",
             'file_path' => $path, 'storage_disk' => 'local', 'mime_type' => 'text/plain', 'size_bytes' => $size,
         ]);
-        $disk->shouldReceive('exists')->once()->with($path)->andReturn(true);
-        $disk->shouldReceive('size')->once()->with($path)->andReturn($size);
-        $totalSize += $size;
-        if ($totalSize > 25 * 1024 * 1024) {
-            $disk->shouldNotReceive('readStream')->with($path);
-        } else {
-            $disk->shouldReceive('readStream')->once()->with($path)->andReturnUsing(function () use ($size) {
-                $stream = fopen('php://temp', 'w+b');
-                fwrite($stream, str_repeat('x', $size));
-                rewind($stream);
-
-                return $stream;
-            });
-        }
+        $documents[] = [$document, hash('sha256', $content)];
+        unset($content);
     }
-    Storage::shouldReceive('disk')->with('local')->andReturn($disk);
 
-    $this->postJson('/api/admin/teaching/personal-backups')->assertUnprocessable()->assertJsonValidationErrors('backup');
+    $backupId = $this->postJson('/api/admin/teaching/personal-backups')->assertCreated()
+        ->assertJsonPath('data.summary.files', count($fileSizes))->json('data.id');
+    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT, $backupId);
+    $download = $this->get("/api/admin/teaching/personal-backups/{$backupId}/download")->assertOk()
+        ->assertDownload("unterricht-sicherung-{$backupId}.schooltool");
+    $upload = UploadedFile::fake()->createWithContent('unterricht.schooltool', $download->streamedContent());
+    unset($download);
+    if (array_sum($fileSizes) === 60 * 1024 * 1024) {
+        expect($upload->getSize())->toBeGreaterThan(100 * 1024 * 1024);
+    }
+    foreach ($documents as [$document]) {
+        $disk->delete($document->file_path);
+    }
 
-    expect(PersonalTeachingBackup::query()->count())->toBe(0)->and($curriculum->fresh()->title)->toBe('Große Unterrichtsdateien');
+    $importId = $this->postJson('/api/admin/teaching/personal-backups/import', ['backup' => $upload])
+        ->assertCreated()->json('data.id');
+    $imported = PersonalTeachingBackup::query()->findOrFail($importId);
+    $context = app(PersonalTeachingBackupRecoveryService::class)->restoreContext($imported);
+    unset($imported);
+    confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, $importId, $context);
+    $this->postJson("/api/admin/teaching/personal-backups/{$importId}/restore", ['confirm_restore' => true])->assertOk();
+
+    foreach ($documents as [$document, $sha256]) {
+        expect(hash_file('sha256', $disk->path($document->fresh()->file_path)))->toBe($sha256);
+    }
     Mail::assertNothingOutgoing();
 })->with([
-    'single oversized file' => [[26 * 1024 * 1024]],
-    'aggregate file size' => [[13 * 1024 * 1024, 13 * 1024 * 1024]],
+    'one file beyond the old file limit' => [[26 * 1024 * 1024]],
+    'multiple files with an export beyond the old upload limit' => [[30 * 1024 * 1024, 30 * 1024 * 1024]],
 ]);
+
+test('personal archives stream hundreds of megabytes through creation download import and restore', function () {
+    $previousMemoryLimit = ini_set('memory_limit', '256M');
+    try {
+        $curriculum = TeachingCurriculum::query()->create([
+            'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+            'user_id' => $this->owner->id, 'title' => 'Großer Lehrplan', 'topics' => [],
+        ]);
+        $disk = Storage::disk('local');
+        $folder = "teaching/curriculum_unit_files/{$curriculum->id}";
+        $disk->makeDirectory($folder);
+        $path = "$folder/gross.bin";
+        $size = 600 * 1024 * 1024;
+        $source = fopen($disk->path($path), 'wb');
+        expect(ftruncate($source, $size))->toBeTrue();
+        fclose($source);
+        $expectedHash = hash_file('sha256', $disk->path($path));
+        $document = TeachingCurriculumDocument::query()->create([
+            'teaching_curriculum_id' => $curriculum->id, 'source_type' => 'unit_file', 'name' => 'gross.bin',
+            'file_path' => $path, 'storage_disk' => 'local', 'mime_type' => 'application/octet-stream', 'size_bytes' => $size,
+        ]);
+
+        $created = $this->postJson('/api/admin/teaching/personal-backups')->assertCreated()->assertJsonPath('data.summary.files', 1);
+        $id = $created->json('data.id');
+        $archiveBytes = $created->json('data.summary.archive_bytes');
+        expect($archiveBytes)->toBeGreaterThan($size);
+        confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_EXPORT, $id);
+        $download = $this->get("/api/admin/teaching/personal-backups/{$id}/download")
+            ->assertDownload("unterricht-sicherung-{$id}.schooltool")
+            ->assertHeader('Content-Length', (string) $archiveBytes);
+        $temporary = new TeachingBackupTemporaryFile;
+        $destination = fopen($temporary->path, 'wb');
+        ob_start(static function (string $bytes) use ($destination): string {
+            if (fwrite($destination, $bytes) !== strlen($bytes)) {
+                throw new RuntimeException('Unable to stage the test download.');
+            }
+
+            return '';
+        }, 1024 * 1024);
+        try {
+            $download->baseResponse->sendContent();
+        } finally {
+            ob_end_flush();
+            fclose($destination);
+        }
+        expect(filesize($temporary->path))->toBe($archiveBytes);
+
+        $upload = fopen($temporary->path, 'rb');
+        try {
+            $importedId = $this->call('PUT', '/api/admin/teaching/personal-backups/import', [], [], [], [
+                'CONTENT_TYPE' => 'application/octet-stream',
+                'HTTP_ACCEPT' => 'application/json',
+                'HTTP_X_SCHOOLTOOL_BACKUP_LENGTH' => $archiveBytes,
+            ], $upload)->assertCreated()->assertJsonPath('data.summary.archive_bytes', $archiveBytes)->json('data.id');
+        } finally {
+            fclose($upload);
+        }
+        $disk->delete($path);
+        $context = app(PersonalTeachingBackupRecoveryService::class)->restoreContext(PersonalTeachingBackup::query()->findOrFail($importedId));
+        confirmSensitiveAdminAction($this, $this->owner, ProfileSecurityConfirmation::PERSONAL_TEACHING_BACKUP_RESTORE, $importedId, $context);
+        $this->postJson("/api/admin/teaching/personal-backups/{$importedId}/restore", ['confirm_restore' => true])->assertOk();
+        $restored = $disk->path($document->fresh()->file_path);
+        expect(filesize($restored))->toBe($size)->and(hash_file('sha256', $restored))->toBe($expectedHash);
+    } finally {
+        ini_set('memory_limit', $previousMemoryLimit);
+    }
+});
+
+test('personal backup import accepts a binary request and rejects an incomplete request', function () {
+    $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $contents = app(PersonalTeachingBackupFileService::class)->contents($backup);
+    $url = '/api/admin/teaching/personal-backups/import';
+    $headers = ['CONTENT_TYPE' => 'application/octet-stream', 'HTTP_ACCEPT' => 'application/json'];
+
+    $this->call('PUT', $url, [], [], [], $headers + ['HTTP_X_SCHOOLTOOL_BACKUP_LENGTH' => strlen($contents) + 1], $contents)
+        ->assertUnprocessable();
+    $this->call('PUT', $url, [], [], [], $headers + ['HTTP_X_SCHOOLTOOL_BACKUP_LENGTH' => strlen($contents)], $contents)
+        ->assertCreated()->assertJsonPath('data.mail_status', 'imported');
+    expect(PersonalTeachingBackup::query()->count())->toBe(2);
+});
 
 test('personal restore reinstates all rows references files and settings while preserving peers and unrelated user data', function () {
     $graph = personalTeachingBackupGraph($this->owner, $this->schoolyear);

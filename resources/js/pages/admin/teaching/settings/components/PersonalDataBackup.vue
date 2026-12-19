@@ -225,10 +225,11 @@ export default {
             this.action = 'import'
             this.error = ''
             this.message = ''
-            const form = new FormData()
-            form.append('backup', this.selectedFile)
+            const file = this.selectedFile
             try {
-                const response = await axios.post(importMethod.url(), form)
+                const response = await axios.put(importMethod.url(), file, {
+                    headers: { 'Content-Type': 'application/octet-stream', 'X-Schooltool-Backup-Length': String(file.size) },
+                })
                 this.backups.unshift(response.data.data)
                 this.file = null
                 this.importOpen = false

@@ -877,7 +877,7 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/admin/teaching/personal-backups', [PersonalTeachingBackupController::class, 'store'])->name('admin.teaching.personalBackups.store');
         Route::post('/admin/teaching/personal-backups/{backup}/send-to-mailbox', [PersonalTeachingBackupController::class, 'sendToMailbox'])
             ->whereNumber('backup')->middleware([StartSession::class, 'throttle:6,1,personal-backup-mail'])->name('admin.teaching.personalBackups.sendToMailbox');
-        Route::post('/admin/teaching/personal-backups/import', [PersonalTeachingBackupController::class, 'import'])->name('admin.teaching.personalBackups.import');
+        Route::match(['post', 'put'], '/admin/teaching/personal-backups/import', [PersonalTeachingBackupController::class, 'import'])->name('admin.teaching.personalBackups.import');
         Route::delete('/admin/teaching/personal-backups/{backup}', [PersonalTeachingBackupController::class, 'destroy'])
             ->whereNumber('backup')->name('admin.teaching.personalBackups.destroy');
         Route::get('/admin/teaching/personal-backups/{backup}/download', [PersonalTeachingBackupController::class, 'download'])

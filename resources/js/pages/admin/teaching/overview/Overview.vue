@@ -116,7 +116,7 @@
         </v-row>
     </v-col>
 
-    <v-col cols="12" v-if="calculationsEnabled && selected_course && (show_performances || show_performances_plus) && action != 'teaching_course_new_or_edit'" :style="contentLockStyle">
+    <v-col cols="12" v-if="worksVisible && calculationsEnabled && selected_course && (show_performances || show_performances_plus) && action != 'teaching_course_new_or_edit'" :style="contentLockStyle">
         <div v-if="semesterCount === 2" class="d-flex align-center ga-2 mb-2">
             <v-btn-toggle v-model="activeSemester" mandatory density="compact" color="primary">
                 <v-btn :value="1" size="small">Sem 1</v-btn>
@@ -195,6 +195,7 @@
 
 <script>
 import { teachingSemesterCount } from '@/helpers/teachingSemester'
+import { teachingWorksVisible } from '@/helpers/workOverview'
 import { defineAsyncComponent } from 'vue'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -283,6 +284,9 @@ export default {
         },
         attendanceVisible() {
             return this.config?.user?.teaching_show_attendance !== false
+        },
+        worksVisible() {
+            return teachingWorksVisible(this.config)
         },
         curriculaEnabled() {
             return this.config?.user?.teaching_curricula_enabled !== false && this.selected_course?.curricula_enabled !== false
@@ -497,7 +501,7 @@ export default {
                 panels.push({ id: 'dates', label: 'Termine', icon: 'mdi-calendar-clock-outline' })
                 panels.push({ id: 'students', label: 'Schüler:innen', icon: 'mdi-account-group' })
                 panels.push({ id: 'infos', label: 'Infos', icon: 'mdi-information-outline' })
-                panels.push({ id: 'works', label: 'Arbeiten', icon: 'mdi-brain' })
+                if (this.worksVisible) panels.push({ id: 'works', label: 'Arbeiten', icon: 'mdi-brain' })
                 panels.push({ id: 'print', label: 'Druck', icon: 'mdi-printer-outline' })
                 panels.push({ id: 'lists', label: 'Listen', icon: 'mdi-format-list-bulleted' })
             }
@@ -511,18 +515,20 @@ export default {
                 if (!this.selected_course) return undefined
                 if (this.show_students) return 'students'
                 if (this.show_infos) return 'infos'
-                if (this.show_works) return 'works'
+                if (this.show_works) return this.worksVisible === false ? 'table' : 'works'
                 if (this.show_print) return 'print'
                 if (this.show_lists) return 'lists'
                 if (this.show_dates) return 'dates'
                 if (this.show_table) return 'table'
                 if (this.show_attendance) return this.attendanceVisible === false ? 'table' : 'attendance'
-                if (this.show_performances) return 'performances'
-                if (this.show_performances_plus) return 'performances_plus'
+                if (this.show_performances) return this.worksVisible === false ? 'students' : 'performances'
+                if (this.show_performances_plus) return this.worksVisible === false ? 'students' : 'performances_plus'
                 return undefined
             },
             set(value) {
                 if (value === 'attendance' && this.attendanceVisible === false) value = 'table'
+                if (value === 'works' && this.worksVisible === false) value = 'table'
+                if (this.worksVisible === false && ['performances', 'performances_plus'].includes(value)) value = 'students'
                 if (value === 'evaluations') value = 'students'
                 this.show_students = value === 'students'
                 this.show_infos = value === 'infos'
@@ -562,6 +568,10 @@ export default {
         attendanceVisible(visible) {
             if (!visible && this.show_attendance) this.functionalPanelSelection = 'table'
         },
+        worksVisible(visible) {
+            if (!visible && this.show_works) this.functionalPanelSelection = 'table'
+            if (!visible && (this.show_performances || this.show_performances_plus)) this.functionalPanelSelection = 'students'
+        },
         selected_course: {
             immediate: true,
             async handler(newCourse) {
@@ -584,6 +594,8 @@ export default {
                     ? 'attendance'
                     : requestedPanel
                 if (urlPanel === 'attendance' && this.attendanceVisible === false) urlPanel = 'table'
+                if (urlPanel === 'works' && this.worksVisible === false) urlPanel = 'table'
+                if (this.worksVisible === false && ['performances', 'performances_plus'].includes(urlPanel)) urlPanel = 'students'
                 const urlGrades = this.$route?.query?.grades
                 if (['curriculum', 'evaluations'].includes(urlPanel)) {
                     this._urlPanelRestored = true

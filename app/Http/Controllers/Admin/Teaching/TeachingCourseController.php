@@ -9,8 +9,10 @@ use App\Http\Resources\Admin\Teaching\StudentResource;
 use App\Models\Import116;
 use App\Models\Schoolyear;
 use App\Models\TeachingCourse;
+use App\Models\TeachingCourseBehaviourEntry;
 use App\Models\TeachingCourseDate;
 use App\Models\TeachingCourseStudent;
+use App\Models\TeachingCourseStudentEntry;
 use App\Models\TeachingCurriculum;
 use App\Models\TeachingEntryArea;
 use App\Models\User;
@@ -139,7 +141,7 @@ class TeachingCourseController extends Controller
             abort(422, 'Diese:r Schüler:in ist im Kurs nicht aktiv.');
         }
 
-        return $service->download($course, $course_student);
+        return $service->downloadCourse($course, $course_student, $auth_user->teaching_show_works !== false);
     }
 
     public function coursePerformancesPdf(
@@ -172,13 +174,14 @@ class TeachingCourseController extends Controller
             abort(422, 'Keine Schüler:innen für den Druck vorhanden.');
         }
 
-        return $service->downloadCourse($course, $courseStudent);
+        return $service->downloadCourse($course, $courseStudent, $auth_user->teaching_show_works !== false);
     }
 
     public function courseOverviewPdf(
         TeachingCourse $course,
         PdfTableGenerator $pdfTableGenerator,
         TeachingHolidaySyncService $teachingHolidaySyncService,
+        TeachingCourseDateService $dateService,
     ): Responsable {
         if (! $authUser = $this->userHasRole(['admin', 'teaching_admin', 'teacher'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -188,7 +191,6 @@ class TeachingCourseController extends Controller
 
         $schoolName = (string) $course->school()->value('long_name');
         $courseDates = $course->teachingCourseDates()
-            ->select(['id', 'teaching_course_id', 'date', 'status'])
             ->whereNotNull('date')
             ->oldest('date')
             ->oldest('id')
@@ -225,6 +227,8 @@ class TeachingCourseController extends Controller
                         'last_name' => trim((string) $student?->last_name),
                         'first_name' => trim((string) $student?->first_name),
                         'class' => trim((string) $student?->schoolclass),
+                        'user_id' => $student?->id,
+                        'attendance_id' => $student?->id,
                     ];
                 }
 
@@ -234,6 +238,8 @@ class TeachingCourseController extends Controller
                     'last_name' => trim((string) $student?->last_name),
                     'first_name' => trim((string) $student?->first_name),
                     'class' => trim((string) $student?->class),
+                    'user_id' => $courseStudent->user_id,
+                    'attendance_id' => $student?->id,
                 ];
             })
             ->filter(fn (array $student): bool => $student['last_name'] !== '' || $student['first_name'] !== '')
@@ -247,6 +253,7 @@ class TeachingCourseController extends Controller
             )
             ->values()
             ->map(fn (array $student): array => [
+                ...$student,
                 'student' => [
                     trim("{$student['last_name']} {$student['class']}"),
                     $student['first_name'],
@@ -264,10 +271,25 @@ class TeachingCourseController extends Controller
         $currentDateColumns = collect();
         $currentDateWidth = 0.0;
         $availableDateWidth = 230.0;
+        $attendanceVisible = $authUser->teaching_show_attendance !== false;
+        $attendanceByDate = [];
+        $detailRows = [];
 
         foreach ($courseDates as $courseDate) {
             $isFreeDay = in_array('free', is_array($courseDate->status) ? $courseDate->status : [], true);
+            $dateLabel = $courseDate->date->format('d.m.Y');
+            $content = $this->courseOverviewPlainText($courseDate->content);
+            if ($content !== '' && ! $isFreeDay) {
+                $detailRows[] = ['date' => $dateLabel, 'student' => '', 'type' => 'Unterricht', 'result' => '', 'detail' => $content];
+            }
             $columnWidth = $isFreeDay ? 10.0 : 23.0;
+            $columnKey = "course_date_{$courseDate->id}";
+            if ($attendanceVisible && ! $isFreeDay) {
+                $attendanceByDate[$columnKey] = [
+                    'marked' => $courseDate->attendance ?? $dateService->attendanceFromStatus($courseDate->status),
+                    'checked' => $courseDate->attendance_checked ?? $dateService->attendanceCheckedFromStatus($courseDate->status),
+                ];
+            }
 
             if ($currentDateColumns->isNotEmpty() && $currentDateWidth + $columnWidth > $availableDateWidth) {
                 $dateColumnGroups->push($currentDateColumns);
@@ -276,7 +298,7 @@ class TeachingCourseController extends Controller
             }
 
             $column = [
-                'key' => "course_date_{$courseDate->id}",
+                'key' => $columnKey,
                 'label' => $courseDate->date?->format('d.m.') ?? '',
                 'width' => "{$columnWidth}mm",
                 'align' => 'center',
@@ -329,7 +351,7 @@ class TeachingCourseController extends Controller
         }
 
         $tablePages = $dateColumnGroups
-            ->flatMap(function (Collection $dateColumns, int $pageIndex) use ($availableDateWidth, $studentColumn, $studentRowGroups): array {
+            ->flatMap(function (Collection $dateColumns, int $pageIndex) use ($availableDateWidth, $studentColumn, $studentRowGroups, $attendanceByDate, $dateService): array {
                 $dateColumns = $dateColumns->values();
                 $usedDateWidth = $dateColumns->sum(
                     fn (array $column): float => (float) Str::before($column['width'], 'mm'),
@@ -382,7 +404,7 @@ class TeachingCourseController extends Controller
                     ->all();
 
                 return $studentRowGroups
-                    ->map(function (Collection $studentRowGroup) use ($dateColumns, $studentColumn, $emptyDateCells): array {
+                    ->map(function (Collection $studentRowGroup) use ($dateColumns, $studentColumn, $emptyDateCells, $attendanceByDate, $dateService): array {
                         $pageDateColumns = $dateColumns->map(function (array $column) use ($studentRowGroup): array {
                             if (! isset($column['row_span_value'])) {
                                 return $column;
@@ -403,7 +425,22 @@ class TeachingCourseController extends Controller
                         return [
                             'columns' => [$studentColumn, ...$pageDateColumns->all()],
                             'rows' => $studentRowGroup
-                                ->map(fn (array $studentRow): array => [...$studentRow, ...$emptyDateCells])
+                                ->map(function (array $studentRow) use ($emptyDateCells, $attendanceByDate, $dateService): array {
+                                    $cells = $emptyDateCells;
+                                    $studentId = $studentRow['attendance_id'];
+                                    foreach (array_intersect_key($attendanceByDate, $cells) as $key => $attendance) {
+                                        $present = array_key_exists($studentId, $attendance['marked'])
+                                            ? $dateService->normalizeAttendanceState($attendance['marked'][$studentId])
+                                            : ($attendance['checked'] ? true : null);
+                                        $cells[$key] = match ($present) {
+                                            true => 'Anwesend',
+                                            false => 'Abwesend',
+                                            null => '',
+                                        };
+                                    }
+
+                                    return ['student' => $studentRow['student'], ...$cells];
+                                })
                                 ->values()
                                 ->all(),
                         ];
@@ -412,8 +449,26 @@ class TeachingCourseController extends Controller
             })
             ->all();
 
+        $details = collect($detailRows)
+            ->concat($this->courseOverviewEntryDetails($course, $studentRows, $authUser->teaching_show_works !== false))
+            ->sortBy(fn (array $row): string => substr($row['date'], 6).substr($row['date'], 3, 2).substr($row['date'], 0, 2).'|'.$row['student'])
+            ->values()
+            ->all();
+        if ($details !== []) {
+            $tablePages[] = [
+                'columns' => [
+                    ['key' => 'date', 'label' => 'Datum', 'width' => '25mm'],
+                    ['key' => 'student', 'label' => 'Schüler:in', 'width' => '48mm'],
+                    ['key' => 'type', 'label' => 'Eintrag', 'width' => '24mm'],
+                    ['key' => 'result', 'label' => 'Bewertung', 'width' => '28mm'],
+                    ['key' => 'detail', 'label' => 'Unterrichtsinhalt, Arbeit oder Anmerkung', 'width' => '142mm'],
+                ],
+                'rows' => $details,
+            ];
+        }
+
         return $pdfTableGenerator->generate([
-            'title' => "Übersicht Unterricht . {$course->title}",
+            'title' => "Unterrichtsübersicht · {$course->title}",
             'subtitle' => $schoolName,
             'user_name' => $authUser->full_name,
             'print_date_time' => now()->format('d.m.Y · H:i'),
@@ -424,8 +479,48 @@ class TeachingCourseController extends Controller
                 'label' => $schoolName,
                 'title' => $course->title,
                 'subtitle' => 'Übersicht Unterricht',
+                'standard_heading' => true,
             ],
         ])->name(Str::slug($course->title).'-kursuebersicht.pdf');
+    }
+
+    private function courseOverviewEntryDetails(TeachingCourse $course, array $studentRows, bool $worksVisible): Collection
+    {
+        $students = collect($studentRows)->whereNotNull('user_id')->keyBy('user_id');
+        $entries = $course->teachingCourseStudentEntries()
+            ->whereIn('user_id', $students->keys())
+            ->when(
+                $worksVisible,
+                fn ($query) => $query->with(['teachingCourseWork' => fn ($works) => $works->where('teaching_course_id', $course->id)]),
+                fn ($query) => $query->where(fn ($entries) => $entries->whereNull('source')->orWhere('source', '!=', 'course_work')),
+            )
+            ->get();
+        $behaviour = TeachingCourseBehaviourEntry::query()
+            ->where('teaching_course_id', $course->id)
+            ->whereIn('user_id', $students->keys())
+            ->get();
+
+        return $entries->toBase()->concat($behaviour)->map(function (TeachingCourseStudentEntry|TeachingCourseBehaviourEntry $entry) use ($students, $worksVisible): array {
+            $work = $worksVisible && $entry instanceof TeachingCourseStudentEntry ? $entry->teachingCourseWork : null;
+            $student = $students->get($entry->user_id);
+            $description = $entry instanceof TeachingCourseStudentEntry ? $entry->descriptionForPrint() : $entry->description;
+            $result = $entry instanceof TeachingCourseStudentEntry
+                ? (string) ($entry->grade ?? ($work ? 'Offen' : ''))
+                : ($entry->kind === 'notification' ? ($entry->done_date ? 'Erledigt' : 'Offen') : '');
+
+            return [
+                'date' => $entry->date?->format('d.m.Y') ?? '',
+                'student' => trim("{$student['last_name']}, {$student['first_name']}"),
+                'type' => (string) $entry->type,
+                'result' => $result,
+                'detail' => array_values(array_filter([$work?->title, $this->courseOverviewPlainText($description)])),
+            ];
+        });
+    }
+
+    private function courseOverviewPlainText(?string $text): string
+    {
+        return trim(html_entity_decode(strip_tags(preg_replace('/<\/?(?:p|div|li|br)\b[^>]*>/i', ' ', $text ?? '')), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
 
     public function courseGradesPdf(

@@ -74,6 +74,7 @@ class PdfTableGenerator
      *         user_name?: string,
      *         date_time?: string,
      *         comments?: string,
+     *         standard_heading?: bool,
      *     },
      * }  $document
      */

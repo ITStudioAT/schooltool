@@ -276,6 +276,7 @@
 
 <script>
 import { applicationDate, parseLocalDate, scheduledWorkIconColor } from '@/helpers/date'
+import { teachingWorksVisible } from '@/helpers/workOverview'
 import { cancelledCourseDateHours, activeCourseDateHours, isCourseDateHourCancelled } from '@/helpers/courseDateHours'
 import { mapState, mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -1142,6 +1143,8 @@ export default {
             return Boolean((document.body.textContent || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim())
         },
         scheduledWorkDatesForCourse(course) {
+            if (!teachingWorksVisible(this.config)) return []
+
             if (Number(course?.id) !== this.loadedWorkCourseId) return course?.scheduled_work_dates || []
 
             const dateKey = (value) => {

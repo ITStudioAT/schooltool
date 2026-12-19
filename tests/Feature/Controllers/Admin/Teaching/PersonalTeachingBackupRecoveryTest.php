@@ -64,6 +64,61 @@ function recoveryResolveUrl(PersonalTeachingBackup $backup): string
     return '/api/admin/teaching/personal-backup-recovery/'.$backup->id.'/resolve';
 }
 
+test('personal recovery repairs stale group import IDs only with a unique matching account and year', function (string $scenario, bool $canRestore) {
+    $current = Import116::factory()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->year->id,
+        'user_id' => $scenario === 'different account' ? $this->target->id : $this->student->id,
+    ]);
+    $obsoleteId = $current->id + 100000;
+    if ($scenario === 'two existing imports') {
+        Import116::factory()->create([
+            'id' => $obsoleteId,
+            'school_id' => $this->school->id,
+            'schoolyear_id' => $this->year->id,
+            'user_id' => $this->target->id,
+        ]);
+    }
+    $group = UserGroup::query()->create([
+        'school_id' => $this->school->id, 'type' => 'own', 'name' => 'Kurs', 'created_by_user_id' => $this->owner->id,
+        'teaching_course_id' => $this->course->id, 'teaching_course_group_type' => 'students',
+    ]);
+    $referenceId = $scenario === 'stale metadata' ? $current->id : $obsoleteId;
+    $metaId = $scenario === 'stale metadata' ? $obsoleteId : $current->id;
+    $member = UserGroupMember::query()->create([
+        'user_group_id' => $group->id, 'school_id' => $this->school->id,
+        'member_provider' => UserGroupMember::PROVIDER_IMPORT116_STUDENT, 'member_ref' => 'import116.student:'.$referenceId,
+        'linked_user_id' => $this->student->id, 'source_schoolyear_id' => $this->year->id,
+        'meta' => ['import116_id' => $metaId, 'source' => 'fixture'],
+    ]);
+    $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $url = '/api/admin/teaching/personal-backups/'.$backup->id;
+    $review = $this->getJson($url.'/restore-review')->assertOk();
+    expect($member->fresh()->member_ref)->toBe('import116.student:'.$referenceId)
+        ->and($member->fresh()->meta['import116_id'])->toBe($metaId)
+        ->and($member->fresh()->meta['source'])->toBe('fixture');
+
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
+    $restore = $this->postJson($url.'/restore', ['confirm_restore' => true]);
+    if ($canRestore) {
+        $review->assertJsonPath('data.reference_error', null);
+        $restore->assertOk();
+        expect($member->fresh()->member_ref)->toBe('import116.student:'.$current->id)
+            ->and($member->fresh()->meta['import116_id'])->toBe($current->id)
+            ->and($member->fresh()->meta['source'])->toBe('fixture')
+            ->and($member->fresh()->linked_user_id)->toBe($this->student->id);
+    } else {
+        expect($review->json('data.reference_error'))->toContain('widersprüchliche Zuordnung');
+        $restore->assertUnprocessable();
+        expect($member->fresh()->member_ref)->toBe('import116.student:'.$referenceId);
+    }
+})->with([
+    'stale reference' => ['stale reference', true],
+    'stale metadata' => ['stale metadata', true],
+    'different linked account' => ['different account', false],
+    'two existing imports' => ['two existing imports', false],
+]);
+
 test('admin can approve a deleted student and restore grades attendance work groups without changing accounts', function (string $submissionDisk, string $targetDisk) {
     config(['filesystems.teaching_work_submissions' => $submissionDisk]);
     Storage::fake(TeachingWorkSubmissions::OVH_DISK);

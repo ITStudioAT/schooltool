@@ -904,6 +904,7 @@
 <script>
 import { comparePersonNames } from '@/helpers/personNames'
 import { teachingSemesterCount } from '@/helpers/teachingSemester'
+import { teachingWorksVisible, visibleTeachingEntries } from '@/helpers/workOverview'
 import CourseStudentNotes from './CourseStudentNotes.vue'
 import CourseStudentFiles from './CourseStudentFiles.vue'
 import CourseStudentIndicators from './CourseStudentIndicators.vue'
@@ -991,9 +992,12 @@ export default {
             return { course: String(this.selected_course.id), panel: 'students', student_account: String(this.selected_course_student.user_id) }
         },
         calculationsEnabled() {
-            return this.teachingStore?.settings?.teaching_calculations_enabled !== false
+            return this.worksVisible !== false && this.teachingStore?.settings?.teaching_calculations_enabled !== false
         },
         ...mapWritableState(useAdminStore, ['action', 'action_2', 'config']),
+        worksVisible() {
+            return teachingWorksVisible(this.config)
+        },
         ...mapWritableState(useCourseStore, ['selected_course', 'selected_course_id', 'selected_course_student', 'show_works', 'show_infos', 'show_dates', 'students_sort_mode']),
         ...mapWritableState(useCourseDateStore, ['selected_courseDate']),
         ...mapWritableState(useCourseStudentEntryStore, ['entries']),
@@ -1203,12 +1207,13 @@ export default {
             return !!countBoundary && !!displayBoundary && countBoundary !== displayBoundary
         },
         filteredEntries() {
-            if (this.semesterCount === 1) return this.entries || []
+            const entries = visibleTeachingEntries(this.entries, this.worksVisible)
+            if (this.semesterCount === 1) return entries
             const semester = this.activeSemester
-            if (!semester || semester === 3) return this.entries || []
+            if (!semester || semester === 3) return entries
             const boundary = this.displaySem2Boundary()
-            if (!boundary) return this.entries || []
-            return (this.entries || []).filter((entry) => {
+            if (!boundary) return entries
+            return entries.filter((entry) => {
                 if (!entry.date) return true
                 const d = this.normalizeDateKey(entry.date)
                 if (!d) return true

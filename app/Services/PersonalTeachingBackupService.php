@@ -17,9 +17,7 @@ use Throwable;
 
 class PersonalTeachingBackupService
 {
-    public const MAX_PAYLOAD_BYTES = 50 * 1024 * 1024;
-
-    private const MAX_FILE_BYTES = 25 * 1024 * 1024;
+    private const INLINE_ATTACHMENT_BYTES = 64 * 1024 * 1024;
 
     private const FILE_REFERENCE_KEYS = ['table' => true, 'id' => true, 'column' => true, 'disk' => true];
 
@@ -74,14 +72,24 @@ class PersonalTeachingBackupService
         private PersonalTeachingBackupRecoveryService $recovery,
         private TeachingFileRollback $fileRollback,
         private PersonalTeachingBackupStorage $backups,
+        private PersonalTeachingBackupArchive $archives,
     ) {}
 
     public function create(User $user): PersonalTeachingBackup
     {
-        return $this->backups->create($user, function (User $owner): PersonalTeachingBackup {
-            $payload = $this->snapshot($owner);
+        return $this->backups->create($user, function (User $owner, int $remainingBytes): PersonalTeachingBackup {
+            $payload = $this->snapshotMetadata($owner);
+            $references = $this->fileReferences($payload['tables'], (int) $owner->school_id);
+            $inlineBudget = min(self::INLINE_ATTACHMENT_BYTES, $this->rawInlineBudget($remainingBytes));
+            $payload['files'] = $this->inlineFiles($references, $inlineBudget);
+            $createdAt = now();
+            if ($payload['files'] === null) {
+                $payload['version'] = 2;
+                $payload = $this->archives->create($payload, $references, $this->openFile(...), $createdAt->toISOString(), $remainingBytes);
+            }
+            $this->validatePayload($owner, $payload, $payload['tables']);
 
-            return new PersonalTeachingBackup([
+            $backup = new PersonalTeachingBackup([
                 'payload' => $payload,
                 'summary' => [
                     'courses' => count($payload['tables']['teaching_courses']),
@@ -90,28 +98,32 @@ class PersonalTeachingBackupService
                     'records' => array_sum(array_map('count', $payload['tables'])),
                     'files' => count($payload['files']),
                     'schoolyears' => collect($payload['tables'])->flatten(1)->pluck('schoolyear_id')->filter()->unique()->count(),
-                ],
+                ] + (isset($payload['archive']) ? ['archive_bytes' => $payload['archive']['size_bytes']] : []),
             ]);
+            $backup->created_at = $createdAt;
+
+            return $backup;
         });
     }
 
     /** @return array<string, mixed> */
-    public function snapshot(User $user): array
+    public function snapshot(User $user, ?int $remainingBytes = null): array
+    {
+        $payload = $this->snapshotMetadata($user);
+        $payload['files'] = $this->inlineFiles($this->fileReferences($payload['tables'], (int) $user->school_id),
+            $this->rawInlineBudget($remainingBytes ?? $this->backups->limits()['bytes']));
+        $this->backups->ensureSpace($payload['files'] !== null);
+        $this->validatePayload($user, $payload, $payload['tables']);
+
+        return $payload;
+    }
+
+    private function snapshotMetadata(User $user): array
     {
         abort_unless($user->school_id, 403);
         $tables = $this->currentTables($user);
-        $files = [];
-        $fileBytes = 0;
-        foreach ($this->fileReferences($tables, (int) $user->school_id) as $file) {
-            $content = $this->readFile($file, $fileBytes);
-            $this->assertPortalSubmissionIntegrity($file, $content);
-            $files[] = array_intersect_key($file, self::FILE_REFERENCE_KEYS) + [
-                'content' => base64_encode($content),
-                'sha256' => hash('sha256', $content),
-            ];
-        }
 
-        $payload = [
+        return [
             'version' => 1,
             'user_id' => (int) $user->id,
             'school_id' => (int) $user->school_id,
@@ -119,15 +131,42 @@ class PersonalTeachingBackupService
                 array_values(array_intersect(self::SETTINGS, Schema::getColumnListing('users'))),
             ),
             'tables' => $tables,
-            'files' => $files,
             'identities' => $this->identities($user, $tables),
         ];
-        if (strlen(json_encode($payload, JSON_THROW_ON_ERROR)) > self::MAX_PAYLOAD_BYTES) {
-            $this->invalid('Die Unterrichtsdaten überschreiten die Sicherungsgrenze von 50 MiB. Es wurde keine unvollständige Sicherung angelegt.');
-        }
-        $this->validatePayload($user, $payload, $tables);
+    }
 
-        return $payload;
+    private function rawInlineBudget(int $remainingBytes): int
+    {
+        // Attachment data and the encrypted snapshot are both Base64 encoded.
+        return intdiv(intdiv($remainingBytes, 4) * 3, 4) * 3;
+    }
+
+    private function inlineFiles(array $references, int $remaining): ?array
+    {
+        $files = [];
+        foreach ($references as $file) {
+            [$stream, $size] = $this->openFile($file);
+            try {
+                if ($size > $remaining) {
+                    return null;
+                }
+                $content = stream_get_contents($stream, $size + 1);
+                if ($content === false || strlen($content) !== $size) {
+                    $this->invalid('Eine Unterrichtsdatei hat sich während der Sicherung geändert. Bitte erstellen Sie die Sicherung erneut.');
+                }
+            } finally {
+                fclose($stream);
+            }
+            $remaining -= $size;
+            $this->assertPortalSubmissionIntegrity($file, $content);
+            $files[] = array_intersect_key($file, self::FILE_REFERENCE_KEYS) + [
+                'content' => base64_encode($content),
+                'sha256' => hash('sha256', $content),
+            ];
+            unset($content);
+        }
+
+        return $files;
     }
 
     /** @param array<string, array<int, array<string, mixed>>> $tables
@@ -179,7 +218,15 @@ class PersonalTeachingBackupService
             $this->validatePayload($lockedUser, $payload, $current, $source['tables']);
             $tables = $payload['tables'];
             $this->assertNoExternalDependents($current, $tables);
-            $this->restoreFiles($tables, $payload['files']);
+            if ($source['version'] === 2) {
+                $this->archives->restore($source, function (int $index, $stream) use (&$tables, $payload): void {
+                    $this->restoreFile($tables, $payload['files'][$index], $stream);
+                });
+            } else {
+                foreach ($payload['files'] as $file) {
+                    $this->restoreFile($tables, $file, base64_decode($file['content'], true));
+                }
+            }
             $exportKeys = DB::table('teaching_curricula')->whereIn('id', array_column($current['teaching_curricula'], 'id'))->pluck('export_key', 'id');
             foreach (array_reverse(array_keys($current)) as $table) {
                 DB::table($table)->whereIn('id', array_column($current[$table], 'id'))->delete();
@@ -279,7 +326,7 @@ class PersonalTeachingBackupService
     {
         $this->sharedReferenceChecks = [];
         $requiredSettings = array_diff(self::SETTINGS, ['teaching_curricula_enabled', 'teaching_show_attendance']);
-        if (($payload['version'] ?? null) !== 1 || ($payload['user_id'] ?? null) !== (int) $user->id || ($payload['school_id'] ?? null) !== (int) $user->school_id
+        if (! in_array($payload['version'] ?? null, [1, 2], true) || ($payload['user_id'] ?? null) !== (int) $user->id || ($payload['school_id'] ?? null) !== (int) $user->school_id
             || ! is_array($payload['tables'] ?? null) || array_keys($payload['tables']) !== array_keys($current)
             || ! is_array($payload['settings'] ?? null) || array_diff(array_keys($payload['settings']), self::SETTINGS) !== [] || array_diff($requiredSettings, array_keys($payload['settings'])) !== []
             || ! is_array($payload['files'] ?? null)) {
@@ -330,9 +377,23 @@ class PersonalTeachingBackupService
         }
         foreach ($expectedFiles as $index => $expected) {
             $file = $payload['files'][$index] ?? [];
+            if (array_intersect_key($file, self::FILE_REFERENCE_KEYS) !== array_intersect_key($expected, self::FILE_REFERENCE_KEYS)) {
+                $this->invalid('Die Sicherung enthält eine unvollständige oder beschädigte Datei.');
+            }
+            if ($payload['version'] === 2) {
+                if (! is_int($file['size_bytes'] ?? null) || $file['size_bytes'] < 0 || ! is_string($file['sha256'] ?? null)
+                    || preg_match('/\A[0-9a-f]{64}\z/', $file['sha256']) !== 1
+                    || ! TeachingWorkSubmissions::matchesIntegrity([
+                        'sha256' => $expected['_expected_sha256'] ?? null,
+                        'size' => $expected['_expected_size'] ?? null,
+                    ], $file['size_bytes'], $file['sha256'])) {
+                    $this->invalid('Die Sicherung enthält eine unvollständige oder beschädigte Datei.');
+                }
+
+                continue;
+            }
             $content = is_string($file['content'] ?? null) ? base64_decode($file['content'], true) : false;
-            if ($content === false || ! hash_equals(hash('sha256', $content), (string) ($file['sha256'] ?? ''))
-                || array_intersect_key($file, self::FILE_REFERENCE_KEYS) !== array_intersect_key($expected, self::FILE_REFERENCE_KEYS)) {
+            if ($content === false || ! hash_equals(hash('sha256', $content), (string) ($file['sha256'] ?? ''))) {
                 $this->invalid('Die Sicherung enthält eine unvollständige oder beschädigte Datei.');
             }
             $this->assertPortalSubmissionIntegrity($expected, $content);
@@ -531,8 +592,8 @@ class PersonalTeachingBackupService
         }
     }
 
-    /** @param array{table:string,id:int,column:string,disk:string,path:string,_canonical_local?:true} $file */
-    private function readFile(array $file, int &$fileBytes): string
+    /** @return array{resource, int} */
+    private function openFile(array $file): array
     {
         $path = $file['path'];
         if ($file['disk'] === '' && str_starts_with($path, 'app/private/')) {
@@ -549,25 +610,10 @@ class PersonalTeachingBackupService
                     if ($file['_canonical_local'] ?? false) {
                         app(TeachingSynchronisationFiles::class)->assertCanonicalFile($storage->path($path), $storage->path(''));
                     }
-                    if ($fileBytes + $storage->size($path) > self::MAX_FILE_BYTES) {
-                        $this->invalid('Die Unterrichtsdateien überschreiten zusammen die Sicherungsgrenze von 25 MiB. Es wurde keine unvollständige Sicherung angelegt.');
-                    }
+                    $fileSize = $storage->size($path);
                     $stream = $storage->readStream($path);
-                    if (! is_resource($stream)) {
-                        continue;
-                    }
-                    try {
-                        $content = stream_get_contents($stream, self::MAX_FILE_BYTES - $fileBytes + 1);
-                    } finally {
-                        fclose($stream);
-                    }
-                    if (is_string($content)) {
-                        $fileBytes += strlen($content);
-                        if ($fileBytes > self::MAX_FILE_BYTES) {
-                            $this->invalid('Die Unterrichtsdateien überschreiten zusammen die Sicherungsgrenze von 25 MiB. Für größere Datenbestände steht die Schuldatensicherung zur Verfügung.');
-                        }
-
-                        return $content;
+                    if (is_resource($stream)) {
+                        return [$stream, $fileSize];
                     }
                 }
             } catch (ValidationException $exception) {
@@ -579,69 +625,65 @@ class PersonalTeachingBackupService
         $this->invalid('Eine Unterrichtsdatei fehlt oder kann nicht gelesen werden. Es wurde keine unvollständige Sicherung angelegt.');
     }
 
-    /** @param array<string, array<int, array<string, mixed>>> $tables
-     * @param  array<int, array<string, mixed>>  $files
-     */
-    private function restoreFiles(array &$tables, array $files): void
+    /** @param resource|string $content */
+    private function restoreFile(array &$tables, array $file, $content): void
     {
-        foreach ($files as $file) {
-            $isPortal = $file['table'] === 'teaching_course_works' && str_starts_with($file['column'], 'status.portal_submissions.');
-            $isSokrates = $file['table'] === 'teaching_course_student_entries' && $file['column'] === 'sokrates_pdf_path';
-            $disk = ($isPortal || $isSokrates) ? TeachingWorkSubmissions::writeDisk() : 'local';
-            $directory = 'teaching/personal_restores/';
-            if ($isPortal) {
-                $work = collect($tables['teaching_course_works'])->firstWhere('id', $file['id']);
-                $course = collect($tables['teaching_courses'])->firstWhere('id', $work['teaching_course_id']);
-                $status = is_array($work['status']) ? $work['status'] : json_decode($work['status'], true, flags: JSON_THROW_ON_ERROR);
-                $studentId = (int) data_get($status, substr($file['column'], strlen('status.'), -strlen('.file_path')).'.student_id');
-                $directory = $studentId > 0 ? TeachingStudentFiles::submissionDirectory((int) $course['school_id'], $studentId, (int) $work['id']).'/'
-                    : "teaching/work_submissions/{$course['school_id']}/restored/";
+        $isPortal = $file['table'] === 'teaching_course_works' && str_starts_with($file['column'], 'status.portal_submissions.');
+        $isSokrates = $file['table'] === 'teaching_course_student_entries' && $file['column'] === 'sokrates_pdf_path';
+        $disk = ($isPortal || $isSokrates) ? TeachingWorkSubmissions::writeDisk() : 'local';
+        $directory = 'teaching/personal_restores/';
+        if ($isPortal) {
+            $work = collect($tables['teaching_course_works'])->firstWhere('id', $file['id']);
+            $course = collect($tables['teaching_courses'])->firstWhere('id', $work['teaching_course_id']);
+            $status = is_array($work['status']) ? $work['status'] : json_decode($work['status'], true, flags: JSON_THROW_ON_ERROR);
+            $studentId = (int) data_get($status, substr($file['column'], strlen('status.'), -strlen('.file_path')).'.student_id');
+            $directory = $studentId > 0 ? TeachingStudentFiles::submissionDirectory((int) $course['school_id'], $studentId, (int) $work['id']).'/'
+                : "teaching/work_submissions/{$course['school_id']}/restored/";
+        }
+        if ($isSokrates) {
+            $entry = collect($tables['teaching_course_student_entries'])->firstWhere('id', $file['id']);
+            $course = collect($tables['teaching_courses'])->firstWhere('id', $entry['teaching_course_id']);
+            $directory = TeachingSokratesPdf::directory((int) $course['school_id'], (int) $entry['user_id'], (int) $entry['id'], $entry['type'] ?? null).'/';
+        }
+        $path = $file['column'] === 'materials.archive_path' ? 'teaching/imported_curricula/'.Str::uuid().'.zip'
+            : $directory.Str::uuid().($isSokrates ? '.pdf' : '');
+        $this->fileRollback->track($disk, $path);
+        if (! Storage::disk($disk)->put($path, $content, ['visibility' => 'private'])) {
+            $this->invalid('Eine Datei konnte nicht wiederhergestellt werden.');
+        }
+        foreach ($tables[$file['table']] as &$row) {
+            if ((int) $row['id'] !== $file['id']) {
+                continue;
             }
             if ($isSokrates) {
-                $entry = collect($tables['teaching_course_student_entries'])->firstWhere('id', $file['id']);
-                $course = collect($tables['teaching_courses'])->firstWhere('id', $entry['teaching_course_id']);
-                $directory = TeachingSokratesPdf::directory((int) $course['school_id'], (int) $entry['user_id'], (int) $entry['id'], $entry['type'] ?? null).'/';
-            }
-            $path = $file['column'] === 'materials.archive_path' ? 'teaching/imported_curricula/'.Str::uuid().'.zip'
-                : $directory.Str::uuid().($isSokrates ? '.pdf' : '');
-            $this->fileRollback->track($disk, $path);
-            if (! Storage::disk($disk)->put($path, base64_decode($file['content'], true), ['visibility' => 'private'])) {
-                $this->invalid('Eine Datei konnte nicht wiederhergestellt werden.');
-            }
-            foreach ($tables[$file['table']] as &$row) {
-                if ((int) $row['id'] !== $file['id']) {
-                    continue;
+                $row['sokrates_pdf_path'] = $path;
+                $row['sokrates_pdf_disk'] = $disk;
+            } elseif ($file['column'] === 'materials.archive_path') {
+                $materials = json_decode($row['materials'], true, 512, JSON_THROW_ON_ERROR);
+                $materials['archive_path'] = $path;
+                $row['materials'] = json_encode($materials, JSON_THROW_ON_ERROR);
+            } elseif ($file['table'] === 'teaching_course_works' && str_starts_with($file['column'], 'status.assignment_mail.')) {
+                $status = is_array($row['status']) ? $row['status'] : json_decode($row['status'], true, 512, JSON_THROW_ON_ERROR);
+                $refs = TeachingWorkAssignmentMail::artifactReferences($status);
+                $key = substr($file['column'], strlen('status.'), -strlen('.file_path'));
+                if (! isset($refs[$key])) {
+                    $this->invalid('Unbekannte Dateizuordnung der E-Mail-Vorbereitung.');
                 }
-                if ($isSokrates) {
-                    $row['sokrates_pdf_path'] = $path;
-                    $row['sokrates_pdf_disk'] = $disk;
-                } elseif ($file['column'] === 'materials.archive_path') {
-                    $materials = json_decode($row['materials'], true, 512, JSON_THROW_ON_ERROR);
-                    $materials['archive_path'] = $path;
-                    $row['materials'] = json_encode($materials, JSON_THROW_ON_ERROR);
-                } elseif ($file['table'] === 'teaching_course_works' && str_starts_with($file['column'], 'status.assignment_mail.')) {
-                    $status = is_array($row['status']) ? $row['status'] : json_decode($row['status'], true, 512, JSON_THROW_ON_ERROR);
-                    $refs = TeachingWorkAssignmentMail::artifactReferences($status);
-                    $key = substr($file['column'], strlen('status.'), -strlen('.file_path'));
-                    if (! isset($refs[$key])) {
-                        $this->invalid('Unbekannte Dateizuordnung der E-Mail-Vorbereitung.');
-                    }
-                    data_set($status, $key.'.file_path', $path);
-                    $row['status'] = json_encode($status, JSON_THROW_ON_ERROR);
-                } elseif ($file['table'] === 'teaching_course_works' && preg_match('/\Astatus\.(evaluation_pdfs|dispatch_logs|student_task_files|portal_submissions)\.(\d+)\.file_path\z/', $file['column'], $match)) {
-                    $status = is_array($row['status']) ? $row['status'] : json_decode($row['status'], true, 512, JSON_THROW_ON_ERROR);
-                    $status[$match[1]][(int) $match[2]]['file_path'] = $path;
-                    $status[$match[1]][(int) $match[2]]['storage_disk'] = $disk;
-                    $row['status'] = json_encode($status, JSON_THROW_ON_ERROR);
-                } else {
-                    $row['file_path'] = $path;
-                    if ($file['table'] === 'teaching_curriculum_documents') {
-                        $row['storage_disk'] = 'local';
-                    }
+                data_set($status, $key.'.file_path', $path);
+                $row['status'] = json_encode($status, JSON_THROW_ON_ERROR);
+            } elseif ($file['table'] === 'teaching_course_works' && preg_match('/\Astatus\.(evaluation_pdfs|dispatch_logs|student_task_files|portal_submissions)\.(\d+)\.file_path\z/', $file['column'], $match)) {
+                $status = is_array($row['status']) ? $row['status'] : json_decode($row['status'], true, 512, JSON_THROW_ON_ERROR);
+                $status[$match[1]][(int) $match[2]]['file_path'] = $path;
+                $status[$match[1]][(int) $match[2]]['storage_disk'] = $disk;
+                $row['status'] = json_encode($status, JSON_THROW_ON_ERROR);
+            } else {
+                $row['file_path'] = $path;
+                if ($file['table'] === 'teaching_curriculum_documents') {
+                    $row['storage_disk'] = 'local';
                 }
             }
-            unset($row);
         }
+        unset($row);
     }
 
     private function invalid(string $message = 'Die Sicherung ist ungültig oder gehört nicht zu diesem Benutzer und dieser Schule.'): never

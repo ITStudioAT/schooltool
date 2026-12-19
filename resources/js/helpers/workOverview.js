@@ -78,3 +78,12 @@ export function workGradesVisible(work) {
     const status = work?.status ?? {}
     return !Object.hasOwn(status, 'grade_visibility') || status.grade_visibility?.visible === true
 }
+
+export function teachingWorksVisible(config) {
+    return config?.user?.teaching_show_works !== false
+}
+
+export function visibleTeachingEntries(entries, worksVisible) {
+    const courseEntries = entries || []
+    return worksVisible === false ? courseEntries.filter(entry => entry?.source !== 'course_work') : courseEntries
+}

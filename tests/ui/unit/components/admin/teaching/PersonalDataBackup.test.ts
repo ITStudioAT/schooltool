@@ -5,7 +5,7 @@ import PersonalDataBackup from '@/pages/admin/teaching/settings/components/Perso
 import PersonalBackupRecovery from '@/pages/admin/teaching/settings/components/PersonalBackupRecovery.vue'
 import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
 
-vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
+vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }))
 
 const backup = { id: 17, created_at: '2026-09-10T10:00:00Z', summary: { courses: 2 }, mail_message: 'E-Mail versendet.' }
 const review = {
@@ -131,16 +131,13 @@ describe('Personal teaching backups', () => {
         const file = new File(['encrypted'], 'unterricht.schooltool')
         wrapper.vm.file = file
         await wrapper.vm.$nextTick()
-        vi.mocked(axios.post).mockResolvedValue({ data: { data: { ...backup, id: 19 } } })
+        vi.mocked(axios.put).mockResolvedValue({ data: { data: { ...backup, id: 19 } } })
         await button('Sicherungsdatei hochladen').trigger('click')
         await flushPromises()
 
-        expect(axios.post).toHaveBeenCalledTimes(1)
-        const [url, form] = vi.mocked(axios.post).mock.calls[0]
-        expect(url).toBe('/api/admin/teaching/personal-backups/import')
-        const uploaded = (form as FormData).get('backup') as File
-        expect(uploaded.name).toBe('unterricht.schooltool')
-        expect(await uploaded.text()).toBe('encrypted')
+        expect(axios.put).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backups/import', file, {
+            headers: { 'Content-Type': 'application/octet-stream', 'X-Schooltool-Backup-Length': String(file.size) },
+        })
         expect(go).not.toHaveBeenCalled()
         expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
         wrapper.unmount()

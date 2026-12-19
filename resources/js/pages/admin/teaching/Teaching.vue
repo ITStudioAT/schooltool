@@ -321,6 +321,7 @@
                         </section>
                     </v-col>
                     <WarningReports
+                        :works-visible="teachingWorksVisible(config)"
                         :school-id="config?.selected_school?.id"
                         :schoolyear="config?.selected_schoolyear"
                         :semester="currentSemesterStats?.semester ?? 1" />
@@ -347,6 +348,7 @@ import { useSchoolHourStore } from '@/stores/admin/teaching/SchoolHourStore'
 import { applicationDate, parseLocalDate, viennaDateTimeIso } from '@/helpers/date'
 import { activeCourseDateHours } from '@/helpers/courseDateHours'
 import { isInTeachingSemester, teachingCourseMatchesSchoolyear, teachingDateKey } from '@/helpers/teachingSemester'
+import { teachingWorksVisible } from '@/helpers/workOverview'
 import { administration as teachingAdministration } from '@/routes/admin/teaching'
 import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
 import TeachingDueReminders from './overview/components/TeachingDueReminders.vue'
@@ -946,6 +948,7 @@ export default {
     },
 
     methods: {
+        teachingWorksVisible,
         restoreCourseFromRoute(courses) {
             if (this._urlRestored || !Array.isArray(courses) || !courses.length) return
 

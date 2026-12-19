@@ -22,9 +22,9 @@ class TeachingStudentPerformancePdfService
         return $this->downloadCourse($course, $courseStudent);
     }
 
-    public function downloadCourse(TeachingCourse $course, ?TeachingCourseStudent $courseStudent = null): Responsable
+    public function downloadCourse(TeachingCourse $course, ?TeachingCourseStudent $courseStudent = null, bool $worksVisible = true): Responsable
     {
-        $reports = $this->reportsForCourse($course, $courseStudent);
+        $reports = $this->reportsForCourse($course, $courseStudent, $worksVisible);
 
         $filename = $courseStudent
             ? Str::slug($reports[0]['course_title'] !== '' ? $reports[0]['course_title'] : 'kurs', '_')
@@ -41,7 +41,7 @@ class TeachingStudentPerformancePdfService
     /**
      * @return array<int, array<string, mixed>>
      */
-    private function reportsForCourse(TeachingCourse $course, ?TeachingCourseStudent $courseStudent = null): array
+    private function reportsForCourse(TeachingCourse $course, ?TeachingCourseStudent $courseStudent = null, bool $worksVisible = true): array
     {
         $course->loadMissing([
             'school:id,long_name,short_name',
@@ -78,13 +78,14 @@ class TeachingStudentPerformancePdfService
             ])])
             : $this->activeCourseStudents($course);
 
-        $calculated = $course->teaching_entry_area_id && $course->calculationsEnabled()
+        $calculated = $worksVisible && $course->teaching_entry_area_id && $course->calculationsEnabled()
             ? collect(app(TeachingCourseEvaluationService::class)->report($course, 3)['students'])->keyBy('course_student_id')
             : collect();
+        $detailed = $courseStudent !== null;
 
         return $courseStudents
-            ->map(function (TeachingCourseStudent $student) use ($course, $worksByType, $semesterCount, $semesterTwoStart, $calculated): array {
-                $report = $this->buildReport($course, $student, $worksByType, $semesterCount, $semesterTwoStart);
+            ->map(function (TeachingCourseStudent $student) use ($course, $worksByType, $semesterCount, $semesterTwoStart, $calculated, $worksVisible, $detailed): array {
+                $report = $this->buildReport($course, $student, $worksByType, $semesterCount, $semesterTwoStart, $worksVisible, $detailed);
                 $personal = $calculated->get($student->id);
                 $report['points_adjustments'] = $this->pointsAdjustments($personal);
 
@@ -103,9 +104,11 @@ class TeachingStudentPerformancePdfService
         TeachingCourseStudent $courseStudent,
         array $worksByType,
         int $semesterCount,
-        ?string $semesterTwoStart
+        ?string $semesterTwoStart,
+        bool $worksVisible,
+        bool $detailed,
     ): array {
-        $groupStudentsByWork = $courseStudent->user_id
+        $groupStudentsByWork = $worksVisible && $courseStudent->user_id
             ? TeachingCourseWorkGroupStudent::query()
                 ->where('teaching_course_id', $course->id)
                 ->where('user_id', $courseStudent->user_id)
@@ -113,14 +116,15 @@ class TeachingStudentPerformancePdfService
                 ->keyBy('teaching_course_work_id')
             : collect();
 
-        $entries = $this->entriesForCourseStudent($course, $courseStudent)
-            ->map(function (TeachingCourseStudentEntry $entry) use ($worksByType, $semesterCount, $semesterTwoStart, $groupStudentsByWork): array {
+        $entries = $this->entriesForCourseStudent($course, $courseStudent, $worksVisible)
+            ->map(function (TeachingCourseStudentEntry $entry) use ($worksByType, $semesterCount, $semesterTwoStart, $groupStudentsByWork, $worksVisible, $detailed): array {
                 $type = trim((string) $entry->type);
                 $workName = trim((string) ($worksByType[$type] ?? ''));
 
                 $workKind = '';
-                if ($entry->teachingCourseWork) {
-                    if ($entry->teachingCourseWork->is_group_work) {
+                $work = $worksVisible ? $entry->teachingCourseWork : null;
+                if ($work) {
+                    if ($work->is_group_work) {
                         $groupStudent = $groupStudentsByWork->get($entry->teaching_course_work_id);
                         $gradingLabel = $groupStudent && $groupStudent->uses_individual_grades
                             ? 'Einzelbewertung'
@@ -138,9 +142,9 @@ class TeachingStudentPerformancePdfService
                     'semester' => $this->semesterForDate($entry->date?->toDateString(), $semesterCount, $semesterTwoStart),
                     'type' => $type,
                     'type_label' => implode(' - ', $typeParts),
-                    'work_title' => trim((string) ($entry->teachingCourseWork?->title ?? '')),
+                    'work_title' => trim((string) ($work?->title ?? '')),
                     'grade' => trim((string) ($entry->grade ?? '')),
-                    'description' => trim((string) ($entry->description ?? '')),
+                    'description' => $entry->descriptionForPrint($detailed),
                 ];
             })
             ->groupBy('semester')
@@ -186,14 +190,18 @@ class TeachingStudentPerformancePdfService
     /**
      * @return Collection<int, TeachingCourseStudentEntry>
      */
-    private function entriesForCourseStudent(TeachingCourse $course, TeachingCourseStudent $courseStudent): Collection
+    private function entriesForCourseStudent(TeachingCourse $course, TeachingCourseStudent $courseStudent, bool $worksVisible): Collection
     {
         if (! $courseStudent->user_id) {
             return collect();
         }
 
         return TeachingCourseStudentEntry::query()
-            ->with('teachingCourseWork:id,title,is_group_work')
+            ->when(
+                $worksVisible,
+                fn ($query) => $query->with('teachingCourseWork:id,title,is_group_work'),
+                fn ($query) => $query->where(fn ($entries) => $entries->whereNull('source')->orWhere('source', '!=', 'course_work')),
+            )
             ->where('teaching_course_id', $course->id)
             ->where('user_id', $courseStudent->user_id)
             ->orderBy('date')

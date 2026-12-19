@@ -160,7 +160,7 @@
                                 v-for="student in visibleCourseStudents"
                                 :key="student.id"
                                 :link="false">
-                                <div class="student-row ga-2 w-100" :class="[{ 'student-row--canceled': isStudentCanceled(student) }, showPerformances && !show_bulk_entry ? 'student-row--performances' : 'd-flex flex-wrap align-center']">
+                                <div class="student-row ga-2 w-100" :class="[{ 'student-row--canceled': isStudentCanceled(student), 'student-row--v4': v4Layout }, showPerformances && !show_bulk_entry ? 'student-row--performances' : 'd-flex flex-wrap align-center']">
                                     <v-checkbox
                                         v-if="show_bulk_entry"
                                         v-model="bulk_entry_form.student_ids"
@@ -195,20 +195,21 @@
                                                     :aria-label="`Zugehörige Dateien von ${student.first_name} ${student.last_name}`"
                                                     @click.stop="$refs.studentNotes.openFiles(student)" />
                                                 <v-btn v-if="v4Layout && student.course_student_id" variant="tonal" color="primary"
-                                                    size="small" height="44" class="text-none" prepend-icon="mdi-pencil-outline" aria-haspopup="dialog"
+                                                    size="small" height="32" class="text-none" prepend-icon="mdi-pencil-outline" aria-haspopup="dialog"
                                                     :aria-label="`Noten für ${student.first_name} ${student.last_name} erfassen`"
                                                     @click.stop="openGrades(student, $event)">Noten</v-btn>
                                                 <v-btn
                                                     v-if="canImpersonateStudents && canOpenCourseStudentAccount(student, config?.user?.id)"
                                                     size="x-small"
-                                                    variant="tonal"
+                                                    :variant="v4Layout ? 'text' : 'tonal'"
                                                     color="primary"
-                                                    prepend-icon="mdi-account-switch"
+                                                    :icon="v4Layout ? 'mdi-account-switch' : undefined"
+                                                    :prepend-icon="v4Layout ? undefined : 'mdi-account-switch'"
                                                     :aria-label="`Account von ${student.first_name} ${student.last_name} öffnen`"
-                                                    :title="student.user_id ? 'Als Schüler anmelden' : 'Kein verknüpfter Account vorhanden'"
+                                                    :title="student.user_id ? 'Account öffnen' : 'Kein verknüpfter Account vorhanden'"
                                                     :loading="impersonatingStudentId !== null && impersonatingStudentId === student.user_id"
                                                     :disabled="!student.user_id || impersonatingStudentId !== null || hasUnsavedAttendanceChanges || show_bulk_entry"
-                                                    @click.stop="impersonateStudent(student)">Account öffnen</v-btn>
+                                                    @click.stop="impersonateStudent(student)"><template v-if="!v4Layout">Account öffnen</template></v-btn>
                                                 <CourseStudentIndicators v-if="!hasInactiveAccount(student) && studentForSelectedSemester(student).stars.length" :student="studentForSelectedSemester(student)" :course-id="selected_course.id" stars-only
                                                     @select="$refs.studentNotes.open(student, $event)" />
                                                 <v-icon
@@ -233,6 +234,7 @@
                                                 :course-id="selected_course.id" :membership-id="student.course_student_id"
                                                 :warnings="earlyWarnings.get(String(student.user_id))" editable
                                                 @open="(entry, event) => openPerformanceEntry(student, { source: 'assessment', id: entry.id }, event)" />
+                                            <div class="student-meta">
                                             <div v-if="studentEmailText(student)" class="student-meta-line text-caption text-medium-emphasis d-flex align-center ga-1">
                                                 {{ studentEmailText(student) }}
                                                 <v-icon
@@ -260,6 +262,7 @@
                                                 <v-icon size="13">mdi-login-variant</v-icon>
                                                 Letzte Anmeldung: {{ studentLastLoginText(student) }}
                                             </div>
+                                            </div>
                                         </div>
                                         <v-chip v-if="isStudentCanceled(student)" size="x-small" variant="tonal" color="warning">
                                             Storniert{{ student.canceled_at ? `: ${formatCanceledAt(student.canceled_at)}` : '' }}
@@ -268,6 +271,7 @@
                                     <CourseStudentPerformance
                                         v-if="!show_bulk_entry && (showPerformances || canCreateEntry(student))"
                                         :show-performances="showPerformances"
+                                        :works-visible="worksVisible"
                                         :hide-early-warnings="earlyWarnings.has(String(student.user_id))"
                                         :open-entry="openPerformanceEntry"
                                         :student="student"
@@ -398,6 +402,7 @@ import { studentLoginDates } from '@/actions/App/Http/Controllers/Admin/Teaching
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { parseLocalDate } from '@/helpers/date'
 import { isInTeachingSemester, teachingSemesterCount, teachingCourseMatchesSchoolyear, teachingPerformanceDateScope, teachingStarDateScope } from '@/helpers/teachingSemester'
+import { teachingWorksVisible, visibleTeachingEntries } from '@/helpers/workOverview'
 import { attendanceChecked, attendancePercentage, attendanceState } from '@/helpers/courseAttendance'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
@@ -547,6 +552,9 @@ export default {
                 ?? this.settings?.teaching_show_calculated_grade) === true
         },
         ...mapWritableState(useAdminStore, ['action', 'action_2', 'config']),
+        worksVisible() {
+            return teachingWorksVisible(this.config)
+        },
         ...mapWritableState(useImport116Store, ['import116_students']),
         ...mapWritableState(useCourseStore, ['courses', 'classes', 'selected_course', 'selected_course_id', 'selected_course_student', 'show_students', 'uses_entry_areas_for_grading_schema']),
         ...mapWritableState(useCourseDateStore, ['selected_courseDate']),
@@ -836,7 +844,7 @@ export default {
             return this.normalizeDateKey(this.selectedCourseDateForCourse?.date)
         },
         earlyWarnings() {
-            return earlyWarningsByStudent(this.performanceData.entries, this.selected_course,
+            return earlyWarningsByStudent(visibleTeachingEntries(this.performanceData.entries, this.worksVisible), this.selected_course,
                 3, null, this.config?.selected_schoolyear)
         },
         dayOverviewStudents() {
@@ -1945,6 +1953,30 @@ export default {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
+}
+
+.student-row--v4 {
+    padding: 8px 12px;
+    background: rgb(var(--v-theme-surface));
+    border-color: var(--v4-line, #dce5eb);
+    border-radius: 8px;
+}
+
+.student-row--v4:not(:has(.grading-part-cards)) .student-identity {
+    grid-column: 1 / -1;
+}
+
+.student-row--v4 .student-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    overflow-wrap: anywhere;
+}
+
+.student-row--v4 :deep(.performance-row) {
+    background: transparent;
+    border: 0;
+    padding: 0;
 }
 
 .student-row--performances .student-identity {

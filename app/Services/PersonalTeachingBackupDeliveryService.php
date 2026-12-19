@@ -44,6 +44,11 @@ class PersonalTeachingBackupDeliveryService
         }
 
         try {
+            if (($backup->summary['archive_bytes'] ?? 0) > self::MAX_ATTACHMENT_BYTES) {
+                $this->setStatus($backup, 'too_large', 'Die Sicherung überschreitet die Anhangsgrenze von 10 MiB. Sie wurde erstellt; bitte laden Sie sie herunter.');
+
+                return;
+            }
             $contents = $this->files->contents($backup);
             if (strlen($contents) > self::MAX_ATTACHMENT_BYTES) {
                 $this->setStatus($backup, 'too_large', 'Die Sicherung überschreitet die Anhangsgrenze von 10 MiB. Sie wurde erstellt; bitte laden Sie sie herunter.');
