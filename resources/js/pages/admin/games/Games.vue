@@ -1,10 +1,11 @@
 <template>
-    <v-container fluid class="pa-2">
+    <v-container fluid :class="v4 ? 'games-page--v4' : 'pa-2'">
         <h1 class="text-h5 font-weight-bold mb-3">Spiele</h1>
 
         <AdminSectionSubNavigation
             :model-value="game"
             :items="items"
+            :v4="v4"
             class="mb-3"
             aria-label="Spiele">
             <template #icon-gezeitenlabor>
@@ -26,7 +27,8 @@
 
 <script setup>
 import AdminSectionSubNavigation from '@/pages/admin/components/AdminSectionSubNavigation.vue'
-import { onActivated, onBeforeUnmount, onDeactivated, onMounted, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, watch } from 'vue'
+import { useAdminStore } from '@/stores/admin/AdminStore'
 import spaceControlLogo from '../../../../images/space-control-logo.png'
 import BallBopIcon from './BallBopIcon.vue'
 import Gezeitenlabor from './Gezeitenlabor.vue'
@@ -36,6 +38,8 @@ import Signalpfade from './Signalpfade.vue'
 
 defineOptions({ name: 'Games' })
 const props = defineProps({ game: { type: String, default: 'gezeitenlabor' } })
+const admin = useAdminStore()
+const v4 = computed(() => admin.config?.admin_tile_navigation_enabled === true)
 
 const games = { gezeitenlabor: Gezeitenlabor, orbitwache: Orbitwache, signalpfade: Signalpfade }
 const items = [
@@ -72,6 +76,16 @@ onBeforeUnmount(restoreTitle)
 </script>
 
 <style scoped>
+.games-page--v4 h1 {
+    color: var(--v4-ink);
+}
+
+.games-page--v4 :deep(.settings-section-subnav__button[aria-current='page']) {
+    background: var(--v4-teaching-tint) !important;
+    color: var(--v4-teaching-ink) !important;
+    box-shadow: inset 0 -2px var(--v4-teaching-ink);
+}
+
 .game-nav-icon {
     margin-inline-end: 8px;
     font-size: 24px;

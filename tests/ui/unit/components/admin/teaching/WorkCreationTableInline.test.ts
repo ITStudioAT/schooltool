@@ -9,7 +9,7 @@ import { useCourseStudentEntryStore } from '@/stores/admin/teaching/CourseStuden
 import { clearWorkDropboxStates, workDropboxStates } from '@/helpers/workDropbox'
 import WorkTitleEditor from '@/pages/admin/teaching/overview/components/WorkTitleEditor.vue'
 
-vi.mock('vue-filepond/dist/vue-filepond.js', () => ({ default: () => ({
+vi.mock('vue-filepond/dist/vue-filepond.esm.js', () => ({ default: () => ({
     name: 'FilePond', props: ['disabled'], emits: ['updatefiles'], template: '<div data-testid="filepond" />',
 }) }))
 

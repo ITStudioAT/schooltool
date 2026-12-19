@@ -3,7 +3,7 @@
         <section class="teaching-section-nav teaching-section-nav--settings" aria-label="Unterrichtseinstellungen">
             <v-btn-toggle
                 v-model="mirroredPanelSelection"
-                mandatory
+                :mandatory="active_panel !== 'display'"
                 divided
                 class="teaching-section-nav__group"
                 color="primary"
@@ -397,7 +397,7 @@ export default {
     computed: {
         ...mapWritableState(useAdminStore, ['config', 'action']),
         fullWidthPanel() {
-            return ['entries', 'backup', 'display'].includes(this.active_panel)
+            return ['entries', 'backup', 'display', 'my_holidays'].includes(this.active_panel)
         },
         canManageSchoolBackups() {
             return this.config?.roles?.some((role) => ['admin', 'teaching_admin', 'super_admin'].includes(role)) === true
@@ -542,7 +542,6 @@ export default {
         },
         availablePanels() {
             const panels = [
-                { id: 'display', label: 'Anzeige', icon: 'mdi-monitor' },
                 { id: 'basic', label: 'Grundeinstellungen', icon: 'mdi-cog-outline' },
                 { id: 'entries', label: 'Einträge', icon: 'mdi-format-list-bulleted-type' },
             ]
@@ -658,7 +657,7 @@ export default {
             this.active_panel = panel
         },
         ensureActivePanelAvailable() {
-            const activePanelIsAvailable = this.availablePanels.some((panel) => panel.id === this.active_panel)
+            const activePanelIsAvailable = this.active_panel === 'display' || this.availablePanels.some((panel) => panel.id === this.active_panel)
 
             if (activePanelIsAvailable) {
                 return

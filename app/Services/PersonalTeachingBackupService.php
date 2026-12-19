@@ -148,11 +148,15 @@ class PersonalTeachingBackupService
             }
         }
 
+        $imports = DB::table('import116')->where('school_id', $user->school_id)->whereIn('id', array_unique($importIds))
+            ->orderBy('id')->get(['id', 'school_id', 'schoolyear_id', 'student_code', 'last_name', 'first_name', 'class', 'email', 'user_id'])
+            ->map(fn (object $row): array => (array) $row)->all();
+        $userIds = [...$userIds, ...array_filter(array_column($imports, 'user_id'))];
+
         return [
             'users' => DB::table('users')->where('school_id', $user->school_id)->whereIn('id', array_unique($userIds))
                 ->orderBy('id')->get(['id', 'school_id', 'last_name', 'first_name', 'email', 'schoolclass'])->map(fn (object $row): array => (array) $row)->all(),
-            'imports' => DB::table('import116')->where('school_id', $user->school_id)->whereIn('id', array_unique($importIds))
-                ->orderBy('id')->get(['id', 'school_id', 'schoolyear_id', 'student_code', 'last_name', 'first_name', 'class', 'email'])->map(fn (object $row): array => (array) $row)->all(),
+            'imports' => $imports,
         ];
     }
 

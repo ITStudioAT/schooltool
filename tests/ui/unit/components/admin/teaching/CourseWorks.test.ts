@@ -16,7 +16,7 @@ import WorkExerciseExport from '@/pages/admin/teaching/overview/components/WorkE
 import WorkSubmissionCollection from '@/pages/admin/teaching/overview/components/WorkSubmissionCollection.vue'
 import { clearWorkDropboxStates, loadWorkExercise, workDropboxStates } from '@/helpers/workDropbox'
 
-vi.mock('vue-filepond/dist/vue-filepond.js', () => ({ default: () => ({
+vi.mock('vue-filepond/dist/vue-filepond.esm.js', () => ({ default: () => ({
     name: 'FilePond', props: ['disabled'], emits: ['updatefiles'], template: '<div />',
 }) }))
 vi.mock('@/pages/admin/teaching/overview/components/WorkSubmissionMethod.vue', () => ({

@@ -1127,7 +1127,7 @@ import {
 } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
-import vueFilePond from 'vue-filepond/dist/vue-filepond.js'
+import vueFilePond from 'vue-filepond/dist/vue-filepond.esm.js'
 import FilePondPluginFileValidateType from 'filepond-plugin-file-validate-type'
 import { readModuleHandshake } from '@/helpers/moduleHandshake'
 import 'filepond/dist/filepond.min.css'

@@ -212,8 +212,18 @@ test('other school admins and other teachers cannot access a recovery request', 
 });
 
 test('deleted import identity can be mapped only to same schoolyear and restored', function () {
-    $source = Import116::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->year->id]);
+    $source = Import116::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->year->id, 'id' => 13000, 'user_id' => $this->target->id,
+    ]);
     $membership = TeachingCourseStudent::query()->create(['teaching_course_id' => $this->course->id, 'import116_id' => $source->id]);
+    $date = TeachingCourseDate::query()->create([
+        'teaching_course_id' => $this->course->id, 'date' => '2026-09-10', 'hours' => [1],
+        'attendance' => ['s_'.$source->id => false], 'status' => ['att:'.$source->id.':0', 'att_checked:1'],
+    ]);
+    $work = TeachingCourseWork::query()->create([
+        'teaching_course_id' => $this->course->id, 'title' => 'Ältere Arbeitsgruppe', 'type' => 'M',
+        'groups' => [['student_ids' => [$source->id]]],
+    ]);
     $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
     DB::table('import116')->where('id', $source->id)->delete();
     $target = Import116::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => Schoolyear::factory()->create(['school_id' => $this->school->id])->id]);
@@ -225,7 +235,10 @@ test('deleted import identity can be mapped only to same schoolyear and restored
     $this->postJson(recoveryResolveUrl($backup), $selection)->assertSuccessful();
     confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson('/api/admin/teaching/personal-backups/'.$backup->id.'/restore', ['confirm_restore' => true])->assertSuccessful();
-    expect($membership->fresh()->import116_id)->toBe($target->id);
+    expect($membership->fresh()->import116_id)->toBe($target->id)
+        ->and($date->fresh()->attendance)->toBe(['s_'.$target->id => false])
+        ->and($date->fresh()->status)->toBe(['att:'.$target->id.':0', 'att_checked:1'])
+        ->and($work->fresh()->groups[0]['student_ids'])->toBe([$this->target->id]);
 });
 
 test('mapping approval requires explicit identity confirmation and rechecks target before restore', function () {
@@ -238,6 +251,8 @@ test('mapping approval requires explicit identity confirmation and rechecks targ
     $this->postJson(recoveryResolveUrl($backup), $selection)->assertSuccessful();
     $this->target->assignRole('teacher');
     confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
+    $this->getJson("/api/admin/teaching/personal-backups/{$backup->id}/restore-review")->assertOk()
+        ->assertJsonPath('data.mapping_error', 'Das Ziel muss ein aktives Schülerkonto derselben Schule oder ein Schülerimport desselben Schuljahres sein.');
     $this->postJson('/api/admin/teaching/personal-backups/'.$backup->id.'/restore', ['confirm_restore' => true])->assertUnprocessable();
     expect($this->membership->fresh()->user_id)->toBe($this->student->id);
 });
@@ -250,7 +265,9 @@ test('owner restore and administrator approval are bound to the reviewed mapping
     $this->postJson(recoveryRequestUrl($backup))->assertSuccessful();
     $reviewUrl = "/api/admin/teaching/personal-backups/{$backup->id}/restore-review";
     $restoreUrl = "/api/admin/teaching/personal-backups/{$backup->id}/restore";
-    $oldDigest = $this->getJson($reviewUrl)->assertOk()->assertJsonCount(0, 'data.mappings')->json('data.mapping_digest');
+    $oldDigest = $this->getJson($reviewUrl)->assertOk()->assertJsonCount(0, 'data.mappings')
+        ->assertJsonPath('data.unresolved.users', 1)->assertJsonPath('data.unresolved.imports', 0)
+        ->assertJsonPath('data.mapping_error', null)->json('data.mapping_digest');
     confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
 
     $approved = ['student_mappings' => [$this->student->id => $this->target->id], 'confirm_identity' => true];
@@ -269,7 +286,8 @@ test('owner restore and administrator approval are bound to the reviewed mapping
         'password' => 'password',
         'context' => ['mapping_digest' => $oldDigest],
     ])->assertConflict();
-    $this->getJson($reviewUrl)->assertOk()->assertJsonPath('data.mappings.0.target_id', $this->target->id);
+    $this->getJson($reviewUrl)->assertOk()->assertJsonPath('data.mappings.0.target_id', $this->target->id)
+        ->assertJsonPath('data.unresolved.users', 0)->assertJsonPath('data.mapping_error', null);
     confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
     $this->postJson($restoreUrl, ['confirm_restore' => true])->assertOk();
     expect($this->membership->fresh()->user_id)->toBe($this->target->id);
@@ -287,6 +305,23 @@ test('two deleted students cannot be merged into one replacement account', funct
         'confirm_identity' => true,
     ])->assertUnprocessable();
     expect($backup->fresh()->student_mappings)->toBeNull();
+});
+
+test('personal preview and restore stop on an ambiguous attendance reference', function () {
+    $id = $this->student->id;
+    Import116::factory()->create(['id' => $id, 'school_id' => $this->school->id, 'schoolyear_id' => $this->year->id]);
+    TeachingCourseStudent::query()->create(['teaching_course_id' => $this->course->id, 'import116_id' => $id]);
+    $date = TeachingCourseDate::query()->create([
+        'teaching_course_id' => $this->course->id, 'date' => '2026-09-10', 'hours' => [1], 'status' => ['att:'.$id.':1'],
+    ]);
+    $backup = app(PersonalTeachingBackupService::class)->create($this->owner);
+    $url = "/api/admin/teaching/personal-backups/{$backup->id}";
+    $this->getJson($url.'/restore-review')->assertOk()->assertJsonPath('data.unresolved.users', 0)
+        ->assertJsonPath('data.unresolved.imports', 0)
+        ->assertJsonPath('data.reference_error', "Anwesenheit im Kurs {$this->course->id}: Eine gespeicherte Schülerzuordnung fehlt oder ist mehrdeutig.");
+    confirmPersonalTeachingBackupRestore($this, $this->owner, $backup->id);
+    $this->postJson($url.'/restore', ['confirm_restore' => true])->assertUnprocessable()->assertJsonValidationErrors('backup');
+    expect($date->fresh()->status)->toBe(['att:'.$id.':1']);
 });
 
 test('missing historical notification actor does not block student restoration or recreate an administrator', function () {

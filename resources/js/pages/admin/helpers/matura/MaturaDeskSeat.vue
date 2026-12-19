@@ -1,16 +1,19 @@
 <template>
     <component :is="selectable ? 'button' : 'span'" :type="selectable ? 'button' : undefined"
-        class="matura-desk-seat" :class="{ 'matura-desk-seat--usable': usable }"
+        class="matura-desk-seat" :class="{ 'matura-desk-seat--usable': usable, 'matura-desk-seat--occupied': occupied }"
         :aria-description="selectable ? `Sitznummer ${number}` : undefined"
         :aria-pressed="selectable ? usable : undefined">
-        <span>{{ number }}</span>
-        <v-icon v-if="usable" icon="mdi-account" size="13" aria-hidden="true" />
-        <span v-if="!selectable && usable" class="d-sr-only"> belegbar</span>
+        <slot>
+            <span>{{ number }}</span>
+            <span v-if="occupied" aria-hidden="true">✓</span>
+            <v-icon v-else-if="usable" icon="mdi-account" size="13" aria-hidden="true" />
+            <span v-if="!selectable && usable" class="d-sr-only"> belegbar</span>
+        </slot>
     </component>
 </template>
 
 <script setup>
-defineProps({ number: String, usable: Boolean, selectable: Boolean })
+defineProps({ number: String, usable: Boolean, selectable: Boolean, occupied: Boolean })
 </script>
 
 <style scoped>
@@ -29,4 +32,5 @@ defineProps({ number: String, usable: Boolean, selectable: Boolean })
     white-space: nowrap;
 }
 .matura-desk-seat--usable { background: var(--v4-teaching-ink); color: var(--v4-card); }
+.matura-desk-seat--occupied { background: var(--v4-school-ink); color: var(--v4-card); }
 </style>

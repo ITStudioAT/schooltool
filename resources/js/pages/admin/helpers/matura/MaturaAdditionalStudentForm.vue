@@ -29,6 +29,15 @@
             <div v-else-if="manual" class="matura-member-fields">
                 <label class="matura-member-field">Nachname<input ref="lastNameField" v-model="lastName" maxlength="80" :disabled="busy" @keydown.enter.prevent="save" /></label>
                 <label class="matura-member-field">Vorname<input v-model="firstName" maxlength="80" :disabled="busy" @keydown.enter.prevent="save" /></label>
+                <label class="matura-member-field">
+                    Geschlecht
+                    <select v-model="sex" :disabled="busy">
+                        <option value="">Nicht angegeben</option>
+                        <option value="w">Weiblich</option>
+                        <option value="m">Männlich</option>
+                        <option value="d">Divers</option>
+                    </select>
+                </label>
             </div>
             <div class="matura-member-actions mt-2">
                 <v-btn type="button" color="primary" variant="flat" :disabled="!canSave || busy" @click="save">{{ actionLabel }}</v-btn>
@@ -60,6 +69,7 @@ const emit = defineEmits(['close', 'saved', 'working'])
 const classId = ref(props.editor.classId)
 const firstName = ref(props.editor.student?.first_name ?? '')
 const lastName = ref(props.editor.student?.last_name ?? '')
+const sex = ref(props.editor.student?.sex ?? '')
 const classField = ref(null)
 const lastNameField = ref(null)
 const importId = ref(null)
@@ -119,7 +129,7 @@ async function findOptions() {
 async function save() {
     if (!canSave.value) return
     const data = { class_id: classId.value }
-    if (manual.value) Object.assign(data, { first_name: firstName.value.trim(), last_name: lastName.value.trim() })
+    if (manual.value) Object.assign(data, { first_name: firstName.value.trim(), last_name: lastName.value.trim(), sex: sex.value || null })
     if (props.editor.mode === 'link') data.import116_id = importId.value
     const result = await request(() => props.editor.mode === 'edit'
         ? axios.patch(updateAdditionalStudent.url({ matura: props.sessionId, member: props.editor.student.member_id }), data)

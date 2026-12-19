@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\School;
+use App\Models\SchoolTool;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\HopperAuthentication;
@@ -10,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\Models\Role;
@@ -143,11 +145,23 @@ test('links two accounts after genuine same-browser login and allows fast hops i
         ->and($this->targetUser->fresh()->hopper_account_ids)->toBe([$this->currentUser->id]);
     $this->assertDatabaseCount('hopper_verified_links', 1);
     $this->assertAuthenticatedAs($this->targetUser, 'web');
+    $this->assertDatabaseCount('sepp_usage_events', 2);
+    SchoolTool::factory()->create([
+        'school_id' => $this->school->id,
+        'active_schoolyear_id' => $this->schoolyear->id,
+        'students_timetables_visible_admin' => true,
+    ]);
+    grantSchoolToolLicenceForTests($this->school, 'StudentsTimetables');
 
     carryHopperBrowserSession($this, $this->postJson('/api/admin/hopper_accounts/switch', [
         'target_user_id' => $this->currentUser->id,
     ])->assertNoContent());
     $this->assertAuthenticatedAs($this->currentUser, 'web');
+    $this->postJson('/api/admin/students-timetables/usage', [
+        'action' => 'entry',
+        'request_id' => (string) Str::uuid(),
+    ])->assertNoContent();
+    $this->assertDatabaseCount('sepp_usage_events', 2);
 
     $this->getJson('/api/admin/hopper_accounts')
         ->assertOk()

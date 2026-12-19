@@ -7,12 +7,14 @@ use App\Http\Requests\Admin\MaturaSetupRequest;
 use App\Http\Requests\MaturaActionRequest;
 use App\Models\MaturaRoom;
 use App\Models\MaturaSession;
+use App\Models\MaturaStudent;
 use App\Models\Schoolyear;
 use App\Models\User;
 use App\Services\Matura\MaturaAccessService;
 use App\Services\Matura\MaturaAdditionalRoster;
 use App\Services\Matura\MaturaDeskLayout;
 use App\Services\Matura\MaturaReportService;
+use App\Services\Matura\MaturaSeatAssignmentService;
 use App\Services\Matura\MaturaSetupService;
 use App\Services\Matura\MaturaWorkflowService;
 use App\Services\SchoolToolModuleStatusService;
@@ -35,7 +37,7 @@ class MaturaController extends Controller
         private MaturaAdditionalRoster $additionalRoster,
     ) {}
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, MaturaSeatAssignmentService $seats): JsonResponse
     {
         $user = $this->access->admin($request);
         if (! Schema::hasTable('matura_sessions')) {
@@ -51,28 +53,47 @@ class MaturaController extends Controller
                 ->where('user_id', $user->id)->whereNull('revoked_at')->where('expires_at', '>', now()))))
             ->with([
                 'latestSetupConfiguration:id,matura_session_id,details',
-                'rooms' => fn ($rooms) => $rooms->select('id', 'matura_session_id', 'name', 'capacity')->orderBy('name'),
+                'rooms' => fn ($rooms) => $rooms->select('id', 'matura_session_id', 'name', 'capacity')->withCount('students')->orderBy('name'),
             ])
-            ->withCount('rooms', 'assignedStudents as students_count')->orderByDesc('exam_date')->orderByDesc('id')->get();
+            ->withCount('rooms', 'assignedStudents as students_count')->withExists('accesses')
+            ->orderByDesc('exam_date')->orderByDesc('id')->get();
 
-        $summaries = $sessions->map(function (MaturaSession $session) use ($user): array {
+        $seatedStudents = $seats->seatedStudents($sessions, $user->school_id);
+        $summaries = $sessions->map(function (MaturaSession $session) use ($user, $seatedStudents): array {
             $canManage = $this->access->canManage($session, $user);
-            $selectedClasses = $session->setupConfiguration()['selected_classes'];
-            $summary = $session->attributesToArray() + ['can_manage' => $canManage, 'selected_classes' => $selectedClasses];
+            $configuration = $session->setupConfiguration();
+            $selectedClasses = $configuration['selected_classes'];
+            $summary = $session->makeHidden('accesses_exists')->attributesToArray() + [
+                'can_manage' => $canManage,
+                'selected_classes' => $selectedClasses,
+                'exam_day' => $session->exam_date->toDateString(),
+            ];
             if (! $canManage) {
                 return $summary;
             }
 
             $students = $selectedClasses === [] ? [] : $this->setup->studentSelection($session, $user, $selectedClasses);
-            $unassignedStudentsCount = $this->setup->countUnassignedRoomStudents($session, $user, $students);
+            $candidates = collect($this->setup->roomAssignmentStudents($session, $user, $students));
+            $unassignedStudentsCount = $candidates->whereNull('student.matura_room_id')->count();
+            $participants = $candidates->where('assignable', true)->pluck('student');
+            $seatedCount = $participants->filter(fn (MaturaStudent $student): bool => isset($seatedStudents[$student->id]))->count();
             $studentsNeedingSeats = $session->students_count + $unassignedStudentsCount;
             $hasUncappedRoom = $session->rooms->contains(fn (MaturaRoom $room): bool => $room->capacity === null);
 
             return $summary + [
+                'can_edit_metadata' => $session->status === 'draft' && ! $session->accesses_exists,
+                'exam_start_time' => $configuration['exam_start_time'],
+                'exam_end_time' => $configuration['exam_end_time'],
                 'selected_students_count' => count($students['selected_student_ids'] ?? []) + count($students['selected_manual_student_ids'] ?? []),
                 'available_students_count' => $students['available_students_count'] ?? 0,
                 'unassigned_students_count' => $unassignedStudentsCount,
+                'seated_students_count' => $seatedCount,
+                'unseated_students_count' => $participants->count() - $seatedCount,
                 'room_names' => $session->rooms->pluck('name')->all(),
+                'room_occupancy' => $session->rooms->map(fn (MaturaRoom $room): array => [
+                    'name' => $room->name,
+                    'free_places' => $room->capacity === null ? null : max(0, $room->capacity - $room->students_count),
+                ])->all(),
                 'needs_rooms' => $session->rooms->isEmpty()
                     || (! $hasUncappedRoom && $session->rooms->sum('capacity') < $studentsNeedingSeats),
             ];
@@ -108,6 +129,14 @@ class MaturaController extends Controller
         $this->setup->save($this->access->manager($request, $matura), $request->validated(), $matura);
 
         return response()->json(['id' => $matura->id]);
+    }
+
+    public function updateMetadata(Request $request, MaturaSession $matura): Response
+    {
+        $manager = $this->access->manager($request, $matura);
+        $this->setup->updateMetadata($matura, $manager, $request->validate(MaturaSetupRequest::basicRules()));
+
+        return response()->noContent();
     }
 
     public function classes(Request $request, MaturaSession $matura): JsonResponse
@@ -219,16 +248,17 @@ class MaturaController extends Controller
         return response()->json($this->setup->studentSelection($matura, $viewer))->header('Cache-Control', 'no-store');
     }
 
-    /** @return array{class_id: int, import116_id?: int, first_name?: string, last_name?: string} */
+    /** @return array{class_id: int, import116_id?: int, first_name?: string, last_name?: string, sex?: ?string} */
     private function additionalStudentData(Request $request, bool $updating = false): array
     {
         $name = ['sometimes', 'required', 'string', 'max:80', 'regex:/\S/u', 'not_regex:/\p{Cc}/u'];
 
         return $request->validate([
             'class_id' => ['required', 'integer', 'min:1'],
-            'import116_id' => $updating ? ['prohibited'] : ['sometimes', 'required', 'integer', 'min:1', 'prohibits:first_name,last_name'],
+            'import116_id' => $updating ? ['prohibited'] : ['sometimes', 'required', 'integer', 'min:1', 'prohibits:first_name,last_name,sex'],
             'first_name' => $name,
             'last_name' => $name,
+            'sex' => ['sometimes', 'nullable', Rule::in(['m', 'w', 'd'])],
         ]);
     }
 
@@ -411,6 +441,31 @@ class MaturaController extends Controller
             'changes.*.room_id' => ['present', 'nullable', 'integer', 'min:1'],
         ]);
         $this->setup->updateRoomAssignments($matura, $manager, $data['changes']);
+
+        return response()->noContent();
+    }
+
+    public function seatAssignments(Request $request, MaturaSession $matura, MaturaSeatAssignmentService $seats): JsonResponse
+    {
+        $manager = $this->access->manager($request, $matura);
+
+        return response()->json($seats->show($matura, $manager))->header('Cache-Control', 'no-store');
+    }
+
+    public function updateSeatAssignments(Request $request, MaturaSession $matura, MaturaSeatAssignmentService $seats): Response
+    {
+        $manager = $this->access->manager($request, $matura);
+        $data = $request->validate([
+            'changes' => ['required', 'array', 'list'],
+            'changes.*' => ['required', 'array:room_id,revision,seats', 'required_array_keys:room_id,revision,seats'],
+            'changes.*.room_id' => ['required', 'integer:strict', 'min:1', 'distinct'],
+            'changes.*.revision' => ['required', 'string', 'size:64'],
+            'changes.*.seats' => ['present', 'array', 'list', 'max:'.(MaturaDeskLayout::MAX_DIMENSION ** 2)],
+            'changes.*.seats.*' => ['required', 'array:student_id,position', 'required_array_keys:student_id,position'],
+            'changes.*.seats.*.student_id' => ['required', 'integer:strict', 'min:1'],
+            'changes.*.seats.*.position' => ['required', 'string', 'regex:/\A[0-9]{1,2}:[0-9]{1,2}\z/'],
+        ]);
+        $seats->save($matura, $manager, $data['changes']);
 
         return response()->noContent();
     }

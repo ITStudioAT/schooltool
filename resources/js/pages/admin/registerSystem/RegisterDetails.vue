@@ -1,7 +1,8 @@
 <template>
-    <v-container fluid class="register-details-page ma-0 w-100 pa-2">
+    <v-container fluid class="register-details-page ma-0 w-100" :class="v4 ? 'register-details-page--v4 pa-0' : 'pa-2'">
 
         <AdminPageHeader
+            v-if="!v4"
             class="mb-3"
             location="Anmeldetool"
             :section="activeSection.label"
@@ -9,10 +10,10 @@
             :status-label="registrationStatusLabel"
             :is-open="selected_register?.is_active === true" />
 
-        <div class="d-flex mb-2">
+        <div class="d-flex flex-wrap align-center ga-3 mb-2">
             <v-btn
                 rounded="xl"
-                color="white"
+                :color="v4 ? 'primary' : 'white'"
                 variant="tonal"
                 size="small"
                 prepend-icon="mdi-arrow-left"
@@ -20,11 +21,15 @@
                 :disabled="action !== ''">
                 Zurück
             </v-btn>
+            <div v-if="v4" class="register-details-context">
+                <span>{{ selectedSchoolyearLabel }}</span>
+                <span v-if="!selected_register" role="status">{{ registrationStatusLabel }}</span>
+            </div>
         </div>
 
         <Overview />
 
-        <MainMenu />
+        <MainMenu :v4="v4" />
 
         <v-row class="w-100" dense v-if="main_menu === ''">
             <DatesWithMenu />
@@ -78,6 +83,10 @@ export default {
         ...mapWritableState(useAdminStore, ['config', 'main_menu', 'action', 'selected_register', 'selected_schoolyear']),
         ...mapWritableState(useRegisterStore, ['active_registers']),
 
+        v4() {
+            return this.config?.admin_tile_navigation_enabled === true
+        },
+
         selectedSchoolyearLabel() {
             if (this.selected_register?.schoolyear_name) return this.selected_register.schoolyear_name
             const schoolyear = this.selected_schoolyear || this.config?.selected_schoolyear
@@ -120,5 +129,19 @@ export default {
 .register-details-page {
     background: #0f172a;
     min-height: 100vh;
+}
+
+.register-details-page--v4 {
+    background: transparent;
+    min-height: 0;
+}
+
+.register-details-context {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    color: var(--v4-muted);
+    font-size: 0.88rem;
 }
 </style>

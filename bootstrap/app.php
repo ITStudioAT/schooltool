@@ -12,6 +12,8 @@ use App\Http\Middleware\RestrictStudentsTimetablesImpersonation;
 use App\Http\Middleware\ToolLicensed;
 use App\Http\Middleware\UsePersistentLocalSession;
 use App\Http\Middleware\WebAllowed;
+use App\Support\SessionLogin;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -58,6 +60,14 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        $exceptions->render(function (AuthenticationException $exception, Request $request) {
+            if ($request->is('api/*') || ($request->expectsJson() && $request->header('X-Inertia') !== 'true')) {
+                return response()->json(['message' => $exception->getMessage()], 401)
+                    ->header(SessionLogin::REQUIRED_HEADER, '1');
+            }
+
+            return SessionLogin::redirect($request);
+        });
         $exceptions->dontFlash([
             'new_password', 'confirm_password', 'data.current_password', 'data.new_password', 'data.confirm_password',
             'target_password', 'data.password', 'data.password_confirmation',

@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
 import router, { resolveAdminRouteAccess, routes } from '../../../../resources/routes/admin.js'
 
@@ -54,6 +55,7 @@ describe('admin routes', () => {
         const { default: Dashboard } = await route.matched[0].components.default()
         const wrapper = mount(Dashboard, {
             global: {
+                plugins: [createPinia()],
                 stubs: {
                     AdminPageHeader: true,
                     VContainer: { template: '<div><slot /></div>' },
@@ -62,7 +64,7 @@ describe('admin routes', () => {
             },
         })
         try {
-            expect(wrapper.get('[role="status"]').text()).toContain('Nachhilfe-Tool')
+            expect(wrapper.get('[role="status"]').text()).toContain('Das Nachhilfe-Tool ist in Schooltool derzeit noch nicht verfügbar.')
         } finally {
             wrapper.unmount()
         }

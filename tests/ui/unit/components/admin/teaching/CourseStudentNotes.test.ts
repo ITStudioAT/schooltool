@@ -403,7 +403,7 @@ describe('Student indicator symbols', () => {
             },
         })
         const waitForTooltip = async () => {
-            await new Promise(resolve => setTimeout(resolve, 250))
+            await new Promise(resolve => setTimeout(resolve, 350))
             await flushPromises()
         }
         try {

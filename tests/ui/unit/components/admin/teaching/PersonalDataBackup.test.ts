@@ -11,6 +11,9 @@ const backup = { id: 17, created_at: '2026-09-10T10:00:00Z', summary: { courses:
 const review = {
     mapping_digest: 'a'.repeat(64),
     mappings: [{ kind: 'users', source_id: 8, target_id: 33, source_name: 'Anna Gesichert', target_name: 'Anna Wiederhergestellt' }],
+    unresolved: { users: 0, imports: 0 },
+    mapping_error: null,
+    recovery_requested_at: null,
 }
 
 function renderPage() {
@@ -59,7 +62,9 @@ describe('Personal teaching backups', () => {
         const security = wrapper.findComponent(ProfileSecurityConfirmation)
         expect(security.props()).toMatchObject({ modelValue: true, purpose: 'personal-teaching-backup-export', targetId: 17 })
         expect(wrapper.find('a').exists()).toBe(false)
-        await button('Wiederherstellen').trigger('click')
+        await button('Wiederherstellung prüfen').trigger('click')
+        await flushPromises()
+        expect(button('Hilfe der Administration anfordern')).toBeUndefined()
         expect(wrapper.find('[role="dialog"]').text()).toContain('Spätere Änderungen werden überschrieben')
         await button('Abbrechen').trigger('click')
         expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
@@ -72,7 +77,7 @@ describe('Personal teaching backups', () => {
         const { wrapper, button, go } = renderPage()
         await flushPromises()
         vi.mocked(axios.post).mockResolvedValue({ data: { data: { restored: true } } })
-        await button('Wiederherstellen').trigger('click')
+        await button('Wiederherstellung prüfen').trigger('click')
         await flushPromises()
         expect(wrapper.text()).toContain('Anna Gesichert (ID 8) → Anna Wiederhergestellt (ID 33)')
         await button('Jetzt ersetzen und wiederherstellen').trigger('click')
@@ -92,7 +97,7 @@ describe('Personal teaching backups', () => {
         const { wrapper, button, go } = renderPage()
         await flushPromises()
         vi.mocked(axios.post).mockRejectedValue({ response: { data: { errors: { backup: ['Ein benötigtes Schülerkonto fehlt.'] } } } })
-        await button('Wiederherstellen').trigger('click')
+        await button('Wiederherstellung prüfen').trigger('click')
         await flushPromises()
         await button('Jetzt ersetzen und wiederherstellen').trigger('click')
         const confirmation = wrapper.findAllComponents(ProfileSecurityConfirmation).find((component) => component.props('purpose') === 'personal-teaching-backup-restore')!
@@ -122,6 +127,7 @@ describe('Personal teaching backups', () => {
     it('uploads a saved file without restoring it automatically', async () => {
         const { wrapper, button, go } = renderPage()
         await flushPromises()
+        await button('Sicherungsdatei importieren').trigger('click')
         const file = new File(['encrypted'], 'unterricht.schooltool')
         wrapper.vm.file = file
         await wrapper.vm.$nextTick()
@@ -141,14 +147,29 @@ describe('Personal teaching backups', () => {
     })
 
     it('requests administrative student mapping without restoring or sending a message automatically', async () => {
+        const requestedAt = '2026-09-10T12:00:00Z'
+        const blockedReview = { ...review, mappings: [], unresolved: { users: 1, imports: 1 } }
+        vi.mocked(axios.get).mockImplementation(async (url) => ({
+            data: { data: url.endsWith('/restore-review') ? blockedReview : [{ ...backup }] },
+        }))
         const { wrapper, button, go } = renderPage()
         await flushPromises()
-        vi.mocked(axios.post).mockResolvedValue({ data: { data: { recovery_requested_at: '2026-09-10T12:00:00Z' } } })
-        await button('Schülerzuordnung anfragen').trigger('click')
+        expect(button('Hilfe der Administration anfordern')).toBeUndefined()
+        await button('Wiederherstellung prüfen').trigger('click')
+        await flushPromises()
+        expect(button('Jetzt ersetzen und wiederherstellen')).toBeUndefined()
+        vi.mocked(axios.post).mockResolvedValue({ data: { data: { recovery_requested_at: requestedAt } } })
+        await button('Hilfe der Administration anfordern').trigger('click')
         await flushPromises()
 
         expect(axios.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backups/17/request-recovery')
-        expect(wrapper.text()).toContain('Die Sicherung steht der Administration zur Prüfung')
+        expect(wrapper.find('[role="dialog"]').text()).toContain('Ihre Anfrage liegt in Schooltool vor.')
+        expect(button('Hilfe der Administration anfordern')).toBeUndefined()
+
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: { data: { ...review, recovery_requested_at: requestedAt } } })
+        await button('Erneut prüfen').trigger('click')
+        await flushPromises()
+        expect(button('Jetzt ersetzen und wiederherstellen').attributes('disabled')).toBeUndefined()
         expect(go).not.toHaveBeenCalled()
         wrapper.unmount()
     })
@@ -175,7 +196,7 @@ describe('Personal teaching backups', () => {
 
         expect(axios.delete).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backups/17')
         expect(wrapper.findAll('article')).toHaveLength(1)
-        expect(wrapper.find('article').text()).toContain('Die Administration kann')
+        expect(wrapper.find('article').text()).toContain('Hilfe bei der Schülerzuordnung wurde angefordert.')
         wrapper.unmount()
     })
 })

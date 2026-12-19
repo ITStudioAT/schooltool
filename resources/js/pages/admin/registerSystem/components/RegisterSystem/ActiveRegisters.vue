@@ -1,7 +1,7 @@
 <template>
     <v-row class="w-100 mb-1" dense>
-        <v-col cols="12" md="6" xl="4">
-            <v-card rounded="xl" class="rs-card" flat>
+        <v-col cols="12" :md="v4 ? 12 : 6" :xl="v4 ? 12 : 4">
+            <v-card rounded="xl" class="rs-card" :class="{ 'rs-card--v4': v4 }" flat>
                 <v-card-text class="pa-4">
                     <div class="rs-card__header mb-3">
                         <div class="rs-card__icon-wrap" :class="hasActive ? 'rs-card__icon-wrap--success' : ''">
@@ -52,6 +52,7 @@ import { useSchoolyearStore } from '@/stores/admin/SchoolyearStore'
 import { useRegisterStore } from '@/stores/admin/RegisterStore'
 
 export default {
+    props: { v4: Boolean },
     setup() {
         return useValidationRulesSetup()
     },
@@ -117,6 +118,15 @@ export default {
 </script>
 
 <style scoped>
+.rs-card.rs-card--v4 {
+    border-color: var(--v4-line);
+    background: var(--v4-card) !important;
+    color: var(--v4-ink) !important;
+}
+
+.rs-card--v4 :is(.rs-card__header-title, .rs-list-item__name) { color: var(--v4-ink); }
+.rs-card--v4 :is(.rs-card__empty, .rs-list-item__meta) { color: var(--v4-muted); }
+
 .rs-card {
     border: 1px solid rgba(16, 38, 58, 0.1);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(246, 250, 255, 0.92)) !important;

@@ -229,7 +229,7 @@ test('personal backup student identities contain only the fields needed for admi
         'last_name' => 'Mustermann', 'first_name' => 'Anna', 'email' => $graph['student']->email, 'schoolclass' => '1A',
     ])->and($importIdentity)->toEqual([
         'id' => $importStudent->id, 'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
-        'student_code' => 'RECOVERY-42', 'last_name' => 'Beispiel', 'first_name' => 'Ben', 'class' => '1B', 'email' => $importStudent->email,
+        'student_code' => 'RECOVERY-42', 'last_name' => 'Beispiel', 'first_name' => 'Ben', 'class' => '1B', 'email' => $importStudent->email, 'user_id' => null,
     ])->and(json_encode($payload))->not->toContain('private-authentication-token', 'private-family-phone', $graph['student']->getRawOriginal('password'));
     expect(collect($payload['identities']['users'])->pluck('id'))->not->toContain($this->peer->id);
 });

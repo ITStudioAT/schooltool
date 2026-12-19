@@ -2955,7 +2955,7 @@ describe('Students timetable overview', () => {
         expect(componentSource).toContain('v-if="!wizardPanelOpen && !manualPanelOpen"')
         expect(componentSource).toContain('class="overview-manual-button"')
         expect(componentSource).toContain(':active="directManualPanelOpen"')
-        expect(componentSource).toContain('@click="openManualPanel"')
+        expect(componentSource).toContain('@click="openManualPanel({ trackUsage: true })"')
         expect(componentSource).toContain('prepend-icon="mdi-calendar-edit"')
         expect(componentSource).toContain('class="overview-manual-button__label"')
         expect(componentSource).toContain('<span>Manueller</span>')
@@ -6460,6 +6460,25 @@ describe('Students timetable overview', () => {
         methods.updateStudentSelection.call(ctx)
 
         expect(ctx.applyTransferredStudentSelection).not.toHaveBeenCalled()
+    })
+
+    it('counts explicit manual starts in the older view but does not count route restoration', () => {
+        const methods = (Overview as any).methods
+        const post = vi.fn().mockResolvedValue({})
+        const navigateToTimetableOverviewMode = vi.fn()
+        const context = { navigateToTimetableOverviewMode }
+        vi.stubGlobal('axios', { post })
+        try {
+            methods.openManualPanel.call(context, { syncRoute: false })
+            expect(post).not.toHaveBeenCalled()
+            methods.closeManualPanel.call(context)
+            methods.openManualPanel.call(context, { trackUsage: true })
+            methods.closeManualPanel.call(context)
+            methods.openManualPanel.call(context, { trackUsage: true })
+            expect(post.mock.calls.map(([, data]) => data.action)).toEqual(['manual_timetable', 'manual_timetable'])
+        } finally {
+            vi.unstubAllGlobals()
+        }
     })
 
     it('clears the transferred overview student directly', () => {

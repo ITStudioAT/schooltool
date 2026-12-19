@@ -109,6 +109,24 @@ class MaturaSetupService
         }, 3);
     }
 
+    /** @param array{name: string, exam_date: string, exam_start_time?: ?string, exam_end_time?: ?string} $data */
+    public function updateMetadata(MaturaSession $existing, User $manager, array $data): void
+    {
+        DB::transaction(function () use ($existing, $manager, $data): void {
+            $session = MaturaSession::query()->lockForUpdate()->findOrFail($existing->id);
+            abort_unless($session->canEditSetup(), 409, 'Prüfungsdaten können nur vor dem Start und ohne vergebene Zugänge geändert werden.');
+
+            $previous = $session->setupConfiguration();
+            $metadata = ['name' => $data['name'], 'exam_date' => $data['exam_date']];
+            $configuration = array_replace($previous, array_intersect_key($data, array_flip(['exam_start_time', 'exam_end_time'])));
+            $session->fill($metadata);
+            if ($session->isDirty() || $configuration !== $previous) {
+                $session->save();
+                $this->workflow->record($session, trim($manager->first_name.' '.$manager->last_name), 'configuration_changed', $metadata + $configuration);
+            }
+        }, 3);
+    }
+
     /** @return array{classes: list<string>, selected_classes: list<string>, additional_classes: list<array{id: int, name: string}>, can_manage_additional_roster: bool, editable: bool} */
     public function classSelection(MaturaSession $session, User $viewer): array
     {
@@ -201,7 +219,9 @@ class MaturaSetupService
             foreach ($members->get($additional?->id, []) as $member) {
                 $import = $byId->get($member->import116_id);
                 if ($member->import116_id === null) {
-                    $groupStudents[] = $member->only(['id', 'first_name', 'last_name']) + ['manual' => true, 'member_id' => $member->id, 'sex' => null];
+                    $groupStudents[] = $member->only(['id', 'first_name', 'last_name']) + [
+                        'manual' => true, 'member_id' => $member->id, 'sex' => $member->getRawOriginal('sex'),
+                    ];
                 } elseif ($import !== null) {
                     $groupStudents[] = $import->only(['id', 'first_name', 'last_name', 'sex']) + ['member_id' => $member->id];
                 }
@@ -285,15 +305,6 @@ class MaturaSetupService
         ];
     }
 
-    /** @param array<string, mixed> $selection */
-    public function countUnassignedRoomStudents(MaturaSession $session, User $manager, array $selection): int
-    {
-        return count(array_filter(
-            $this->roomAssignmentStudents($session, $manager, $selection),
-            fn (array $candidate): bool => $candidate['student']->matura_room_id === null,
-        ));
-    }
-
     /** @param list<array{key: string, previous_room_id: int|string|null, room_id: int|string|null}> $changes */
     public function updateRoomAssignments(MaturaSession $existing, User $manager, array $changes): void
     {
@@ -303,6 +314,7 @@ class MaturaSetupService
             $rooms = $session->rooms()->withCount('students')->get()->keyBy('id');
             $occupancy = $rooms->pluck('students_count', 'id')->all();
             $pending = [];
+            $movedStudentIds = [];
 
             foreach ($changes as $change) {
                 $candidate = $candidates[$change['key']] ?? null;
@@ -320,6 +332,7 @@ class MaturaSetupService
 
                 if ($current !== null) {
                     $occupancy[$current]--;
+                    $movedStudentIds[] = $student->id;
                 }
                 if ($target !== null) {
                     $occupancy[$target]++;
@@ -336,6 +349,7 @@ class MaturaSetupService
             if ($pending === []) {
                 return;
             }
+            MaturaSeatAssignmentService::clearMovedStudents($movedStudentIds);
             $audit = [];
             foreach ($pending as [$student, $current, $target]) {
                 $student->matura_room_id = $target;
@@ -352,7 +366,7 @@ class MaturaSetupService
      * @param  array<string, mixed>|null  $selection
      * @return array<string, array{student: MaturaStudent, assignable: bool}>
      */
-    private function roomAssignmentStudents(MaturaSession $session, User $manager, ?array $selection = null): array
+    public function roomAssignmentStudents(MaturaSession $session, User $manager, ?array $selection = null): array
     {
         $selection ??= $this->studentSelection($session, $manager);
         $imports = array_fill_keys($selection['selected_student_ids'] ?? [], true);
@@ -590,6 +604,7 @@ class MaturaSetupService
                     'Die Tischordnung wurde inzwischen geändert. Öffne sie erneut, um die aktuelle Fassung zu laden.');
                 MaturaDeskLayout::validateCapacity($layout, $preset->capacity);
                 $preset->update(['desk_layout' => $layout]);
+                MaturaSeatAssignmentService::clearRemovedSeats($preset, $layout);
             }
 
             return ['layout' => $layout, 'capacity' => $preset->capacity];

@@ -7,7 +7,7 @@
             <form @submit.prevent="saveRoom">
                 <div class="pa-4 d-flex flex-wrap align-center justify-space-between ga-3"
                     :class="colorScheme ? 'admin-tile-panel__heading' : 'pb-0'">
-                    <h2 id="matura-rooms-heading" class="text-h6">Räume · {{ session.name }}</h2>
+                    <h2 id="matura-rooms-heading" class="text-h6">{{ colorScheme ? 'Räume auswählen' : 'Räume' }} · {{ session.name }}</h2>
                     <v-btn v-if="data?.editable && !colorScheme" type="button" color="primary" variant="flat" prepend-icon="mdi-plus"
                         :disabled="saving || Boolean(draft) || selectionChanged || data.rooms.length >= 40"
                         @click="editRoom()">Raum anlegen</v-btn>
@@ -32,7 +32,7 @@
                                         @change="toggleSelection(choice, $event.target.checked)">
                                     <span>
                                         <strong>{{ choice.name }}</strong><template v-if="choice.room"> · {{ choice.room.students_count }} Schüler</template>
-                                        <template v-if="maxRoomCapacity"> · Maximale Belegung: {{ choice.capacity ?? 'nicht erfasst' }}</template>
+                                        <template v-if="maxRoomCapacity"> · {{ choice.capacity == null ? 'Maximale Belegung: nicht erfasst' : `Max: ${choice.capacity}` }}</template>
                                     </span>
                                 </label>
                                 <div v-if="data.editable && !colorScheme" class="d-flex flex-wrap align-center ga-1">

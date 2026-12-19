@@ -41,10 +41,11 @@ class EnforceImpersonationSession
         }
 
         $this->security->audit($canReturn && $proofValid ? 'impersonation_expired' : 'impersonation_revoked', $actorId, $targetId === null ? null : (int) $targetId);
+        $returnUrl = $this->security->returnUrl($session);
         $returned = $canReturn && $this->manager->leave();
         if ($returned) {
             $session->forget([
-                'impersonation.return_url',
+                ImpersonationSession::RETURN_URL,
                 RestrictStudentsTimetablesImpersonation::SESSION_KEY,
                 RestrictStudentsTimetablesImpersonation::RETURN_URL_SESSION_KEY,
                 'auth.password_confirmed_at',
@@ -60,13 +61,13 @@ class EnforceImpersonationSession
             $session->regenerateToken();
         }
 
-        $redirect = $returned ? '/admin' : '/admin/login';
+        $redirect = $returned ? $returnUrl : '/admin/login';
 
         if ($request->expectsJson() || $request->is('api/*')) {
             return response()->json([
                 'message' => 'Die Benutzer-Übernahme ist beendet.',
                 'redirect' => $redirect,
-            ], $returned ? 409 : 401);
+            ], $returned ? 409 : 401)->header('X-Schooltool-Impersonation-Ended', '1');
         }
 
         return redirect($redirect);

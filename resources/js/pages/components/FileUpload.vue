@@ -52,7 +52,7 @@
 </template>
 <script>
 // Import Vue FilePond
-import vueFilePond from 'vue-filepond/dist/vue-filepond.js'
+import vueFilePond from 'vue-filepond/dist/vue-filepond.esm.js'
 
 // Import FilePond styles
 import 'filepond/dist/filepond.min.css'

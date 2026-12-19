@@ -1,6 +1,7 @@
 <template>
-    <v-container fluid class="aba-page ma-0 w-100 pa-2">
+    <v-container fluid class="aba-page ma-0 w-100" :class="v4 ? 'aba-page--v4 pa-0' : 'pa-2'">
         <AdminPageHeader
+            v-if="!v4"
             class="mb-3"
             location="ABA"
             :section="activeSection.label"
@@ -25,13 +26,14 @@
                     </span>
                 </v-btn>
                 <v-spacer />
-                <v-btn size="small" variant="outlined" color="white" prepend-icon="mdi-refresh" :disabled="isNavigationLocked" @click="refreshPage">Aktualisieren</v-btn>
+                <v-btn size="small" variant="outlined" :color="v4 ? 'primary' : 'white'" :min-height="v4 ? 44 : undefined"
+                    prepend-icon="mdi-refresh" :disabled="isNavigationLocked" @click="refreshPage">Aktualisieren</v-btn>
             </div>
             <v-progress-linear v-if="isRefreshing" indeterminate color="primary" class="aba-nav__progress" />
         </v-sheet>
 
         <v-row class="w-100 ma-0" dense>
-            <Overview v-if="activeNavKey === 'overview'" ref="overview" :is-refreshing="isRefreshing" />
+            <Overview v-if="activeNavKey === 'overview'" ref="overview" :is-refreshing="isRefreshing" :v4="v4" />
             <Settings v-if="activeNavKey === 'settings'" />
         </v-row>
 
@@ -106,6 +108,9 @@ export default {
 
     computed: {
         ...mapWritableState(useAdminStore, ['config', 'action', 'action_2']),
+        v4() {
+            return this.config?.admin_tile_navigation_enabled === true
+        },
         isNavigationLocked() {
             return this.action != '' || this.action_2 != '' || this.isRefreshing
         },
@@ -292,5 +297,28 @@ export default {
 
 .aba-nav.is-locked {
     opacity: 0.68;
+}
+
+.aba-page--v4 {
+    background: transparent;
+    min-height: 0;
+}
+
+.aba-page--v4 .aba-nav {
+    border-color: var(--v4-line);
+    border-radius: 12px;
+    background: var(--v4-card);
+}
+
+.aba-page--v4 .aba-nav__button {
+    background: var(--v4-card);
+    color: var(--v4-ink);
+    border: 1px solid var(--v4-line);
+}
+
+.aba-page--v4 .aba-nav__button[aria-pressed='true'] {
+    background: var(--v4-teaching-tint) !important;
+    color: var(--v4-teaching-ink) !important;
+    box-shadow: inset 0 -2px var(--v4-teaching-ink);
 }
 </style>

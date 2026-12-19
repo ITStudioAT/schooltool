@@ -1781,6 +1781,7 @@ import {
     overviewPdf as downloadStudentTimetableOverviewPdf,
 } from '@/actions/App/Http/Controllers/Homepage/StudentsTimetablesStudentController'
 import { useStudentTimetablesUserStore } from '@/stores/studentsTimetables/StudentTimetablesUserStore'
+import { createUuid, recordSeppClick, recordSeppEntry } from '@/helpers/seppUsage'
 import TimetableV3PossibleTimetables from '@/pages/admin/studentsTimetables/timetableV3/TimetableV3PossibleTimetables.vue'
 import LoadingAnimation from '@/pages/components/LoadingAnimation.vue'
 import {
@@ -2859,7 +2860,8 @@ export default {
                 return
             }
 
-            await this.studentTimetablesStore.loadOverview()
+            const overviewLoaded = await this.studentTimetablesStore.loadOverview()
+            if (overviewLoaded) recordSeppEntry(this.$router, 'student')
             this.restoreAutomaticPlanningDraft()
 
             if (this.isTimetableAdoptionPage && this.savedTimetableAdoptionSource) {
@@ -4316,6 +4318,7 @@ export default {
             try {
                 const saved = await this.studentTimetablesStore.savePersonalTimetable({
                     timetable: this.personalTimetablePayload(),
+                    usage_request_id: createUuid(),
                     state: {
                         source: 'student-timetable-v2-manual',
                         activeCourseGroupFilterKeys: this.adoptionPlacedCourseKeys,
@@ -4500,6 +4503,13 @@ export default {
             const selectedOption = this.timetableStartOptions.find(option => option.key === source)
 
             if (!selectedOption?.available) return
+
+            const action = {
+                empty: 'empty_timetable',
+                personal: 'personal_timetable',
+                published: 'published_timetable',
+            }[source]
+            if (action) void recordSeppClick('student', action)
 
             if (source === 'empty') {
                 this.resetStudentTimetablePlanning()

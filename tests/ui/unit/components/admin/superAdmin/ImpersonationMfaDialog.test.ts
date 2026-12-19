@@ -41,16 +41,11 @@ describe('MFA for account takeover', () => {
         await flushPromises()
 
         expect(dialog.find('input[autocomplete="current-password"]').exists()).toBe(false)
-        const digits = dialog.findAll('input[autocomplete="one-time-code"]')
-        expect(digits).toHaveLength(6)
-        expect(digits[0].attributes('autofocus')).toBeDefined()
-        for (const [index, digit] of [...'02000'].entries()) {
-            await digits[index].trigger('focus')
-            await digits[index].setValue(digit)
-        }
+        const code = dialog.get('input[autocomplete="one-time-code"]')
+        expect(dialog.getComponent(VOtpInput).props('autofocus')).toBe(true)
+        await code.setValue('02000')
         expect(send).toHaveBeenCalledTimes(1)
-        await digits[5].trigger('focus')
-        await digits[5].setValue('1')
+        await code.setValue('020001')
 
         expect(await takeover).toBe(accepted)
         await flushPromises()

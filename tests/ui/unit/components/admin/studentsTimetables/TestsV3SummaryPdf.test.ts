@@ -3,6 +3,32 @@ import { describe, expect, it, vi } from 'vitest'
 import TestsV3 from '@/pages/admin/studentsTimetables/testsV3/TestsV3.vue'
 
 describe('Tests V3 summary PDF', () => {
+    it('rechecks readiness and replaces the selected student snapshot with the refreshed roster', async () => {
+        const methods = (TestsV3 as any).methods
+        const refreshedStudent = { student_code: '1001', course_results: { completed: [{ code: 'D1' }], negative: [] } }
+        const get = vi.fn()
+            .mockResolvedValueOnce({ data: { data: { ready: true } } })
+            .mockResolvedValueOnce({ data: { data: [refreshedStudent] } })
+        const context = {
+            testReadiness: { ready: false },
+            students: [{ student_code: '1001', course_results: null }],
+            selectedStudentKeys: ['1001', '9999'],
+            studentSelectionKey: (student: { student_code: string }) => student.student_code,
+            loadStudents: methods.loadStudents,
+            loadTestReadiness: methods.loadTestReadiness,
+        }
+        vi.stubGlobal('axios', { get })
+
+        try {
+            await methods.recheckTestReadiness.call(context)
+            expect(context.testReadiness.ready).toBe(true)
+            expect(context.students).toEqual([refreshedStudent])
+            expect(context.selectedStudentKeys).toEqual(['1001'])
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
     it('does not render the selected-student table while tests are running', () => {
         const componentSource = readFileSync(
             'resources/js/pages/admin/studentsTimetables/testsV3/TestsV3.vue',

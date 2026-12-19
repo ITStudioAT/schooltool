@@ -11,16 +11,16 @@
         </v-alert>
         <p v-else-if="!data?.areas.length">Für diese Schule sind noch keine Bereiche gespeichert.</p>
         <ul v-else class="matura-area-list" aria-label="Gespeicherte Bereiche">
-            <li v-for="area in data.areas" :key="area.id" class="matura-area-row">
-                <div>
-                    <h3 class="text-subtitle-1">{{ area.name }}</h3>
+            <li v-for="area in data.areas" :key="area.id" class="admin-tile-panel matura-area-card">
+                <div class="matura-area-card__details">
+                    <h3 class="text-subtitle-1 font-weight-bold">{{ area.name }}</h3>
                     <p class="text-body-2">{{ area.room_ids.map((id) => roomsById.get(id)?.name).filter(Boolean).join(', ') || 'Keine Räume' }}</p>
                     <p class="text-body-2">
                         {{ area.toilet_ids.length }} {{ area.toilet_ids.length === 1 ? 'Toilette' : 'Toiletten' }}
                         <template v-if="area.toilet_ids.length"> · {{ area.toilet_ids.map((id) => toiletsById.get(id)?.name).filter(Boolean).join(', ') }}</template>
                     </p>
                 </div>
-                <v-btn v-if="data.can_manage" :id="`matura-area-edit-${area.id}`" :aria-label="`${area.name} bearbeiten`"
+                <v-btn v-if="data.can_manage" :id="`matura-area-edit-${area.id}`" :aria-label="`${area.name} bearbeiten`" class="ms-auto"
                     variant="text" color="primary" height="44" type="button" @click="editArea(area)">Bearbeiten</v-btn>
             </li>
         </ul>
@@ -136,8 +136,25 @@ async function saveArea() {
 </script>
 
 <style scoped>
-.matura-area-list { padding: 0; list-style: none; }
-.matura-area-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--v4-line); overflow-wrap: anywhere; }
+.matura-area-list {
+    display: grid;
+    gap: 12px;
+    padding: 0;
+    list-style: none;
+}
+.matura-area-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+    padding: 12px 16px;
+    background: var(--v4-hover);
+}
+.matura-area-card__details {
+    flex: 1 1 11rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
 .matura-area-form { display: flex; flex-direction: column; max-height: 85dvh; }
 .matura-area-editor { min-height: 0; overflow-y: auto; }
 .matura-area-rooms, .matura-area-toilet { min-width: 0; border: 1px solid var(--v4-line); border-radius: 6px; padding: 4px 12px 10px; }

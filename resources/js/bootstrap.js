@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { startDeploymentNotice } from './helpers/deploymentNotice';
 import { startImpersonationTransition } from './helpers/impersonationTransition';
+import { sessionNavigationTarget } from './helpers/sessionNavigation';
 import '../css/deployment-notice.css';
 window.axios = axios;
 axios.defaults.withCredentials = true;
@@ -18,6 +19,17 @@ window.axios.interceptors.request.use((config) => {
 
 let csrfRefreshPromise = null;
 const impersonationTransition = startImpersonationTransition({ axiosClient: window.axios });
+let sessionNavigationPending = false;
+
+const sessionNavigationInterceptor = axios.interceptors.response.use(undefined, (error) => {
+    const target = sessionNavigationTarget(error, window.location);
+    if (target && !sessionNavigationPending) {
+        sessionNavigationPending = true;
+        window.location.replace(target);
+    }
+
+    return Promise.reject(error);
+});
 
 function clearCsrfHeaders(config) {
     if (!config?.headers) {
@@ -84,5 +96,6 @@ if (import.meta.hot) {
     import.meta.hot.dispose(() => {
         deploymentNotice.stop();
         impersonationTransition.stop();
+        axios.interceptors.response.eject(sessionNavigationInterceptor);
     });
 }

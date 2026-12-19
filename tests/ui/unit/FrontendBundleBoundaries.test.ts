@@ -2,8 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { createServer, loadConfigFromFile, resolveConfig } from 'vite'
-import { rollup } from 'rollup'
+import { build, createServer, loadConfigFromFile, resolveConfig } from 'vite'
 
 function readSource(path: string): string {
     return readFileSync(resolve(process.cwd(), path), 'utf8')
@@ -59,36 +58,39 @@ describe('frontend bundle boundaries', () => {
     it('emits the PDF worker as JavaScript while preserving its module and other asset types', async () => {
         const configuration = await loadConfigFromFile({ command: 'build', mode: 'production' }, resolve('vite.config.js'))
         const workerSource = readSource('node_modules/pdfjs-dist/build/pdf.worker.min.mjs')
-        const bundle = await rollup({
-            input: 'preview-entry',
+        const bundle = await build({
+            configFile: false,
+            publicDir: false,
             plugins: [{
                 name: 'pdf-worker-build-test',
-                resolveId: (id) => id,
-                load() {
+                resolveId: (id) => id === 'preview-entry' ? '\0preview-entry' : null,
+                load(id) {
+                    if (id !== '\0preview-entry') return null
                     const workerReference = this.emitFile({ type: 'asset', name: 'pdf.worker.min.mjs', source: workerSource })
                     this.emitFile({ type: 'asset', name: 'logo.svg', source: '<svg />' })
 
-                    return `export default import.meta.ROLLUP_FILE_URL_${workerReference};`
+                    return `globalThis.pdfWorkerFixture = import.meta.ROLLUP_FILE_URL_${workerReference};`
                 },
             }],
+            build: {
+                write: false,
+                minify: false,
+                rolldownOptions: {
+                    input: 'preview-entry',
+                    output: configuration.config.build.rolldownOptions.output,
+                },
+            },
         })
 
-        try {
-            const { output } = await bundle.generate({
-                ...configuration.config.build.rollupOptions.output,
-                format: 'es',
-            })
-            const worker = output.find((file) => file.type === 'asset' && file.names.includes('pdf.worker.min.mjs'))
-            const entry = output.find((file) => file.type === 'chunk' && file.isEntry)
+        const { output } = Array.isArray(bundle) ? bundle[0] : bundle
+        const worker = output.find((file) => file.type === 'asset' && file.names.includes('pdf.worker.min.mjs'))
+        const entry = output.find((file) => file.type === 'chunk' && file.isEntry)
 
-            expect(worker.fileName).toMatch(/^assets\/pdf\.worker\.min-[\w-]+\.js$/)
-            expect(worker.source).toBe(workerSource)
-            expect(entry.code).toContain(worker.fileName)
-            expect(output.some((file) => file.fileName.endsWith('.mjs'))).toBe(false)
-            expect(output.some((file) => /^assets\/logo-[\w-]+\.svg$/.test(file.fileName))).toBe(true)
-        } finally {
-            await bundle.close()
-        }
+        expect(worker.fileName).toMatch(/^assets\/pdf\.worker\.min-[\w-]+\.js$/)
+        expect(worker.source).toBe(workerSource)
+        expect(entry.code).toContain(worker.fileName)
+        expect(output.some((file) => file.fileName.endsWith('.mjs'))).toBe(false)
+        expect(output.some((file) => /^assets\/logo-[\w-]+\.svg$/.test(file.fileName))).toBe(true)
     })
 
     it('gives production builds reliable heap headroom without returning to a 4 GB budget', () => {
@@ -115,7 +117,7 @@ describe('frontend bundle boundaries', () => {
         const pluginSource = readSource('resources/plugins/admin.js')
         const viteSource = readSource('vite.config.js')
 
-        expect(pluginSource).toContain("import { VDateInput } from 'vuetify/labs/VDateInput'")
+        expect(pluginSource).toContain("import { VDateInput } from 'vuetify/components/VDateInput'")
         expect(pluginSource).toContain('components: {\n        VDateInput,\n    }')
         expect(pluginSource).not.toContain("import * as components from 'vuetify/components'")
         expect(pluginSource).not.toContain("import * as directives from 'vuetify/directives'")
@@ -189,7 +191,7 @@ describe('frontend bundle boundaries', () => {
             expect(pageSource).toContain(`const ${view} = defineAsyncComponent(() => import(`)
         }
 
-        expect(overviewSource).not.toContain("import vueFilePond from 'vue-filepond/dist/vue-filepond.js'")
+        expect(overviewSource).not.toContain('vue-filepond')
         expect(overviewSource).toContain(
             "const MaterialsCreateInlineForm = defineAsyncComponent(() => import('../forms/MaterialsCreateInlineForm.vue'))",
         )

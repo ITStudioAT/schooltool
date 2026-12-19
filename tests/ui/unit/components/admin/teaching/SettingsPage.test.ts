@@ -90,7 +90,6 @@ describe('Teaching settings page', () => {
         const panelsWithPermission = (Settings as any).computed.availablePanels.call(ctx)
 
         expect(panelsWithPermission.map((panel: { id: string }) => panel.id)).toEqual([
-            'display',
             'basic',
             'entries',
             'behaviour',
@@ -110,7 +109,6 @@ describe('Teaching settings page', () => {
         const panels = (Settings as any).computed.availablePanels.call(ctx)
 
         expect(panels.map((panel: { id: string }) => panel.id)).toEqual([
-            'display',
             'basic',
             'entries',
             'notifications',
@@ -136,7 +134,6 @@ describe('Teaching settings page', () => {
 
         expect(usesLegacyTeachingSettings).toBe(false)
         expect(panels.map((panel: { id: string }) => panel.id)).toEqual([
-            'display',
             'basic',
             'entries',
             'my_holidays',
@@ -179,7 +176,6 @@ describe('Teaching settings page', () => {
                 { id: 'entries' },
                 { id: 'notifications' },
                 { id: 'schemas' },
-                { id: 'display' },
             ],
         }
 
@@ -190,7 +186,7 @@ describe('Teaching settings page', () => {
         expect(ctx.active_panel).toBe('schemas')
 
         ;(Settings as any).methods.activatePanel.call(ctx, 'display')
-        expect(ctx.active_panel).toBe('display')
+        expect(ctx.active_panel).toBe('schemas')
     })
 
     it('mirrored submenu delegates selection to primary panel activation', () => {

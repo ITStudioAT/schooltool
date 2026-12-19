@@ -1,41 +1,33 @@
 ---
 name: tailwindcss-development
-description: "Styles applications using Tailwind CSS v4 utilities. Activates when adding styles, restyling components, working with gradients, spacing, layout, flex, grid, responsive design, dark mode, colors, typography, or borders; or when the user mentions CSS, styling, classes, Tailwind, restyle, hero section, cards, buttons, or any visual/UI changes."
+description: "Use for explicit Tailwind CSS work or components that already use Tailwind CSS utilities. Schooltool uses Vuetify and scoped CSS in its current admin and public interfaces."
 license: MIT
 metadata:
   author: laravel
+  source: https://github.com/laravel/boost/blob/df11f33496bb31fb6b452eb78550941c9208a3fc/.ai/tailwindcss/4/skill/tailwindcss-development/SKILL.md
 ---
+# Tailwind CSS development
 
-# Tailwind CSS Development
-
-## When to Apply
-
-Activate this skill when:
-
-- Adding styles to components or pages
-- Working with responsive design
-- Implementing dark mode
-- Extracting repeated patterns into components
-- Debugging spacing or layout issues
+Schooltool does not declare Tailwind CSS as a project dependency. Apply this v4 guidance when the task involves a verified Tailwind CSS v4 setup. Use the existing Vuetify and scoped CSS conventions for Schooltool views.
 
 ## Documentation
 
 Use `search-docs` for detailed Tailwind CSS v4 patterns and documentation.
 
-## Basic Usage
+## Basic usage
 
-- Use Tailwind CSS classes to style HTML. Check and follow existing Tailwind conventions in the project before introducing new patterns.
-- Offer to extract repeated patterns into components that match the project's conventions (e.g., Blade, JSX, Vue).
+- Use Tailwind CSS classes to style HTML. Before introducing new patterns, check and follow the project's existing Tailwind conventions.
+- Offer to extract repeated patterns into components that match the project's conventions, such as Blade, JSX, or Vue components.
 - Consider class placement, order, priority, and defaults. Remove redundant classes, add classes to parent or child elements carefully to reduce repetition, and group elements logically.
 
-## Tailwind CSS v4 Specifics
+## Tailwind CSS v4 specifics
 
 - Always use Tailwind CSS v4 and avoid deprecated utilities.
 - `corePlugins` is not supported in Tailwind v4.
 
-### CSS-First Configuration
+### CSS-first configuration
 
-In Tailwind v4, configuration is CSS-first using the `@theme` directive — no separate `tailwind.config.js` file is needed:
+In Tailwind v4, you configure Tailwind in CSS with the `@theme` directive. You don't need a separate `tailwind.config.js` file:
 
 <!-- CSS-First Config -->
 ```css
@@ -44,7 +36,7 @@ In Tailwind v4, configuration is CSS-first using the `@theme` directive — no s
 }
 ```
 
-### Import Syntax
+### Import syntax
 
 In Tailwind v4, import Tailwind with a regular CSS `@import` statement instead of the `@tailwind` directives used in v3:
 
@@ -56,18 +48,18 @@ In Tailwind v4, import Tailwind with a regular CSS `@import` statement instead o
 + @import "tailwindcss";
 ```
 
-### Replaced Utilities
+### Replaced utilities
 
-Tailwind v4 removed deprecated utilities. Use the replacements shown below. Opacity values remain numeric.
+Tailwind v4 removed deprecated utilities. Use the replacements shown below. For opacity, drop the `*-opacity-*` class and append the value as a modifier on the existing color: `bg-blue-500 bg-opacity-50` becomes `bg-blue-500/50`, `text-white text-opacity-75` becomes `text-white/75`.
 
 | Deprecated | Replacement |
 |------------|-------------|
-| bg-opacity-* | bg-black/* |
-| text-opacity-* | text-black/* |
-| border-opacity-* | border-black/* |
-| divide-opacity-* | divide-black/* |
-| ring-opacity-* | ring-black/* |
-| placeholder-opacity-* | placeholder-black/* |
+| bg-opacity-* | bg-{color}/* |
+| text-opacity-* | text-{color}/* |
+| border-opacity-* | border-{color}/* |
+| divide-opacity-* | divide-{color}/* |
+| ring-opacity-* | ring-{color}/* |
+| placeholder-opacity-* | placeholder-{color}/* |
 | flex-shrink-* | shrink-* |
 | flex-grow-* | grow-* |
 | overflow-ellipsis | text-ellipsis |
@@ -86,7 +78,7 @@ Use `gap` utilities instead of margins for spacing between siblings:
 </div>
 ```
 
-## Dark Mode
+## Dark mode
 
 If existing pages and components support dark mode, new pages and components must support it the same way, typically using the `dark:` variant:
 
@@ -97,33 +89,10 @@ If existing pages and components support dark mode, new pages and components mus
 </div>
 ```
 
-## Common Patterns
+## Common pitfalls
 
-### Flexbox Layout
-
-<!-- Flexbox Layout -->
-```html
-<div class="flex items-center justify-between gap-4">
-    <div>Left content</div>
-    <div>Right content</div>
-</div>
-```
-
-### Grid Layout
-
-<!-- Grid Layout -->
-```html
-<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-    <div>Card 1</div>
-    <div>Card 2</div>
-    <div>Card 3</div>
-</div>
-```
-
-## Common Pitfalls
-
-- Using deprecated v3 utilities (bg-opacity-*, flex-shrink-*, etc.)
+- Using deprecated v3 utilities, such as `bg-opacity-*` and `flex-shrink-*`
 - Using `@tailwind` directives instead of `@import "tailwindcss"`
-- Trying to use `tailwind.config.js` instead of CSS `@theme` directive
+- Using `tailwind.config.js` instead of the CSS `@theme` directive
 - Using margins for spacing between siblings instead of gap utilities
 - Forgetting to add dark mode variants when the project uses dark mode

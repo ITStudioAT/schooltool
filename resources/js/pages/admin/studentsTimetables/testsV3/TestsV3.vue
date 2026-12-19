@@ -40,7 +40,7 @@
             <div class="mb-3">
                 Test V3 bleibt gesperrt, weil die Vollständigkeit der Importdaten nicht bestätigt werden konnte.
             </div>
-            <v-btn size="small" color="error" variant="outlined" @click="loadTestReadiness(true)">
+            <v-btn size="small" color="error" variant="outlined" :disabled="studentsLoading" @click="recheckTestReadiness">
                 Erneut prüfen
             </v-btn>
         </v-alert>
@@ -62,12 +62,22 @@
                     class="px-0">
                     <v-list-item-title class="font-weight-bold">{{ issue.title }}</v-list-item-title>
                     <v-list-item-subtitle class="text-wrap">{{ issue.message }}</v-list-item-subtitle>
-                    <div class="text-body-2 mt-1"><strong>Nächster Schritt:</strong> {{ issue.next_step }}</div>
+                    <div class="text-body-2 mt-1">{{ issue.next_step }}</div>
                 </v-list-item>
             </v-list>
-            <v-btn class="mt-3" size="small" color="error" variant="outlined" @click="loadTestReadiness(true)">
-                Voraussetzungen neu prüfen
-            </v-btn>
+            <div class="d-flex flex-wrap ga-2 mt-3">
+                <v-btn
+                    v-if="showDataRefreshLink"
+                    to="/admin/students-timetables/timetable/imports/datenaktualisierung"
+                    size="small"
+                    variant="tonal"
+                    prepend-icon="mdi-database-sync-outline">
+                    Zur Datenaktualisierung
+                </v-btn>
+                <v-btn size="small" color="error" variant="outlined" :disabled="studentsLoading" @click="recheckTestReadiness">
+                    Voraussetzungen neu prüfen
+                </v-btn>
+            </div>
         </v-alert>
 
         <v-card
@@ -420,7 +430,7 @@
                     variant="flat"
                     prepend-icon="mdi-play-circle-outline"
                     :loading="studentV3TestsRunning"
-                    :disabled="studentV3TestsRunning || testReadinessLoading || !testReadinessReady || !selectedStudents.length"
+                    :disabled="studentV3TestsRunning || studentsLoading || testReadinessLoading || !testReadinessReady || !selectedStudents.length"
                     @click="runTests"
                     class="tests-v3-selection__run-button">
                     Run Tests
@@ -943,6 +953,11 @@ export default {
         },
         testReadinessIssues() {
             return Array.isArray(this.testReadiness?.issues) ? this.testReadiness.issues : []
+        },
+        showDataRefreshLink() {
+            return this.testReadinessIssues.some(({ code }) => [
+                'student_snapshots_missing', 'snapshot_refresh_running', 'snapshot_refresh_failed',
+            ].includes(code))
         },
         sortedStudents() {
             return [...this.students].sort((firstStudent, secondStudent) => {
@@ -1946,10 +1961,10 @@ export default {
             }
         },
         async runTests() {
-            if (this.studentV3TestsRunning || !this.selectedStudents.length) return
+            if (this.studentV3TestsRunning || this.studentsLoading || this.testReadinessLoading || !this.selectedStudents.length) return
 
-            await this.loadTestReadiness(true)
-            if (!this.testReadinessReady) return
+            await this.recheckTestReadiness()
+            if (!this.testReadinessReady || this.studentsError || !this.selectedStudents.length) return
 
             const students = [...this.selectedStudents]
             this.studentV3TestSummaryDialog = false
@@ -1968,8 +1983,8 @@ export default {
                 this.studentV3TestSummaryDialog = true
             }
         },
-        async loadStudents() {
-            if (this.students.length || this.studentsLoading) return
+        async loadStudents(force = false) {
+            if (this.studentsLoading || (!force && this.students.length)) return
 
             this.studentsLoading = true
             this.studentsError = false
@@ -1986,11 +2001,14 @@ export default {
                 this.selectedStudentKeys = this.selectedStudentKeys.filter(studentKey => availableStudentKeys.has(studentKey))
             } catch {
                 this.students = []
-                this.selectedStudentKeys = []
                 this.studentsError = true
             } finally {
                 this.studentsLoading = false
             }
+        },
+        async recheckTestReadiness() {
+            await this.loadTestReadiness(true)
+            await this.loadStudents(true)
         },
         async loadTestReadiness(force = false) {
             if (this.testReadinessLoading || (!force && this.testReadiness)) return

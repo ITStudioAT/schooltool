@@ -1,5 +1,5 @@
 <template>
-    <section class="teaching-games" :class="{ 'teaching-games--selection': selection }">
+    <section class="teaching-games" :class="{ 'teaching-games--selection': selection, 'teaching-games--v4': v4 && !selection }">
         <template v-if="['number-systems', 'networks'].includes(game)">
             <RouterLink to="/admin/teaching-tools/games" class="teaching-games__back">
                 <v-icon icon="mdi-arrow-left" size="18" aria-hidden="true" />
@@ -51,6 +51,7 @@ import NetworksGame from './NetworksGame.vue'
 
 defineProps({
     game: { type: String, default: null },
+    v4: Boolean,
     selection: { type: Boolean, default: false },
     busy: { type: Boolean, default: false },
     assigned: { type: Array, default: () => [] },
@@ -139,5 +140,37 @@ const emit = defineEmits(['select'])
 .game-placeholder__symbol { margin-bottom: 28px; font: 600 clamp(2.5rem, 8vw, 4rem)/1 Consolas, ui-monospace, monospace; letter-spacing: .08em; }
 .game-placeholder__symbol span { color: var(--game-brass); }
 .game-placeholder p { margin-top: 12px; color: #e1d8c4; line-height: 1.6; }
+
+.teaching-games--v4 {
+    color: var(--v4-ink);
+    padding: 8px 0 0;
+}
+
+.teaching-games--v4 .teaching-games__heading {
+    padding: 14px 18px;
+    border: 1px solid var(--v4-line);
+    border-radius: 12px;
+    background: var(--v4-card);
+}
+
+.teaching-games--v4 .teaching-games__heading p {
+    color: inherit;
+}
+
+.teaching-games--v4 .teaching-games__grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 10rem));
+    margin-top: 14px;
+}
+
+.teaching-games--v4 .teaching-games__back {
+    border-color: var(--v4-line);
+    background: var(--v4-card);
+    color: var(--v4-teaching-ink);
+}
+
+.teaching-games--v4 .teaching-games__back:hover {
+    background: var(--v4-teaching-tint);
+}
+
 @media (prefers-reduced-motion: reduce) { .game-tile { transition: none; } }
 </style>

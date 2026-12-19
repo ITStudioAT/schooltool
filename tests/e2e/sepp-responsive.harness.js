@@ -1,6 +1,7 @@
 import { createApp, h, reactive, ref } from 'vue'
 import axios from 'axios'
 import { createPinia } from 'pinia'
+import { createRouter, createWebHistory } from 'vue-router'
 import { createVuetify } from 'vuetify'
 import { VApp, VMain } from 'vuetify/components'
 import 'vuetify/styles'
@@ -8,7 +9,13 @@ import { useStudentTimetablesUserStore } from '@/stores/studentsTimetables/Stude
 import { useAdminStore } from '@/stores/admin/AdminStore'
 
 const parameters = new URLSearchParams(location.search)
-const scenario = parameters.get('scenario') || 'student-overview'
+if (parameters.get('scenario') === 'admin-usage') {
+    sessionStorage.setItem('sepp-usage-fixture', parameters.toString())
+}
+const usageFixture = location.pathname.startsWith('/admin/students-timetables/')
+    ? new URLSearchParams(sessionStorage.getItem('sepp-usage-fixture') || '')
+    : parameters
+const scenario = usageFixture.get('scenario') || parameters.get('scenario') || 'student-overview'
 if (scenario.startsWith('admin-')) {
     await import('../../resources/css/admin.css')
 } else {
@@ -91,14 +98,15 @@ if (scenario === 'admin-teaching-semesters') {
             ] : [],
         })),
     })
-} else if (scenario === 'admin-week-menu') {
+} else if (['admin-week-menu', 'admin-usage'].includes(scenario)) {
     component = (await import('@/pages/admin/studentsTimetables/StudentsTimetables.vue')).default
     window.axios = axios
-    route.path = '/admin/students-timetables/weeks'
-    route.params = { section: 'weeks' }
+    const section = scenario === 'admin-week-menu' ? 'weeks' : 'usage'
+    route.path = `/admin/students-timetables/${section}`
+    route.params = { section }
     Object.assign(useAdminStore(pinia).config, {
-        admin_tile_navigation_enabled: !parameters.has('classic'),
-        roles: [parameters.get('role') || 'studentstimetables_admin'],
+        admin_tile_navigation_enabled: !usageFixture.has('classic'),
+        roles: [usageFixture.get('role') || 'studentstimetables_admin'],
     })
 } else if (scenario === 'admin-subjects') {
     component = (await import('@/pages/admin/studentsTimetables/subjectsOverview/SubjectsOverview.vue')).default
@@ -467,7 +475,7 @@ if (dialog === 'drawer') state.showDrawer = true
 // network initialization and persistence; fixtures must never access live records.
 const fixture = {
     ...component,
-    created: scenario === 'admin-week-menu' ? component.created : undefined,
+    created: ['admin-week-menu', 'admin-usage'].includes(scenario) ? component.created : undefined,
     beforeMount: undefined, mounted: undefined, beforeRouteUpdate: undefined,
     watch: scenario === 'admin-import-preview' ? {
         'timetablePreview.id': component.watch['timetablePreview.id'],
@@ -498,5 +506,17 @@ app.config.globalProperties.$router = {
         if (scenario === 'admin-week-menu') history.replaceState({}, '', path)
     },
 }
-app.use(pinia).use(createVuetify()).mount('#app')
+app.use(pinia).use(createVuetify())
+if (scenario === 'admin-usage') {
+    const statisticsRouter = createRouter({
+        history: createWebHistory(),
+        routes: [
+            { path: '/', redirect: '/admin/students-timetables/timetable-v3/overview' },
+            { path: '/admin/students-timetables/:section/:subsection?', component: fixture },
+        ],
+    })
+    app.use(statisticsRouter)
+    await statisticsRouter.isReady()
+}
+app.mount('#app')
 document.documentElement.dataset.fixtureReady = 'true'

@@ -1,7 +1,8 @@
 <template>
-    <v-container fluid class="register-system-page ma-0 w-100 pa-2">
+    <v-container fluid class="register-system-page ma-0 w-100" :class="v4 ? 'register-system-page--v4 pa-0' : 'pa-2'">
 
         <AdminPageHeader
+            v-if="!v4"
             class="mb-3"
             location="Anmeldetool"
             :section="activeSection.label === 'Übersicht' ? '' : activeSection.label"
@@ -40,6 +41,12 @@
                     </span>
                 </v-btn>
             </div>
+            <div v-if="v4" class="register-system-nav__status" role="status">
+                <span>{{ selectedSchoolyearLabel }}</span>
+                <v-chip size="small" variant="tonal" :color="active_registers_status === 'ready' && activeCount > 0 ? 'success' : 'primary'">
+                    {{ registrationStatusLabel }}
+                </v-chip>
+            </div>
         </v-sheet>
 
         <v-row v-if="activePanel === 'users'" class="w-100 ma-0" dense>
@@ -47,8 +54,10 @@
         </v-row>
         <template v-else>
             <Schoolyears menu-style />
-            <ActiveRegisters />
-            <Registers v-if="selected_schoolyear" />
+            <div :class="v4 ? 'register-system-cards' : 'register-system-cards--classic'">
+                <ActiveRegisters :v4="v4" />
+                <Registers v-if="selected_schoolyear" :v4="v4" />
+            </div>
         </template>
 
     </v-container>
@@ -102,6 +111,10 @@ export default {
         ...mapWritableState(useAdminStore, ['config', 'action', 'selected_schoolyear', 'main_menu']),
         ...mapWritableState(useSchoolyearStore, ['schoolyears']),
         ...mapWritableState(useRegisterStore, ['registers', 'active_registers', 'active_registers_status']),
+
+        v4() {
+            return this.config?.admin_tile_navigation_enabled === true
+        },
 
         activePanel() {
             return this.$route.query.panel === 'users' ? 'users' : 'registers'
@@ -228,6 +241,71 @@ export default {
 @media (max-width: 480px) {
     .register-system-nav__button { width: 100%; min-width: 0; }
     .register-system-nav__button:first-child { border-inline-end: 0; }
+}
+
+.register-system-page--v4 {
+    background: transparent;
+    min-height: 0;
+}
+
+.register-system-page--v4 .register-system-nav {
+    flex-wrap: wrap;
+    border-color: var(--v4-line);
+    border-radius: 12px;
+    background: var(--v4-card);
+}
+
+.register-system-page--v4 .register-system-nav__sections {
+    flex: 1 1 22rem;
+}
+
+.register-system-page--v4 .register-system-nav__button {
+    flex: 1 1 auto;
+    border: 1px solid var(--v4-line);
+    background: var(--v4-card);
+    color: var(--v4-ink);
+}
+
+.register-system-page--v4 .register-system-nav__button[aria-pressed='true'],
+.register-system-page--v4 :deep(.schoolyears-nav__button[aria-pressed='true']) {
+    background: var(--v4-school-tint) !important;
+    color: var(--v4-school-ink) !important;
+    box-shadow: inset 0 -2px var(--v4-school-ink);
+}
+
+.register-system-page--v4 .register-system-nav__button-meta,
+.register-system-page--v4 :deep(.schoolyears-nav) {
+    color: var(--v4-muted);
+    border-color: var(--v4-line);
+    background: var(--v4-card);
+}
+
+.register-system-nav__status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    color: var(--v4-muted);
+    font-size: 0.88rem;
+}
+
+.register-system-cards {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+}
+
+.register-system-cards--classic { display: contents; }
+
+.register-system-cards :deep(.v-row) {
+    margin: 0;
+}
+
+@media (min-width: 960px) {
+    .register-system-cards {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        align-items: start;
+    }
 }
 
 </style>

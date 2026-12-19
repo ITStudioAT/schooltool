@@ -1,5 +1,5 @@
 <template>
-    <ItsGridBox title="Angeforderte Schüler-Wiederherstellungen" icon="mdi-account-convert" color="primary" class="w-100 mt-4">
+    <ItsGridBox title="Anfragen zu fehlenden Schülerzuordnungen" icon="mdi-account-convert" color="primary" class="w-100 mt-4">
         <p class="text-body-2 mb-3">
             Prüfen Sie die gespeicherte Identität. Stellen Sie fehlende Schüler zuerst über die bestehende
             Benutzerverwaltung bzw. den Schülerimport wieder her. Ordnen Sie anschließend ausschließlich dieselbe
@@ -8,7 +8,7 @@
         <v-btn variant="tonal" :loading="loading" :disabled="Boolean(saving)" class="mb-3" @click="loadRequests">Aktualisieren</v-btn>
         <v-alert v-if="error" type="error" variant="tonal" class="mb-3">{{ error }}</v-alert>
         <v-alert v-if="success" type="success" variant="tonal" class="mb-3">{{ success }}</v-alert>
-        <p v-if="!loading && requests.length === 0" class="text-body-2">Keine Wiederherstellung angefordert.</p>
+        <p v-if="!loading && !error && requests.length === 0" class="text-body-2">Es liegen keine Anfragen vor.</p>
         <section v-for="request in requests" :key="request.id" class="mb-5">
             <h3 class="text-subtitle-1 mb-2">{{ request.owner_name }} · Sicherung {{ request.id }}</h3>
             <div v-for="identity in request.missing.users" :key="`user-${identity.id}`" class="mb-3">
@@ -91,7 +91,7 @@ async function saveMappings() {
     success.value = ''
     try {
         await axios.post(resolve.url(backupId), selection)
-        success.value = 'Die Zuordnung wurde freigegeben. Die Lehrkraft kann die Sicherung jetzt erneut wiederherstellen.'
+        success.value = 'Die Zuordnungen wurden gespeichert. Die Lehrkraft kann die Wiederherstellung erneut prüfen.'
         await loadRequests()
     } catch (exception) {
         error.value = exception.response?.data?.message || 'Die Zuordnung konnte nicht gespeichert werden.'

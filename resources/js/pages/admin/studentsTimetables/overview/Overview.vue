@@ -474,7 +474,7 @@
                             size="large"
                             prepend-icon="mdi-calendar-edit"
                             :active="directManualPanelOpen"
-                            @click="openManualPanel">
+                            @click="openManualPanel({ trackUsage: true })">
                             <span class="overview-manual-button__label">
                                 <span>Manueller</span>
                                 <span>Stundenplan</span>
@@ -1164,6 +1164,7 @@
 
 <script>
 import { parseLocalDate } from '@/helpers/date'
+import { recordSeppClick } from '@/helpers/seppUsage'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import LoadingAnimation from '@/pages/components/LoadingAnimation.vue'
@@ -1270,6 +1271,7 @@ export default {
             studentSelectionDraft: {
                 studentCode: null,
             },
+            withoutStudentChoicePending: false,
             expandedManualCourseOverviewPanels: [],
             expandedTransferredStudentCourseSections: [],
             studentCompletedCoursesRequestId: 0,
@@ -2446,6 +2448,7 @@ export default {
 
             if (!createTimetables) return
 
+            if (!requireAdditionalCourses) void recordSeppClick('teacher', 'create_timetable')
             this.wizardTimetableCreating = true
 
             try {
@@ -2474,6 +2477,7 @@ export default {
             this.navigateToTimetableOverviewMode?.('automatic', '', normalizedStep)
         },
         openManualPanel(options = {}) {
+            if (options?.trackUsage) void recordSeppClick('teacher', 'manual_timetable')
             this.manualPanelOpen = true
             this.manualPanelSource = 'direct'
             this.wizardPanelOpen = false
@@ -2894,6 +2898,7 @@ export default {
             this.studentSelectionDraft = {
                 studentCode: this.normalizedStudentCode(this.transferredStudentContext?.student?.studentCode),
             }
+            this.withoutStudentChoicePending = false
             this.studentSearch = ''
             this.studentDialogOpen = true
             this.$nextTick(() => this.focusStudentSearchField())
@@ -2909,6 +2914,8 @@ export default {
             searchField?.$el?.querySelector?.('input')?.focus?.()
         },
         selectStudentDraft(studentCode) {
+            this.withoutStudentChoicePending = studentCode === null
+            if (this.withoutStudentChoicePending) void recordSeppClick('teacher', 'without_student')
             this.studentSelectionDraft.studentCode = this.normalizedStudentCode(studentCode)
         },
         submitStudentSearch() {
@@ -2921,7 +2928,10 @@ export default {
         updateStudentSelection() {
             if (this.timetableContextLocked) return
 
-            this.applyTransferredStudentSelection(this.studentSelectionDraft.studentCode)
+            this.applyTransferredStudentSelection(this.studentSelectionDraft.studentCode, {
+                trackUsage: true,
+                confirmedWithoutStudent: this.withoutStudentChoicePending,
+            })
         },
         clearTransferredStudentSelection() {
             if (this.timetableContextLocked) return
@@ -2936,7 +2946,7 @@ export default {
             this.selectionDraft = { ...defaultSelection }
             this.applyTransferredStudentSelection(null)
         },
-        applyTransferredStudentSelection(studentCode) {
+        applyTransferredStudentSelection(studentCode, { trackUsage = false, confirmedWithoutStudent = false } = {}) {
             const nextStudentCode = this.normalizedStudentCode(studentCode)
             const selectedStudent = nextStudentCode
                 ? this.robotStudents.find(student => String(student.student_code) === nextStudentCode)
@@ -2944,6 +2954,7 @@ export default {
 
             this.runTimetableUpdate(() => {
                 if (!selectedStudent) {
+                    if (confirmedWithoutStudent && !nextStudentCode) void recordSeppClick('teacher', 'without_student_continue')
                     this.transferredStudentContext = null
                     this.studentDialogOpen = false
                     this.studentSearch = ''
@@ -2963,6 +2974,7 @@ export default {
                 }
 
                 this.transferredStudentContext = this.transferredStudentContextFromRobotStudent(selectedStudent)
+                if (trackUsage) void recordSeppClick('teacher', 'student_selected')
                 this.studentDialogOpen = false
                 this.studentSearch = ''
                 this.persistTimetableState()

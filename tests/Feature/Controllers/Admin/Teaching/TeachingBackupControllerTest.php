@@ -37,6 +37,7 @@ use App\Services\TeachingBackupArchiveWriter;
 use App\Services\TeachingBackupEnvelope;
 use App\Services\TeachingBackupLegacyProvenance;
 use App\Services\TeachingBackupService;
+use App\Services\TeachingBackupStudentReferences;
 use App\Services\TeachingFileRollback;
 use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -45,6 +46,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Laravel\Fortify\Fortify;
 use PragmaRX\Google2FA\Google2FA;
@@ -191,6 +193,11 @@ test('school backup contains local and OVH portal submissions and restores them 
     $notice = TeachingCourseStudentEntry::query()->create([
         'teaching_course_id' => $course->id, 'user_id' => $this->regularUser->id, 'type' => 'FW', 'date' => now(),
     ]);
+    $notice->notifications()->create([
+        'recipient_type' => 'student', 'recipient_label' => 'Synthetic student', 'email' => 'student@example.test',
+        'informed_at' => now()->subDay(), 'opened_at' => now(), 'confirmed_at' => now(),
+        'confirmation_method' => 'manual', 'confirmed_by_user_id' => $this->teacher->id, 'confirmed_by_label' => 'Synthetic teacher',
+    ]);
     $noticePath = "teaching/sokrates/{$course->id}/{$notice->id}/".Str::uuid().'.pdf';
     Storage::disk('local')->put($noticePath, '%PDF-1.4 Synthetic original');
     $notice->forceFill(['sokrates_pdf_path' => $noticePath])->save();
@@ -216,7 +223,7 @@ test('school backup contains local and OVH portal submissions and restores them 
         return;
     }
 
-    $service->restoreFull($backup, $this->admin);
+    $result = $service->restoreFull($backup, $this->admin);
     $restored = TeachingCourseWork::query()->where('title', 'OVH backup')->sole();
     foreach ($restored->status['portal_submissions'] as $index => $submission) {
         expect($submission['storage_disk'])->toBe($targetDisk)
@@ -227,7 +234,146 @@ test('school backup contains local and OVH portal submissions and restores them 
     expect($restoredNotice->sokrates_pdf_disk)->toBe($targetDisk)
         ->and($restoredNotice->sokrates_pdf_path)->toContain("/documents/mahnungen/{$restoredNotice->id}/")
         ->and(Storage::disk($targetDisk)->get($restoredNotice->sokrates_pdf_path))->toBe('%PDF-1.4 Synthetic original');
+    $restoredNotification = $restoredNotice->notifications()->sole();
+    expect($result['counts']['course_student_entry_notifications'])->toBe(1)
+        ->and($restoredNotice->id)->not->toBe($notice->id)
+        ->and($restoredNotification->email)->toBe('student@example.test')
+        ->and($restoredNotification->confirmation_method)->toBe('manual')
+        ->and($restoredNotification->confirmed_by_user_id)->toBe($this->teacher->id)
+        ->and($restoredNotification->confirmed_at)->not->toBeNull()
+        ->and($restoredNotification->opened_at)->not->toBeNull();
 })->with([['local', false], ['local', true], ['ovh_submissions', false], ['ovh_submissions', true]]);
+
+test('school backup preview and partial restore detect a change limited to entry notification history', function () {
+    Storage::fake('local');
+    $course = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id,
+    ]);
+    $entry = TeachingCourseStudentEntry::query()->create([
+        'teaching_course_id' => $course->id, 'user_id' => $this->regularUser->id, 'type' => 'FW', 'date' => now(),
+    ]);
+    $entry->notifications()->create([
+        'recipient_type' => 'student', 'recipient_label' => 'Synthetic student', 'email' => 'student@example.test',
+        'confirmed_at' => now(), 'confirmed_by_user_id' => $this->admin->id,
+    ]);
+    $backupId = $this->actingAs($this->admin, 'sanctum')->postJson('/api/admin/teaching/backups')->assertCreated()->json('data.id');
+    $url = "/api/admin/teaching/backups/{$backupId}";
+
+    $this->getJson($url.'/preview')->assertOk()->assertJsonPath('data.has_entry_notification_history', true)
+        ->assertJsonPath('data.courses.0.status', 'current_exists');
+    $entry->notifications()->delete();
+    $this->getJson($url.'/preview')->assertOk()->assertJsonPath('data.courses.0.status', 'different');
+
+    $selection = ['courses' => [$course->id], 'overwrite_existing' => true];
+    confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backupId, $selection);
+    $this->postJson($url.'/restore', $selection)->assertOk()
+        ->assertJsonPath('data.restored.courses.0.counts.entry_notifications', 1);
+    $restoredEntry = TeachingCourseStudentEntry::query()->sole();
+    expect($restoredEntry->id)->not->toBe($entry->id)
+        ->and($restoredEntry->notifications()->sole()->confirmed_by_user_id)->toBe($this->admin->id);
+});
+
+test('school restore remaps attendance, work groups and course group members after school identities change', function (bool $partial, bool $missingAccount = false) {
+    Storage::fake('local');
+    $account = $this->regularUser;
+    $import = Import116::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'student_code' => 'S-RESTORE', 'id' => 13000]);
+    $course = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id,
+    ]);
+    $course->teachingCourseStudents()->create(['user_id' => $account->id]);
+    $course->teachingCourseStudents()->create(['import116_id' => $import->id]);
+    TeachingCourseDate::query()->create([
+        'teaching_course_id' => $course->id, 'date' => now(), 'hours' => [1],
+        'attendance' => ['s_'.$account->id => true, 's_'.$import->id => false],
+        'status' => ['att:'.$import->id.':0', 'att_checked:1'],
+    ]);
+    $work = TeachingCourseWork::query()->create([
+        'teaching_course_id' => $course->id, 'title' => 'Gruppenarbeit', 'type' => 'M',
+        'groups' => [['student_ids' => [$account->id], 'grades' => [['student_id' => $account->id, 'grade' => '2']],
+            'comments' => [['student_id' => $account->id, 'comment' => 'Gut']], 'points' => [['student_id' => $account->id, 'points' => 7]]]],
+    ]);
+    TeachingCourseWorkGroupStudent::query()->create([
+        'teaching_course_work_id' => $work->id, 'teaching_course_id' => $course->id, 'user_id' => $account->id, 'group_index' => 0,
+    ]);
+    $group = UserGroup::query()->create([
+        'school_id' => $this->school->id, 'created_by_user_id' => $this->teacher->id, 'type' => UserGroup::TYPE_OWN,
+        'name' => 'Kursgruppe', 'teaching_course_id' => $course->id, 'teaching_course_group_type' => UserGroup::TEACHING_COURSE_GROUP_TYPE_STUDENTS,
+    ]);
+    UserGroupMember::query()->create([
+        'user_group_id' => $group->id, 'school_id' => $this->school->id, 'member_provider' => UserGroupMember::PROVIDER_IMPORT116_STUDENT,
+        'member_ref' => 'import116.student:'.$import->id, 'meta' => ['import116_id' => $import->id], 'display_name' => 'Synthetic student',
+    ]);
+    $service = app(TeachingBackupService::class);
+    $backup = $service->createForUser($this->admin);
+    DB::table('users')->where('id', $account->id)->delete();
+    DB::table('import116')->where('id', $import->id)->delete();
+    $replacement = User::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id,
+        'email' => $missingAccount ? 'different@example.test' : $account->email,
+    ]);
+    $replacementImport = Import116::factory()->create(['school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'student_code' => $import->student_code]);
+
+    if ($partial) {
+        $selection = ['courses' => [$course->id], 'overwrite_existing' => true];
+        confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
+        if ($missingAccount) {
+            $this->getJson("/api/admin/teaching/backups/{$backup->id}/preview")->assertOk()
+                ->assertJsonPath('data.courses.0.partial_reference_issue', 'Für eine Teilwiederherstellung fehlt ein passendes Schülerkonto oder ein Schülerimport.');
+            $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertUnprocessable()
+                ->assertJsonValidationErrors('backup');
+            expect($course->fresh())->not->toBeNull()
+                ->and(TeachingCourseDate::query()->sole()->attendance)->toHaveKey('s_'.$account->id)
+                ->and($work->fresh()->groups[0]['student_ids'])->toBe([$account->id]);
+
+            return;
+        }
+        $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertOk()
+            ->assertJsonPath('data.restored.courses.0.counts.user_group_members', 1);
+    } else {
+        $service->restoreFull($backup, $this->admin);
+    }
+
+    $currentImport = Import116::query()->where('student_code', $import->student_code)->sole();
+    $restoredDate = TeachingCourseDate::query()->sole();
+    $restoredGroup = TeachingCourseWork::query()->sole()->groups[0];
+    $restoredMember = UserGroupMember::query()->sole();
+    expect($currentImport->id)->not->toBe($import->id)
+        ->and($restoredDate->attendance)->toMatchArray(['s_'.$replacement->id => true, 's_'.$currentImport->id => false])
+        ->and($restoredDate->attendance)->not->toHaveKey('s_'.$account->id)
+        ->and($restoredDate->status)->toBe(['att:'.$currentImport->id.':0', 'att_checked:1'])
+        ->and($restoredGroup['student_ids'])->toBe([$replacement->id])
+        ->and($restoredGroup['grades'][0])->toMatchArray(['student_id' => $replacement->id, 'grade' => '2'])
+        ->and($restoredGroup['comments'][0])->toMatchArray(['student_id' => $replacement->id, 'comment' => 'Gut'])
+        ->and($restoredGroup['points'][0])->toMatchArray(['student_id' => $replacement->id, 'points' => 7])
+        ->and(TeachingCourseWorkGroupStudent::query()->sole()->user_id)->toBe($replacement->id)
+        ->and($restoredMember->member_ref)->toBe('import116.student:'.$currentImport->id)
+        ->and($restoredMember->meta)->toBe(['import116_id' => $currentImport->id]);
+    if ($partial) {
+        expect($currentImport->id)->toBe($replacementImport->id);
+    }
+})->with(['full' => [false], 'partial' => [true], 'partial with missing identity' => [true, true]]);
+
+test('school preview and restore reject an untyped attendance ID shared by an account and an import', function () {
+    Storage::fake('local');
+    $studentId = $this->regularUser->id;
+    Import116::factory()->create(['id' => $studentId, 'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id]);
+    $course = TeachingCourse::factory()->create([
+        'school_id' => $this->school->id, 'schoolyear_id' => $this->schoolyear->id, 'user_id' => $this->teacher->id,
+    ]);
+    $course->teachingCourseStudents()->create(['user_id' => $studentId]);
+    $course->teachingCourseStudents()->create(['import116_id' => $studentId]);
+    $date = TeachingCourseDate::query()->create([
+        'teaching_course_id' => $course->id, 'date' => now(), 'hours' => [1], 'attendance' => ['s_'.$studentId => true],
+    ]);
+    $service = app(TeachingBackupService::class);
+    $backup = $service->createForUser($this->admin);
+
+    expect($service->preview($backup)['validation']['issues'])->toContain("Anwesenheit im Kurs {$course->id}: Eine gespeicherte Schülerzuordnung fehlt oder ist mehrdeutig.")
+        ->and(fn () => $service->restoreFull($backup, $this->admin))->toThrow(ValidationException::class, 'mehrdeutig')
+        ->and(fn () => $service->restoreSelection($backup, $this->admin, ['courses' => [$course->id], 'overwrite_existing' => true]))
+        ->toThrow(ValidationException::class, 'mehrdeutig')
+        ->and($date->fresh()->attendance)->toBe(['s_'.$studentId => true]);
+});
 
 test('school backup rejects missing or corrupted portal submissions without creating a backup', function (string $failure) {
     Storage::fake('local');
@@ -1404,6 +1550,8 @@ test('restore can overwrite selected existing courses when explicitly requested'
         'courses' => [$currentCourse->id],
         'overwrite_existing' => true,
     ] + TeachingBackupProvenanceFixture::authorize($backup);
+    $this->getJson("/api/admin/teaching/backups/{$backup->id}/preview")->assertOk()
+        ->assertJsonPath('data.has_entry_notification_history', false);
     confirmSensitiveAdminAction($this, $this->admin, ProfileSecurityConfirmation::TEACHING_BACKUP_PARTIAL_RESTORE, $backup->id, $selection);
     $this->postJson("/api/admin/teaching/backups/{$backup->id}/restore", $selection)->assertOk()
         ->assertJsonPath('data.restored.courses.0.overwritten', true);
@@ -2057,7 +2205,7 @@ test('restore run is marked failed when partial restore throws unexpectedly', fu
         'summary' => ['total_rows' => 0],
     ]);
 
-    $this->app->instance(TeachingBackupService::class, new class(app(TeachingBackupArchiveWriter::class), app(TeachingBackupArchiveReader::class), app(TeachingFileRollback::class), app(TeachingBackupLegacyProvenance::class)) extends TeachingBackupService
+    $this->app->instance(TeachingBackupService::class, new class(app(TeachingBackupArchiveWriter::class), app(TeachingBackupArchiveReader::class), app(TeachingFileRollback::class), app(TeachingBackupLegacyProvenance::class), app(TeachingBackupStudentReferences::class)) extends TeachingBackupService
     {
         public function restoreSelection(TeachingBackup $backup, User $user, array $selection): array
         {

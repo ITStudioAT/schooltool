@@ -1066,7 +1066,10 @@ describe('Student timetable evaluation settings', () => {
 
         await methods.savePersonalVisibleTimetable.call(ctx)
 
-        expect(adoptPublishedTimetable).toHaveBeenCalledWith(payload)
+        expect(adoptPublishedTimetable).toHaveBeenCalledWith({
+            ...payload,
+            usage_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+        })
         expect(ctx.hiddenSavedTimetableCourseChipKeys).toEqual([])
         expect(ctx.personalAdditionalTimetableEntryKeys).toEqual([])
         expect(openAdoptedPersonalTimetable).toHaveBeenCalledOnce()

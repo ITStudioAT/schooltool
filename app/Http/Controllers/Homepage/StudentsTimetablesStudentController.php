@@ -17,6 +17,7 @@ use App\Services\LicenceService;
 use App\Services\ModulePasswordChange;
 use App\Services\SchoolHourService;
 use App\Services\StudentsTimetables\RobotTimetableBackendSetupService;
+use App\Services\StudentsTimetables\SeppUsage;
 use App\Services\StudentsTimetables\StudentTimetableCalculationSettingsService;
 use App\Services\StudentsTimetables\StudentTimetableEvaluationSettingsService;
 use App\Services\StudentsTimetables\StudentTimetableOverviewService;
@@ -246,6 +247,7 @@ class StudentsTimetablesStudentController extends Controller
             'timetable.weekdays' => ['required_with:timetable', 'array', 'min:1', 'max:7'],
             'timetable.semesters' => ['required_with:timetable', 'array', 'min:1'],
             'state' => ['sometimes', 'array'],
+            'usage_request_id' => ['sometimes', 'uuid'],
         ]);
 
         $summary = array_key_exists('timetable', $validated)
@@ -256,14 +258,22 @@ class StudentsTimetablesStudentController extends Controller
             )
             : $overviewService->adoptPublishedTimetableForUser($authUser);
 
+        $data = $this->studentOverviewSummary($authUser, $overviewService, $studentInformationService, summary: $summary);
+        if (array_key_exists('timetable', $validated) && in_array(data_get($validated, 'state.source'), [
+            'student-timetable-v2-manual', 'student-personal-timetable',
+        ], true)) {
+            app(SeppUsage::class)->record(
+                $authUser,
+                $request,
+                'student',
+                'manual_saved',
+                isset($validated['usage_request_id']) ? strtolower($validated['usage_request_id']) : null,
+            );
+        }
+
         return response()->json([
             'message' => 'Stundenplan wurde übernommen.',
-            'data' => $this->studentOverviewSummary(
-                $authUser,
-                $overviewService,
-                $studentInformationService,
-                summary: $summary,
-            ),
+            'data' => $data,
         ]);
     }
 

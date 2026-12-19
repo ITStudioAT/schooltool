@@ -117,9 +117,9 @@
                                 block
                                 min-height="40"
                                 class="text-none"
-                                :variant="main_action === item.key ? 'tonal' : 'text'"
+                                :variant="activeNavigationKey === item.key ? 'tonal' : 'text'"
                                 :prepend-icon="item.icon"
-                                :aria-pressed="main_action === item.key"
+                                :aria-pressed="activeNavigationKey === item.key"
                                 :disabled="isNavigationLocked"
                                 @click="selectMobileNavigation(item.key)">
                                 {{ item.label }}
@@ -135,7 +135,7 @@
                 <div class="teaching-chrome__body">
                     <v-sheet class="teaching-nav mb-2" :class="{ 'is-locked': isNavigationLocked }">
                         <v-btn-toggle
-                            :model-value="main_action"
+                            :model-value="activeNavigationKey"
                             mandatory
                             divided
                             color="primary"
@@ -148,7 +148,7 @@
                                 :data-testid="`teaching-nav-${item.key}`"
                                 :value="item.key"
                                 :prepend-icon="item.icon"
-                                :aria-pressed="main_action === item.key"
+                                :aria-pressed="activeNavigationKey === item.key"
                                 class="teaching-nav__button"
                                 :class="{ 'teaching-nav__button--admin': item.key === 'administration' }"
                                 :disabled="isNavigationLocked">
@@ -325,7 +325,7 @@
                         :schoolyear="config?.selected_schoolyear"
                         :semester="currentSemesterStats?.semester ?? 1" />
                 </template>
-                <Settings v-if="main_action === 'settings'" :key="`settings-${settings_view_key}`" />
+                <Settings v-if="main_action === 'settings'" :key="`${activeNavigationKey}-${settings_view_key}`" />
                 <Admin v-if="main_action === 'admin'" />
                 <Search v-if="main_action === 'search'" :v4-layout="v4TeachingWorkspace" />
                 <Schoolyear v-if="main_action === 'schoolyear'" />
@@ -809,6 +809,11 @@ export default {
                     icon: 'mdi-cog-outline',
                     note: 'Schemas, Gewichtungen und Regeln anpassen.',
                 },
+                display: {
+                    label: 'Anzeige',
+                    icon: 'mdi-monitor',
+                    note: '',
+                },
                 admin: {
                     label: 'Admin',
                     icon: 'mdi-shield-crown-outline',
@@ -835,7 +840,10 @@ export default {
                     note: 'Lehrpläne und Kompetenzraster verwalten.',
                 },
             }
-            return sections[this.main_action] || sections.overview
+            return sections[this.activeNavigationKey] || sections.overview
+        },
+        activeNavigationKey() {
+            return this.main_action === 'settings' && this.$route.query.panel === 'display' ? 'display' : this.main_action
         },
         visibleNavigationItems() {
             return [
@@ -870,6 +878,12 @@ export default {
                     visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
                 },
                 {
+                    key: 'display',
+                    label: 'Anzeige',
+                    icon: 'mdi-monitor',
+                    visible: this.hasAnyRole(['super_admin', 'admin', 'teaching_admin', 'teacher']),
+                },
+                {
                     key: 'administration',
                     label: 'Admin',
                     icon: 'mdi-shield-account-outline',
@@ -882,7 +896,7 @@ export default {
                 && this.$vuetify?.display.xs && !this.selected_course
         },
         mobileNavigationItem() {
-            return this.visibleNavigationItems.find(item => item.key === this.main_action)
+            return this.visibleNavigationItems.find(item => item.key === this.activeNavigationKey)
                 || { label: 'Unterricht', icon: 'mdi-school-outline' }
         },
     },
@@ -1021,11 +1035,15 @@ export default {
                 this.openSettings()
                 return
             }
+            if (target === 'display') {
+                this.$router.replace({ path: '/admin/teaching/settings', query: { panel: 'display' } })
+                return
+            }
             this.navigateTo(target)
         },
         selectMobileNavigation(target) {
             this.closeMobileNavigation()
-            if (target !== this.main_action) this.handleNavigation(target)
+            if (target !== this.activeNavigationKey) this.handleNavigation(target)
         },
         closeMobileNavigation() {
             this.mobileNavigationOpen = false
@@ -1054,6 +1072,12 @@ export default {
         },
         openSettings() {
             this.settings_view_key++
+            if (this.$route.query.panel === 'display') {
+                const query = { ...this.$route.query }
+                delete query.panel
+                this.$router.replace({ path: '/admin/teaching/settings', query })
+                return
+            }
             this.navigateTo('settings')
         },
         resetTeachingOverviewSelection() {

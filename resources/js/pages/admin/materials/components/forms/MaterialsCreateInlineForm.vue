@@ -575,7 +575,7 @@
 
 <script>
 import { defineAsyncComponent } from 'vue'
-import vueFilePond from 'vue-filepond/dist/vue-filepond.js'
+import vueFilePond from 'vue-filepond/dist/vue-filepond.esm.js'
 import 'filepond/dist/filepond.min.css'
 import FilePondPluginFileValidateType from 'filepond-plugin-file-validate-type'
 import { useMaterialCardStore } from '@/stores/admin/materials/MaterialCardStore'

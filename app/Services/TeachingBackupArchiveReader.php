@@ -334,6 +334,9 @@ class TeachingBackupArchiveReader
         $requiredTableNames = $manifest['format_version'] === 2
             ? TeachingBackupArchiveWriter::LEGACY_TABLE_NAMES
             : TeachingBackupArchiveWriter::TABLE_NAMES;
+        if ($manifest['format_version'] !== 2 && isset($manifest['tables'][TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE])) {
+            $requiredTableNames[] = TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE;
+        }
         sort($tableNames);
         sort($requiredTableNames);
 

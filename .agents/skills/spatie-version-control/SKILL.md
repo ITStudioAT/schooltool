@@ -4,6 +4,7 @@ description: Apply Spatie's version control conventions when creating commits, b
 license: MIT
 metadata:
   author: Spatie
+  source: https://github.com/spatie/guidelines-skills/tree/eca8f60254f87fb4b2afed002494c969ee144841/resources/boost/skills/spatie-version-control
 ---
 
 # Spatie Version Control Guidelines

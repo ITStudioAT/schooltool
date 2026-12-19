@@ -2593,6 +2593,7 @@ import {
 import TimetableV3PossibleTimetables from './TimetableV3PossibleTimetables.vue'
 import { canAccessSeppWeeks, SEPP_WEEKS_PATH } from '../weeks/seppWeeksAccess'
 import TimetableV4AvailabilityDialog from './TimetableV4AvailabilityDialog.vue'
+import { createUuid, recordSeppClick } from '@/helpers/seppUsage'
 import TimetableV4AvailabilityPreview from './TimetableV4AvailabilityPreview.vue'
 import {
     overviewPdf as downloadStudentTimetableOverviewPdf,
@@ -2674,34 +2675,6 @@ const normalizedWorkspaceId = workspaceId => {
     const normalizedValue = String(workspaceId || '').trim()
 
     return WORKSPACE_ID_PATTERN.test(normalizedValue) ? normalizedValue.toLowerCase() : ''
-}
-
-const createWorkspaceId = () => {
-    if (typeof globalThis.crypto?.randomUUID === 'function') {
-        return globalThis.crypto.randomUUID()
-    }
-
-    const randomValues = new Uint8Array(16)
-    if (typeof globalThis.crypto?.getRandomValues === 'function') {
-        globalThis.crypto.getRandomValues(randomValues)
-    } else {
-        randomValues.forEach((_, index) => {
-            randomValues[index] = Math.floor(Math.random() * 256)
-        })
-    }
-    randomValues[6] = (randomValues[6] & 0x0f) | 0x40
-    randomValues[8] = (randomValues[8] & 0x3f) | 0x80
-    const hexadecimal = [...randomValues]
-        .map(value => value.toString(16).padStart(2, '0'))
-        .join('')
-
-    return [
-        hexadecimal.slice(0, 8),
-        hexadecimal.slice(8, 12),
-        hexadecimal.slice(12, 16),
-        hexadecimal.slice(16, 20),
-        hexadecimal.slice(20),
-    ].join('-')
 }
 
 const normalizedPlanningContext = (planningMode, studentCode = '') => {
@@ -5518,6 +5491,8 @@ export default {
         continueToNextStep() {
             if (!this.hasPlanningSelectionContext) return
 
+            if (this.planningMode === WITHOUT_STUDENT) void recordSeppClick('teacher', 'without_student_continue')
+
             const planningContext = normalizedPlanningContext(this.planningMode, this.selectedStudentCode)
 
             void this.$router.push(timetableV3RouteLocation(
@@ -5568,6 +5543,7 @@ export default {
 
             if (!planningContext || !workspaceId) return
 
+            void recordSeppClick('teacher', 'manual_timetable')
             this.resetPublishedTimetableAdoption()
             this.timetableAdoptionReturnStep = MODULE_SELECTION_STEP
             this.manualSelectedCourseKeys = []
@@ -6336,6 +6312,7 @@ export default {
                 || this.combinationLimitMessage
             ) return
 
+            void recordSeppClick('teacher', 'create_timetable')
             await this.saveState()
             if (this.stateSaveFailed) return
 
@@ -6378,7 +6355,7 @@ export default {
         },
         async initializeWorkspace() {
             const routeWorkspaceId = normalizedWorkspaceId(this.$route?.query?.workspace_id)
-            this.workspaceId = routeWorkspaceId || createWorkspaceId()
+            this.workspaceId = routeWorkspaceId || createUuid()
 
             if (routeWorkspaceId || !this.$router?.replace) return
 
@@ -6596,6 +6573,7 @@ export default {
             void this.loadStudents()
         },
         async chooseWithoutStudent() {
+            void recordSeppClick('teacher', 'without_student')
             if (this.seppV4 && this.planningMode === WITH_STUDENT) this.startNewV4Workspace()
             this.planningMode = WITHOUT_STUDENT
             this.selectedStudent = null
@@ -7805,7 +7783,7 @@ export default {
                 canOpenStudentView: student.can_open_student_view === true,
             }
             this.closeStudentDialog()
-            await this.saveState()
+            if (await this.saveState()) void recordSeppClick('teacher', 'student_selected')
             this.replaceRoutePlanningContext(normalizedPlanningContext(this.planningMode, this.selectedStudentCode))
             void this.loadSelectedStudentSelection()
             void this.loadPublishedStudentTimetableName()
@@ -7852,11 +7830,12 @@ export default {
             }
         },
         openAvailabilityDialog() {
+            if (!this.availabilityDialogOpen) void recordSeppClick('teacher', 'availability')
             this.availabilityError = ''
             this.availabilityDialogOpen = true
         },
         startNewV4Workspace() {
-            this.workspaceId = createWorkspaceId()
+            this.workspaceId = createUuid()
             this.storedState = null
             this.availability = null
             this.timetableFilters = { ...DEFAULT_TIMETABLE_FILTERS }

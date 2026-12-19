@@ -36,6 +36,7 @@ async function renderPage(path = '/admin/register_system', stubUsers = true) {
                 VBtn: { template: '<button type="button"><slot /></button>' },
                 'v-btn': { template: '<button type="button"><slot /></button>' },
                 VIcon: true,
+                VChip: { template: '<span><slot /></span>' },
                 Schoolyears: { template: '<div>Schuljahrauswahl</div>' },
                 ActiveRegisters: true,
                 Registers: { template: '<div>Anmeldetool-Liste</div>' },
@@ -48,6 +49,25 @@ async function renderPage(path = '/admin/register_system', stubUsers = true) {
 }
 
 describe('Register system user navigation', () => {
+    it('replaces the duplicate page header in V4 while keeping the opening status and both panels', async () => {
+        const { store, registerStore, router } = await renderPage()
+        store.selected_schoolyear = { id: 1, name: '2030/31' }
+        registerStore.active_registers = [{ schoolyear_id: 1 }]
+        registerStore.active_registers_status = 'ready'
+
+        await waitFor(() => expect(screen.getByRole('heading', { name: 'Anmeldetool' })).toBeVisible())
+        store.config.admin_tile_navigation_enabled = true
+        await waitFor(() => expect(screen.queryByRole('heading', { name: 'Anmeldetool' })).not.toBeInTheDocument())
+        expect(screen.getByRole('status')).toHaveTextContent('1 Anmeldesystem geöffnet')
+        expect(screen.getByText('Schuljahrauswahl')).toBeVisible()
+        await fireEvent.click(screen.getByRole('button', { name: 'Benutzer', exact: true }))
+        await waitFor(() => expect(screen.getByText('Benutzerverwaltung')).toBeVisible())
+        expect(router.currentRoute.value.query.panel).toBe('users')
+
+        store.config.admin_tile_navigation_enabled = false
+        await waitFor(() => expect(screen.getByRole('heading', { name: 'Anmeldetool · Benutzer' })).toBeVisible())
+    })
+
     it('shows the current identity and counts opened systems only in the selected schoolyear', async () => {
         const { store, registerStore } = await renderPage()
         store.config = {

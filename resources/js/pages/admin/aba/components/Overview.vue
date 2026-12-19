@@ -1,5 +1,5 @@
 <template>
-    <v-col cols="12" md="7" lg="6" xl="5">
+    <v-col cols="12" :md="v4 ? 12 : 7" :lg="v4 ? 9 : 6" :xl="v4 ? 8 : 5">
         <ItsGridBox
             variant="overview"
             color="primary"
@@ -335,7 +335,7 @@ import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
 import { useValidationRulesSetup } from '@/helpers/rules'
-import vueFilePond from 'vue-filepond/dist/vue-filepond.js'
+import vueFilePond from 'vue-filepond/dist/vue-filepond.esm.js'
 import 'filepond/dist/filepond.min.css'
 import FilePondPluginFileValidateType from 'filepond-plugin-file-validate-type'
 
@@ -345,6 +345,7 @@ export default {
     components: { ItsGridBox, FilePond },
 
     props: {
+        v4: Boolean,
         isRefreshing: {
             type: Boolean,
             default: false,

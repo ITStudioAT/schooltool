@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Middleware\RestrictStudentsTimetablesImpersonation;
 use App\Models\SharedAuthenticator;
 use App\Models\User;
 use App\Support\LocalDevelopmentRequest;
@@ -17,6 +18,8 @@ class ImpersonationSession
 {
     public const STATE = 'impersonation.authorization';
 
+    public const RETURN_URL = 'impersonation.return_url';
+
     private const MFA = 'impersonation.verified_mfa';
 
     private const ADMIN_PASSWORD = 'auth.admin_password_session';
@@ -24,6 +27,30 @@ class ImpersonationSession
     private const MFA_MINUTES = 10;
 
     private const SESSION_MINUTES = 15;
+
+    public function returnUrl(Session $session): string
+    {
+        return (string) $session->get(
+            RestrictStudentsTimetablesImpersonation::RETURN_URL_SESSION_KEY,
+            $this->adminReturnUrl($session->get(self::RETURN_URL)),
+        );
+    }
+
+    public function adminReturnUrl(?string $returnUrl): string
+    {
+        $returnUrl = (string) $returnUrl;
+        if ($returnUrl === '' || preg_match('/[\x00-\x20\x7F\\\\]/', $returnUrl) === 1) {
+            return '/admin';
+        }
+
+        $parts = parse_url($returnUrl);
+        if (! is_array($parts) || isset($parts['scheme']) || isset($parts['host'])
+            || preg_match('/\A\/admin(?:\/[a-zA-Z0-9_-]+)*\/?\z/', $parts['path'] ?? '') !== 1) {
+            return '/admin';
+        }
+
+        return $returnUrl;
+    }
 
     public function authorizedActor(?User $user): bool
     {

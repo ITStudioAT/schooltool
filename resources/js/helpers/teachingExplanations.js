@@ -24,7 +24,7 @@ export const teachingExplanationCategories = [
     { key: 'number-systems', title: 'Zahlensysteme', icon: 'mdi-numeric-2-box-multiple-outline' },
     { key: 'networks', title: 'Netzwerke', icon: 'mdi-lan', previewIcon: 'mdi-lan-connect' },
     { key: 'artificial-intelligence', title: 'Künstliche Intelligenz', icon: 'mdi-brain', previewIcon: 'mdi-brain' },
-    { key: 'databases', title: 'Datenbanken', icon: 'mdi-database-outline', previewIcon: 'mdi-table' },
+    { key: 'databases', title: 'Datenbanken', overviewTitle: 'Datenbank Labor', icon: 'mdi-database-outline', previewIcon: 'mdi-table' },
 ]
 
 export const teachingExplanations = [

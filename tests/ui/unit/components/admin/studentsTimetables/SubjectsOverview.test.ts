@@ -922,7 +922,7 @@ describe('Students timetable subjects overview', () => {
             .toBeLessThan(componentSource.indexOf("key: 'subjects-overview'"))
         expect(componentSource.indexOf("key: 'subjects-overview'"))
             .toBeLessThan(componentSource.indexOf("key: 'teachers'"))
-        expect(computed.allNavigationItems.call({}).at(-1)).toMatchObject({
+        expect(computed.allNavigationItems.call({}).find(item => item.key === 'teachers')).toMatchObject({
             key: 'teachers',
             label: 'Lehrer:innen',
         })
@@ -1480,6 +1480,7 @@ describe('Students timetable subjects overview', () => {
             studentV3TestSummaryDialog: true,
             testReadinessReady: true,
             loadTestReadiness: vi.fn().mockResolvedValue(undefined),
+            loadStudents: vi.fn().mockResolvedValue(undefined),
         }
         const setStudentV3TestResults = vi.fn((resultsByStudentKey) => {
             context.studentV3TestResults = {
@@ -1751,6 +1752,7 @@ describe('Students timetable subjects overview', () => {
             studentV3TestSummaryDialog: true,
             testReadinessReady: true,
             loadTestReadiness: vi.fn().mockResolvedValue(undefined),
+            loadStudents: vi.fn().mockResolvedValue(undefined),
         }
         const resolveBatch = (batchIndex: number, batchStudents: any[]) => {
             batchResolvers[batchIndex]({
@@ -2367,6 +2369,7 @@ describe('Students timetable subjects overview', () => {
             'imports',
             'subjects-overview',
             'teachers',
+            'usage',
         ])
         expect(moderatorNavigationKeys).toEqual([
             'timetable-v3',

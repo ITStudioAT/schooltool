@@ -155,6 +155,11 @@ class HopperAuthentication
             link: ! $linked && $this->available() && $this->recentProof($session, $source) !== null);
     }
 
+    public function hasLinkedSwitch(Session $session): bool
+    {
+        return $session->has(self::ACTIVE_LINK);
+    }
+
     public function validActiveLink(Session $session, User $user): bool
     {
         $link = $session->get(self::ACTIVE_LINK);

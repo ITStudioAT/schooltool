@@ -360,6 +360,9 @@ test('changing an existing profile password requires a fresh dedicated password 
 
     $this->postJson('/api/admin/users/confirm-security', [...$confirmation, 'purpose' => 'email', 'code' => '123456'])
         ->assertOk()->assertJsonPath('confirmed', true);
+    $this->postJson('/api/admin/users/save_password', $form)->assertTooManyRequests();
+
+    $this->travel(61)->seconds();
     $this->postJson('/api/admin/users/save_password', $form)->assertStatus(428);
     $this->postJson('/api/admin/users/save_password_with_code', $form + ['token_2fa' => '123456'])->assertStatus(428);
     expect($user->fresh()->password)->toBe($original);

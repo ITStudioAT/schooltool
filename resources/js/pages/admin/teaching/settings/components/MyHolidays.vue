@@ -1,6 +1,6 @@
 <template>
     <ItsGridBox variant="overview" color="primary" title="Eigene freie Tage" icon="mdi-account-clock" class="w-100" :disabled="isSavingMyHolidays">
-        <v-form ref="form" v-model="is_valid" @submit.prevent="createHolidays">
+        <v-form ref="form" v-model="is_valid" class="holiday-form" @submit.prevent="createHolidays">
             <v-date-input v-model="data.date_from" label="Datum von" class="flex-grow-1" />
             <v-date-input v-model="data.date_until" label="Datum bis (optional)" class="mt-3 flex-grow-1" />
 
@@ -19,7 +19,9 @@
             <v-list-item v-for="holiday in my_holidays" :key="holiday.id" class="holiday-list-item rounded-lg mb-2">
                 <div class="holiday-row">
                     <div class="holiday-date-block">
-                        <v-icon icon="mdi-calendar-blank-outline" color="primary" size="24" class="holiday-date-icon" />
+                        <span class="holiday-date-icon">
+                            <v-icon icon="mdi-calendar-blank-outline" color="primary" size="24" aria-hidden="true" />
+                        </span>
                         <div>
                             <div class="text-subtitle-1 font-weight-bold text-primary">
                                 {{ getWeekday(holiday.date) }}
@@ -30,17 +32,16 @@
                         </div>
                     </div>
 
-                    <div class="holiday-details">
-                        <v-chip
-                            size="small"
-                            :prepend-icon="holiday.scope === 'school' ? 'mdi-school-outline' : 'mdi-account-outline'"
-                            :color="holiday.scope === 'school' ? 'info' : 'secondary'"
-                            variant="tonal">
-                            {{ holiday.scope === 'school' ? 'Allgemein' : 'Eigener Tag' }}
-                        </v-chip>
-                        <div class="holiday-reason text-body-2 font-weight-medium">
-                            {{ holiday.reason || 'Kein Grund angegeben' }}
-                        </div>
+                    <v-chip
+                        class="holiday-type"
+                        size="small"
+                        :prepend-icon="holiday.scope === 'school' ? 'mdi-school-outline' : 'mdi-account-outline'"
+                        :color="holiday.scope === 'school' ? '#1c5a85' : 'primary'"
+                        variant="tonal">
+                        {{ holiday.scope === 'school' ? 'Allgemein' : 'Eigener Tag' }}
+                    </v-chip>
+                    <div class="holiday-reason text-body-2 font-weight-medium">
+                        {{ holiday.reason || 'Kein Grund angegeben' }}
                     </div>
 
                     <div v-if="holiday.scope === 'teacher'" class="holiday-actions d-flex ga-2">
@@ -238,11 +239,17 @@ export default {
 </script>
 
 <style scoped>
+.holiday-form {
+    max-width: 38rem;
+}
+
 .holidays-list {
     background: transparent;
+    container-type: inline-size;
 }
 
 .holiday-list-item {
+    display: block;
     min-height: 76px;
     border: 1px solid rgba(var(--v-theme-primary), 0.12);
     background: rgba(var(--v-theme-primary), 0.035);
@@ -254,34 +261,30 @@ export default {
 
 .holiday-row {
     display: grid;
-    grid-template-columns: minmax(170px, 0.8fr) minmax(0, 1.5fr) auto;
+    grid-template-columns: 10.5rem max-content minmax(0, 1fr) max-content;
     align-items: center;
     gap: 16px;
     width: 100%;
     padding: 8px 4px;
 }
 
-.holiday-date-block,
-.holiday-details {
+.holiday-date-block {
     display: flex;
     align-items: center;
-}
-
-.holiday-date-block {
     gap: 12px;
 }
 
 .holiday-date-icon {
-    width: 44px;
+    display: grid;
+    place-items: center;
     height: 44px;
     flex: 0 0 44px;
     border-radius: 12px;
     background: rgba(var(--v-theme-primary), 0.1);
 }
 
-.holiday-details {
-    min-width: 0;
-    gap: 12px;
+.holiday-type {
+    justify-self: start;
 }
 
 .holiday-reason {
@@ -290,20 +293,27 @@ export default {
     overflow-wrap: anywhere;
 }
 
-@media (max-width: 600px) {
+@container (max-width: 37rem) {
     .holiday-row {
         grid-template-columns: minmax(0, 1fr) auto;
-        gap: 12px;
+        grid-template-areas: 'date date' 'type actions' 'reason reason';
+        gap: 8px 12px;
     }
 
-    .holiday-details {
-        grid-column: 1 / -1;
-        flex-wrap: wrap;
+    .holiday-date-block {
+        grid-area: date;
+    }
+
+    .holiday-type {
+        grid-area: type;
+    }
+
+    .holiday-reason {
+        grid-area: reason;
     }
 
     .holiday-actions {
-        grid-column: 2;
-        grid-row: 1;
+        grid-area: actions;
     }
 }
 </style>

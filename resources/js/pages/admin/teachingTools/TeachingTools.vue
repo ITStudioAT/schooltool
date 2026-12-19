@@ -1,10 +1,10 @@
 <template>
-    <v-container fluid class="ma-0 w-100" :class="v4MultipleChoice ? 'teaching-page--v4 pa-0' : 'teaching-page pa-2'">
-        <AdminPageHeader v-if="!v4MultipleChoice" class="mb-3" location="Unterricht Tools" single-line-account />
+    <v-container fluid class="ma-0 w-100" :class="v4Workspace ? 'teaching-page--v4 pa-0' : 'teaching-page pa-2'">
+        <AdminPageHeader v-if="!v4Workspace" class="mb-3" location="Unterricht Tools" single-line-account />
 
-        <v-sheet class="teaching-nav mb-2" aria-label="Unterricht Tools">
-            <v-btn-toggle :model-value="section" mandatory :divided="!v4MultipleChoice"
-                :color="v4MultipleChoice ? undefined : 'primary'" class="teaching-nav__buttons">
+        <v-sheet tag="nav" class="teaching-nav mb-2" aria-label="Unterricht Tools">
+            <v-btn-toggle :model-value="section" mandatory :divided="!v4Workspace"
+                :color="v4Workspace ? undefined : 'primary'" class="teaching-nav__buttons">
                 <v-btn
                     value="multiple-choice"
                     to="/admin/teaching-tools/multiple-choice"
@@ -61,15 +61,15 @@
             </v-alert>
         </div>
         <template v-if="!loadingSchools || (!filterApplies && section !== 'multiple-choice')">
-            <TeachingTests v-if="section === 'tests'" :key="accountKey" :page="testPage" :room-plan-number="roomPlanNumber" />
-            <TeachingGames v-else-if="section === 'games'" :key="accountKey" :game="game" />
-            <TeachingExplanations v-else-if="section === 'explanations'" :key="accountKey" :category="category" :explanation="explanation" />
+            <TeachingTests v-if="section === 'tests'" :key="accountKey" :page="testPage" :room-plan-number="roomPlanNumber" :v4="v4Workspace" />
+            <TeachingGames v-else-if="section === 'games'" :key="accountKey" :game="game" :v4="v4Workspace" />
+            <TeachingExplanations v-else-if="section === 'explanations'" :key="accountKey" :category="category" :explanation="explanation" :v4="v4Workspace" />
             <template v-else-if="section === 'simulator'">
-                <TeachingSimulation v-if="simulatorAvailable" />
+                <TeachingSimulation v-if="simulatorAvailable" :v4="v4Workspace" />
                 <v-alert v-else-if="isSuperAdmin" type="info" variant="tonal">Der Aufgaben-Simulator ist nur in der lokalen Testumgebung verfügbar.</v-alert>
                 <v-alert v-else type="warning" variant="tonal">Für den Aufgaben-Simulator ist die Superadmin-Rolle erforderlich.</v-alert>
             </template>
-            <MultipleChoiceWorkspace v-else :key="accountKey" :v4="v4MultipleChoice" />
+            <MultipleChoiceWorkspace v-else :key="accountKey" :v4="v4Workspace" />
         </template>
     </v-container>
 </template>
@@ -101,7 +101,7 @@ const props = defineProps({
     explanation: { type: String, default: null },
 })
 
-const v4MultipleChoice = computed(() => props.section === 'multiple-choice' && admin.config?.admin_tile_navigation_enabled === true)
+const v4Workspace = computed(() => admin.config?.admin_tile_navigation_enabled === true)
 
 const allSchools = 'all'
 const schools = ref([])

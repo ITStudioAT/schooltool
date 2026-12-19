@@ -624,13 +624,14 @@ describe('Helpers navigation', () => {
             return { data: { ...termRooms, rooms: [{ id: 17, name: 'EDV 3', capacity: 14, students_count: 0 }] } }
         })
         await renderPage('/admin/helpers', maturaFeatures, true, true)
-        const assignRooms = await screen.findByRole('button', { name: 'Räume zuordnen für Deutsch' })
-        expect(assignRooms).toHaveTextContent('Räume zuordnen')
+        const assignRooms = await screen.findByRole('button', { name: 'Räume auswählen für Deutsch' })
+        expect(assignRooms).toHaveTextContent('Räume auswählen')
         expect(assignRooms).toHaveAttribute('color', 'error')
         expect(assignRooms).toHaveAccessibleDescription('keine Räume zugeordnet')
         await fireEvent.click(assignRooms)
-        const dialog = within(await screen.findByRole('dialog', { name: 'Räume · Deutsch' }))
+        const dialog = within(await screen.findByRole('dialog', { name: 'Räume auswählen · Deutsch' }))
         const room = await dialog.findByRole('checkbox', { name: 'EDV 3' })
+        expect(dialog.getByText(/Max: 14/)).toBeVisible()
         expect(dialog.queryByRole('button', { name: 'Raum anlegen' })).not.toBeInTheDocument()
         expect(dialog.queryByRole('button', { name: 'EDV 3 löschen' })).not.toBeInTheDocument()
         expect(dialog.queryByText('Testperson')).not.toBeInTheDocument()
@@ -641,6 +642,135 @@ describe('Helpers navigation', () => {
         await waitFor(() => expect(assignRooms).toHaveAttribute('color', 'primary'))
         expect(assignRooms).toHaveAccessibleDescription('EDV 3')
         expect(dialog.queryByRole('button', { name: 'EDV 3 bearbeiten' })).not.toBeInTheDocument()
+    })
+
+    it('edits only the basic exam data and updates its weekday in the overview', async () => {
+        let current = { ...matura, exam_day: '2026-10-05', exam_start_time: '08:00', exam_end_time: '12:00' }
+        const readonly = { ...matura, id: 2, name: 'Lesetermin', can_manage: false }
+        vi.spyOn(axios, 'get').mockImplementation(async () => ({ data: { ready: true, sessions: [current, readonly] } }))
+        const save = vi.spyOn(axios, 'patch').mockImplementation(async (_url, values) => {
+            current = { ...current, ...values, exam_day: values.exam_date }
+            return { status: 204 }
+        })
+
+        await renderPage('/admin/helpers', maturaFeatures, true, true)
+        const edit = await screen.findByRole('button', { name: 'Deutsch bearbeiten' })
+        expect(screen.getByText('Montag, 05.10.2026')).toBeVisible()
+        expect(screen.queryByRole('button', { name: 'Lesetermin bearbeiten' })).not.toBeInTheDocument()
+        await fireEvent.click(edit)
+        let editor = within(await screen.findByRole('dialog', { name: 'Matura bearbeiten' }))
+        expect(editor.getByLabelText('Bezeichnung')).toHaveValue('Deutsch')
+        expect(editor.getByLabelText('Prüfungsdatum')).toHaveValue('2026-10-05')
+        expect(editor.getByLabelText('Von')).toHaveValue('08:00')
+        expect(editor.getByLabelText('Bis')).toHaveValue('12:00')
+        await fireEvent.update(editor.getByLabelText('Bezeichnung'), 'Änderung verwerfen')
+        await fireEvent.click(editor.getByRole('button', { name: 'Abbrechen' }))
+        expect(save).not.toHaveBeenCalled()
+
+        await fireEvent.click(edit)
+        editor = within(await screen.findByRole('dialog', { name: 'Matura bearbeiten' }))
+        expect(editor.getByLabelText('Bezeichnung')).toHaveValue('Deutsch')
+        await fireEvent.update(editor.getByLabelText('Bis'), '07:00')
+        const form = editor.getByRole('button', { name: 'Speichern' }).closest('form')!
+        await fireEvent.submit(form)
+        expect(editor.getByRole('alert')).toHaveTextContent('„Bis“ muss nach „Von“ liegen.')
+        expect(save).not.toHaveBeenCalled()
+
+        await fireEvent.update(editor.getByLabelText('Bezeichnung'), 'Prüfung neu')
+        await fireEvent.update(editor.getByLabelText('Prüfungsdatum'), '2026-10-06')
+        await fireEvent.update(editor.getByLabelText('Bis'), '11:45')
+        await fireEvent.submit(form)
+        expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/metadata', {
+            name: 'Prüfung neu', exam_date: '2026-10-06', exam_start_time: '08:00', exam_end_time: '11:45',
+        }, expect.any(Object))
+        expect(await screen.findByText('Dienstag, 06.10.2026')).toBeVisible()
+        expect(screen.getByText(/08:00–11:45/)).toBeVisible()
+        await fireEvent.click(screen.getByRole('button', { name: 'Prüfung neu bearbeiten' }))
+        expect(await screen.findByLabelText('Bis')).toHaveValue('11:45')
+    })
+
+    it('assigns two seats in order, switches rooms, corrects the draft and refreshes the overview', async () => {
+        const roomOccupancy = [
+            { name: 'EDV3', free_places: null }, { name: 'EDV4', free_places: 7 },
+            { name: 'EDV2', free_places: 2 }, { name: 'EDV1', free_places: 0 },
+        ]
+        const layout = { columns: 4, rows: 4, desks: [
+            { row: 0, column: 0, seats: 2, orientation: 'horizontal', usable_seats: [1] },
+            { row: 1, column: 0, seats: 1, orientation: 'vertical', usable_seats: [1] },
+        ] }
+        let seats: { student_id: number, position: string }[] = []
+        const rooms = () => [{ id: 1, name: 'EDV1', preset_id: 7, revision: 'v1', layout, seats, students: [
+            { id: 11, name: 'Testperson Eins' }, { id: 12, name: 'Testperson Zwei' },
+        ] }, { id: 2, name: 'EDV2', layout: null, seats: [], students: [{ id: 13, name: 'Testperson Drei' }] }]
+        vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/seat-assignments')
+            ? { data: { rooms: rooms() } }
+            : { data: { ready: true, sessions: [{ ...matura, room_occupancy: roomOccupancy,
+                seated_students_count: seats.length, unseated_students_count: 2 - seats.length }] } })
+        const save = vi.spyOn(axios, 'patch').mockImplementation(async (_url, values) => {
+            seats = values.changes[0].seats
+            return { status: 204 }
+        })
+
+        await renderPage('/admin/helpers', maturaFeatures, true, true)
+        const action = await screen.findByRole('button', { name: 'Sitzplätze zuordnen für Deutsch' })
+        expect(action).toHaveAccessibleDescription('0 zugeordnet · 2 ohne Sitzplatz')
+        expect(action).toHaveAttribute('color', 'error')
+        expect(screen.getByRole('button', { name: 'Räume auswählen für Deutsch' })).toHaveAccessibleDescription(
+            'EDV1 (voll), EDV2 (2 frei), EDV3 (Kapazität offen), EDV4 (7 frei)',
+        )
+        await fireEvent.click(action)
+        let editor = within(await screen.findByRole('dialog', { name: 'Sitzplätze zuordnen · Deutsch' }))
+        const first = await editor.findByRole('button', { name: /Testperson Eins/ })
+        await fireEvent.click(first)
+        expect(first).toHaveAttribute('aria-pressed', 'true')
+        expect(editor.queryByRole('button', { name: /702/ })).not.toBeInTheDocument()
+        await fireEvent.click(editor.getByRole('button', { name: 'Sitzplatz 701 · Frei' }))
+        await fireEvent.click(editor.getByRole('button', { name: /Testperson Zwei/ }))
+        const occupied = editor.getByRole('button', { name: 'Sitzplatz 701 · Belegt: Testperson Eins' })
+        expect(occupied).toHaveAttribute('aria-disabled', 'true')
+        expect(occupied).toHaveTextContent('Testperson Eins')
+        await fireEvent.click(occupied)
+        await fireEvent.click(editor.getByRole('button', { name: 'Sitzplatz 703 · Frei' }))
+        await fireEvent.update(editor.getByLabelText('Raum'), '2')
+        expect(editor.getByText('Für diesen Raum ist keine Tischordnung gespeichert.')).toBeVisible()
+        expect(editor.queryByRole('button', { name: /Testperson Eins/ })).not.toBeInTheDocument()
+        await fireEvent.update(editor.getByLabelText('Raum'), '1')
+        await fireEvent.click(editor.getByRole('button', { name: /^Testperson Eins/ }))
+        await fireEvent.click(editor.getByRole('button', { name: 'Sitzplatz freigeben' }))
+        await fireEvent.click(editor.getByRole('button', { name: 'Sitzplatz 701 · Frei' }))
+        await fireEvent.submit(editor.getByRole('button', { name: 'Speichern' }).closest('form')!)
+        expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/seat-assignments', { changes: [{
+            room_id: 1, revision: 'v1', seats: [{ student_id: 12, position: '1:0' }, { student_id: 11, position: '0:0' }],
+        }] }, expect.any(Object))
+        await waitFor(() => expect(action).toHaveAccessibleDescription('2 zugeordnet · 0 ohne Sitzplatz'))
+        expect(action).toHaveAttribute('color', 'primary')
+        await fireEvent.click(action)
+        editor = within(await screen.findByRole('dialog', { name: 'Sitzplätze zuordnen · Deutsch' }))
+        expect(await editor.findByRole('button', { name: 'Sitzplatz 703 · Belegt: Testperson Zwei' })).toBeVisible()
+        const second = editor.getByRole('button', { name: /^Testperson Zwei/ })
+        await fireEvent.click(second)
+        await fireEvent.click(editor.getByRole('button', { name: 'Sitzplatz freigeben' }))
+        expect(second).toHaveTextContent('Ohne Sitzplatz')
+        expect(editor.getByRole('button', { name: 'Sitzplatz 703 · Frei' })).toBeVisible()
+        expect(editor.getByRole('status')).toHaveTextContent('1 von 2 platziert')
+        await fireEvent.click(editor.getByRole('button', { name: 'Abbrechen' }))
+        expect(save).toHaveBeenCalledTimes(1)
+
+        await fireEvent.click(action)
+        editor = within(await screen.findByRole('dialog', { name: 'Sitzplätze zuordnen · Deutsch' }))
+        await fireEvent.click(await editor.findByRole('button', { name: /^Testperson Zwei/ }))
+        expect(editor.getByRole('button', { name: 'Sitzplatz 703 · Belegt: Testperson Zwei' })).toBeVisible()
+        await fireEvent.click(editor.getByRole('button', { name: 'Sitzplatz freigeben' }))
+        await fireEvent.submit(editor.getByRole('button', { name: 'Speichern' }).closest('form')!)
+        expect(save).toHaveBeenLastCalledWith('/admin/helpers/00-manager/1/seat-assignments', { changes: [{
+            room_id: 1, revision: 'v1', seats: [{ student_id: 11, position: '0:0' }],
+        }] }, expect.any(Object))
+        await waitFor(() => expect(action).toHaveAccessibleDescription('1 zugeordnet · 1 ohne Sitzplatz'))
+        expect(action).toHaveAttribute('color', 'error')
+        await fireEvent.click(action)
+        editor = within(await screen.findByRole('dialog', { name: 'Sitzplätze zuordnen · Deutsch' }))
+        expect(await editor.findByRole('button', { name: /Testperson Zwei Ohne Sitzplatz/ })).toBeVisible()
+        expect(editor.getByRole('button', { name: 'Sitzplatz 703 · Frei' })).toBeVisible()
     })
 
     it('opens the paginated overview and compact creation from the Matura panel', async () => {
@@ -665,10 +795,10 @@ describe('Helpers navigation', () => {
         expect(first).toHaveTextContent(/Prüfung 01.*04\.10\.2030.*8A, 8B-DG/)
         expect(second).toHaveTextContent('keine Klasse ausgewählt')
         expect(first).not.toHaveTextContent(/2 Räume|Schüler im Raum|Vorbereitung/)
-        const [classesButton, studentsButton, roomsButton] = within(first).getAllByRole('button')
+        const [classesButton, studentsButton, roomsButton] = within(first).getAllByRole('button').slice(1)
         expect(classesButton).toHaveAccessibleName('Klassen für Prüfung 01')
         expect(studentsButton).toHaveAccessibleName('Schüler für Prüfung 01')
-        expect(studentsButton).toHaveAccessibleDescription('Schüler: 4/18')
+        expect(studentsButton).toHaveAccessibleDescription('4 von 18 SchülerInnen nehmen teil')
         expect(roomsButton).toHaveAccessibleName('Räume für Prüfung 01')
         expect(list.queryByText('Prüfung 11')).not.toBeInTheDocument()
         expect(pagination.getByRole('button', { name: 'Zurück' })).toBeDisabled()
@@ -775,7 +905,7 @@ describe('Helpers navigation', () => {
         expect(save).toHaveBeenCalledWith('/admin/helpers/00-manager/1/classes', { added_classes: ['8C'], removed_classes: ['8A'] })
         const overview = within(screen.getByRole('list', { name: 'Maturen' }))
         expect(await overview.findByText('8C')).toBeVisible()
-        expect(overview.getByRole('button', { name: 'Schüler für Deutsch' })).toHaveAccessibleDescription('keine Schüler ausgewählt')
+        expect(overview.getByRole('button', { name: 'Schüler für Deutsch' })).toHaveAccessibleDescription('0 von 12 SchülerInnen nehmen teil')
         expect(overview.getByRole('button', { name: 'Schüler für Deutsch' })).toHaveAttribute('color', 'error')
         expect(overview.queryByText('8A')).not.toBeInTheDocument()
 
@@ -883,7 +1013,7 @@ describe('Helpers navigation', () => {
         await fireEvent.update(group.getByLabelText('Vorname'), 'Ada')
         await fireEvent.update(group.getByLabelText('Nachname'), 'Probe')
         await fireEvent.click(group.getByRole('button', { name: 'Anlegen', exact: true }))
-        expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional', { class_id: 20, first_name: 'Ada', last_name: 'Probe' })
+        expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional', { class_id: 20, first_name: 'Ada', last_name: 'Probe', sex: null })
         expect(await group.findByRole('checkbox', { name: 'Probe Ada' })).toBeDisabled()
         expect(dialog.getByRole('button', { name: 'Speichern', exact: true })).toBeDisabled()
         await fireEvent.click(group.getByRole('button', { name: 'Probe Ada bearbeiten' }))
@@ -903,17 +1033,18 @@ describe('Helpers navigation', () => {
         const extraClasses = [{ id: 20, name: '8Y' }, { id: 21, name: '8Z' }]
         const regular = { class_name: '8A', students: [{ id: 11, first_name: 'Eva', last_name: 'Import', sex: 'w' }] }
         const person = { id: 11, member_id: 11, manual: true, first_name: 'Ada', last_name: 'Probe', sex: null }
-        const data = (classId = 0, lastName = 'Probe', selectedManual: number[] = []) => ({
+        const data = (classId = 0, lastName = 'Probe', selectedManual: number[] = [], sex: string | null = null) => ({
             groups: [regular, ...extraClasses.map((item) => ({ class_name: item.name, additional_class_id: item.id,
-                students: item.id === classId ? [{ ...person, last_name: lastName }] : [] }))],
+                students: item.id === classId ? [{ ...person, last_name: lastName, sex }] : [] }))],
             additional_classes: extraClasses, selected_manual_student_ids: selectedManual, selected_student_ids: [11], editable: true,
         })
         let current = data()
         vi.spyOn(axios, 'get').mockImplementation(async (url) => url.endsWith('/1/students')
             ? { data: current } : { data: { ready: true, sessions: [matura] } })
-        const add = vi.spyOn(axios, 'post').mockImplementation(async () => ({ data: current = data(20) }))
-        const patch = vi.spyOn(axios, 'patch').mockImplementation(async (url) => {
-            current = url.endsWith('/additional/11') ? data(21, 'Korrektur') : data(21, 'Korrektur', [11])
+        const add = vi.spyOn(axios, 'post').mockImplementation(async (_url, values) => ({ data: current = data(20, 'Probe', [], values.sex) }))
+        const patch = vi.spyOn(axios, 'patch').mockImplementation(async (url, values) => {
+            current = url.endsWith('/additional/11') ? data(21, 'Korrektur', current.selected_manual_student_ids, values.sex)
+                : data(21, 'Korrektur', [11], 'd')
             return { data: current }
         })
         const remove = vi.spyOn(axios, 'delete').mockImplementation(async () => ({ data: current = data() }))
@@ -932,9 +1063,11 @@ describe('Helpers navigation', () => {
         expect(firstName).toHaveAccessibleName('Vorname')
         await fireEvent.update(lastName, 'Probe')
         await fireEvent.update(firstName, 'Ada')
+        await fireEvent.update(source.getByLabelText('Geschlecht'), 'w')
         await fireEvent.click(source.getByRole('button', { name: 'Anlegen', exact: true }))
-        expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional', { class_id: 20, first_name: 'Ada', last_name: 'Probe' })
+        expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional', { class_id: 20, first_name: 'Ada', last_name: 'Probe', sex: 'w' })
         const manualChoice = await source.findByRole('checkbox', { name: 'Probe Ada' })
+        expect(source.getByRole('img', { name: 'weiblich' })).toBeVisible()
         expect(manualChoice).not.toBeChecked()
         expect(dialog.queryByRole('checkbox', { name: 'Import Eva' })).not.toBeInTheDocument()
         await fireEvent.click(manualChoice)
@@ -946,10 +1079,12 @@ describe('Helpers navigation', () => {
         expect(editLastName).toHaveFocus()
         expect(editLastName).toHaveValue('Probe')
         expect(editFirstName).toHaveValue('Ada')
+        expect(source.getByLabelText('Geschlecht')).toHaveValue('w')
+        await fireEvent.update(source.getByLabelText('Geschlecht'), 'd')
         await fireEvent.update(editLastName, 'Korrektur')
         await fireEvent.update(source.getByLabelText('Zusatzklasse'), '21')
         await fireEvent.click(source.getByRole('button', { name: 'Änderungen übernehmen' }))
-        expect(patch).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional/11', { class_id: 21, first_name: 'Ada', last_name: 'Korrektur' })
+        expect(patch).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students/additional/11', { class_id: 21, first_name: 'Ada', last_name: 'Korrektur', sex: 'd' })
         expect(await dialog.findByRole('checkbox', { name: 'Korrektur Ada' })).toBeChecked()
         await fireEvent.click(dialog.getByRole('button', { name: 'Speichern' }))
         expect(patch).toHaveBeenCalledWith('/admin/helpers/00-manager/1/students', { added_student_ids: [], removed_student_ids: [], added_manual_student_ids: [11] })
@@ -959,6 +1094,12 @@ describe('Helpers navigation', () => {
         dialog = within(await screen.findByRole('dialog', { name: 'Schüler · Deutsch' }))
         await fireEvent.click(await dialog.findByRole('button', { name: '8Z', pressed: false }))
         expect(await dialog.findByRole('checkbox', { name: 'Korrektur Ada' })).toBeChecked()
+        await fireEvent.click(dialog.getByRole('button', { name: 'Korrektur Ada bearbeiten' }))
+        expect(dialog.getByLabelText('Geschlecht')).toHaveValue('d')
+        await fireEvent.update(dialog.getByLabelText('Geschlecht'), '')
+        await fireEvent.click(dialog.getByRole('button', { name: 'Änderungen übernehmen' }))
+        expect(patch).toHaveBeenLastCalledWith('/admin/helpers/00-manager/1/students/additional/11', { class_id: 21, first_name: 'Ada', last_name: 'Korrektur', sex: null })
+        expect(await dialog.findByRole('img', { name: 'Geschlecht nicht angegeben' })).toBeVisible()
         await fireEvent.click(dialog.getByRole('button', { name: 'Korrektur Ada bearbeiten' }))
         await fireEvent.click(dialog.getByRole('button', { name: 'Schüler löschen' }))
         expect(remove).not.toHaveBeenCalled()
@@ -1056,7 +1197,7 @@ describe('Helpers navigation', () => {
         await fireEvent.click(reopened.getByRole('checkbox', { name: 'Cetin Ada' }))
         await fireEvent.click(reopened.getByRole('button', { name: 'Speichern' }))
         await waitFor(() => expect(open).toHaveAttribute('color', 'error'))
-        expect(open).toHaveAccessibleDescription('keine Schüler ausgewählt')
+        expect(open).toHaveAccessibleDescription('0 von 18 SchülerInnen nehmen teil')
     })
 
     it('shows locked student selections without enabling individual or bulk edits', async () => {
@@ -1270,7 +1411,7 @@ describe('Helpers navigation', () => {
         await fireEvent.update(capacity, '24')
         await fireEvent.click(save)
         expect(add).toHaveBeenCalledWith('/admin/helpers/00-manager/1/rooms', { name: 'Raum B', capacity: 24 })
-        expect(await dialog.findByText(/Maximale Belegung: 24/)).toBeVisible()
+        expect(await dialog.findByText(/Max: 24/)).toBeVisible()
 
         await fireEvent.click(dialog.getByRole('button', { name: 'Schließen' }))
         await fireEvent.click(open)

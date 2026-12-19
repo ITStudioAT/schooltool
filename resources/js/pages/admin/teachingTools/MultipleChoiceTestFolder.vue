@@ -86,7 +86,7 @@
 
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import vueFilePond from 'vue-filepond/dist/vue-filepond.js'
+import vueFilePond from 'vue-filepond/dist/vue-filepond.esm.js'
 import { status, store, connect, folders, save, read, remember, checkWrite } from '@/routes/admin/multiple-choice/tests/folder'
 import { loadWorkImportDirectory, saveWorkImportDirectory, supportsWorkImportDirectory } from '@/helpers/workImportDirectory'
 

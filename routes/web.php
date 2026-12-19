@@ -23,8 +23,11 @@ use App\Http\Controllers\Student\CourseController;
 use App\Http\Controllers\TeachingCourseStudentEntryNotificationConfirmationController;
 use App\Http\Middleware\EnsureTeachingCurriculaEnabled;
 use App\Http\Middleware\EnsureTeachingExplanationSharingEnabled;
+use App\Services\ParentStudentAccessService;
 use App\Services\TeachingStudentFiles;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 // Broadcasting wird vom BroadcastServiceProvider gehandhabt
@@ -70,6 +73,7 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         Route::post('/', [MaturaController::class, 'store'])->name('store');
         Route::get('/{matura}', [MaturaController::class, 'show'])->name('show');
         Route::put('/{matura}', [MaturaController::class, 'update'])->name('update');
+        Route::patch('/{matura}/metadata', [MaturaController::class, 'updateMetadata'])->name('update_metadata');
         Route::get('/{matura}/classes', [MaturaController::class, 'classes'])->name('classes');
         Route::patch('/{matura}/classes', [MaturaController::class, 'updateClasses'])->name('update_classes');
         Route::post('/{matura}/classes/additional', [MaturaController::class, 'addAdditionalClass'])->name('add_additional_class');
@@ -88,6 +92,8 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         Route::delete('/{matura}/rooms/catalog/{preset}', [MaturaController::class, 'deleteRoomPreset'])->whereNumber('preset')->name('delete_room_preset');
         Route::get('/{matura}/room-assignments', [MaturaController::class, 'roomAssignments'])->name('room_assignments');
         Route::patch('/{matura}/room-assignments', [MaturaController::class, 'updateRoomAssignments'])->name('update_room_assignments');
+        Route::get('/{matura}/seat-assignments', [MaturaController::class, 'seatAssignments'])->name('seat_assignments');
+        Route::patch('/{matura}/seat-assignments', [MaturaController::class, 'updateSeatAssignments'])->name('update_seat_assignments');
         Route::post('/{matura}/action', [MaturaController::class, 'action'])->name('action');
         Route::put('/{matura}/lifecycle', [MaturaController::class, 'lifecycle'])->name('lifecycle');
         Route::post('/{matura}/accesses', [MaturaController::class, 'invite'])->name('invite');
@@ -332,7 +338,12 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         return view('homepage');
     })->whereNumber('run')->middleware('students-timetables-impersonation')->name('number-systems.entry');
 
-    Route::get('/student/{any?}', function () {
+    Route::get('/student/{any?}', function (Request $request) {
+        if ($request->is('student/overview', 'student/password', 'student/profile', 'student/course/*')
+            && ! $request->user('web') && ! app(ParentStudentAccessService::class)->currentStudent()) {
+            throw new AuthenticationException;
+        }
+
         return view('homepage');
     })->where('any', '.*')->middleware('students-timetables-impersonation');
 
@@ -359,6 +370,10 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         Route::put('/attempts/{attempt}/answers', [MultipleChoiceParticipantController::class, 'save'])->name('save');
         Route::post('/attempts/{attempt}/submit', [MultipleChoiceParticipantController::class, 'submit'])->name('submit');
     });
+
+    Route::view('/students-timetables/{page}', 'homepage')
+        ->where('page', 'overview(?:-v[12])?|create(?:/(?:results|adoption))?|password|profile')
+        ->middleware('auth:web');
 
     Route::get('/students-timetables/{any?}', function () {
         return view('homepage');

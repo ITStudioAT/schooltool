@@ -47,6 +47,7 @@ class TeachingBackupService
         private TeachingBackupArchiveReader $archiveReader,
         private TeachingFileRollback $fileRollback,
         private TeachingBackupLegacyProvenance $legacyProvenance,
+        private TeachingBackupStudentReferences $studentReferences,
     ) {}
 
     /**
@@ -294,6 +295,7 @@ class TeachingBackupService
                 'scope' => $payload['meta']['scope'] ?? null,
             ],
             'validation' => $validation,
+            'has_entry_notification_history' => array_key_exists(TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE, $tables),
             'portal_recovery_available' => ($payload['meta']['format_version'] ?? 0) >= 2
                 && collect($tables['teaching_course_works'] ?? [])->contains(fn (array $row): bool => collect($this->arrayValue($row['status'] ?? [])['portal_submissions'] ?? [])
                     ->contains('storage_disk', TeachingWorkSubmissions::OVH_DISK)),
@@ -653,6 +655,7 @@ class TeachingBackupService
                     'course_dates' => 0,
                     'course_works' => 0,
                     'course_student_entries' => 0,
+                    'course_student_entry_notifications' => 0,
                     'course_behaviour_entries' => 0,
                     'course_category_evaluations' => 0,
                     'course_work_group_students' => 0,
@@ -681,6 +684,9 @@ class TeachingBackupService
             $result['counts']['school_tools'] = $this->restoreSchoolToolSettings($tables['school_tools'] ?? [], $backup);
 
             $import116IdMap = $this->restoreImport116Rows($tables['import116'] ?? [], $backup, $userIdMap, $user, $result);
+            $tables = $this->studentReferences->remap(
+                $tables, $userIdMap, $import116IdMap, array_column($tables['import116'] ?? [], 'user_id', 'id'),
+            );
             $this->restoreUserImport116References($tables['users'] ?? [], $backup, $userIdMap, $import116IdMap);
             $importRunIdMap = $this->restoreImport116Runs($tables['import116_runs'] ?? [], $backup, $userIdMap, $user, $result);
             $this->restoreImport116RunChanges($tables['import116_run_changes'] ?? [], $backup, $importRunIdMap, $result);
@@ -1202,10 +1208,13 @@ class TeachingBackupService
             return null;
         }
 
-        return DB::table('users')
+        $matches = DB::table('users')
             ->where('school_id', $backup->school_id)
             ->where('email', $email)
-            ->first();
+            ->limit(2)
+            ->get();
+
+        return $matches->count() === 1 ? $matches->first() : null;
     }
 
     /**
@@ -1741,6 +1750,9 @@ class TeachingBackupService
 
             $oldUserId = (int) ($row['user_id'] ?? 0);
             $oldImport116Id = (int) ($row['import116_id'] ?? 0);
+            if (($oldUserId > 0 && ! isset($userIdMap[$oldUserId])) || ($oldImport116Id > 0 && ! isset($import116IdMap[$oldImport116Id]))) {
+                throw ValidationException::withMessages(['backup' => "Kurs {$oldCourseId}: Ein gespeichertes Schülerkonto oder ein Schülerimport konnte nicht zugeordnet werden."]);
+            }
             $this->insertRestoredRow('teaching_course_students', $row, [
                 'teaching_course_id' => $courseIdMap[$oldCourseId],
                 'user_id' => $userIdMap[$oldUserId] ?? null,
@@ -1829,6 +1841,7 @@ class TeachingBackupService
      */
     private function restoreFullCourseEntries(array $tables, array $courseIdMap, array $workIdMap, array $userIdMap, array &$result, array $files, int $schoolId): void
     {
+        $entryIdMap = [];
         foreach ($tables['teaching_course_student_entries'] ?? [] as $row) {
             $oldCourseId = (int) ($row['teaching_course_id'] ?? 0);
             $oldUserId = (int) ($row['user_id'] ?? 0);
@@ -1846,8 +1859,13 @@ class TeachingBackupService
                 'sokrates_pdf_disk' => null,
             ]);
             $this->restoreSokratesFile($row, $files, $schoolId, $entryId, (int) ($userIdMap[$oldUserId] ?? 0));
+            $entryIdMap[(int) $row['id']] = $entryId;
             $result['counts']['course_student_entries']++;
         }
+
+        $result['counts']['course_student_entry_notifications'] = $this->restoreEntryNotifications(
+            $tables[TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE] ?? [], $entryIdMap, $userIdMap,
+        );
 
         foreach ($tables['teaching_course_behaviour_entries'] ?? [] as $row) {
             $oldCourseId = (int) ($row['teaching_course_id'] ?? 0);
@@ -1884,17 +1902,44 @@ class TeachingBackupService
             $oldWorkId = (int) ($row['teaching_course_work_id'] ?? 0);
             $oldUserId = (int) ($row['user_id'] ?? 0);
 
-            if (! isset($courseIdMap[$oldCourseId]) || ! isset($workIdMap[$oldWorkId])) {
+            if (! isset($courseIdMap[$oldCourseId])) {
                 continue;
+            }
+            if (! isset($workIdMap[$oldWorkId], $userIdMap[$oldUserId])) {
+                throw ValidationException::withMessages(['backup' => "Arbeitsgruppen im Kurs {$oldCourseId} enthalten eine fehlende Zuordnung."]);
             }
 
             $this->insertRestoredRow('teaching_course_work_group_students', $row, [
                 'teaching_course_id' => $courseIdMap[$oldCourseId],
                 'teaching_course_work_id' => $workIdMap[$oldWorkId],
-                'user_id' => $userIdMap[$oldUserId] ?? null,
+                'user_id' => $userIdMap[$oldUserId],
             ]);
             $result['counts']['course_work_group_students']++;
         }
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $rows
+     * @param  array<int, int>  $entryIdMap
+     * @param  array<int, int>  $userIdMap
+     */
+    private function restoreEntryNotifications(array $rows, array $entryIdMap, array $userIdMap): int
+    {
+        $restored = 0;
+        foreach ($rows as $row) {
+            $entryId = $entryIdMap[(int) ($row['teaching_course_student_entry_id'] ?? 0)] ?? null;
+            if ($entryId === null) {
+                continue;
+            }
+
+            $this->insertRestoredRow(TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE, $row, [
+                'teaching_course_student_entry_id' => $entryId,
+                'confirmed_by_user_id' => $userIdMap[(int) ($row['confirmed_by_user_id'] ?? 0)] ?? null,
+            ]);
+            $restored++;
+        }
+
+        return $restored;
     }
 
     /**
@@ -1984,36 +2029,16 @@ class TeachingBackupService
 
             $oldLinkedUserId = (int) ($member['linked_user_id'] ?? 0);
             $oldAddedByUserId = (int) ($member['added_by_user_id'] ?? 0);
+            $member = $this->studentReferences->groupMember($member, $userIdMap, $import116IdMap);
             $this->insertRestoredRow('user_group_members', $member, [
                 'user_group_id' => $groupIdMap[$oldGroupId],
                 'school_id' => (int) $backup->school_id,
                 'linked_user_id' => $userIdMap[$oldLinkedUserId] ?? null,
                 'added_by_user_id' => $userIdMap[$oldAddedByUserId] ?? (int) $fallbackUser->id,
                 'source_schoolyear_id' => (int) $backup->schoolyear_id,
-                'member_ref' => $this->restoredMemberRef($member, $userIdMap, $import116IdMap),
             ]);
             $result['counts']['user_group_members']++;
         }
-    }
-
-    /**
-     * @param  array<string, mixed>  $member
-     * @param  array<int, int>  $userIdMap
-     * @param  array<int, int>  $import116IdMap
-     */
-    private function restoredMemberRef(array $member, array $userIdMap, array $import116IdMap): mixed
-    {
-        $memberRef = $member['member_ref'] ?? null;
-
-        if (! is_numeric($memberRef)) {
-            return $memberRef;
-        }
-
-        return match ($member['member_provider'] ?? null) {
-            'user' => (string) ($userIdMap[(int) $memberRef] ?? $memberRef),
-            'import116.student', 'import116.parent_contact' => (string) ($import116IdMap[(int) $memberRef] ?? $memberRef),
-            default => $memberRef,
-        };
     }
 
     /**
@@ -2081,10 +2106,18 @@ class TeachingBackupService
             ];
         }
 
-        $validUserIds = $this->activeSchoolUserIds($backup);
+        $userIds = $this->currentCourseUserIds($tables, $backup);
+        $importIds = $this->currentCourseImportIds($tables, $backup);
+        $courseReferences = [];
+        foreach (['teaching_course_students', 'teaching_course_dates', 'teaching_course_works', 'teaching_course_work_group_students'] as $table) {
+            $courseReferences[$table] = $this->rowsByColumn($tables[$table] ?? [], 'teaching_course_id', $courseId);
+        }
+        $tablesForCourse = $this->studentReferences->remap(
+            $courseReferences, $userIds, $importIds, array_column($tables['import116'] ?? [], 'user_id', 'id'),
+        );
         $teacherId = (int) ($course['user_id'] ?? 0);
         $curriculumId = (int) ($course['teaching_curriculum_id'] ?? 0);
-        $restoredTeacherId = isset($validUserIds[$teacherId]) ? $teacherId : (int) $user->id;
+        $restoredTeacherId = $userIds[$teacherId] ?? (int) $user->id;
         $entryAreaId = (int) ($course['teaching_entry_area_id'] ?? 0);
         if ($entryAreaId > 0 && ! isset($entryAreaIdMap[$entryAreaId])) {
             $entryAreaIdMap += $this->restoreEntryAreas($tables, $backup, [$teacherId => $restoredTeacherId], [$entryAreaId]);
@@ -2116,22 +2149,23 @@ class TeachingBackupService
             'attachments' => 0,
         ];
 
-        foreach ($this->rowsByColumn($tables['teaching_course_students'] ?? [], 'teaching_course_id', $courseId) as $row) {
+        foreach ($tablesForCourse['teaching_course_students'] as $row) {
             $studentId = (int) ($row['user_id'] ?? 0);
+            $importId = (int) ($row['import116_id'] ?? 0);
 
-            if (! isset($validUserIds[$studentId])) {
-                continue;
+            if (($studentId > 0 && ! isset($userIds[$studentId])) || ($importId > 0 && ! isset($importIds[$importId]))) {
+                throw ValidationException::withMessages(['backup' => "Kurs {$courseId}: Ein gespeichertes Schülerkonto oder ein Schülerimport konnte nicht zugeordnet werden."]);
             }
 
             $this->insertRestoredRow('teaching_course_students', $row, [
                 'teaching_course_id' => $newCourseId,
-                'user_id' => $studentId,
-                'import116_id' => null,
+                'user_id' => $userIds[$studentId] ?? null,
+                'import116_id' => $importIds[$importId] ?? null,
             ]);
             $counts['students']++;
         }
 
-        foreach ($this->rowsByColumn($tables['teaching_course_dates'] ?? [], 'teaching_course_id', $courseId) as $row) {
+        foreach ($tablesForCourse['teaching_course_dates'] as $row) {
             $oldDateId = (int) ($row['id'] ?? 0);
             $dateIdMap[$oldDateId] = $this->insertRestoredRow('teaching_course_dates', $row, [
                 'teaching_course_id' => $newCourseId,
@@ -2139,22 +2173,23 @@ class TeachingBackupService
             $counts['dates']++;
         }
 
-        foreach ($this->rowsByColumn($tables['teaching_course_works'] ?? [], 'teaching_course_id', $courseId) as $row) {
+        foreach ($tablesForCourse['teaching_course_works'] as $row) {
             $oldWorkId = (int) ($row['id'] ?? 0);
             $workIdMap[$oldWorkId] = $this->insertRestoredRow('teaching_course_works', $row, [
                 'teaching_course_id' => $newCourseId,
                 'status' => null,
             ]);
             DB::table('teaching_course_works')->where('id', $workIdMap[$oldWorkId])->update([
-                'status' => $this->restoreWorkEvaluationFiles($row['status'] ?? null, $files, (int) $backup->school_id, $workIdMap[$oldWorkId]),
+                'status' => $this->restoreWorkEvaluationFiles($row['status'] ?? null, $files, (int) $backup->school_id, $workIdMap[$oldWorkId], $userIds),
             ]);
             $counts['works']++;
         }
 
+        $entryIdMap = [];
         foreach ($this->rowsByColumn($tables['teaching_course_student_entries'] ?? [], 'teaching_course_id', $courseId) as $row) {
-            $entryUserId = (int) ($row['user_id'] ?? 0);
+            $entryUserId = $userIds[(int) ($row['user_id'] ?? 0)] ?? null;
 
-            if (! isset($validUserIds[$entryUserId])) {
+            if ($entryUserId === null) {
                 continue;
             }
 
@@ -2167,13 +2202,20 @@ class TeachingBackupService
                 'sokrates_pdf_disk' => null,
             ]);
             $this->restoreSokratesFile($row, $files, (int) $backup->school_id, $entryId, $entryUserId);
+            $entryIdMap[(int) $row['id']] = $entryId;
             $counts['entries']++;
         }
 
-        foreach ($this->rowsByColumn($tables['teaching_course_behaviour_entries'] ?? [], 'teaching_course_id', $courseId) as $row) {
-            $entryUserId = (int) ($row['user_id'] ?? 0);
+        $counts['entry_notifications'] = $this->restoreEntryNotifications(
+            $tables[TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE] ?? [],
+            $entryIdMap,
+            $userIds,
+        );
 
-            if (! isset($validUserIds[$entryUserId])) {
+        foreach ($this->rowsByColumn($tables['teaching_course_behaviour_entries'] ?? [], 'teaching_course_id', $courseId) as $row) {
+            $entryUserId = $userIds[(int) ($row['user_id'] ?? 0)] ?? null;
+
+            if ($entryUserId === null) {
                 continue;
             }
 
@@ -2185,9 +2227,9 @@ class TeachingBackupService
         }
 
         foreach ($this->rowsByColumn($tables['teaching_course_student_category_evaluations'] ?? [], 'teaching_course_id', $courseId) as $row) {
-            $entryUserId = (int) ($row['user_id'] ?? 0);
+            $entryUserId = $userIds[(int) ($row['user_id'] ?? 0)] ?? null;
 
-            if (! isset($validUserIds[$entryUserId])) {
+            if ($entryUserId === null) {
                 continue;
             }
 
@@ -2198,12 +2240,12 @@ class TeachingBackupService
             $counts['category_evaluations']++;
         }
 
-        foreach ($this->rowsByColumn($tables['teaching_course_work_group_students'] ?? [], 'teaching_course_id', $courseId) as $row) {
-            $entryUserId = (int) ($row['user_id'] ?? 0);
+        foreach ($tablesForCourse['teaching_course_work_group_students'] as $row) {
+            $entryUserId = $userIds[(int) ($row['user_id'] ?? 0)] ?? null;
             $oldWorkId = (int) ($row['teaching_course_work_id'] ?? 0);
 
-            if (! isset($validUserIds[$entryUserId]) || ! isset($workIdMap[$oldWorkId])) {
-                continue;
+            if ($entryUserId === null || ! isset($workIdMap[$oldWorkId])) {
+                throw ValidationException::withMessages(['backup' => "Arbeitsgruppen im Kurs {$courseId} enthalten eine fehlende Zuordnung."]);
             }
 
             $this->insertRestoredRow('teaching_course_work_group_students', $row, [
@@ -2245,14 +2287,60 @@ class TeachingBackupService
             $counts['attachments']++;
         }
 
+        $groupResult = ['counts' => ['user_groups' => 0, 'user_group_members' => 0]];
+        $this->restoreTeachingUserGroups($tables, $backup, $userIds, $importIds, [$courseId => $newCourseId], $user, $groupResult);
+
         return [
             'restored' => true,
             'old_id' => $courseId,
             'new_id' => $newCourseId,
             'title' => (string) ($course['title'] ?? ''),
             'overwritten' => $overwritten,
-            'counts' => $counts,
+            'counts' => $counts + $groupResult['counts'],
         ];
+    }
+
+    /** @return array<int, int> */
+    private function currentCourseUserIds(array $tables, TeachingBackup $backup): array
+    {
+        $existing = array_keys($this->activeSchoolUserIds($backup));
+        $userIds = array_combine($existing, $existing);
+        foreach ($tables['users'] ?? [] as $backupUser) {
+            $oldId = (int) ($backupUser['id'] ?? 0);
+            if ($oldId > 0 && ! isset($userIds[$oldId]) && (int) ($backupUser['school_id'] ?? 0) === (int) $backup->school_id) {
+                $current = $this->currentUserByBackupEmail($backupUser, $backup);
+                if ($current !== null) {
+                    $userIds[$oldId] = (int) $current->id;
+                }
+            }
+        }
+
+        return $userIds;
+    }
+
+    /** @return array<int, int> */
+    private function currentCourseImportIds(array $tables, TeachingBackup $backup): array
+    {
+        $current = DB::table('import116')->where('school_id', $backup->school_id)
+            ->where('schoolyear_id', $backup->schoolyear_id)->get(['id', 'student_code']);
+        $currentById = $current->keyBy('id');
+        $currentByCode = $current->groupBy('student_code');
+        $archived = collect($tables['import116'] ?? [])->keyBy('id');
+        $map = [];
+        foreach ($archived as $id => $previous) {
+            if ((int) $previous['school_id'] !== (int) $backup->school_id || (int) $previous['schoolyear_id'] !== (int) $backup->schoolyear_id) {
+                continue;
+            }
+            $code = (string) ($previous['student_code'] ?? '');
+            $sameId = $currentById->get($id);
+            if ($sameId !== null && (string) $sameId->student_code === $code) {
+                $map[$id] = (int) $id;
+            } elseif ($code !== '' && $currentByCode->get($code)?->count() === 1) {
+                $map[$id] = (int) $currentByCode[$code]->first()->id;
+            }
+        }
+
+        return $map;
     }
 
     /**
@@ -2529,7 +2617,12 @@ class TeachingBackupService
 
         $tables['teaching_course_works'] = $this->rowsForIdsLazy('teaching_course_works', 'teaching_course_id', $courseIds);
         $tables['teaching_course_work_group_students'] = $this->rowsForIdsLazy('teaching_course_work_group_students', 'teaching_course_id', $courseIds);
+        $entryRows = DB::table('teaching_course_student_entries')->whereIn('teaching_course_id', $courseIds);
         $tables['teaching_course_student_entries'] = $this->rowsForIdsLazy('teaching_course_student_entries', 'teaching_course_id', $courseIds);
+        $tables[TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE] = $this->rowsLazy(
+            TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE,
+            fn (Builder $query): Builder => $query->whereIn('teaching_course_student_entry_id', (clone $entryRows)->select('id')),
+        );
         $tables['teaching_course_behaviour_entries'] = $this->rowsForIdsLazy('teaching_course_behaviour_entries', 'teaching_course_id', $courseIds);
         $tables['teaching_course_student_category_evaluations'] = $this->rowsForIdsLazy('teaching_course_student_category_evaluations', 'teaching_course_id', $courseIds);
 
@@ -3013,6 +3106,35 @@ class TeachingBackupService
 
         $issues = array_merge($issues, $this->entryAreaValidationIssues($payload), $this->portalSubmissionValidationIssues($payload));
 
+        $entryIds = array_fill_keys(array_column($payload['tables']['teaching_course_student_entries'] ?? [], 'id'), true);
+        foreach ($payload['tables'][TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE] ?? [] as $notification) {
+            if (! isset($entryIds[$notification['teaching_course_student_entry_id'] ?? 0])) {
+                $issues[] = 'Ein Benachrichtigungsnachweis hat keinen zugehörigen Unterrichtseintrag in der Sicherung.';
+                break;
+            }
+        }
+
+        if ($issues === []) {
+            $tables = $payload['tables'];
+            $students = $tables['teaching_course_students'] ?? [];
+            $userIds = array_merge(
+                array_column($tables['users'] ?? [], 'id'),
+                array_column($students, 'user_id'),
+                array_column($tables['teaching_course_work_group_students'] ?? [], 'user_id'),
+            );
+            $importIds = array_column($students, 'import116_id');
+            try {
+                $this->studentReferences->remap(
+                    $tables, array_combine($userIds, $userIds), array_combine($importIds, $importIds),
+                    array_column($tables['import116'] ?? [], 'user_id', 'id'),
+                );
+            } catch (ValidationException $exception) {
+                $issues[] = $exception->getMessage();
+            } catch (JsonException) {
+                $issues[] = 'Gespeicherte Anwesenheiten oder Arbeitsgruppen sind nicht lesbar.';
+            }
+        }
+
         return [
             'status' => $issues !== [] ? 'invalid' : ($warnings !== [] ? 'warning' : 'valid'),
             'is_valid' => $issues === [],
@@ -3184,12 +3306,30 @@ class TeachingBackupService
     {
         $courses = $tables['teaching_courses'] ?? [];
         $users = collect($tables['users'] ?? [])->keyBy('id');
-        $currentCourseGraphs = $this->currentCourseGraphs($backup, $this->ids($courses));
+        $currentCourseGraphs = $this->currentCourseGraphs(
+            $backup, $this->ids($courses), array_key_exists(TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE, $tables),
+        );
+        $userIds = $this->currentCourseUserIds($tables, $backup);
+        $importIds = $this->currentCourseImportIds($tables, $backup);
 
         return collect($courses)
-            ->map(function (array $course) use ($currentCourseGraphs, $tables, $users): array {
+            ->map(function (array $course) use ($currentCourseGraphs, $tables, $users, $userIds, $importIds): array {
                 $courseId = (int) $course['id'];
                 $teacher = $users->get($course['user_id'] ?? null);
+                $graph = $this->backupCourseGraph($tables, $courseId);
+                $status = $this->courseComparisonStatus($graph, $currentCourseGraphs[$courseId] ?? null);
+                $partialReferenceIssue = null;
+                foreach ([...$graph['students'], ...$graph['work_group_students']] as $student) {
+                    $user = (int) ($student['user_id'] ?? 0);
+                    $import = (int) ($student['import116_id'] ?? 0);
+                    if (($user > 0 && ! isset($userIds[$user])) || ($import > 0 && ! isset($importIds[$import]))) {
+                        $partialReferenceIssue = 'Für eine Teilwiederherstellung fehlt ein passendes Schülerkonto oder ein Schülerimport.';
+                    }
+                    if ($status === 'current_exists' && (($user > 0 && ($userIds[$user] ?? null) !== $user)
+                        || ($import > 0 && ($importIds[$import] ?? null) !== $import))) {
+                        $status = 'different';
+                    }
+                }
 
                 return [
                     'id' => $courseId,
@@ -3201,10 +3341,8 @@ class TeachingBackupService
                     'work_count' => $this->countRowsForCourse($tables['teaching_course_works'] ?? [], $courseId),
                     'entry_count' => $this->countRowsForCourse($tables['teaching_course_student_entries'] ?? [], $courseId),
                     'behaviour_count' => $this->countRowsForCourse($tables['teaching_course_behaviour_entries'] ?? [], $courseId),
-                    'status' => $this->courseComparisonStatus(
-                        $this->backupCourseGraph($tables, $courseId),
-                        $currentCourseGraphs[$courseId] ?? null
-                    ),
+                    'status' => $status,
+                    'partial_reference_issue' => $partialReferenceIssue,
                 ];
             })
             ->values()
@@ -3632,6 +3770,10 @@ class TeachingBackupService
             ->values()
             ->all();
         $courseDateMaterialIds = $this->ids($courseDateMaterials);
+        $studentEntries = $this->rowsByColumn($tables['teaching_course_student_entries'] ?? [], 'teaching_course_id', $courseId);
+        $entryIds = array_fill_keys($this->ids($studentEntries), true);
+        $groups = $this->rowsByColumn($tables['user_groups'] ?? [], 'teaching_course_id', $courseId);
+        $groupIds = array_fill_keys($this->ids($groups), true);
 
         return [
             'course' => array_filter([$this->rowById($tables['teaching_courses'] ?? [], $courseId)]),
@@ -3643,10 +3785,18 @@ class TeachingBackupService
                 ->values()
                 ->all(),
             'works' => $this->rowsByColumn($tables['teaching_course_works'] ?? [], 'teaching_course_id', $courseId),
-            'student_entries' => $this->rowsByColumn($tables['teaching_course_student_entries'] ?? [], 'teaching_course_id', $courseId),
+            'student_entries' => $studentEntries,
+            'entry_notifications' => array_values(array_filter(
+                $tables[TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE] ?? [],
+                fn (array $row): bool => isset($entryIds[$row['teaching_course_student_entry_id'] ?? 0]),
+            )),
             'behaviour_entries' => $this->rowsByColumn($tables['teaching_course_behaviour_entries'] ?? [], 'teaching_course_id', $courseId),
             'category_evaluations' => $this->rowsByColumn($tables['teaching_course_student_category_evaluations'] ?? [], 'teaching_course_id', $courseId),
             'work_group_students' => $this->rowsByColumn($tables['teaching_course_work_group_students'] ?? [], 'teaching_course_id', $courseId),
+            'groups' => $groups,
+            'group_members' => array_values(array_filter(
+                $tables['user_group_members'] ?? [], fn (array $row): bool => isset($groupIds[$row['user_group_id'] ?? 0]),
+            )),
         ];
     }
 
@@ -3654,7 +3804,7 @@ class TeachingBackupService
      * @param  array<int, int>  $courseIds
      * @return array<int, array<string, array<int, array<string, mixed>>>>
      */
-    private function currentCourseGraphs(TeachingBackup $backup, array $courseIds): array
+    private function currentCourseGraphs(TeachingBackup $backup, array $courseIds, bool $includeEntryNotifications): array
     {
         if ($courseIds === []) {
             return [];
@@ -3667,6 +3817,7 @@ class TeachingBackupService
         $currentCourseIds = $this->ids($courses);
         $courseDates = $this->rowsForIds('teaching_course_dates', 'teaching_course_id', $currentCourseIds);
         $courseDateMaterials = $this->rowsForIds('teaching_course_date_materials', 'teaching_course_date_id', $this->ids($courseDates));
+        $groups = $this->rowsForIds('user_groups', 'teaching_course_id', $currentCourseIds);
 
         $tables = [
             'teaching_courses' => $courses,
@@ -3679,7 +3830,16 @@ class TeachingBackupService
             'teaching_course_behaviour_entries' => $this->rowsForIds('teaching_course_behaviour_entries', 'teaching_course_id', $currentCourseIds),
             'teaching_course_student_category_evaluations' => $this->rowsForIds('teaching_course_student_category_evaluations', 'teaching_course_id', $currentCourseIds),
             'teaching_course_work_group_students' => $this->rowsForIds('teaching_course_work_group_students', 'teaching_course_id', $currentCourseIds),
+            'user_groups' => $groups,
+            'user_group_members' => $this->rowsForIds('user_group_members', 'user_group_id', $this->ids($groups)),
         ];
+        if ($includeEntryNotifications) {
+            $tables[TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE] = $this->rowsForIds(
+                TeachingBackupArchiveWriter::ENTRY_NOTIFICATIONS_TABLE,
+                'teaching_course_student_entry_id',
+                $this->ids($tables['teaching_course_student_entries']),
+            );
+        }
 
         return collect($currentCourseIds)
             ->mapWithKeys(fn (int $courseId): array => [$courseId => $this->backupCourseGraph($tables, $courseId)])

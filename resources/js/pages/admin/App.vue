@@ -107,11 +107,11 @@
                     @enter-cancelled="unlockPreview"
                     @leave-cancelled="unlockPreview">
                     <div
-                        v-if="isTileSurface || isTileTeachingWorkspace"
-                        :key="isTileTeachingWorkspace ? 'teaching' : tileSurface"
+                        v-if="(isTileSurface && tileSurface !== 'games') || isTileTeachingWorkspace"
+                        :key="isTileTeachingWorkspace ? 'teaching' : isTileTeachingTools ? 'teaching-tools' : tileSurface"
                         :class="{
                             'admin-v4-surface': isTileSurface,
-                            'admin-v4-surface--page': isCenteredTeachingPage || ['overview', 'profile', 'helpers', 'sepp'].includes(tileSurface),
+                            'admin-v4-surface--page': isCenteredTeachingPage || ['overview', 'profile', 'helpers', 'sepp', 'tutoring', 'aba', 'register-system'].includes(tileSurface),
                             'admin-v4-surface--course': tileSurface === 'teaching-course',
                             'admin-teaching-outlet': !isTileSurface && !isCenteredTeachingPage,
                         }">
@@ -136,8 +136,9 @@
                 </Transition>
                 <KeepAlive include="Games" :max="1">
                     <component
-                        v-if="!isTileSurface && !isTileTeachingWorkspace"
+                        v-if="(!isTileSurface || tileSurface === 'games') && !isTileTeachingWorkspace"
                         :is="Component"
+                        :class="{ 'admin-v4-surface--page': tileSurface === 'games' }"
                         :key="Component?.type.name === 'Games' ? gamesSession : undefined" />
                 </KeepAlive>
             </router-view>
@@ -273,6 +274,9 @@ export default {
         isTileTeachingWorkspace() {
             return this.useTileNavigation && this.$route.meta?.teachingWorkspace === true
         },
+        isTileTeachingTools() {
+            return this.tileSurface?.startsWith('teaching-tools-') === true
+        },
         isCenteredTeachingPage() {
             return this.tileSurface?.startsWith('teaching-') === true
         },
@@ -313,7 +317,10 @@ export default {
         $route(to, from) {
             const previousSurface = this.useTileNavigation ? resolveAdminTileSurface(from, this.isTeachingPreviewEnabled) : null
             const withinTeaching = from.meta?.teachingWorkspace && to.meta?.teachingWorkspace
-            this.isPreviewNavigation = Boolean(this.tileAnimationsEnabled && previousSurface && this.tileSurface && previousSurface !== this.tileSurface && !withinTeaching)
+            const withinTeachingTools = previousSurface?.startsWith('teaching-tools-') && this.isTileTeachingTools
+            const usesCachedGamesOutlet = previousSurface === 'games' || this.tileSurface === 'games'
+            this.isPreviewNavigation = Boolean(this.tileAnimationsEnabled && previousSurface && this.tileSurface && previousSurface !== this.tileSurface
+                && !withinTeaching && !withinTeachingTools && !usesCachedGamesOutlet)
             this.tileSurfaceBeforeRoll = this.isPreviewNavigation ? previousSurface : null
             if (!this.isPreviewNavigation) this.stopPreviewLayoutSync()
         },

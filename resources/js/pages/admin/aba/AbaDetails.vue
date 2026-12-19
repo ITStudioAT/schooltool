@@ -1,6 +1,9 @@
 <template>
-    <v-container fluid class="aba-details-page ma-0 w-100 pa-2">
+    <v-container fluid class="aba-details-page ma-0 w-100" :class="v4 ? 'aba-details-page--v4 pa-0' : 'pa-2'">
+        <AdminPageHeader v-if="v4" class="mb-3" location="ABA" :section="activeSection.label"
+            :context-label="activeSection.note" context-only single-line-account />
         <AdminSectionHero
+            v-else
             class="mb-3"
             eyebrow="Intern"
             title="ABA Details"
@@ -30,6 +33,7 @@
                     rounded="xl"
                     :color="activeTab === item.key ? 'primary' : 'secondary'"
                     :variant="activeTab === item.key ? 'flat' : 'tonal'"
+                    :aria-pressed="activeTab === item.key"
                     class="aba-details-nav__button"
                     @click="selectTab(item.key)">
                     <v-icon size="18" :icon="item.icon" class="mr-2" />
@@ -563,10 +567,11 @@
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { useNotificationStore } from '@/stores/spa/NotificationStore'
+import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
 import AdminSectionHero from '@/pages/admin/components/AdminSectionHero.vue'
 
 export default {
-    components: { AdminSectionHero },
+    components: { AdminPageHeader, AdminSectionHero },
 
     async beforeMount() {
         this.adminStore = useAdminStore()
@@ -636,6 +641,9 @@ export default {
 
     computed: {
         ...mapWritableState(useAdminStore, ['config']),
+        v4() {
+            return this.config?.admin_tile_navigation_enabled === true
+        },
         abaId() {
             return String(this.$route?.params?.abaId || '').trim() || '-'
         },
@@ -2263,6 +2271,81 @@ export default {
 @keyframes basis-card-in {
     from { opacity: 0; transform: translateY(10px); }
     to { opacity: 1; transform: translateY(0); }
+}
+
+.aba-details-page--v4 {
+    background: transparent;
+    min-height: 0;
+}
+
+.aba-details-page--v4 :is(.aba-details-nav, .basis-card) {
+    border-color: var(--v4-line);
+    border-radius: 14px;
+    background: var(--v4-card);
+    color: var(--v4-ink);
+}
+
+.aba-details-page--v4 :is(.basis-card, .basis-card__alert) {
+    max-width: 62rem;
+}
+
+.aba-details-page--v4 .aba-details-nav__button {
+    max-width: 100%;
+    min-width: 0;
+    height: auto;
+    padding-block: 6px;
+    color: var(--v4-ink) !important;
+}
+
+.aba-details-page--v4 .aba-details-nav__button :deep(.v-btn__content) {
+    min-width: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.aba-details-page--v4 .aba-details-nav__button[aria-pressed='true'] {
+    background: var(--v4-teaching-tint) !important;
+    color: var(--v4-teaching-ink) !important;
+    box-shadow: inset 0 -2px var(--v4-teaching-ink);
+}
+
+.aba-details-page--v4 :is(.basis-card__icon-wrap, .basis-card__icon-wrap--extraction) {
+    background: var(--v4-teaching-tint);
+}
+
+.aba-details-page--v4 .basis-card__icon-wrap :deep(.v-icon) {
+    color: var(--v4-teaching-ink) !important;
+}
+
+.aba-details-page--v4 :is(.basis-field__icon-wrap, .basis-doc__icon-wrap) {
+    background: var(--v4-teaching-tint);
+    color: var(--v4-teaching-ink);
+}
+
+.aba-details-page--v4 :is(.basis-doc, .extraction-note, .extraction-stat, .extraction-comparison, .extraction-section-card,
+    .title-page-details__hero, .title-page-details__item, .title-page-details__image-card) {
+    border-color: var(--v4-line);
+    background: var(--v4-canvas);
+}
+
+.aba-details-page--v4 .basis-doc:hover {
+    background: var(--v4-teaching-tint);
+}
+
+.aba-details-page--v4 :is(.basis-card__title, .basis-card__subtitle, .basis-field__label, .basis-field__value,
+    .basis-doc__label, .basis-doc__name, .extraction-note__title, .extraction-note__meta, .extraction-stat__label,
+    .extraction-stat__count, .extraction-comparison__title, .extraction-comparison__row-title, .extraction-comparison__subtitle,
+    .extraction-comparison__row-meta, .extraction-section-card__title, .extraction-section-card__meta,
+    .extraction-section-card__preview, .extraction-empty__title, .extraction-empty__desc, .extraction-footnote,
+    .extraction-overwrite-switch__label, .toc-details__entry, .title-page-details__hero-title, .title-page-details__hero-subtitle,
+    .title-page-details__hero-subtitle-label, .title-page-details__item-label, .title-page-details__item-value,
+    .title-page-details__item-line-label, .title-page-details__item-line-value, .title-page-details__extras-label) {
+    color: var(--v4-ink);
+}
+
+.aba-details-page--v4 .title-page-details__hero-label {
+    color: var(--v4-teaching-ink);
 }
 
 @media (max-width: 680px) {

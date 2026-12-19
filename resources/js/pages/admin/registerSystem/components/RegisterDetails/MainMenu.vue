@@ -1,11 +1,12 @@
 <template>
-    <v-sheet rounded="xl" class="rd-nav mb-3" :class="{ 'is-locked': action !== '' }">
+    <v-sheet rounded="xl" class="rd-nav mb-3" :class="{ 'is-locked': action !== '', 'rd-nav--v4': v4 }">
         <div class="rd-nav__buttons">
             <v-btn
                 rounded="xl"
                 :color="main_menu === '' ? 'primary' : 'secondary'"
                 :variant="main_menu === '' ? 'flat' : 'tonal'"
                 class="rd-nav__button"
+                :aria-pressed="main_menu === ''"
                 :disabled="action !== ''"
                 @click="main_menu = ''">
                 <v-icon size="18" icon="mdi-view-dashboard-outline" class="mr-2" />
@@ -20,6 +21,7 @@
                 :color="main_menu === 'register_users' ? 'primary' : 'secondary'"
                 :variant="main_menu === 'register_users' ? 'flat' : 'tonal'"
                 class="rd-nav__button"
+                :aria-pressed="main_menu === 'register_users'"
                 :disabled="action !== ''"
                 @click="main_menu = 'register_users'">
                 <v-icon size="18" icon="mdi-account-multiple" class="mr-2" />
@@ -38,6 +40,7 @@ import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 
 export default {
+    props: { v4: Boolean },
     setup() {
         return useValidationRulesSetup()
     },
@@ -106,5 +109,21 @@ export default {
 .rd-nav.is-locked {
     opacity: 0.68;
     pointer-events: none;
+}
+
+.rd-nav--v4 {
+    border-color: var(--v4-line);
+    background: var(--v4-card);
+}
+
+.rd-nav--v4 .rd-nav__button {
+    min-height: 44px;
+    color: var(--v4-ink);
+}
+
+.rd-nav--v4 .rd-nav__button[aria-pressed='true'] {
+    background: var(--v4-school-tint) !important;
+    color: var(--v4-school-ink) !important;
+    box-shadow: inset 0 -2px var(--v4-school-ink);
 }
 </style>

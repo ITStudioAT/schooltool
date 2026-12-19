@@ -1,6 +1,6 @@
 <template>
     <section :aria-labelledby="isGroundFloorPlan ? 'ground-floor-title' : 'teaching-tests-title'"
-        class="teaching-tests teaching-tool-workspace py-4">
+        class="teaching-tests teaching-tool-workspace py-4" :class="{ 'teaching-tests--v4': v4 }">
         <v-btn v-if="currentPage.back" :to="currentPage.back.to" prepend-icon="mdi-arrow-left"
             variant="text" color="primary" class="mb-2">
             {{ currentPage.back.label }}
@@ -61,6 +61,7 @@ import './teachingToolCards.css'
 const props = defineProps({
     page: { type: String, default: 'overview' },
     roomPlanNumber: { type: Number, default: null },
+    v4: Boolean,
 })
 
 const admin = useAdminStore()
@@ -102,5 +103,20 @@ const currentPage = computed(() => props.page === 'room-plan'
     flex-wrap: wrap;
     gap: 4px;
     padding-inline: 6px;
+}
+
+.teaching-tests--v4 > h1 {
+    margin-inline: 0;
+    color: var(--v4-ink);
+}
+
+.teaching-tests--v4 .teaching-tests__network-nav {
+    padding-inline: 0;
+}
+
+.teaching-tests--v4 :deep(.teaching-tool-card) {
+    border-color: var(--v4-line);
+    background: var(--v4-card);
+    color: var(--v4-ink);
 }
 </style>

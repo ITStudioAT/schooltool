@@ -530,7 +530,7 @@ import OnlineSettings from '@/pages/admin/restaurant/components/OnlineSettings.v
 import Sepa from '@/pages/admin/restaurant/components/Sepa.vue'
 import Users from '@/pages/admin/restaurant/components/Users.vue'
 import { useRestaurantStore } from '@/stores/admin/restaurant/RestaurantStore'
-import vueFilePond from 'vue-filepond/dist/vue-filepond.js'
+import vueFilePond from 'vue-filepond/dist/vue-filepond.esm.js'
 import 'filepond/dist/filepond.min.css'
 import 'filepond-plugin-image-preview/dist/filepond-plugin-image-preview.min.css'
 import FilePondPluginFileValidateType from 'filepond-plugin-file-validate-type'

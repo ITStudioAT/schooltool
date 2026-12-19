@@ -1,5 +1,5 @@
 <template>
-    <section class="simulation">
+    <section class="simulation" :class="{ 'simulation--v4': v4 }">
         <header class="simulation__heading">
             <div><h1>Aufgaben-Simulator</h1><p>Vorhandene Schülergruppe, automatisch bearbeitete Aufgaben und Rückgaben über Mailpit.</p></div>
             <a href="http://127.0.0.1:8025" target="_blank" rel="noopener noreferrer" class="simulation__mailpit">Simulator-Mailpit öffnen ↗</a>
@@ -70,6 +70,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { sortedPeople } from '@/helpers/personNames'
 import { index, store, show, send, collect, startMailpit, revise as reviseRun, file as getFile, download } from '@/actions/App/Http/Controllers/Admin/TeachingSimulationController'
 import { assessmentTimeText } from '@/helpers/workAssessmentTimes'
+
+defineProps({ v4: Boolean })
 
 const works = ref([])
 const runs = ref([])
@@ -153,4 +155,20 @@ onMounted(async () => {
 <style scoped>
 .simulation__collect-hint { padding: 0 24px 12px; color: #526780; font-size: .8rem; }
 .simulation{padding:24px 8px 36px;color:#173458}.simulation__heading{display:flex;align-items:start;justify-content:space-between;gap:24px;margin-bottom:28px}.simulation h1{font-size:1.7rem;line-height:1.25}.simulation__heading p{margin-top:10px;color:#526780;max-width:74ch}.simulation__workspace{display:grid;grid-template-columns:290px minmax(0,1fr);gap:24px}.simulation__setup{padding:24px;background:#edf3f9;border-radius:12px;align-self:start}.simulation h2{font-size:1.15rem;margin-bottom:12px}.simulation__setup>p{font-size:.9rem;line-height:1.65;color:#526780}.simulation form{margin-top:24px}.simulation label{display:block;font-size:.88rem;font-weight:650;margin:0 0 20px}.simulation select{display:block;width:100%;margin-top:8px;min-height:44px;padding:9px 10px;background:white;border:1px solid #b8c9dc;border-radius:6px;font:inherit;font-weight:400}.simulation__hint,.simulation__scope{font-size:.8rem;line-height:1.6;color:#526780}.simulation button,.simulation__download{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:9px 14px;border:1px solid #b8c9dc;border-radius:6px;background:white;color:#1b62c5;font:inherit;font-size:.85rem;font-weight:650;text-decoration:none;cursor:pointer}.simulation button:disabled{opacity:.55;cursor:default}.simulation .simulation__primary{background:#1b62c5;color:white;border-color:#1b62c5}.simulation__setup button{width:100%;margin-top:18px}.simulation button:focus-visible,.simulation select:focus-visible,.simulation a:focus-visible{outline:3px solid #1b62c5;outline-offset:3px}.simulation__previous{margin-top:32px;padding-top:22px;border-top:1px solid #c8d5e5}.simulation__run{min-width:0;border:1px solid #d6e0eb;background:white;border-radius:12px;overflow:hidden}.simulation__empty{display:flex;min-height:430px;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:40px;color:#526780}.simulation__empty h2{color:#173458;margin-top:24px}.simulation__empty p{max-width:48ch;line-height:1.7}.simulation__run-heading{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:24px}.simulation__run-heading h2{font-size:1.5rem;margin:14px 0 8px}.simulation__run-heading p{font-size:.85rem;color:#526780}.simulation__badge{display:inline-block;color:#775c16;background:#fff3ce;border:1px solid #ead9a2;padding:5px 9px;border-radius:5px;font-size:.75rem;font-weight:650}.simulation__steps{display:flex;gap:20px;list-style:none;padding:20px 24px;margin:0;background:#f4f7fb;border-block:1px solid #e0e7ef}.simulation__steps li{display:flex;gap:10px;align-items:center;flex:1}.simulation__steps li>span{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:30px;height:30px;border:1px solid #b8c9dc;border-radius:50%;font-weight:700}.simulation__steps strong{display:block;font-size:.82rem}.simulation small{display:block;font-size:.75rem;color:#526780;margin-top:7px;line-height:1.5}.simulation__step--done>span{background:#137865!important;color:white;border-color:#137865!important}.simulation__actions{display:flex;gap:12px;flex-wrap:wrap;padding:24px 24px 12px}.simulation__scope{padding:0 24px 24px}.simulation__table-wrap{overflow-x:auto}.simulation table{width:100%;border-collapse:collapse;text-align:left;font-size:.85rem}.simulation th{padding:14px 16px;background:#edf3f9;border-block:1px solid #d6e0eb;font-weight:650;white-space:nowrap}.simulation td{padding:18px 16px;border-bottom:1px solid #e0e7ef;vertical-align:top;min-width:150px}.simulation td:first-child{min-width:240px}.simulation td a{display:block;margin-bottom:8px;color:#1b62c5}.simulation details{margin-top:14px}.simulation summary{cursor:pointer;font-size:.8rem;color:#1b62c5}.simulation__mail-body{white-space:pre-wrap;max-width:45ch;line-height:1.6;margin-top:12px}.simulation__received{color:#137865;font-weight:650}.simulation__case{font-weight:600}.simulation__history{padding:16px 24px 24px;margin-top:0!important}.simulation__history ul{padding-left:20px;margin-top:14px;color:#526780;font-size:.8rem;line-height:1.8}.simulation__mailpit{color:#1b62c5;font-size:.85rem;white-space:nowrap}.simulation__error{padding:15px 18px;margin-bottom:20px;background:#fbeeee;color:#a62e30;border-radius:7px}.simulation__message{padding:15px 18px;margin-bottom:20px;background:#eaf4ef;color:#17634e;border-radius:7px}@media(max-width:1000px){.simulation__workspace{grid-template-columns:1fr}.simulation__setup form{display:grid;grid-template-columns:1fr 1fr;gap:0 20px}.simulation__setup button{align-self:start}.simulation__steps{flex-wrap:wrap}.simulation__steps li{min-width:180px}}@media(max-width:600px){.simulation{padding:16px 0}.simulation__heading,.simulation__run-heading{flex-direction:column;align-items:start}.simulation__setup form{display:block}.simulation__steps{display:block}.simulation__steps li+li{margin-top:18px}.simulation__download{width:100%}}
+
+.simulation--v4 {
+    padding-inline: 0;
+    color: var(--v4-ink);
+}
+
+.simulation--v4 :is(.simulation__setup, .simulation__run) {
+    border: 1px solid var(--v4-line);
+    background: var(--v4-card);
+    color: var(--v4-ink);
+}
+
+.simulation--v4 .simulation__primary {
+    background: var(--v4-teaching-ink);
+    border-color: var(--v4-teaching-ink);
+}
 </style>

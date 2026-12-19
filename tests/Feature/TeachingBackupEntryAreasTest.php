@@ -128,7 +128,7 @@ function saveTeachingEntryBackupPayload(array $payload, User $user, int $format 
             $manifest = json_decode($archive->getFromName('manifest.json'), true, 512, JSON_THROW_ON_ERROR);
             $manifest['format_version'] = 2;
             $manifest['meta']['format_version'] = 2;
-            foreach (array_diff(TeachingBackupArchiveWriter::TABLE_NAMES, TeachingBackupArchiveWriter::LEGACY_TABLE_NAMES) as $table) {
+            foreach (array_diff(array_keys($manifest['tables']), TeachingBackupArchiveWriter::LEGACY_TABLE_NAMES) as $table) {
                 $archive->deleteName($manifest['tables'][$table]['entry']);
                 unset($manifest['tables'][$table]);
             }

@@ -10,6 +10,7 @@ use App\Models\School;
 use App\Models\SchoolTool;
 use App\Models\TeachingCourse;
 use App\Models\User;
+use App\Services\ImpersonationSession;
 use App\Services\ParentStudentAccessService;
 use App\Services\StudentService;
 use App\Traits\HasRoleTrait;
@@ -20,8 +21,6 @@ use Lab404\Impersonate\Services\ImpersonateManager;
 class ImpersonationController extends Controller
 {
     use HasRoleTrait;
-
-    private const RETURN_URL_SESSION_KEY = 'impersonation.return_url';
 
     public function status(Request $request, ImpersonateManager $manager)
     {
@@ -175,7 +174,7 @@ class ImpersonationController extends Controller
         ], 200);
     }
 
-    public function start(Request $request, ImpersonateManager $manager)
+    public function start(Request $request, ImpersonateManager $manager, ImpersonationSession $security)
     {
         if (! $authUser = $this->userHasRole(['super_admin'])) {
             abort(403, 'Sie haben keine Berechtigung');
@@ -253,7 +252,7 @@ class ImpersonationController extends Controller
             RestrictStudentsTimetablesImpersonation::SESSION_KEY,
             RestrictStudentsTimetablesImpersonation::RETURN_URL_SESSION_KEY,
         ]);
-        $request->session()->put(self::RETURN_URL_SESSION_KEY, $this->adminReturnUrl($validated['return_url'] ?? null));
+        $request->session()->put(ImpersonationSession::RETURN_URL, $security->adminReturnUrl($validated['return_url'] ?? null));
         $request->session()->forget([
             'auth.password_confirmed_at',
             'login.id',
@@ -271,7 +270,7 @@ class ImpersonationController extends Controller
         ], 200);
     }
 
-    public function stop(Request $request, ImpersonateManager $manager)
+    public function stop(Request $request, ImpersonateManager $manager, ImpersonationSession $security)
     {
         if (! Auth::check()) {
             abort(401, 'Nicht angemeldet.');
@@ -281,15 +280,12 @@ class ImpersonationController extends Controller
             abort(409, 'Es läuft aktuell keine Benutzer-Übernahme.');
         }
 
-        $returnUrl = (string) $request->session()->get(
-            RestrictStudentsTimetablesImpersonation::RETURN_URL_SESSION_KEY,
-            $this->adminReturnUrl($request->session()->get(self::RETURN_URL_SESSION_KEY)),
-        );
+        $returnUrl = $security->returnUrl($request->session());
 
         if (! $manager->leave()) {
             $manager->clear();
             $request->session()->forget([
-                self::RETURN_URL_SESSION_KEY,
+                ImpersonationSession::RETURN_URL,
                 RestrictStudentsTimetablesImpersonation::SESSION_KEY,
                 RestrictStudentsTimetablesImpersonation::RETURN_URL_SESSION_KEY,
             ]);
@@ -297,7 +293,7 @@ class ImpersonationController extends Controller
         }
 
         $request->session()->forget([
-            self::RETURN_URL_SESSION_KEY,
+            ImpersonationSession::RETURN_URL,
             RestrictStudentsTimetablesImpersonation::SESSION_KEY,
             RestrictStudentsTimetablesImpersonation::RETURN_URL_SESSION_KEY,
         ]);
@@ -316,21 +312,5 @@ class ImpersonationController extends Controller
             'message' => 'Benutzer-Übernahme beendet.',
             'redirect' => $returnUrl,
         ], 200);
-    }
-
-    private function adminReturnUrl(?string $returnUrl): string
-    {
-        $returnUrl = (string) $returnUrl;
-        if ($returnUrl === '' || preg_match('/[\x00-\x20\x7F\\\\]/', $returnUrl) === 1) {
-            return '/admin';
-        }
-
-        $parts = parse_url($returnUrl);
-        if (! is_array($parts) || isset($parts['scheme']) || isset($parts['host'])
-            || preg_match('/\A\/admin(?:\/[a-zA-Z0-9_-]+)*\/?\z/', $parts['path'] ?? '') !== 1) {
-            return '/admin';
-        }
-
-        return $returnUrl;
     }
 }

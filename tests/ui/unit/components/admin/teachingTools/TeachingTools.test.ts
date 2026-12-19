@@ -24,6 +24,8 @@ beforeEach(() => {
         get: vi.fn(async (url: string) => {
             if (url === examsEndpoint) return { data: networkExamSettings }
             if (url === simulatorEndpoint) return { data: { works: [], runs: [] } }
+            if (url === '/api/admin/teaching-tools/tests/networks/device-questions') return { data: { questions: [], devices: [] } }
+            if (url === '/api/admin/teaching-tools/tests/networks/additional-questions') return { data: [] }
             return { data: {} }
         }),
         post: vi.fn(), delete: vi.fn(),
@@ -63,14 +65,17 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
-async function renderTools(path, deliveryMode = 'mailpit', userId?: number, roles = ['teacher']) {
+async function renderTools(path, deliveryMode = 'mailpit', userId?: number, roles = ['teacher'], tileNavigation = false) {
     const router = createRouter({ history: createMemoryHistory(), routes: routes.filter(route => route.path.startsWith('/admin/teaching-tools')) })
     await router.push(path)
     await router.isReady()
     const wrapper = mount(RouterView, {
         attachTo: document.body,
         global: { plugins: [router, createTestingPinia({ createSpy: vi.fn, initialState: {
-            AdminAdminStore: { config: { roles, teaching_email_delivery: { mode: deliveryMode }, user: { id: userId, school_id: 21 } } },
+            AdminAdminStore: { config: {
+                roles, teaching_email_delivery: { mode: deliveryMode }, user: { id: userId, school_id: 21 },
+                admin_tile_navigation_enabled: tileNavigation,
+            } },
         } })], stubs: { AdminPageHeader: true, 'v-btn': navigationButton, 'v-card': navigationCard,
             'v-overlay': { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
             'v-sheet': { template: '<div><slot /></div>' }, 'v-container': { template: '<div><slot /></div>' },
@@ -105,6 +110,23 @@ async function measureRoomPlan(wrapper) {
 }
 
 describe('Teaching tools navigation', () => {
+    it.each([false, true])('uses one module navigation on every reachable section (V4 = %s)', async (v4) => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools', 'mailpit', undefined, ['super_admin'], v4)
+        const moduleRoutes = routes.filter(route => route.path.startsWith('/admin/teaching-tools/') && !route.path.includes('/:probe'))
+
+        for (const { path } of moduleRoutes) {
+            await router.push(path)
+            await flushPromises()
+
+            const section = path.split('/')[3]
+            const nav = wrapper.get('.teaching-nav')
+            expect(nav.findAll('[aria-pressed="true"]')).toHaveLength(1)
+            expect(nav.get('[aria-pressed="true"]').attributes('href')).toBe(`/admin/teaching-tools/${section}`)
+            expect(wrapper.find('.teaching-page--v4').exists()).toBe(v4)
+            expect(wrapper.find('admin-page-header-stub').exists()).toBe(!v4)
+        }
+    })
+
     it('restores the saved room plan and zoom for the same user after a new mount', async () => {
         const path = '/admin/teaching-tools/tests/networks/build-network/room-plan/1'
         const { wrapper } = await renderTools(path, 'mailpit', 1)
@@ -1277,17 +1299,7 @@ describe('Teaching tools navigation', () => {
     })
 
     it('starts the table design lesson with a question and reveals the book and its fields in order', async () => {
-        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations')
-
-        const databaseCategory = wrapper.get('[aria-label="Datenbanken öffnen"]')
-        expect(databaseCategory.text()).toContain('2 Erklärungen')
-        await databaseCategory.trigger('click')
-        await flushPromises()
-        expect(wrapper.get('h1').text()).toBe('Datenbank-Labor')
-
-        await wrapper.get('[aria-label="Tabellenentwurf öffnen"]').trigger('click')
-        await flushPromises()
-        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/table-design')
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/table-design')
         expect(wrapper.get('h1').text()).toBe('Tabellenentwurf')
         expect(wrapper.get('.explanations__back').attributes('href')).toBe('/admin/teaching-tools/explanations/databases')
 
@@ -1444,29 +1456,103 @@ describe('Teaching tools navigation', () => {
     })
 
     it('builds a library table before moving forward to selection queries and back', async () => {
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations')
+        const entry = wrapper.get('[aria-label="Datenbank Labor öffnen"]')
+        expect(entry.get('h2').text()).toBe('Datenbank Labor')
+        await entry.trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/databases')
+
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
+        const expectedColumns = [
+            'id', 'titel', 'hauptautor', 'kategorie', 'seiten', 'anschaffungsdatum', 'harter_einband', 'anschaffungspreis',
+        ]
 
         expect(lab.get('h2').text()).toBe('Was steht auf dem Zettel?')
+        expect(lab.text()).toContain('Comic · 96 Seiten')
+        expect(lab.findAll('a')).toHaveLength(0)
         await button('Weiter').trigger('click')
         expect(lab.get('h2').text()).toBe('Ein Feld für jede Angabe')
+        for (const [heading, type, explanation, examples, answer] of [
+            ['Wörter und Namen', 'VARCHAR(160)', 'Auch Leerzeichen zählen mit.', ["'Mira Stern'", "'Leo Funke'"], null],
+            ['Seiten lassen sich zählen', 'SMALLINT UNSIGNED', 'von 0 bis 65.535', ['96', '224'], 'SMALLINT UNSIGNED'],
+            ['Wann kam das Buch dazu?', 'DATE', 'einen Kalendertag ohne Uhrzeit', ["'2024-09-16'", "'2025-01-13'"], null],
+            ['Ist der Einband hart?', 'BOOLEAN', '1 für Ja und 0 für Nein', ['0', '1'], null],
+            ['Was hat das Exemplar gekostet?', 'DECIMAL(7,2)', 'Bis zu fünf Stellen vor dem Komma',
+                ['12.50', '19.90', '99999.99'], 'Zwei Stellen nach dem Komma'],
+        ] as const) {
+            await button('Weiter').trigger('click')
+            expect(lab.get('h2').text()).toBe(heading)
+            expect(lab.text()).toContain(type)
+            expect(lab.get('[aria-label="Bedeutung des Datentyps"]').text()).toContain(explanation)
+            expect(lab.findAll('dd code').map(value => value.text())).toEqual(expect.arrayContaining(examples))
+            if (answer) await button(answer).trigger('click')
+        }
+        expect(lab.text()).toContain('99.999,99 €')
         await button('Weiter').trigger('click')
-        expect(lab.text()).toContain('VARCHAR(100)')
-        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Was ist ein Primärschlüssel?')
+        expect(lab.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
+            ['101', 'Mondpost', 'Mira Stern'], ['102', 'Mondpost', 'Mira Stern'],
+        ])
+        const keyDefinition = lab.get('[aria-label="Primärschlüssel und Datentyp der ID"]').text()
+        expect(keyDefinition).toContain('Jede Zeile braucht eine ausgefüllte ID.')
+        expect(keyDefinition).toContain('nur einmal vorkommen')
         await button('titel').trigger('click')
         expect(lab.get('[role="status"]').text()).toContain('Beide Exemplare heißen Mondpost')
         await button('id').trigger('click')
         expect(lab.get('[role="status"]').text()).toContain('Die IDs 101 und 102 unterscheiden die Exemplare')
         await button('Wiederholen').trigger('click')
-        expect(lab.get('h2').text()).toBe('Zwei Bücher, derselbe Titel')
+        expect(lab.get('h2').text()).toBe('Was ist ein Primärschlüssel?')
         await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Der Bauplan für die Tabelle')
+        expect(lab.text()).toContain('PRIMARY KEY')
+        expect(lab.find('table').exists()).toBe(false)
+        await button('Weiter').trigger('click')
+        const catalog = lab.get('table')
+        expect(catalog.findAll('th').map(cell => cell.text())).toEqual(expectedColumns)
         expect(lab.findAll('tbody tr')).toHaveLength(5)
+        expect(catalog.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual([
+            '101', 'Mondpost', 'Mira Stern', 'Comic', '96', '2024-09-16', '0', '12.50',
+        ])
         await button('Zu den Selektionsabfragen').trigger('click')
         expect(lab.get('pre').text()).toContain('SELECT *')
         expect(lab.get('pre').text()).not.toContain('WHERE')
+        expect(lab.get('table').text()).toBe(catalog.text())
         await button('Zurück').trigger('click')
         expect(lab.get('h2').text()).toBe('Der Katalog steht')
+    })
+
+    it.each([['classic', false], ['V4', true]] as const)('requires a correct answer on the normal forward path in %s', async (_view, tileNavigation) => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases', 'mailpit', undefined, ['teacher'], tileNavigation)
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
+        const questionStep = 'button[aria-label="Schritt 7: Was hat das Exemplar gekostet?"]'
+
+        await lab.get(questionStep).trigger('click')
+        expect(button('Weiter').attributes()).toHaveProperty('disabled')
+        await button('Zwei Ziffern insgesamt').trigger('click')
+        expect(lab.get('[role="status"]').text()).toContain('Die erste Zahl, 7')
+        expect(button('Weiter').attributes()).toHaveProperty('disabled')
+        await button('Zwei Stellen nach dem Komma').trigger('click')
+        expect(lab.get('[role="status"]').text()).toContain('50 Cent')
+        expect(button('Weiter').attributes()).not.toHaveProperty('disabled')
+
+        await button('Weiter').trigger('click')
+        expect(button('Weiter').attributes()).toHaveProperty('disabled')
+        await button('Zurück').trigger('click')
+        await button('Wiederholen').trigger('click')
+        expect(button('Zwei Stellen nach dem Komma').attributes('aria-pressed')).toBe('true')
+        expect(button('Weiter').attributes()).not.toHaveProperty('disabled')
+
+        await lab.get('button[aria-label="Schritt 10: Der Katalog steht"]').trigger('click')
+        expect(lab.get('h2').text()).toBe('Der Katalog steht')
+        await button('Zu den Selektionsabfragen').trigger('click')
+        await lab.get('button[aria-label="Schritt 4: Finde das richtige Buch"]').trigger('click')
+        await button('Von vorne beginnen').trigger('click')
+        await lab.get(questionStep).trigger('click')
+        expect(button('Weiter').attributes()).toHaveProperty('disabled')
+        expect(window.axios.post).not.toHaveBeenCalled()
     })
 
     it('changes result rows with WHERE and result columns with SELECT', async () => {
@@ -1490,6 +1576,11 @@ describe('Teaching tools navigation', () => {
         await output.setValue('details')
         expect(result().findAll('th').map(cell => cell.text())).toEqual(['titel', 'seiten'])
         expect(result().findAll('tbody td').map(cell => cell.text())).toEqual(['Tiefsee-Team', '160'])
+        await output.setValue('all')
+        expect(lab.get('pre').text()).toContain('SELECT *')
+        expect(result().findAll('tbody td').map(cell => cell.text())).toEqual([
+            '104', 'Tiefsee-Team', 'Jana Welle', 'Comic', '160', '2025-02-10', '1', '15.00',
+        ])
         await pages.setValue('400')
         expect(result().text()).toContain('0 von 5 Zeilen')
         expect(result().text()).toContain('Kein Buch erfüllt die Bedingung')
@@ -1502,13 +1593,7 @@ describe('Teaching tools navigation', () => {
     })
 
     it('keeps new books, edits and confirmed deletions after a fresh load', async () => {
-        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/databases')
-        const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
-        expect(cards.findAll('a').map(link => link.attributes('aria-label'))).toEqual(['Tabellenentwurf öffnen', 'Abfragen öffnen'])
-
-        await cards.get('[aria-label="Abfragen öffnen"]').trigger('click')
-        await flushPromises()
-        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/book-queries')
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations/book-queries')
         await wrapper.findAll('button').find(button => button.text() === 'Tabelle buch öffnen')!.trigger('click')
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] tbody').findAll('tr')).toHaveLength(100))
         const dialog = wrapper.get('[role="dialog"]')
@@ -1738,17 +1823,20 @@ describe('Teaching tools navigation', () => {
         await vi.waitFor(() => expect(wrapper.get('[role="dialog"] h1').text()).toBe('Datenkommunikation und Internet'))
     })
 
-    it.each(teachingExplanationCategories.map(({ key }) => key))('shows only explanation links on the %s cards', async category => {
-        const { wrapper } = await renderTools(`/admin/teaching-tools/explanations/${category}`)
-        const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
-        const expectedLinks = teachingExplanations
-            .filter(explanation => explanation.category === category)
-            .map(({ key }) => `/admin/teaching-tools/explanations/${key}`)
+    it.each(teachingExplanationCategories.filter(({ key }) => key !== 'databases').map(({ key }) => key))(
+        'shows only explanation links on the %s cards',
+        async category => {
+            const { wrapper } = await renderTools(`/admin/teaching-tools/explanations/${category}`)
+            const cards = wrapper.get('[aria-label="Verfügbare Erklärungen"]')
+            const expectedLinks = teachingExplanations
+                .filter(explanation => explanation.category === category)
+                .map(({ key }) => `/admin/teaching-tools/explanations/${key}`)
 
-        expect(cards.findAll('a').map(link => link.attributes('href'))).toEqual(expectedLinks)
-        expect(cards.find('button, input, [role="img"]').exists()).toBe(false)
-        expect(window.axios.get).not.toHaveBeenCalled()
-    })
+            expect(cards.findAll('a').map(link => link.attributes('href'))).toEqual(expectedLinks)
+            expect(cards.find('button, input, [role="img"]').exists()).toBe(false)
+            expect(window.axios.get).not.toHaveBeenCalled()
+        },
+    )
 
     it.each(teachingExplanations.map(({ key, previewButtonLabel }) => [key, previewButtonLabel ?? 'Schüleransicht testen']))(
         'offers the student preview without separate sharing for %s',

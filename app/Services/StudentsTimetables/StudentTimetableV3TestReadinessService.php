@@ -53,8 +53,8 @@ class StudentTimetableV3TestReadinessService
             $issues->push($this->issue(
                 'import116_missing',
                 'Import 116 fehlt',
-                'Für das persönliche Schuljahr sind keine aktiven Studierenden aus dem Sokrates-Import 116 vorhanden.',
-                'Importieren Sie zuerst die aktuelle Sokrates-Datei 116 für dieses Schuljahr.',
+                'Für dieses Schuljahr fehlen die aktiven Studierenden, die der Stundenplantest prüfen soll.',
+                'Öffnen Sie „Importe“ → „Sokrates 116“ und importieren Sie die aktuelle Datei für das gewählte Schuljahr. Klicken Sie danach hier auf „Voraussetzungen neu prüfen“.',
             ));
         }
 
@@ -94,14 +94,14 @@ class StudentTimetableV3TestReadinessService
                 'snapshot_refresh_running',
                 'Datenaktualisierung läuft noch',
                 'Studienauswahl und Kursresultate werden gerade neu aufgebaut.',
-                'Warten Sie, bis die Datenaktualisierung abgeschlossen ist.',
+                'Warten Sie auf „Datenaktualisierung abgeschlossen“. Kehren Sie danach hierher zurück und klicken Sie auf „Voraussetzungen neu prüfen“.',
             ));
         } elseif ($latestDataRefresh?->status === 'failed') {
             $issues->push($this->issue(
                 'snapshot_refresh_failed',
                 'Letzte Datenaktualisierung ist fehlgeschlagen',
                 trim((string) $latestDataRefresh->error_message) ?: 'Studienauswahl und Kursresultate konnten nicht vollständig aufgebaut werden.',
-                'Beheben Sie den gemeldeten Fehler und starten Sie die Datenaktualisierung erneut.',
+                'Beheben Sie den gemeldeten Fehler und klicken Sie erneut auf „Datenaktualisierung starten“. Prüfen Sie nach dem Abschluss hier erneut.',
             ));
         }
 
@@ -114,10 +114,10 @@ class StudentTimetableV3TestReadinessService
             'ready' => $ready,
             'title' => $ready
                 ? 'Alle Voraussetzungen für Test V3 sind erfüllt.'
-                : 'Test V3 kann noch nicht gültig ausgeführt werden.',
+                : 'Der Stundenplantest V3 ist noch gesperrt.',
             'message' => $ready
                 ? 'Import 116, Fachpläne und Anrechnungsdaten sind für das persönliche Schuljahr vorhanden und konsistent.'
-                : 'Beheben Sie zuerst alle folgenden Punkte. Bis dahin bleibt „Run Tests“ gesperrt.',
+                : 'Die Voraussetzungen gelten für alle aktiven Studierenden der Schule im gewählten Schuljahr. Die Auswahlhäkchen legen fest, wer nach der Freigabe getestet wird.',
             'issues' => $issues->all(),
             'checked_at' => now()->toIso8601String(),
         ];
@@ -223,7 +223,7 @@ class StudentTimetableV3TestReadinessService
                 'recognition_import_missing',
                 'Anrechnungsdaten fehlen',
                 'Für das persönliche Schuljahr ist kein erfolgreich abgeschlossener Anrechnungsimport vorhanden.',
-                'Importieren Sie nach Import 116 die aktuelle Sokrates-Anrechnungsdatei und prüfen Sie den Abschlussstatus.',
+                'Öffnen Sie nach Import 116 „Importe“ → „Anrechnungen“ und importieren Sie die aktuelle Sokrates-Datei. Klicken Sie nach dem Abschluss hier auf „Voraussetzungen neu prüfen“.',
             ));
 
             return;
@@ -244,11 +244,15 @@ class StudentTimetableV3TestReadinessService
             ->count();
 
         if ($missingSnapshotCount > 0) {
+            $affectedStudents = $missingSnapshotCount === 1
+                ? 'einen aktiven Studierendendatensatz'
+                : "$missingSnapshotCount aktive Studierendendatensätze";
+
             $issues->push($this->issue(
                 'student_snapshots_missing',
-                'Aufbereitete Kursdaten fehlen',
-                $missingSnapshotCount.' Studierendendatensätze haben noch keine vollständige Kursresultat-Zusammenfassung.',
-                'Führen Sie unter Importe die Datenaktualisierung aus und warten Sie auf den Abschluss.',
+                'Bisherige Kursresultate fehlen für den Test',
+                "Für $affectedStudents dieser Schule fehlt im gewählten Schuljahr die Aufbereitung der bisherigen Kursresultate. Der Test braucht sie zum Vergleich der bestandenen, angerechneten und negativ beurteilten Module.",
+                'Öffnen Sie „Importe“ → „Datenaktualisierung“. Klicken Sie dort auf „Datenaktualisierung starten“, falls noch keine Aktualisierung läuft. Sobald „Datenaktualisierung abgeschlossen“ angezeigt wird, kehren Sie hierher zurück und klicken auf „Voraussetzungen neu prüfen“.',
             ));
         }
     }

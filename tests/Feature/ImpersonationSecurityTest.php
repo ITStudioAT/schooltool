@@ -128,6 +128,62 @@ it('requires a current MFA proof for the actor for either takeover entry point',
     $this->assertAuthenticatedAs($this->actor, 'web');
 });
 
+it('returns from the public SEPP login page to the original account', function (bool $expired) {
+    $this->withoutVite();
+    $this->target->assignRole(Role::findOrCreate('studentstimetables_user', 'web'));
+    $this->actor->forceFill(['login_second_factor_enabled' => false])->save();
+    carryAdminSessionCookie($this, $this->postJson('/api/admin/login_step_2', ['data' => [
+        'email' => $this->actor->email,
+        'school' => ['id' => $this->actor->school_id],
+        'step' => 'LOGIN_ENTER_PASSWORD',
+        'password' => $this->password,
+    ]])->assertOk()->assertJsonPath('step', 'LOGIN_SUCCESS'));
+
+    $returnUrl = '/admin/settings?panel=users#accounts';
+    carryAdminSessionCookie($this, $this->postJson('/api/admin/impersonation/start', [
+        'user_id' => $this->target->id,
+        'return_url' => $returnUrl,
+    ])->assertOk());
+    Auth::forgetGuards();
+    $seppUrl = '/homepage/students-timetables';
+    $this->get($seppUrl)->assertOk();
+    $this->withHeader('Referer', url($seppUrl))->getJson('/api/admin/impersonation/status')
+        ->assertOk()->assertJsonPath('impersonator.id', $this->actor->id)
+        ->assertJsonPath('current_user.id', $this->target->id);
+
+    if ($expired) {
+        $this->travel(15)->minutes();
+    }
+
+    $stop = $this->postJson('/api/admin/impersonation/stop');
+    if ($expired) {
+        $stop->assertConflict()->assertHeader('X-Schooltool-Impersonation-Ended', '1');
+    } else {
+        $stop->assertOk();
+    }
+    $stop->assertJsonPath('redirect', $returnUrl);
+    carryAdminSessionCookie($this, $stop);
+    Auth::forgetGuards();
+    Auth::shouldUse('web');
+    $this->getJson('/api/admin/impersonation/status')->assertOk()
+        ->assertJsonPath('is_impersonating', false)->assertJsonPath('current_user.id', $this->actor->id);
+})->with(['active' => false, 'expired' => true]);
+
+it('returns guests to the entry for the requested area', function (string $path, string $entry) {
+    $this->get($path)->assertRedirect($entry);
+    $this->get($path, ['X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest'])
+        ->assertConflict()->assertHeader('X-Inertia-Location', $entry);
+})->with([
+    'admin' => ['/admin/teaching/settings', '/admin/login'],
+    'student' => ['/student/overview', '/'],
+    'SEPP' => ['/students-timetables/overview', '/'],
+]);
+
+it('marks missing API authentication while keeping the unauthorized response', function (string $path) {
+    $this->getJson($path)->assertUnauthorized()->assertExactJson(['message' => 'Unauthenticated.'])
+        ->assertHeader('X-Schooltool-Login-Required', '1');
+})->with(['/api/admin/health/status', '/api/homepage/students-timetables/overview']);
+
 it('opens the requested account immediately after a valid code renews an expired confirmation', function () {
     $this->actingAs($this->actor, 'web');
     app(ImpersonationSession::class)->rememberMfa(app('session.store'), $this->actor);

@@ -71,7 +71,7 @@ describe('Administrative teaching backup recovery', () => {
         await flushPromises()
 
         expect(axios.post).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/personal-backup-recovery/7/resolve', selection)
-        expect(wrapper.text()).toContain('Die Zuordnung wurde freigegeben.')
+        expect(wrapper.text()).toContain('Die Zuordnungen wurden gespeichert.')
         wrapper.unmount()
     })
 

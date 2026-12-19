@@ -2,8 +2,8 @@
     <v-row class="w-100" dense>
 
         <!-- Register list -->
-        <v-col cols="12" md="6" xl="4">
-            <v-card rounded="xl" class="rs-card" flat>
+        <v-col cols="12" :md="v4 ? 12 : 6" :xl="v4 ? 12 : 4">
+            <v-card rounded="xl" class="rs-card" :class="{ 'rs-card--v4': v4 }" flat>
                 <v-card-text class="pa-4">
                     <div class="rs-card__header mb-3">
                         <div class="rs-card__icon-wrap">
@@ -13,7 +13,7 @@
                             <div class="rs-card__header-title">Anmeldetools</div>
                             <div class="rs-card__header-sub" v-if="selected_schoolyear">{{ selected_schoolyear.name }}</div>
                         </div>
-                        <div class="ml-auto d-flex align-center ga-1" v-if="config?.user?.roles.some((role) => ['super_admin', 'admin', 'register_admin'].includes(role))">
+                        <div class="rs-card__actions ml-auto d-flex align-center ga-1" v-if="config?.user?.roles.some((role) => ['super_admin', 'admin', 'register_admin'].includes(role))">
                             <v-btn
                                 v-if="selected_register"
                                 icon="mdi-pencil-outline"
@@ -232,6 +232,7 @@ import { useRegisterStore } from '@/stores/admin/RegisterStore'
 const ItsRichTextEditor = defineAsyncComponent(() => import('@/components/ItsRichTextEditor.vue'))
 
 export default {
+    props: { v4: Boolean },
     setup() {
         return useValidationRulesSetup()
     },
@@ -377,6 +378,17 @@ export default {
 </script>
 
 <style scoped>
+.rs-card.rs-card--v4 {
+    border-color: var(--v4-line);
+    background: var(--v4-card) !important;
+    color: var(--v4-ink) !important;
+}
+
+.rs-card--v4 .rs-card__header { flex-wrap: wrap; }
+.rs-card--v4 .rs-card__actions { flex-wrap: wrap; }
+.rs-card--v4 :is(.rs-card__header-title, .rs-list-item__name) { color: var(--v4-ink); }
+.rs-card--v4 :is(.rs-card__header-sub, .rs-card__empty) { color: var(--v4-muted); }
+
 .rs-card {
     border: 1px solid rgba(16, 38, 58, 0.1);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(246, 250, 255, 0.92)) !important;

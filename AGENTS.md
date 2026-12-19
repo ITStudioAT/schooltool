@@ -66,7 +66,7 @@ unless changed. Record durable project decisions with Boost `record-rule`.
 Activate only skills relevant to the work:
 - PHP/Laravel: `spatie-laravel-php`, `laravel-best-practices`.
 - JavaScript/TypeScript/Vue: `spatie-javascript`.
-- Creating/editing Pest tests: `pest-testing`.
+- Creating/editing Pest tests: `testing-best-practices`.
 - Git commits/branches/publication: `spatie-version-control`.
 - Security/authentication/database configuration: `spatie-security`, plus auth skills as applicable.
 - AI features: the installed `ai-sdk-development` skill (also described as developing-with-ai-sdk).

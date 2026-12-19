@@ -8,6 +8,17 @@ const teachingSectionTitles = {
     'teaching-settings': 'Einstellungen',
     'teaching-administration': 'Admin',
     'teaching-tools-multiple-choice': 'Multiple Choice',
+    'teaching-tools-tests': 'Tests',
+    'teaching-tools-games': 'Spiele',
+    'teaching-tools-explanations': 'Erklärungen',
+    'teaching-tools-simulator': 'Aufgaben-Simulator',
+}
+
+const moduleSurfaceTitles = {
+    tutoring: 'Nachhilfe-Tool',
+    aba: 'ABA',
+    games: 'Spiele',
+    'register-system': 'Anmeldetool',
 }
 
 export function resolveAdminTileSurface(route, showTeachingPreview) {
@@ -19,7 +30,15 @@ export function resolveAdminTileSurface(route, showTeachingPreview) {
 
     if (path === '/admin/profile') return 'profile'
     if (path === '/admin/helpers') return 'helpers'
-    if (path === '/admin/teaching-tools/multiple-choice') return 'teaching-tools-multiple-choice'
+    if (path === '/admin/teaching-tools') return 'teaching-tools-multiple-choice'
+    if (path.startsWith('/admin/teaching-tools/')) {
+        const section = `teaching-tools-${path.split('/')[3]}`
+        if (Object.hasOwn(teachingSectionTitles, section)) return section
+    }
+    if (path === '/admin/nachhilfe') return 'tutoring'
+    if (path === '/admin/register_system' || path === '/admin/register_system/details') return 'register-system'
+    if (path === '/admin/aba' || path.startsWith('/admin/aba/details/')) return 'aba'
+    if (path === '/admin/spiele' || path.startsWith('/admin/spiele/')) return 'games'
     if (path === '/admin/students-timetables' || path.startsWith('/admin/students-timetables/')) return 'sepp'
 
     if (route.meta?.teachingWorkspace) {
@@ -42,5 +61,5 @@ export function adminTileSurfaceTitle(surface) {
     if (surface === 'profile') return 'Profil'
     if (surface === 'helpers') return 'Helpers'
     if (surface === 'sepp') return 'SEPP'
-    return teachingSectionTitles[surface] || ''
+    return teachingSectionTitles[surface] || moduleSurfaceTitles[surface] || ''
 }

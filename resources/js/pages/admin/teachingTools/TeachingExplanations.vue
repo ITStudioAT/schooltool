@@ -1,5 +1,5 @@
 <template>
-    <section class="explanations">
+    <section class="explanations" :class="{ 'explanations--v4': v4 }">
         <template v-if="currentExplanation">
             <div class="explanation-detail">
                 <RouterLink :to="`/admin/teaching-tools/explanations/${currentExplanation.category}`" class="explanations__back">← Zur Kategorie {{ explanationCategory?.title }}</RouterLink>
@@ -55,8 +55,9 @@
             <ul class="explanations__grid explanations__grid--categories" aria-label="Verfügbare Kategorien">
                 <li v-for="item in teachingExplanationCategories" :key="item.key"
                     :class="{ 'explanation-category--database': item.key === 'databases' }">
-                    <RouterLink :to="`/admin/teaching-tools/explanations/${item.key}`" class="explanation-tile" :aria-label="`${item.title} öffnen`">
-                        <div class="explanation-tile__copy"><v-icon :icon="item.icon" size="24" aria-hidden="true" /><h2>{{ item.title }}</h2>
+                    <RouterLink :to="`/admin/teaching-tools/explanations/${item.key}`" class="explanation-tile"
+                        :aria-label="`${item.overviewTitle ?? item.title} öffnen`">
+                        <div class="explanation-tile__copy"><v-icon :icon="item.icon" size="24" aria-hidden="true" /><h2>{{ item.overviewTitle ?? item.title }}</h2>
                             <p>{{ teachingExplanations.filter(explanation => explanation.category === item.key).length }} {{ teachingExplanations.filter(explanation => explanation.category === item.key).length === 1 ? 'Erklärung' : 'Erklärungen' }}</p>
                             <span class="explanation-tile__open">Öffnen <span aria-hidden="true">→</span></span>
                         </div>
@@ -73,7 +74,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { teachingExplanations, teachingExplanationCategories, teachingExplanationComponent } from '@/helpers/teachingExplanations'
 import DatabaseLearningLab from './DatabaseLearningLab.vue'
 
-const props = defineProps({ category: { type: String, default: null }, explanation: { type: String, default: null } })
+const props = defineProps({ category: { type: String, default: null }, explanation: { type: String, default: null }, v4: Boolean })
 const router = useRouter()
 const route = useRoute()
 const currentExplanation = computed(() => teachingExplanations.find(item => item.key === props.explanation))
@@ -167,5 +168,24 @@ const previewOpened = computed({
 .explanation-preview--book-queries .explanation-preview__copy h2 { font-size: 1rem; }
 .explanation-preview--book-queries .explanation-preview__copy p { margin: 0; font-size: .875rem; line-height: 1.45; }
 .explanation-preview--book-queries .explanation-action { min-height: 44px; padding: 8px 12px; font-size: .875rem; }
+
+.explanations--v4 {
+    padding-inline: 0;
+    color: var(--v4-ink);
+}
+
+.explanations--v4 :is(.explanation-tile, .explanation-card, .explanation-preview) {
+    background: var(--v4-card);
+    border-color: var(--v4-line);
+    color: var(--v4-ink);
+}
+
+.explanations--v4 :is(.explanation-tile__preview, .explanation-preview--book-queries .explanation-preview__icon) {
+    background: var(--v4-teaching-tint);
+}
+
+.explanations--v4 :is(.explanations__back, .explanation-tile__open) {
+    color: var(--v4-teaching-ink);
+}
 @media (prefers-reduced-motion: reduce) { .explanation-action { transition: none; } }
 </style>

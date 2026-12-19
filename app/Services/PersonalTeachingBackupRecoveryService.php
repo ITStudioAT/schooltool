@@ -20,7 +20,10 @@ class PersonalTeachingBackupRecoveryService
         'teaching_course_work_group_students',
     ];
 
-    public function __construct(private readonly UserService $users) {}
+    public function __construct(
+        private readonly UserService $users,
+        private readonly TeachingBackupStudentReferences $studentReferences,
+    ) {}
 
     public function requestRecovery(User $user, PersonalTeachingBackup $backup): void
     {
@@ -32,10 +35,9 @@ class PersonalTeachingBackupRecoveryService
     }
 
     /** @return array{users:array,imports:array} */
-    public function missingIdentities(PersonalTeachingBackup $backup): array
+    public function missingIdentities(PersonalTeachingBackup $backup, ?array $payload = null): array
     {
-        $payload = $backup->payload;
-        $identities = $this->studentIdentities($payload);
+        $identities = $this->studentIdentities($payload ?? $backup->payload);
         foreach (['users' => 'users', 'imports' => 'import116'] as $key => $table) {
             $existing = DB::table($table)->whereIn('id', array_column($identities[$key], 'id'))->pluck('id')->all();
             $identities[$key] = array_values(array_filter($identities[$key], fn (array $identity): bool => ! in_array((int) $identity['id'], $existing)));
@@ -57,13 +59,25 @@ class PersonalTeachingBackupRecoveryService
         return ['mapping_digest' => hash('sha256', json_encode($this->mappings($backup), JSON_THROW_ON_ERROR))];
     }
 
-    /** @return array{mapping_digest: string, mappings: list<array{kind: string, source_id: int, target_id: int, source_name: string, target_name: string}>} */
+    /** @return array{mapping_digest: string, mappings: list<array{kind: string, source_id: int, target_id: int, source_name: string, target_name: string}>, unresolved: array{users:int,imports:int}, mapping_error: ?string, reference_error: ?string, recovery_requested_at: ?string} */
     public function restoreReview(PersonalTeachingBackup $backup): array
     {
-        $identities = $this->studentIdentities($backup->payload);
+        $payload = $backup->payload;
+        $identities = $this->studentIdentities($payload);
+        $missing = $this->missingIdentities($backup, $payload);
+        $savedMappings = $this->mappings($backup);
+        $mappingError = null;
+        try {
+            $this->validateMappings((int) $backup->school_id, $payload, $savedMappings['student_mappings'], $savedMappings['import_mappings'], lock: false);
+        } catch (ValidationException $exception) {
+            $mappingError = $exception->getMessage();
+        }
+
         $rows = [];
+        $unresolved = [];
         foreach (['student_mappings' => ['users', 'users'], 'import_mappings' => ['imports', 'import116']] as $kind => [$type, $table]) {
-            $mappings = $this->mappings($backup)[$kind];
+            $mappings = $savedMappings[$kind];
+            $unresolved[$type] = count(array_diff_key(array_column($missing[$type], null, 'id'), $mappings));
             $oldIdentities = collect($identities[$type])->keyBy('id');
             $newIdentities = DB::table($table)->where('school_id', $backup->school_id)->whereIn('id', array_values($mappings))
                 ->get(['id', 'first_name', 'last_name'])->keyBy('id');
@@ -80,7 +94,23 @@ class PersonalTeachingBackupRecoveryService
             }
         }
 
-        return [...$this->restoreContext($backup), 'mappings' => $rows];
+        $referenceError = null;
+        if ($mappingError === null && array_sum($unresolved) === 0) {
+            try {
+                $this->remapCourseReferences($backup, $payload, $savedMappings['student_mappings'], $savedMappings['import_mappings']);
+            } catch (ValidationException $exception) {
+                $referenceError = $exception->getMessage();
+            }
+        }
+
+        return [
+            ...$this->restoreContext($backup),
+            'mappings' => $rows,
+            'unresolved' => $unresolved,
+            'mapping_error' => $mappingError,
+            'reference_error' => $referenceError,
+            'recovery_requested_at' => $backup->recovery_requested_at?->toISOString(),
+        ];
     }
 
     /** @return array{mapping_digest: string, student_mappings: array<int, int>, import_mappings: array<int, int>} */
@@ -158,14 +188,7 @@ class PersonalTeachingBackupRecoveryService
         $users = $backup->student_mappings ?? [];
         $imports = $backup->import_mappings ?? [];
         $this->validateMappings((int) $user->school_id, $payload, $users, $imports);
-        $courseMappings = [];
-        foreach ($payload['tables']['teaching_course_students'] ?? [] as $student) {
-            $source = $student['user_id'] ?: ($student['import116_id'] ?? null);
-            $mapping = $student['user_id'] ? $users : $imports;
-            if (isset($mapping[$source])) {
-                $courseMappings[$student['teaching_course_id']][$source] = (int) $mapping[$source];
-            }
-        }
+        $payload['tables'] = $this->remapCourseReferences($backup, $payload, $users, $imports);
         $actorIds = [];
         foreach ($payload['tables'] as $rows) {
             foreach ($rows as $row) {
@@ -194,63 +217,6 @@ class PersonalTeachingBackupRecoveryService
                 if ($table === 'teaching_course_student_entry_notifications' && isset($users[$row['confirmed_by_user_id'] ?? null])) {
                     $row['confirmed_by_user_id'] = (int) $users[$row['confirmed_by_user_id']];
                 }
-                if ($table === 'user_group_members') {
-                    if (isset($users[$row['linked_user_id'] ?? null])) {
-                        $row['linked_user_id'] = (int) $users[$row['linked_user_id']];
-                    }
-                    foreach (['user' => $users, 'import116.student' => $imports] as $provider => $mapping) {
-                        $prefix = $provider.':';
-                        $ref = (string) ($row['member_ref'] ?? '');
-                        $id = str_starts_with($ref, $prefix) ? substr($ref, strlen($prefix)) : $ref;
-                        if (($row['member_provider'] ?? null) === $provider && isset($mapping[$id])) {
-                            $row['member_ref'] = $prefix.$mapping[$id];
-                            $meta = $this->decode($row['meta'] ?? null);
-                            $meta[$provider === 'user' ? 'user_id' : 'import116_id'] = (int) $mapping[$id];
-                            $row['meta'] = json_encode($meta, JSON_THROW_ON_ERROR);
-                        }
-                    }
-                }
-                $map = $courseMappings[$row['teaching_course_id'] ?? null] ?? [];
-                if ($map !== [] && $table === 'teaching_course_dates') {
-                    $attendance = $this->decode($row['attendance'] ?? null);
-                    $remapped = [];
-                    foreach ($attendance as $id => $state) {
-                        $prefix = str_starts_with((string) $id, 's_') ? 's_' : '';
-                        $numericId = $prefix === '' ? $id : substr((string) $id, 2);
-                        $remapped[$prefix.($map[$numericId] ?? $numericId)] = $state;
-                    }
-                    if (isset($row['attendance'])) {
-                        $row['attendance'] = json_encode($remapped, JSON_THROW_ON_ERROR);
-                    }
-                    $status = array_map(function (mixed $item) use ($map): mixed {
-                        if (is_string($item) && preg_match('/^att:(\d+):(.*)$/D', $item, $matches) && isset($map[$matches[1]])) {
-                            return 'att:'.$map[$matches[1]].':'.$matches[2];
-                        }
-
-                        return $item;
-                    }, $this->decode($row['status'] ?? null));
-                    if (isset($row['status'])) {
-                        $row['status'] = json_encode($status, JSON_THROW_ON_ERROR);
-                    }
-                }
-                if ($map !== [] && $table === 'teaching_course_works' && isset($row['groups'])) {
-                    $groups = $this->decode($row['groups']);
-                    foreach ($groups as &$group) {
-                        $group['student_ids'] = array_map(fn (mixed $id): mixed => $map[$id] ?? $id, $group['student_ids'] ?? []);
-                        if (isset($group['students']) && is_array($group['students'])) {
-                            $group['students'] = array_map(fn (mixed $id): mixed => is_scalar($id) ? ($map[$id] ?? $id) : $id, $group['students']);
-                        }
-                        foreach (['grades', 'comments', 'points'] as $key) {
-                            foreach ($group[$key] ?? [] as $index => $item) {
-                                if (isset($map[$item['student_id'] ?? null])) {
-                                    $group[$key][$index]['student_id'] = $map[$item['student_id']];
-                                }
-                            }
-                        }
-                    }
-                    unset($group);
-                    $row['groups'] = json_encode($groups, JSON_THROW_ON_ERROR);
-                }
                 if ($table === 'teaching_course_works' && isset($row['status'])) {
                     $status = $this->decode($row['status']);
                     TeachingWorkAssignmentMail::recoverReceipts($status, $users, sameSchoolAccounts: true);
@@ -274,6 +240,32 @@ class PersonalTeachingBackupRecoveryService
         return $payload;
     }
 
+    private function remapCourseReferences(PersonalTeachingBackup $backup, array $payload, array $users, array $imports): array
+    {
+        $existingUsers = DB::table('users')->where('school_id', $backup->school_id)->pluck('id')->all();
+        $existingImports = DB::table('import116')->where('school_id', $backup->school_id)
+            ->whereIn('id', array_column($payload['tables']['teaching_course_students'] ?? [], 'import116_id'))
+            ->pluck('id')->all();
+        $userIds = $users + array_combine($existingUsers, $existingUsers);
+        $importIds = $imports + array_combine($existingImports, $existingImports);
+        $archivedImportUsers = array_column($this->studentIdentities($payload)['imports'], 'user_id', 'id');
+        $tables = $this->studentReferences->remap($payload['tables'], $userIds, $importIds, array_filter($archivedImportUsers));
+        foreach ($tables['user_group_members'] ?? [] as $index => $member) {
+            // A group may include an import outside the course membership list.
+            $memberImportId = (int) ($this->decode($member['meta'] ?? [])['import116_id'] ?? 0);
+            if ($memberImportId > 0 && ! isset($importIds[$memberImportId])
+                && DB::table('import116')->where('school_id', $backup->school_id)->where('id', $memberImportId)->exists()) {
+                $importIds[$memberImportId] = $memberImportId;
+            }
+            $tables['user_group_members'][$index] = $this->studentReferences->groupMember($member, $userIds, $importIds);
+            if (isset($users[$member['linked_user_id'] ?? null])) {
+                $tables['user_group_members'][$index]['linked_user_id'] = $users[$member['linked_user_id']];
+            }
+        }
+
+        return $tables;
+    }
+
     /** @param array<string, mixed> $payload
      * @return array{users:array,imports:array}
      */
@@ -286,9 +278,12 @@ class PersonalTeachingBackupRecoveryService
             $importIds = [...$importIds, ...array_column($payload['tables'][$table] ?? [], 'import116_id')];
         }
 
+        $imports = array_values(array_filter($payload['identities']['imports'] ?? [], fn (array $row): bool => in_array($row['id'], $importIds) && (int) $row['school_id'] === (int) $payload['school_id']));
+        $userIds = [...$userIds, ...array_filter(array_column($imports, 'user_id'))];
+
         return [
             'users' => array_values(array_filter($payload['identities']['users'] ?? [], fn (array $row): bool => in_array($row['id'], $userIds) && (int) $row['school_id'] === (int) $payload['school_id'])),
-            'imports' => array_values(array_filter($payload['identities']['imports'] ?? [], fn (array $row): bool => in_array($row['id'], $importIds) && (int) $row['school_id'] === (int) $payload['school_id'])),
+            'imports' => $imports,
         ];
     }
 
@@ -296,7 +291,7 @@ class PersonalTeachingBackupRecoveryService
      * @param  array<string, mixed>  $users
      * @param  array<string, mixed>  $imports
      */
-    private function validateMappings(int $schoolId, array $payload, array $users, array $imports): void
+    private function validateMappings(int $schoolId, array $payload, array $users, array $imports, bool $lock = true): void
     {
         $identities = $this->studentIdentities($payload);
         foreach (['users' => $users, 'imports' => $imports] as $kind => $mappings) {
@@ -311,9 +306,10 @@ class PersonalTeachingBackupRecoveryService
                     $this->invalid('Nur fehlende gesicherte Schüler dürfen eindeutig einem anderen Schülerkonto zugeordnet werden. Bestehende Konten bleiben unverändert.');
                 }
                 $destinations[] = (int) $newId;
-                $target = $kind === 'users'
-                    ? $this->studentQuery($schoolId)->whereKey($newId)->lockForUpdate()->first()
-                    : DB::table('import116')->where('school_id', $schoolId)->where('schoolyear_id', $source['schoolyear_id'])->where('id', $newId)->lockForUpdate()->first();
+                $targetQuery = $kind === 'users'
+                    ? $this->studentQuery($schoolId)->whereKey($newId)
+                    : DB::table('import116')->where('school_id', $schoolId)->where('schoolyear_id', $source['schoolyear_id'])->where('id', $newId);
+                $target = $targetQuery->when($lock, fn ($query) => $query->lockForUpdate())->first(['id']);
                 if (! $target) {
                     $this->invalid('Das Ziel muss ein aktives Schülerkonto derselben Schule oder ein Schülerimport desselben Schuljahres sein.');
                 }

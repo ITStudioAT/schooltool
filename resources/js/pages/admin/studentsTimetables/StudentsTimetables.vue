@@ -95,6 +95,7 @@
                 <SubjectsOverview v-if="main_action === 'subjects-overview'" />
                 <StudentsTimetablesTeachers v-if="main_action === 'teachers'" />
                 <SeppWeeks v-if="main_action === 'weeks' && canAccessWeeks" :key="config?.selected_schoolyear?.id" />
+                <SeppUsageStatistics v-if="main_action === 'usage' && canManageStudentsTimetables" :key="config?.selected_school?.id" />
             </v-row>
 
             <v-dialog
@@ -150,6 +151,7 @@
 import { defineAsyncComponent } from 'vue'
 import { mapWritableState } from 'pinia'
 import { useAdminStore } from '@/stores/admin/AdminStore'
+import { recordSeppEntry } from '@/helpers/seppUsage'
 import AdminSectionHero from '@/pages/admin/components/AdminSectionHero.vue'
 import AdminSectionSubNavigation from '@/pages/admin/components/AdminSectionSubNavigation.vue'
 import {
@@ -165,6 +167,7 @@ const TtEntries = defineAsyncComponent(() => import('./ttEntries/TtEntries.vue')
 const Import = defineAsyncComponent(() => import('./import/Import.vue'))
 const SubjectsOverview = defineAsyncComponent(() => import('./subjectsOverview/SubjectsOverview.vue'))
 const SeppWeeks = defineAsyncComponent(() => import('./weeks/SeppWeeks.vue'))
+const SeppUsageStatistics = defineAsyncComponent(() => import('./SeppUsageStatistics.vue'))
 const StudentsTimetablesTeachers = defineAsyncComponent(
     () => import('@/pages/admin/settings/components/StudentsTimetablesTeachers.vue'),
 )
@@ -184,6 +187,7 @@ const mainSectionKeys = [
     'subjects-overview',
     'teachers',
     'weeks',
+    'usage',
     'import',
 ]
 
@@ -199,6 +203,7 @@ export default {
         SubjectsOverview,
         StudentsTimetablesTeachers,
         SeppWeeks,
+        SeppUsageStatistics,
     },
     data() {
         return {
@@ -286,6 +291,12 @@ export default {
                     icon: 'mdi-calendar-week',
                     roles: SEPP_WEEKS_ROLES,
                 }] : []),
+                {
+                    key: 'usage',
+                    label: 'Nutzungsstatistik',
+                    icon: 'mdi-chart-timeline-variant',
+                    roles: ['super_admin', 'admin', 'studentstimetables_admin'],
+                },
             ]
         },
         activeNavigationKey() {
@@ -377,6 +388,10 @@ export default {
                     icon: 'mdi-account-tie-outline',
                     note: 'Lehrerliste verwalten.',
                 },
+                usage: {
+                    label: 'Nutzungsstatistik',
+                    icon: 'mdi-chart-timeline-variant',
+                },
             }
             return sections[this.activeNavigationKey] || sections[this.activeTimetableKey]
         },
@@ -397,6 +412,7 @@ export default {
         this.redirectUnauthorizedSection()
     },
     mounted() {
+        recordSeppEntry(this.$router, 'teacher')
         this.loadSubjectPlanCarryForwardStatus()
     },
     watch: {
@@ -529,6 +545,7 @@ export default {
                     || this.$route.params.section === 'tt-entries'
                     || this.$route.params.section === 'tests-v3'
                     || this.$route.params.section === 'teachers'
+                    || this.$route.params.section === 'usage'
                 ) && !this.canManageStudentsTimetables
             ) {
                 this.main_action = this.activeTimetableKey

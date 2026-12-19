@@ -355,6 +355,8 @@ describe('TimetableV3', () => {
 
     it('opens the student dialog immediately when choosing with student', () => {
         const methods = (TimetableV3 as any).methods
+        const post = vi.fn()
+        vi.stubGlobal('axios', { post })
         const context = {
             studentSearch: 'old search',
             studentOptionsError: true,
@@ -370,6 +372,7 @@ describe('TimetableV3', () => {
         expect(context.studentSearch).toBe('')
         expect(context.focusStudentSearchField).toHaveBeenCalledOnce()
         expect(context.loadStudents).toHaveBeenCalledOnce()
+        expect(post).not.toHaveBeenCalled()
     })
 
     it('uses enlarged typography throughout the student dialog', () => {
@@ -6055,6 +6058,8 @@ describe('TimetableV3', () => {
 
     it('selects a student immediately and stores only the V3 entry context', async () => {
         const methods = (TimetableV3 as any).methods
+        const post = vi.fn().mockResolvedValue({})
+        vi.stubGlobal('axios', { post })
         const context = {
             planningMode: null,
             selectedStudent: null,
@@ -6066,7 +6071,7 @@ describe('TimetableV3', () => {
             loadSelectedStudentSelection: vi.fn(),
             loadPublishedStudentTimetableName: vi.fn(),
             resetPublishedTimetableAdoption: methods.resetPublishedTimetableAdoption,
-            saveState: vi.fn().mockResolvedValue(undefined),
+            saveState: vi.fn().mockResolvedValue(true),
             replaceRoutePlanningContext: vi.fn(),
         }
 
@@ -6109,6 +6114,49 @@ describe('TimetableV3', () => {
             planning_mode: 'with_student',
             student_code: '1001',
         })
+        expect(post).toHaveBeenCalledExactlyOnceWith('/api/admin/students-timetables/usage', {
+            action: 'student_selected',
+            request_id: expect.any(String),
+        })
+    })
+
+    it('records teacher actions at their controls and counts later repeats in either planning version', async () => {
+        const methods = (TimetableV3 as any).methods
+        const post = vi.fn().mockResolvedValue({})
+        vi.stubGlobal('axios', { post })
+        for (const seppV4 of [false, true]) {
+            const context = {
+                seppV4,
+                currentStep: 'modules',
+                hasPlanningSelectionContext: true,
+                workspaceId: WORKSPACE_ID,
+                scheduleCreationMode: 'automatic',
+                selectedModuleCount: 1,
+                $router: { push: vi.fn() },
+                resetPublishedTimetableAdoption: vi.fn(),
+                resetSelectedStudentSelectionDetails: vi.fn(),
+                replaceRoutePlanningContext: vi.fn(),
+                loadSelectedStudentSelection: vi.fn(),
+                saveState: vi.fn().mockResolvedValue(true),
+                calculatePossibleTimetables: vi.fn(),
+                availabilityDialogOpen: false,
+            }
+            await methods.chooseWithoutStudent.call(context)
+            methods.continueToNextStep.call(context)
+            await methods.openTimetableCreationPage.call(context)
+            await methods.openManualTimetablePage.call(context)
+            methods.openAvailabilityDialog.call(context)
+            methods.openAvailabilityDialog.call(context)
+            context.availabilityDialogOpen = false
+            methods.openAvailabilityDialog.call(context)
+        }
+
+        const actions = [
+            'without_student', 'without_student_continue', 'create_timetable',
+            'manual_timetable', 'availability', 'availability',
+        ]
+        expect(post.mock.calls.map(([, data]) => data.action)).toEqual([...actions, ...actions])
+        expect(new Set(post.mock.calls.map(([, data]) => data.request_id)).size).toBe(12)
     })
 
     it('switches to planning without a student and clears the selected person', async () => {

@@ -142,7 +142,7 @@
 </template>
 
 <script>
-import vueFilePond from 'vue-filepond/dist/vue-filepond.js'
+import vueFilePond from 'vue-filepond/dist/vue-filepond.esm.js'
 import 'filepond/dist/filepond.min.css'
 import { storeExplanation } from '@/actions/App/Http/Controllers/Admin/Teaching/CurriculumUnitFileController'
 

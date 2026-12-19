@@ -9,6 +9,7 @@ use App\Models\AdminUserChangeAudit;
 use App\Models\School;
 use App\Models\User;
 use App\Notifications\StandardEmail;
+use App\Services\StudentsTimetables\SeppUsage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -329,6 +330,8 @@ class AdminService
         if (request()->is('api/admin/*')) {
             app(HopperAuthentication::class)->recordDirectLogin(request()->session(), $user);
         }
+
+        app(SeppUsage::class)->recordSchooltoolLogin($user, request());
 
         return $user;
     }

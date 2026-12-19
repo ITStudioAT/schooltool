@@ -270,7 +270,7 @@ describe('Teaching curricula route sync', () => {
         expect(source).toContain('importedDeleteTarget')
         expect(source).toContain('const importedDeleteId = this.importedDeleteTarget.id')
         expect(source).toContain('this.curriculumStore.destroyImportedCurriculum(importedDeleteId)')
-        expect(source).toContain("import vueFilePond from 'vue-filepond/dist/vue-filepond.js'")
+        expect(source).toContain("import vueFilePond from 'vue-filepond/dist/vue-filepond.esm.js'")
         expect(source).toContain("import 'filepond/dist/filepond.min.css'")
         expect(source).toContain("import FilePondPluginFileValidateType from 'filepond-plugin-file-validate-type'")
         expect(source).toContain('const FilePond = vueFilePond(FilePondPluginFileValidateType)')

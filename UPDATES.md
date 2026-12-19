@@ -1,5 +1,15 @@
 # UPDATES
 
+## 3.58.0
+
+- Anmeldetool, ABA, Nachhilfe, Spiele und alle Bereiche von Unterricht Tools verwenden bei aktivierter Admin-Ansicht V4 den gemeinsamen Modulrahmen. Die klassische Ansicht bleibt auswählbar.
+- Im Unterricht liegt „Anzeige“ neben „Einstellungen“. Die Liste eigener und allgemeiner freier Tage ist auf breiten und schmalen Ansichten besser lesbar.
+- Nach einer Benutzerübernahme führt „Zurück“ wieder zum ursprünglichen Konto. Bei abgelaufener Anmeldung öffnet Schooltool den Einstieg für den jeweiligen Bereich.
+- Die SEPP-Nutzungsstatistik zeigt eine Zusammenfassung sowie Details je Person und Aktion. Der V3-Test erklärt fehlende Kursresultate und verlinkt direkt zur Datenaktualisierung.
+- Im Datenbank-Labor lassen sich Datentypen, Primärschlüssel und Klickfragen üben. Die Matura-Planung speichert die Sitzplatzzuordnung und berücksichtigt die zusätzlichen Angaben zur Belegung.
+- Die Unterrichtsdatensicherung und Wiederherstellung zeigen die verfügbaren Bereiche und Nachweise übersichtlicher.
+- Laravel, Vue, Vuetify, Vite, die Testwerkzeuge und die dazugehörigen Programmierskills sind aktualisiert.
+
 ## 3.57.18
 
 - Das Datenbank-Labor erklärt Tabellenentwurf und Selektionsabfragen Schritt für Schritt mit einer animierten Lerntafel und einer SQL-Übung mit Beispieldaten.

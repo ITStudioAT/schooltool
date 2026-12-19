@@ -70,6 +70,7 @@ use App\Http\Controllers\Admin\SchoolyearController;
 use App\Http\Controllers\Admin\SpaRoleController;
 use App\Http\Controllers\Admin\StudentsTimetables\AdminUserController as StudentsTimetablesAdminUserController;
 use App\Http\Controllers\Admin\StudentsTimetables\RecognitionCsvUploadController;
+use App\Http\Controllers\Admin\StudentsTimetables\SeppUsageController;
 use App\Http\Controllers\Admin\StudentsTimetables\SeppWeekController;
 use App\Http\Controllers\Admin\StudentsTimetables\StudentsTimetablesController;
 use App\Http\Controllers\Admin\StudentsTimetables\StudentTimetableDataRefreshController;
@@ -255,6 +256,8 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
         Route::post('/homepage/students-timetables/login_step_password', [StudentsTimetablesStudentController::class, 'loginStepPassword'])->middleware(['tool-licensed:StudentsTimetables,auto,studentstimetables_user', 'throttle:authentication', ThrottleAccountPassword::class.':account-password']);
         Route::get('/homepage/students-timetables/user', [StudentsTimetablesStudentController::class, 'user'])->middleware('tool-licensed:StudentsTimetables,session,studentstimetables_user');
         Route::get('/homepage/students-timetables/overview', [StudentsTimetablesStudentController::class, 'overview'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
+        Route::post('/homepage/students-timetables/usage', [SeppUsageController::class, 'studentClick'])
+            ->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user', 'throttle:120,1']);
         Route::put('/homepage/students-timetables/profile-selection', [StudentsTimetablesStudentController::class, 'updateProfileSelection'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
         Route::delete('/homepage/students-timetables/profile-selection', [StudentsTimetablesStudentController::class, 'restoreProfileSelection'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
         Route::post('/homepage/students-timetables/my-timetable', [StudentsTimetablesStudentController::class, 'adoptPublishedTimetable'])->middleware(['auth:sanctum', 'tool-licensed:StudentsTimetables,auth,studentstimetables_user']);
@@ -430,6 +433,10 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
     Route::middleware(['auth:sanctum', 'api-allowed:scope:students_timetables_access', 'tool-licensed:StudentsTimetables,auth,scope:students_timetables_access'])->group(function () {
         Route::get('/admin/students-timetables', [StudentsTimetablesController::class, 'index']);
+        Route::get('/admin/students-timetables/usage', [SeppUsageController::class, 'index'])
+            ->middleware('api-allowed:scope:students_timetables_statistics_access');
+        Route::post('/admin/students-timetables/usage', [SeppUsageController::class, 'teacherClick'])
+            ->middleware('throttle:120,1');
         Route::get('/admin/students-timetables/admin-users', [StudentsTimetablesAdminUserController::class, 'index'])
             ->defaults('managedRole', 'studentstimetables_admin');
         Route::post('/admin/students-timetables/admin-users', [StudentsTimetablesAdminUserController::class, 'store'])

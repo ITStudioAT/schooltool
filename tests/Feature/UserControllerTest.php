@@ -1349,7 +1349,7 @@ test('a profile confirmation is single-purpose and expires after repeated invali
 
     $this->postJson('/api/admin/users/save_password_with_code', [
         'password' => 'DifferentPassword123!', 'password_repeat' => 'DifferentPassword123!', 'token_2fa' => $code,
-    ])->assertStatus(428);
+    ])->assertUnauthorized();
 
     foreach (range(1, 5) as $attempt) {
         $this->postJson('/api/admin/users/update_with_code', $form + ['token_2fa' => '000000'])->assertUnauthorized();

@@ -32,7 +32,7 @@ import { useTeachingStore } from '@/stores/admin/teaching/TeachingStore'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 import { clearWorkDropboxStates, confirmCreatedWorkExercise, loadWorkExercise, workDropboxBinding, workDropboxStates } from '@/helpers/workDropbox'
 
-vi.mock('vue-filepond/dist/vue-filepond.js', () => ({ default: () => ({
+vi.mock('vue-filepond/dist/vue-filepond.esm.js', () => ({ default: () => ({
     name: 'FilePond', props: ['disabled'], emits: ['updatefiles'], template: '<div />',
 }) }))
 
@@ -645,7 +645,11 @@ describe('CourseTable manual work completion', () => {
             const card = wrapper.get('.course-table-work-summary')
             expect(card.text()).toContain(first.title).not.toContain('Abgabefrist').not.toContain('Schülerbereich')
             expect(card.attributes('aria-describedby')).toMatch(/^v-tooltip-/)
-            await card.trigger('mouseenter')
+            const otherControl = document.createElement('button')
+            wrapper.element.prepend(otherControl)
+            const tooltipIsOpen = () => document.getElementById(card.attributes('aria-describedby'))
+                ?.classList.contains('v-overlay--active')
+            ;(card.element as HTMLElement).focus()
             await vi.waitFor(() => {
                 const tooltip = document.getElementById(card.attributes('aria-describedby'))
                 expect(tooltip?.classList.contains('v-overlay--active')).toBe(true)
@@ -653,12 +657,12 @@ describe('CourseTable manual work completion', () => {
                 expect(tooltip?.textContent).toContain('Schülerbereich: vorbereitet')
                 expect(tooltip?.textContent).toContain('Hinweise zur Arbeit')
             })
+            otherControl.focus()
+            await vi.waitFor(() => expect(tooltipIsOpen()).toBe(false))
+            await card.trigger('mouseenter')
+            await vi.waitFor(() => expect(tooltipIsOpen()).toBe(true))
             await card.trigger('mouseleave')
-            await vi.waitFor(() => expect(document.getElementById(card.attributes('aria-describedby'))
-                ?.classList.contains('v-overlay--active')).toBe(false))
-            ;(card.element as HTMLElement).focus()
-            await vi.waitFor(() => expect(document.getElementById(card.attributes('aria-describedby'))
-                ?.classList.contains('v-overlay--active')).toBe(true))
+            await vi.waitFor(() => expect(tooltipIsOpen()).toBe(false))
         } finally { wrapper.unmount(); vi.unstubAllGlobals() }
     })
 

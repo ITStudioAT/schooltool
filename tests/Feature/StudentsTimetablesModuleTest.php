@@ -43,6 +43,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Spatie\LaravelPdf\Facades\Pdf;
 use Spatie\Permission\Models\Role;
@@ -212,6 +213,14 @@ it('lets a verified super admin open the linked students timetables account', fu
 
     $this->getJson('/api/homepage/students-timetables/overview')
         ->assertSuccessful();
+
+    foreach (['entry', 'empty_timetable', 'personal_timetable', 'published_timetable'] as $action) {
+        $this->postJson('/api/homepage/students-timetables/usage', [
+            'action' => $action,
+            'request_id' => (string) Str::uuid(),
+        ])->assertNoContent();
+    }
+    $this->assertDatabaseCount('sepp_usage_events', 0);
 
     $this->getJson('/api/admin/students-timetables')
         ->assertForbidden();
@@ -9005,7 +9014,7 @@ it('marks Test V3 ready after required imports despite individual student data i
     $schoolyear = Schoolyear::factory()->create(['school_id' => $user->school_id]);
     $user->forceFill(['schoolyear_id' => $schoolyear->id])->save();
 
-    Import116::factory()->create([
+    $studentWithCompleteSnapshot = Import116::factory()->create([
         'school_id' => $user->school_id,
         'schoolyear_id' => $schoolyear->id,
         'class' => '1A',
@@ -9026,7 +9035,7 @@ it('marks Test V3 ready after required imports despite individual student data i
         ],
     ]);
 
-    Import116::factory()->create([
+    $studentWithIncompleteSnapshot = Import116::factory()->create([
         'school_id' => $user->school_id,
         'schoolyear_id' => $schoolyear->id,
         'class' => '2U',
@@ -9043,8 +9052,20 @@ it('marks Test V3 ready after required imports despite individual student data i
         ],
         'course_results' => [
             'completed' => [],
-            'negative' => [],
         ],
+    ]);
+
+    $inactiveStudent = Import116::factory()->create([
+        'school_id' => $user->school_id,
+        'schoolyear_id' => $schoolyear->id,
+        'exists_date' => null,
+        'course_results' => null,
+    ]);
+    $otherSchoolyearStudent = Import116::factory()->create([
+        'school_id' => $user->school_id,
+        'schoolyear_id' => Schoolyear::factory()->create(['school_id' => $user->school_id])->id,
+        'exists_date' => now(),
+        'course_results' => null,
     ]);
 
     StudentTimetableSubjectRow::query()->create([
@@ -9083,7 +9104,38 @@ it('marks Test V3 ready after required imports despite individual student data i
         'imported_at' => now(),
     ]);
 
-    $this->actingAs($user)
+    $singleMissing = $this->actingAs($user)
+        ->getJson('/api/admin/students-timetables/tests-v3/readiness')
+        ->assertOk()->assertJsonPath('data.ready', false)
+        ->assertJsonFragment(['code' => 'student_snapshots_missing']);
+    $snapshotIssue = collect($singleMissing->json('data.issues'))->firstWhere('code', 'student_snapshots_missing');
+    expect($snapshotIssue['message'])->toStartWith('Für einen aktiven Studierendendatensatz')
+        ->and($snapshotIssue['next_step'])->toContain('Datenaktualisierung starten', 'Datenaktualisierung abgeschlossen', 'Voraussetzungen neu prüfen');
+
+    $this->postJson('/api/admin/students-timetables/timetable-v3/student-information', ['student_codes' => ['100']])
+        ->assertUnprocessable()->assertJsonValidationErrors('tests_v3');
+
+    $studentWithCompleteSnapshot->update(['course_results' => null]);
+    $multipleMissing = $this->getJson('/api/admin/students-timetables/tests-v3/readiness')->assertOk();
+    $snapshotIssue = collect($multipleMissing->json('data.issues'))->firstWhere('code', 'student_snapshots_missing');
+    expect($snapshotIssue['message'])->toStartWith('Für 2 aktive Studierendendatensätze');
+
+    $refresh = StudentTimetableDataRefresh::factory()->create([
+        'school_id' => $user->school_id,
+        'schoolyear_id' => $schoolyear->id,
+        'user_id' => $user->id,
+        'status' => 'queued',
+    ]);
+    $this->getJson('/api/admin/students-timetables/tests-v3/readiness')
+        ->assertJsonFragment(['code' => 'snapshot_refresh_running']);
+    (new RefreshStudentTimetableDataJob($refresh->id))->handle(app(StudentTimetableStudySelectionRefreshService::class));
+
+    expect($refresh->fresh()->status)->toBe('completed')
+        ->and($studentWithIncompleteSnapshot->fresh()->course_results)->toMatchArray(['completed' => [], 'negative' => []])
+        ->and($inactiveStudent->fresh()->course_results)->toBeNull()
+        ->and($otherSchoolyearStudent->fresh()->course_results)->toBeNull();
+
+    $this
         ->getJson('/api/admin/students-timetables/tests-v3/readiness')
         ->assertSuccessful()
         ->assertJsonPath('data.ready', true)

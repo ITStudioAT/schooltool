@@ -1681,6 +1681,25 @@ it('lets the authenticated student save a generated timetable as their personal 
 
     expect($publishedTimetable->timetable['title'])->toBe('Lehrer-Stundenplan')
         ->and($publishedTimetable->state['source'])->toBe('teacher-published');
+
+    $this->assertDatabaseCount('sepp_usage_events', 0);
+    $manualState = ['source' => 'student-timetable-v2-manual'];
+    $path = '/api/homepage/students-timetables/my-timetable';
+    $this->postJson($path, ['timetable' => ['title' => 'Unvollständig'], 'state' => $manualState])->assertUnprocessable();
+    $this->assertDatabaseCount('sepp_usage_events', 0);
+
+    $manualSave = ['timetable' => $timetable, 'state' => $manualState, 'usage_request_id' => (string) Str::uuid()];
+    $this->postJson($path, $manualSave)->assertSuccessful();
+    $this->postJson($path, $manualSave)->assertSuccessful();
+    $this->assertDatabaseCount('sepp_usage_events', 1);
+    $this->postJson($path, array_replace($manualSave, [
+        'state' => ['source' => 'student-personal-timetable'],
+        'usage_request_id' => (string) Str::uuid(),
+    ]))->assertSuccessful();
+    $this->assertDatabaseCount('sepp_usage_events', 2);
+    $this->assertDatabaseHas('sepp_usage_events', [
+        'user_id' => $user->id, 'school_id' => $school->id, 'context' => 'student', 'action' => 'manual_saved',
+    ]);
 });
 
 it('flags fully conflicting additional courses for the authenticated student', function () {

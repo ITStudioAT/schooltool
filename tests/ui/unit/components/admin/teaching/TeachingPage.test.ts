@@ -183,6 +183,7 @@ describe('Teaching page navigation', () => {
             'curricula',
             'reports',
             'settings',
+            'display',
         ])
         expect(items.slice(0, 2).map((item: { label: string }) => item.label)).toEqual(['Unterricht', 'Suche'])
         expect(items.find((item: { key: string }) => item.key === 'settings')).toMatchObject({
@@ -213,6 +214,7 @@ describe('Teaching page navigation', () => {
             'curricula',
             'reports',
             'settings',
+            'display',
             'administration',
         ])
     })
@@ -238,7 +240,7 @@ describe('Teaching page navigation', () => {
         expect(context.canManageTeachingAdministration).toBe(allowed)
         expect(keys.includes('administration')).toBe(allowed)
         if (allowed) {
-            expect(keys.slice(-2)).toEqual(['settings', 'administration'])
+            expect(keys.slice(-3)).toEqual(['settings', 'display', 'administration'])
         }
     })
 
@@ -482,6 +484,30 @@ describe('Teaching page navigation', () => {
         expect(ctx.main_action).toBe('settings')
         expect(ctx.settings_view_key).toBe(1)
         expect(routerReplace).toHaveBeenCalledWith({ path: '/admin/teaching/settings', query: {} })
+    })
+
+    it('opens Anzeige through the existing direct link and returns to regular settings', () => {
+        const { computed, methods } = Teaching as any
+        const routerReplace = vi.fn()
+        const context = {
+            isNavigationLocked: false,
+            main_action: 'settings',
+            settings_view_key: 0,
+            $route: { query: {} },
+            $router: { replace: routerReplace },
+            openSettings: methods.openSettings,
+            closeMobileNavigation: vi.fn(),
+            handleNavigation: methods.handleNavigation,
+            get activeNavigationKey() { return computed.activeNavigationKey.call(this) },
+        }
+
+        methods.selectMobileNavigation.call(context, 'display')
+        expect(routerReplace).toHaveBeenLastCalledWith({ path: '/admin/teaching/settings', query: { panel: 'display' } })
+
+        context.$route.query = { panel: 'display' }
+        expect(context.activeNavigationKey).toBe('display')
+        methods.selectMobileNavigation.call(context, 'settings')
+        expect(routerReplace).toHaveBeenLastCalledWith({ path: '/admin/teaching/settings', query: {} })
     })
 
     it('does not render a redundant settings cog shortcut', () => {
@@ -748,7 +774,7 @@ describe('Teaching page navigation', () => {
         expect(validPanels).toContain("'table'")
         expect(validPanels).toContain("'attendance'")
         expect(source).toContain("secondaryOverviewPanelSelection && (action !== 'teaching_course_new_or_edit' || editGradingSchemaOnly)")
-        expect(source).toContain('v-if="secondaryOverviewPanelSelection === \'table\'"')
+        expect(source).toContain(`v-if="['table', 'attendance'].includes(secondaryOverviewPanelSelection)"`)
         expect(source).not.toContain('v-if="secondaryOverviewPanelSelection === \'curriculum\'"')
         expect(source).not.toContain('data-testid="teaching-curriculum-card"')
     })

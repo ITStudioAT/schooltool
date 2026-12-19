@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import WorkHandshakeDraft from '@/pages/admin/teaching/overview/components/WorkHandshakeDraft.vue'
 
-vi.mock('vue-filepond/dist/vue-filepond.js', () => ({ default: () => ({
+vi.mock('vue-filepond/dist/vue-filepond.esm.js', () => ({ default: () => ({
     name: 'FilePond', props: ['disabled', 'labelIdle', 'allowMultiple', 'maxFiles', 'allowPaste', 'dropValidation', 'beforeDropFile'], emits: ['updatefiles', 'warning'],
     template: '<div data-testid="handshake-filepond" />',
 }) }))

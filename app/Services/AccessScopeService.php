@@ -21,6 +21,7 @@ class AccessScopeService
         'restaurant_access' => ['admin', 'lunch_admin'],
         'students_timetables_access' => ['super_admin', 'admin', 'studentstimetables_admin', 'studentstimetables_moderator'],
         'students_timetables_tests_v3_access' => ['super_admin', 'admin', 'studentstimetables_admin'],
+        'students_timetables_statistics_access' => ['super_admin', 'admin', 'studentstimetables_admin'],
         'students_timetables_weeks_access' => ['super_admin', 'studentstimetables_admin'],
         'materials_access' => ['admin', 'materials_admin', 'materials_moderator'],
         'teaching_access' => ['admin', 'teaching_admin', 'teacher'],

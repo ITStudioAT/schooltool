@@ -59,6 +59,8 @@ class TeachingBackupArchiveWriter
         'teaching_entry_definitions',
     ];
 
+    public const ENTRY_NOTIFICATIONS_TABLE = 'teaching_course_student_entry_notifications';
+
     /**
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
@@ -204,7 +206,12 @@ class TeachingBackupArchiveWriter
     {
         $manifest = [];
 
-        foreach (self::TABLE_NAMES as $tableName) {
+        $tableNames = self::TABLE_NAMES;
+        if (array_key_exists(self::ENTRY_NOTIFICATIONS_TABLE, $tables)) {
+            $tableNames[] = self::ENTRY_NOTIFICATIONS_TABLE;
+        }
+
+        foreach ($tableNames as $tableName) {
             $stream = $this->createTemporaryStream($temporaryStreams);
             $hash = hash_init('sha256');
             $rowCount = 0;

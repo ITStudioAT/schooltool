@@ -1,129 +1,71 @@
 <template>
-    <v-col cols="12" class="teaching-data-backup-col">
-        <section class="teaching-data-backup-shell">
-            <div class="teaching-data-backup-header">
-                <div>
-                    <div class="text-subtitle-1 font-weight-bold">Schulsicherungen</div>
-                    <div class="text-body-2 text-medium-emphasis">
-                        Sichert die Unterrichtsdaten der aktiven Schule und des aktiven Schuljahres.
+    <v-col cols="12" class="teaching-data-backup-col pa-0">
+        <TeachingBackupPanel title="Schulsicherungen" description="Sichert den Unterricht der gesamten Schule im aktiven Schuljahr.">
+            <template #actions>
+                <input ref="backup_import_input" type="file" accept=".schooltool-backup,.zip,.json,.txt" class="d-none" @change="importBackup" />
+                <v-btn color="primary" variant="flat" min-height="44" prepend-icon="mdi-database-plus-outline" :loading="creating" :disabled="loading || importing" @click="createBackup">
+                    Sicherung erstellen
+                </v-btn>
+                <v-btn variant="text" min-height="44" prepend-icon="mdi-upload-outline" :loading="importing" :disabled="loading || creating" @click="selectImportFile">
+                    Sicherungsdatei importieren
+                </v-btn>
+            </template>
+            <template #scope>
+                <p class="mt-2">
+                    Enthalten sind Kurse, Zuordnungen, Anwesenheit, Arbeiten und Beurteilungen, Lehrpläne, Unterrichtseinstellungen,
+                    Schülerimporte und die vom Unterricht referenzierten Dateien. Die Vorschau zeigt fehlende Dateien.
+                </p>
+                <p class="mt-2">
+                    Materialsammlung, separate Schülerdokumente, Stundenplanmodule und Zugangsdaten brauchen eine eigene Sicherung.
+                    Das Archiv ist auf 1.000 Einträge und 256 MiB unkomprimierten Inhalt begrenzt.
+                </p>
+            </template>
+            <v-alert v-if="error" type="error" variant="tonal" role="alert">{{ error }}</v-alert>
+            <v-alert v-if="import_notice" type="info" variant="tonal" role="status">{{ import_notice }}</v-alert>
+            <v-alert v-if="restoreQueueHealthMessage()" type="warning" variant="tonal" role="status">{{ restoreQueueHealthMessage() }}</v-alert>
+            <div class="d-flex align-center justify-space-between">
+                <h3 class="text-subtitle-2">Gespeicherte Sicherungen</h3>
+                <v-btn variant="text" min-height="44" :disabled="loading || importing || creating" @click="loadBackups">Aktualisieren</v-btn>
+            </div>
+            <p v-if="loading" class="text-body-2" role="status">Sicherungen werden geladen …</p>
+            <p v-else-if="!backups.length" class="text-body-2">Noch keine Sicherungen vorhanden.</p>
+            <div class="teaching-backup-list">
+                <article v-for="backup in backups" :key="backup.id" class="teaching-backup-list-item">
+                    <div class="teaching-data-backup-file">
+                        <h4 class="text-subtitle-2">{{ backupDisplayTitle(backup) }}</h4>
+                        <p class="text-caption">
+                            {{ backup.summary?.total_rows ?? 0 }} Datensätze · {{ backup.summary?.file_count ?? 0 }} Dateien
+                            <span v-if="backup.summary?.missing_file_count" class="text-warning"> · {{ backup.summary.missing_file_count }} fehlen</span>
+                        </p>
+                        <div class="d-flex flex-wrap ga-1 mt-1">
+                            <v-chip size="small" variant="tonal" :color="backupKindColor(backup)">{{ backupKindLabel(backup) }}</v-chip>
+                            <v-chip size="small" variant="tonal" :color="validationColor(backup)">{{ validationLabel(backup) }}</v-chip>
+                            <v-chip v-if="backupRestoreRun(backup)" size="small" variant="tonal" :color="backupRestoreColor(backup)">{{ backupRestoreLabel(backup) }}</v-chip>
+                        </div>
                     </div>
-                </div>
-                <div class="teaching-data-backup-actions">
-                    <input
-                        ref="backup_import_input"
-                        type="file"
-                        accept=".schooltool-backup,.zip,.json,.txt"
-                        class="d-none"
-                        @change="importBackup" />
-                    <v-btn color="secondary" variant="tonal" prepend-icon="mdi-upload-outline" :loading="importing" @click="selectImportFile">
-                        Backup-Datei importieren
-                    </v-btn>
-                    <v-btn color="primary" variant="flat" prepend-icon="mdi-database-plus-outline" :loading="creating" @click="createBackup">
-                        Neue vollständige Datensicherung
-                    </v-btn>
-                </div>
-            </div>
-
-            <v-alert v-if="error" type="error" variant="tonal" density="comfortable" class="ma-4 mt-0">
-                {{ error }}
-            </v-alert>
-            <v-alert v-if="import_notice" type="info" variant="tonal" density="comfortable" class="ma-4 mt-0">
-                {{ import_notice }}
-            </v-alert>
-            <v-alert v-if="restoreQueueHealthMessage()" type="warning" variant="tonal" density="comfortable" class="ma-4 mt-0">
-                {{ restoreQueueHealthMessage() }}
-            </v-alert>
-
-            <div v-if="loading" class="teaching-data-backup-state">
-                <v-progress-circular indeterminate color="primary" size="24" />
-            </div>
-
-            <div v-else-if="!backups.length" class="teaching-data-backup-empty">
-                <v-icon size="28" color="primary">mdi-database-arrow-down-outline</v-icon>
-                <div>
-                    <div class="text-body-1 font-weight-medium">Noch keine Datensicherung vorhanden</div>
-                    <div class="text-body-2 text-medium-emphasis">
-                        Erstelle eine Sicherung, um den aktuellen Stand später wiederherstellen zu können.
+                    <div>
+                        <div class="teaching-backup-list-actions">
+                            <v-btn variant="tonal" color="primary" min-height="44" :loading="preview_loading_id === backup.id" @click="openRestorePreview(backup)">
+                                {{ can_restore_backup ? 'Wiederherstellung prüfen' : 'Sicherung prüfen' }}
+                            </v-btn>
+                            <v-btn variant="text" min-height="44" prepend-icon="mdi-download-outline" @click="downloadBackup(backup)">Herunterladen</v-btn>
+                        </div>
+                        <details v-if="can_delete_backup" class="mt-1 text-body-2">
+                            <summary>Weitere Aktionen</summary>
+                            <div class="teaching-backup-list-actions">
+                                <v-btn color="error" variant="text" min-height="44" :disabled="delete_loading_id === backup.id" @click="openDeleteDialog(backup)">Löschen</v-btn>
+                            </div>
+                        </details>
                     </div>
-                </div>
+                </article>
             </div>
-
-            <v-table v-else density="comfortable" class="teaching-data-backup-table">
-                <thead>
-                    <tr>
-                        <th>Erstellt</th>
-                        <th>Typ</th>
-                        <th>Status</th>
-                        <th>Wiederherstellung</th>
-                        <th>Datensicherung</th>
-                        <th>Datensätze</th>
-                        <th>Dateien</th>
-                        <th class="text-right">Aktion</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr v-for="backup in backups" :key="backup.id">
-                        <td>{{ formatDateTime(backup.created_at) }}</td>
-                        <td>
-                            <v-chip size="small" variant="tonal" :color="backupKindColor(backup)">
-                                {{ backupKindLabel(backup) }}
-                            </v-chip>
-                        </td>
-                        <td>
-                            <v-chip size="small" variant="tonal" :color="validationColor(backup)">
-                                {{ validationLabel(backup) }}
-                            </v-chip>
-                        </td>
-                        <td>
-                            <v-chip v-if="backupRestoreRun(backup)" size="small" variant="tonal" :color="backupRestoreColor(backup)">
-                                {{ backupRestoreLabel(backup) }}
-                            </v-chip>
-                            <span v-else class="text-medium-emphasis">-</span>
-                        </td>
-                        <td class="teaching-data-backup-file">{{ backupDisplayTitle(backup) }}</td>
-                        <td>{{ backup.summary?.total_rows ?? 0 }}</td>
-                        <td>
-                            {{ backup.summary?.file_count ?? 0 }}
-                            <span v-if="backup.summary?.missing_file_count" class="text-warning">
-                                / {{ backup.summary.missing_file_count }} fehlt
-                            </span>
-                        </td>
-                        <td class="text-right">
-                            <v-btn
-                                icon="mdi-clipboard-search-outline"
-                                variant="text"
-                                color="primary"
-                                size="small"
-                                title="Datensicherung wiederherstellen"
-                                :loading="preview_loading_id === backup.id"
-                                @click="openRestorePreview(backup)" />
-                            <v-btn
-                                icon="mdi-download-outline"
-                                variant="text"
-                                color="primary"
-                                size="small"
-                                title="Backup-Datei herunterladen"
-                                @click="downloadBackup(backup)" />
-                            <v-btn
-                                v-if="can_delete_backup"
-                                icon="mdi-delete-outline"
-                                variant="text"
-                                color="error"
-                                size="small"
-                                title="Datensicherung löschen"
-                                :loading="delete_loading_id === backup.id"
-                                @click="openDeleteDialog(backup)" />
-                        </td>
-                    </tr>
-                </tbody>
-            </v-table>
-        </section>
+        </TeachingBackupPanel>
 
         <v-dialog v-model="preview_open" max-width="980" persistent>
             <v-card rounded="lg">
                 <v-card-title class="text-subtitle-1 d-flex align-center ga-2 pt-4 px-4">
                     <v-icon size="20" color="primary">mdi-clipboard-search-outline</v-icon>
-                    Datensicherung wiederherstellen
+                    {{ can_restore_backup ? 'Wiederherstellung prüfen' : 'Sicherung prüfen' }}
                 </v-card-title>
                 <v-card-text class="px-4 pb-2">
                     <v-alert v-if="preview_error" type="error" variant="tonal" density="comfortable">
@@ -143,8 +85,9 @@
                             class="mb-4">
                             Diese Datensicherung ist eine Sicherheitskopie vor einer früheren Wiederherstellung. Wenn du sie wiederherstellst, gehst du auf den Stand vor dieser Wiederherstellung zurück.
                         </v-alert>
-                        <v-alert type="info" variant="tonal" density="comfortable" class="mb-4">
-                            Bei der Wiederherstellung wird die ausgewählte Datensicherung vollständig eingespielt. Vorher wird automatisch eine Sicherheitskopie des aktuellen Zustands erstellt.
+                        <v-alert v-if="can_restore_backup" type="info" variant="tonal" density="comfortable" class="mb-4">
+                            Die vollständige Wiederherstellung ersetzt die Unterrichtsdaten des aktiven Schuljahres.
+                            Schooltool erstellt vorher automatisch eine Sicherheitskopie.
                         </v-alert>
 
                         <div class="teaching-data-backup-detail-grid">
@@ -203,6 +146,10 @@
                             class="mt-4">
                             <div v-for="warning in validationWarnings(selected_preview)" :key="warning">{{ warning }}</div>
                         </v-alert>
+                        <v-alert v-if="selected_preview.has_entry_notification_history === false" type="warning" variant="tonal" class="mt-4">
+                            Dieses ältere Archiv enthält keine Benachrichtigungsnachweise zu Leistungseinträgen.
+                            Beim Ersetzen der Einträge können solche Nachweise aus dem Archiv nicht wiederhergestellt werden.
+                        </v-alert>
 
                         <v-alert v-if="restore_error" type="error" variant="tonal" density="comfortable" class="mt-3">
                             {{ restore_error }}
@@ -229,91 +176,96 @@
                             </v-btn>
                         </v-alert>
 
-                        <div class="text-subtitle-2 font-weight-bold mt-5 mb-2">Gesicherte Bereiche</div>
-                        <v-table density="compact" class="teaching-data-backup-counts">
-                            <tbody>
-                                <tr v-for="entry in tableCountEntries(selected_preview_backup)" :key="entry.key">
-                                    <td>{{ entry.label }}</td>
-                                    <td class="text-right">{{ entry.count }}</td>
-                                </tr>
-                            </tbody>
-                        </v-table>
+                        <details class="mt-5">
+                            <summary class="text-subtitle-2 font-weight-bold mb-2">Gesicherte Bereiche im Detail</summary>
+                            <v-table density="compact" class="teaching-data-backup-counts">
+                                <tbody>
+                                    <tr v-for="entry in tableCountEntries(selected_preview_backup)" :key="entry.key">
+                                        <td>{{ entry.label }}</td>
+                                        <td class="text-right">{{ entry.count }}</td>
+                                    </tr>
+                                </tbody>
+                            </v-table>
 
-                        <div class="text-subtitle-2 font-weight-bold mt-5 mb-2">Einstellungen</div>
-                        <v-table density="compact" class="teaching-data-backup-counts">
-                            <thead>
-                                <tr>
-                                    <th>Bereich</th>
-                                    <th class="text-right">Gesichert</th>
-                                    <th>Beschreibung</th>
-                                    <th class="text-right">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr v-for="section in previewSettingSections(selected_preview)" :key="section.key">
-                                    <td>{{ section.label }}</td>
-                                    <td class="text-right">{{ sectionCountLabel(section) }}</td>
-                                    <td>{{ section.description || '-' }}</td>
-                                    <td class="text-right">
-                                        <v-chip size="x-small" variant="tonal" :color="settingSectionStatusColor(section)">
-                                            {{ settingSectionStatusLabel(section) }}
-                                        </v-chip>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </v-table>
+                            <div class="text-subtitle-2 font-weight-bold mt-5 mb-2">Einstellungen</div>
+                            <v-table density="compact" class="teaching-data-backup-counts">
+                                <thead>
+                                    <tr>
+                                        <th>Bereich</th>
+                                        <th class="text-right">Gesichert</th>
+                                        <th>Beschreibung</th>
+                                        <th class="text-right">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="section in previewSettingSections(selected_preview)" :key="section.key">
+                                        <td>{{ section.label }}</td>
+                                        <td class="text-right">{{ sectionCountLabel(section) }}</td>
+                                        <td>{{ section.description || '-' }}</td>
+                                        <td class="text-right">
+                                            <v-chip size="x-small" variant="tonal" :color="settingSectionStatusColor(section)">
+                                                {{ settingSectionStatusLabel(section) }}
+                                            </v-chip>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </v-table>
 
-                        <div class="text-subtitle-2 font-weight-bold mt-5 mb-2">Kurse</div>
-                        <v-table density="compact" class="teaching-data-backup-counts">
-                            <thead>
-                                <tr>
-                                    <th>Kurs</th>
-                                    <th>Klassen</th>
-                                    <th class="text-right">Schüler:innen</th>
-                                    <th class="text-right">Termine</th>
-                                    <th class="text-right">Einträge</th>
-                                    <th class="text-right">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr v-for="course in selected_preview.courses" :key="course.id">
-                                    <td>{{ course.title }}</td>
-                                    <td>{{ classesLabel(course.classes) }}</td>
-                                    <td class="text-right">{{ course.student_count }}</td>
-                                    <td class="text-right">{{ course.date_count }}</td>
-                                    <td class="text-right">{{ course.entry_count + course.behaviour_count }}</td>
-                                    <td class="text-right">
-                                        <v-chip size="x-small" variant="tonal" :color="restoreStatusColor(course.status)">
-                                            {{ restoreStatusLabel(course.status) }}
-                                        </v-chip>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </v-table>
+                            <div class="text-subtitle-2 font-weight-bold mt-5 mb-2">Kurse</div>
+                            <v-table density="compact" class="teaching-data-backup-counts">
+                                <thead>
+                                    <tr>
+                                        <th>Kurs</th>
+                                        <th>Klassen</th>
+                                        <th class="text-right">Schüler:innen</th>
+                                        <th class="text-right">Termine</th>
+                                        <th class="text-right">Einträge</th>
+                                        <th class="text-right">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="course in selected_preview.courses" :key="course.id">
+                                        <td>
+                                            {{ course.title }}
+                                            <div v-if="course.partial_reference_issue" class="text-caption text-warning">{{ course.partial_reference_issue }}</div>
+                                        </td>
+                                        <td>{{ classesLabel(course.classes) }}</td>
+                                        <td class="text-right">{{ course.student_count }}</td>
+                                        <td class="text-right">{{ course.date_count }}</td>
+                                        <td class="text-right">{{ course.entry_count + course.behaviour_count }}</td>
+                                        <td class="text-right">
+                                            <v-chip size="x-small" variant="tonal" :color="restoreStatusColor(course.status)">
+                                                {{ restoreStatusLabel(course.status) }}
+                                            </v-chip>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </v-table>
 
-                        <div class="text-subtitle-2 font-weight-bold mt-5 mb-2">Curricula</div>
-                        <v-table density="compact" class="teaching-data-backup-counts">
-                            <thead>
-                                <tr>
-                                    <th>Curriculum</th>
-                                    <th class="text-right">Themen</th>
-                                    <th class="text-right">Dokumente</th>
-                                    <th class="text-right">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr v-for="curriculum in selected_preview.curricula" :key="curriculum.id">
-                                    <td>{{ curriculum.title }}</td>
-                                    <td class="text-right">{{ curriculum.topic_count }}</td>
-                                    <td class="text-right">{{ curriculum.document_count }}</td>
-                                    <td class="text-right">
-                                        <v-chip size="x-small" variant="tonal" :color="restoreStatusColor(curriculum.status)">
-                                            {{ restoreStatusLabel(curriculum.status) }}
-                                        </v-chip>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </v-table>
+                            <div class="text-subtitle-2 font-weight-bold mt-5 mb-2">Curricula</div>
+                            <v-table density="compact" class="teaching-data-backup-counts">
+                                <thead>
+                                    <tr>
+                                        <th>Curriculum</th>
+                                        <th class="text-right">Themen</th>
+                                        <th class="text-right">Dokumente</th>
+                                        <th class="text-right">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="curriculum in selected_preview.curricula" :key="curriculum.id">
+                                        <td>{{ curriculum.title }}</td>
+                                        <td class="text-right">{{ curriculum.topic_count }}</td>
+                                        <td class="text-right">{{ curriculum.document_count }}</td>
+                                        <td class="text-right">
+                                            <v-chip size="x-small" variant="tonal" :color="restoreStatusColor(curriculum.status)">
+                                                {{ restoreStatusLabel(curriculum.status) }}
+                                            </v-chip>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </v-table>
+                        </details>
                     </template>
                 </v-card-text>
                 <v-card-actions class="teaching-data-backup-dialog-actions px-4 pb-4">
@@ -564,9 +516,10 @@
 <script>
 import axios from 'axios'
 import ProfileSecurityConfirmation from '@/pages/admin/profile/components/ProfileSecurityConfirmation.vue'
+import TeachingBackupPanel from './TeachingBackupPanel.vue'
 
 export default {
-    components: { ProfileSecurityConfirmation },
+    components: { ProfileSecurityConfirmation, TeachingBackupPanel },
 
     data() {
         return {
@@ -1631,6 +1584,7 @@ export default {
                 teaching_course_works: 'Arbeiten',
                 teaching_course_work_group_students: 'Gruppenarbeiten',
                 teaching_course_student_entries: 'Leistungs-Einträge',
+                teaching_course_student_entry_notifications: 'Benachrichtigungsnachweise zu Leistungseinträgen',
                 teaching_course_behaviour_entries: 'Verhaltens-Einträge',
                 teaching_course_student_category_evaluations: 'Kategorie-Auswertungen',
                 teaching_curricula: 'Curricula',
@@ -1669,50 +1623,11 @@ export default {
     max-width: 1100px;
 }
 
-.teaching-data-backup-shell {
-    overflow: hidden;
-    border: 1px solid rgba(16, 38, 58, 0.12);
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.92);
-}
-
-.teaching-data-backup-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 18px;
-}
-
-.teaching-data-backup-actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.teaching-data-backup-empty,
 .teaching-data-backup-state {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 18px;
-}
-
-.teaching-data-backup-state {
     justify-content: center;
     min-height: 96px;
-}
-
-.teaching-data-backup-table {
-    border-top: 1px solid rgba(16, 38, 58, 0.1);
-}
-
-.teaching-data-backup-table :deep(.v-table__wrapper) {
-    overflow-x: auto;
-}
-
-.teaching-data-backup-table :deep(table) {
-    min-width: 860px;
 }
 
 .teaching-data-backup-file {
@@ -1732,16 +1647,6 @@ export default {
 }
 
 @media (max-width: 720px) {
-    .teaching-data-backup-header {
-        align-items: stretch;
-        flex-direction: column;
-    }
-
-    .teaching-data-backup-actions {
-        align-items: stretch;
-        flex-direction: column;
-    }
-
     .teaching-data-backup-detail-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -1762,10 +1667,6 @@ export default {
         width: 100%;
     }
 
-    .teaching-data-backup-table :deep(td .v-btn) {
-        min-height: 44px;
-        min-width: 44px;
-    }
 }
 
 @media (max-width: 480px) {

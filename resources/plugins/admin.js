@@ -1,7 +1,7 @@
 import 'vuetify/styles'
 import { createVuetify } from 'vuetify'
 
-import { VDateInput } from 'vuetify/labs/VDateInput'
+import { VDateInput } from 'vuetify/components/VDateInput'
 import { de } from 'vuetify/locale'
 
 const lightTheme = {

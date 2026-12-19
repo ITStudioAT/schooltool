@@ -46,7 +46,7 @@ export default defineConfig({
             },
         },
     })],
-    esbuild: false,
+    oxc: false,
     test: {
         environment: 'happy-dom',
         server: { deps: { inline: ['vuetify'] } },

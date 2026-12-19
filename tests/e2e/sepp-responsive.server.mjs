@@ -9,7 +9,7 @@ const server = await createServer({
     cacheDir: 'node_modules/.vite-sepp-responsive',
     optimizeDeps: {
         entries: ['tests/e2e/sepp-responsive.harness.js'],
-        include: ['vuetify/components/!(VOverflowBtn)', 'vuetify/labs/VDateInput'],
+        include: ['vuetify/components/*'],
     },
     root: process.cwd(),
     plugins: [vue(), vuetify({ autoImport: true }), {
@@ -21,7 +21,8 @@ const server = await createServer({
                     response.end('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="60"><rect width="600" height="60" fill="gray"/></svg>')
                     return
                 }
-                if (!request.url?.startsWith('/?') && request.url !== '/') return next()
+                if (!request.url?.startsWith('/?') && request.url !== '/'
+                    && !request.url?.startsWith('/admin/students-timetables/')) return next()
                 response.setHeader('Content-Type', 'text/html; charset=utf-8')
                 response.end(`<!doctype html><html lang="de"><head><meta charset="utf-8">
                     <meta name="viewport" content="width=device-width, initial-scale=1">

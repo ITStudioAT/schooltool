@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 import axios from 'axios'
 import { describe, expect, it, vi } from 'vitest'
 import { computed, reactive } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { recordSeppEntry } from '@/helpers/seppUsage'
 import HomepageApp from '@/pages/homepage/App.vue'
 import OverviewV2 from '@/pages/homepage/studentsTimetables/overviewV2/OverviewV2.vue'
 import homepageRouter from '../../../../../../resources/routes/homepage.js'
@@ -16,6 +18,60 @@ const homepageAppPath = resolve(process.cwd(), 'resources/js/pages/homepage/App.
 const homepageStorePath = resolve(process.cwd(), 'resources/js/stores/homepage/HomepageStore.js')
 
 describe('Student timetables overview V2 preparation', () => {
+    it('counts an authenticated visit once through in-module navigation and again after leaving', async () => {
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [{ path: '/:page(.*)', component: {} }],
+        })
+        const post = vi.fn().mockResolvedValue({})
+        vi.stubGlobal('axios', { post })
+        try {
+            await router.push('/students-timetables/overview')
+            recordSeppEntry(router, 'student')
+            await router.push('/students-timetables/create/adoption')
+            recordSeppEntry(router, 'student')
+            await router.push('/students-timetables/overview?filter=1')
+            recordSeppEntry(router, 'student')
+            expect(post).toHaveBeenCalledTimes(1)
+
+            await router.push('/')
+            await router.push('/students-timetables/overview')
+            recordSeppEntry(router, 'student')
+            expect(post).toHaveBeenCalledTimes(2)
+            expect(post.mock.calls.map(([url, payload]) => [url, payload.action])).toEqual([
+                ['/api/homepage/students-timetables/usage', 'entry'],
+                ['/api/homepage/students-timetables/usage', 'entry'],
+            ])
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
+    it('records each enabled start card and counts choosing the same card again', () => {
+        const post = vi.fn().mockResolvedValue({})
+        vi.stubGlobal('axios', { post })
+        const context = {
+            timetableStartOptions: [
+                { key: 'empty', available: true },
+                { key: 'personal', available: true },
+                { key: 'published', available: false },
+            ],
+            initializeSavedTimetableAdoption: vi.fn(),
+            resetStudentTimetablePlanning: vi.fn(),
+            $router: { push: vi.fn() },
+        }
+        try {
+            for (const key of ['empty', 'personal', 'published', 'empty']) {
+                OverviewV2.methods.startTimetableFrom.call(context, key)
+            }
+            context.timetableStartOptions[2].available = true
+            OverviewV2.methods.startTimetableFrom.call(context, 'published')
+            expect(post.mock.calls.map(([, payload]) => payload.action))
+                .toEqual(['empty_timetable', 'personal_timetable', 'empty_timetable', 'published_timetable'])
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
     it('remembers Nein and exact course selections across reload, then restores Saturday-only modules with Ja', () => {
         const modules = [
             { selection_key: 'weekday', courses: [{ key: 'weekday-course', timetable_entries: [{ weekday: 2 }] }] },
@@ -1271,6 +1327,7 @@ describe('Student timetables overview V2 preparation', () => {
         expect(context.personalTimetableSavedInEditor).toBe(true)
         expect(context.personalTimetableSaving).toBe(false)
         expect(storedPayloads).toEqual([{
+            usage_request_id: expect.stringMatching(/^[0-9a-f-]{36}$/u),
             timetable: {
                 title: 'Stundenplan',
                 weekdays: [

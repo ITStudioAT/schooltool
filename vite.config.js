@@ -21,13 +21,13 @@ export default defineConfig({
 
     resolve: {
         alias: {
-            '@': path.resolve(__dirname, 'resources/js'),  // Resolves the @ to resources/js
+            '@': path.resolve(import.meta.dirname, 'resources/js'),
         },
         dedupe: ['vuetify'],
     },
     optimizeDeps: {
         // Vuetify's template auto-imports are otherwise discovered when a lazy page opens.
-        include: ['vuetify/components/!(VOverflowBtn)', 'vuetify/labs/VDateInput'],
+        include: ['vuetify/components/*'],
     },
 
     plugins: [
@@ -78,7 +78,7 @@ export default defineConfig({
     build: {
         sourcemap: shouldGenerateSourceMaps,
         reportCompressedSize: false,
-        rollupOptions: {
+        rolldownOptions: {
             output: {
                 assetFileNames(asset) {
                     if (asset.names.includes('pdf.worker.min.mjs')) {
@@ -87,26 +87,12 @@ export default defineConfig({
 
                     return 'assets/[name]-[hash][extname]';
                 },
-                manualChunks(id) {
-                    if (!id.includes('node_modules')) return;
-
-                    if (
-                        id.includes('/vue/') ||
-                        id.includes('\\vue\\') ||
-                        id.includes('@vue') ||
-                        id.includes('vue-router') ||
-                        id.includes('pinia')
-                    ) {
-                        return 'vendor-vue';
-                    }
-
-                    if (id.includes('@tiptap')) {
-                        return 'vendor-tiptap';
-                    }
-
-                    if (id.includes('axios')) {
-                        return 'vendor-axios';
-                    }
+                codeSplitting: {
+                    groups: [
+                        { name: 'vendor-vue', test: /[\\/]node_modules[\\/](?:@vue[\\/]|(?:vue|vue-router|pinia)[\\/])/ },
+                        { name: 'vendor-tiptap', test: /[\\/]node_modules[\\/]@tiptap[\\/]/ },
+                        { name: 'vendor-axios', test: /[\\/]node_modules[\\/]axios[\\/]/ },
+                    ],
                 },
             },
         },

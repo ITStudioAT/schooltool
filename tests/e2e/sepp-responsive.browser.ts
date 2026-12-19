@@ -9,6 +9,109 @@ const viewports = [
     { width: 568, height: 320 },
 ]
 
+test('opens the SEPP overview and both detail paths in V4 and classic admin layouts', async ({ page }) => {
+    test.setTimeout(90_000)
+    await page.route('https://**', route => route.abort())
+    await page.route('**/api/**', route => route.abort())
+    await page.route('**/api/admin/students-timetables/usage?**', route => {
+        const params = new URL(route.request().url()).searchParams
+        const view = params.get('view')
+        const person = { user_id: 7, name: 'Testperson SEPP', total: 2 }
+        const action = { context: 'student', action: 'manual_saved', total: 2 }
+        if (view === 'summary') {
+            const empty = { events: 0, users: 0, entries: 0, logins: 0, manual_saves: 0 }
+            const selectedEmptyRange = params.get('from') === '2026-12-01'
+            return route.fulfill({ json: { data: {
+                teacher: empty,
+                student: selectedEmptyRange ? empty : { ...empty, events: 63, users: 34, entries: 40, manual_saves: 2 },
+            } } })
+        }
+        if (params.has('user_id') && params.has('action')) {
+            expect(params.get('user_id')).toBe('7')
+            expect(params.get('action')).toBe('manual_saved')
+            expect(params.get('context')).toBe('student')
+            expect(params.get('from')).toBe('2026-12-19')
+            expect(params.get('until')).toBe('2026-12-19')
+            return route.fulfill({ json: {
+                data: ['2026-12-19T10:25:00+00:00', '2026-12-19T10:12:00+00:00'],
+                account_name: person.name, page: 1, last_page: 1,
+            } })
+        }
+        const data = params.get('search') === 'Unbekannt' ? []
+            : view === 'people' ? [person] : view === 'actions' ? [action] : [{ ...person, ...action }]
+        return route.fulfill({ json: { data, page: 1, last_page: 1 } })
+    })
+
+    for (const variant of ['', '&classic=1']) {
+        await page.setViewportSize(variant ? { width: 1280, height: 800 } : { width: 390, height: 844 })
+        await page.goto(`/?scenario=admin-usage${variant}`, { waitUntil: 'domcontentloaded' })
+        await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true', { timeout: 30000 })
+        await page.getByRole('button', { name: 'Nutzungsstatistik', exact: true }).click()
+        await expect(page.getByText('34', { exact: true })).toBeVisible()
+        await expect(page.getByText('Testperson SEPP', { exact: false })).toHaveCount(0)
+        await page.getByLabel('Von', { exact: true }).fill('2026-12-01')
+        await page.getByLabel('Bis', { exact: true }).fill('2026-12-02')
+        await page.getByRole('button', { name: 'Anwenden' }).click()
+        await expect(page.getByText('Keine Ereignisse im gewählten Zeitraum.')).toBeVisible()
+        await page.getByRole('link', { name: 'Gesamter Zeitraum' }).click()
+        await expect(page.getByText('34', { exact: true })).toBeVisible()
+        await page.getByLabel('Von', { exact: true }).fill('2026-12-19')
+        await page.getByLabel('Bis', { exact: true }).fill('2026-12-19')
+        await page.getByRole('combobox', { name: 'Ansicht', exact: true }).press('Enter')
+        await page.getByRole('option', { name: 'Studierendenansicht' }).click()
+        await page.getByRole('button', { name: 'Anwenden' }).click()
+        await expect(page.getByRole('heading', { name: 'Lehrpersonenansicht' })).toHaveCount(0)
+
+        await page.getByRole('link', { name: 'Details pro Person' }).click()
+        await expect(page.getByRole('columnheader')).toHaveText(['Konto', 'Anzahl', 'Details'])
+        await expect(page.getByRole('cell', { name: 'Testperson SEPP (#7)', exact: true })).toBeVisible()
+        await page.getByRole('textbox', { name: 'Name oder Kontonummer' }).fill('Testperson')
+        await page.getByRole('button', { name: 'Suchen' }).click()
+        await page.getByRole('link', { name: /Aktionen für Testperson/ }).click()
+        const personAction = page.getByRole('row', { name: /Eigenen manuellen Stundenplan gespeichert/ })
+        await expect(page.getByRole('columnheader')).toHaveText(['Ansicht', 'Aktion', 'Anzahl', 'Zeitpunkte'])
+        await expect(page.getByRole('heading', { name: 'Testperson SEPP (#7)', exact: true })).toBeVisible()
+        await expect(personAction.getByRole('cell', { name: '2', exact: true })).toBeVisible()
+        await personAction.getByRole('link', { name: /Zeitpunkte für Testperson/ }).click()
+        await expect(page.locator('time')).toHaveCount(2)
+        await expect(page.locator('time').first()).toContainText('11:25:00')
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await expect(page.locator('time')).toHaveCount(2)
+        await page.goBack()
+        await expect(personAction).toBeVisible()
+        await page.getByRole('link', { name: 'Zur Personenliste' }).click()
+        await expect(page.getByRole('textbox', { name: 'Name oder Kontonummer' })).toHaveValue('Testperson')
+        await page.getByRole('textbox', { name: 'Name oder Kontonummer' }).fill('Unbekannt')
+        await page.getByRole('button', { name: 'Suchen' }).click()
+        await expect(page.getByText('Keine passenden Ereignisse vorhanden.')).toBeVisible()
+        await page.getByRole('link', { name: 'Zur Übersicht' }).click()
+
+        await page.getByRole('link', { name: 'Details pro Aktion' }).click()
+        await expect(page.getByRole('columnheader')).toHaveText(['Ansicht', 'Aktion', 'Anzahl', 'Details'])
+        await expect(page.getByRole('cell', { name: 'Eigenen manuellen Stundenplan gespeichert', exact: true })).toBeVisible()
+        await expect(page.getByText('Konto #undefined', { exact: true })).toHaveCount(0)
+        await page.getByRole('link', { name: /Konten für Eigenen manuellen Stundenplan/ }).click()
+        const account = page.getByRole('row', { name: /Testperson SEPP/ })
+        await expect(page.getByRole('columnheader')).toHaveText(['Konto', 'Anzahl', 'Zeitpunkte'])
+        await expect(account.getByRole('cell', { name: 'Testperson SEPP (#7)', exact: true })).toBeVisible()
+        await expect(account.getByRole('cell', { name: '2', exact: true })).toBeVisible()
+        await account.getByRole('link', { name: /Zeitpunkte für Testperson/ }).click()
+        await expect(page.locator('time')).toHaveCount(2)
+        await expect(page.locator('time').first()).toHaveAttribute('datetime', '2026-12-19T10:25:00+00:00')
+        await page.getByRole('link', { name: 'Zur Aktion' }).click()
+        await expect(account).toBeVisible()
+        await page.getByRole('link', { name: 'Zur Aktionsliste' }).click()
+        await page.getByRole('link', { name: 'Zur Übersicht' }).click()
+        await expect(page.getByText('34', { exact: true })).toBeVisible()
+        await expect(page.getByLabel('Von', { exact: true })).toHaveValue('2026-12-19')
+    }
+
+    await page.goto('/?scenario=admin-usage&role=studentstimetables_moderator')
+    await expect(page.locator('html')).toHaveAttribute('data-fixture-ready', 'true')
+    await expect(page.getByText('Nutzungsstatistik')).toHaveCount(0)
+    await expect(page.getByText('Testperson SEPP')).toHaveCount(0)
+})
+
 async function expectContainedLayout(page: Page): Promise<void> {
     const overflow = await page.evaluate(() => {
         const width = document.documentElement.clientWidth

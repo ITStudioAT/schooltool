@@ -121,7 +121,7 @@ class MaturaAdditionalRoster
             ->get(['id', 'first_name', 'last_name', 'class'])->toArray();
     }
 
-    /** @param array{class_id: int, import116_id?: int, first_name?: string, last_name?: string} $data */
+    /** @param array{class_id: int, import116_id?: int, first_name?: string, last_name?: string, sex?: ?string} $data */
     public function saveMember(MaturaSession $existing, array $data, User $viewer, ?int $memberId = null): void
     {
         $this->edit($existing, function (MaturaSession $session) use ($data, $memberId, $viewer): void {
@@ -148,8 +148,13 @@ class MaturaAdditionalRoster
                 if ($member->first_name === '' || $member->last_name === '') {
                     throw ValidationException::withMessages(['first_name' => 'Bitte Vorname und Nachname eingeben.']);
                 }
+                if (array_key_exists('sex', $data)) {
+                    $member->sex = $data['sex'];
+                }
             } elseif (isset($data['first_name']) || isset($data['last_name'])) {
                 throw ValidationException::withMessages(['first_name' => 'Namen aus dem Schülerimport bleiben bei der Zuordnung unverändert.']);
+            } elseif (array_key_exists('sex', $data)) {
+                throw ValidationException::withMessages(['sex' => 'Bei importierten Schülern gilt das Geschlecht aus dem Schülerimport.']);
             }
             $member->matura_additional_class_id = $targetClass->id;
             $member->save();

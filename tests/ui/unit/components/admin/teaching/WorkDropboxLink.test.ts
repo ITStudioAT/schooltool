@@ -6,7 +6,7 @@ import WorkImportActions from '@/pages/admin/teaching/overview/components/WorkIm
 import { clearWorkDropboxStates, workDropboxStates } from '@/helpers/workDropbox'
 import { useAdminStore } from '@/stores/admin/AdminStore'
 
-vi.mock('vue-filepond/dist/vue-filepond.js', () => ({ default: () => ({
+vi.mock('vue-filepond/dist/vue-filepond.esm.js', () => ({ default: () => ({
     name: 'FilePond', props: ['beforeAddFile', 'disabled'], emits: ['updatefiles'], template: '<div data-testid="filepond" />',
 }) }))
 

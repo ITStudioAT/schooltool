@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Models\User;
 use App\Services\HopperAuthentication;
 use App\Services\ImpersonationSession;
+use App\Support\SessionLogin;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -50,11 +51,12 @@ class EnsureActiveAccountSession
                 $session->regenerate(true);
             }
 
-            if ($request->expectsJson() || $request->is('api/*')) {
-                return response()->json(['message' => 'Bitte melden Sie sich erneut an.'], 401);
+            if ($request->is('api/*') || ($request->expectsJson() && $request->header('X-Inertia') !== 'true')) {
+                return response()->json(['message' => 'Bitte melden Sie sich erneut an.'], 401)
+                    ->header(SessionLogin::REQUIRED_HEADER, '1');
             }
 
-            return redirect('/admin/login');
+            return SessionLogin::redirect($request);
         }
 
         return $next($request);

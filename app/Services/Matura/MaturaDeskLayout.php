@@ -118,6 +118,25 @@ class MaturaDeskLayout
         return array_sum(array_map(fn (array $desk): int => count($desk['usable_seats'] ?? []), $layout['desks'] ?? []));
     }
 
+    /**
+     * @param  array<string, mixed>|null  $layout
+     * @return list<string>
+     */
+    public static function usableSeatPositions(?array $layout): array
+    {
+        $positions = [];
+        foreach ($layout['desks'] ?? [] as $desk) {
+            $horizontal = $desk['orientation'] === 'horizontal';
+            foreach ($desk['usable_seats'] ?? [] as $seat) {
+                $row = $desk['row'] + ($horizontal ? 0 : $seat - 1);
+                $column = $desk['column'] + ($horizontal ? $seat - 1 : 0);
+                $positions[] = "{$row}:{$column}";
+            }
+        }
+
+        return $positions;
+    }
+
     /** @param array<string, mixed> $layout */
     public static function revision(array $layout): string
     {

@@ -17,7 +17,7 @@
 
 <script setup>
 import { onBeforeUnmount, ref } from 'vue'
-import vueFilePond from 'vue-filepond/dist/vue-filepond.js'
+import vueFilePond from 'vue-filepond/dist/vue-filepond.esm.js'
 import 'filepond/dist/filepond.min.css'
 import { readModuleHandshake } from '@/helpers/moduleHandshake'
 

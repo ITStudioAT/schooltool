@@ -1130,6 +1130,7 @@
 import axios from 'axios'
 import { mapWritableState } from 'pinia'
 import { useStudentTimetablesUserStore } from '@/stores/studentsTimetables/StudentTimetablesUserStore'
+import { createUuid, recordSeppClick, recordSeppEntry } from '@/helpers/seppUsage'
 import StudentTimetableEvaluationSettings from '../components/StudentTimetableEvaluationSettings.vue'
 import StudentTimetablesNavigationDrawer from '../components/StudentTimetablesNavigationDrawer.vue'
 import '../../../../../css/student.css'
@@ -1164,7 +1165,7 @@ export default {
             return
         }
 
-        await this.loadOverview()
+        if (await this.loadOverview()) recordSeppEntry(this.$router, 'student')
     },
 
     data() {
@@ -1964,12 +1965,13 @@ export default {
             this.overviewLoading = true
 
             try {
-                await this.studentTimetablesStore.loadOverview()
+                const loaded = await this.studentTimetablesStore.loadOverview()
                 this.rememberAutomaticTimetableRouteCourseKeys()
                 this.syncAutomaticTimetableCourseKeysFromRoute()
                 this.canonicalizeAutomaticTimetableCourseQuery()
                 this.syncSelectionOverrideFromOverview()
                 this.applyCurrentManualTimetableSelection()
+                return loaded
             } finally {
                 this.overviewLoading = false
             }
@@ -2435,6 +2437,7 @@ export default {
                 return
             }
 
+            void recordSeppClick('student', 'published_timetable')
             this.personalTimetableViewChangedMessageVisible = false
             this.showManualTimetable = true
             this.showEvaluationSettings = false
@@ -2454,6 +2457,7 @@ export default {
             })
         },
         openPersonalTimetable() {
+            void recordSeppClick('student', 'personal_timetable')
             this.personalTimetableViewChangedMessageVisible = false
             this.showManualTimetable = true
             this.showEvaluationSettings = false
@@ -2518,7 +2522,10 @@ export default {
             this.personalTimetableSaving = true
 
             try {
-                const saved = await this.studentTimetablesStore.adoptPublishedTimetable(this.personalVisibleTimetablePayload())
+                const saved = await this.studentTimetablesStore.adoptPublishedTimetable({
+                    ...this.personalVisibleTimetablePayload(),
+                    usage_request_id: createUuid(),
+                })
 
                 if (!saved) {
                     return
