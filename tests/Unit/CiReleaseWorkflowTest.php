@@ -5,7 +5,8 @@ use SebastianBergmann\CodeCoverage\CodeCoverage;
 use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
 use SebastianBergmann\CodeCoverage\Driver\Driver;
 use SebastianBergmann\CodeCoverage\Filter;
-use SebastianBergmann\CodeCoverage\Report\PHP as PhpCoverageReport;
+use SebastianBergmann\CodeCoverage\Serialization\FileCouldNotBeReadException;
+use SebastianBergmann\CodeCoverage\Serialization\Serializer;
 use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 use Symfony\Component\Yaml\Yaml;
@@ -377,32 +378,40 @@ it('merges coverage from every batch and rejects missing or invalid reports', fu
     $filter->includeFile($source);
     $driver = new class extends Driver
     {
-        public function nameAndVersion(): string
+        public function name(): string
         {
             return 'Fixture';
+        }
+
+        public function version(): string
+        {
+            return '1';
         }
 
         public function start(): void {}
 
         public function stop(): RawCodeCoverageData
         {
-            return RawCodeCoverageData::fromXdebugWithoutPathCoverage([]);
+            return RawCodeCoverageData::fromLineCoverage([]);
         }
     };
 
     try {
         foreach (['first', 'second'] as $testId) {
             $coverage = new CodeCoverage($driver, $filter);
-            $coverage->append(RawCodeCoverageData::fromXdebugWithoutPathCoverage([$source => [3 => 1]]), $testId);
-            (new PhpCoverageReport)->process($coverage, $directory.'/'.$testId.'.php');
+            $coverage->append(RawCodeCoverageData::fromLineCoverage([$source => [3 => 1]]), $testId);
+            (new Serializer)->serialize($directory.'/'.$testId.'.cov', $coverage);
         }
 
-        $merged = CiPhpTests::mergeCoverage(null, $directory.'/first.php');
-        $merged = CiPhpTests::mergeCoverage($merged, $directory.'/second.php');
-        expect($merged->getData()->lineCoverage()[$source][3])->toBe(['first', 'second']);
-        expect(fn () => CiPhpTests::mergeCoverage($merged, $directory.'/missing.php'))->toThrow(RuntimeException::class);
-        file_put_contents($directory.'/invalid.php', '<?php return null;');
-        expect(fn () => CiPhpTests::mergeCoverage($merged, $directory.'/invalid.php'))->toThrow(RuntimeException::class);
+        $paths = [$directory.'/first.cov', $directory.'/second.cov'];
+        $report = $directory.'/clover.xml';
+        CiPhpTests::writeCoverageReport($paths, $report);
+        $xml = simplexml_load_file($report);
+        $line = $xml->xpath('//file/line[@num="3"]')[0];
+        expect((string) $line['count'])->toBe('2');
+        expect(fn () => CiPhpTests::writeCoverageReport([$paths[0], $directory.'/missing.cov'], $report))->toThrow(FileCouldNotBeReadException::class);
+        file_put_contents($directory.'/invalid.cov', 'Invalid fixture');
+        expect(fn () => CiPhpTests::writeCoverageReport([$paths[0], $directory.'/invalid.cov'], $report))->toThrow(FileCouldNotBeReadException::class);
     } finally {
         (new Filesystem)->deleteDirectory($directory);
     }

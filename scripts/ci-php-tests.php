@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use SebastianBergmann\CodeCoverage\CodeCoverage;
-use SebastianBergmann\CodeCoverage\Report\Clover;
+use SebastianBergmann\CodeCoverage\Report\Facade as CoverageReport;
+use SebastianBergmann\CodeCoverage\Serialization\Merger;
 use Symfony\Component\Process\Process;
 
 use function SchoolTool\WorkflowTests\createDatabase;
@@ -86,25 +86,10 @@ class CiPhpTests
         }
     }
 
-    public static function mergeCoverage(?CodeCoverage $coverage, string $path): CodeCoverage
+    /** @param list<non-empty-string> $paths */
+    public static function writeCoverageReport(array $paths, string $target): void
     {
-        if (! is_file($path)) {
-            throw new RuntimeException('A successful batch did not produce its required coverage report.');
-        }
-
-        $batchCoverage = require $path;
-
-        if (! $batchCoverage instanceof CodeCoverage) {
-            throw new RuntimeException('Invalid batch coverage report.');
-        }
-
-        if ($coverage === null) {
-            return $batchCoverage;
-        }
-
-        $coverage->merge($batchCoverage);
-
-        return $coverage;
+        CoverageReport::fromSerializedData((new Merger)->merge($paths))->renderClover($target);
     }
 
     /** @return list<string> */
@@ -155,7 +140,7 @@ class CiPhpTests
 
             $directory = $root.'/storage/logs/ci-php-'.bin2hex(random_bytes(8));
             mkdir($directory, 0700, true);
-            $coverage = null;
+            $coverageFiles = [];
             $windowsFilter = null;
 
             if ($mode === 'windows' && isset($arguments[2])) {
@@ -166,8 +151,8 @@ class CiPhpTests
                 file_put_contents($directory.'/windows-filter.txt', $windowsFilter);
             }
 
-            $run = function (array $databaseEnvironment) use ($batches, $root, $directory, $mode, $windowsFilter, &$coverage): void {
-                self::executeBatches($batches, function (array $files, int $number) use ($root, $directory, $mode, $databaseEnvironment, $windowsFilter, &$coverage): int {
+            $run = function (array $databaseEnvironment) use ($batches, $root, $directory, $mode, $windowsFilter, &$coverageFiles): void {
+                self::executeBatches($batches, function (array $files, int $number) use ($root, $directory, $mode, $databaseEnvironment, $windowsFilter, &$coverageFiles): int {
                     $prefix = $directory.'/batch-'.$number;
                     file_put_contents($prefix.'.json', json_encode($files, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT));
                     $command = self::testCommand();
@@ -182,7 +167,8 @@ class CiPhpTests
                     }
 
                     if ($mode === 'coverage') {
-                        $command[] = '--coverage-php='.$prefix.'.coverage.php';
+                        $coverageFile = $prefix.'.cov';
+                        $command[] = '--coverage-php='.$coverageFile;
 
                         if (array_intersect($files, self::SqliteTests) !== []) {
                             $environment = array_replace($environment, ['DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => ':memory:', 'DB_DATABASE_TEST' => ':memory:']);
@@ -211,8 +197,12 @@ class CiPhpTests
                         return $exit;
                     }
 
-                    if ($mode === 'coverage') {
-                        $coverage = self::mergeCoverage($coverage, $prefix.'.coverage.php');
+                    if (isset($coverageFile)) {
+                        if (! is_file($coverageFile)) {
+                            throw new RuntimeException("PHP test batch {$number} did not produce its required coverage report.");
+                        }
+
+                        $coverageFiles[] = $coverageFile;
                     }
 
                     return 0;
@@ -226,11 +216,7 @@ class CiPhpTests
             }
 
             if ($mode === 'coverage') {
-                if (! $coverage instanceof CodeCoverage) {
-                    throw new RuntimeException('No merged coverage report was produced.');
-                }
-
-                (new Clover)->process($coverage, $root.'/storage/logs/clover.xml');
+                self::writeCoverageReport($coverageFiles, $root.'/storage/logs/clover.xml');
             }
 
             return 0;

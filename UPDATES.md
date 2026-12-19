@@ -1,5 +1,10 @@
 # UPDATES
 
+## 3.58.1
+
+- Die Versionsanzeige entspricht wieder dem veröffentlichten Stand.
+- Die CI setzt die Abdeckungsberichte der PHP-Tests auch mit dem neuen PHPUnit-Format zusammen.
+
 ## 3.58.0
 
 - Anmeldetool, ABA, Nachhilfe, Spiele und alle Bereiche von Unterricht Tools verwenden bei aktivierter Admin-Ansicht V4 den gemeinsamen Modulrahmen. Die klassische Ansicht bleibt auswählbar.
