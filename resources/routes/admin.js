@@ -143,7 +143,7 @@ export const routes = [
         props: { section: 'tests', testPage: 'room-plan', roomPlanNumber },
         meta: { capability: 'teaching' },
     })),
-    { path: '/admin/teaching-tools/simulator', component: TeachingTools, props: { section: 'simulator' }, meta: { capability: 'teaching' } },
+    { path: '/admin/teaching-tools/simulator', redirect: '/admin/teaching-tools/multiple-choice', meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/games', component: TeachingTools, props: { section: 'games' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations', component: TeachingTools, props: { section: 'explanations' }, meta: { capability: 'teaching' } },
     { path: '/admin/teaching-tools/explanations/number-systems', component: TeachingTools, props: { section: 'explanations', category: 'number-systems' }, meta: { capability: 'teaching' } },

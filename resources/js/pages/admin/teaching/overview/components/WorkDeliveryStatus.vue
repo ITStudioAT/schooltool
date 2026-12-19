@@ -48,7 +48,6 @@
                     <WorkGradeVisibility v-if="slots.workflow && gradesVisible" mode="notice" :work="work" :disabled="disabled || savingCompletion"
                         class="mt-4" @saved="emit('saved', $event)" />
                     <div class="mt-3"><WorkDispatchLog :work="work" :purposes="['results']" /></div>
-                    <v-btn v-if="selectedStage?.simulation" class="mt-2" variant="text" href="http://127.0.0.1:8025" target="_blank" rel="noopener noreferrer">Simulator-Mailpit öffnen</v-btn>
                 </template>
                 <template v-else>
                     <p v-if="opened !== 'preparation' && opened !== 'collection'" class="mt-3">{{ selectedStage?.count }} von {{ selectedStage?.total }} Personen mit gespeichertem Nachweis.</p>
@@ -136,7 +135,6 @@
                 <WorkPortalSubmissionCopy v-else-if="opened === 'collection' && !selectedStage?.simulation" :work="work" :date="date"
                     :closed="workflowProgress?.portalSubmissionClosed" :recommended="workflowProgress?.portalCopyPending" :disabled="savingCompletion || disabled"
                     @saved="emit('saved', $event)" />
-                <v-btn v-if="opened === 'collection' && selectedStage?.simulation" variant="tonal" prepend-icon="mdi-flask-outline" to="/admin/teaching-tools/simulator">Simulator öffnen</v-btn>
                 <WorkGradingAction v-if="opened === 'evaluation' && !readOnlyAssessment" :work="work" :date="date" :repeat="selectedStage?.complete && !selectedStage?.manuallyCompleted"
                     :disabled="selectedStage?.blocked || savingCompletion || (!stages[0]?.complete && !lastCollectionAt && !hasPortalSubmissions)" />
                 <v-btn v-if="opened === 'publication'" variant="tonal" prepend-icon="mdi-account-check-outline" :disabled="selectedStage?.blocked || savingCompletion" @click="emit('import', work, false, { date }); opened = null">

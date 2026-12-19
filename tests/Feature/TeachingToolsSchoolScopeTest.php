@@ -14,9 +14,7 @@ use App\Models\TeachingExplanationShare;
 use App\Models\User;
 use App\Services\HopperAuthentication;
 use App\Services\ImpersonationSession;
-use App\Services\TeachingSimulationMailpit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Auth;
 use Spatie\Permission\Models\Role;
 
 require_once dirname(__DIR__).'/Support/MultipleChoiceTestDatabase.php';
@@ -82,36 +80,34 @@ function teachingToolsCatalog(User $owner, string $title): McCatalog
     ]);
 }
 
-test('the task simulator accepts only active superadmins in the local environment', function (): void {
+test('the retired simulator redirects teaching users and no longer exposes its own API', function (): void {
     $superAdmin = teachingToolsSchoolAccount('Simulatorschule', role: Role::findOrCreate('super_admin', 'web')->name);
     $path = '/admin/teaching-tools/simulator';
     $api = '/api/admin/teaching-simulator';
-    $startMailpit = "$api/mailpit/start";
-    $this->mock(TeachingSimulationMailpit::class)->shouldReceive('start')->once();
 
-    $this->app->instance('env', 'local');
-    $this->postJson($startMailpit)->assertUnauthorized();
-
-    $this->actingAs($superAdmin)->withoutVite();
-    $this->get($path)->assertOk();
-    $this->getJson($api)->assertOk()->assertJsonPath('works', []);
-    $this->postJson($startMailpit)->assertOk();
-
-    $this->app->instance('env', 'testing');
-    $this->get($path)->assertForbidden();
-    $this->getJson($api)->assertForbidden();
-    $this->postJson($startMailpit)->assertForbidden();
-
-    $this->app->instance('env', 'local');
-    $superAdmin->forceFill(['is_active' => false])->save();
     $this->get($path)->assertRedirect('/admin/login');
-    Auth::forgetGuards();
-    Auth::shouldUse('web');
-    $this->getJson($api)->assertUnauthorized();
-    $this->postJson($startMailpit)->assertUnauthorized();
+
+    $this->app->instance('env', 'local');
+    $this->actingAs($superAdmin)->withoutVite();
+    $this->get($path)->assertRedirect('/admin/teaching-tools/multiple-choice');
+    $this->get('/admin/teaching-tools/multiple-choice')->assertOk();
+    $run = 'test-run';
+    foreach ([
+        ['GET', $api],
+        ['POST', "$api/mailpit/start"],
+        ['POST', "$api/works/1/runs"],
+        ['GET', "$api/runs/$run"],
+        ['POST', "$api/runs/$run/send"],
+        ['POST', "$api/runs/$run/collect"],
+        ['POST', "$api/runs/$run/revise"],
+        ['GET', "$api/runs/$run/file"],
+        ['GET', "$api/runs/$run/download"],
+    ] as [$method, $url]) {
+        $this->json($method, $url)->assertNotFound();
+    }
 });
 
-test('non superadmins cannot open the task simulator or call its actions directly', function (string $role): void {
+test('teaching staff can follow the old bookmark and retain existing simulation-result permissions', function (string $role): void {
     Role::findOrCreate($role, 'web');
     $actor = teachingToolsSchoolAccount('Simulatorschule', role: $role);
     $course = TeachingCourse::factory()->create([
@@ -121,23 +117,7 @@ test('non superadmins cannot open the task simulator or call its actions directl
     $this->app->instance('env', 'local');
     $this->actingAs($actor)->withoutVite();
     $this->get('/admin/teaching-tools/tests')->assertOk();
-    $this->get('/admin/teaching-tools/simulator')->assertForbidden();
-
-    $api = '/api/admin/teaching-simulator';
-    $run = 'test-run';
-    foreach ([
-        ['GET', $api],
-        ['POST', "$api/mailpit/start"],
-        ['POST', "$api/works/{$work->id}/runs"],
-        ['GET', "$api/runs/$run"],
-        ['POST', "$api/runs/$run/send"],
-        ['POST', "$api/runs/$run/collect"],
-        ['POST', "$api/runs/$run/revise"],
-        ['GET', "$api/runs/$run/file"],
-        ['GET', "$api/runs/$run/download"],
-    ] as [$method, $url]) {
-        $this->json($method, $url)->assertForbidden();
-    }
+    $this->get('/admin/teaching-tools/simulator')->assertRedirect('/admin/teaching-tools/multiple-choice');
 
     $this->postJson("/api/admin/teaching/course_works/{$work->id}/dropbox/import", [
         'simulation' => true, 'results_only' => true,

@@ -202,7 +202,7 @@ it('updates the Unterricht collection indicator and simulator time after an expl
             expect(student.text()).toContain('MC-TestKein MC-Test')
         }
         expect(wrapper.get('[role="dialog"]').text()).toContain('Simulator: 24.10.2026, 17:35 Uhr')
-        expect(wrapper.get('[role="dialog"]').text()).toContain('Simulator öffnen')
+        expect(wrapper.get('[role="dialog"]').text()).not.toContain('Simulator öffnen')
         expect(wrapper.get('[role="dialog"]').text()).not.toContain('Erneut einsammeln')
         await wrapper.get('[data-workflow-stage="evaluation"]').trigger('click')
         expect(wrapper.get('[aria-label="Testbewertungen"]').text()).toContain('Person Eins')

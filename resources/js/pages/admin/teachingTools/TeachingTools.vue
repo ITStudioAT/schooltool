@@ -45,8 +45,6 @@
                         <span class="teaching-nav__button-title">Erklärungen</span>
                     </span>
                 </v-btn>
-                <v-btn v-if="simulatorAvailable" value="simulator" to="/admin/teaching-tools/simulator" prepend-icon="mdi-flask-outline"
-                    :aria-pressed="section === 'simulator'" class="teaching-nav__button">Aufgaben-Simulator</v-btn>
             </v-btn-toggle>
         </v-sheet>
         <div v-if="filterApplies" class="teaching-school-filter mb-3">
@@ -64,11 +62,6 @@
             <TeachingTests v-if="section === 'tests'" :key="accountKey" :page="testPage" :room-plan-number="roomPlanNumber" :v4="v4Workspace" />
             <TeachingGames v-else-if="section === 'games'" :key="accountKey" :game="game" :v4="v4Workspace" />
             <TeachingExplanations v-else-if="section === 'explanations'" :key="accountKey" :category="category" :explanation="explanation" :v4="v4Workspace" />
-            <template v-else-if="section === 'simulator'">
-                <TeachingSimulation v-if="simulatorAvailable" :v4="v4Workspace" />
-                <v-alert v-else-if="isSuperAdmin" type="info" variant="tonal">Der Aufgaben-Simulator ist nur in der lokalen Testumgebung verfügbar.</v-alert>
-                <v-alert v-else type="warning" variant="tonal">Für den Aufgaben-Simulator ist die Superadmin-Rolle erforderlich.</v-alert>
-            </template>
             <MultipleChoiceWorkspace v-else :key="accountKey" :v4="v4Workspace" />
         </template>
     </v-container>
@@ -83,14 +76,11 @@ import AdminPageHeader from '@/pages/admin/components/AdminPageHeader.vue'
 import MultipleChoiceWorkspace from './MultipleChoiceWorkspace.vue'
 import TeachingGames from './TeachingGames.vue'
 import TeachingExplanations from './TeachingExplanations.vue'
-import TeachingSimulation from './TeachingSimulation.vue'
 import TeachingTests from './TeachingTests.vue'
 import { teachingToolsSchoolsKey } from './teachingToolsSchools'
 
 const admin = useAdminStore()
 const route = useRoute()
-const isSuperAdmin = computed(() => admin.config?.roles?.includes('super_admin'))
-const simulatorAvailable = computed(() => isSuperAdmin.value && admin.config?.teaching_email_delivery?.mode === 'mailpit')
 
 const props = defineProps({
     section: { type: String, default: 'multiple-choice' },

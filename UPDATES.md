@@ -1,5 +1,11 @@
 # UPDATES
 
+## 3.58.2
+
+- Das Datenbank-Labor erklärt Grundlagen, Tabellenentwurf und Selektionsabfragen anhand eines Geräteverleihs. Die Übungen zeigen unter anderem Datensätze, Datentypen sowie Primär- und Fremdschlüssel.
+- Das Datenbank-Labor richtet seine Animationen nach der Systemeinstellung für reduzierte Bewegung.
+- Der Aufgaben-Simulator wurde aus Unterricht Tools entfernt. Der bisherige Link führt zu „Multiple Choice“. Die gemeinsamen Unterrichtsfunktionen können vorhandene Simulationsnachweise weiterhin anzeigen.
+
 ## 3.58.1
 
 - Die Versionsanzeige entspricht wieder dem veröffentlichten Stand.

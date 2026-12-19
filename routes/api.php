@@ -129,7 +129,6 @@ use App\Http\Controllers\Admin\Teaching\WorkGradeVisibilityController;
 use App\Http\Controllers\Admin\Teaching\WorkResultNotificationController;
 use App\Http\Controllers\Admin\Teaching\WorkSubmissionController;
 use App\Http\Controllers\Admin\TeachingExplanationController;
-use App\Http\Controllers\Admin\TeachingSimulationController;
 use App\Http\Controllers\Admin\TwoFactorAuthenticationController;
 use App\Http\Controllers\Admin\TwoFactorChallengeController;
 use App\Http\Controllers\Admin\UserController;
@@ -280,21 +279,6 @@ Route::middleware(['api', 'throttle:global', 'throttle:api'])->group(function ()
 
     /***** ADMIN ROUTES *****/
     Route::get('/admin/config', [AdminController::class, 'config']);
-
-    Route::prefix('/admin/teaching-simulator')->middleware([
-        'auth:sanctum', 'api-allowed:scope:super_admin_access',
-        'tool-licensed:Lehrertool,auto,scope:super_admin_access',
-    ])->name('admin.teaching-simulator.')->group(function (): void {
-        Route::post('/mailpit/start', [TeachingSimulationController::class, 'startMailpit'])->name('start-mailpit');
-        Route::get('/', [TeachingSimulationController::class, 'index'])->name('index');
-        Route::post('/works/{course_work}/runs', [TeachingSimulationController::class, 'store'])->name('store');
-        Route::get('/runs/{run}', [TeachingSimulationController::class, 'show'])->name('show');
-        Route::post('/runs/{run}/send', [TeachingSimulationController::class, 'send'])->name('send');
-        Route::post('/runs/{run}/collect', [TeachingSimulationController::class, 'collect'])->name('collect');
-        Route::post('/runs/{run}/revise', [TeachingSimulationController::class, 'revise'])->name('revise');
-        Route::get('/runs/{run}/file', [TeachingSimulationController::class, 'file'])->name('file');
-        Route::get('/runs/{run}/download', [TeachingSimulationController::class, 'download'])->name('download');
-    });
 
     Route::prefix('/admin/teaching-explanations')->middleware([
         EnsureTeachingExplanationSharingEnabled::class,

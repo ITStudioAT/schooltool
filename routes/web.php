@@ -201,11 +201,7 @@ Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
         'tool-licensed:Lehrertool,auth,scope:tool_web_access',
     ]);
 
-    Route::get('/admin/teaching-tools/simulator', function (): View {
-        abort_unless(app()->isLocal() && auth()->user()?->hasRole('super_admin') && auth()->user()->is_active, 403);
-
-        return view('spa::admin');
-    })->middleware([
+    Route::get('/admin/teaching-tools/simulator', fn () => redirect('/admin/teaching-tools/multiple-choice'))->middleware([
         'auth:sanctum',
         'web-allowed:scope:tool_web_access',
         'tool-licensed:Lehrertool,auth,scope:tool_web_access',

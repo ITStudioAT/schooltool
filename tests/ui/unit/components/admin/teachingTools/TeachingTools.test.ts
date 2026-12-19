@@ -23,7 +23,6 @@ beforeEach(() => {
     vi.stubGlobal('axios', {
         get: vi.fn(async (url: string) => {
             if (url === examsEndpoint) return { data: networkExamSettings }
-            if (url === simulatorEndpoint) return { data: { works: [], runs: [] } }
             if (url === '/api/admin/teaching-tools/tests/networks/device-questions') return { data: { questions: [], devices: [] } }
             if (url === '/api/admin/teaching-tools/tests/networks/additional-questions') return { data: [] }
             return { data: {} }
@@ -110,9 +109,39 @@ async function measureRoomPlan(wrapper) {
 }
 
 describe('Teaching tools navigation', () => {
+    it('teaches database keys and selection with the same device records', async () => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+
+        await lab.get('.search-line button').trigger('click')
+        expect(lab.get('.search-result').text()).toContain('Standort: Medienraum')
+
+        const steps = lab.get('[aria-label="Lernschritte"]')
+        await steps.findAll('button')[2].trigger('click')
+        const answers = lab.get('fieldset')
+        const next = lab.get('.lesson-actions button.primary')
+        expect(answers.get('legend').text()).toBe('Welche Spalte unterscheidet die beiden Mikrofone?')
+        expect(lab.text()).toContain('Zwei Schlüsselfelder')
+        expect(next.attributes('disabled')).toBeDefined()
+        await answers.findAll('button')[0].trigger('click')
+        expect(next.attributes('disabled')).toBeDefined()
+        await answers.findAll('button')[1].trigger('click')
+        expect(next.attributes('disabled')).toBeUndefined()
+
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
+        await steps.findAll('button')[3].trigger('click')
+        const filters = lab.get('[aria-label="Abfrage ausprobieren"]').findAll('select')
+        await filters[0].setValue('Ton')
+        await filters[1].setValue('250')
+        await filters[2].setValue('names')
+        expect(lab.get('[aria-label="SQL-Abfrage"]').text()).toMatch(/SELECT name\s+FROM geraet\s+WHERE kategorie = 'Ton' AND gewicht_g <= 250/)
+        expect(lab.get('.challenge-status').text()).toContain('Gelöst')
+        expect(lab.get('.query-tables').findAll('table')[1].get('tbody').text()).toBe('Audio-Recorder')
+    })
+
     it.each([false, true])('uses one module navigation on every reachable section (V4 = %s)', async (v4) => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools', 'mailpit', undefined, ['super_admin'], v4)
-        const moduleRoutes = routes.filter(route => route.path.startsWith('/admin/teaching-tools/') && !route.path.includes('/:probe'))
+        const moduleRoutes = routes.filter(route => route.path.startsWith('/admin/teaching-tools/') && !route.redirect && !route.path.includes('/:probe'))
 
         for (const { path } of moduleRoutes) {
             await router.push(path)
@@ -782,29 +811,14 @@ describe('Teaching tools navigation', () => {
         expect(reopened.find(`[aria-label="${cable}"]`).exists()).toBe(false)
     })
 
-    it('keeps the local-only simulator out of Office navigation and explains direct links without contacting Mailpit', async () => {
-        const { wrapper } = await renderTools('/admin/teaching-tools/simulator', 'office_outlook', 1, ['super_admin'])
-        expect(wrapper.find('a[href="/admin/teaching-tools/simulator"]').exists()).toBe(false)
-        expect(wrapper.text()).toContain('nur in der lokalen Testumgebung verfügbar')
-        expect(axios.get).not.toHaveBeenCalledWith(simulatorEndpoint)
-    })
+    it.each([false, true])('redirects the old simulator URL and omits the entry even with local Mailpit (V4 = %s)', async (v4) => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/simulator', 'mailpit', 1, ['super_admin'], v4)
+        const navigation = wrapper.get('.teaching-nav')
 
-    it('shows and opens the simulator only for superadmins in the local test environment', async () => {
-        const path = '/admin/teaching-tools/simulator'
-        const localTeacher = await renderTools('/admin/teaching-tools/tests', 'mailpit', 1, ['teacher'])
-        expect(localTeacher.wrapper.find(`a[href="${path}"]`).exists()).toBe(false)
-        expect(localTeacher.wrapper.find('a[href="/admin/teaching-tools/games"]').exists()).toBe(true)
-        await localTeacher.router.push(path)
-        await flushPromises()
-        expect(localTeacher.wrapper.text()).toContain('Superadmin-Rolle erforderlich')
+        expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/multiple-choice')
+        expect(navigation.findAll('a').map(link => link.text())).toEqual(['Multiple Choice', 'Tests', 'Spiele', 'Erklärungen'])
+        expect(wrapper.find('[data-test="mc-workspace"]').exists()).toBe(true)
         expect(axios.get).not.toHaveBeenCalledWith(simulatorEndpoint)
-
-        const localAdmin = await renderTools('/admin/teaching-tools/tests', 'mailpit', 2, ['super_admin'])
-        await localAdmin.wrapper.get(`a[href="${path}"]`).trigger('click')
-        await flushPromises()
-        expect(localAdmin.router.currentRoute.value.path).toBe(path)
-        expect(localAdmin.wrapper.get('h1').text()).toBe('Aufgaben-Simulator')
-        expect(axios.get).toHaveBeenCalledWith(simulatorEndpoint)
     })
     it('keeps Multiple Choice as the default and opens the existing workspace', async () => {
         const { wrapper, router } = await renderTools('/admin/teaching-tools')
@@ -1455,141 +1469,131 @@ describe('Teaching tools navigation', () => {
         expect(window.axios.post).not.toHaveBeenCalled()
     })
 
-    it('builds a library table before moving forward to selection queries and back', async () => {
-        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations')
-        const entry = wrapper.get('[aria-label="Datenbank Labor öffnen"]')
-        expect(entry.get('h2').text()).toBe('Datenbank Labor')
-        await entry.trigger('click')
+    it.each([['classic', false], ['V4', true]] as const)('teaches table concepts and relations through the device inventory in %s', async (_view, tileNavigation) => {
+        const { wrapper, router } = await renderTools('/admin/teaching-tools/explanations', 'mailpit', undefined, ['teacher'], tileNavigation)
+        await wrapper.get('[aria-label="Datenbank Labor öffnen"]').trigger('click')
         await flushPromises()
         expect(router.currentRoute.value.path).toBe('/admin/teaching-tools/explanations/databases')
 
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
-        const expectedColumns = [
-            'id', 'titel', 'hauptautor', 'kategorie', 'seiten', 'anschaffungsdatum', 'harter_einband', 'anschaffungspreis',
-        ]
-
-        expect(lab.get('h2').text()).toBe('Was steht auf dem Zettel?')
-        expect(lab.text()).toContain('Comic · 96 Seiten')
-        expect(lab.findAll('a')).toHaveLength(0)
+        expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
+        expect(button('Zurück').attributes()).toHaveProperty('disabled')
+        expect(lab.get('table').findAll('th').map(cell => cell.text())).toEqual(['Nr.', 'Gerät', 'Standort'])
+        expect(lab.find('.marked-row').exists()).toBe(false)
+        await button('Gerät 102 suchen').trigger('click')
+        expect(lab.get('.marked-row').findAll('td').map(cell => cell.text())).toEqual(['102', 'Handmikrofon', 'Medienraum'])
+        expect(lab.get('.marked-field').text()).toBe('Medienraum')
+        expect(lab.get('[role="status"]').text()).toContain('Standort: Medienraum')
         await button('Weiter').trigger('click')
-        expect(lab.get('h2').text()).toBe('Ein Feld für jede Angabe')
-        for (const [heading, type, explanation, examples, answer] of [
-            ['Wörter und Namen', 'VARCHAR(160)', 'Auch Leerzeichen zählen mit.', ["'Mira Stern'", "'Leo Funke'"], null],
-            ['Seiten lassen sich zählen', 'SMALLINT UNSIGNED', 'von 0 bis 65.535', ['96', '224'], 'SMALLINT UNSIGNED'],
-            ['Wann kam das Buch dazu?', 'DATE', 'einen Kalendertag ohne Uhrzeit', ["'2024-09-16'", "'2025-01-13'"], null],
-            ['Ist der Einband hart?', 'BOOLEAN', '1 für Ja und 0 für Nein', ['0', '1'], null],
-            ['Was hat das Exemplar gekostet?', 'DECIMAL(7,2)', 'Bis zu fünf Stellen vor dem Komma',
-                ['12.50', '19.90', '99999.99'], 'Zwei Stellen nach dem Komma'],
-        ] as const) {
-            await button('Weiter').trigger('click')
-            expect(lab.get('h2').text()).toBe(heading)
-            expect(lab.text()).toContain(type)
-            expect(lab.get('[aria-label="Bedeutung des Datentyps"]').text()).toContain(explanation)
-            expect(lab.findAll('dd code').map(value => value.text())).toEqual(expect.arrayContaining(examples))
-            if (answer) await button(answer).trigger('click')
-        }
-        expect(lab.text()).toContain('99.999,99 €')
+        expect(lab.get('h2').text()).toBe('Tabelle, Datensatz, Spalte und Feld')
+        expect(lab.find('[aria-label="Tabellenbegriffe"] button[aria-pressed="true"]').exists()).toBe(false)
+        expect(lab.find('.marked-row').exists()).toBe(false)
+        await button('Datensatz').trigger('click')
+        expect(lab.get('[aria-label="Tabellenbegriffe"] button[aria-pressed="true"]').text()).toBe('Datensatz')
+        expect(lab.get('tr.marked-row').text()).toContain('Handmikrofon')
+        await button('Spalte').trigger('click')
+        expect(lab.get('th.marked-axis').text()).toBe('gewicht_g')
+        await button('Feld').trigger('click')
+        expect(lab.get('td.marked-field').text()).toBe('280')
         await button('Weiter').trigger('click')
+        expect(button('Weiter').attributes()).toHaveProperty('disabled')
         expect(lab.get('h2').text()).toBe('Was ist ein Primärschlüssel?')
-        expect(lab.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
-            ['101', 'Mondpost', 'Mira Stern'], ['102', 'Mondpost', 'Mira Stern'],
+        const compositeKeyExample = lab.findAll('table').find(table => table.get('caption').text().startsWith('ausleihposition'))!
+        expect(compositeKeyExample.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
+            ['17', '102'], ['17', '103'], ['18', '102'],
         ])
-        const keyDefinition = lab.get('[aria-label="Primärschlüssel und Datentyp der ID"]').text()
-        expect(keyDefinition).toContain('Jede Zeile braucht eine ausgefüllte ID.')
-        expect(keyDefinition).toContain('nur einmal vorkommen')
-        await button('titel').trigger('click')
-        expect(lab.get('[role="status"]').text()).toContain('Beide Exemplare heißen Mondpost')
+        await button('Zurück').trigger('click')
+        expect(lab.find('[aria-label="Tabellenbegriffe"] button[aria-pressed="true"]').exists()).toBe(false)
+        await button('Weiter').trigger('click')
+        await button('name').trigger('click')
+        expect(lab.get('[role="status"]').text()).toContain('Beide heißen Handmikrofon')
+        expect(button('Weiter').attributes()).toHaveProperty('disabled')
         await button('id').trigger('click')
-        expect(lab.get('[role="status"]').text()).toContain('Die IDs 101 und 102 unterscheiden die Exemplare')
-        await button('Wiederholen').trigger('click')
-        expect(lab.get('h2').text()).toBe('Was ist ein Primärschlüssel?')
         await button('Weiter').trigger('click')
-        expect(lab.get('h2').text()).toBe('Der Bauplan für die Tabelle')
-        expect(lab.text()).toContain('PRIMARY KEY')
-        expect(lab.find('table').exists()).toBe(false)
-        await button('Weiter').trigger('click')
-        const catalog = lab.get('table')
-        expect(catalog.findAll('th').map(cell => cell.text())).toEqual(expectedColumns)
-        expect(lab.findAll('tbody tr')).toHaveLength(5)
-        expect(catalog.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual([
-            '101', 'Mondpost', 'Mira Stern', 'Comic', '96', '2024-09-16', '0', '12.50',
-        ])
-        await button('Zu den Selektionsabfragen').trigger('click')
-        expect(lab.get('pre').text()).toContain('SELECT *')
-        expect(lab.get('pre').text()).not.toContain('WHERE')
-        expect(lab.get('table').text()).toBe(catalog.text())
-        await button('Zurück').trigger('click')
-        expect(lab.get('h2').text()).toBe('Der Katalog steht')
-    })
-
-    it.each([['classic', false], ['V4', true]] as const)('requires a correct answer on the normal forward path in %s', async (_view, tileNavigation) => {
-        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases', 'mailpit', undefined, ['teacher'], tileNavigation)
-        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
-        const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
-        const questionStep = 'button[aria-label="Schritt 7: Was hat das Exemplar gekostet?"]'
-
-        await lab.get(questionStep).trigger('click')
-        expect(button('Weiter').attributes()).toHaveProperty('disabled')
-        await button('Zwei Ziffern insgesamt').trigger('click')
-        expect(lab.get('[role="status"]').text()).toContain('Die erste Zahl, 7')
-        expect(button('Weiter').attributes()).toHaveProperty('disabled')
-        await button('Zwei Stellen nach dem Komma').trigger('click')
-        expect(lab.get('[role="status"]').text()).toContain('50 Cent')
-        expect(button('Weiter').attributes()).not.toHaveProperty('disabled')
-
-        await button('Weiter').trigger('click')
-        expect(button('Weiter').attributes()).toHaveProperty('disabled')
+        expect(lab.get('h2').text()).toBe('Wie hängen Tabellen zusammen?')
+        expect(lab.findAll('table')[0].findAll('th').map(cell => cell.text())).toEqual(['id', 'name', 'standort_id'])
+        expect(lab.get('[role="status"]').text()).toContain('Medienraum')
+        await button('Gerät 103').trigger('click')
+        expect(lab.get('[role="status"]').text()).toContain('Studio')
+        expect(lab.findAll('td.marked-field').map(cell => cell.text())).toEqual(['2', '2'])
+        await button('Zum Tabellenentwurf').trigger('click')
+        expect(lab.get('h2').text()).toBe('Vom Geräteetikett zur Tabelle')
         await button('Zurück').trigger('click')
         await button('Wiederholen').trigger('click')
-        expect(button('Zwei Stellen nach dem Komma').attributes('aria-pressed')).toBe('true')
-        expect(button('Weiter').attributes()).not.toHaveProperty('disabled')
-
-        await lab.get('button[aria-label="Schritt 10: Der Katalog steht"]').trigger('click')
-        expect(lab.get('h2').text()).toBe('Der Katalog steht')
-        await button('Zu den Selektionsabfragen').trigger('click')
-        await lab.get('button[aria-label="Schritt 4: Finde das richtige Buch"]').trigger('click')
-        await button('Von vorne beginnen').trigger('click')
-        await lab.get(questionStep).trigger('click')
-        expect(button('Weiter').attributes()).toHaveProperty('disabled')
+        expect(button('Gerät 103').attributes('aria-pressed')).toBe('true')
         expect(window.axios.post).not.toHaveBeenCalled()
     })
 
-    it('changes result rows with WHERE and result columns with SELECT', async () => {
+    it('demonstrates types before showing the complete schema and inventory', async () => {
         const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
         const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
         const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[1].trigger('click')
+        await button('Weiter').trigger('click')
+        expect(lab.text()).toContain('VARCHAR(80)')
+        expect(lab.text()).toContain('65.535')
+        await button('SMALLINT UNSIGNED').trigger('click')
+        await button('Weiter').trigger('click')
+        expect(lab.text()).toContain("'2025-09-14'")
+        expect(lab.text()).toContain('BOOLEAN')
+        await button('Weiter').trigger('click')
+        expect(lab.text()).toContain('DECIMAL(7,2)')
+        expect(lab.text()).toContain('99.999,99 €')
+        await button('Zwei Ziffern insgesamt').trigger('click')
+        expect(button('Weiter').attributes()).toHaveProperty('disabled')
+        await button('Zwei Stellen nach dem Komma').trigger('click')
+        await button('Weiter').trigger('click')
+        expect(lab.get('h2').text()).toBe('Der Bauplan der Tabelle')
+        const columns = ['id', 'name', 'kategorie', 'gewicht_g', 'seit', 'verfuegbar', 'leihgebuehr']
+        expect(lab.findAll('tbody tr').map(row => row.get('td').text())).toEqual(columns)
+        await button('Weiter').trigger('click')
+        expect(lab.findAll('th').map(cell => cell.text())).toEqual(columns)
+        expect(lab.findAll('tbody tr')).toHaveLength(5)
+        expect(lab.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual([
+            '101', 'Kompaktkamera', 'Bild', '390', '2025-09-10', '1', '8.00',
+        ])
+        await button('Zu den Selektionsabfragen').trigger('click')
+        expect(lab.get('pre').text()).toContain('SELECT *')
+        expect(lab.get('pre').text()).toContain('FROM geraet')
+        expect(lab.get('pre').text()).not.toContain('WHERE')
+        expect(lab.findAll('th').map(cell => cell.text())).toEqual(columns)
+        await button('Zurück').trigger('click')
+        expect(lab.get('h2').text()).toBe('Datensätze im Gerätebestand')
+    })
 
-        const chapters = lab.get('[aria-label="Lernteile"]')
-        await chapters.findAll('button').find(item => item.text().startsWith('2Selektionsabfragen'))!.trigger('click')
-        await lab.get('button[aria-label="Schritt 4: Finde das richtige Buch"]').trigger('click')
-        const [category, pages, output] = lab.findAll('select')
-        await pages.setValue('150')
-        await output.setValue('titles')
-
+    it('filters device records and projects columns with consistent SQL and results', async () => {
+        const { wrapper } = await renderTools('/admin/teaching-tools/explanations/databases')
+        const lab = wrapper.get('article[aria-labelledby="database-lab-title"]')
+        const button = (label: string) => lab.findAll('button').find(item => item.text().trim() === label)!
+        await lab.get('[aria-label="Lernteile"]').findAll('button')[2].trigger('click')
+        await lab.get('[aria-label="Lernschritte"]').findAll('button')[3].trigger('click')
+        const [category, weight, output] = lab.findAll('select')
         const result = () => lab.findAll('table').at(-1)!
-        expect(lab.get('pre').text()).toContain("WHERE kategorie = 'Comic' AND seiten >= 150")
-        expect(result().findAll('th').map(cell => cell.text())).toEqual(['titel'])
-        expect(result().findAll('tbody td').map(cell => cell.text())).toEqual(['Tiefsee-Team'])
-        expect(lab.text()).toContain('Gelöst!')
+
+        await category.setValue('Ton')
+        await weight.setValue('250')
+        await output.setValue('names')
+        expect(lab.get('pre').text()).toContain("WHERE kategorie = 'Ton' AND gewicht_g <= 250")
+        expect(result().findAll('th').map(cell => cell.text())).toEqual(['name'])
+        expect(result().findAll('tbody td').map(cell => cell.text())).toEqual(['Audio-Recorder'])
+        expect(lab.text()).toContain('Gelöst')
 
         await output.setValue('details')
-        expect(result().findAll('th').map(cell => cell.text())).toEqual(['titel', 'seiten'])
-        expect(result().findAll('tbody td').map(cell => cell.text())).toEqual(['Tiefsee-Team', '160'])
+        expect(result().findAll('tbody td').map(cell => cell.text())).toEqual(['Audio-Recorder', '190'])
         await output.setValue('all')
         expect(lab.get('pre').text()).toContain('SELECT *')
         expect(result().findAll('tbody td').map(cell => cell.text())).toEqual([
-            '104', 'Tiefsee-Team', 'Jana Welle', 'Comic', '160', '2025-02-10', '1', '15.00',
+            '104', 'Audio-Recorder', 'Ton', '190', '2025-10-13', '1', '6.50',
         ])
-        await pages.setValue('400')
-        expect(result().text()).toContain('0 von 5 Zeilen')
-        expect(result().text()).toContain('Kein Buch erfüllt die Bedingung')
+        await weight.setValue('100')
+        expect(result().text()).toContain('Keine passenden Datensätze')
         await category.setValue('')
-        await pages.setValue('0')
+        await weight.setValue('0')
         expect(lab.get('pre').text()).not.toContain('WHERE')
         expect(result().findAll('tbody tr')).toHaveLength(5)
         await button('Von vorne beginnen').trigger('click')
-        expect(lab.get('h2').text()).toBe('Was steht auf dem Zettel?')
+        expect(lab.get('h2').text()).toBe('Was ist eine Datenbank?')
     })
 
     it('keeps new books, edits and confirmed deletions after a fresh load', async () => {

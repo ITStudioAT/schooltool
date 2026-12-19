@@ -31,7 +31,6 @@ describe('Admin app navigation', () => {
         ['/admin/teaching-tools/explanations', 'Erklärungen'],
         ['/admin/teaching-tools/explanations/databases', 'Erklärungen'],
         ['/admin/teaching-tools/explanations/table-design', 'Erklärungen'],
-        ['/admin/teaching-tools/simulator', 'Aufgaben-Simulator'],
     ])(
         'provides the version 4 shell heading on %s',
         (path, title) => {

@@ -11,7 +11,6 @@ const teachingSectionTitles = {
     'teaching-tools-tests': 'Tests',
     'teaching-tools-games': 'Spiele',
     'teaching-tools-explanations': 'Erklärungen',
-    'teaching-tools-simulator': 'Aufgaben-Simulator',
 }
 
 const moduleSurfaceTitles = {

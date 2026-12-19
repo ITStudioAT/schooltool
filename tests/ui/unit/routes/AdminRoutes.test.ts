@@ -11,7 +11,6 @@ describe('admin routes', () => {
         ['/admin/teaching-tools/tests/networks/build-network/room-plan/1', { section: 'tests', testPage: 'room-plan', roomPlanNumber: 1 }],
         ['/admin/teaching-tools/tests/networks/device-questions', { section: 'tests', testPage: 'device-questions' }],
         ['/admin/teaching-tools/tests/networks/additional-questions', { section: 'tests', testPage: 'additional-questions' }],
-        ['/admin/teaching-tools/simulator', { section: 'simulator' }],
         ['/admin/teaching-tools/games', { section: 'games' }],
         ['/admin/teaching-tools/explanations', { section: 'explanations' }],
         ['/admin/teaching-tools/explanations/number-systems', { section: 'explanations', category: 'number-systems' }],
@@ -39,6 +38,13 @@ describe('admin routes', () => {
         expect(resolveAdminRouteAccess(resolvedRoute.path)).toEqual({ public: false, capability: 'teaching' })
         expect(routes.find((route) => route.path === '/admin/teaching-tools')?.redirect)
             .toBe('/admin/teaching-tools/multiple-choice')
+    })
+
+    it('redirects the former simulator address to the teaching tools entry', () => {
+        const path = '/admin/teaching-tools/simulator'
+
+        expect(router.resolve(path).matched[0].redirect).toBe('/admin/teaching-tools/multiple-choice')
+        expect(resolveAdminRouteAccess(path)).toEqual({ public: false, capability: 'teaching' })
     })
 
     it('protects the standalone groups page with its dedicated capability', () => {
