@@ -58,7 +58,9 @@
                                             period.unknown ? `${period.unknown} ohne vollständige Uhrzeit` : '',
                                             courseUnitCounts.note,
                                         ].filter(Boolean).join(' · ')">
-                                        {{ period.label }}: <strong>{{ period.past }}/{{ period.future }}</strong>
+                                        {{ period.label }}:
+                                        <strong aria-hidden="true"><span class="teaching-context__count--past">{{ period.past }}</span>/<span class="teaching-context__count--future">{{ period.future }}</span></strong>
+                                        <span class="d-sr-only">{{ period.past }} beendet, {{ period.future }} bevorstehend</span>
                                     </div>
                                 </div>
                             </div>
@@ -1415,6 +1417,8 @@ export default {
 .teaching-context__progress-label { font-size: 0.78rem; font-weight: 700; }
 .teaching-context__semester { font-size: 0.72rem; color: #65716c; }
 .teaching-context__course-period { font-size: 0.78rem; line-height: 1.4; white-space: nowrap; }
+.teaching-context__count--past { color: #166534; }
+.teaching-context__count--future { color: #b91c1c; }
 .teaching-context__progress-track {
     position: relative;
     margin-top: 10px;

@@ -56,6 +56,7 @@ function mountCurriculumDetail(curriculumOverrides: Record<string, unknown> = {}
                 'v-chip': { template: '<span><slot /></span>' },
                 'v-dialog': { template: '<div><slot /></div>' },
                 'v-divider': { template: '<hr />' },
+                'v-form': { template: '<form><slot /></form>' },
                 'v-icon': { template: '<i><slot /></i>' },
                 'v-list': { template: '<div><slot /></div>' },
                 'v-list-item': { template: '<div><slot /></div>' },
@@ -65,6 +66,7 @@ function mountCurriculumDetail(curriculumOverrides: Record<string, unknown> = {}
                 'v-sheet': { template: '<div v-bind="$attrs"><slot /></div>' },
                 'v-spacer': { template: '<div />' },
                 'v-text-field': { template: '<input />' },
+                'v-textarea': { template: '<textarea />' },
             },
         },
     })
@@ -81,7 +83,7 @@ describe('CurriculumDetail content-only curriculum editor', () => {
         openMaterialAttachmentDialogSpy.mockRestore()
     })
 
-    it('shows topics and their units without the removed calendar assignment UI', () => {
+    it('shows topics and their units without the removed calendar assignment UI', async () => {
         const wrapper = mountCurriculumDetail({
             topics: [
                 {
@@ -105,7 +107,9 @@ describe('CurriculumDetail content-only curriculum editor', () => {
         })
 
         expect(wrapper.find('.curriculum-detail__topic-list').text()).toContain('Grammatik')
-        expect(wrapper.find('.curriculum-detail__unit-list').text()).toContain('Satzbau')
+        expect(wrapper.find('.curriculum-detail__unit-list').exists()).toBe(false)
+        await wrapper.get('.curriculum-detail__topic-open').trigger('click')
+        expect(wrapper.get('.curriculum-detail__unit-list').text()).toContain('Satzbau')
         expect(wrapper.find('.curriculum-detail__calendar').exists()).toBe(false)
     })
 
@@ -201,7 +205,7 @@ describe('CurriculumDetail content-only curriculum editor', () => {
 
         expect((wrapper.vm as any).curriculumTopics).toHaveLength(1)
         expect((wrapper.vm as any).curriculumUnitCount).toBe(0)
-        expect(wrapper.find('.curriculum-detail__preview-summary').text()).toBe('1 Themen · 0 Einheiten')
+        expect(wrapper.get('.curriculum-detail__summary').text()).toBe('1 Themen · 0 Einheiten')
     })
 
     it('selects and clears a unit from the content hierarchy', async () => {
@@ -221,7 +225,8 @@ describe('CurriculumDetail content-only curriculum editor', () => {
             ],
         })
 
-        const unit = wrapper.find('.curriculum-detail__unit-item')
+        await wrapper.get('.curriculum-detail__topic-open').trigger('click')
+        const unit = wrapper.get('.curriculum-detail__unit-item')
         await unit.trigger('click')
         await nextTick()
 
@@ -232,5 +237,10 @@ describe('CurriculumDetail content-only curriculum editor', () => {
         await nextTick()
 
         expect((wrapper.vm as any).selectedUnitId).toBeNull()
+        expect(wrapper.get('.curriculum-detail__unit-section-title').text()).toBe('1. Grundlagen')
+        await wrapper.get('.curriculum-detail__back-to-topics').trigger('click')
+
+        expect(wrapper.find('.curriculum-detail__unit-section').exists()).toBe(false)
+        expect(wrapper.get('.curriculum-detail__topic-list').text()).toContain('Grundlagen')
     })
 })

@@ -115,7 +115,7 @@ export default {
         },
         updateCurriculum(curriculum) {
             if (!this.selectedCurriculum || this.selectedCurriculum.id !== curriculum.id) return
-            this.selectedCurriculum = curriculum
+            this.selectedCurriculum = { ...this.selectedCurriculum, ...curriculum }
             this.setCurriculumQuery(curriculum?.id ?? null)
         },
         closeCurriculum() {
@@ -155,7 +155,7 @@ export default {
                 return
             }
 
-            if (Number(this.selectedCurriculum?.id || 0) === normalizedId) {
+            if (Number(this.selectedCurriculum?.id || 0) === normalizedId && this.selectedCurriculum.unit_files != null) {
                 this.isResolvingCurriculum = false
                 return
             }

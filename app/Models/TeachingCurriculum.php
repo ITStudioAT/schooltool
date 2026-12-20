@@ -22,6 +22,7 @@ class TeachingCurriculum extends Model
         'user_id',
         'title',
         'description',
+        'notes',
         'is_finished',
         'export_key',
         'topics',
@@ -29,6 +30,7 @@ class TeachingCurriculum extends Model
 
     protected $hidden = [
         'semester_count',
+        'notes',
     ];
 
     protected static function booted(): void

@@ -115,7 +115,6 @@ describe('CourseDates course-specific schema', () => {
         expect(source).toContain('0 0 7px rgba(var(--v-theme-error), 0.3)')
         expect(source).toContain('.course-date-adopt-btn :deep(.v-icon) {\n    font-size: 15px;')
         expect(source).toContain('.course-date-adopt-btn:hover {')
-        expect(source).toContain('.course-date-curriculum-inline {\n    margin-top: -2px;\n    padding-bottom: 5px;')
         expect(source).toContain('.course-date-curriculum-stack {\n    display: flex;\n    flex-direction: column;\n    gap: 5px;')
         expect(source).toContain('@click.stop="linkSelectedDateAndCurriculumItem"')
         expect(source).not.toContain('course-date-curriculum-connector__button--linked')
@@ -295,7 +294,7 @@ describe('CourseDates course-specific schema', () => {
 
     it('allows selecting a course date by clicking its assigned curriculum list', () => {
         const source = readFileSync(resolve('resources/js/pages/admin/teaching/overview/components/CourseDates.vue'), 'utf8')
-        const assignedCurriculumListStart = source.indexOf('class="course-date-curriculum-inline pl-1 pr-2"')
+        const assignedCurriculumListStart = source.indexOf('v-if="courseDateAdoptedMaterials(courseDate).length"')
         const assignedCurriculumListEnd = source.indexOf('<div class="course-date-curriculum-stack">', assignedCurriculumListStart)
         const assignedCurriculumListTag = source.slice(assignedCurriculumListStart, assignedCurriculumListEnd)
 
@@ -686,8 +685,8 @@ describe('CourseDates course-specific schema', () => {
         const inlineContentPosition = source.indexOf('class="course-date-inline-content text-body-2 text-medium-emphasis"')
         const dateActionsPosition = source.indexOf('class="course-date-actions')
 
-        expect(hourChipPosition).toBeLessThan(inlineContentPosition)
-        expect(inlineContentPosition).toBeLessThan(dateActionsPosition)
+        expect(hourChipPosition).toBeLessThan(dateActionsPosition)
+        expect(dateActionsPosition).toBeLessThan(inlineContentPosition)
         expect(source).toContain('{{ courseDateInlineContent(courseDate) }}')
         expect(source).toContain('v-if="courseDateAdoptedMaterials(courseDate).length"')
         expect(source).not.toContain('v-html="courseDateDisplayHtml(courseDate)"')
@@ -699,9 +698,18 @@ describe('CourseDates course-specific schema', () => {
         const workChipPosition = source.indexOf('v-for="work in courseWorksForDate(courseDate)"')
         const inlineContentPosition = source.indexOf('class="course-date-inline-content text-body-2 text-medium-emphasis"')
 
-        expect(hourChipPosition).toBeLessThan(workChipPosition)
-        expect(workChipPosition).toBeLessThan(inlineContentPosition)
-        expect(source).not.toContain('class="course-date-works')
+        expect(hourChipPosition).toBeLessThan(inlineContentPosition)
+        expect(inlineContentPosition).toBeLessThan(workChipPosition)
+        expect(source).toContain('v-if="courseWorksForDate(courseDate).length" class="course-date-detail"')
+    })
+
+    it('shows only assigned game titles and respects the game visibility preference', () => {
+        const { courseGamesForDate } = (CourseDates as any).methods
+        const courseDate = { games: ['networks', 'number-systems', 'unknown'] }
+
+        expect(courseGamesForDate.call({}, courseDate)).toEqual(['Netzwerke', 'Zahlensysteme'])
+        expect(courseGamesForDate.call({}, { games: null })).toEqual([])
+        expect(courseGamesForDate.call({ config: { user: { teaching_show_games: false } } }, courseDate)).toEqual([])
     })
 
     it('removes the per-date students button', () => {

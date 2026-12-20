@@ -19,7 +19,7 @@
                             <ul v-if="selectedDateEntries?.games.length || selectedDateEntries?.rounds.length" class="course-game-list">
                                 <li v-for="game in selectedDateEntries.games" :key="game">
                                     <v-btn variant="text" color="primary" @click="showGame(game, selectedDate)">
-                                        {{ gameTitles[game] }} öffnen
+                                        {{ courseDateGameTitles.get(game) }} öffnen
                                     </v-btn>
                                 </li>
                                 <li v-for="session in selectedDateEntries.rounds" :key="session.id">
@@ -61,7 +61,7 @@
             <v-dialog v-model="confirmRemoval" :persistent="saving" max-width="520">
                 <v-card>
                     <v-card-title>Spiel vom Termin entfernen?</v-card-title>
-                    <v-card-text>{{ gameTitles[assignmentToRemove] }} wird vom Termin {{ dateLabel(selectedDate) }} entfernt. Bereits angelegte Spielrunden und Spielstände bleiben erhalten und werden weiterhin angezeigt.</v-card-text>
+                    <v-card-text>{{ courseDateGameTitles.get(assignmentToRemove) }} wird vom Termin {{ dateLabel(selectedDate) }} entfernt. Bereits angelegte Spielrunden und Spielstände bleiben erhalten und werden weiterhin angezeigt.</v-card-text>
                     <v-card-actions><v-spacer /><v-btn :disabled="saving" @click="confirmRemoval = false">Abbrechen</v-btn><v-btn color="error" :disabled="saving" @click="removeAssignment">Entfernen</v-btn></v-card-actions>
                 </v-card>
             </v-dialog>
@@ -74,9 +74,9 @@
                 :empty="!games.length && !rounds.length" />
             <component v-for="game in games" :is="v4Layout ? 'div' : 'button'" :key="game"
                 :type="v4Layout ? undefined : 'button'" class="course-game-card"
-                :aria-label="v4Layout ? undefined : `${gameTitles[game]} für ${dateLabel(courseDate)} öffnen`"
+                :aria-label="v4Layout ? undefined : `${courseDateGameTitles.get(game)} für ${dateLabel(courseDate)} öffnen`"
                 @click="!v4Layout && showGame(game, courseDate)">
-                <span class="course-game-type">{{ gameTitles[game] }}</span>
+                <span class="course-game-type">{{ courseDateGameTitles.get(game) }}</span>
                 <span v-if="!v4Layout" class="course-game-title">Spiel öffnen</span>
             </component>
             <component v-for="session in rounds" :is="v4Layout ? 'div' : 'button'" :key="session.id"
@@ -99,6 +99,7 @@ import axios from 'axios'
 import { index } from '@/actions/App/Http/Controllers/Admin/NumberSystemGameController'
 import { addGame as assignGame, removeGame } from '@/actions/App/Http/Controllers/Admin/Teaching/CourseDateController'
 import { applicationDate } from '@/helpers/date'
+import { courseDateGameTitles } from '@/helpers/courseDateGames'
 import { numberSystemSessionDates } from '@/pages/components/numberSystems/sessionDates'
 import CourseDateCellAction from './CourseDateCellAction.vue'
 
@@ -107,7 +108,6 @@ const TeachingGames = defineAsyncComponent(() => import('@/pages/admin/teachingT
 const NetworksGame = defineAsyncComponent(() => import('@/pages/admin/teachingTools/NetworksGame.vue'))
 const props = defineProps({ course: { type: Object, required: true }, dates: { type: Array, required: true }, v4Layout: Boolean })
 const emit = defineEmits(['games-updated'])
-const gameTitles = { 'number-systems': 'Zahlensysteme', networks: 'Netzwerke' }
 const selecting = ref(false), selectedDate = ref(null), selectedGame = ref(null), saving = ref(false), assignmentError = ref('')
 const dateOverview = ref(false)
 let dialogTrigger = null
@@ -157,7 +157,7 @@ function sessionsForDate(courseDate, dateIndex) {
         ? Number(session.teaching_course_date_id) === Number(courseDate.id)
         : props.dates.findIndex(item => item.date?.slice(0, 10) === date) === dateIndex && session.started_at && Number.isFinite(Date.parse(session.started_at)) && applicationDate(new Date(session.started_at)) === date)
 }
-function gamesForDate(courseDate) { return (savedGames.value[courseDate?.id] ?? courseDate?.games ?? []).filter(game => gameTitles[game]) }
+function gamesForDate(courseDate) { return (savedGames.value[courseDate?.id] ?? courseDate?.games ?? []).filter(game => courseDateGameTitles.has(game)) }
 function dateLabel(courseDate) { return courseDate?.date?.slice(0, 10).split('-').reverse().join('.') ?? '' }
 function resetSelection() {
     dateOverview.value = false

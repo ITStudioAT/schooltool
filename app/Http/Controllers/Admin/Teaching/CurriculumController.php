@@ -88,6 +88,7 @@ class CurriculumController extends Controller
             'user_id' => $auth_user->id,
             'title' => $validated['title'],
             'description' => $validated['description'] ?? null,
+            'notes' => $validated['notes'] ?? null,
             'topics' => $validated['topics'],
         ]);
 
@@ -448,8 +449,11 @@ class CurriculumController extends Controller
     private function validatedPayload(Request $request, ?TeachingCurriculum $curriculum = null): array
     {
         $validated = $request->validate([
-            'title' => 'required|string|max:255',
+            'title' => $curriculum !== null && $request->isMethod('PATCH')
+                ? 'sometimes|required|string|max:255'
+                : 'required|string|max:255',
             'description' => 'nullable|string',
+            'notes' => 'sometimes|nullable|string|max:10000',
             'is_finished' => 'sometimes|boolean',
             'topics' => 'nullable|array',
             'topics.*' => 'array',

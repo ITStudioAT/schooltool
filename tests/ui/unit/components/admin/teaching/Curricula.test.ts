@@ -165,6 +165,25 @@ describe('Teaching curricula route sync', () => {
         expect(ctx.selectedCurriculum).toEqual(detail)
     })
 
+    it('loads attachment details after adopting a curriculum and keeps them after a title update', async () => {
+        const adopted = { id: 15, title: 'Deutsch', topics: [{ id: 'grammar', title: 'Grammatik' }] }
+        const unitFiles = { grammar: { sentences: [{ id: 1, name: 'Satzbau.pdf' }] } }
+        const detail = { ...adopted, unit_files: unitFiles }
+        const ctx = {
+            curriculumStore: { show: vi.fn().mockResolvedValue(detail) },
+            selectedCurriculum: adopted,
+            isResolvingCurriculum: false,
+            routeSyncToken: 0,
+            setCurriculumQuery: vi.fn(),
+        }
+
+        await (Curricula as any).methods.syncSelectedCurriculumFromRoute.call(ctx, '15')
+        expect(ctx.selectedCurriculum).toEqual(detail)
+
+        ;(Curricula as any).methods.updateCurriculum.call(ctx, { ...adopted, title: 'Deutsch 2B' })
+        expect(ctx.selectedCurriculum).toMatchObject({ title: 'Deutsch 2B', unit_files: unitFiles })
+    })
+
     it('clears an invalid curriculum query when the curriculum cannot be loaded', async () => {
         const setCurriculumQueryMock = vi.fn()
         const ctx = {

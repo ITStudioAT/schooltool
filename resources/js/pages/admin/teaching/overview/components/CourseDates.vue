@@ -130,24 +130,7 @@
                                                     class="course-date-free-reason">
                                                     {{ courseDate.free_reason }}
                                                 </v-chip>
-                                                <v-chip
-                                                    v-for="work in courseWorksForDate(courseDate)"
-                                                    :key="`course-date-${courseDate.id}-work-${work.key}`"
-                                                    size="x-small"
-                                                    variant="tonal"
-                                                    :color="work.isGroupWork ? 'success' : 'primary'"
-                                                    class="course-date-work-chip cursor-pointer"
-                                                    :title="work.title"
-                                                    @click.stop="openCourseWork(work)">
-                                                    <v-icon start size="16" icon="mdi-brain" :color="scheduledWorkIconColor(courseDate.date)" />
-                                                    {{ work.label }}
-                                                </v-chip>
                                             </div>
-                                            <span
-                                                v-if="courseDateHasContent(courseDate)"
-                                                class="course-date-inline-content text-body-2 text-medium-emphasis">
-                                                {{ courseDateInlineContent(courseDate) }}
-                                            </span>
                                         </div>
                                     </div>
                                 </div>
@@ -225,9 +208,58 @@
                                         @click="deleteDate(courseDate)" />
                                     </div>
                                 </div>
-                            <div
-                                v-if="courseDateAdoptedMaterials(courseDate).length"
-                                class="course-date-curriculum-inline pl-1 pr-2">
+                            <div v-if="courseDateHasContent(courseDate)" class="course-date-detail">
+                                <span class="course-date-detail__label">
+                                    <v-icon icon="mdi-text-box-outline" size="16" />
+                                    Stoff
+                                </span>
+                                <span class="course-date-inline-content text-body-2 text-medium-emphasis">
+                                    {{ courseDateInlineContent(courseDate) }}
+                                </span>
+                            </div>
+                            <div v-if="courseWorksForDate(courseDate).length" class="course-date-detail">
+                                <span class="course-date-detail__label">
+                                    <v-icon icon="mdi-clipboard-text-outline" size="16" />
+                                    Arbeiten
+                                </span>
+                                <div class="d-flex flex-wrap ga-1">
+                                    <v-chip
+                                        v-for="work in courseWorksForDate(courseDate)"
+                                        :key="work.key"
+                                        tag="button"
+                                        type="button"
+                                        size="small"
+                                        variant="tonal"
+                                        :color="work.isGroupWork ? 'success' : 'primary'"
+                                        class="course-date-work-chip cursor-pointer"
+                                        :title="work.title"
+                                        @click.stop="openCourseWork(work)">
+                                        <v-icon start size="16" icon="mdi-brain" :color="scheduledWorkIconColor(courseDate.date)" />
+                                        {{ work.label }}
+                                    </v-chip>
+                                </div>
+                            </div>
+                            <div v-if="courseGamesForDate(courseDate).length" class="course-date-detail">
+                                <span class="course-date-detail__label">
+                                    <v-icon icon="mdi-gamepad-variant-outline" size="16" />
+                                    Spiele
+                                </span>
+                                <div class="d-flex flex-wrap ga-1">
+                                    <v-chip
+                                        v-for="gameTitle in courseGamesForDate(courseDate)"
+                                        :key="gameTitle"
+                                        size="small"
+                                        color="secondary"
+                                        variant="tonal">
+                                        {{ gameTitle }}
+                                    </v-chip>
+                                </div>
+                            </div>
+                            <div v-if="courseDateAdoptedMaterials(courseDate).length" class="course-date-detail">
+                                <span class="course-date-detail__label">
+                                    <v-icon icon="mdi-book-open-variant" size="16" />
+                                    Curriculum
+                                </span>
                                 <div class="course-date-curriculum-stack">
                                     <div
                                         v-for="group in courseDateAdoptedMaterialGroups(courseDate)"
@@ -770,6 +802,7 @@
 <script>
 import { teachingSemesterCount } from '@/helpers/teachingSemester'
 import { teachingWorksVisible } from '@/helpers/workOverview'
+import { courseDateGameTitles } from '@/helpers/courseDateGames'
 import { defineAsyncComponent } from 'vue'
 import { useValidationRulesSetup } from '@/helpers/rules'
 import { parseLocalDate, scheduledWorkIconColor } from '@/helpers/date'
@@ -1543,6 +1576,11 @@ export default {
             if (isNaN(parsedDate.getTime())) return ''
 
             return this.toDateString(parsedDate)
+        },
+        courseGamesForDate(courseDate) {
+            if (this.config?.user?.teaching_show_games === false || !Array.isArray(courseDate?.games)) return []
+
+            return courseDate.games.map((game) => courseDateGameTitles.get(game)).filter(Boolean)
         },
         courseWorksForDate(courseDate) {
             if (!teachingWorksVisible(this.config)) return []
@@ -2559,14 +2597,31 @@ export default {
     flex: 0 0 auto;
 }
 
-.course-date-inline-content {
-    flex: 1 1 240px;
+.course-date-header {
     min-width: 0;
+}
+
+.course-date-header + .course-date-detail {
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+    padding-top: 8px;
+}
+
+.course-date-detail {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    align-items: start;
+    gap: 4px 8px;
     overflow-wrap: anywhere;
 }
 
-.course-date-header {
-    min-width: 0;
+.course-date-detail__label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 24px;
+    color: rgba(var(--v-theme-on-surface), 0.76);
+    font-size: 0.8rem;
+    font-weight: 600;
 }
 
 .course-date-left {
@@ -2590,11 +2645,10 @@ export default {
 
 .course-date-work-chip :deep(.v-chip__content) {
     line-height: 1.25;
-    overflow: hidden;
     padding-bottom: 1px;
     padding-top: 1px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .course-date-actions {
@@ -2623,9 +2677,9 @@ export default {
 }
 
 .course-dates-v4 .course-date-summary {
-    display: grid;
-    grid-template-columns: 11rem minmax(0, 1fr);
-    align-items: start;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
     width: 100%;
 }
 
@@ -2661,15 +2715,13 @@ export default {
     border-radius: 2px;
 }
 
-.course-dates-v4 .course-date-free-reason,
-.course-dates-v4 .course-date-work-chip {
+.course-dates-v4 .course-date-free-reason {
     max-width: 100%;
     height: auto;
     min-height: 22px;
 }
 
-.course-dates-v4 .course-date-free-reason :deep(.v-chip__content),
-.course-dates-v4 .course-date-work-chip :deep(.v-chip__content) {
+.course-dates-v4 .course-date-free-reason :deep(.v-chip__content) {
     white-space: normal;
     overflow-wrap: anywhere;
 }
@@ -2705,12 +2757,6 @@ export default {
     }
 }
 
-@container course-dates (max-width: 30rem) {
-    .course-dates-v4 .course-date-summary {
-        grid-template-columns: minmax(0, 1fr);
-    }
-}
-
 .course-date-curriculum-chip {
     font-weight: 500;
     height: auto;
@@ -2725,11 +2771,6 @@ export default {
     padding-top: 2px;
     white-space: normal;
     overflow-wrap: anywhere;
-}
-
-.course-date-curriculum-inline {
-    margin-top: -2px;
-    padding-bottom: 5px;
 }
 
 .course-date-curriculum-divider {
@@ -2861,6 +2902,10 @@ export default {
     .course-date-actions {
         flex-basis: 100%;
         margin-left: 0;
+    }
+
+    .course-date-detail {
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .course-date-curriculum-chip {

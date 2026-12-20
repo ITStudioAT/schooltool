@@ -151,6 +151,42 @@ test('a summary lists the curriculum while detail and a title edit preserve its 
         ->assertJsonPath('data.is_finished', true);
 });
 
+test('teacher can save and clear notes without replacing curriculum content', function () {
+    $curriculum = TeachingCurriculum::query()->create([
+        'school_id' => $this->school->id,
+        'schoolyear_id' => $this->schoolyear->id,
+        'user_id' => $this->teacher->id,
+        'title' => 'Deutsch',
+        'description' => 'Satzbau und Grammatik',
+        'topics' => [['id' => 'topic-1', 'title' => 'Satzbau']],
+    ]);
+    $url = "/api/admin/teaching/curricula/{$curriculum->id}";
+    $notes = "Beispiele ergänzen.\nMaterial für nächste Woche bereitlegen.";
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->patchJson($url, ['notes' => $notes])
+        ->assertOk()
+        ->assertJsonPath('data.notes', $notes);
+
+    $this->getJson($url)
+        ->assertOk()
+        ->assertJsonPath('data.notes', $notes)
+        ->assertJsonPath('data.title', 'Deutsch')
+        ->assertJsonPath('data.description', 'Satzbau und Grammatik')
+        ->assertJsonPath('data.topics.0.id', 'topic-1');
+
+    $this->patchJson($url, ['notes' => ['ungültig']])->assertUnprocessable()->assertJsonValidationErrors('notes');
+    $this->actingAs($this->otherTeacher, 'sanctum')->patchJson($url, ['notes' => null])->assertForbidden();
+    expect($curriculum->fresh()->notes)->toBe($notes);
+
+    $this->actingAs($this->teacher, 'sanctum')
+        ->patchJson($url, ['notes' => null])
+        ->assertOk()
+        ->assertJsonPath('data.notes', null);
+
+    expect($curriculum->fresh()->notes)->toBeNull();
+});
+
 test('teacher can copy content from an own curriculum into an empty curriculum', function () {
     $sourceCurriculum = TeachingCurriculum::query()->create([
         'school_id' => $this->school->id,

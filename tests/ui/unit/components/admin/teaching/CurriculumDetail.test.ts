@@ -67,7 +67,7 @@ function mountCurriculumDetail(
                     emits: ['update:modelValue', 'changed'],
                     template: '<div class="curriculum-unit-files-dialog-stub" />',
                 },
-                FileUpload: { template: '<div class="file-upload-stub" />' },
+                FileUpload: { name: 'FileUpload', props: ['allowMultiple', 'allowedFileTypes', 'path'], template: '<div class="file-upload-stub" />' },
                 'v-btn': { template: '<button><slot /></button>' },
                 'v-btn-toggle': { template: '<div class="v-btn-toggle"><slot /></div>' },
                 'v-card': { template: '<div><slot /></div>' },
@@ -76,7 +76,10 @@ function mountCurriculumDetail(
                 'v-card-title': { template: '<div><slot /></div>' },
                 'v-checkbox': { template: '<input type="checkbox" />' },
                 'v-chip': { template: '<span class="v-chip"><slot /></span>' },
-                'v-dialog': { template: '<div><slot /></div>' },
+                'v-dialog': {
+                    props: ['modelValue'],
+                    template: `<div v-if="modelValue || !['curriculum-documents-heading', 'curriculum-notes-heading'].includes($attrs['aria-labelledby'])"><slot /></div>`,
+                },
                 'v-divider': { template: '<hr />' },
                 'v-autocomplete': { template: '<div><slot /></div>' },
                 'v-alert': { template: '<div><slot /><slot name="append" /></div>' },
@@ -97,6 +100,11 @@ function mountCurriculumDetail(
                 'v-text-field': {
                     props: ['modelValue', 'suffix', 'maxlength'],
                     template: '<input class="v-text-field-stub" :data-suffix="suffix" :maxlength="maxlength" />',
+                },
+                'v-textarea': {
+                    props: ['modelValue'],
+                    emits: ['update:modelValue'],
+                    template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
                 },
             },
         },
@@ -178,7 +186,7 @@ describe('CurriculumDetail preview layout', () => {
         window.localStorage.clear()
     })
 
-    it('renders numbered topics and units in the imported-preview structure', async () => {
+    it.each([false, true])('opens only the selected topic’s numbered units (v4=%s)', async (v4Layout) => {
         const wrapper = mountCurriculumDetail({
             topics: [
                 {
@@ -201,10 +209,10 @@ describe('CurriculumDetail preview layout', () => {
             ],
         })
 
-        await wrapper.vm.$nextTick()
+        await wrapper.setProps({ v4Layout })
 
         expect(wrapper.find('.curriculum-detail__preview').exists()).toBe(true)
-        expect(wrapper.find('.curriculum-detail__preview-summary').text()).toBe('2 Themen · 3 Einheiten')
+        expect(wrapper.get('.curriculum-detail__summary').text()).toBe('2 Themen · 3 Einheiten')
         expect(wrapper.findAll('.curriculum-detail__topic-item')).toHaveLength(2)
         expect(wrapper.findAll('.curriculum-detail__topic-title').map((topic) => topic.text())).toEqual([
             '1. Grundlagen',
@@ -216,14 +224,26 @@ describe('CurriculumDetail preview layout', () => {
             '2 Einheiten',
             '1 Einheit',
         ])
-        expect(wrapper.findAll('.curriculum-detail__unit-item')).toHaveLength(3)
+        expect(wrapper.find('.curriculum-detail__unit-list').exists()).toBe(false)
+        expect(wrapper.get('[data-topic-id="1"]').attributes('aria-expanded')).toBeUndefined()
+
+        await wrapper.get('[data-topic-id="1"]').trigger('click')
+
+        expect(wrapper.find('.curriculum-detail__topic-list').exists()).toBe(false)
+        expect(wrapper.get('.curriculum-detail__unit-section-title').text()).toBe('1. Grundlagen')
         expect(wrapper.findAll('.curriculum-detail__unit-title').map((unit) => unit.text())).toEqual([
             '1.1 Anmelden',
             '1.2 E-Mails',
-            '2.1 Zeichenformate',
         ])
+
+        await wrapper.get('.curriculum-detail__back-to-topics').trigger('click')
+        await wrapper.get('[data-topic-id="2"]').trigger('click')
+
+        expect(wrapper.get('.curriculum-detail__unit-section-title').text()).toBe('2. Textverarbeitung')
+        expect(wrapper.findAll('.curriculum-detail__unit-title').map((unit) => unit.text())).toEqual(['2.1 Zeichenformate'])
         expect(wrapper.text()).not.toContain('Verteilen')
-        expect(wrapper.find('.curriculum-detail__side-card--documents').exists()).toBe(true)
+        expect(wrapper.find('.curriculum-detail__side-card--documents').exists()).toBe(false)
+        expect(wrapper.get('.curriculum-detail').classes().includes('curriculum-detail--v4')).toBe(v4Layout)
     })
 
     it('prominently styles the back-to-overview action', () => {
@@ -327,8 +347,13 @@ describe('CurriculumDetail preview layout', () => {
         expect((wrapper.vm as any).topicForm).toMatchObject({ id: null, title: '' })
     })
 
-    it('resizes the content and document cards with an accessible splitter', async () => {
-        const wrapper = mountCurriculumDetail()
+    it('resizes the content and unit details with an accessible splitter', async () => {
+        const wrapper = mountCurriculumDetail({
+            topics: [{ id: 'topic-1', title: 'Grundlagen', units: [{ id: 'unit-1', title: 'Anmelden' }] }],
+        })
+        expect(wrapper.find('.curriculum-detail__card-splitter').exists()).toBe(false)
+        await wrapper.get('.curriculum-detail__topic-open').trigger('click')
+        await wrapper.get('.curriculum-detail__unit-item').trigger('click')
         const splitter = wrapper.find('.curriculum-detail__card-splitter')
 
         expect(splitter.exists()).toBe(true)
@@ -380,7 +405,11 @@ describe('CurriculumDetail preview layout', () => {
     it('remembers the curriculum card width separately for each user', async () => {
         window.localStorage.setItem('schooltool.admin.teaching.curriculum-card-width.user.42', '58')
 
-        const firstUserWrapper = mountCurriculumDetail({}, { user: { id: 42 } })
+        const firstUserWrapper = mountCurriculumDetail({
+            topics: [{ id: 'topic-1', title: 'Grundlagen', units: [{ id: 'unit-1', title: 'Anmelden' }] }],
+        }, { user: { id: 42 } })
+        await firstUserWrapper.get('.curriculum-detail__topic-open').trigger('click')
+        await firstUserWrapper.get('.curriculum-detail__unit-item').trigger('click')
         const firstUserSplitter = firstUserWrapper.find('.curriculum-detail__card-splitter')
 
         expect((firstUserWrapper.vm as any).curriculumContentWidthPercent).toBe(58)
@@ -398,6 +427,51 @@ describe('CurriculumDetail preview layout', () => {
         expect((otherUserWrapper.vm as any).curriculumContentWidthPercent).toBe(64)
     })
 
+    it('accepts multiple attachments without a document-format filter and refreshes the list after each upload', async () => {
+        const wrapper = mountCurriculumDetail()
+        await wrapper.get('.curriculum-detail__attachments-button').trigger('click')
+        await wrapper.findAll('button').find((button) => button.text() === 'Dateien hinzufügen')!.trigger('click')
+
+        const upload = wrapper.getComponent({ name: 'FileUpload' })
+        expect(upload.props()).toMatchObject({
+            allowMultiple: true,
+            allowedFileTypes: undefined,
+            path: '/api/admin/teaching/curricula/15/documents/upload',
+        })
+
+        loadDocumentsSpy.mockClear()
+        upload.vm.$emit('fileUploadFinished', { id: 'first' })
+        await wrapper.vm.$nextTick()
+        expect(wrapper.findComponent({ name: 'FileUpload' }).exists()).toBe(true)
+        upload.vm.$emit('fileUploadFinished', { id: 'second' })
+
+        expect(loadDocumentsSpy).toHaveBeenCalledTimes(2)
+    })
+
+    it('edits the existing note and saves it without submitting curriculum content', async () => {
+        const originalAxios = (globalThis as any).axios
+        const patch = vi.fn().mockResolvedValue({ data: { data: { id: 15, notes: 'Nächstes Semester ergänzen.' } } })
+        ;(globalThis as any).axios = { patch }
+
+        try {
+            const wrapper = mountCurriculumDetail({ notes: 'Erste Notiz' })
+            expect(wrapper.find('textarea.curriculum-detail__notes').exists()).toBe(false)
+            await wrapper.get('.curriculum-detail__notes-button').trigger('click')
+            const notes = wrapper.get('textarea.curriculum-detail__notes')
+            expect((notes.element as HTMLTextAreaElement).value).toBe('Erste Notiz')
+
+            await notes.setValue('Nächstes Semester ergänzen.')
+            await wrapper.get('form.curriculum-detail__notes-form').trigger('submit')
+
+            await vi.waitFor(() => {
+                expect(patch).toHaveBeenCalledWith('/api/admin/teaching/curricula/15', { notes: 'Nächstes Semester ergänzen.' })
+                expect(wrapper.emitted('updated')?.[0]?.[0]).toMatchObject({ id: 15, notes: 'Nächstes Semester ergänzen.' })
+            })
+        } finally {
+            ;(globalThis as any).axios = originalAxios
+        }
+    })
+
     it('lists every upload and ignores a previously opened document', async () => {
         window.localStorage.setItem('schooltool.admin.teaching.curriculum-document-preview.user.42.curriculum.15', '902')
         const wrapper = mountCurriculumDetail({}, { user: { id: 42 } })
@@ -409,7 +483,12 @@ describe('CurriculumDetail preview layout', () => {
             ],
         })
 
-        const list = wrapper.get('.lehrplaene__list')
+        expect(wrapper.find('.curriculum-attachments__list').exists()).toBe(false)
+        const button = wrapper.get('.curriculum-detail__attachments-button')
+        expect(button.text()).toBe('Anhänge (2)')
+        await button.trigger('click')
+
+        const list = wrapper.get('.curriculum-attachments__list')
         expect(list.findAll('li')).toHaveLength(2)
         expect(list.text()).toContain('Deutsch Lehrplan.pdf')
         expect(list.text()).toContain('Hochgeladen')
@@ -424,13 +503,14 @@ describe('CurriculumDetail preview layout', () => {
 
     it('distinguishes an empty document list from a loading error', async () => {
         const wrapper = mountCurriculumDetail()
-        expect(wrapper.text()).toContain('Noch keine Lehrpläne hinzugefügt.')
+        await wrapper.get('.curriculum-detail__attachments-button').trigger('click')
+        expect(wrapper.text()).toContain('Noch keine Dateien angehängt.')
 
-        await wrapper.setData({ documentsLoadError: 'Lehrpläne konnten nicht geladen werden.' })
+        await wrapper.setData({ documentsLoadError: 'Anhänge konnten nicht geladen werden.' })
 
-        expect(wrapper.text()).toContain('Lehrpläne konnten nicht geladen werden.')
-        expect(wrapper.text()).not.toContain('Noch keine Lehrpläne hinzugefügt.')
-        await wrapper.get('[aria-label="Lehrpläne erneut laden"]').trigger('click')
+        expect(wrapper.text()).toContain('Anhänge konnten nicht geladen werden.')
+        expect(wrapper.text()).not.toContain('Noch keine Dateien angehängt.')
+        await wrapper.get('[aria-label="Anhänge erneut laden"]').trigger('click')
         expect(loadDocumentsSpy).toHaveBeenCalledTimes(2)
     })
 
@@ -447,8 +527,9 @@ describe('CurriculumDetail preview layout', () => {
         const unselectedDocument = { id: 902, source_type: 'material', name: 'Noch ohne Anhang' }
 
         await wrapper.setData({ documents: [selectedDocument, unselectedDocument] })
+        await wrapper.get('.curriculum-detail__attachments-button').trigger('click')
 
-        const list = wrapper.get('.lehrplaene__list')
+        const list = wrapper.get('.curriculum-attachments__list')
         expect(list.text()).toContain('Material · Lehrplan.docx')
         expect(list.text()).toContain('Kein Anhang ausgewählt')
         expect(list.findAll('[title="Herunterladen"]')).toHaveLength(1)
@@ -504,7 +585,7 @@ describe('CurriculumDetail preview layout', () => {
     height: 28px;`)
     })
 
-    it('uses a square red marker for exam units', () => {
+    it('uses a square red marker for exam units', async () => {
         const wrapper = mountCurriculumDetail({
             topics: [
                 {
@@ -523,6 +604,8 @@ describe('CurriculumDetail preview layout', () => {
             ],
         })
 
+        await wrapper.get('.curriculum-detail__topic-open').trigger('click')
+
         const examUnit = wrapper.find('.curriculum-detail__unit-item--exam')
         const examMarker = examUnit.find('.curriculum-detail__unit-exam-chip')
 
@@ -539,78 +622,107 @@ describe('CurriculumDetail preview layout', () => {
     align-items: center;`)
     })
 
-    it('opens and closes a topic by clicking its card header', async () => {
+    it('opens an empty topic and lets the user create its first unit', async () => {
         const wrapper = mountCurriculumDetail({
-            topics: [
-                {
-                    id: 1,
-                    title: 'Grundlagen',
-                    materials: [],
-                    units: [
-                        { id: 11, title: 'Anmelden', materials: [] },
-                    ],
-                },
-            ],
+            topics: [{ id: 'topic-1', title: 'Grundlagen', units: [] }],
         })
-        const topicHeader = wrapper.find('.curriculum-detail__topic-item > .curriculum-detail__topic-row')
 
-        expect(topicHeader.attributes('aria-expanded')).toBe('true')
-        expect(wrapper.find('.curriculum-detail__unit-section').exists()).toBe(true)
+        await wrapper.get('.curriculum-detail__topic-open').trigger('click')
 
-        await topicHeader.trigger('click')
+        expect(wrapper.get('.curriculum-detail__unit-empty').text()).toBe('Noch keine Einheiten angelegt.')
+        const addButton = wrapper.get('.curriculum-detail__content-toolbar .curriculum-detail__content-add-btn')
+        expect(addButton.text()).toBe('Einheit')
+        await addButton.trigger('click')
 
-        expect(topicHeader.attributes('aria-expanded')).toBe('false')
-        expect(wrapper.find('.curriculum-detail__unit-section').exists()).toBe(false)
-
-        await topicHeader.trigger('click')
-
-        expect(topicHeader.attributes('aria-expanded')).toBe('true')
-        expect(wrapper.find('.curriculum-detail__unit-section').exists()).toBe(true)
-        expect(wrapper.find('.curriculum-detail__topic-collapse-toggle').exists()).toBe(false)
+        expect((wrapper.vm as any).unitForm).toMatchObject({ topicId: 'topic-1', id: null })
+        expect((wrapper.vm as any).showUnitForm).toBe(true)
     })
 
-    it('expands and collapses all themes from the content toolbar', async () => {
+    it.each([
+        [0, 3, ['unit-2', 'unit-3', 'unit-4', 'unit-1']],
+        [3, 0, ['unit-4', 'unit-1', 'unit-2', 'unit-3']],
+    ] as const)('saves the order when dragging a unit from position %i onto position %i', async (sourceIndex, targetIndex, expectedOrder) => {
+        const units = [
+            { id: 'unit-1', title: 'Anmelden', is_exam: true },
+            { id: 'unit-2', title: 'E-Mails' },
+            { id: 'unit-3', title: 'Dateien' },
+            { id: 'unit-4', title: 'Textverarbeitung' },
+        ]
+        const curriculum = buildCurriculum({
+            topics: [{
+                id: 'topic-1',
+                title: 'Grundlagen',
+                units,
+            }, {
+                id: 'topic-2',
+                title: 'Netzwerke',
+                units: [{ id: 'unit-5', title: 'IP-Adressen' }],
+            }],
+            unit_files: { 'topic-1': { 'unit-1': [{ id: 21, name: 'Arbeitsblatt.pdf' }] } },
+            unit_file_counts: { 'topic-1': { 'unit-1': 1 } },
+        })
+        const originalAxios = (globalThis as any).axios
+        const put = vi.fn(async (_url, payload) => ({ data: { data: { ...curriculum, ...payload } } }))
+        ;(globalThis as any).axios = { put }
+
+        try {
+            const wrapper = mountCurriculumDetail(curriculum)
+            await wrapper.get('[data-topic-id="topic-1"]').trigger('click')
+            const cards = wrapper.findAll('.curriculum-detail__unit-item')
+            const handle = cards[sourceIndex].get('[draggable="true"]')
+            const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
+
+            await cards[targetIndex].trigger('drop', { dataTransfer })
+            expect(put).not.toHaveBeenCalled()
+
+            await handle.trigger('dragstart', { dataTransfer })
+            await cards[targetIndex].trigger('dragover', { dataTransfer })
+            expect(cards[targetIndex].classes()).toContain('curriculum-detail__unit-item--drop-target')
+
+            await handle.trigger('dragend')
+            expect(cards[targetIndex].classes()).not.toContain('curriculum-detail__unit-item--drop-target')
+            expect(put).not.toHaveBeenCalled()
+
+            await handle.trigger('dragstart', { dataTransfer })
+            await cards[targetIndex].trigger('dragover', { dataTransfer })
+            await cards[targetIndex].trigger('drop', { dataTransfer })
+
+            expect(put).toHaveBeenCalledExactlyOnceWith('/api/admin/teaching/curricula/15', expect.objectContaining({
+                topics: [
+                    expect.objectContaining({ id: 'topic-1', units: expectedOrder.map((id) => expect.objectContaining({ id })) }),
+                    expect.objectContaining({ id: 'topic-2', units: [expect.objectContaining({ id: 'unit-5' })] }),
+                ],
+            }))
+            const updatedCurriculum = wrapper.emitted('updated')?.at(-1)?.[0]
+            expect(updatedCurriculum).toBeDefined()
+            await wrapper.setProps({ curriculum: updatedCurriculum as typeof curriculum })
+            expect(wrapper.findAll('.curriculum-detail__unit-title').map((title) => title.text())).toEqual(
+                expectedOrder.map((id, index) => `1.${index + 1} ${units.find((unit) => unit.id === id)?.title}`),
+            )
+            expect(wrapper.get('.curriculum-detail__unit-item--exam').text()).toContain('Arbeitsblatt.pdf')
+            expect(wrapper.find('.curriculum-detail__unit-item--dragging').exists()).toBe(false)
+        } finally {
+            ;(globalThis as any).axios = originalAxios
+        }
+    })
+
+    it('clears the topic and selected unit when changing curricula', async () => {
         const wrapper = mountCurriculumDetail({
-            topics: [
-                {
-                    id: 'topic-1',
-                    title: 'Grundlagen',
-                    materials: [],
-                    units: [{ id: 'unit-1', title: 'Anmelden', materials: [] }],
-                },
-                {
-                    id: 'topic-2',
-                    title: 'Textverarbeitung',
-                    materials: [],
-                    units: [{ id: 'unit-2', title: 'Formatieren', materials: [] }],
-                },
-            ],
+            topics: [{ id: 'topic-1', title: 'Grundlagen', units: [{ id: 'unit-1', title: 'Anmelden' }] }],
         })
-        const expandAllButton = wrapper.find('.curriculum-detail__topic-expand-all-btn')
-        const collapseAllButton = wrapper.find('.curriculum-detail__topic-collapse-all-btn')
 
-        expect(expandAllButton.attributes('aria-label')).toBe('Alle Themen ausklappen')
-        expect(expandAllButton.attributes('icon')).toBe('mdi-unfold-more-horizontal')
-        expect(collapseAllButton.attributes('aria-label')).toBe('Alle Themen einklappen')
-        expect(collapseAllButton.attributes('icon')).toBe('mdi-unfold-less-horizontal')
-        expect(expandAllButton.attributes()).toHaveProperty('disabled')
-        expect(collapseAllButton.attributes()).not.toHaveProperty('disabled')
-        expect(wrapper.findAll('.curriculum-detail__unit-section')).toHaveLength(2)
-
-        await collapseAllButton.trigger('click')
-
-        expect((wrapper.vm as any).topicCollapseStates).toEqual({
-            'topic-1': true,
-            'topic-2': true,
+        await wrapper.get('.curriculum-detail__topic-open').trigger('click')
+        await wrapper.get('.curriculum-detail__unit-item').trigger('click')
+        await wrapper.setProps({
+            curriculum: buildCurriculum({
+                id: 16,
+                topics: [{ id: 'topic-1', title: 'Textverarbeitung', units: [{ id: 'unit-1', title: 'Formatieren' }] }],
+            }),
         })
-        expect(wrapper.findAll('.curriculum-detail__unit-section')).toHaveLength(0)
-        expect(expandAllButton.attributes()).not.toHaveProperty('disabled')
-        expect(collapseAllButton.attributes()).toHaveProperty('disabled')
 
-        await expandAllButton.trigger('click')
-
-        expect((wrapper.vm as any).topicCollapseStates).toEqual({})
-        expect(wrapper.findAll('.curriculum-detail__unit-section')).toHaveLength(2)
+        expect(wrapper.get('.curriculum-detail__topic-list').text()).toContain('Textverarbeitung')
+        expect(wrapper.find('.curriculum-detail__unit-section').exists()).toBe(false)
+        expect(wrapper.find('.curriculum-detail__side-card--unit-actions').exists()).toBe(false)
     })
 
     it('shows content actions in the topic dropdown menu', async () => {
@@ -636,8 +748,16 @@ describe('CurriculumDetail preview layout', () => {
         expect(actionMenu.text()).toContain('Einheit hinzufügen')
     })
 
-    it('shows unit actions instead of documents when a unit is selected', async () => {
+    it('shows a second panel with unit actions only when a unit is selected', async () => {
         const wrapper = mountCurriculumDetail({
+            unit_files: {
+                'topic-1': {
+                    'unit-1': [
+                        { id: 21, name: 'Arbeitsblatt.pdf', mime_type: 'application/pdf', size_bytes: 2048 },
+                        { id: 22, name: 'Netzwerke', explanation_key: 'networks' },
+                    ],
+                },
+            },
             unit_file_counts: {
                 'topic-1': {
                     'unit-1': 2,
@@ -659,10 +779,17 @@ describe('CurriculumDetail preview layout', () => {
             ],
         })
 
+        await wrapper.get('.curriculum-detail__topic-open').trigger('click')
+
         expect(wrapper.find('.curriculum-detail__unit-file-count-value').text()).toBe('2')
         expect(wrapper.find('.curriculum-detail__unit-file-count').attributes('aria-label')).toBe('2 angehängte Dateien')
+        const cardFiles = wrapper.get('.curriculum-detail__unit-file-list')
+        expect(cardFiles.findAll('li').map((file) => file.text())).toEqual([
+            'Arbeitsblatt.pdf2.0 KB',
+            'NetzwerkeInteraktive Erklärung',
+        ])
 
-        expect(wrapper.find('.curriculum-detail__side-card--scrollable').exists()).toBe(true)
+        expect(wrapper.find('.curriculum-detail__card-splitter').exists()).toBe(false)
         expect(wrapper.find('.curriculum-detail__side-card--unit-actions').exists()).toBe(false)
 
         await wrapper.find('.curriculum-detail__unit-item').trigger('click')
@@ -672,7 +799,7 @@ describe('CurriculumDetail preview layout', () => {
         expect((wrapper.vm as any).selectedUnitId).toBe('unit-1')
         expect(loadSelectedUnitFilesSpy).toHaveBeenCalledOnce()
         expect((wrapper.vm as any).showUnitForm).toBe(false)
-        expect(wrapper.find('.curriculum-detail__side-card--scrollable').exists()).toBe(false)
+        expect(wrapper.find('.curriculum-detail__card-splitter').exists()).toBe(true)
         expect(wrapper.find('.curriculum-detail__side-card--unit-actions').exists()).toBe(true)
         expect(wrapper.find('.curriculum-detail__side-card--unit-actions').text()).toContain('Anmelden')
         expect(wrapper.find('.curriculum-detail__unit-action-edit').text()).toBe('Ändern')
@@ -741,6 +868,14 @@ describe('CurriculumDetail preview layout', () => {
         expect(wrapper.find('.curriculum-detail__unit-files-list').text()).toContain('Neu.pdf')
         expect(wrapper.find('.curriculum-detail__unit-file-count-value').text()).toBe('1')
         expect(wrapper.find('.curriculum-detail__unit-file-count').attributes('aria-label')).toBe('1 angehängte Datei')
+        const updatedCurriculum = wrapper.emitted('updated')?.at(-1)?.[0]
+        expect(updatedCurriculum).toMatchObject({
+            id: 15,
+            unit_files: { 'topic-1': { 'unit-1': [{ id: 23, name: 'Neu.pdf' }] } },
+        })
+        await wrapper.setProps({ curriculum: { ...wrapper.props('curriculum'), ...updatedCurriculum as object } })
+        expect(cardFiles.text()).toContain('Neu.pdf')
+        expect(cardFiles.text()).not.toContain('Arbeitsblatt.pdf')
 
         await wrapper.find('.curriculum-detail__unit-action-delete').trigger('click')
 
@@ -770,7 +905,7 @@ describe('CurriculumDetail preview layout', () => {
 
         expect((wrapper.vm as any).selectedUnitId).toBeNull()
         expect(wrapper.find('.curriculum-detail__side-card--unit-actions').exists()).toBe(false)
-        expect(wrapper.find('.curriculum-detail__side-card--scrollable').exists()).toBe(true)
+        expect(wrapper.find('.curriculum-detail__card-splitter').exists()).toBe(false)
     })
 
     it('submits the unit form with Enter and cancels it with Escape', async () => {
@@ -785,6 +920,7 @@ describe('CurriculumDetail preview layout', () => {
             ],
         })
 
+        await wrapper.get('.curriculum-detail__topic-open').trigger('click')
         await wrapper.find('.curriculum-detail__unit-item').trigger('click')
         await wrapper.find('.curriculum-detail__unit-action-edit').trigger('click')
 
@@ -828,6 +964,7 @@ describe('CurriculumDetail preview layout', () => {
         ;(globalThis as any).axios = { delete: deleteMock }
 
         try {
+            await wrapper.get('.curriculum-detail__topic-open').trigger('click')
             await wrapper.find('.curriculum-detail__unit-item').trigger('click')
             await wrapper.setData({
                 selectedUnitFiles: [
@@ -892,6 +1029,7 @@ describe('CurriculumDetail preview layout', () => {
         ;(globalThis as any).axios = { patch: patchMock }
 
         try {
+            await wrapper.get('.curriculum-detail__topic-open').trigger('click')
             await wrapper.find('.curriculum-detail__unit-item').trigger('click')
             await wrapper.setData({
                 selectedUnitFiles: [
@@ -1481,7 +1619,7 @@ describe.skip('CurriculumDetail removed calendar behavior', () => {
         expect(wrapper.find('.curriculum-detail__topic-collapse-toggle .curriculum-detail__topic-unit-count').exists()).toBe(false)
     })
 
-    it('renders the topic editor dialog while the Lehrpläne card is visible', async () => {
+    it('renders the topic editor dialog while the attachments card is visible', async () => {
         const wrapper = mountCurriculumDetail({
             topics: [
                 {

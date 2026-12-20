@@ -1,5 +1,12 @@
 # UPDATES
 
+## 3.58.16
+
+- Die Terminübersicht zeigt Stoff und zugeordnete Arbeiten, Spiele und Curriculum-Einheiten je Termin. Semesterzähler markieren abgeschlossene Unterrichtseinheiten grün und bevorstehende rot.
+- Schüler:innen-Karten gliedern Name, Aktionen, Kontaktdaten und Leistungen in eigene Bereiche.
+- Das Curriculum-Detail öffnet zuerst die Themenliste. Die Einheiten erscheinen als Karten mit Dateinamen und Materialangaben. Ihre Reihenfolge lässt sich per Drag-and-drop ändern und speichern.
+- Anhänge und Notizen zum Curriculum öffnen sich bei Bedarf. Der Anhangsdialog unterstützt mehrere Dateien und verschiedene Dateiformate.
+
 ## 3.58.15
 
 - In der V4-Unterrichtstabelle öffnen Arbeiten und Spiele eine Terminübersicht mit der passenden Hinzufügen-Aktion. Datumsspalten rasten bündig ein, passen sich längeren Wörtern an und zeigen „Entfallen“ an der Stelle der Anwesenheitszahl.

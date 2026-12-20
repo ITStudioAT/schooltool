@@ -63,6 +63,7 @@ class CurriculumUnitFileService
     public function curriculumPayload(TeachingCurriculum $curriculum, ?array $counts = null): array
     {
         $payload = $curriculum->toArray();
+        $payload['notes'] = $curriculum->notes;
         $allCounts = $counts === null ? $this->countsByCurriculum([$curriculum]) : [];
         $payload['unit_file_counts'] = $counts ?? ($allCounts[$curriculum->id] ?? []);
 

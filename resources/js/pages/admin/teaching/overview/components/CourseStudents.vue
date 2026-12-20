@@ -160,16 +160,47 @@
                                 v-for="student in visibleCourseStudents"
                                 :key="student.id"
                                 :link="false">
-                                <div class="student-row ga-2 w-100" :class="[{ 'student-row--canceled': isStudentCanceled(student), 'student-row--v4': v4Layout }, showPerformances && !show_bulk_entry ? 'student-row--performances' : 'd-flex flex-wrap align-center']">
-                                    <v-checkbox
-                                        v-if="show_bulk_entry"
-                                        v-model="bulk_entry_form.student_ids"
-                                        :value="student.id"
-                                        density="compact"
-                                        hide-details
-                                        class="flex-grow-0" />
-                                    <div class="student-identity d-flex align-center ga-2">
-                                        <div class="student-presence student-presence--left">
+                                <div class="student-row w-100" :class="{ 'student-row--canceled': isStudentCanceled(student), 'student-row--v4': v4Layout }">
+                                    <div class="student-card-header">
+                                        <div class="student-identity" :class="studentNameClass(student)">
+                                            <v-checkbox
+                                                v-if="show_bulk_entry"
+                                                v-model="bulk_entry_form.student_ids"
+                                                :value="student.id"
+                                                density="compact"
+                                                hide-details
+                                                class="flex-grow-0" />
+                                            <div class="student-name-line">
+                                                <span class="student-name-text">
+                                                    {{ student.last_name }}, {{ student.first_name }}
+                                                </span>
+                                                <v-icon
+                                                    v-if="studentSexIcon(student)"
+                                                    size="15"
+                                                    :color="studentSexColor(student)"
+                                                    :title="studentSexTitle(student)">
+                                                    {{ studentSexIcon(student) }}
+                                                </v-icon>
+                                                <v-chip v-if="student.schoolclass || student.class" size="x-small" variant="tonal" color="primary">
+                                                    {{ student.schoolclass || student.class }}
+                                                </v-chip>
+                                                <v-chip v-if="isStudentCanceled(student)" size="x-small" variant="tonal" color="warning">
+                                                    Storniert{{ student.canceled_at ? `: ${formatCanceledAt(student.canceled_at)}` : '' }}
+                                                </v-chip>
+                                                <v-chip v-if="hasInactiveAccount(student)" size="x-small" variant="outlined" color="warning">
+                                                    Konto inaktiv
+                                                </v-chip>
+                                                <template v-else>
+                                                    <CourseStudentIndicators v-if="studentForSelectedSemester(student).stars.length" :student="studentForSelectedSemester(student)" :course-id="selected_course.id" stars-only
+                                                        @select="$refs.studentNotes.open(student, $event)" />
+                                                    <CourseStudentIndicators :student="studentForSelectedSemester(student)" :course-id="selected_course.id"
+                                                        :active-semester="activeSemester" :semester-two-start-date="countSem2StartDate"
+                                                        :schoolyear="config.selected_schoolyear"
+                                                        @select="$refs.studentNotes.open(student, $event)" />
+                                                </template>
+                                            </div>
+                                        </div>
+                                        <div class="student-card-actions" role="group" :aria-label="`Aktionen für ${student.first_name} ${student.last_name}`">
                                             <v-btn
                                                 v-if="attendanceVisible && canEditAttendance && selectedCourseDateForCourse && !hasInactiveAccount(student)"
                                                 :key="`presence-${student.id}-${isStudentPresentForSelectedDate(student.id) ? '1' : '0'}`"
@@ -182,122 +213,93 @@
                                                     {{ isStudentPresentForSelectedDate(student.id) ? 'mdi-check' : 'mdi-close' }}
                                                 </v-icon>
                                             </v-btn>
+                                            <v-btn v-if="student.course_student_id" icon="mdi-folder-lock-outline"
+                                                variant="text" size="small" title="Zugehörige Dateien"
+                                                :aria-label="`Zugehörige Dateien von ${student.first_name} ${student.last_name}`"
+                                                @click.stop="$refs.studentNotes.openFiles(student)" />
+                                            <v-btn v-if="v4Layout && student.course_student_id" variant="tonal" color="primary"
+                                                size="small" height="32" class="text-none" prepend-icon="mdi-pencil-outline" aria-haspopup="dialog"
+                                                :aria-label="`Noten für ${student.first_name} ${student.last_name} erfassen`"
+                                                @click.stop="openGrades(student, $event)">Noten</v-btn>
+                                            <v-btn
+                                                v-if="canImpersonateStudents && canOpenCourseStudentAccount(student, config?.user?.id)"
+                                                size="x-small"
+                                                :variant="v4Layout ? 'text' : 'tonal'"
+                                                color="primary"
+                                                :icon="v4Layout ? 'mdi-account-switch' : undefined"
+                                                :prepend-icon="v4Layout ? undefined : 'mdi-account-switch'"
+                                                :text="v4Layout ? undefined : 'Account öffnen'"
+                                                :aria-label="`Account von ${student.first_name} ${student.last_name} öffnen`"
+                                                :title="student.user_id ? 'Account öffnen' : 'Kein verknüpfter Account vorhanden'"
+                                                :loading="impersonatingStudentId !== null && impersonatingStudentId === student.user_id"
+                                                :disabled="!student.user_id || impersonatingStudentId !== null || hasUnsavedAttendanceChanges || show_bulk_entry"
+                                                @click.stop="impersonateStudent(student)" />
+                                        </div>
+                                    </div>
+                                    <CourseStudentEarlyWarnings v-if="earlyWarnings.has(String(student.user_id))"
+                                        :course-id="selected_course.id" :membership-id="student.course_student_id"
+                                        :warnings="earlyWarnings.get(String(student.user_id))" editable
+                                        @open="(entry, event) => openPerformanceEntry(student, { source: 'assessment', id: entry.id }, event)" />
+                                    <div class="student-meta" role="group" aria-label="Kontaktdaten und Status">
+                                        <div v-if="studentEmailText(student)" class="student-meta-line text-caption text-medium-emphasis d-flex align-center ga-1">
+                                            {{ studentEmailText(student) }}
+                                            <v-icon
+                                                size="13"
+                                                class="cursor-pointer"
+                                                :color="copiedEmailId === student.id ? 'success' : undefined"
+                                                :title="copiedEmailId === student.id ? 'Kopiert!' : 'E-Mail kopieren'"
+                                                @click.stop="copyEmail(student)">
+                                                {{ copiedEmailId === student.id ? 'mdi-check' : 'mdi-content-copy' }}
+                                            </v-icon>
+                                        </div>
+                                        <div v-if="attendanceVisible" class="student-meta-line text-caption" title="Anteil der anwesenden Termine mit erfasster Anwesenheit im gewählten Zeitraum.">
+                                            Anwesenheit: {{ Number.isFinite(studentPresencePercentages[student.id]) ? `${studentPresencePercentages[student.id]} %` : '—' }}
                                         </div>
                                         <div
-                                            class="student-name"
-                                            :class="studentNameClass(student)">
-                                            <div class="student-name-line">
-                                                <span class="student-name-text">
-                                                    {{ student.last_name }}, {{ student.first_name }}
-                                                </span>
-                                                <v-btn v-if="student.course_student_id" icon="mdi-folder-lock-outline"
-                                                    variant="text" size="small" title="Zugehörige Dateien"
-                                                    :aria-label="`Zugehörige Dateien von ${student.first_name} ${student.last_name}`"
-                                                    @click.stop="$refs.studentNotes.openFiles(student)" />
-                                                <v-btn v-if="v4Layout && student.course_student_id" variant="tonal" color="primary"
-                                                    size="small" height="32" class="text-none" prepend-icon="mdi-pencil-outline" aria-haspopup="dialog"
-                                                    :aria-label="`Noten für ${student.first_name} ${student.last_name} erfassen`"
-                                                    @click.stop="openGrades(student, $event)">Noten</v-btn>
-                                                <v-btn
-                                                    v-if="canImpersonateStudents && canOpenCourseStudentAccount(student, config?.user?.id)"
-                                                    size="x-small"
-                                                    :variant="v4Layout ? 'text' : 'tonal'"
-                                                    color="primary"
-                                                    :icon="v4Layout ? 'mdi-account-switch' : undefined"
-                                                    :prepend-icon="v4Layout ? undefined : 'mdi-account-switch'"
-                                                    :text="v4Layout ? undefined : 'Account öffnen'"
-                                                    :aria-label="`Account von ${student.first_name} ${student.last_name} öffnen`"
-                                                    :title="student.user_id ? 'Account öffnen' : 'Kein verknüpfter Account vorhanden'"
-                                                    :loading="impersonatingStudentId !== null && impersonatingStudentId === student.user_id"
-                                                    :disabled="!student.user_id || impersonatingStudentId !== null || hasUnsavedAttendanceChanges || show_bulk_entry"
-                                                    @click.stop="impersonateStudent(student)" />
-                                                <CourseStudentIndicators v-if="!hasInactiveAccount(student) && studentForSelectedSemester(student).stars.length" :student="studentForSelectedSemester(student)" :course-id="selected_course.id" stars-only
-                                                    @select="$refs.studentNotes.open(student, $event)" />
-                                                <v-icon
-                                                    v-if="studentSexIcon(student)"
-                                                    size="15"
-                                                    :color="studentSexColor(student)"
-                                                    :title="studentSexTitle(student)">
-                                                    {{ studentSexIcon(student) }}
-                                                </v-icon>
-                                                <v-chip v-if="student.schoolclass || student.class" size="x-small" variant="tonal" color="primary">
-                                                    {{ student.schoolclass || student.class }}
-                                                </v-chip>
-                                                <v-chip v-if="hasInactiveAccount(student)" size="x-small" variant="outlined" color="warning">
-                                                    Konto inaktiv
-                                                </v-chip>
-                                                <CourseStudentIndicators :student="studentForSelectedSemester(student)" v-else :course-id="selected_course.id"
-                                                    :active-semester="activeSemester" :semester-two-start-date="countSem2StartDate"
-                                                    :schoolyear="config.selected_schoolyear"
-                                                    @select="$refs.studentNotes.open(student, $event)" />
-                                            </div>
-                                            <CourseStudentEarlyWarnings v-if="earlyWarnings.has(String(student.user_id))"
-                                                :course-id="selected_course.id" :membership-id="student.course_student_id"
-                                                :warnings="earlyWarnings.get(String(student.user_id))" editable
-                                                @open="(entry, event) => openPerformanceEntry(student, { source: 'assessment', id: entry.id }, event)" />
-                                            <div class="student-meta">
-                                            <div v-if="studentEmailText(student)" class="student-meta-line text-caption text-medium-emphasis d-flex align-center ga-1">
-                                                {{ studentEmailText(student) }}
-                                                <v-icon
-                                                    size="13"
-                                                    class="cursor-pointer"
-                                                    :color="copiedEmailId === student.id ? 'success' : undefined"
-                                                    :title="copiedEmailId === student.id ? 'Kopiert!' : 'E-Mail kopieren'"
-                                                    @click.stop="copyEmail(student)">
-                                                    {{ copiedEmailId === student.id ? 'mdi-check' : 'mdi-content-copy' }}
-                                                </v-icon>
-                                            </div>
-                                            <div v-if="attendanceVisible" class="student-meta-line text-caption" title="Anteil der anwesenden Termine mit erfasster Anwesenheit im gewählten Zeitraum.">
-                                                Anwesenheit: {{ Number.isFinite(studentPresencePercentages[student.id]) ? `${studentPresencePercentages[student.id]} %` : '—' }}
-                                            </div>
-                                            <div
-                                                v-if="selected_course?.teaching_show_student_age && studentBirthDetails(student)"
-                                                class="student-meta-line text-caption text-medium-emphasis d-flex align-center ga-1">
-                                                <v-icon size="13">mdi-cake-variant-outline</v-icon>
-                                                {{ studentBirthDetails(student) }}
-                                            </div>
-                                            <div
-                                                v-if="selected_course?.teaching_show_student_last_login && studentLastLoginText(student)"
-                                                class="student-meta-line text-caption text-medium-emphasis d-flex align-center ga-1"
-                                                title="Letzte Anmeldung mit Passwort, Code oder über „angemeldet bleiben“ (Wiener Ortszeit). Laufende Sitzungen ändern diesen Zeitpunkt nicht.">
-                                                <v-icon size="13">mdi-login-variant</v-icon>
-                                                Letzte Anmeldung: {{ studentLastLoginText(student) }}
-                                            </div>
-                                            </div>
+                                            v-if="selected_course?.teaching_show_student_age && studentBirthDetails(student)"
+                                            class="student-meta-line text-caption text-medium-emphasis d-flex align-center ga-1">
+                                            <v-icon size="13">mdi-cake-variant-outline</v-icon>
+                                            {{ studentBirthDetails(student) }}
                                         </div>
-                                        <v-chip v-if="isStudentCanceled(student)" size="x-small" variant="tonal" color="warning">
-                                            Storniert{{ student.canceled_at ? `: ${formatCanceledAt(student.canceled_at)}` : '' }}
-                                        </v-chip>
+                                        <div
+                                            v-if="selected_course?.teaching_show_student_last_login && studentLastLoginText(student)"
+                                            class="student-meta-line text-caption text-medium-emphasis d-flex align-center ga-1"
+                                            title="Letzte Anmeldung mit Passwort, Code oder über „angemeldet bleiben“ (Wiener Ortszeit). Laufende Sitzungen ändern diesen Zeitpunkt nicht.">
+                                            <v-icon size="13">mdi-login-variant</v-icon>
+                                            Letzte Anmeldung: {{ studentLastLoginText(student) }}
+                                        </div>
                                     </div>
-                                    <CourseStudentPerformance
-                                        v-if="!show_bulk_entry && (showPerformances || canCreateEntry(student))"
-                                        :show-performances="showPerformances"
-                                        :works-visible="worksVisible"
-                                        :hide-early-warnings="earlyWarnings.has(String(student.user_id))"
-                                        :open-entry="openPerformanceEntry"
-                                        :student="student"
-                                        :course="selected_course"
-                                        :entries="performanceData.entries"
-                                        :behaviour-entries="performanceData.behaviourEntries"
-                                        :works="performanceData.works"
-                                        :evaluations="performanceData.evaluations"
-                                        :grading-report="performanceData.gradingReport"
-                                        :show-calculated-grade="showCalculatedGrade"
-                                        :schema="selectedCourseSchema"
-                                        :uses-entry-areas="usesNewBulkEntryDefinitions"
-                                        :active-semester="activeSemester"
-                                        :semester-two-start-date="countSem2StartDate"
-                                        :semester-count="semesterCount"
-                                        :schoolyear="config.selected_schoolyear"
-                                        :loading="performanceLoading"
-                                        :load-failed="performanceLoadFailed">
-                                        <template v-if="canCreateEntry(student)" #entry-action>
-                                            <CourseStudentEntryMenu
-                                                :label="`Eintrag hinzufügen für ${student.first_name} ${student.last_name}`"
-                                                :has-membership="Boolean(student.course_student_id)"
-                                                @select="(section, trigger) => openStudentEntryAction(student, section, trigger)" />
-                                        </template>
-                                    </CourseStudentPerformance>
+                                    <div v-if="!show_bulk_entry && (showPerformances || canCreateEntry(student))" class="student-card-performance">
+                                        <div v-if="showPerformances" class="student-card-performance__label">Leistungen</div>
+                                        <CourseStudentPerformance
+                                            :show-performances="showPerformances"
+                                            :works-visible="worksVisible"
+                                            :hide-early-warnings="earlyWarnings.has(String(student.user_id))"
+                                            :open-entry="openPerformanceEntry"
+                                            :student="student"
+                                            :course="selected_course"
+                                            :entries="performanceData.entries"
+                                            :behaviour-entries="performanceData.behaviourEntries"
+                                            :works="performanceData.works"
+                                            :evaluations="performanceData.evaluations"
+                                            :grading-report="performanceData.gradingReport"
+                                            :show-calculated-grade="showCalculatedGrade"
+                                            :schema="selectedCourseSchema"
+                                            :uses-entry-areas="usesNewBulkEntryDefinitions"
+                                            :active-semester="activeSemester"
+                                            :semester-two-start-date="countSem2StartDate"
+                                            :semester-count="semesterCount"
+                                            :schoolyear="config.selected_schoolyear"
+                                            :loading="performanceLoading"
+                                            :load-failed="performanceLoadFailed">
+                                            <template v-if="canCreateEntry(student)" #entry-action>
+                                                <CourseStudentEntryMenu
+                                                    :label="`Eintrag hinzufügen für ${student.first_name} ${student.last_name}`"
+                                                    :has-membership="Boolean(student.course_student_id)"
+                                                    @select="(section, trigger) => openStudentEntryAction(student, section, trigger)" />
+                                            </template>
+                                        </CourseStudentPerformance>
+                                    </div>
                                 </div>
                             </v-list-item>
                             <v-list-item v-if="!visibleStudentsCount">
@@ -1941,6 +1943,9 @@ export default {
 }
 
 .student-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
     min-width: 0;
     min-height: 64px;
     padding: 10px 12px;
@@ -1955,12 +1960,6 @@ export default {
     box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 }
 
-.student-row--performances {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-}
-
 .student-row--v4 {
     padding: 8px 12px;
     background: rgb(var(--v-theme-surface));
@@ -1968,58 +1967,62 @@ export default {
     border-radius: 8px;
 }
 
-.student-row--v4:not(:has(.grading-part-cards)) .student-identity {
-    grid-column: 1 / -1;
-}
-
-.student-row--v4 .student-meta {
+.student-card-header {
     display: flex;
     flex-wrap: wrap;
-    gap: 2px 12px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+}
+
+.student-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.student-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    min-width: 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(var(--v-theme-on-surface), 0.045);
     overflow-wrap: anywhere;
+}
+
+.student-card-actions:empty,
+.student-meta:empty {
+    display: none;
+}
+
+.student-card-performance {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+.student-card-performance__label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: rgba(var(--v-theme-on-surface), 0.76);
+}
+
+.student-card-performance :deep(.grading-part-cards) {
+    order: 0;
+    justify-content: start;
+    margin-left: 0;
+    max-width: 100%;
 }
 
 .student-row--v4 :deep(.performance-row) {
     background: transparent;
     border: 0;
     padding: 0;
-}
-
-.student-row--performances .student-identity {
-    grid-column: 1;
-    grid-row: 1;
-}
-
-.student-row--performances :deep(.grading-part-cards) {
-    grid-column: 2;
-    grid-row: 1;
-    max-width: 100%;
-}
-
-.student-row--performances :deep(.performance-details) {
-    grid-column: 1 / -1;
-    grid-row: 2;
-}
-
-.student-row--performances :deep(.assignment-progress) {
-    grid-column: 1 / -1;
-}
-
-@media (max-width: 600px) {
-    .student-row--performances {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .student-row--performances :deep(.grading-part-cards) {
-        grid-column: 1;
-        grid-row: 2;
-        justify-content: flex-start;
-        margin-left: 0;
-    }
-
-    .student-row--performances :deep(.performance-details) {
-        grid-row: 3;
-    }
 }
 
 .student-row--canceled {
@@ -2062,43 +2065,20 @@ export default {
     font-size: 1rem;
     font-weight: 700;
     line-height: 1.3;
-    color: #1e293b;
-}
-
-.student-stars-chip {
-    flex: 0 0 auto;
-}
-
-.student-name {
-    min-width: 0;
-    flex: 1 1 auto;
-    word-break: break-word;
+    color: rgb(var(--v-theme-on-surface));
+    overflow-wrap: anywhere;
 }
 
 .student-identity {
-    flex: 0 1 290px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 16rem;
     min-width: 0;
-    max-width: 100%;
 }
 
 .student-meta-line {
     line-height: 1.4;
-}
-
-.student-metrics {
-    min-width: 0;
-    margin-left: 0;
-    justify-content: flex-end;
-    flex: 0 1 auto;
-    max-width: 55%;
-}
-
-.student-presence {
-    flex: 0 0 auto;
-}
-
-.student-presence--left {
-    margin-left: 0;
 }
 
 @media (max-width: 600px) {
@@ -2166,22 +2146,8 @@ export default {
     font-weight: 700;
 }
 
-@media (min-width: 601px) {
-    .student-metrics {
-        width: auto;
-    }
-}
-
 @media (max-width: 900px) {
     .selected-course-date-chip {
-        max-width: 100%;
-    }
-
-    .student-name {
-        max-width: 100%;
-    }
-
-    .student-metrics {
         max-width: 100%;
     }
 
