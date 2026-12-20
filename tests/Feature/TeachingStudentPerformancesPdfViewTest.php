@@ -1,23 +1,48 @@
 <?php
 
-it('renders only the simplified performance table with semester as the first column', function () {
-    $source = file_get_contents(resource_path('views/pdfs/teachingStudentPerformances.blade.php'));
+it('renders the performance table with semester numbers, work details and grades', function () {
+    $html = view('pdfs.teachingStudentPerformances', ['report' => [
+        'course_title' => 'Beispielkurs',
+        'school_name' => 'Testschule',
+        'schoolyear_name' => '2026/27',
+        'generated_at' => '20.12.2026',
+        'student_name' => 'Testperson',
+        'student_class' => '2A',
+        'semester_count' => 2,
+        'entries_by_semester' => collect([
+            1 => collect([[
+                'date' => '11.11.',
+                'type_label' => 'Aufgabe',
+                'work_title' => 'Beispielarbeit',
+                'grade' => 'Gut',
+                'description' => 'Abgegeben',
+            ]]),
+            2 => collect([[
+                'date' => '25.02.',
+                'type_label' => 'Mitarbeit',
+                'work_title' => '',
+                'grade' => '',
+                'description' => 'Ergebnis ausständig',
+            ]]),
+        ]),
+    ]])->render();
 
-    expect($source)->toContain('<th style="width: 4%;">S</th>')
-        ->and($source)->toContain("{{ \$firstReport['course_title'] }} · {{ \$firstReport['school_name'] ?: '-' }} · Schuljahr {{ \$firstReport['schoolyear_name'] ?: '-' }} · {{ \$firstReport['generated_at'] }}")
-        ->and($source)->toContain("{{ \$report['student_name'] }}@if (\$report['student_email'] ?? '')")
-        ->and($source)->toContain('border-bottom: 2px solid #0f172a;')
-        ->and($source)->toContain('padding-top: 22px;')
-        ->and($source)->toContain("font-size: 13px;\n            font-weight: 700;\n            color: #0f172a;")
-        ->and($source)->toContain('<th style="width: 9%;">Datum</th>')
-        ->and($source)->toContain("td {\n            font-size: 11px;\n        }")
-        ->and($source)->toContain('<th style="width: 22%;">Typ</th>')
-        ->and($source)->toContain('<th style="width: 24%;">Arbeit</th>')
-        ->and($source)->toContain('<th style="width: 8%;">Note</th>')
-        ->and($source)->toContain('<th>Beschreibung</th>')
-        ->and($source)->not->toContain('Zusammenfassung')
-        ->and($source)->not->toContain('Kategoriebewertungen')
-        ->and($source)->not->toContain('meta-grid')
-        ->and($source)->not->toContain('page-break-after: always;')
-        ->and($source)->not->toContain('Leistungsübersicht');
+    $document = new DOMDocument;
+    $document->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+    $xpath = new DOMXPath($document);
+    $headings = array_map(fn (DOMNode $element): string => trim($element->textContent), iterator_to_array($xpath->query('//table/thead/tr/th')));
+    $text = fn (string $query): string => trim((string) $xpath->evaluate("string($query)"));
+
+    expect($headings)->toBe(['S', 'Datum', 'Eintrag / Arbeit', 'Bewertung', 'Beschreibung'])
+        ->and($text('//table/thead/tr/th[1]/@title'))->toBe('Semester')
+        ->and($text('//table/tbody/tr[1]/td[1]'))->toBe('1')
+        ->and($text('//table/tbody/tr[1]/td[3]/strong'))->toBe('Beispielarbeit')
+        ->and($text('//table/tbody/tr[1]/td[4]'))->toBe('Gut')
+        ->and($text('//table/tbody/tr[2]/td[1]'))->toBe('2')
+        ->and($text('//table/tbody/tr[2]/td[3]'))->toBe('Mitarbeit')
+        ->and($text('//table/tbody/tr[2]/td[4]'))->toBe('Offen')
+        ->and($text('//h1'))->toBe('Leistungen')
+        ->and($text('//p[@class="report-subtitle"]'))->toBe('Beispielkurs')
+        ->and($text('//h2'))->toBe('Testperson · 2A')
+        ->and($html)->not->toContain('Zusammenfassung', 'Kategoriebewertungen');
 });

@@ -1,5 +1,9 @@
 # UPDATES
 
+## 3.58.7
+
+- Die automatisierte Prüfung des Leistungsdrucks kontrolliert den gerenderten Bericht mit Semester, Eintrag und Bewertung.
+
 ## 3.58.6
 
 - Die System-Log-Tests prüfen Verzeichnisse und symbolische Links mit eigenen Testdateinamen.
