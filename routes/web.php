@@ -37,6 +37,17 @@ require __DIR__.'/windows-explorer.php';
 
 // Alles wird gethrottlet
 Route::middleware(['throttle:global', 'throttle:web'])->group(function () {
+    if (app()->isLocal()) {
+        Route::get('/database-workshop-dev-worker.js', function () {
+            abort_unless(app()->isLocal(), 404);
+
+            return response()->file(resource_path('js/pages/admin/teachingTools/databaseWorkshopDevBridge.js'), [
+                'Content-Type' => 'application/javascript',
+                'Cache-Control' => 'no-store',
+            ]);
+        });
+    }
+
     Route::get('/anmeldung-freigeben', [PasswordThrottleRecoveryController::class, 'show'])->name('password-throttle.show');
     Route::post('/anmeldung-freigeben', [PasswordThrottleRecoveryController::class, 'send'])
         ->middleware('throttle:authentication')->name('password-throttle.send');
